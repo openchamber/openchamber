@@ -1,5 +1,5 @@
 import { signal, untracked } from "nsh";
-import type { MessageShell, PartShell } from "openchamber-native";
+import type { InboxPrompt, MessageShell, PartShell } from "openchamber-native";
 
 import type { Message, Metadata, Part } from "@/lib/opencode/model";
 
@@ -8,6 +8,7 @@ export type PendingPrompt = {
   message: MessageShell;
   admitted: boolean;
   overdue: boolean;
+  inbox?: "listed" | "own";
 };
 
 export type PendingContext = { sessionId: string; id: string; text: string; metadata?: Metadata };
@@ -28,6 +29,8 @@ export const sendingSessions = working;
 export const pendingPromptText = (partId: string): string | null => (pending().length > 0 ? texts.get(partId) ?? null : null);
 
 const preview = (text: string) => text.trim().replace(/\s+/g, " ").slice(0, 160);
+
+const waitingOf = (item: InboxPrompt) => (item.delivered ? undefined : item.steer ? "steer" : "queue");
 
 const refreshWorking = () => {
   const next = new Set(untracked(pending).filter((prompt) => !prompt.overdue).map((prompt) => prompt.sessionId));
@@ -61,6 +64,47 @@ export function addPendingPrompt(input: { sessionID: string; message: Message; p
   };
   pending.set([...untracked(pending), { sessionId: input.sessionID, message, admitted: false, overdue: false }]);
   refreshWorking();
+}
+
+const inboxMessage = (item: InboxPrompt): MessageShell => {
+  const part = { messageId: item.id, additions: 0, deletions: 0, hasDiff: false, hasUiBlock: false, size: 0, live: false };
+  const text = { ...part, id: `${item.id}:text:0`, kind: "text", preview: preview(item.text) };
+  texts.set(text.id, item.text);
+  return {
+    id: item.id,
+    role: "user",
+    created: item.created || Date.now(),
+    parts: [text, ...item.files.map((file, at) => ({ ...part, id: `${item.id}:file:${at}`, kind: "file", target: file.name, mime: file.mime }))],
+  };
+};
+
+export function syncInboxPrompts(sessionId: string, items: readonly InboxPrompt[]): void {
+  const listed = new Map(items.map((item) => [item.id, item]));
+  for (const { sessionId: owner, message, inbox } of untracked(pending)) {
+    if (owner === sessionId && inbox && !listed.has(message.id)) dropPendingPrompt(message.id);
+  }
+  const current = untracked(pending);
+  const known = new Set(current.map((prompt) => prompt.message.id));
+  const next = current.map((prompt): PendingPrompt => {
+    const item = prompt.sessionId === sessionId ? listed.get(prompt.message.id) : undefined;
+    if (!item) return prompt;
+    const waiting = waitingOf(item);
+    if (prompt.inbox && prompt.message.waiting === waiting) return prompt;
+    return { ...prompt, inbox: prompt.inbox ?? "own", message: { ...prompt.message, waiting } };
+  });
+  for (const item of items) {
+    if (known.has(item.id) || item.delivered) continue;
+    next.push({ sessionId, message: { ...inboxMessage(item), waiting: waitingOf(item) }, admitted: true, overdue: true, inbox: "listed" });
+  }
+  if (next.length === current.length && next.every((prompt, at) => prompt === current[at])) return;
+  pending.set(next);
+  refreshWorking();
+}
+
+export function dropUnreadInboxPrompts(sessionId: string): void {
+  for (const { sessionId: owner, message, inbox } of untracked(pending)) {
+    if (owner === sessionId && inbox && !message.waiting) dropPendingPrompt(message.id);
+  }
 }
 
 export function dropPendingContexts(messageIds: ReadonlySet<string>): void {

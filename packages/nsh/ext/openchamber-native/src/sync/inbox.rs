@@ -1,0 +1,186 @@
+//! The open session's prompts the server holds and has not delivered: its
+//! inbox, read when the session opens and kept current by `session.inbox.*`.
+
+use std::cell::Cell;
+
+use nsh_core::prelude::*;
+use opencode_kit::model::{Delivery, parse_inbox_item};
+use serde_json::Value;
+
+use super::{encode, hub_get, with_store};
+
+/// A file sent with a waiting prompt.
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct InboxFile {
+    pub name: String,
+    pub mime: String,
+}
+
+/// A prompt of the inbox.
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct InboxPrompt {
+    /// The id its user message has.
+    pub id: String,
+    pub text: String,
+    /// When the server took it (ms since the epoch).
+    pub created: f64,
+    /// It joins the running turn (`steer`) instead of waiting for its end.
+    pub steer: bool,
+    /// The server gave it to the agent; its message is on its way.
+    pub delivered: bool,
+    pub files: Vec<InboxFile>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, JsObject)]
+pub struct InboxPrompts {
+    pub session: String,
+    pub items: Vec<InboxPrompt>,
+}
+
+thread_local! {
+    static READ: Cell<u64> = const { Cell::new(0) };
+    static CHANGED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn prompt(item: &Value, created: f64) -> Option<InboxPrompt> {
+    let parsed = parse_inbox_item(item)?;
+    Some(InboxPrompt {
+        id: parsed.id,
+        text: parsed.text,
+        created,
+        steer: parsed.delivery == Delivery::Steer,
+        delivered: false,
+        files: parsed.files.into_iter().map(|file| InboxFile { name: file.name, mime: file.mime }).collect(),
+    })
+}
+
+fn listed(answer: &Value) -> Option<Vec<InboxPrompt>> {
+    let rows = answer.get("data").unwrap_or(answer).as_array()?;
+    Some(rows.iter().filter_map(|row| prompt(row, row.pointer("/time/created").and_then(Value::as_f64).unwrap_or(0.0))).collect())
+}
+
+fn apply(items: &mut Vec<InboxPrompt>, ty: &str, data: &Value) -> bool {
+    let id = data["inboxID"].as_str().unwrap_or_default();
+    let at = items.iter().position(|item| item.id == id);
+    match (ty, at) {
+        ("session.inbox.enqueued", _) => {
+            let Some(next) = prompt(data, data["eventCreated"].as_f64().unwrap_or(0.0)) else { return false };
+            match at {
+                Some(at) => items[at] = next,
+                None => items.push(next),
+            }
+        }
+        ("session.inbox.delivered", Some(at)) => items[at].delivered = true,
+        ("session.inbox.cancelled", Some(at)) => {
+            items.remove(at);
+        }
+        ("session.inbox.delivery.changed", Some(at)) => items[at].steer = data["delivery"] == "steer",
+        _ => return false,
+    }
+    true
+}
+
+/// A prompt that left the listing was given to the agent while nobody listened:
+/// its row stays until its message or a history read without it.
+fn keep_gone(items: &mut Vec<InboxPrompt>, old: &[InboxPrompt]) {
+    let gone: Vec<_> = old.iter().filter(|item| !items.iter().any(|next| next.id == item.id)).cloned().collect();
+    items.extend(gone.into_iter().map(|item| InboxPrompt { delivered: true, ..item }));
+}
+
+/// Reads the open session's inbox; `reset` empties it first (a new session).
+pub(super) fn refresh(reset: bool) {
+    let read = READ.with(|last| {
+        last.set(last.get() + 1);
+        last.get()
+    });
+    CHANGED.with(|changed| changed.set(false));
+    let followed = with_store(|s| {
+        let session = s.transcript.as_ref()?.session.clone();
+        let directory = s.directories.get(&session).unwrap_or(&s.project).clone();
+        Some((session, s.server.clone(), directory))
+    })
+    .flatten();
+    if reset {
+        let session = followed.as_ref().map(|(session, _, _)| session.clone()).unwrap_or_default();
+        global::<InboxPrompts>().set(InboxPrompts { session, items: Vec::new() });
+    }
+    let Some((session, server, directory)) = followed else { return };
+    spawn(async move {
+        let route = format!("/api/session/{}/inbox?location%5Bdirectory%5D={}", encode(&session), encode(&directory));
+        let answer = hub_get(&server, &route).await;
+        if READ.with(Cell::get) != read {
+            return;
+        }
+        if CHANGED.with(|changed| changed.get()) {
+            refresh(false);
+            return;
+        }
+        if let Some(mut items) = answer.ok().as_ref().and_then(listed) {
+            let state = global::<InboxPrompts>();
+            state.with_untracked(|old| keep_gone(&mut items, &old.items));
+            let next = InboxPrompts { session, items };
+            if state.with_untracked(|old| *old != next) {
+                state.set(next);
+            }
+        }
+    });
+}
+
+pub(super) fn event(ty: &str, data: &Value) {
+    if !ty.starts_with("session.inbox.") {
+        return;
+    }
+    let state = global::<InboxPrompts>();
+    let mut next = state.get_untracked();
+    if data["sessionID"].as_str() != Some(next.session.as_str()) {
+        return;
+    }
+    CHANGED.with(|changed| changed.set(true));
+    if apply(&mut next.items, ty, data) {
+        state.set(next);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn enqueued(id: &str, delivery: &str) -> Value {
+        json!({ "sessionID": "s", "inboxID": id, "eventCreated": 7, "item": { "type": "user", "delivery": delivery, "payload": { "text": "Look here" } } })
+    }
+
+    #[test]
+    fn a_prompt_waits_until_it_is_delivered_or_cancelled() {
+        let mut items = Vec::new();
+        assert!(apply(&mut items, "session.inbox.enqueued", &enqueued("m1", "steer")));
+        assert!(apply(&mut items, "session.inbox.enqueued", &enqueued("m2", "queue")));
+        assert_eq!((items[0].text.as_str(), items[0].created, items[0].steer, items[1].steer), ("Look here", 7.0, true, false));
+        assert!(apply(&mut items, "session.inbox.delivery.changed", &json!({ "inboxID": "m2", "delivery": "steer" })));
+        assert!(items[1].steer);
+        assert!(apply(&mut items, "session.inbox.delivered", &json!({ "inboxID": "m1" })));
+        assert!(items[0].delivered);
+        assert!(apply(&mut items, "session.inbox.cancelled", &json!({ "inboxID": "m2" })));
+        assert_eq!(items.len(), 1);
+        assert!(!apply(&mut items, "session.inbox.cancelled", &json!({ "inboxID": "gone" })));
+    }
+
+    #[test]
+    fn a_prompt_that_left_the_listing_counts_as_delivered() {
+        let mut old = Vec::new();
+        assert!(apply(&mut old, "session.inbox.enqueued", &enqueued("m1", "steer")));
+        let mut items = Vec::new();
+        keep_gone(&mut items, &old);
+        assert_eq!(items.iter().map(|item| (item.id.as_str(), item.delivered)).collect::<Vec<_>>(), [("m1", true)]);
+    }
+
+    #[test]
+    fn the_listing_keeps_only_user_prompts() {
+        let rows = json!({ "data": [
+            { "id": "m1", "type": "user", "delivery": "steer", "payload": { "text": "One" }, "time": { "created": 3 } },
+            { "id": "m2", "type": "synthetic", "delivery": "steer", "payload": { "text": "Two" }, "time": { "created": 4 } },
+        ] });
+        let items = listed(&rows).unwrap();
+        assert_eq!(items.iter().map(|item| (item.id.as_str(), item.created)).collect::<Vec<_>>(), [("m1", 3.0)]);
+    }
+}

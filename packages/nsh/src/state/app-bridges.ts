@@ -1,5 +1,7 @@
-import { Machines, Workspace } from "openchamber-native";
+import { effect, untracked } from "nsh";
+import { Data, Machines, Workspace } from "openchamber-native";
 
+import { syncInboxPrompts } from "../chat/pending-prompts";
 import { sessions as liveSessions, status } from "../sources/desktop-data";
 import { bridgeI18n } from "./i18n-bridge";
 import { bridgeMachines } from "./machines-bridge";
@@ -17,6 +19,7 @@ const settings = await Workspace.settings();
 const sessionMetadata = await Workspace.sessionMetadata();
 const themeRevision = await Workspace.themeRevision();
 const machineFeed = await Machines.feed();
+const inbox = await Data.inbox();
 export function bridgePackagesUi(): void {
   bridgeI18n();
   bridgeRuntimeAPIs();
@@ -24,6 +27,10 @@ export function bridgePackagesUi(): void {
   const connected = () => status().state === "open";
   const runtime = bridgeSync({ sessions, live: liveSessions, directory: () => status().project, load: (directory) => Workspace.loadSessions(directory) });
   bridgeSessionActions(runtime);
+  effect(() => {
+    const { session, items } = inbox();
+    untracked(() => syncInboxPrompts(session, items));
+  });
   bridgeSettings(() => [projects(), settings()]);
   bridgeSessionMetadata(sessionMetadata);
   bridgeSessionEvents({ sessions, connected });

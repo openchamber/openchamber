@@ -8,6 +8,7 @@ use opencode_kit::model::{self, Message as KitMessage, Part as KitPart, ToolStat
 
 use crate::transcript::model::{FileData, Message, Part, PartKind, Role, ToolCall, ToolStatus};
 use crate::transcript::source::{SessionInfo, Snapshot};
+use crate::transcript::terminal_output;
 use crate::transcript::store::{LiveUpdate, Slot, apply_live, message_count, mirrors_live_session};
 
 use super::with_store;
@@ -290,6 +291,9 @@ fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) ->
             let text = match status {
                 ToolStatus::Pending => tool.pending_raw.as_deref().map_or_else(String::new, |raw| raw.to_owned()),
                 ToolStatus::Error => summary.error().unwrap_or_default().to_owned(),
+                ToolStatus::Completed if tool.name.as_ref() == "shell" => {
+                    terminal_output::render(tool.payload.output(&tool.status).unwrap_or_default()).into_owned()
+                }
                 _ => tool.payload.output(&tool.status).unwrap_or_default().to_owned(),
             };
             Part {

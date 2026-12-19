@@ -112,7 +112,7 @@ export function LiveChatScreen() {
           <View class="absolute bottom-0 inset-x-0 items-center gap-1.5 px-6 pb-4">
             <ChoicesBar state={choices} defaultAgent={draft() ? null : sessionAgent()} />
             <Composer
-              sendDisabled={draft() ? draftDir() === "" || starting() : transcript.session() == null || transcript.busy() || sending().has(live().session)}
+              sendDisabled={draft() ? draftDir() === "" || starting() : transcript.session() == null || transcript.running() || sending().has(live().session)}
               onReady={(api) => {
                 composer = api;
                 api.resetDraft();

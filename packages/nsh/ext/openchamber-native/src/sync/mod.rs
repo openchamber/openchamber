@@ -20,6 +20,7 @@ mod history_cache;
 mod history_tail;
 mod history_page;
 mod machines;
+mod inbox;
 mod permissions;
 pub(crate) mod live;
 mod rows;
@@ -376,6 +377,11 @@ impl Data {
         register(id, directory);
     }
 
+    /// The open session's prompts the server has not delivered.
+    pub fn inbox(_cx: &mut ModuleCx) -> Signal<inbox::InboxPrompts> {
+        global()
+    }
+
     /// Pending permission requests and active replies for the open session.
     pub fn permissions(_cx: &mut ModuleCx) -> Signal<permissions::PermissionAsks> {
         global()
@@ -698,6 +704,7 @@ fn open(id: String) {
         refresh_open_revert(warm);
     }
     permissions::refresh(permissions::Slot::Open, true);
+    inbox::refresh(true);
 }
 
 /// Follows `id` beside the open session and refreshes its latest messages.
@@ -1227,6 +1234,7 @@ fn recover_after_gap() {
     reread_side();
     refresh_open_revert(true);
     permissions::refresh(permissions::Slot::Open, false);
+    inbox::refresh(false);
     permissions::refresh(permissions::Slot::Side, false);
     bump_side_forms();
 }
@@ -1270,6 +1278,7 @@ impl Drain {
             #[cfg(target_arch = "wasm32")]
             Incoming::Replayed => {
                 permissions::refresh(permissions::Slot::Open, false);
+                inbox::refresh(false);
                 permissions::refresh(permissions::Slot::Side, false);
                 bump_side_forms();
                 let (open, side) = with_store(|store| (store.paging.coverage.is_stale(),
@@ -1325,6 +1334,7 @@ impl Drain {
                     reread_open_session();
                     refresh_open_revert(true);
                     permissions::refresh(permissions::Slot::Open, false);
+                    inbox::refresh(false);
                 }
                 if side {
                     reread_side();
@@ -1334,6 +1344,7 @@ impl Drain {
             }
         }
         permissions::event(ty, data);
+        inbox::event(ty, data);
         machines::event(ty, data);
         self.session_events.take(ty, data);
         if ty.starts_with("form.")

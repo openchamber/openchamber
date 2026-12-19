@@ -90,7 +90,7 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
     if (session) sessions.show(session, Date.now());
     effect(() => {
       const id = transcript.session()?.id;
-      if (id) sessions.setBusy(id, transcript.busy());
+      if (id) sessions.setBusy(id, transcript.running());
     });
   } else {
     transcript.follow();
@@ -197,7 +197,7 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
 
   effect(() => marks.log(`keyboard ${Math.round(keyboardFrame().height)}`));
   marks.log(`mounted rows=${transcript.rows().length}`);
-  if (marks.enabled) effect(() => marks.log(transcript.busy() ? "busy" : "idle"));
+  if (marks.enabled) effect(() => marks.log(transcript.running() ? "busy" : "idle"));
   marks.onCommand((command) => {
     if (command === "send" && replay) void transcript.send(transcript.session()?.id ?? "", { text: STREAM_PROMPT, attachments: [] });
     else if (command === "end") transcript.scrollToEnd();
@@ -255,7 +255,7 @@ export function MobileChat(props: { replaySource?: TranscriptSource }) {
           placeholder="Plan, build, or ask"
           files={replay ? fixtureFiles : undefined}
           commands={replay ? fixtureCommands : undefined}
-          sendDisabled={!replay && (!live().loaded || live().session !== transcript.session()?.id || transcript.busy() || sending())}
+          sendDisabled={!replay && (!live().loaded || live().session !== transcript.session()?.id || transcript.running() || sending())}
           onReady={(api) => (composer = api)}
           onExpandedChange={(expanded) => composerExpanded.set(expanded)}
           onFocusChange={composerShell.onFocusChange}

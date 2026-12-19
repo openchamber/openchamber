@@ -67,6 +67,8 @@ pub struct MessageShell {
     pub finish: Option<SharedString>,
     /// The serialized structured error, including any provider response body.
     pub error: Option<SharedString>,
+    /// The server holds this prompt undelivered: `"steer"` or `"queue"`.
+    pub waiting: Option<SharedString>,
     /// Its parts, in order.
     pub parts: Vec<PartShell>,
 }
@@ -311,6 +313,7 @@ impl Store {
             agent: message.agent.clone().map(Into::into),
             finish: message.finish.clone().map(Into::into),
             error: message.error.clone().map(Into::into),
+            waiting: None,
             parts: message
                 .parts
                 .iter()

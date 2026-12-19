@@ -2,7 +2,7 @@ import { batch, computed, effect, signal, untracked } from "nsh";
 import type { ReadonlyListSource } from "nsh";
 import { Transcript as NativeTranscript, type MessageShell, type SessionShell, type TranscriptChange } from "openchamber-native";
 
-import { dropPendingPrompt, notePendingPromptDrawn, notePendingPromptsHidden, pendingPrompts } from "../chat/pending-prompts";
+import { dropPendingPrompt, dropUnreadInboxPrompts, notePendingPromptDrawn, notePendingPromptsHidden, pendingPrompts } from "../chat/pending-prompts";
 import { setStagedRevert } from "../chat/staged-reverts";
 import { findUnreadReply, type RowAnchor } from "../chat/open-position";
 import { promptPreviewsOf, samePromptPreviews, type PromptPreview } from "../chat/prompt-previews";
@@ -46,15 +46,18 @@ export function createTranscriptStore(source: TranscriptSource) {
   // busy/idle times, which stay set for a turn the server no longer runs. A turn that is not running there
   // has ended, so its unfinished tool calls are interrupted, not waiting.
   const serverActive = signal<boolean | null>(null);
-  let readingActive = false;
+  let activeRead = 0;
   const readServerActive = () => {
     const shell = session();
-    if (!shell || readingActive) return;
-    readingActive = true;
+    if (!shell) return;
+    const read = ++activeRead;
     void opencodeClient.getActiveSessionStatuses(shell.directory).then((statuses) => {
-      readingActive = false;
-      serverActive.set(statuses ? shell.id in statuses : null);
-    }, () => { readingActive = false; });
+      if (read === activeRead) serverActive.set(statuses ? shell.id in statuses : null);
+    }, () => {});
+  };
+  const askServerActive = () => {
+    if (untracked(serverActive) === false) serverActive.set(null);
+    readServerActive();
   };
   const running = computed(() => busy() && serverActive() !== false);
   const open = signal<ReadonlySet<string>>(new Set());
@@ -274,10 +277,12 @@ export function createTranscriptStore(source: TranscriptSource) {
     }
     for (const { message } of waiting) {
       const at = index.get(message.id);
-      if (at !== undefined) {
-        if (messages[at] !== unechoed.get(message.id)) dropPendingPrompt(message.id);
+      const drawn = unechoed.get(message.id);
+      if (at !== undefined && messages[at] !== drawn) {
+        dropPendingPrompt(message.id);
         continue;
       }
+      if (at !== undefined && drawn === message) continue;
       unechoed.set(message.id, message);
       notePendingPromptDrawn(message.id);
       changes.push({ kind: "message", message });
@@ -285,8 +290,18 @@ export function createTranscriptStore(source: TranscriptSource) {
     if (changes.length > 0) applyChanges(changes);
   };
 
+  const liftWaiting = (changes: readonly TranscriptChange[]) => {
+    if (!changes.some(({ kind, message }) => kind === "message" && message && !index.has(message.id))) return;
+    const lifted = [...unechoed.values()].filter((shell) => shell.waiting && messages[index.get(shell.id) ?? -1] === shell);
+    for (const shell of lifted) unechoed.delete(shell.id);
+    if (lifted.length > 0) applyChanges(lifted.map((message) => ({ kind: "removed", message })));
+  };
+
   const apply = (changes: TranscriptChange[]) => batch(() => {
+    liftWaiting(changes);
     applyChanges(changes);
+    const id = session()?.id;
+    if (id && changes.some((change) => change.kind === "replace")) dropUnreadInboxPrompts(id);
     if (pendingPrompts().length > 0) placePending();
   });
 
@@ -324,6 +339,7 @@ export function createTranscriptStore(source: TranscriptSource) {
         const affectsBoundary = movesTurnBounds(message) || (previous !== undefined && movesTurnBounds(previous))
           || (fresh && newest !== undefined && movesTurnBounds(newest));
         touch(placeMessage(message));
+        if (fresh && !message.waiting && untracked(serverActive) === false) askServerActive();
         if (previousLast !== lastTurn(turns)?.id) touch(previousLast);
         whole ||= affectsBoundary;
         if (fresh && change.message.role === "user" && awaitingPrompt) {
@@ -353,7 +369,7 @@ export function createTranscriptStore(source: TranscriptSource) {
         whole = true;
       } else if (change.kind === "busy") {
         busy.set(change.busy === true);
-        if (change.busy === true) readServerActive();
+        if (change.busy === true) askServerActive();
         touch(lastTurn(turns)?.id);
       }
     }
@@ -426,11 +442,13 @@ export function createTranscriptStore(source: TranscriptSource) {
     revert,
     /** The message a part belongs to. */
     ownerOfPart,
-    /** The newest prompt or answer: read it under `rows()`, which changes with it. */
+    /** The newest delivered prompt or answer: read it under `rows()`, which changes with it. */
     lastConversationMessage: (): MessageShell | undefined =>
-      [...messages].reverse().find((message) => message.role === "user" || message.role === "assistant"),
+      messages.findLast((message) => (message.role === "user" && !message.waiting) || message.role === "assistant"),
     assistantMessageIds: (turnId: string) => turns[turnAt.get(turnId) ?? -1]?.assistant.map((message) => message.id) ?? [],
     busy,
+    running,
+    idleOnServer: () => serverActive() === false,
     rows,
     list,
     sticky,

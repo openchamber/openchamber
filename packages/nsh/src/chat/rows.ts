@@ -22,7 +22,7 @@ export { carryingTurn, splitTurns, type Turn } from "./turns";
 export type ToolPhase = "explore" | "edit" | "run" | "other";
 
 export type Row =
-  | { kind: "user"; key: string; turnId: string; messageId: string; partIds: string[]; origin?: PromptOrigin; blank: boolean; files: PartShell[]; created: number }
+  | { kind: "user"; key: string; turnId: string; messageId: string; partIds: string[]; origin?: PromptOrigin; blank: boolean; files: PartShell[]; created: number; steering: boolean }
   | { kind: "fold"; key: string; turnId: string; open: boolean; live: boolean; summary: Summary; hidden: number }
   | { kind: "group"; key: string; turnId: string; depth: number; open: boolean; live: boolean; summary: Summary; more?: { hidden: number; open: boolean }; reads?: Extract<Row, { kind: "tool" }>[] }
   | { kind: "text"; key: string; turnId: string; depth: number; partId: string; live: boolean; finalizedContent?: string; opensAnswer?: boolean }
@@ -253,7 +253,7 @@ export function turnRows(
     const origin = turn.user.promptOriginSessionId
       ? { sessionID: turn.user.promptOriginSessionId, title: turn.user.promptOriginTitle ?? undefined }
       : undefined;
-    rows.push({ kind: "user", key: `u:${turn.user.id}`, turnId, messageId: turn.user.id, partIds: texts.map((part) => part.id), origin, blank: texts.length === 0, files, created: turn.user.created });
+    rows.push({ kind: "user", key: `u:${turn.user.id}`, turnId, messageId: turn.user.id, partIds: texts.map((part) => part.id), origin, blank: texts.length === 0, files, created: turn.user.created, steering: turn.user.waiting === "steer" });
   }
   for (const notice of turn.waiting ?? []) rows.push(noticeRow(turnId, notice));
 

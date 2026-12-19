@@ -6,6 +6,7 @@ pub mod model;
 pub mod source;
 pub mod store;
 pub mod stream_commit;
+pub mod terminal_output;
 pub mod tool_diff;
 pub mod ui_blocks;
 pub mod view;

@@ -41,7 +41,10 @@ import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPat
 import UserContextPart from "../ui/parts-user-context-part";
 
 import type { TranscriptSelection } from "./live-selection";
+import { SteerWaitOutline } from "../ui/steer-wait-outline";
+import type { RoundedBox } from "@/hooks/useRoundedBox";
 import type { LiveUiBlocks } from "./live-ui-block";
+import { BUBBLE_CORNERS, useShownSteerWait } from "./steer-wait";
 import { ChatPartText, type TranscriptTableExpansion } from "./part-text";
 import type { PromptContext } from "./message-contexts";
 import { pendingPromptText } from "./pending-prompts";
@@ -202,6 +205,8 @@ export function UserRow(props: {
     const messageId = props.row().messageId;
     if (untracked(expandedMessage) !== messageId) expandedMessage.set(null);
   });
+  const bubble = signal<RoundedBox | null>(null);
+  const waits = useShownSteerWait(() => props.row().messageId, () => props.row().steering, () => props.row().created);
   const measure = (height: number) => {
     const messageId = props.row().messageId;
     if (naturalHeights.get(messageId) === height) return;
@@ -237,7 +242,11 @@ export function UserRow(props: {
           </Each>
         </View>
       </If>
-      <View class={`max-w-[85%] rounded-xl rounded-br-sm border border-primary/5 bg-chat-user-message-bg px-5 py-3 ${props.selected?.() ? "bg-linear-to-b from-interactive-selection to-interactive-selection" : ""}`}>
+      <View onLayout={({ bounds }) => bubble.set({ ...BUBBLE_CORNERS, width: bounds.size.width, height: bounds.size.height })} class={`max-w-[85%] rounded-xl rounded-br-sm border ${waits() ? "border-transparent" : "border-primary/5"} bg-chat-user-message-bg px-5 py-3 ${props.selected?.() ? "bg-linear-to-b from-interactive-selection to-interactive-selection" : ""}`}>
+        <If when={waits()}>
+          <View class="absolute size-px select-none overflow-hidden opacity-0" accessibilityLiveRegion="polite"><Text>{t("chat.messageBody.status.waitingForAgent")}</Text></View>
+          <SteerWaitOutline testID={id("waiting")} roundedBox={bubble()} />
+        </If>
         <Each of={shownContexts()} key={(context) => context.part.id}>
           {(context, index) => (
             <UserContextPart

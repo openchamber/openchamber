@@ -176,9 +176,9 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const openTurnInFlight = memo(() => {
     void transcript.rows();
     const last = transcript.lastConversationMessage();
-    return last?.role === "assistant" && last.completed == null;
+    return last?.role === "assistant" && last.completed == null && !transcript.idleOnServer();
   });
-  const working = memo(() => transcript.busy() || openTurnInFlight());
+  const working = memo(() => transcript.running() || openTurnInFlight());
   // The model writing the answer in flight, for the status row's "<model> is composing".
   const streamingModel = memo(() => {
     if (!openTurnInFlight()) return null;

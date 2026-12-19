@@ -266,7 +266,7 @@ export function ChatMessage(props: ChatMessageProps) {
                     selected={props.selection?.selected} onToggle={props.selection?.toggle}
                   />
                   <View class={`max-w-[85%] ${props.peek ? "pb-3" : ""}`}>
-                    {showWait ? <Text testID={id("waiting")} class="sr-only" accessibilityLiveRegion="polite" accessibilityLabel={t("chat.messageBody.status.waitingForAgent")}>{t("chat.messageBody.status.waitingForAgent")}</Text> : null}
+                    {showWait ? <Text testID={id("waiting")} class="absolute size-px select-none overflow-hidden opacity-0" accessibilityLiveRegion="polite" accessibilityLabel={t("chat.messageBody.status.waitingForAgent")}>{t("chat.messageBody.status.waitingForAgent")}</Text> : null}
                     <View
                       testID={id("bubble")}
                       class={`relative rounded-xl rounded-br-sm border bg-chat-user-message-bg px-5 py-3 ${showWait ? "border-transparent" : "border-chat-user-message-border"}`}

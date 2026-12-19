@@ -3,9 +3,10 @@ import { expect, test } from "nsh/test";
 import type { MessageShell, SessionShell, TranscriptChange } from "openchamber-native";
 
 import { contextPayloadFromDraft, createContextPart } from "@/lib/messages/contextParts";
+import { opencodeClient } from "@/lib/opencode/client";
 
 import { createMessageContexts, type ContextRecord } from "../../src/chat/message-contexts";
-import { addPendingPrompt, admitPendingPrompt, dropPendingPrompt, pendingContexts, pendingPrompts, pendingPromptText, sendingSessions } from "../../src/chat/pending-prompts";
+import { addPendingPrompt, admitPendingPrompt, dropPendingPrompt, pendingContexts, pendingPrompts, pendingPromptText, sendingSessions, syncInboxPrompts } from "../../src/chat/pending-prompts";
 import type { TranscriptSource } from "../../src/sources/transcript-source";
 import { createTranscriptStore } from "../../src/stores/transcript";
 
@@ -141,4 +142,86 @@ test("a comment sent ahead of a prompt shows with it at once and once after the 
   dropPendingPrompt("m2");
   await waitForNothingPending();
   expect(contextsOf("m2")).toHaveLength(1);
+});
+
+const held = (id: string, change: { steer?: boolean; delivered?: boolean } = {}) => ({ id, text: "Look here", created: 7, steer: true, delivered: false, files: [], ...change });
+const working = (id: string): MessageShell => ({ id, role: "assistant", created: 2, finish: "tool-calls", parts: [] });
+const userRow = (store: ReturnType<typeof open>["store"], id: string) => store.rows().flatMap((row) => (row.kind === "user" && row.messageId === id ? [row] : []))[0];
+
+test("a steer the server holds waits below the running work until its message comes", () => {
+  const { store, emit } = open([fromServer("m1"), working("a1")]);
+  syncInboxPrompts("s", [held("m2")]);
+  expect(prompts(store)).toEqual(["m1", "m2"]);
+  expect(userRow(store, "m2").steering).toBe(true);
+  expect(pendingPromptText("m2:text:0")).toBe("Look here");
+  expect(sendingSessions().has("s")).toBe(false);
+
+  emit([{ kind: "message", message: working("a2") }]);
+  expect(prompts(store)).toEqual(["m1", "m2"]);
+  expect(store.assistantMessageIds("m1")).toEqual(["a1", "a2"]);
+
+  syncInboxPrompts("s", [held("m2", { delivered: true })]);
+  expect(userRow(store, "m2").steering).toBe(false);
+  emit([{ kind: "message", message: fromServer("m2") }]);
+  expect(prompts(store)).toEqual(["m1", "m2"]);
+  expect(pendingPrompts()).toEqual([]);
+  store.dispose();
+});
+
+test("a held prompt that is cancelled leaves, and a queued one does not read as steering", () => {
+  const { store } = open([fromServer("m1")]);
+  syncInboxPrompts("s", [held("m2"), held("m3", { steer: false })]);
+  expect(userRow(store, "m3").steering).toBe(false);
+  syncInboxPrompts("s", [held("m3")]);
+  expect(prompts(store)).toEqual(["m1", "m3"]);
+  expect(userRow(store, "m3").steering).toBe(true);
+  syncInboxPrompts("s", []);
+  expect(prompts(store)).toEqual(["m1"]);
+  store.dispose();
+});
+
+test("the window's own prompt takes the server's word that it waits", () => {
+  const { store } = open([fromServer("m1")]);
+  add("m2");
+  syncInboxPrompts("s", []);
+  expect(prompts(store)).toEqual(["m1", "m2"]);
+  syncInboxPrompts("s", [held("m2")]);
+  expect(prompts(store)).toEqual(["m1", "m2"]);
+  expect(userRow(store, "m2").steering).toBe(true);
+  expect(pendingPromptText("m2:text:0")).toBe("Hello");
+  dropPendingPrompt("m2");
+  store.dispose();
+});
+
+test("a session the server does not run is idle over an unanswered prompt, until a new message comes", async () => {
+  const read = opencodeClient.getActiveSessionStatuses;
+  let active = {};
+  opencodeClient.getActiveSessionStatuses = async () => active;
+  const { store, emit } = open([fromServer("m1")]);
+  const idle = (wanted: boolean) => new Promise<void>((resolve) => {
+    effect(() => { if (store.idleOnServer() === wanted) resolve(); });
+  });
+  emit([{ kind: "busy", busy: true }]);
+  expect(store.running()).toBe(true);
+  await idle(true);
+  expect(store.running()).toBe(false);
+
+  active = { s: { type: "busy" } };
+  emit([{ kind: "message", message: fromServer("m2") }]);
+  expect(store.running()).toBe(true);
+  await idle(false);
+  expect(store.running()).toBe(true);
+  opencodeClient.getActiveSessionStatuses = read;
+  store.dispose();
+});
+
+test("a prompt delivered unseen keeps its row until a history read settles it", () => {
+  const { store, emit } = open([fromServer("m1")]);
+  syncInboxPrompts("s", [held("m2"), held("m3")]);
+  syncInboxPrompts("s", [held("m2", { delivered: true }), held("m3", { delivered: true })]);
+  expect(prompts(store)).toEqual(["m1", "m2", "m3"]);
+  emit([{ kind: "replace", messages: [fromServer("m1"), fromServer("m2")] }]);
+  expect(prompts(store)).toEqual(["m1", "m2"]);
+  expect(pendingPrompts()).toEqual([]);
+  store.dispose();
 });

@@ -164,7 +164,19 @@ export function splitTurns(shells: readonly MessageShell[]): Turn[] {
   wait();
   return turns;
 }
-export const lastTurn = (turns: readonly Turn[]): Turn | undefined => turns.findLast((turn) => !turn.shell);
+const isWaitingTurn = (turn: Turn): boolean => turn.assistant.length === 0 && Boolean(turn.user?.waiting);
+
+const hasStepInFlight = (turn: Turn): boolean => {
+  const step = turn.assistant.at(-1);
+  return step !== undefined && (!step.completed || step.finish === "tool-calls");
+};
+
+export function lastTurn(turns: readonly Turn[]): Turn | undefined {
+  const last = turns.findLast((turn) => !turn.shell);
+  if (!last || !isWaitingTurn(last)) return last;
+  const worked = turns.findLast((turn) => !turn.shell && !isWaitingTurn(turn));
+  return worked && hasStepInFlight(worked) ? worked : last;
+}
 export function finalMessage(turn: Turn): MessageShell | undefined {
   const last = turn.assistant.at(-1);
   return last?.finish === "stop" && last.parts.some((part) => part.kind === "text" && part.hasVisibleText !== false) ? last : undefined;
@@ -173,8 +185,8 @@ export function finalMessage(turn: Turn): MessageShell | undefined {
 export function carryingTurn(turns: readonly Turn[], working: boolean): string | undefined {
   if (!working) return undefined;
   const own = turns.filter((turn) => !turn.shell);
-  const last = own.at(-1);
-  const previous = own.at(-2);
+  const last = lastTurn(own);
+  const previous = last && own[own.lastIndexOf(last) - 1];
   if (!last?.user || !previous || previous.assistant.at(-1)?.finish !== "tool-calls") return undefined;
   return finalMessage(last) ? undefined : previous.id;
 }
