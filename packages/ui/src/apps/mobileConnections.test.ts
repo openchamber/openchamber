@@ -1127,7 +1127,7 @@ describe('relay probe while the runtime is on the relay', () => {
   test('refreshing the advertised addresses collapses saved copies of an HTTPS LAN address and then leaves the list alone', async () => {
     const results: string[] = [];
     const logSpy = spyOn(console, 'info').mockImplementation((_tag, step, detail) => {
-      if (step === 'candidates:refresh-result') results.push((JSON.parse(String(detail)) as { result: string }).result);
+      if (step === 'candidates:refresh-result') results.push(String(detail));
     });
     try {
       installRelayWindow();
@@ -1158,9 +1158,9 @@ describe('relay probe while the runtime is on the relay', () => {
 
       // A refresh that changed the list probes again, which schedules the second refresh.
       const deadline = Date.now() + 3_000;
-      while (!results.includes('unchanged') && Date.now() < deadline) await sleep(10);
-      expect(results).toContain('updated');
-      expect(results).toContain('unchanged');
+      while (!results.includes(JSON.stringify({ result: 'unchanged' })) && Date.now() < deadline) await sleep(10);
+      expect(results).toContain(JSON.stringify({ result: 'updated' }));
+      expect(results).toContain(JSON.stringify({ result: 'unchanged' }));
       const saved = (await loadMobileConnections())[0]?.candidates;
       expect(saved?.map((candidate) => candidate.kind === 'relay' ? candidate.relay.serverId : candidate.url))
         .toEqual(['https://lan.example', 'https://public.example', liveRelay.serverId]);
