@@ -67,7 +67,7 @@ on the source-control side (`lib/source-control/`).
   serves a tracker is approved, paused, removed, or connects its first server
   (which fixes its link patterns). The server announces each with
   `openchamber:tracker-providers-changed` on the event stream, and
-  `useTrackerProviderSync` (mounted once in `App` and `MobileApp`) answers it,
+  `useTrackerProviderSync` (mounted once in `App`, `MobileApp` and `ElectronMiniChatApp`) answers it,
   and the stream's reconnect, with `refreshTrackers`, so the registry and every
   auth status follow. A tracker that leaves the list reads as
   `unknownTrackerDescriptor` wherever an item still names it: its items stay in

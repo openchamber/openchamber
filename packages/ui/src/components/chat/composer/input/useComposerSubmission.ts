@@ -48,6 +48,7 @@ import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { collectRunningActions, planRunningActionsNote } from '../../lib/runningActionsNote';
 import { composerReferenceKey, guestComposerReference, toContextReference, withComposerReferences } from '../../composer/composerReferences';
+import { connectedComposerReferences } from '../../composer/linkedReferenceDrafts';
 import { referencesLinkedIn, withoutSharedPageLinks, withReferencesFromText } from '../../composer/referenceLinks';
 import { type FormRequest } from '@/lib/opencode/model';
 import { postTrackerSessionStarted } from '@/lib/trackers/sessionStatus';
@@ -517,7 +518,7 @@ export function useComposerSubmission({
         const expandedDrafts = await expandCommentSnippets(drafts, useSnippetsStore.getState().expandText);
 
         const sentComposerText = !queuedOnly && inputSnapshot.hasContent ? inputSnapshot.message : '';
-        const linkedReferencesToSend = await withRegisteredSharedPages(withReferencesFromText(referencesLinkedIn(sentComposerText, linkedReferences), referenceLinksIn(sentComposerText)));
+        const linkedReferencesToSend = await withRegisteredSharedPages(withReferencesFromText(referencesLinkedIn(sentComposerText, connectedComposerReferences(linkedReferences)), referenceLinksIn(sentComposerText)));
 
         const outgoing = buildOutgoingMessage({
             queued: queuedMessagesToSend,

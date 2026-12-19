@@ -15,6 +15,7 @@ import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
 import { usePartLoadFailedNotice } from '@/hooks/usePartLoadFailedNotice';
 import { useWindowTitle } from '@/hooks/useWindowTitle';
 import { useRoutingSync } from '@/hooks/useRoutingSync';
+import { useTrackerProviderSync } from '@/hooks/useTrackerProviderSync';
 import { useRootScrollLock } from '@/hooks/useRootScrollLock';
 import { opencodeClient } from '@/lib/opencode/client';
 import { openSession } from '@/lib/router/openSessionFromRoute';
@@ -23,6 +24,7 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGitStore } from '@/stores/useGitStore';
+import { refreshTrackers } from '@/stores/useTrackerAuthStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { seedGlobalSessionStatusFromHost } from '@/sync/host-session-status-seed';
 import { refreshRecentGlobalSessions } from '@/stores/useGlobalSessionsStore';
@@ -307,6 +309,7 @@ const useRecentSessions = (): void => {
 export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
   const config = React.useMemo(() => readMiniChatConfig(), []);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
+  const isConnected = useConfigStore((state) => state.isConnected);
 
   React.useEffect(() => {
     opencodeClient.setDirectory(currentDirectory || config.directory || undefined);
@@ -317,6 +320,11 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
     return () => registerRuntimeAPIs(null);
   }, [apis]);
 
+  React.useEffect(() => {
+    if (isConnected) void refreshTrackers(apis.trackers);
+  }, [apis.trackers, isConnected]);
+
+  useTrackerProviderSync(apis.trackers);
   useAppFontEffects();
   usePushVisibilityBeacon({ enabled: true });
   useWindowTitle();

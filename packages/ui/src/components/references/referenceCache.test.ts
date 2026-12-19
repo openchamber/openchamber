@@ -411,3 +411,19 @@ test('a folder a list across repositories left out stays left out after the next
         skipped: [{ directory: '/w/b', reason: 'error' }, { directory: '/w/c', reason: 'disconnected' }],
     });
 });
+
+test('a list forgotten and loaded again refuses a page asked for before', async () => {
+    const cache = createListCache<string>(same);
+    const oldPage = deferred<ListPage<string>>();
+    cache.ensure('k', () => oldPage.promise);
+    cache.forget((key) => key === 'k');
+    const newPage = deferred<ListPage<string>>();
+    cache.ensure('k', () => newPage.promise);
+
+    oldPage.resolve(page(['old account']));
+    await flush();
+    expect(cache.read('k')).toMatchObject({ status: 'loading', items: [] });
+    newPage.resolve(page(['new account']));
+    await flush();
+    expect(cache.read('k')).toMatchObject({ status: 'ready', items: ['new account'] });
+});

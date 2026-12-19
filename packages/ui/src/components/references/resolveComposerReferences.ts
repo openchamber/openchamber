@@ -13,6 +13,7 @@ import type {
 } from '@/lib/api/types';
 import { buildTrackerItemContextText } from '@/lib/trackers/itemContext';
 import type { RepositoryUrlResolver } from '@/lib/source-control/repositoryUrlMatcher';
+import { watchTrackerDisconnects } from '@/stores/useTrackerAuthStore';
 
 import { referencePickerItemKey, type ReferencePickerSelection } from './referencePickerItems';
 
@@ -205,6 +206,11 @@ export async function resolveComposerReferences(
     selections: readonly ReferencePickerSelection[],
     deps: ReferenceResolveDeps,
 ): Promise<ResolvedReferences> {
+    const { obsolete, stop } = watchTrackerDisconnects(selections.flatMap((selection) => (
+        selection.source === 'tracker'
+            ? [{ key: referencePickerItemKey(selection), provider: selection.provider, instance: selection.item.instance }]
+            : []
+    )));
     const outcomes = await Promise.all(selections.map(async (selection) => {
         try {
             return { selection, reference: await resolveOne(selection, deps), error: null };
@@ -212,14 +218,22 @@ export async function resolveComposerReferences(
             return { selection, reference: null, error: error instanceof Error ? error.message : String(error) };
         }
     }));
+    stop();
     const result: ResolvedReferences = { references: [], failures: [] };
     for (const outcome of outcomes) {
-        if (outcome.reference) {
+        const { selection } = outcome;
+        if (selection.source === 'tracker' && obsolete.has(referencePickerItemKey(selection))) {
+            result.failures.push({
+                key: referencePickerItemKey(selection),
+                label: selectionLabel(selection),
+                error: `${deps.trackerName(selection.provider)} is not connected`,
+            });
+        } else if (outcome.reference) {
             result.references.push(outcome.reference);
         } else {
             result.failures.push({
-                key: referencePickerItemKey(outcome.selection),
-                label: selectionLabel(outcome.selection),
+                key: referencePickerItemKey(selection),
+                label: selectionLabel(selection),
                 error: outcome.error ?? '',
             });
         }
