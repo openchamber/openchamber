@@ -743,7 +743,7 @@ The panel can start the service through `serviceRequest`. A service-only declara
 
 | Request | Returns |
 | --- | --- |
-| `GET /api/session` | Sessions, with OpenCode's filters and paging, such as `parentID` for a session's subagents |
+| `GET /api/session` | Sessions, with OpenCode's filters and paging, such as `parentID` for a session's subagents. A page over `GUEST_REQUEST_RESPONSE_MAX` omits heavy fields such as `revert.files`, `revert.snapshot` and `permissions` to fit; read `GET /api/session/<sessionID>` for the full record |
 | `GET /api/session/active` | Sessions running right now |
 | `GET /api/session/<sessionID>` | One session |
 | `GET /api/session/<sessionID>/message` | A session's messages, with tool calls |
@@ -774,7 +774,7 @@ const sessions = await client.session.list();
 
 Missing environment variables are a failure. Do not discover or start another OpenCode server as a fallback.
 
-Requests carry only the path, the query and `Accept`. Each request goes to the OpenCode selected when it arrives and makes one upstream request. Redirects are not followed. Responses keep OpenCode's HTTP status and body, with no extra envelope. WebSockets are unsupported.
+Requests carry only the path, the query and `Accept`. Each request goes to the OpenCode selected when it arrives and makes one upstream request. Redirects are not followed. Responses keep OpenCode's HTTP status and body, with no extra envelope; only a session list over the size limit is trimmed, as the table above says. WebSockets are unsupported.
 
 ### Lifetime and failures
 
@@ -784,7 +784,7 @@ When the host moves to another OpenCode, new requests go there and a stream stil
 
 The host rechecks approval and extension policy on every request and on every chunk of a response, so a stream closes at its next chunk once approval is gone, an administrator's policy change included. Missing or revoked authorization, unlisted requests and an unavailable OpenCode fail explicitly. OpenCode's HTTP failures keep their status and body; a stream failure after headers closes the stream. No failure becomes an empty successful response.
 
-Each response, the event stream included, is limited to `GUEST_REQUEST_RESPONSE_MAX` bytes, so a long-lived event subscription has to reconnect. OpenCode inactivity is limited to `GUEST_REQUEST_TIMEOUT_MS`. Exceeding either limit terminates the transfer.
+Each response, the event stream included, is limited to `GUEST_REQUEST_RESPONSE_MAX` bytes, so a long-lived event subscription has to reconnect. Finite responses over the limit answer `502` with code `RESPONSE_TOO_LARGE` before writing a body; an oversized or interrupted event stream terminates the transfer. Finite responses are buffered by the host, and when too many large ones are in progress at once a further read answers `503` with code `TOO_MANY_READS`; retry it once others finish. OpenCode inactivity is limited to `GUEST_REQUEST_TIMEOUT_MS`. A service that stops reading a finite response loses the connection within twice that time.
 
 Web and Electron desktop use the connected OpenChamber backend in direct and relay modes. The connection stays on loopback between that backend and its service and is unavailable through UI APIs, relay routes or tunnels. VS Code keeps the guest catalog unsupported. Hosted mobile and Capacitor mobile load the catalog from the backend they are connected to and do not spawn services: a service and its connection stay on that backend.
 
