@@ -191,6 +191,7 @@ mock.module('@/components/sections/shared/SettingsSection', () => ({
     <div>{label}{children}</div>
   ),
   SETTINGS_HELPER_CLASS: '',
+  SETTINGS_NUMBER_UNIT_CLASS: '',
   SETTINGS_SELECT_ROW_TRIGGER_CLASS: '',
   SETTINGS_OPTION_STACK_CLASS: '',
   SettingsChipGroup: () => null,
@@ -215,6 +216,7 @@ mock.module('@/components/ui/select', () => ({
   ),
   SelectContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SelectItem: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  SelectSeparator: () => null,
   SelectTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SelectValue: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
 }));

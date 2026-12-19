@@ -549,7 +549,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'sessions',
     titleKey: 'settings.openchamber.defaults.compaction.buffer',
     descriptionKey: 'settings.openchamber.defaults.compaction.bufferInfo',
-    keywords: ['compaction', 'compact', 'buffer', 'threshold', 'context limit', 'context window', 'summary', 'tokens'],
+    keywords: ['compaction', 'compact', 'compact at', 'buffer', 'threshold', 'percentage', 'context limit', 'context window', 'summary', 'tokens'],
   },
   {
     id: 'sessions.compaction-keep',
