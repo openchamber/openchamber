@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { createWindowsAppDiscovery } from './windows-app-discovery.mjs';
@@ -13,11 +16,11 @@ const ON_PATH = new Map([
 
 // A child-process runner that answers on a later turn of the event loop, the
 // way execFile does, and records every program it was asked to run.
-const createRunner = (calls) => async (file, args) => {
+const createRunner = (calls, onPath = ON_PATH) => async (file, args) => {
   calls.push(file === 'where.exe' ? args[0] : file);
   await new Promise((resolve) => setImmediate(resolve));
   if (file === 'where.exe') {
-    const resolved = ON_PATH.get(args[0]);
+    const resolved = onPath.get(args[0]);
     if (!resolved) throw Object.assign(new Error('not found'), { code: 1 });
     return { stdout: `${resolved}\r\n` };
   }
@@ -42,6 +45,52 @@ test('lists installed apps with icons from async lookups', async () => {
     'data:icon,C:\\Tools\\wt.exe',
     'data:icon,C:\\Tools\\VS Code\\Code.exe',
   ]);
+});
+
+test('Open In finds and launches Antigravity and Antigravity IDE separately or together', async (t) => {
+  const app = { appId: 'antigravity', appName: 'Antigravity', dir: 'antigravity' };
+  const ide = { appId: 'antigravity-ide', appName: 'Antigravity IDE', dir: 'Antigravity IDE' };
+  const onPath = new Map([['AntigravityIDE.exe', 'C:\\Tools\\AntigravityIDE.exe']]);
+  for (const installed of [[app], [ide], [app, ide]]) {
+    const local = await mkdtemp(path.join(os.tmpdir(), 'oc-apps-'));
+    t.after(() => rm(local, { recursive: true, force: true }));
+    const discovery = createWindowsAppDiscovery({
+      run: createRunner([], onPath),
+      getFileIcon: fakeIcon,
+      env: { ...TEST_ENV, LOCALAPPDATA: local },
+    });
+    const executable = ({ dir, appName }) => path.join(local, 'Programs', dir, `${appName}.exe`);
+    for (const product of installed) {
+      const program = executable(product);
+      await mkdir(path.dirname(program), { recursive: true });
+      await writeFile(program, '');
+    }
+    const apps = await discovery.buildWindowsInstalledApps([app.appName, ide.appName]);
+    assert.deepEqual(apps, installed.map((product) => ({
+      name: product.appName, iconDataUrl: `data:icon,${executable(product)}`,
+    })));
+    for (const product of [app, ide]) {
+      const { appName, appId } = product;
+      const projectPath = 'C:\\my project';
+      const specs = await discovery.buildWindowsOpenProjectSpecs({ appId, appName, projectPath });
+      assert.deepEqual(specs, installed.includes(product) ? [{ program: executable(product), args: [projectPath] }] : []);
+    }
+  }
+});
+
+test('Open In finds Antigravity IDE on PATH with spaces in the executable name', async () => {
+  const ideExecutable = 'C:\\Tools\\Antigravity IDE\\Antigravity IDE.exe';
+  const onPath = new Map([...ON_PATH, ['Antigravity IDE.exe', ideExecutable]]);
+  const calls = [];
+  const discovery = createWindowsAppDiscovery({
+    run: createRunner(calls, onPath),
+    getFileIcon: fakeIcon,
+    env: TEST_ENV,
+  });
+  const filePath = 'C:\\work\\a file.txt';
+  const specs = await discovery.buildWindowsOpenFileSpecs({ appId: 'antigravity-ide', appName: 'Antigravity IDE', filePath });
+  assert.deepEqual(specs, [{ program: ideExecutable, args: [filePath] }]);
+  assert.deepEqual(calls, ['Antigravity IDE.exe']);
 });
 
 test('scans that overlap ask PowerShell for Windows Terminal once', async () => {

@@ -297,7 +297,7 @@ const GITHUB_FEATURE_REQUEST_URL = 'https://github.com/openchamber/openchamber/i
 const DISCORD_INVITE_URL = 'https://discord.gg/ZYRSdnwwKA';
 const INSTALLED_APPS_CACHE_TTL_SECS = 60 * 60 * 24;
 const INSTALLED_APPS_CACHE_FILE = 'discovered-apps.json';
-const INSTALLED_APPS_CACHE_VERSION = 3;
+const INSTALLED_APPS_CACHE_VERSION = 4;
 const LINUX_DESKTOP_ENTRIES_CACHE_TTL_MS = 30_000;
 const { autoUpdater } = updaterPkg;
 
@@ -4080,10 +4080,9 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
         cache = JSON.parse(await fsp.readFile(cachePath, 'utf8'));
       } catch {
       }
-      const cachedApps = Array.isArray(cache?.apps) ? cache.apps : [];
-      const hasCache = Boolean(cache);
-      const isCacheStale = !cache
-        || cache.version !== INSTALLED_APPS_CACHE_VERSION
+      const hasCache = cache?.version === INSTALLED_APPS_CACHE_VERSION;
+      const cachedApps = hasCache && Array.isArray(cache.apps) ? cache.apps : [];
+      const isCacheStale = !hasCache
         || (now - Number(cache.updatedAt || 0)) > INSTALLED_APPS_CACHE_TTL_SECS;
       const refresh = async () => {
         const apps = await buildPlatformInstalledApps(Array.isArray(args.apps) ? args.apps : []);
