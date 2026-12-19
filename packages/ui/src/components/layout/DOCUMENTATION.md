@@ -104,6 +104,12 @@ new-session draft decline it.
 - The running or unread mark sits at the tab's end and takes room only while
   shown. The project icon sits at the start; on hover or keyboard focus the
   close button takes its slot, so the tab reserves no room for a control.
+- While the session or one of its subagents waits for an answer or a
+  permission, the mark and the title text blink (`useWaitingBlink`), on the
+  active tab too. The tab's background, project icon, lead mark and close
+  button stay still, as does an open rename field. Reduced motion keeps the
+  mark and the title steady. The hook sits in the mark and the title, so a
+  tick does not re-render the sortable tab with its menu.
 - A lead session's tab carries the lead's face, the sidebar's lead mark in
   the lead's color (`LeadAvatarIcon`, see the sidebar's *Leads*), between the
   project icon and the title, so the working set shows which of its sessions
