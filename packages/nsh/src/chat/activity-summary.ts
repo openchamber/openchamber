@@ -42,7 +42,7 @@ export type ActivityCounts = {
 export type ToolStates = (partId: string) => string | null;
 
 const json = z.record(z.string(), z.json());
-const stateSchema = z.object({ input: json.optional().catch(undefined), metadata: json.optional().catch(undefined) });
+const stateSchema = z.object({ raw: z.string().nullish(), input: json.optional().catch(undefined), metadata: json.optional().catch(undefined) });
 type ToolState = z.infer<typeof stateSchema>;
 
 export const readToolState = (states: ToolStates, partId: string): ToolState => {

@@ -16,6 +16,12 @@ pub enum Role {
     /// Synthetic, system, shell, compaction and the switch notices: shown as
     /// a notice line, if at all.
     Other,
+    /// A shell command the person ran from the composer.
+    Shell,
+    /// A message the server or the app wrote; `notice` holds it.
+    Notice,
+    /// The session came to rest.
+    Idle,
 }
 
 impl Role {
@@ -24,6 +30,9 @@ impl Role {
             Role::User => "user",
             Role::Assistant => "assistant",
             Role::Other => "other",
+            Role::Shell => "shell",
+            Role::Notice => "notice",
+            Role::Idle => "idle",
         }
     }
 }
@@ -42,6 +51,9 @@ pub struct Message {
     pub finish: Option<String>,
     pub error: Option<String>,
     pub parts: Vec<String>,
+    pub prompt_origin: Option<(String, Option<String>)>,
+    /// The server's message behind a [`Role::Notice`], as JSON.
+    pub notice: Option<String>,
 }
 
 /// What a part is.
@@ -130,6 +142,7 @@ pub struct ToolCall {
     pub name: String,
     pub status: ToolStatus,
     pub input: Value,
+    pub pending_raw: Option<String>,
     pub metadata: Value,
 }
 
@@ -214,11 +227,20 @@ pub fn message_from_json(info: &Value) -> Option<Message> {
     let role = match info.get("role").and_then(Value::as_str)? {
         "user" => Role::User,
         "assistant" => Role::Assistant,
+        "shell" => Role::Shell,
+        "idle" => Role::Idle,
+        "compaction" | "synthetic" | "system" | "skill" | "location-switched" | "agent-switched" | "model-switched" => Role::Notice,
         _ => Role::Other,
     };
     Some(Message {
         id,
         role,
+        notice: (role == Role::Notice).then(|| info.to_string()),
+        prompt_origin: info.pointer("/metadata/openchamber/promptedBy").and_then(|origin| {
+            let id = origin["sessionID"].as_str()?.trim();
+            let title = origin["title"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned);
+            (!id.is_empty()).then(|| (id.to_owned(), title))
+        }),
         created: number(info, &["time", "created"]).unwrap_or(0.0),
         completed: number(info, &["time", "completed"]),
         provider_id: string(info, "providerID"),
@@ -282,6 +304,7 @@ pub fn part_from_json(part: &Value) -> Option<Part> {
                 name: string(part, "tool").unwrap_or_default(),
                 status,
                 input: state.get("input").cloned().unwrap_or(Value::Null),
+                pending_raw: (status == ToolStatus::Pending).then(|| string(&state, "input")).flatten(),
                 metadata: state.get("metadata").cloned().unwrap_or(Value::Null),
             });
         }

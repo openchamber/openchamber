@@ -23,7 +23,7 @@ fn history_row(entry: &Value) -> Message {
             id,
             completed: OptTimestamp::some(info["time"]["completed"].as_i64().unwrap_or(1)),
             parts: Parts::from_vec(parts.iter().filter_map(|part| match part["type"].as_str()? {
-                "text" => Some(Part::Text { text: part["text"].as_str()?.to_owned() }),
+                "text" => Some(Part::Text { text: part["text"].as_str()?.to_owned(), completed: OptTimestamp::NONE }),
                 "reasoning" => Some(Part::Reasoning {
                     text: part["text"].as_str()?.to_owned(),
                     started: part["time"]["start"].as_i64().unwrap_or_default(),

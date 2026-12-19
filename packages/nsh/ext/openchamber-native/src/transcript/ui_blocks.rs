@@ -256,6 +256,11 @@ fn blank(lines: &[&str]) -> bool {
     lines.iter().all(|line| line.trim().is_empty())
 }
 
+/// Whether a text holds a UI block fence (React's `hasUiBlock`).
+pub fn has_ui_block(text: &str) -> bool {
+    fence_ui_blocks(text, false).contains("openui-lang oc-ui-block:")
+}
+
 /// `text` with every UI block as an `openui-lang` fence that names its
 /// place and whether it is complete: closed, or `live` is off. The text as
 /// it is when it holds no block.

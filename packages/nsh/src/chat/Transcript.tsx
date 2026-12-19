@@ -2,6 +2,7 @@ import { cleanup, effect, List, signal, untracked, View } from "nsh";
 import type { Accessor, JSX, ListRef, ScrollEvent, ViewRef } from "nsh";
 import { Perf } from "openchamber-native";
 
+import { openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { useUIStore } from "@/stores/useUIStore";
 import { useGuestSelectionActions } from "./live-selection";
 
@@ -13,6 +14,7 @@ import { ChatHistoryHeader } from "../ui/chat-history-header";
 import { holdMatchInMiddle } from "./match-hold";
 import { ANCHOR_HOLD_MAX_FRAMES, ANCHOR_HOLD_STABLE_FRAMES } from "./open-position";
 import type { ListPosition, RowAnchor } from "./open-position";
+import { NoticeRow } from "./NoticeRow";
 import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
@@ -26,6 +28,7 @@ const asGroup = (row: Row) => (row.kind === "group" ? row : null);
 const asTool = (row: Row) => (row.kind === "tool" ? row : null);
 const asReasoning = (row: Row) => (row.kind === "reasoning" ? row : null);
 const asText = (row: Row) => (row.kind === "text" ? row : null);
+const asNotice = (row: Row) => (row.kind === "notice" ? row : null);
 const asPage = (row: Row) => (row.kind === "page" ? row : null);
 const asFooter = (row: Row) => (row.kind === "footer" ? row : null);
 
@@ -117,6 +120,10 @@ export function Transcript(props: {
   const pageRuntimeGeneration = signal(0);
   cleanup(subscribeRuntimeEndpointChanged(() => pageRuntimeGeneration.update((value) => value + 1)));
   const history = props.history;
+  const openNoticeSession = (sessionId: string) => {
+    if (props.openSession) props.openSession(sessionId, null);
+    else void openSessionLink(sessionId, null);
+  };
   const guests = props.selectionMenu ? useGuestSelectionActions() : null;
   const selectionMenu = props.selectionMenu && guests
     ? {
@@ -412,11 +419,12 @@ export function Transcript(props: {
               directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} />}</If>
             <If when={asTool(row())}>{(r) => (
               <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
-                openSession={props.openSession} onToggle={() => store.toggle(r())} />
+                sessionID={() => store.session()?.id ?? ""} openSession={props.openSession} onToggle={() => store.toggle(r())} />
             )}</If>
             <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => store.toggle(r())} />}</If>
             <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={store.select} selectionMenu={selectionMenu} uiBlocks={uiBlocks}
               selection={props.selectionOf && r().opensAnswer ? () => props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : undefined} />}</If>
+            <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} />}</If>
             <If when={asPage(row())}>{(r) => (
               <Each
                 of={[{ key: JSON.stringify([pageRuntimeGeneration(), store.session()?.id, r().key]), row: r() }]}

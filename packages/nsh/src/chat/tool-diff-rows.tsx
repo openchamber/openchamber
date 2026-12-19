@@ -1,0 +1,113 @@
+import { computed, effect, signal, View } from "nsh";
+import { ToolDiff, Transcript as NativeTranscript } from "openchamber-native";
+
+import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPaths";
+import { directoryKeyOn, locationOf } from "@/lib/locations/location";
+import { toAbsoluteFilePath } from "@/lib/path-utils";
+import { useUIStore } from "@/stores/useUIStore";
+
+import { t } from "../lib/i18n";
+import { Button } from "../ui/button";
+import { DiffViewToggle, type DiffViewMode } from "../ui/diff-view-toggle";
+import { useMobileAppActions } from "../ui/mobile-app-scope";
+import { Icon, type IconName } from "../ui/icon";
+import { Tooltip } from "../ui/tooltip";
+import { renderPathLikeGitChanges } from "../ui/tool-path-rendering";
+
+type ToolDiffFile = ReturnType<typeof NativeTranscript.diffFiles>[number];
+
+export function useToolDiffMode() {
+  const preferredMode = computed<DiffViewMode>(() =>
+    useUIStore((state) => state.diffLayoutPreference) === "side-by-side" ? "side-by-side" : "unified");
+  const mode = signal(preferredMode());
+  effect(() => { mode.set(preferredMode()); });
+  return mode;
+}
+
+export function ToolDiffActions(props: {
+  partId: string;
+  file?: ToolDiffFile;
+  directory: string;
+  filePanelDirectory?: string;
+  mode: DiffViewMode;
+  onModeChange: (mode: DiffViewMode) => void;
+}) {
+  const mobileActions = useMobileAppActions();
+  const workspace = () => locationOf(props.directory);
+  const absolute = () => toAbsoluteFilePath(workspace().path, props.file?.path ?? "");
+  const panelDirectory = () => props.filePanelDirectory || props.directory;
+  const openFile = () => {
+    const ui = useUIStore.getState();
+    const path = directoryKeyOn(workspace(), absolute());
+    ui.openContextFileAtLine(panelDirectory(), path, props.file?.line || 1, 1);
+    mobileActions()?.openFiles();
+  };
+  const openDiff = () => {
+    const ui = useUIStore.getState();
+    const relative = getRelativePath(absolute(), workspace().path);
+    if (!ui.isMobile) ui.openContextDiff(panelDirectory(), relative);
+    ui.navigateToDiff(relative, false, "working");
+  };
+  const action = (label: string, icon: IconName, onPress: () => void) => (
+    <Tooltip content={label}>
+      <Button variant="ghost" size="icon" class="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+        accessibilityLabel={label} onPress={onPress}>
+        <Icon name={icon} class="size-3.5" />
+      </Button>
+    </Tooltip>
+  );
+  return (
+    <>
+      <DiffViewToggle testID={`tool-diff-${props.partId}-${props.file?.index ?? 0}-mode`}
+        mode={props.mode} onModeChange={props.onModeChange} iconClassName="size-3.5" />
+      <If when={Boolean(props.directory && props.file?.path)}>
+        <If when={!props.file?.deleted}>
+          {action(t("chat.toolPart.openFileAtFirstChange"), "file-edit", openFile)}
+        </If>
+        {action(t("chat.toolPart.openFileDiff"), "git-pull-request", openDiff)}
+      </If>
+    </>
+  );
+}
+
+export function ApplyPatchBody(props: { partId: string; directory: string; filePanelDirectory?: string; files: ToolDiffFile[] }) {
+  const mode = useToolDiffMode();
+  return (
+    <View class="min-w-0 gap-3">
+      <Each of={props.files} key={(file) => file.index}>
+        {(file) => {
+          const workspace = () => locationOf(props.directory);
+          const absolute = () => toAbsoluteFilePath(workspace().path, file().path);
+          const relative = () => getRelativePath(absolute(), workspace().path);
+          return (
+            <View class="min-w-0">
+              <View class="mb-1 min-w-0 flex-row items-center gap-1 py-1">
+                {renderPathLikeGitChanges(relative())}
+                <ToolDiffActions partId={props.partId} file={file()} directory={props.directory}
+                  filePanelDirectory={props.filePanelDirectory} mode={mode()} onModeChange={mode.set} />
+              </View>
+              <ToolDiff partId={props.partId} fileIndex={file().index} split={mode() === "side-by-side"} />
+            </View>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
+export function ToolDiffBody(props: { partId: string; directory: string; filePanelDirectory?: string; file?: ToolDiffFile; mode: DiffViewMode; onModeChange: (mode: DiffViewMode) => void }) {
+  const workspace = () => locationOf(props.directory);
+  const relative = () => props.file?.path ? getRelativePath(toAbsoluteFilePath(workspace().path, props.file.path), workspace().path) : "";
+  return (
+    <View class="min-w-0">
+      {props.file?.path ? (
+        <View class="mb-1 min-w-0 flex-row items-center gap-1 py-1">
+          {renderPathLikeGitChanges(relative())}
+          <ToolDiffActions partId={props.partId} file={props.file} directory={props.directory}
+            filePanelDirectory={props.filePanelDirectory} mode={props.mode} onModeChange={props.onModeChange} />
+        </View>
+      ) : null}
+      <ToolDiff partId={props.partId} split={props.mode === "side-by-side"} />
+    </View>
+  );
+}

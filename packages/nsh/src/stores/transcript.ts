@@ -5,9 +5,11 @@ import { Transcript as NativeTranscript, type MessageShell, type SessionShell, t
 import { findUnreadReply, type RowAnchor } from "../chat/open-position";
 import { promptPreviewsOf, samePromptPreviews, type PromptPreview } from "../chat/prompt-previews";
 import { carryingTurn, reuseRows, splitTurns, turnRows, type Row, type Turn } from "../chat/rows";
+import { finalMessage, isHiddenPrompt, lastTurn, movesTurnBounds } from "../chat/turns";
 import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-source";
 import { createTranscriptSearch } from "./transcript-search";
 import { opencodeClient } from "@/lib/opencode/client";
+import { useUIStore } from "@/stores/useUIStore";
 
 export type TranscriptStore = ReturnType<typeof createTranscriptStore>;
 
@@ -54,8 +56,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   };
   const running = computed(() => busy() && serverActive() !== false);
   const open = signal<ReadonlySet<string>>(new Set());
-  // Groups the reader closed: React opens a turn's activity groups with its fold, so a group is open
-  // unless its key is here (see Expansion in chat/rows.ts).
+  // What the reader closed while it would show by itself (see Expansion in chat/rows.ts).
   const closed = signal<ReadonlySet<string>>(new Set());
   // Live groups the reader expanded past the seven-row preview ("Show less" / "Show N earlier").
   const groupAll = signal<ReadonlySet<string>>(new Set());
@@ -96,8 +97,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     textPartsOf: (messageId) => {
       const at = index.get(messageId);
       if (at === undefined) return [];
-      const texts = messages[at].parts.filter((part) => part.kind === "text").map((part) => part.id);
-      return messages[at].role === "user" ? texts.slice(0, 1) : texts;
+      return messages[at].parts.filter((part) => part.kind === "text").map((part) => part.id);
     },
     countMatches: (partId, terms) => NativeTranscript.countMatches(partId, terms),
   });
@@ -120,15 +120,25 @@ export function createTranscriptStore(source: TranscriptSource) {
     for (const turn of turns) {
       if (turn.user) turnOf.set(turn.user.id, turn.id);
       for (const message of turn.assistant) turnOf.set(message.id, turn.id);
+      for (const notice of [turn.opening, turn.shell, ...(turn.waiting ?? []), ...(turn.inSteps ?? []).map((step) => step.notice)]) {
+        if (notice) turnOf.set(notice.id, turn.id);
+      }
     }
+  };
+
+  const reasoningSettings = () => {
+    const state = useUIStore.getState();
+    return { show: state.showReasoningTraces, collapsible: state.collapsibleThinkingBlocks, expandWhileStreaming: state.expandReasoningWhileStreaming, keepNotes: state.keepStepNotes };
   };
 
   const rowsOf = (turn: Turn, dirty: boolean, last: string | undefined) => {
     const cached = cache.get(turn.id);
     if (cached && !dirty) return cached;
     const working = running();
-    const live = working && (turn.id === last || turn.id === carrying);
-    const fresh = reuseRows(cached ?? [], turnRows(turn, { open: open(), closed: closed(), all: groupAll() }, live, toolStates, working && turn.id === last));
+    const inWorkView = turn.id === last || turn.id === carrying;
+    const live = working && inWorkView && !finalMessage(turn);
+    const expansion = { open: open(), closed: closed(), all: groupAll() };
+    const fresh = reuseRows(cached ?? [], turnRows(turn, expansion, live, toolStates, live && turn.id === last, reasoningSettings(), inWorkView));
     cache.set(turn.id, fresh);
     return fresh;
   };
@@ -182,7 +192,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     indexTurns();
     for (const id of cache.keys()) if (!turnAt.has(id)) cache.delete(id);
     carrying = carryingTurn(turns, running());
-    const last = turns.at(-1)?.id;
+    const last = lastTurn(turns)?.id;
     const next: Row[] = [];
     starts = [];
     for (const turn of turns) {
@@ -208,7 +218,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     }
     if (from === Infinity) return;
     const old = rows();
-    const last = turns.at(-1)?.id;
+    const last = lastTurn(turns)?.id;
     const head = from < starts.length ? starts[from] : old.length;
     const next = old.slice(0, head);
     starts.length = Math.min(starts.length, from);
@@ -228,6 +238,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       const turn = turnId === undefined ? undefined : turns[turnAt.get(turnId) ?? -1];
       if (!turn) return undefined;
       if (turn.user?.id === message.id) turn.user = message;
+      else if (turn.shell?.id === message.id) turn.shell = message;
       else turn.assistant = turn.assistant.map((existing) => (existing.id === message.id ? message : existing));
       return turn.id;
     }
@@ -241,12 +252,8 @@ export function createTranscriptStore(source: TranscriptSource) {
       return turn.id;
     }
     if (message.role !== "assistant") return undefined;
-    let turn = turns.at(-1);
-    if (!turn) {
-      turn = { id: `head:${message.id}`, user: null, assistant: [] };
-      turnAt.set(turn.id, turns.length);
-      turns.push(turn);
-    }
+    const turn = lastTurn(turns);
+    if (!turn) return undefined;
     turn.assistant.push(message);
     turnOf.set(message.id, turn.id);
     return turn.id;
@@ -281,7 +288,15 @@ export function createTranscriptStore(source: TranscriptSource) {
       } else if (change.kind === "message" && change.message) {
         const fresh = !index.has(change.message.id);
         ownParts(change.message);
-        touch(placeMessage(change.message));
+        const message = change.message;
+        const previous = messages[index.get(message.id) ?? -1];
+        const previousLast = lastTurn(turns)?.id;
+        const newest = messages.at(-1);
+        const affectsBoundary = movesTurnBounds(message) || (previous !== undefined && movesTurnBounds(previous))
+          || (fresh && newest !== undefined && movesTurnBounds(newest));
+        touch(placeMessage(message));
+        if (previousLast !== lastTurn(turns)?.id) touch(previousLast);
+        whole ||= affectsBoundary;
         if (fresh && change.message.role === "user" && awaitingPrompt) {
           awaitingPrompt = false;
           sent = change.message.id;
@@ -295,7 +310,9 @@ export function createTranscriptStore(source: TranscriptSource) {
           ? message.parts.map((existing) => (existing.id === part.id ? part : existing))
           : [...message.parts, part];
         partOwners?.set(part.id, message.id);
-        touch(placeMessage({ ...message, parts }));
+        const updated = { ...message, parts };
+        whole ||= isHiddenPrompt(message) !== isHiddenPrompt(updated);
+        touch(placeMessage(updated));
       } else if (change.kind === "removed" && change.message) {
         const removed = change.message.id;
         const turnId = turnOf.get(removed);
@@ -308,7 +325,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       } else if (change.kind === "busy") {
         busy.set(change.busy === true);
         if (change.busy === true) readServerActive();
-        touch(turns.at(-1)?.id);
+        touch(lastTurn(turns)?.id);
       }
     }
     if (whole) rebuildAll();
@@ -346,7 +363,14 @@ export function createTranscriptStore(source: TranscriptSource) {
 
   const followChanges = () => {
     stop?.();
-    stop = source.subscribe(apply);
+    const unsubscribe = source.subscribe(apply);
+    const unsubscribeSettings = useUIStore.subscribe((next, previous) => {
+      if (next.showReasoningTraces !== previous.showReasoningTraces
+        || next.collapsibleThinkingBlocks !== previous.collapsibleThinkingBlocks
+        || next.expandReasoningWhileStreaming !== previous.expandReasoningWhileStreaming
+        || next.keepStepNotes !== previous.keepStepNotes) rebuildAll();
+    });
+    stop = () => { unsubscribe(); unsubscribeSettings(); };
   };
 
   return {
@@ -406,7 +430,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     },
     /** The row that draws a text part, opening its folded turn when needed; -1 when the part has none. */
     rowOfTextPart(messageId: string, partId: string): number {
-      const locate = () => rows().findIndex((row) => (row.kind === "user" || row.kind === "text") && row.partId === partId);
+      const locate = () => rows().findIndex((row) => row.kind === "user" ? row.partIds.includes(partId) : row.kind === "text" && row.partId === partId);
       const row = locate();
       const turnId = turnOf.get(messageId);
       if (row >= 0 || turnId === undefined) return row;
@@ -436,7 +460,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       followChanges();
     },
     toggle(row: Row) {
-      if (row.kind === "group") {
+      if (row.kind === "group" || row.kind === "fold" || row.kind === "reasoning") {
         const nextOpen = new Set(open());
         const nextClosed = new Set(closed());
         if (row.open) {
@@ -471,7 +495,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       const turn = turns[turnAt.get(turnId) ?? -1];
       if (!turn) return;
       next.add(`fold:${turnId}`);
-      for (const row of turnRows(turn, { open: next }, false, toolStates)) {
+      for (const row of turnRows(turn, { open: next }, false, toolStates, false, reasoningSettings())) {
         if (row.kind === "group") {
           next.add(row.key);
           all.add(row.key);

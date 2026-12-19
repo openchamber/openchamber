@@ -104,6 +104,17 @@ impl Transcript {
         store().borrow().prompt_texts()
     }
 
+    /// Final assistant text that may contain a generated result card.
+    pub fn finalized_result_source(part_id: SharedString) -> Option<String> {
+        store::with_part(&part_id, |part| {
+            if part.live || part.ended.is_none() || !matches!(part.kind, model::PartKind::Text | model::PartKind::Reasoning) {
+                return None;
+            }
+            let text = part.text.trim();
+            (text.starts_with('{') || text.starts_with("```")).then(|| text.to_owned())
+        }).flatten()
+    }
+
     /// The inline code of a settled text part, each once, in reading order,
     /// outside links and code blocks: the code TSX checks for file names.
     /// None while the part streams.
@@ -125,7 +136,7 @@ impl Transcript {
     /// in the store.
     pub fn tool_state(part_id: SharedString) -> Option<String> {
         let tool = store::part(&part_id)?.tool?;
-        Some(serde_json::json!({ "callID": tool.call_id, "status": tool.status.name(), "input": tool.input, "metadata": tool.metadata }).to_string())
+        Some(serde_json::json!({ "callID": tool.call_id, "status": tool.status.name(), "input": tool.input, "raw": tool.pending_raw, "metadata": tool.metadata }).to_string())
     }
 
     /// The full command for an expanded shell row, including multiple lines.

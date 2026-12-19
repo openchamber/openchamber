@@ -1,0 +1,1009 @@
+--- a/crates/opencode-kit/src/model/assistant.rs
++++ b/crates/opencode-kit/src/model/assistant.rs
+@@ -13,6 +13,7 @@
+ pub struct AssistantCold {
+     /// Optional provider `native.phase` labels by `parts` index (empty unless the provider sent one).
+     pub text_phases: Vec<(usize, TextPhase)>,
++    pub finish: Option<Box<str>>,
+     pub error: Option<String>,
+     /// The error's details, beside its message in `error`.
+     pub failure: Option<StepError>,
+@@ -27,6 +28,7 @@
+ impl AssistantCold {
+     pub fn is_empty(&self) -> bool {
+         self.text_phases.is_empty()
++            && self.finish.is_none()
+             && self.error.is_none()
+             && self.failure.is_none()
+             && self.retry.is_none()
+@@ -248,6 +250,19 @@
+             self.prune_cold();
+         }
+     }
++
++    pub fn finish(&self) -> Option<&str> {
++        self.cold.as_deref().and_then(|cold| cold.finish.as_deref())
++    }
++
++    pub(super) fn set_finish(&mut self, finish: Option<&str>) {
++        if let Some(finish) = finish {
++            self.cold_mut().finish = Some(finish.into());
++        } else if let Some(cold) = self.cold.as_deref_mut() {
++            cold.finish = None;
++            self.prune_cold();
++        }
++    }
+ 
+     pub fn text_phase(&self, part: usize) -> Option<TextPhase> {
+         self.text_phases().iter().find_map(|&(idx, phase)| (idx == part).then_some(phase))
+--- a/crates/opencode-kit/src/model/cold_chunks.rs
++++ b/crates/opencode-kit/src/model/cold_chunks.rs
+@@ -34,7 +34,7 @@
+ pub const COLD_CHUNK_TARGET_BYTES: usize = 64 * 1024;
+ /// Soft cap when appending a 2nd+ turn so single chunks stay sub-millisecond to unpack.
+ const COLD_CHUNK_MAX_MULTI_BYTES: usize = COLD_CHUNK_TARGET_BYTES * 2;
+-const COLD_VERSION: u8 = 2;
++const COLD_VERSION: u8 = 3;
+ 
+ static LIVE_COLD_USER_COUNT: AtomicUsize = AtomicUsize::new(0);
+ 
+@@ -528,7 +528,7 @@
+ fn write_assistant(w: &mut W, a: &Assistant) {
+     let Assistant { id, completed, parts, cost, tokens, created, first_token, streamed, model, agent, cold } = a;
+     let empty_cold;
+-    let AssistantCold { text_phases, error, failure, retry, changed, tokens_overflow: _ } = match cold.as_deref() {
++    let AssistantCold { text_phases, finish, error, failure, retry, changed, tokens_overflow: _ } = match cold.as_deref() {
+         Some(c) => c,
+         None => { empty_cold = AssistantCold::default(); &empty_cold }
+     };
+@@ -551,6 +551,7 @@
+     w.i(*created); w.oi(first_token.get()); w.oi(streamed.get());
+     write_model(w, model.as_deref()); w.os(agent.as_deref());
+     w.n(changed.len()); for c in changed { w.s(c); }
++    w.os(finish.as_deref());
+ }
+ 
+ fn read_assistant(r: &mut R<'_>) -> Option<Assistant> {
+@@ -580,17 +581,18 @@
+         read_model(r)?, r.os()?.map(|s| intern_agent(&s)),
+     );
+     let changed = (0..r.n()?).map(|_| r.s()).collect::<Option<Vec<_>>>()?;
+-    let mut cold = AssistantCold { text_phases, error, failure, retry, changed, tokens_overflow: None };
++    let finish = r.os()?.map(String::into_boxed_str);
++    let mut cold = AssistantCold { text_phases, finish, error, failure, retry, changed, tokens_overflow: None };
+     let tokens = PackedTokens::pack_with_cold(raw_tokens, &mut cold);
+     Some(Assistant { id, completed, parts, cost, tokens, created, first_token, streamed, model, agent, cold: Assistant::box_cold(cold) })
+ }
+ 
+ fn write_part(w: &mut W, p: &Part) {
+     match p {
+-        Part::Text { text } => { w.push(0); w.s(text); }
++        Part::Text { text, completed } => { w.push(3); w.s(text); w.oi(completed.get()); }
+         Part::Reasoning { text, started, completed } => { w.push(1); w.s(text); w.i(*started); w.oi(completed.get()); }
+         Part::Tool(tool) => {
+-            let ToolPart { id, name, payload, files, status } = &**tool;
++            let ToolPart { id, name, payload, files, status, .. } = &**tool;
+             w.push(2); w.s(id); w.s(name);
+             w.push(match status { ToolStatus::Pending => 0, ToolStatus::Running => 1, ToolStatus::Completed => 2, ToolStatus::Error => 3 });
+             write_files_lossless(w, files.as_deref().unwrap_or(&[])); payload.write_preview(w);
+@@ -600,7 +602,8 @@
+ 
+ fn read_part(r: &mut R<'_>) -> Option<Part> {
+     Some(match r.u8()? {
+-        0 => Part::Text { text: r.s()? },
++        0 => Part::Text { text: r.s()?, completed: OptTimestamp::NONE },
++        3 => Part::Text { text: r.s()?, completed: OptTimestamp::from_option(r.oi()?) },
+         1 => Part::Reasoning { text: r.s()?, started: r.i()?, completed: OptTimestamp::from_option(r.oi()?) },
+         2 => {
+             let id: Box<str> = r.str_slice()?.into();
+@@ -616,7 +619,7 @@
+             let payload = ToolPayload::from_preview(&name, in_raw, meta_raw, content_out, meta_out, err, ran)
+                 .with_timing(start, end);
+             let files = (!files.is_empty()).then(|| files.into_boxed_slice());
+-            Part::Tool(Box::new(ToolPart { id, name, payload, files, status }))
++            Part::Tool(Box::new(ToolPart { id, name, payload, files, status, pending_raw: None }))
+         }
+         _ => return None,
+     })
+--- a/crates/opencode-kit/src/model/mod.rs
++++ b/crates/opencode-kit/src/model/mod.rs
+@@ -424,7 +424,7 @@
+     Error,
+ }
+ 
+-/// Compact boxed payload of [`Part::Tool`] (`56 B` on 64-bit targets).
++/// Compact boxed payload of [`Part::Tool`].
+ #[derive(Clone, Debug)]
+ pub struct ToolPart {
+     pub id: Box<str>,
+@@ -434,6 +434,7 @@
+     /// What the tool returned besides text, such as the image a `read` loaded (`None` when empty).
+     pub files: Option<Box<[Attachment]>>,
+     pub status: ToolStatus,
++    pub pending_raw: Option<Box<String>>,
+ }
+ 
+ impl ToolPart {
+@@ -450,6 +451,13 @@
+             payload,
+             files: (!files.is_empty()).then(|| files.into_boxed_slice()),
+             status,
++            pending_raw: None,
++        }
++    }
++
++    pub(super) fn replace_pending_raw(&mut self, raw: Option<String>) {
++        if self.status == ToolStatus::Pending {
++            self.pending_raw = raw.filter(|raw| !raw.is_empty()).map(Box::new);
+         }
+     }
+ 
+@@ -471,7 +479,7 @@
+ 
+ #[derive(Clone, Debug)]
+ pub enum Part {
+-    Text { text: String },
++    Text { text: String, completed: OptTimestamp },
+     Reasoning { text: String, started: i64, completed: OptTimestamp },
+     Tool(Box<ToolPart>),
+ }
+@@ -491,7 +499,7 @@
+ #[cfg(target_pointer_width = "64")]
+ const _: () = {
+     assert!(size_of::<Part>() <= 40);
+-    assert!(size_of::<ToolPart>() == 56);
++    assert!(size_of::<ToolPart>() <= 64);
+ };
+ 
+ /// The child session a subagent call runs in, once the call names it.
+@@ -511,6 +519,54 @@
+     STORE.get_or_init(Default::default)
+ }
+ 
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct UserTranscript {
++    pub texts: Vec<String>,
++    pub prompt_origin: Option<(String, Option<String>)>,
++}
++
++fn user_transcripts() -> &'static Mutex<HashMap<String, UserTranscript>> {
++    static STORE: OnceLock<Mutex<HashMap<String, UserTranscript>>> = OnceLock::new();
++    STORE.get_or_init(Default::default)
++}
++
++pub fn user_transcript(id: &str) -> UserTranscript {
++    user_transcripts().lock().unwrap_or_else(PoisonError::into_inner).get(id).cloned().unwrap_or_default()
++}
++
++fn project_user_transcript(id: &str, wire: &Value) {
++    let texts: Vec<String> = wire["parts"].as_array().into_iter().flatten()
++        .filter(|part| part["type"] == "text")
++        .filter_map(|part| part["text"].as_str().map(str::to_owned)).collect();
++    let origin = &wire["metadata"]["openchamber"]["promptedBy"];
++    let prompt_origin = origin["sessionID"].as_str().map(str::trim).filter(|id| !id.is_empty()).map(|id| {
++        let title = origin["title"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned);
++        (id.to_owned(), title)
++    });
++    if !texts.is_empty() || prompt_origin.is_some() {
++        user_transcripts().lock().unwrap_or_else(PoisonError::into_inner)
++            .insert(id.to_owned(), UserTranscript { texts, prompt_origin });
++    }
++}
++
++fn synthetic_records() -> &'static Mutex<HashMap<String, Arc<str>>> {
++    static STORE: OnceLock<Mutex<HashMap<String, Arc<str>>>> = OnceLock::new();
++    STORE.get_or_init(Default::default)
++}
++
++/// A synthetic or system message as the server sent it (`text`, `description`, `metadata`, `time`), as JSON.
++pub fn synthetic_record(id: &str) -> Option<Arc<str>> {
++    synthetic_records().lock().unwrap_or_else(PoisonError::into_inner).get(id).cloned()
++}
++
++fn record_synthetic(id: &str, wire: &Value) {
++    let created = wire["time"]["created"].as_i64().or_else(|| wire["eventCreated"].as_i64());
++    let record = serde_json::json!({
++        "text": wire["text"], "description": wire["description"], "metadata": wire["metadata"], "created": created,
++    });
++    synthetic_records().lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_owned(), record.to_string().into());
++}
++
+ /// What the stores beside `Message::User` keep by message id (its files, creation times, mentions,
+ /// path attachments, comments), kept only for the messages `keep` names: an app that lets go of a
+ /// transcript calls it, so those go too. A message parsed again fills them again.
+@@ -526,6 +582,7 @@
+         }
+         dropped |= created.len() != before;
+     }
++    user_transcripts().lock().unwrap_or_else(PoisonError::into_inner).retain(|id, _| keep_live(id));
+     crate::mention::retain_user_messages(&keep_live);
+     crate::quote::retain_user_comments(&keep_live);
+     secret::retain_user_secrets(&keep_live);
+@@ -689,7 +746,7 @@
+     /// buffers without bumping `part_gen` (contents are unchanged).
+     pub(super) fn shrink_settled(&mut self) {
+         for part in &mut self.items {
+-            if let Part::Text { text } | Part::Reasoning { text, .. } = part {
++            if let Part::Text { text, .. } | Part::Reasoning { text, .. } = part {
+                 shrink_string_slack(text);
+             }
+         }
+--- a/crates/opencode-kit/src/model/notice.rs
++++ b/crates/opencode-kit/src/model/notice.rs
+@@ -209,6 +209,7 @@
+ pub(super) fn parse(m: &Value) -> Option<Message> {
+     let id = s(&m["id"]);
+     let kind = kind(m["type"].as_str()?, m)?;
++    if matches!(m["type"].as_str(), Some("synthetic" | "system")) { super::record_synthetic(&id, m); }
+     Some(Message::Notice(Notice { id, kind }))
+ }
+ 
+@@ -243,7 +244,8 @@
+             let is_shell = source == Some("shell")
+                 || (source.is_none() && matches!(&bg, Some(b) if b.kind == super::BackgroundResultKind::Shell));
+             if is_subagent || is_shell {
+-                return finished(m, description, is_subagent, bg.as_ref());
++                // A client that draws its own notices still needs to know the message is here.
++                return finished(m, description, is_subagent, bg.as_ref()).or_else(|| Some(NoticeKind::Text(String::new())));
+             }
+             // Background Code Mode script notice (`timeline-next/row.tsx`, anomalyco/opencode#64741, #64971).
+             let is_codemode = source == Some("codemode")
+@@ -281,7 +283,8 @@
+             }
+             let text = description
+                 .map(str::to_owned)
+-                .or_else(|| bg.as_ref().and_then(super::BackgroundResult::fallback_description))?;
++                .or_else(|| bg.as_ref().and_then(super::BackgroundResult::fallback_description))
++                .unwrap_or_default();
+             NoticeKind::Text(text)
+         }
+         _ => return None,
+@@ -303,6 +306,7 @@
+         "session.synthetic" => kind("synthetic", d)?,
+         _ => return None,
+     };
++    if ty == "session.synthetic" { super::record_synthetic(&id, d); }
+     Some(Notice { id, kind })
+ }
+ 
+--- a/crates/opencode-kit/src/model/parse/mod.rs
++++ b/crates/opencode-kit/src/model/parse/mod.rs
+@@ -65,7 +65,7 @@
+ 
+ fn parse_part(c: &Value) -> Option<Part> {
+     Some(match c["type"].as_str()? {
+-        "text" => Part::Text { text: s(&c["text"]) },
++        "text" => Part::Text { text: s(&c["text"]), completed: OptTimestamp::from_option(c["time"]["completed"].as_i64()) },
+         "reasoning" => Part::Reasoning {
+             text: s(&c["text"]),
+             started: i(&c["time"]["created"]),
+@@ -85,13 +85,17 @@
+                 err,
+                 ran,
+             ).with_timing(c["time"]["ran"].as_i64(), c["time"]["completed"].as_i64());
+-            Part::tool(
++            let mut tool = Part::tool(
+                 c["id"].as_str().unwrap_or(""),
+                 name,
+                 tool_status(&state["status"]),
+                 parse_attachments(content),
+                 payload,
+-            )
++            );
++            if let Part::Tool(tool) = &mut tool {
++                tool.replace_pending_raw(state["input"].as_str().map(str::to_owned));
++            }
++            tool
+         }
+         _ => return None,
+     })
+@@ -101,6 +105,7 @@
+     let id = s(&m["id"]);
+     Some(match m["type"].as_str()? {
+         "user" => {
++            super::project_user_transcript(&id, m);
+             inbox::forget_inbox_payload(&id);
+             let files = super::attachment::parse_transcript_user_files(&m["files"]);
+             if !files.is_empty() {
+@@ -160,13 +165,14 @@
+     let completed = m["time"]["completed"].as_i64();
+     if completed.is_some() {
+         for p in &mut parts {
+-            if let Part::Text { text } | Part::Reasoning { text, .. } = p {
++            if let Part::Text { text, .. } | Part::Reasoning { text, .. } = p {
+                 shrink_string_slack(text);
+             }
+         }
+     }
+     let mut cold = AssistantCold {
+         text_phases,
++        finish: m["finish"].as_str().map(Box::from),
+         error: m["error"]["message"].as_str().map(str::to_owned),
+         failure: StepError::parse(&m["error"]),
+         retry: Retry::parse(&m["retry"]),
+--- a/crates/opencode-kit/src/model/parse/wire.rs
++++ b/crates/opencode-kit/src/model/parse/wire.rs
+@@ -158,7 +158,7 @@
+         }
+     }
+     match ty.as_deref() {
+-        Some("text") => Ok(PartItem(Some((Part::Text { text: text.unwrap_or_default() }, phase)))),
++        Some("text") => Ok(PartItem(Some((Part::Text { text: text.unwrap_or_default(), completed: OptTimestamp::from_option(time["completed"].as_i64()) }, phase)))),
+         Some("reasoning") => Ok(PartItem(Some((
+             Part::Reasoning {
+                 text: text.unwrap_or_default(),
+@@ -184,10 +184,9 @@
+                 st.error,
+                 ran,
+             ).with_timing(time["ran"].as_i64(), time["completed"].as_i64());
+-            Ok(PartItem(Some((
+-                Part::tool(id, &name, status, st.content.files, payload),
+-                None,
+-            ))))
++            let mut tool = Part::tool(id, &name, status, st.content.files, payload);
++            if let Part::Tool(tool) = &mut tool && tool.status == ToolStatus::Pending { tool.replace_pending_raw(crate::json::from_str::<String>(input_str).ok()); }
++            Ok(PartItem(Some((tool, None))))
+         }
+         _ => Ok(PartItem(None)),
+     }
+--- a/crates/opencode-kit/src/model/preview.rs
++++ b/crates/opencode-kit/src/model/preview.rs
+@@ -22,7 +22,7 @@
+ /// First layout version that writes the 1-byte compression codec tag after `count`.
+ const FIRST_CODEC_VERSION: u8 = 7;
+ /// Current layout version written by [`encode`].
+-pub const VERSION: u8 = 8;
++pub const VERSION: u8 = 9;
+ const HEADER_FIXED: usize = 2; // version byte + codec byte (excludes count varint)
+ const CODEC_RAW: u8 = 0;
+ #[cfg(not(target_arch = "wasm32"))]
+@@ -521,6 +521,7 @@
+     for c in changed {
+         w.s(c);
+     }
++    w.os(a.finish());
+ }
+ 
+ fn read_assistant(r: &mut R<'_>, version: u8) -> Option<Assistant> {
+@@ -547,16 +548,18 @@
+         r.os()?.map(|s| intern_agent(&s)),
+     );
+     let changed = (0..r.n()?).map(|_| r.s()).collect::<Option<Vec<_>>>()?;
+-    let mut cold = AssistantCold { text_phases: Vec::new(), error, failure, retry, changed, tokens_overflow: None };
++    let finish = if version >= 9 { r.os()?.map(String::into_boxed_str) } else { None };
++    let mut cold = AssistantCold { text_phases: Vec::new(), finish, error, failure, retry, changed, tokens_overflow: None };
+     let tokens = PackedTokens::pack_with_cold(raw_tokens, &mut cold);
+     Some(Assistant { id, completed, parts: parts.into(), cost, tokens, created, first_token, streamed, model, agent, cold: Assistant::box_cold(cold) })
+ }
+ 
+ fn part(w: &mut W, p: &Part) {
+     match p {
+-        Part::Text { text } => {
++        Part::Text { text, completed } => {
+             w.0.push(0);
+             w.s(text);
++            w.oi(completed.get());
+         }
+         Part::Reasoning { text, started, completed } => {
+             w.0.push(1);
+@@ -584,7 +587,7 @@
+ 
+ fn read_part(r: &mut R<'_>, version: u8) -> Option<Part> {
+     Some(match r.u8()? {
+-        0 => Part::Text { text: r.s()? },
++        0 => Part::Text { text: r.s()?, completed: if version >= 9 { OptTimestamp::from_option(r.oi()?) } else { OptTimestamp::NONE } },
+         1 => Part::Reasoning { text: r.s()?, started: r.i()?, completed: OptTimestamp::from_option(r.oi()?) },
+         2 => {
+             let id: Box<str> = r.str_slice()?.into();
+@@ -599,7 +602,7 @@
+             if version < 6 {
+                 let (files, payload) = read_legacy_tool_payload(r, &name)?;
+                 let files = (!files.is_empty()).then(|| files.into_boxed_slice());
+-                return Some(Part::Tool(Box::new(ToolPart { id, name, payload, files, status })));
++                return Some(Part::Tool(Box::new(ToolPart { id, name, payload, files, status, pending_raw: None })));
+             }
+             let files = read_files(r)?;
+             let in_raw = r.str_slice()?;
+@@ -612,7 +615,7 @@
+             let payload = ToolPayload::from_preview(&name, in_raw, meta_raw, content_out, meta_out, err, ran)
+                 .with_timing(start, end);
+             let files = (!files.is_empty()).then(|| files.into_boxed_slice());
+-            Part::Tool(Box::new(ToolPart { id, name, payload, files, status }))
++            Part::Tool(Box::new(ToolPart { id, name, payload, files, status, pending_raw: None }))
+         }
+         _ => return None,
+     })
+--- a/crates/opencode-kit/src/model/transcript/streaming.rs
++++ b/crates/opencode-kit/src/model/transcript/streaming.rs
+@@ -1,7 +1,7 @@
+ //! Tracks live SSE-opened text and reasoning parts (`packages/client/src/solid/data.ts:616-624`,
+ //! `opencode#68097`).
+ 
+-use std::collections::HashSet;
++use std::collections::{HashMap, HashSet};
+ use std::sync::{Mutex, OnceLock, PoisonError};
+ 
+ use super::super::{Message, Part};
+@@ -11,6 +11,32 @@
+     PARTS.get_or_init(|| Mutex::new(HashSet::new()))
+ }
+ 
++/// What a fetched copy already held of a part beyond the streamed text: those deltas are still on
++/// their way and would repeat it.
++fn snapshot_deltas() -> &'static Mutex<HashMap<(String, bool, usize), String>> {
++    static PARTS: OnceLock<Mutex<HashMap<(String, bool, usize), String>>> = OnceLock::new();
++    PARTS.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++pub(super) fn mark_snapshot_delta(id: &str, text: bool, ordinal: usize, ahead: &str) {
++    let mut pending = snapshot_deltas().lock().unwrap_or_else(PoisonError::into_inner);
++    if pending.len() >= 4096 { pending.clear(); }
++    pending.entry((id.to_owned(), text, ordinal)).or_default().push_str(ahead);
++}
++
++pub(super) fn append_delta(current: &mut String, delta: &str, id: &str, text: bool, ordinal: usize) {
++    let mut pending = snapshot_deltas().lock().unwrap_or_else(PoisonError::into_inner);
++    if pending.is_empty() { current.push_str(delta); return; }
++    let key = (id.to_owned(), text, ordinal);
++    let Some(ahead) = pending.get_mut(&key) else { current.push_str(delta); return; };
++    if ahead.len() > delta.len() && ahead.starts_with(delta) {
++        ahead.drain(..delta.len());
++        return;
++    }
++    current.push_str(delta.strip_prefix(ahead.as_str()).unwrap_or(delta));
++    pending.remove(&key);
++}
++
+ pub(super) fn stream_ordinal(parts: &[Part], is_text: bool, ordinal: Option<usize>) -> usize {
+     ordinal.unwrap_or_else(|| {
+         let kind = |p: &Part| if is_text { matches!(p, Part::Text { .. }) } else { matches!(p, Part::Reasoning { .. }) };
+@@ -19,6 +45,7 @@
+ }
+ 
+ pub(super) fn mark_streaming(mid: &str, is_text: bool, ordinal: usize) {
++    snapshot_deltas().lock().unwrap_or_else(PoisonError::into_inner).remove(&(mid.to_owned(), is_text, ordinal));
+     let mut set = streaming_parts().lock().unwrap_or_else(PoisonError::into_inner);
+     if set.len() >= 4096 {
+         set.clear();
+@@ -40,6 +67,7 @@
+ 
+ pub(super) fn clear_streaming_message(id: &str) {
+     retain_streaming_parts(id, &[]);
++    snapshot_deltas().lock().unwrap_or_else(PoisonError::into_inner).retain(|(mid, _, _), _| mid != id);
+ }
+ 
+ pub(super) fn retain_streaming_parts(id: &str, keep: &[(bool, usize)]) {
+--- a/crates/opencode-kit/src/model/transcript.rs
++++ b/crates/opencode-kit/src/model/transcript.rs
+@@ -7,6 +7,7 @@
+ use serde_json::Value;
+ 
+ use self::streaming::{
++    append_delta, mark_snapshot_delta,
+     clear_streaming_message, clear_streaming_messages, clear_streaming_transcript, is_streaming,
+     mark_streaming, retain_streaming_parts, stream_ordinal, unmark_streaming,
+ };
+@@ -158,13 +159,24 @@
+                     // it empty or short, and taking it would wipe what streamed (and the deltas
+                     // after would run on from nothing). Retain any existing streaming mark only
+                     // for unfinished parts whose local text survived intact (#2482, `opencode#68097`).
++                    let id = &new.id;
+                     new.parts.update_each(|idx, fresh_part| {
+                         let shown = old.parts.get(idx);
+                         match fresh_part {
+-                            Part::Text { text: f } => {
++                            Part::Text { text: f, completed: f_done } => {
+                                 let ord = text_ord;
+                                 text_ord += 1;
+-                                if let Some(Part::Text { text: o }) = shown && o.starts_with(f.as_str()) {
++                                if f_done.get().is_some() { return false; }
++                                let Some(Part::Text { text: o, completed: o_done }) = shown else { return false; };
++                                if o_done.get().is_some() {
++                                    *f = o.clone();
++                                    *f_done = *o_done;
++                                    return true;
++                                }
++                                if both_open && !o.is_empty() && let Some(ahead) = f.strip_prefix(o.as_str()).filter(|ahead| !ahead.is_empty()) {
++                                    mark_snapshot_delta(id, true, ord, ahead);
++                                }
++                                if o.starts_with(f.as_str()) {
+                                     if both_open { keep_streaming.push((true, ord)); }
+                                     if o.len() > f.len() { *f = o.clone(); return true; }
+                                 }
+@@ -173,13 +185,34 @@
+                             Part::Reasoning { text: f, completed: f_done, .. } => {
+                                 let ord = reasoning_ord;
+                                 reasoning_ord += 1;
+-                                if let Some(Part::Reasoning { text: o, completed: o_done, .. }) = shown && o.starts_with(f.as_str()) {
+-                                    if both_open && f_done.is_none() && o_done.is_none() { keep_streaming.push((false, ord)); }
+-                                    if o.len() > f.len() { *f = o.clone(); return true; }
++                                if f_done.is_some() { return false; }
++                                if let Some(Part::Reasoning { text: o, completed: o_done, .. }) = shown {
++                                    if o_done.is_some() { *f = o.clone(); *f_done = *o_done; return true; }
++                                    if both_open && !o.is_empty() && let Some(ahead) = f.strip_prefix(o.as_str()).filter(|ahead| !ahead.is_empty()) {
++                                        mark_snapshot_delta(id, false, ord, ahead);
++                                    }
++                                    if o.starts_with(f.as_str()) {
++                                        if both_open { keep_streaming.push((false, ord)); }
++                                        if o.len() > f.len() { *f = o.clone(); return true; }
++                                    }
++                                }
++                                false
++                            }
++                            Part::Tool(fresh) => {
++                                let Some(Part::Tool(old)) = shown else { return false; };
++                                if fresh.id != old.id { return false; }
++                                if matches!(old.status, ToolStatus::Completed | ToolStatus::Error)
++                                    && matches!(fresh.status, ToolStatus::Pending | ToolStatus::Running)
++                                {
++                                    *fresh = old.clone();
++                                    return true;
++                                }
++                                if fresh.status == ToolStatus::Pending && old.status == ToolStatus::Pending && fresh.pending_raw.is_none() {
++                                    fresh.pending_raw.clone_from(&old.pending_raw);
++                                    return fresh.pending_raw.is_some();
+                                 }
+                                 false
+                             }
+-                            Part::Tool(_) => false,
+                         }
+                     });
+                     for &(idx, phase) in old.text_phases() {
+@@ -304,6 +337,7 @@
+                     }
+                 }
+                 if !files.is_empty() { super::set_user_files(&id, files); }
++                super::project_user_transcript(&id, d);
+                 super::inbox::forget_inbox_payload(&id);
+                 let at = self.messages.len();
+                 set_user_created(&id, d["time"]["created"].as_i64().unwrap_or(now));
+@@ -382,7 +416,9 @@
+                     // A retried step starts again under its own id.
+                     Some((at, a)) => {
+                         clear_streaming_message(&mid);
++                        if started <= a.created { return None; }
+                         a.clear_error_state();
++                        a.set_finish(None);
+                         a.created = started;
+                         a.first_token = OptTimestamp::NONE;
+                         a.streamed = OptTimestamp::NONE;
+@@ -466,14 +502,21 @@
+                 let (msg_at, a) = self.assistant_at(&mid)?;
+                 let is_text = ty == "session.text.started";
+                 let part = if is_text {
+-                    Part::Text { text: String::new() }
++                    Part::Text { text: String::new(), completed: OptTimestamp::NONE }
+                 } else {
+                     Part::Reasoning { text: String::new(), started: now, completed: OptTimestamp::NONE }
+                 };
+                 let at = slot(&a.parts, is_text, ordinal);
+                 let idx = at.unwrap_or(a.parts.len());
+                 match at {
+-                    Some(i) => a.parts.set(i, part),
++                    Some(i) => {
++                        // A repeated start must not clear a part already received live or via history.
++                        if a.parts.get(i).is_some_and(|existing| match existing {
++                            Part::Text { text, completed } | Part::Reasoning { text, completed, .. } => !text.is_empty() || completed.is_some(),
++                            _ => false,
++                        }) { return None; }
++                        a.parts.set(i, part);
++                    }
+                     None => a.push_part(part),
+                 }
+                 let ord = stream_ordinal(&a.parts, is_text, ordinal);
+@@ -488,17 +531,18 @@
+                 let delta = d["delta"].as_str().unwrap_or("");
+                 let want_text = ty == "session.text.delta";
+                 let ord = stream_ordinal(&a.parts, want_text, ordinal);
+-                let at = slot(&a.parts, want_text, ordinal).or_else(|| slot(&a.parts, want_text, None));
++                let at = slot(&a.parts, want_text, ordinal);
+                 match at.and_then(|k| a.parts.get(k).map(|p| (k, p))) {
+-                    Some((k, Part::Text { text })) => {
++                    Some((k, Part::Text { text, completed })) => {
++                        if completed.get().is_some() { return None; }
+                         // A part read mid-stream came back empty and missed earlier deltas; wait
+                         // for `session.text.ended`'s full text (`data.ts:1239`, `opencode#68097`).
+                         if !is_streaming(&mid, want_text, ord) && text.is_empty() {
+                             return None;
+                         }
+                         a.parts.update(k, |part| {
+-                            if let Part::Text { text } = part {
+-                                text.push_str(delta);
++                            if let Part::Text { text, .. } = part {
++                                append_delta(text, delta, &mid, want_text, ord);
+                             }
+                         });
+                     }
+@@ -508,7 +552,7 @@
+                         }
+                         a.parts.update(k, |part| {
+                             if let Part::Reasoning { text, .. } = part {
+-                                text.push_str(delta);
++                                append_delta(text, delta, &mid, want_text, ord);
+                             }
+                         });
+                     }
+@@ -517,7 +561,7 @@
+                             return None;
+                         }
+                         let part = if want_text {
+-                            Part::Text { text: delta.to_owned() }
++                            Part::Text { text: delta.to_owned(), completed: OptTimestamp::NONE }
+                         } else {
+                             Part::Reasoning { text: delta.to_owned(), started: now, completed: OptTimestamp::NONE }
+                         };
+@@ -532,10 +576,11 @@
+                 let want_text = ty == "session.text.ended";
+                 let ord = stream_ordinal(&a.parts, want_text, ordinal);
+                 unmark_streaming(&mid, want_text, ord);
+-                let idx = slot(&a.parts, want_text, ordinal).or_else(|| slot(&a.parts, want_text, None));
++                let idx = slot(&a.parts, want_text, ordinal);
+                 match idx.and_then(|k| a.parts.get(k).map(|p| (k, p))) {
+                     Some((k, Part::Text { .. })) => {
+-                        a.parts.update(k, |part| if let Part::Text { text } = part {
++                        a.parts.update(k, |part| if let Part::Text { text, completed } = part {
++                            *completed = OptTimestamp::some(now);
+                             if let Some(f) = full { *text = f; } else { super::shrink_string_slack(text); }
+                         });
+                         if let Some(phase) = super::TextPhase::parse(&d["native"]["phase"]) {
+@@ -552,7 +597,7 @@
+                         let f = full?;
+                         let idx = a.parts.len();
+                         let part = if want_text {
+-                            Part::Text { text: f }
++                            Part::Text { text: f, completed: OptTimestamp::some(now) }
+                         } else {
+                             Part::Reasoning { text: f, started: now, completed: OptTimestamp::some(now) }
+                         };
+@@ -572,8 +617,11 @@
+                     Some(pi) => {
+                         if ty == "session.tool.called" {
+                             a.parts.update(pi, |part| {
+-                                if let Part::Tool(tool) = part {
++                                if let Part::Tool(tool) = part
++                                    && tool.status == ToolStatus::Pending
++                                {
+                                     tool.status = ToolStatus::Running;
++                                    tool.pending_raw = None;
+                                     // `packages/client/src/solid/data.ts:1254-1261`: record when the tool began running.
+                                     tool.payload.set_called(&tool.name, &d["input"], now, d["eventCreated"].as_i64());
+                                 }
+@@ -597,6 +645,22 @@
+                 }
+                 Some(msg_at)
+             }
++            "session.tool.input.delta" | "session.tool.input.ended" => {
++                let (msg_at, a) = self.assistant_at(&mid)?;
++                let id = d["id"].as_str()?;
++                let final_input = ty == "session.tool.input.ended";
++                let text = d[if final_input { "text" } else { "delta" }].as_str()?;
++                a.parts.update_each(|_, part| {
++                    let Part::Tool(tool) = part else { return false };
++                    if &*tool.id != id || tool.status != ToolStatus::Pending { return false; }
++                    if final_input {
++                        tool.pending_raw = Some(Box::new(text.to_owned()));
++                    } else {
++                        tool.pending_raw.get_or_insert_with(Default::default).push_str(text);
++                    }
++                    true
++                }).then_some(msg_at)
++            }
+             "session.tool.progress" => {
+                 let (msg_at, a) = self.assistant_at(&mid)?;
+                 let id = d["id"].as_str().unwrap_or("");
+@@ -623,6 +687,7 @@
+                     if let Part::Tool(tool) = p
+                         && &*tool.id == id
+                     {
++                        tool.pending_raw = None;
+                         tool.status = if ty == "session.tool.success" { ToolStatus::Completed } else { ToolStatus::Error };
+                         tool.payload.finish_call(
+                             d["metadata"].is_object().then_some(&d["metadata"]),
+@@ -644,6 +709,7 @@
+                 let (msg_at, a) = self.assistant_at(&mid)?;
+                 clear_streaming_message(&mid);
+                 a.completed = OptTimestamp::some(now);
++                a.set_finish(d["finish"].as_str());
+                 a.cost = d["cost"].as_f64().unwrap_or(a.cost);
+                 if d["tokens"].is_object() {
+                     a.set_tokens(Some(Tokens::parse(&d["tokens"])));
+@@ -734,13 +800,13 @@
+     match (a, b) {
+         (None, None) => true,
+         (Some(c), None) | (None, Some(c)) => {
+-            let AssistantCold { text_phases, error, failure, retry, changed, tokens_overflow: _ } = c;
+-            text_phases.is_empty() && error.is_none() && failure.is_none() && retry.is_none() && changed.is_empty()
++            let AssistantCold { text_phases, finish, error, failure, retry, changed, tokens_overflow: _ } = c;
++            text_phases.is_empty() && finish.is_none() && error.is_none() && failure.is_none() && retry.is_none() && changed.is_empty()
+         }
+         (
+-            Some(AssistantCold { text_phases: atp, error: ae, failure: af, retry: ar, changed: ach, tokens_overflow: _ }),
+-            Some(AssistantCold { text_phases: btp, error: be, failure: bf, retry: br, changed: bch, tokens_overflow: _ }),
+-        ) => atp == btp && ae == be && af == bf && ar == br && ach == bch,
++            Some(AssistantCold { text_phases: atp, finish: afn, error: ae, failure: af, retry: ar, changed: ach, tokens_overflow: _ }),
++            Some(AssistantCold { text_phases: btp, finish: bfn, error: be, failure: bf, retry: br, changed: bch, tokens_overflow: _ }),
++        ) => atp == btp && afn == bfn && ae == be && af == bf && ar == br && ach == bch,
+     }
+ }
+ 
+@@ -756,10 +822,10 @@
+ 
+ fn part_eq(a: &Part, b: &Part) -> bool {
+     match (a, b) {
+-        (Part::Text { text: x }, Part::Text { text: y }) => x == y,
++        (Part::Text { text: x, completed: xd }, Part::Text { text: y, completed: yd }) => x == y && xd == yd,
+         (Part::Reasoning { text: xt, started: xs, completed: xc }, Part::Reasoning { text: yt, started: ys, completed: yc }) => xt == yt && xs == ys && xc == yc,
+         (Part::Tool(x), Part::Tool(y)) => {
+-            x.id == y.id && x.name == y.name && x.status == y.status && x.files() == y.files() && x.payload == y.payload
++            x.id == y.id && x.name == y.name && x.status == y.status && x.files() == y.files() && x.payload == y.payload && x.pending_raw == y.pending_raw
+         }
+         _ => false,
+     }
+--- a/crates/opencode-storage/src/native/search/index.rs
++++ b/crates/opencode-storage/src/native/search/index.rs
+@@ -354,7 +354,7 @@
+                 // SEARCH's kinds (`opencode_search::fulltext::Kind`): what the user wrote, what came back.
+                 let (kind, body) = match &msg {
+                     Message::User { text, .. } | Message::Note { text, .. } => ("user", text.clone()),
+-                    Message::Assistant(a) => ("assistant", a.parts.iter().filter_map(|p| match p { Part::Text { text } => Some(text.as_str()), _ => None }).collect::<Vec<_>>().join("\n")),
++                    Message::Assistant(a) => ("assistant", a.parts.iter().filter_map(|p| match p { Part::Text { text, .. } => Some(text.as_str()), _ => None }).collect::<Vec<_>>().join("\n")),
+                     Message::Compaction(c) => ("assistant", c.summary.clone()),
+                     Message::Notice(_) => continue,
+                 };
+--- a/crates/session-view/src/images/viewer.rs
++++ b/crates/session-view/src/images/viewer.rs
+@@ -244,7 +244,7 @@
+                 }
+                 crate::timeline::RowContent::TurnText { message, part, .. } => {
+                     if let Some(opencode_kit::model::Message::Assistant(a)) = t.messages.get(*message)
+-                        && let Some(opencode_kit::model::Part::Text { text: body }) = a.parts.get(*part)
++                        && let Some(opencode_kit::model::Part::Text { text: body, .. }) = a.parts.get(*part)
+                     {
+                         let body = s
+                             .line_hold()
+--- a/crates/session-view/src/line_reveal.rs
++++ b/crates/session-view/src/line_reveal.rs
+@@ -412,7 +412,7 @@
+                         for m in t.messages.iter().rev().take_while(|m| !turn_boundary(m)) {
+                             let opencode_kit::model::Message::Assistant(a) = m else { continue };
+                             for (pi, p) in a.parts.iter().enumerate() {
+-                                if let opencode_kit::model::Part::Text { text } = p
++                                if let opencode_kit::model::Part::Text { text, .. } = p
+                                     && !text.trim().is_empty()
+                                 {
+                                     Hold::mark_seen(&mut seen, &mut seen_order, sid, &a.id, pi);
+@@ -488,7 +488,7 @@
+             for idx in 0..pending.len() {
+                 let (mi, i) = pending[idx];
+                 let Some(opencode_kit::model::Message::Assistant(a)) = t.messages.get(mi) else { continue };
+-                let Some(opencode_kit::model::Part::Text { text }) = a.parts.get(i) else { continue };
++                let Some(opencode_kit::model::Part::Text { text, .. }) = a.parts.get(i) else { continue };
+                 if text.trim().is_empty() {
+                     if let Some(d) = drip.get_mut(sid).and_then(|sm| sm.get_mut(&a.id)).and_then(|p| p.get_mut(&i))
+                         && d.last_len > 0
+--- a/crates/session-view/src/media/turn.rs
++++ b/crates/session-view/src/media/turn.rs
+@@ -61,7 +61,7 @@
+         _ => &[],
+     })
+     .filter_map(|part| match part {
+-        Part::Text { text } => Some(text.as_str()),
++        Part::Text { text, .. } => Some(text.as_str()),
+         _ => None,
+     })
+ }
+--- a/crates/session-view/src/story.rs
++++ b/crates/session-view/src/story.rs
+@@ -316,7 +316,7 @@
+         && let Some(Message::Assistant(a)) = t.messages.last_mut()
+     {
+         a.parts.update_last(|part| {
+-            if let Part::Text { text } = part {
++            if let Part::Text { text, .. } = part {
+                 text.push_str(more);
+             }
+         });
+--- a/crates/session-view/src/timeline/group_hash.rs
++++ b/crates/session-view/src/timeline/group_hash.rs
+@@ -289,7 +289,7 @@
+             (t.payload.summary().input.input_hash, t.payload.summary().metadata_hash).hash(&mut h);
+         }
+         Part::Reasoning { text, started, completed } => (1u8, text, started, completed).hash(&mut h),
+-        Part::Text { text } => (2u8, text).hash(&mut h),
++        Part::Text { text, .. } => (2u8, text).hash(&mut h),
+     }
+     h.finish()
+ }
+@@ -443,7 +443,7 @@
+                         .hash(&mut h);
+                 }
+                 Part::Reasoning { text, started, completed } => (1u8, text, started, completed).hash(&mut h),
+-                Part::Text { text } => {
++                Part::Text { text, .. } => {
+                     let trailing = trailing_from.is_some_and(|from| pi >= from)
+                         && a.text_phase(pi) != Some(TextPhase::Commentary);
+                     if trailing {
+--- a/crates/session-view/src/timeline/parts.rs
++++ b/crates/session-view/src/timeline/parts.rs
+@@ -325,7 +325,7 @@
+ /// The last non-empty assistant `(message, part)` in `t`, computed once per timeline build so
+ /// `footer_text` checks on mounted rows stay `O(1)` instead of scanning `t.messages[message + 1..]`.
+ pub(super) fn last_text_part(t: &Transcript) -> Option<(usize, usize)> {
+-    let text = |p: &Part| matches!(p, Part::Text { text } if !text.trim().is_empty());
++    let text = |p: &Part| matches!(p, Part::Text { text, .. } if !text.trim().is_empty());
+     t.messages.iter().enumerate().rev().find_map(|(mi, m)| match m {
+         Message::Assistant(a) => a.parts.iter().rposition(text).map(|pi| (mi, pi)),
+         _ => None,
+@@ -335,7 +335,7 @@
+ /// Whether part `part` of message `message` is the reply text the turn's footer copies: the
+ /// last text of the last reply with any (`copyContentID`).
+ pub fn footer_text(t: &Transcript, message: usize, part: usize) -> bool {
+-    let text = |p: &Part| matches!(p, Part::Text { text } if !text.trim().is_empty());
++    let text = |p: &Part| matches!(p, Part::Text { text, .. } if !text.trim().is_empty());
+     let Some(Message::Assistant(a)) = t.messages.get(message) else { return false };
+     if a.parts.iter().rposition(text) != Some(part) {
+         return false;
+@@ -347,7 +347,7 @@
+ /// the turn's last reply with any (`session-timeline-row.tsx:310-323`'s `copyContentID`), whose
+ /// footer is its turn's tail, a row of its own under it ([`super::tail::settled_tail`]).
+ pub fn turn_footer_text(t: &Transcript, message: usize, part: usize) -> bool {
+-    let text = |p: &Part| matches!(p, Part::Text { text } if !text.trim().is_empty());
++    let text = |p: &Part| matches!(p, Part::Text { text, .. } if !text.trim().is_empty());
+     let Some(Message::Assistant(a)) = t.messages.get(message) else { return false };
+     if a.parts.iter().rposition(text) != Some(part) {
+         return false;
+@@ -385,7 +385,7 @@
+     } else {
+         visible.len()
+     };
+-    let text = |p: &Part| matches!(p, Part::Text { text } if !text.trim().is_empty());
++    let text = |p: &Part| matches!(p, Part::Text { text, .. } if !text.trim().is_empty());
+     visible.get(..live)?.iter().rposition(|m| matches!(m, Message::Assistant(a) if a.parts.iter().any(text)))
+ }
+ 
+@@ -580,7 +580,7 @@
+ pub(crate) fn last_reply_text(message: &Message) -> Option<&str> {
+     let Message::Assistant(a) = message else { return None };
+     a.parts.iter().rev().find_map(|part| match part {
+-        Part::Text { text } if !text.trim().is_empty() => Some(text.as_str()),
++        Part::Text { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+         _ => None,
+     })
+ }
+--- a/crates/session-view/src/timeline/projection.rs
++++ b/crates/session-view/src/timeline/projection.rs
+@@ -656,7 +656,7 @@
+         crate::sources_chip::hash_assistant_sources(a, h);
+         for p in &a.parts {
+             match p {
+-                Part::Text { text } => {
++                Part::Text { text, .. } => {
+                     // `footer_top(Some(text), sources)` depends only on `ends_with_code` and
+                     // `prose_bottom_trim`, so hashing each once replaces five line scans with one.
+                     (
+--- a/crates/session-view/src/timeline/rhythm.rs
++++ b/crates/session-view/src/timeline/rhythm.rs
+@@ -335,7 +335,7 @@
+         RowContent::Error { .. } => edges(Who::Agent, Item::Line, 0.0),
+         RowContent::TurnText { message, part, .. } => match &t.messages[*message] {
+             Message::Assistant(a) => match a.parts.get(*part) {
+-                Some(Part::Text { text }) => prose(text),
++                Some(Part::Text { text, .. }) => prose(text),
+                 _ => prose(""),
+             },
+             _ => prose(""),
+--- a/crates/session-view/src/timeline/row_build.rs
++++ b/crates/session-view/src/timeline/row_build.rs
+@@ -138,7 +138,7 @@
+             match &self.content {
+                 RowContent::TurnText { message, part, live, pt } => {
+                     if let Message::Assistant(a) = &t.messages[*message]
+-                        && let Some(Part::Text { text: body }) = a.parts.get(*part)
++                        && let Some(Part::Text { text: body, .. }) = a.parts.get(*part)
+                     {
+                         let scan = text_scan(a.part_gen(*part), body, *live);
+                         let may_ui = scan.has(FLAG_UI)
+@@ -706,7 +706,7 @@
+             }
+             RowContent::TurnText { message, part, live, pt } => match &t.messages[*message] {
+                 Message::Assistant(a) => match &a.parts[*part] {
+-                    Part::Text { text: body } => {
++                    Part::Text { text: body, .. } => {
+                         let scan = text_scan(a.part_gen(*part), body, *live);
+                         return self.text_row(s, p, t, *message, *part, body, fade, *live, *pt, footer_text(t, *message, *part), Some(scan));
+                     }
+--- a/crates/session-view/src/timeline/row_height.rs
++++ b/crates/session-view/src/timeline/row_height.rs
+@@ -247,7 +247,7 @@
+         if !s.line_hold().is_empty() && s.line_hold().paced(&t.session, &a.id, *part).is_some() { return None; }
+         if is_turn_text_settling(s, t, *message) { return None; }
+     }
+-    let Part::Text { text: body } = a.parts.get(*part)? else { return None };
++    let Part::Text { text: body, .. } = a.parts.get(*part)? else { return None };
+     let scan = text_scan(a.part_gen(*part), body, false);
+     let mut h = DefaultHasher::new();
+     let hidden_diagram = scan.has(FLAG_FENCE).then(|| s.diagrams().hidden_in(body)).flatten();
+@@ -348,7 +348,7 @@
+         RowContent::TurnText { message, part, live: false, .. } => {
+             if r.streaming || settling_from.is_some_and(|from| *message > from) { return None; }
+             let Message::Assistant(a) = t.messages.get(*message)? else { return None };
+-            let Part::Text { text: body } = a.parts.get(*part)? else { return None };
++            let Part::Text { text: body, .. } = a.parts.get(*part)? else { return None };
+             if body.is_empty() || crate::disclosure::is_shutting(s, &r.key) { return None; }
+             let hold = s.line_hold();
+             if !hold.is_empty() && hold.paced(&t.session, &a.id, *part).is_some() { return None; }
+--- a/crates/session-view/src/timeline/tail.rs
++++ b/crates/session-view/src/timeline/tail.rs
+@@ -581,7 +581,7 @@
+                             a.parts
+                                 .iter()
+                                 .filter_map(|part| match part {
+-                                    Part::Text { text } => Some(text.as_str()),
++                                    Part::Text { text, .. } => Some(text.as_str()),
+                                     _ => None,
+                                 })
+                                 .collect::<Vec<_>>()
+--- a/crates/session-view/src/timeline/turn_cache.rs
++++ b/crates/session-view/src/timeline/turn_cache.rs
+@@ -307,7 +307,7 @@
+     !a.has_error()
+         && a.failure().is_none()
+         && a.retry().is_none()
+-        && matches!(a.parts.last(), Some(Part::Text { text }) if !text.trim().is_empty())
++        && matches!(a.parts.last(), Some(Part::Text { text, .. }) if !text.trim().is_empty())
+ }
+ 
+ fn relocate_rows(rows: &mut [RowSpec], start: usize, from: usize, blocks: usize, frozen_prefix: bool) -> usize {
+--- a/crates/session-view/src/turns/mod.rs
++++ b/crates/session-view/src/turns/mod.rs
+@@ -133,7 +133,7 @@
+             _ => return None,
+         };
+         Some(match (a.parts.get(self.part as usize)?, self.kind) {
+-            (Part::Text { text }, _) => Step::Text { body: text },
++            (Part::Text { text, .. }, _) => Step::Text { body: text },
+             (Part::Reasoning { text, started, completed }, LocKind::Thought(n)) => Step::thought(&a.id, n as usize, text, *started, completed.get()),
+             (Part::Tool(t), LocKind::Change(idx)) => {
+                 Step::Change { msg: &a.id, script: &t.id, index: idx as usize, file: rules::script_change_summary_at(&t.name, &t.status, t.payload.summary(), idx as usize)?, payload: &t.payload }
+@@ -382,7 +382,7 @@
+                 at.push(Loc { entry: mi as u32, part: pi as u32, kind });
+             };
+             match part {
+-                Part::Text { text } => {
++                Part::Text { text, .. } => {
+                     let n = texts;
+                     texts += 1;
+                     // An empty text part shows nothing, live or not: its row arrives with its
+@@ -678,10 +678,10 @@
+     }
+     let slice = &out[start..];
+     let has_answer = parts().any(|(at, p, _)| {
+-        matches!(p, Part::Text { text } if !text.trim().is_empty()) && slice.binary_search(&at).is_err()
++        matches!(p, Part::Text { text, .. } if !text.trim().is_empty()) && slice.binary_search(&at).is_err()
+     });
+     if settled && !has_answer {
+-        let last_visible = parts().rfind(|(_, p, _)| matches!(p, Part::Text { text } if !text.trim().is_empty())).map(|(at, _, _)| at);
++        let last_visible = parts().rfind(|(_, p, _)| matches!(p, Part::Text { text, .. } if !text.trim().is_empty())).map(|(at, _, _)| at);
+         if let Some(answer) = last_visible
+             && let Some(i) = out[start..].iter().position(|t| *t == answer)
+         {
+--- a/crates/session-view/src/working.rs
++++ b/crates/session-view/src/working.rs
+@@ -188,7 +188,7 @@
+         let mut ordinal = None;
+         for part in a.parts.iter().rev() {
+             match part {
+-                Part::Text { text } if text.trim().is_empty() => {}
++                Part::Text { text, .. } if text.trim().is_empty() => {}
+                 Part::Reasoning { text, completed, .. } => {
+                     let ord = ordinal.get_or_insert_with(|| a.parts.iter().filter(|p| matches!(p, Part::Reasoning { .. })).count());
+                     *ord = ord.saturating_sub(1);
+@@ -298,7 +298,7 @@
+         let run_key = vis[run_start].id().to_owned();
+         let reply_id = vis[last_user + 1..].iter().rev().find_map(|m| match m {
+             opencode_kit::model::Message::Assistant(a)
+-                if a.parts.iter().any(|p| matches!(p, opencode_kit::model::Part::Text { text } if !text.trim().is_empty())) =>
++                if a.parts.iter().any(|p| matches!(p, opencode_kit::model::Part::Text { text, .. } if !text.trim().is_empty())) =>
+             {
+                 Some(a.id.clone())
+             }

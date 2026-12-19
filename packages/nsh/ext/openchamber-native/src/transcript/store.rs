@@ -44,8 +44,13 @@ struct Entry {
 pub struct MessageShell {
     /// The message's id.
     pub id: SharedString,
-    /// `"user"`, `"assistant"` or `"other"`.
+    /// `"user"`, `"assistant"`, `"shell"`, `"notice"`, `"idle"` or `"other"`.
     pub role: SharedString,
+    /// Whether the prompt has a visible origin chip, even when its text is invisible.
+    pub prompt_origin_session_id: Option<SharedString>,
+    pub prompt_origin_title: Option<SharedString>,
+    /// The server's message behind a notice, as JSON.
+    pub notice: Option<SharedString>,
     /// When it was created (ms since the epoch).
     pub created: f64,
     /// When the assistant finished it.
@@ -95,6 +100,12 @@ pub struct PartShell {
     /// The start of a reasoning or user text part, on one line, for a
     /// collapsed row (at most 160 characters).
     pub preview: Option<SharedString>,
+    /// Visibility of the complete text, independently of the truncated preview.
+    pub has_visible_text: Option<bool>,
+    /// The answer text draws a UI block (an openui-lang fence).
+    pub has_ui_block: bool,
+    /// Identity of finalized content used by the result-card selector.
+    pub finalized_content: Option<SharedString>,
     /// The text is still arriving.
     pub live: bool,
     /// When it started (ms since the epoch).
@@ -259,6 +270,15 @@ fn shell_of_part(part: &Part, user: bool) -> PartShell {
         deletions,
         has_diff: tool.is_some_and(|tool| tool.patch().is_some()),
         preview: (part.kind == PartKind::Reasoning || user).then(|| preview(&part.text)),
+        has_visible_text: (!part.live && matches!(part.kind, PartKind::Text | PartKind::Reasoning))
+            .then(|| !super::stream_commit::is_invisible_text(&part.text)),
+        has_ui_block: !user && part.kind == PartKind::Text && super::ui_blocks::has_ui_block(&part.text),
+        finalized_content: (!part.live && part.ended.is_some() && part.kind == PartKind::Text).then(|| {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            part.text.hash(&mut hash);
+            format!("{:016x}", hash.finish()).into()
+        }),
         live: part.live,
         started: part.started,
         ended: part.ended,
@@ -280,6 +300,9 @@ impl Store {
         MessageShell {
             id: message.id.clone().into(),
             role: message.role.name().into(),
+            prompt_origin_session_id: message.prompt_origin.as_ref().map(|origin| origin.0.clone().into()),
+            prompt_origin_title: message.prompt_origin.as_ref().and_then(|origin| origin.1.clone()).map(Into::into),
+            notice: message.notice.clone().map(Into::into),
             created: message.created,
             completed: message.completed,
             provider_id: message.provider_id.clone().map(Into::into),
@@ -733,7 +756,7 @@ pub fn apply_live(slot: Slot, messages: Vec<(Message, Vec<Part>)>, busy: bool, u
         events.push(Event::MessageUpdated(message));
         for incoming in parts {
             let streamed = matches!(incoming.kind, PartKind::Text | PartKind::Reasoning);
-            if streamed && let Some(old) = part_in(slot, &incoming.id) && incoming.text.starts_with(&old.text) {
+            if streamed && incoming.live && let Some(old) = part_in(slot, &incoming.id) && old.live && incoming.text.starts_with(&old.text) {
                 if incoming.text.len() > old.text.len() {
                     events.push(Event::TextDelta {
                         part_id: incoming.id.clone(),
@@ -949,6 +972,18 @@ mod tests {
 
     fn assistant(id: &str) -> Message {
         crate::transcript::model::message_from_json(&json!({ "id": id, "role": "assistant", "time": { "created": 3 } })).unwrap()
+    }
+
+    #[test]
+    fn finalized_correction_invalidates_the_part_shell_at_the_same_end_time() {
+        let mut old = text_part("answer", "step", "Old title");
+        old.ended = Some(50.0);
+        let mut corrected = old.clone();
+        corrected.text = "New title".into();
+        assert_ne!(super::shell_of_part(&old, false), super::shell_of_part(&corrected, false));
+        old.live = true;
+        corrected.live = true;
+        assert_eq!(super::shell_of_part(&old, false), super::shell_of_part(&corrected, false));
     }
 
     #[test]

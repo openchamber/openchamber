@@ -48,7 +48,7 @@ fn file_url(part_id: &str) -> String {
 }
 
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nsh_base::text_view::{CustomNode, Inline, Parser, Table as MarkdownTable};
@@ -311,15 +311,54 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     // last committed point (`stream_commit`), not a half-written construct.
     // With UI blocks drawn, their fences are found here (`ui_blocks`).
     let blocks = move || props.render_ui_block.with(Option::is_some);
+    let reveal = signal(None::<SharedString>);
+    let timer = Rc::new(RefCell::new(None::<nsh_core::element::Spawned<()>>));
+    let pending_timer = Rc::clone(&timer);
+    let last_reveal = Rc::new(Cell::new(None::<nsh_core::time::Instant>));
+    let mut_identity = RefCell::new(None::<SharedString>);
+    effect(move || {
+        let id = props.part_id.get();
+        let changed_identity = mut_identity.borrow().as_ref() != Some(&id);
+        if changed_identity {
+            *mut_identity.borrow_mut() = Some(id);
+            last_reveal.set(None);
+        }
+        if let Some(task) = pending_timer.borrow_mut().take() { task.cancel(); }
+        let Some(signals) = signals.get() else { reveal.set(None); return; };
+        let text = signals.text.get();
+        let live = signals.live.get() && matches!(variant().as_ref(), "assistant" | "reasoning");
+        if !live || changed_identity {
+            let visible = if live { SharedString::from(text[..committed_len(&text)].to_owned()) } else { text };
+            last_reveal.set((live && !super::stream_commit::is_invisible_text(&visible)).then(nsh_core::time::Instant::now));
+            reveal.set(Some(visible));
+            return;
+        }
+        let remaining = last_reveal.get().map_or(std::time::Duration::ZERO, |last| {
+            std::time::Duration::from_millis(400).saturating_sub(last.elapsed())
+        });
+        let last = Rc::clone(&last_reveal);
+        let emit = move || {
+            let prefix = &text[..committed_len(&text)];
+            if super::stream_commit::is_invisible_text(prefix) { return; }
+            let shown = reveal.get_untracked();
+            if shown.is_none_or(|shown| prefix != shown.as_ref() && prefix.encode_utf16().count() >= shown.encode_utf16().count()) {
+                last.set(Some(nsh_core::time::Instant::now()));
+                reveal.set(Some(SharedString::from(prefix.to_owned())));
+            }
+        };
+        if remaining.is_zero() { emit(); }
+        else { *pending_timer.borrow_mut() = Some(set_timeout(remaining, emit)); }
+    });
+    cleanup(move || {
+        if let Some(task) = timer.borrow_mut().take() { task.cancel(); }
+    });
     let shown = computed(move || {
         let signals = signals.get()?;
-        let text = signals.text.get();
         let live = signals.live.get();
-        let text = if live && variant().as_ref() == "assistant" {
-            let committed = committed_len(&text);
-            if committed < text.len() { SharedString::from(text[..committed].to_owned()) } else { text }
+        let text = if live && matches!(variant().as_ref(), "assistant" | "reasoning") {
+            reveal.get().unwrap_or_default()
         } else {
-            text
+            signals.text.get()
         };
         if !blocks() {
             return Some(text);

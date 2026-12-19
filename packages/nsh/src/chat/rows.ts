@@ -3,20 +3,32 @@ import { z } from "zod";
 
 import { assistantErrorNotice } from "@/lib/messages/assistantError";
 
-import { executeOutputTruncation, isExecuteTool, isNavigationTool, isShellTool, isTodoWriteTool, toolDescription } from "@/lib/opencode/tools";
+import { readBackgroundShellIDFromMetadata } from "@/lib/opencode/background-shell";
+import { hasMcpAppViews, mcpAppViews, type McpAppView } from "@/lib/opencode/mcp-apps";
+import type { ToolPart, ToolState } from "@/lib/opencode/model";
+import type { PromptOrigin } from "@/lib/opencode/prompt-origin";
+import {
+  executeOutputTruncation, isExecuteTool, isExplorationTool, isFileChangeTool, isNavigationTool, isQuestionTool, isShellTool,
+  isShownInPlace, isSubagentTool, isTodoWriteTool, isWebTool, openChamberToolCall, renderedPage, toolDescription,
+} from "@/lib/opencode/tools";
+import { isInvisibleText } from "@/lib/invisibleText";
 import { readToolState, summarizeActivity, summarizeChanges, type ActivityCounts, type ToolStates } from "./activity-summary";
 import { readShownPage } from "./page-tool";
 import { formatSettledToolDuration } from "../lib/timeFormat";
+import { finalMessage, type Turn } from "./turns";
+
+export { carryingTurn, splitTurns, type Turn } from "./turns";
 
 export type ToolPhase = "explore" | "edit" | "run" | "other";
 
 export type Row =
-  | { kind: "user"; key: string; turnId: string; messageId: string; partId: string | null; blank: boolean; files: PartShell[]; created: number }
+  | { kind: "user"; key: string; turnId: string; messageId: string; partIds: string[]; origin?: PromptOrigin; blank: boolean; files: PartShell[]; created: number }
   | { kind: "fold"; key: string; turnId: string; open: boolean; live: boolean; summary: Summary; hidden: number }
   | { kind: "group"; key: string; turnId: string; depth: number; open: boolean; live: boolean; summary: Summary; more?: { hidden: number; open: boolean }; reads?: Extract<Row, { kind: "tool" }>[] }
-  | { kind: "text"; key: string; turnId: string; depth: number; partId: string; live: boolean; opensAnswer?: boolean }
+  | { kind: "text"; key: string; turnId: string; depth: number; partId: string; live: boolean; finalizedContent?: string; opensAnswer?: boolean }
   | ({ kind: "page"; key: string; turnId: string; partId: string; providerId: string | null; modelId: string | null } & NonNullable<ReturnType<typeof readShownPage>>)
-  | { kind: "reasoning"; key: string; turnId: string; depth: number; partId: string; open: boolean; live: boolean; preview: string }
+  | { kind: "reasoning"; key: string; turnId: string; depth: number; partId: string; open: boolean; inline: boolean; live: boolean; preview: string }
+  | { kind: "notice"; key: string; turnId: string; depth: number; messageId: string; notice: MessageShell }
   | {
       kind: "tool";
       key: string;
@@ -36,6 +48,7 @@ export type Row =
       script?: { preview?: string; truncation: ReturnType<typeof executeOutputTruncation> };
       /** React's tool description beside the title: the questions counter a question row carries. */
       questionCount?: number;
+      mcpApps?: McpAppView[];
     }
   | {
       kind: "footer";
@@ -56,69 +69,130 @@ export type Row =
 
 export type Summary = ActivityCounts;
 
-export type Turn = { id: string; user: MessageShell | null; assistant: MessageShell[] };
-
-const EXPLORE = new Set(["read", "glob", "grep", "list", "lsp", "codesearch"]);
-const WEB = new Set(["webfetch", "websearch"]);
-const EDIT = new Set(["edit", "write", "patch", "apply_patch", "multiedit"]);
-const RUN = new Set(["bash", "shell"]);
-
 export const toolPhase = (tool: string): ToolPhase =>
-  EDIT.has(tool) ? "edit" : RUN.has(tool) ? "run" : EXPLORE.has(tool) || WEB.has(tool) ? "explore" : "other";
+  isFileChangeTool(tool) ? "edit" : isShellTool(tool) ? "run" : isExplorationTool(tool) || isWebTool(tool) ? "explore" : "other";
 
 export const isExpandableTool = (tool: string): boolean => !isNavigationTool(tool);
 
-export function splitTurns(messages: readonly MessageShell[]): Turn[] {
-  const turns: Turn[] = [];
-  let current: Turn | null = null;
-  for (const message of messages) {
-    if (message.role === "user") {
-      current = { id: message.id, user: message, assistant: [] };
-      turns.push(current);
-    } else if (message.role === "assistant") {
-      // React's grouping opens a turn at a user message (or at a notice that opens one), and a reply
-      // that arrives with no open turn is dropped: an assistant-only session draws no transcript at
-      // all, just the header and the composer. NSH used to open a synthetic "head:" turn for it and
-      // draw the whole reply, so a session like ses_d94d2c02 differed between the two apps.
-      if (!current) continue;
-      current.assistant.push(message);
-    }
-  }
-  return turns;
+export type ReasoningSettings = { show: boolean; collapsible: boolean; expandWhileStreaming: boolean; keepNotes: boolean };
+const DEFAULT_REASONING: ReasoningSettings = { show: true, collapsible: true, expandWhileStreaming: false, keepNotes: false };
+
+/** One thing a step draws: a part of it, or a notice that came while it ran. */
+type Item = { messageId: string; part?: PartShell; notice?: MessageShell };
+type Run = { phase: ToolPhase | null; items: Item[] };
+
+const isLive = (part: PartShell) => part.status === "pending" || part.status === "running" || part.status === "started";
+const hasText = (part: PartShell) => part.hasVisibleText ?? (part.live || part.preview == null || !isInvisibleText(part.preview));
+
+function isDrawn(part: PartShell, showReasoning: boolean): boolean {
+  if (part.kind === "text") return hasText(part);
+  if (part.kind === "reasoning") return showReasoning && hasText(part);
+  if (part.kind !== "tool") return false;
+  return isLive(part) || part.started == null || part.ended == null || part.ended >= part.started;
 }
 
-const hasFinalAnswer = (turn: Turn) => {
-  const last = turn.assistant.at(-1);
-  return last?.finish === "stop" && last.parts.some((part) => part.kind === "text");
+function toolPart(part: PartShell, states: ToolStates): ToolPart {
+  const details = readToolState(states, part.id);
+  const input = details.input ?? {};
+  const { metadata } = details;
+  const time = { start: part.started ?? 0, end: part.ended ?? 0 };
+  let state: ToolState;
+  if (part.status === "completed") state = { status: "completed", input, metadata, output: "", time };
+  else if (part.status === "error") state = { status: "error", input, metadata, error: "", time };
+  else if (part.status === "pending") state = { status: "pending", input, raw: details.raw ?? "" };
+  else state = { status: "running", input, metadata, time };
+  return { id: part.id, type: "tool", sessionID: "", messageID: part.messageId, tool: part.tool ?? "", callID: part.id, state };
+}
+
+// packages/ui's isStandalonePart (lib/turns/activityGroups.ts): a call that keeps a row of its own between groups.
+function isStandalone(part: PartShell, states: ToolStates): boolean {
+  const tool = part.tool ?? "";
+  if (isSubagentTool(tool) || isQuestionTool(tool)) return true;
+  if (isFileChangeTool(tool) || isNavigationTool(tool)) return false;
+  const whole = toolPart(part, states);
+  return isShownInPlace(tool, whole.state) || hasMcpAppViews(whole)
+    || (isShellTool(tool) && readBackgroundShellIDFromMetadata("metadata" in whole.state ? whole.state.metadata : undefined) !== undefined);
+}
+
+const MAX_ABSORBED_LOOKUPS = 5;
+
+const mergeNeighbours = (runs: readonly Run[]): Run[] => {
+  const merged: Run[] = [];
+  for (const run of runs) {
+    const previous = merged.at(-1);
+    if (previous && run.phase !== null && previous.phase === run.phase) previous.items.push(...run.items);
+    else merged.push({ phase: run.phase, items: [...run.items] });
+  }
+  return merged;
 };
 
-export function carryingTurn(turns: readonly Turn[], working: boolean): string | undefined {
-  if (!working) return undefined;
-  const last = turns.at(-1);
-  const previous = turns.at(-2);
-  if (!last?.user || !previous || previous.assistant.at(-1)?.finish !== "tool-calls") return undefined;
-  return hasFinalAnswer(last) ? undefined : previous.id;
+// The run that still grows: notices that came after it, and the thoughts around them, do not end it.
+function growingRun(runs: readonly Run[]): number {
+  let index = runs.length - 1;
+  while (index > 0 && runs[index].items.every(({ part, notice }) => notice || part?.kind === "reasoning")) index -= 1;
+  return runs.slice(index + 1).some((run) => run.items.some(({ notice }) => notice)) ? index : runs.length - 1;
 }
 
-const isWork = (part: PartShell) => part.kind === "tool" || part.kind === "reasoning";
-const isQuestionPart = (part: PartShell) => part.kind === "tool" && /question/i.test(part.tool ?? "");
-const isDrawn = (part: PartShell) => part.kind === "text" || part.kind === "tool" || part.kind === "reasoning";
+const absorbLookups = (runs: readonly Run[], live: boolean): Run[] => {
+  const absorbed: Run[] = [];
+  let carried: Item[] = [];
+  const growing = live ? growingRun(runs) : -1;
+  runs.forEach((run, index) => {
+    const previous = absorbed.at(-1);
+    const small = run.phase === "explore" && run.items.filter(({ part }) => part?.kind === "tool").length <= MAX_ABSORBED_LOOKUPS;
+    if (small && runs[index + 1]?.phase === "edit") {
+      carried = run.items;
+      return;
+    }
+    if (small && index !== growing && (previous?.phase === "edit" || previous?.phase === "run")) {
+      previous.items.push(...run.items);
+      return;
+    }
+    absorbed.push({ phase: run.phase, items: [...carried, ...run.items] });
+    carried = [];
+  });
+  return absorbed;
+};
 
-function answerParts(turn: Turn, live: boolean): Set<string> {
-  const last = turn.assistant.at(-1);
-  if (!last) return new Set();
-  if (live && last.completed == null) {
-    const texts = last.parts.filter((part) => part.kind === "text");
-    return new Set(texts.map((part) => part.id));
+// packages/ui's segmentActivity: calls of one kind make a group, a thought joins the group it belongs to, and a
+// few lookups join the edits or commands next to them.
+function activityRuns(items: readonly Item[], live: boolean, standsAlone: (part: PartShell) => boolean): Run[] {
+  const runs: Run[] = [];
+  let thoughts: Item[] = [];
+  const releaseThoughts = () => {
+    for (const thought of thoughts) runs.push({ phase: null, items: [thought] });
+    thoughts = [];
+  };
+  for (const item of items) {
+    const { part } = item;
+    if (part?.kind === "reasoning") {
+      const open = runs.at(-1);
+      if (open && open.phase !== null) open.items.push(item);
+      else thoughts.push(item);
+      continue;
+    }
+    if (part?.kind !== "tool" || standsAlone(part)) {
+      releaseThoughts();
+      runs.push({ phase: null, items: [item] });
+      continue;
+    }
+    const phase = toolPhase(part.tool ?? "");
+    const previous = runs.at(-1);
+    const added = [...thoughts, item];
+    thoughts = [];
+    if (previous && previous.phase !== null && phase === "other") previous.items.push(...added);
+    else if (previous?.phase === "other") {
+      previous.phase = phase;
+      previous.items.push(...added);
+    } else runs.push({ phase, items: added });
   }
-  if (last.finish !== "stop" && last.error == null) return new Set();
-  return new Set(last.parts.filter((part) => part.kind === "text").map((part) => part.id));
+  releaseThoughts();
+  return mergeNeighbours(absorbLookups(mergeNeighbours(runs), live));
 }
 
 export type Expansion = {
   open: ReadonlySet<string>;
-  /** Groups the reader closed. React draws a turn's activity groups expanded once its fold is open, so a
-   *  group is open unless it sits here (its rows are the files it read and the searches it ran). */
+  /** What the reader closed while it would show by itself: the running group, a turn's latest steps. */
   closed?: ReadonlySet<string>;
   /** Live groups the reader opened past the preview ("Show less" / "Show N earlier"). */
   all?: ReadonlySet<string>;
@@ -126,28 +200,6 @@ export type Expansion = {
 
 const LIVE_ITEMS = 6;
 const LIVE_GROUP_ROWS = 7;
-
-type WorkItem = { parts: readonly PartShell[] };
-
-/** Top-level work rows: each text/reasoning part and each run of same-phase tools is one item. */
-function workItems(parts: readonly PartShell[]): WorkItem[] {
-  const items: WorkItem[] = [];
-  let at = 0;
-  while (at < parts.length) {
-    const part = parts[at];
-    if (part.kind !== "tool") {
-      items.push({ parts: [part] });
-      at += 1;
-      continue;
-    }
-    const phase = toolPhase(part.tool ?? "");
-    let end = at + 1;
-    while (end < parts.length && parts[end].kind === "tool" && toolPhase(parts[end].tool ?? "") === phase) end += 1;
-    items.push({ parts: parts.slice(at, end) });
-    at = end;
-  }
-  return items;
-}
 
 const messageErrorSchema = z.object({
   type: z.string(),
@@ -168,64 +220,114 @@ function turnError(message: MessageShell): Extract<Row, { kind: "footer" }>["err
   return notice ? { ...notice, responseBody: error.response?.body.trim() || undefined } : null;
 }
 
-export function turnRows(turn: Turn, expansion: Expansion, live: boolean, states: ToolStates = () => null, isLastTurn = live): Row[] {
+function turnItems(turn: Turn, showReasoning: boolean): Item[] {
+  return turn.assistant.flatMap((message) => {
+    const notices = (at: "before" | "after") => (turn.inSteps ?? [])
+      .filter((placed) => placed.messageId === message.id && placed.at === at)
+      .map(({ notice }): Item => ({ messageId: message.id, notice }));
+    const parts = message.parts.filter((part) => isDrawn(part, showReasoning)).map((part): Item => ({ messageId: message.id, part }));
+    return [...notices("before"), ...parts, ...notices("after")];
+  });
+}
+
+function noticeRow(turnId: string, notice: MessageShell, depth = 0): Row {
+  return { kind: "notice", key: `n:${notice.id}`, turnId, depth, messageId: notice.id, notice };
+}
+
+/**
+ * @param live the session works in this turn
+ * @param isLastTurn the fold says "Working…"
+ * @param inWorkView the newest turn, or the one a prompt cut into: without an answer, its latest steps stay in view
+ */
+export function turnRows(
+  turn: Turn, expansion: Expansion, live: boolean, states: ToolStates = () => null, isLastTurn = live,
+  reasoning: ReasoningSettings = DEFAULT_REASONING, inWorkView = live,
+): Row[] {
   const rows: Row[] = [];
   const turnId = turn.id;
-  if (turn.user) {
-    const text = turn.user.parts.find((part) => part.kind === "text");
+  if (turn.shell) return turn.shell.parts.filter((part) => part.kind === "tool").map((part) => toolRow(turnId, part, 0, expansion, states));
+  if (turn.opening) rows.push(noticeRow(turnId, turn.opening));
+  if (turn.user && !turn.hiddenPrompt) {
+    const texts = turn.user.parts.filter((part) => part.kind === "text" && hasText(part));
     const files = turn.user.parts.filter((part) => part.kind === "file");
-    rows.push({ kind: "user", key: `u:${turn.user.id}`, turnId, messageId: turn.user.id, partId: text?.id ?? null, blank: !text || text.preview === "", files, created: turn.user.created });
+    const origin = turn.user.promptOriginSessionId
+      ? { sessionID: turn.user.promptOriginSessionId, title: turn.user.promptOriginTitle ?? undefined }
+      : undefined;
+    rows.push({ kind: "user", key: `u:${turn.user.id}`, turnId, messageId: turn.user.id, partIds: texts.map((part) => part.id), origin, blank: texts.length === 0, files, created: turn.user.created });
   }
-  const parts = turn.assistant.flatMap((message) => message.parts.filter(isDrawn));
-  const answer = answerParts(turn, live);
+  for (const notice of turn.waiting ?? []) rows.push(noticeRow(turnId, notice));
+
   const pages = new Map<string, Extract<Row, { kind: "page" }>>();
-  let answerOpened = false;
   for (const message of turn.assistant) {
-    const previousCount = pages.size;
     for (const part of message.parts) {
       const page = readShownPage(part, states, live);
       if (!page) continue;
-      const partId = page.part.id;
-      pages.set(partId, {
-        kind: "page", key: `page:${partId}`, turnId, partId, ...page,
+      pages.set(part.id, {
+        kind: "page", key: `page:${part.id}`, turnId, partId: part.id, ...page,
         providerId: message.providerId ?? null, modelId: message.modelId ?? null,
       });
     }
-    if (pages.size !== previousCount) {
-      for (const part of message.parts) if (part.kind === "text") answer.add(part.id);
-    }
   }
-  const work = parts.filter((part) => !answer.has(part.id) && !pages.has(part.id));
-  // React hoists a question tool part out of the turn fold, so it stays a row of its own
-  // with its "Questions asked: N" description instead of disappearing into a live Working… fold.
-  const questions = work.filter(isQuestionPart);
-  const folded = work.filter((part) => !isQuestionPart(part));
-  const items = workItems(folded);
-  // React's unifiedRows: a turn with one top-level item has no fold header.
-  const hasFold = items.length > 1 && folded.some(isWork);
-  const foldKey = `fold:${turnId}`;
-  const foldOpen = expansion.open.has(foldKey);
-  if (hasFold) {
-    if (questions.length > 0) rows.push(...workRows(turnId, workItems(questions), expansion, live, states));
-    const shown = foldOpen ? items : live ? items.slice(-LIVE_ITEMS) : [];
-    rows.push({
-      kind: "fold", key: foldKey, turnId, open: foldOpen, live: live && isLastTurn,
-      summary: summarizeActivity(folded, states), hidden: live ? items.length - shown.length : 0,
-    });
-    rows.push(...workRows(turnId, shown, expansion, live, states));
-  } else {
-    rows.push(...workRows(turnId, workItems(work), expansion, live, states));
+  const items = turnItems(turn, reasoning.show);
+  const standing = new Map<string, boolean>();
+  const standsAlone = (part: PartShell) => {
+    const known = standing.get(part.id);
+    if (known !== undefined) return known;
+    const alone = pages.has(part.id) || isStandalone(part, states);
+    standing.set(part.id, alone);
+    return alone;
+  };
+  const runs = activityRuns(items, live, standsAlone);
+  const growing = live ? growingRun(runs) : -1;
+  const final = finalMessage(turn);
+  // The answer's texts: what its copy button, its footer and its selection mark belong to.
+  const answerMessage = final ?? (live || turn.assistant.at(-1)?.error != null ? turn.assistant.at(-1) : undefined);
+  const answer = new Set(answerMessage?.parts.filter((part) => part.kind === "text").map((part) => part.id));
+  for (const message of turn.assistant) {
+    if (message.parts.some((part) => pages.has(part.id))) for (const part of message.parts) if (part.kind === "text") answer.add(part.id);
   }
-  for (const part of parts) {
+  const shownIds = shownInFold(items, final, states);
+  const answerOpening = items.find(({ part }) => part && answer.has(part.id))?.part?.id;
+
+  // packages/ui's groupedRows: each block is one step of the turn, a group with its calls or the parts that share a row.
+  type Block = { rows: Row[]; messageId?: string; pinned: boolean; note: boolean; group: boolean };
+  const blocks: Block[] = [];
+  const itemRow = ({ part, notice }: Item, depth: number): Row | null => {
+    if (notice) return noticeRow(turnId, notice, depth);
+    if (!part) return null;
     const page = pages.get(part.id);
-    if (page) rows.push(page);
-    else if (answer.has(part.id)) {
-      // React opens the answer's selection checkbox on its first text part
-      // (opensAnswerText), whichever activity row precedes it.
-      rows.push({ kind: "text", key: `t:${part.id}`, turnId, depth: 0, partId: part.id, live: part.live, opensAnswer: !answerOpened });
-      answerOpened = true;
+    if (page) return page;
+    if (part.kind === "text") {
+      return { kind: "text", key: `t:${part.id}`, turnId, depth, partId: part.id, live: part.live, finalizedContent: part.finalizedContent ?? undefined, opensAnswer: part.id === answerOpening };
     }
-  }
+    if (part.kind === "reasoning") {
+      const key = `r:${part.id}`;
+      const inline = !reasoning.collapsible;
+      const open = inline || (expansion.closed?.has(key) !== true && (expansion.open.has(key) || (part.live && reasoning.expandWhileStreaming)));
+      return { kind: "reasoning", key, turnId, depth, partId: part.id, open, inline, live: part.live, preview: part.preview ?? "" };
+    }
+    return toolRow(turnId, part, depth, expansion, states);
+  };
+  runs.forEach((run, index) => {
+    const running = index === growing;
+    if (run.phase !== null && (running || run.items.length > 1)) {
+      blocks.push({ rows: groupRows(turnId, run, expansion, running, states, itemRow), pinned: false, note: false, group: true });
+      return;
+    }
+    for (const item of run.items) {
+      const row = itemRow(item, 0);
+      if (!row) continue;
+      const previous = blocks.at(-1);
+      const note = item.part?.kind === "text";
+      const pinned = item.part !== undefined && shownIds.has(item.part.id);
+      const joins = previous && !previous.group && run.phase === null && previous.messageId === item.messageId && (!reasoning.keepNotes || previous.note === note);
+      if (joins) {
+        previous.rows.push(row);
+        previous.pinned ||= pinned;
+      } else blocks.push({ rows: [row], messageId: run.phase === null ? item.messageId : undefined, pinned, note, group: false });
+    }
+  });
+  rows.push(...foldedRows(turn, blocks, expansion, { live: live && isLastTurn, inWorkView, final, reasoning, items, states }));
   const last = turn.assistant.at(-1);
   if (last && !live && (last.finish === "stop" || last.error != null)) {
     rows.push({
@@ -242,7 +344,7 @@ export function turnRows(turn: Turn, expansion: Expansion, live: boolean, states
       agent: last.agent?.trim() ?? "",
       durationMs: turnDurationMs(turn, last),
       error: turnError(last),
-      changedPaths: summarizeChanges(work.filter((part) => part.kind === "tool"), states).paths,
+      changedPaths: summarizeChanges(items.flatMap(({ part }) => (part?.kind === "tool" ? [part] : [])), states).paths,
     });
   }
   return rows;
@@ -254,44 +356,85 @@ function turnDurationMs(turn: Turn, last: MessageShell): number | null {
   return last.completed - userCreated;
 }
 
-function workRows(turnId: string, items: readonly WorkItem[], expansion: Expansion, live: boolean, states: ToolStates): Row[] {
-  const rows: Row[] = [];
-  const depth = 0;
-  items.forEach((item, index) => {
-    const part = item.parts[0];
-    if (item.parts.length === 1 && part.kind === "text") {
-      rows.push({ kind: "text", key: `t:${part.id}`, turnId, depth, partId: part.id, live: part.live });
-      return;
+const isSettledAsk = (part: ToolPart): boolean => part.state.status !== "running" && part.state.status !== "pending"
+  && openChamberToolCall(part.tool, part.state.input)?.awaitsAnswer === true;
+
+// packages/ui's getShownPages: the pages, cards and UI blocks that stay in view when the turn folds.
+function shownInFold(items: readonly Item[], final: MessageShell | undefined, states: ToolStates): ReadonlySet<string> {
+  const shown = new Set<string>();
+  let previous: "block" | "asked" | "other" | undefined;
+  for (const { messageId, part } of items) {
+    if (part?.kind === "text" && part.hasUiBlock && messageId !== final?.id) {
+      shown.add(part.id);
+      previous = "block";
     }
-    if (item.parts.length === 1 && part.kind === "reasoning") {
-      const key = `r:${part.id}`;
-      rows.push({ kind: "reasoning", key, turnId, depth, partId: part.id, open: expansion.open.has(key), live: part.live, preview: part.preview ?? "" });
-      return;
+    if (part?.kind !== "tool" || isFileChangeTool(part.tool ?? "") || isNavigationTool(part.tool ?? "")) continue;
+    const whole = toolPart(part, states);
+    const asked = isSettledAsk(whole);
+    const inView = !asked && (isShownInPlace(whole.tool, whole.state) || hasMcpAppViews(whole));
+    const continues = asked && (previous === "block" || previous === "asked") && renderedPage(whole.tool, whole.state) !== null;
+    if (!inView && !continues) continue;
+    shown.add(part.id);
+    previous = asked ? "asked" : "other";
+  }
+  return shown;
+}
+
+// packages/ui's groupView: a finished group opens when asked, the running one shows its latest rows until closed.
+function groupRows(turnId: string, run: Run, expansion: Expansion, running: boolean, states: ToolStates, itemRow: (item: Item, depth: number) => Row | null): Row[] {
+  const parts = run.items.flatMap(({ part }) => (part ? [part] : []));
+  const key = `g:${parts[0].id}`;
+  const closed = expansion.closed?.has(key) === true;
+  const open = !closed && (running || expansion.open.has(key));
+  const all = !running || expansion.all?.has(key) === true;
+  const hidden = run.items.length - LIVE_GROUP_ROWS;
+  const more = running && open && hidden > 0 ? { hidden, open: all } : undefined;
+  const reads = !open && run.phase === "explore" ? parts
+    .filter((part) => part.kind === "tool" && part.tool === "read" && part.status === "completed")
+    .map((part) => toolRow(turnId, part, 0, expansion, states))
+    .filter((row): row is Extract<Row, { kind: "tool" }> => row.kind === "tool" && Boolean(row.target)) : undefined;
+  const rows: Row[] = [{ kind: "group", key, turnId, depth: 0, open, live: running, summary: summarizeActivity(parts, states), more, reads }];
+  if (open) {
+    for (const item of all ? run.items : run.items.slice(-LIVE_GROUP_ROWS)) {
+      const row = itemRow(item, 1);
+      if (row) rows.push(row);
     }
-    const run = item.parts;
-    if (run.length > 1) {
-      const key = `g:${run[0].id}`;
-      const liveSegment = live && index === items.length - 1;
-      const allOpen = expansion.all?.has(key) ?? false;
-      const closed = expansion.closed?.has(key) ?? false;
-      // React's groupView: finished groups are open unless the reader closed them; an earlier group
-      // in a live turn stays closed, while the last (running) group previews its latest seven rows.
-      const open = expansion.open.has(key) || (!closed && (!live || liveSegment));
-      const preview = liveSegment && !allOpen && run.length > LIVE_GROUP_ROWS;
-      const more = liveSegment && run.length > LIVE_GROUP_ROWS && open
-        ? { hidden: preview ? run.length - LIVE_GROUP_ROWS : 0, open: allOpen }
-        : undefined;
-      const reads = !open && toolPhase(run[0].tool ?? "") === "explore" ? run
-        .filter((part) => part.kind === "tool" && part.tool === "read" && part.status === "completed")
-        .map((part) => toolRow(turnId, part, 0, expansion, states))
-        .filter((row): row is Extract<Row, { kind: "tool" }> => row.kind === "tool" && Boolean(row.target)) : undefined;
-      rows.push({ kind: "group", key, turnId, depth, open, live: liveSegment, summary: summarizeActivity(run, states), more, reads });
-      if (open) for (const tool of preview ? run.slice(-LIVE_GROUP_ROWS) : run) rows.push(toolRow(turnId, tool, depth + 1, expansion, states));
-    } else {
-      rows.push(toolRow(turnId, part, depth, expansion, states));
-    }
-  });
+  }
   return rows;
+}
+
+// packages/ui's unifiedRows: which steps a turn shows under its "Worked" line.
+function foldedRows(
+  turn: Turn, blocks: readonly { rows: Row[]; messageId?: string; pinned: boolean; note: boolean; group: boolean }[], expansion: Expansion,
+  at: { live: boolean; inWorkView: boolean; final?: MessageShell; reasoning: ReasoningSettings; items: readonly Item[]; states: ToolStates },
+): Row[] {
+  const everything = blocks.flatMap((block) => block.rows);
+  const parts = at.items.flatMap(({ part }) => (part ? [part] : []));
+  const worked = parts.some((part) => (part.kind === "tool" && !isSubagentTool(part.tool ?? "")) || part.kind === "reasoning");
+  if (!worked) return everything;
+  const key = `fold:${turn.id}`;
+  const fold: Extract<Row, { kind: "fold" }> = { kind: "fold", key, turnId: turn.id, open: expansion.open.has(key), live: at.live, summary: summarizeActivity(parts, at.states), hidden: 0 };
+  if (fold.open) return [fold, ...everything];
+  const closed = expansion.closed?.has(key) === true;
+  let notes = 0;
+  const isPinned = blocks.map((block, index) => {
+    if (block.pinned) return true;
+    if (!block.group && (at.final ? block.messageId === at.final.id : index === blocks.length - 1)) return true;
+    const note = at.reasoning.keepNotes && block.note;
+    if (note) notes += 1;
+    return note;
+  });
+  const steps = isPinned.filter((pinned) => !pinned).length;
+  if (!closed && steps + notes <= 1) return everything;
+  const firstShown = !closed && at.inWorkView && !at.final ? steps - LIVE_ITEMS : steps;
+  let step = -1;
+  const shown = blocks.filter((_, index) => {
+    if (isPinned[index]) return true;
+    step += 1;
+    return step >= firstShown;
+  });
+  if (firstShown > 0 && firstShown < steps) fold.hidden = firstShown;
+  return [fold, ...shown.flatMap((block) => block.rows)];
 }
 
 function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expansion, states: ToolStates): Row {
@@ -316,6 +459,7 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
       target = description.value;
     }
   }
+  const apps = part.kind === "tool" && part.status === "completed" && !isFileChangeTool(tool) && !isNavigationTool(tool) ? mcpAppViews(toolPart(part, states)) : [];
   return {
     kind: "tool",
     key,
@@ -336,6 +480,7 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
     open,
     script,
     questionCount,
+    mcpApps: apps.length > 0 ? apps : undefined,
   };
 }
 

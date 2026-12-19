@@ -72,7 +72,7 @@ pub fn text(message: &Message) -> String {
         Message::Assistant(step) => {
             let mut out = String::new();
             for part in step.parts.iter() {
-                if let Part::Text { text } = part {
+                if let Part::Text { text, .. } = part {
                     if !out.is_empty() && !text.is_empty() {
                         out.push_str("\n\n");
                     }
@@ -117,7 +117,7 @@ mod tests {
             completed: OptTimestamp::some(1),
             parts: Parts::from_vec(vec![
                 Part::tool("call", "glob", ToolStatus::Completed, Vec::new(), ToolPayload::default()),
-                Part::Text { text: "Fixture".into() },
+                Part::Text { text: "Fixture".into(), completed: OptTimestamp::some(1) },
             ]),
             ..Assistant::default()
         });

@@ -87,8 +87,12 @@ pub(super) fn mirror_side(from: usize) {
 fn message(message: &KitMessage) -> (Message, Vec<Part>) {
     match message {
         KitMessage::User { id, text } => {
-            let text = text_part(format!("{id}:text:0"), id, text, false);
-            let mut parts = vec![text.clone()];
+            let presentation = model::user_transcript(id);
+            let texts: Vec<&str> = if presentation.texts.is_empty() { vec![text] }
+                else { presentation.texts.iter().map(String::as_str).collect() };
+            let mut parts: Vec<Part> = texts.into_iter().enumerate()
+                .map(|(index, text)| text_part(format!("{id}:text:{index}"), id, text, false))
+                .collect();
             for (index, attachment) in model::user_files(id).iter().enumerate() {
                 parts.push(file_part(format!("{id}:file:{index}"), id, attachment));
             }
@@ -96,6 +100,8 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
                 Message {
                     id: id.clone(),
                     role: Role::User,
+                    prompt_origin: presentation.prompt_origin,
+                    notice: None,
                     created: model::user_created(id).unwrap_or(0) as f64,
                     completed: None,
                     provider_id: None,
@@ -113,18 +119,27 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
             let live = step.completed.is_none() && !step.has_error();
             let completed = step.completed.get().map(|at| at as f64);
             let called_tools = step.parts.iter().any(|part| matches!(part, KitPart::Tool(_)));
-            let finish = step_finish(completed.is_some(), step.has_error(), called_tools).map(str::to_owned);
+            let finish = step.finish().or_else(|| step_finish(completed.is_some(), step.has_error(), called_tools)).map(str::to_owned);
             let model = step.model.as_deref();
             let parts = step
                 .parts
                 .iter()
                 .enumerate()
-                .map(|(index, part)| assistant_part(&step.id, index, part, live))
+                .map(|(index, part)| {
+                    let mut projected = assistant_part(&step.id, index, part, live);
+                    if matches!(projected.kind, PartKind::Text | PartKind::Reasoning) {
+                        projected.ended = projected.ended.or(completed);
+                        if projected.ended.is_some() { projected.live = false; }
+                    }
+                    projected
+                })
                 .collect::<Vec<_>>();
             (
                 Message {
                     id: step.id.clone(),
                     role: Role::Assistant,
+                    prompt_origin: None,
+                    notice: None,
                     created: step.created as f64,
                     completed,
                     provider_id: model.map(|model| model.provider.clone()),
@@ -146,20 +161,63 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
                 parts,
             )
         }
-        KitMessage::Note { id, text, .. } => {
-            let part = text_part(format!("{id}:text:0"), id, text, false);
-            let mut message = other_message(id.clone());
-            message.parts.push(part.id.clone());
-            (message, vec![part])
+        KitMessage::Note { id, step, .. } => {
+            let running = step.completed.is_none();
+            let parts: Vec<Part> = step.parts.iter().enumerate().map(|(index, part)| assistant_part(id, index, part, running)).collect();
+            let mut message = other_message(id.clone(), Role::Shell);
+            message.created = step.created as f64;
+            message.parts = parts.iter().map(|part| part.id.clone()).collect();
+            (message, parts)
         }
-        KitMessage::Compaction(_) | KitMessage::Notice(_) => (other_message(message.id().to_owned()), Vec::new()),
+        KitMessage::Compaction(compaction) => {
+            let mut message = other_message(compaction.id.clone(), Role::Notice);
+            message.created = compaction.created as f64;
+            message.notice = Some(serde_json::json!({
+                "role": "compaction",
+                "status": match compaction.status {
+                    model::CompactionStatus::Completed => "completed",
+                    model::CompactionStatus::Failed => "failed",
+                    model::CompactionStatus::Running => "running",
+                },
+                "summary": compaction.summary,
+                "error": compaction.error.as_ref().map(|(kind, message)| serde_json::json!({ "type": kind, "message": message })),
+            }).to_string());
+            (message, Vec::new())
+        }
+        KitMessage::Notice(notice) => {
+            let role = if matches!(notice.kind, model::NoticeKind::Idle) { Role::Idle } else { Role::Notice };
+            let mut message = other_message(notice.id.clone(), role);
+            message.notice = notice_record(notice);
+            (message, Vec::new())
+        }
     }
 }
 
-fn other_message(id: String) -> Message {
+/// The server's message behind a notice. A transcript drawn from the saved
+/// copy has only what opencode-kit kept of it: enough to place a subagent's
+/// or a command's report, without its text.
+fn notice_record(notice: &model::Notice) -> Option<String> {
+    if let Some(record) = model::synthetic_record(&notice.id) { return Some(record.to_string()); }
+    let model::NoticeKind::Finished(finished) = &notice.kind else { return None };
+    let state = match finished.outcome {
+        model::Outcome::Completed => "completed",
+        model::Outcome::Error => "error",
+        model::Outcome::Cancelled => "cancelled",
+    };
+    let metadata = if finished.subagent {
+        serde_json::json!({ "source": "subagent", "childID": finished.child, "agent": finished.agent, "state": state })
+    } else {
+        serde_json::json!({ "source": "shell", "shellID": finished.shell, "state": state })
+    };
+    Some(serde_json::json!({ "role": "synthetic", "text": "", "description": finished.data, "metadata": metadata }).to_string())
+}
+
+fn other_message(id: String, role: Role) -> Message {
     Message {
         id,
-        role: Role::Other,
+        role,
+        prompt_origin: None,
+        notice: None,
         created: 0.0,
         completed: None,
         provider_id: None,
@@ -208,7 +266,12 @@ fn file_part(id: String, message_id: &str, attachment: &model::Attachment) -> Pa
 
 fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) -> Part {
     match part {
-        KitPart::Text { text } => text_part(format!("{message_id}:text:{index}"), message_id, text, live),
+        KitPart::Text { text, completed } => {
+            let ended = completed.get().map(|at| at as f64);
+            let mut part = text_part(format!("{message_id}:text:{index}"), message_id, text, live && ended.is_none());
+            part.ended = ended;
+            part
+        }
         KitPart::Reasoning { text, started, completed } => Part {
             id: format!("{message_id}:reasoning:{index}"),
             message_id: message_id.to_owned(),
@@ -225,6 +288,7 @@ fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) ->
             let status = tool_status(&tool.status);
             let summary = tool.payload.summary();
             let text = match status {
+                ToolStatus::Pending => tool.pending_raw.as_deref().map_or_else(String::new, |raw| raw.to_owned()),
                 ToolStatus::Error => summary.error().unwrap_or_default().to_owned(),
                 _ => tool.payload.output(&tool.status).unwrap_or_default().to_owned(),
             };
@@ -241,6 +305,7 @@ fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) ->
                     name: tool.name.to_string(),
                     status,
                     input: tool.payload.input(),
+                    pending_raw: tool.pending_raw.as_deref().cloned(),
                     metadata: tool.payload.metadata(),
                 }),
                 name: None,
@@ -252,8 +317,8 @@ fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) ->
 
 /// A completed step's `finish` as OpenCode's message records give it:
 /// `tool-calls` for a step that called tools (the turn goes on with
-/// another step), `stop` for one that ended the turn. opencode-kit keeps
-/// no finish reason, so the step's parts decide. The rows read it: an
+/// another step), `stop` for one that ended the turn. Fall back to the
+/// step's parts when the server did not send a finish reason. The rows read it: an
 /// answer and its footer only follow a step that stopped, and a turn a
 /// prompt cut into between steps keeps its work in view
 /// (`carryingTurn` in `src/chat/rows.ts`).
@@ -280,6 +345,71 @@ mod tests {
     use super::{assistant_part, message, model, step_finish};
     use opencode_kit::model::{Message, Transcript, parse_wire_page, preview};
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_page_read_mid_reply_neither_repeats_nor_drops_streamed_text() {
+        let cases: [(&str, &str, &str, &[&str], &str); 4] = [
+            ("msg_page_behind", "abc", "ab", &["c"], "abcc"),
+            ("msg_page_equal", "ha", "ha", &["ha"], "haha"),
+            ("msg_page_ahead", "ab", "abcd", &["c", "d", "d"], "abcdd"),
+            ("msg_page_inside", "ab", "abc", &["cd", "e"], "abcde"),
+        ];
+        for (id, streamed, snapshot, deltas, expected) in cases {
+            let mut transcript = Transcript { session: "s".into(), ..Transcript::default() };
+            let event = |delta| json!({"assistantMessageID": id, "sessionID": "s", "ordinal": 0, "delta": delta});
+            transcript.apply_from("session.step.started", &event(""), 1);
+            transcript.apply_from("session.text.started", &event(""), 2);
+            transcript.apply_from("session.text.delta", &event(streamed), 3);
+            let page = json!({"id":id,"type":"assistant","time":{"created":1},"content":[{"type":"text","text":snapshot}]});
+            transcript.merge(vec![model::parse_message(&page).unwrap()]);
+            for (at, delta) in deltas.iter().enumerate() {
+                transcript.apply_from("session.text.delta", &event(delta), 4 + at as i64);
+            }
+            let (_, parts) = message(&transcript.messages[0]);
+            assert_eq!(parts[0].text, expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn history_keeps_pending_tool_input_and_finalizes_text_at_step_end() {
+        let raw = serde_json::to_vec(&json!({"data":[{
+            "id":"msg_history_raw", "type":"assistant", "time":{"created":1,"completed":20},
+            "content":[ {"type":"tool", "id":"call_raw", "name":"read", "state":{"status":"pending","input":"prefix"}},
+                        {"type":"text", "text":"{\"subject\":\"Final card\"}"} ]
+        }]})).unwrap();
+        let page = parse_wire_page(&raw).unwrap();
+        let (_, parts) = message(&page.messages[0]);
+        assert_eq!(parts[0].tool.as_ref().unwrap().pending_raw.as_deref(), Some("prefix"));
+        assert_eq!(parts[0].text, "prefix");
+        assert_eq!(parts[1].ended, Some(20.0));
+        assert!(!parts[1].live);
+    }
+
+    #[test]
+    fn wire_transcript_preserves_prompt_parts_and_report_bodies() {
+        let raw = serde_json::to_vec(&json!({ "data": [
+            { "id": "msg_multipart", "type": "user", "text": "First\n\nSecond", "time": { "created": 1 },
+                "parts": [{ "type": "text", "text": "First" }, { "type": "text", "text": "Second" }],
+                "metadata": { "openchamber": { "promptedBy": { "sessionID": "ses_origin" } } } },
+            { "id": "msg_flow", "type": "synthetic", "text": "<openchamber-workflow>Finished workflow</openchamber-workflow>", "time": { "created": 2 },
+                "metadata": { "source": "openchamber-workflow", "runId": "run", "name": "Fixture", "state": "completed" } },
+            { "id": "msg_share", "type": "synthetic", "text": "<openchamber-share-answer>Share answer</openchamber-share-answer>", "time": { "created": 3 },
+                "metadata": { "source": "openchamber-share-answer", "callId": "share", "recipientId": "reader", "label": "Fixture" } }
+        ] })).unwrap();
+        let messages = parse_wire_page(&raw).unwrap().messages;
+        assert_eq!(messages.len(), 3);
+        let (prompt, parts) = message(&messages[0]);
+        assert_eq!(prompt.prompt_origin.as_ref().map(|origin| origin.0.as_str()), Some("ses_origin"));
+        assert_eq!(parts.iter().map(|part| part.text.as_str()).collect::<Vec<_>>(), ["First", "Second"]);
+        for (item, source) in messages[1..].iter().zip(["openchamber-workflow", "openchamber-share-answer"]) {
+            let (row, parts) = message(item);
+            assert_eq!(row.role, crate::transcript::model::Role::Notice);
+            let record: Value = serde_json::from_str(row.notice.as_deref().unwrap()).unwrap();
+            assert_eq!(record["metadata"]["source"], source);
+            assert!(record["text"].as_str().unwrap().starts_with("<openchamber-"));
+            assert!(parts.is_empty());
+        }
+    }
 
     #[test]
     fn a_failed_step_keeps_its_provider_response_in_the_transcript() {

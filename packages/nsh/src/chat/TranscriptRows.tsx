@@ -1,14 +1,16 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
-import { PartImage, PartText, ToolDiff, ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
+import { PartImage, PartText, ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
 
 import { contextPartClipsWhenCollapsed, contextPartsPastCollapse } from "@/components/chat/message/partUtils";
 import { INLINE_TEXT_LINK_STYLE, USER_BUBBLE_TEXT_LINK_CLASS } from "@/components/chat/message/body/userBubbleLinkStyle";
+import { parseGeneratedJsonResult } from "@/components/chat/message/parts/generatedJsonResult";
 import { shownEffortLabel } from "@/components/chat/mobileControlsUtils";
 import { fileWithDiffCommentOrigin } from "@/lib/diffCommentOrigin";
 import { formatFileSize } from "@/lib/fileSize";
 import { directoryKeyOn, locationOf } from "@/lib/locations/location";
 import { toAbsoluteFilePath } from "@/lib/path-utils";
+import { openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { readSourceControlProvider } from "@/lib/source-control/providers/registry";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -20,19 +22,17 @@ import { turnFooterModel } from "../lib/turn-footer-model";
 import { select } from "../state/bind";
 import { codeBlockLineWrap, setCodeBlockLineWrap, setTableCellWrap, tableCellWrap } from "../stores/chat-wrap";
 import type { PartSearchStore } from "../stores/transcript-search";
+import { GeneratedJsonResultCard } from "../ui/generated-json-result-card";
 import { ErrorContent } from "../ui/assistant-message-body";
 import { AssistantTurnFooterFacts } from "../ui/assistant-turn-footer";
-import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { CopyToolOutputButton } from "../ui/copy-tool-output-button";
-import { DiffViewToggle, type DiffViewMode } from "../ui/diff-view-toggle";
 import { OpenSubtaskButton } from "../ui/open-subtask-button";
 import { rowTooltip } from "../ui/row-tooltip";
 import { useMobileAppActions } from "../ui/mobile-app-scope";
 import { Icon, type IconName } from "../ui/icon";
-import { Tooltip } from "../ui/tooltip";
+import { PromptOriginLink } from "../ui/prompt-origin-link";
 import { ToolDuration } from "../ui/tool-duration";
-import { renderPathLikeGitChanges } from "../ui/tool-path-rendering";
 import { resolveToolIcon, TOOL_ICON_CLASS } from "../ui/tool-presentation";
 import { FileTypeIcon } from "../ui/file-type-icon";
 import { isFileChangeTool, isPatchTool, isShellTool, isSubagentTool, isTodoWriteTool, subagentAgent, toolDescription } from "@/lib/opencode/tools";
@@ -49,7 +49,9 @@ import type { PromptContext } from "./message-contexts";
 import { activityLabels, foldTitle, readToolState } from "./activity-summary";
 import type { Row, Summary } from "./rows";
 import { FooterChangedFiles } from "./FooterChangedFiles";
+import { McpAppRow } from "./McpAppRows";
 import { TranscriptToolDetails } from "./TranscriptToolDetails";
+import { useToolDiffMode, ToolDiffActions, ApplyPatchBody, ToolDiffBody } from "./tool-diff-rows";
 import { BlockBody } from "../ui/tool-block-line";
 
 type Of<K extends Row["kind"]> = Extract<Row, { kind: K }>;
@@ -258,7 +260,7 @@ export function UserRow(props: {
     measuredHeights();
     return naturalHeights.get(props.row().messageId) ?? 0;
   };
-  const showsText = () => !props.row().blank || props.contexts().length === 0;
+  const showsText = () => !props.row().blank || (props.contexts().length === 0 && !props.row().origin);
   const truncated = () => showsText() && collapsible() && naturalHeight() > userLineHeight() * 2 + 0.5;
   const collapsed = () => collapsible() && !expanded();
   let textBox: ViewRef | undefined;
@@ -332,9 +334,14 @@ export function UserRow(props: {
             onPress={expandFromText}
           >
             <View class="shrink-0" onLayout={({ bounds }) => measure(bounds.size.height)}>
-              <If when={props.row().partId}>{(partId) => <ChatPartText partId={partId()} variant="user" search={props.search} clip={() => (collapsed() ? textBox : undefined)} />}</If>
+              <Each of={props.row().partIds} key={(partId) => partId}>
+                {(partId) => <ChatPartText partId={partId()} variant="user" search={props.search} clip={() => (collapsed() ? textBox : undefined)} />}
+              </Each>
             </View>
           </View>
+        </If>
+        <If when={props.row().origin}>
+          {(origin) => <PromptOriginLink origin={origin()} openSessionLink={openSessionLink} testID={id("origin")} />}
         </If>
         <If when={showToggle()}>
           <View class="mt-1 flex-row items-center justify-end">
@@ -430,7 +437,7 @@ export function GroupRow(props: { row: () => Of<"group">; onToggle: () => void; 
     <View style={indent(props.row().depth)}>
       <Guides depth={() => props.row().depth} />
       <View class="w-full min-w-0 flex-row items-center gap-1.5">
-        <View role="button" accessibilityState={{ expanded: props.row().open }} onPress={props.onToggle} class={`${FOLD_LINE} flex-1`}>
+        <View role="button" accessibilityState={{ expanded: props.row().open }} onPress={props.onToggle} class={`${FOLD_LINE} ${props.row().more ? "shrink" : "flex-1"}`}>
           <FoldIcon icon={() => GROUP_ICON[activityKind(props.row().summary)]} open={() => props.row().open} />
           <ActivityDescription summary={() => props.row().summary} />
         </View>
@@ -474,107 +481,9 @@ function ExpandedShell(props: { row: () => Of<"tool"> }) {
   );
 }
 
-type ToolDiffFile = ReturnType<typeof NativeTranscript.diffFiles>[number];
-
-function useToolDiffMode() {
-  const preferredMode = computed<DiffViewMode>(() =>
-    useUIStore((state) => state.diffLayoutPreference) === "side-by-side" ? "side-by-side" : "unified");
-  const mode = signal(preferredMode());
-  effect(() => { mode.set(preferredMode()); });
-  return mode;
-}
-
-function ToolDiffActions(props: {
-  partId: string;
-  file?: ToolDiffFile;
-  directory: string;
-  filePanelDirectory?: string;
-  mode: DiffViewMode;
-  onModeChange: (mode: DiffViewMode) => void;
-}) {
-  const mobileActions = useMobileAppActions();
-  const workspace = () => locationOf(props.directory);
-  const absolute = () => toAbsoluteFilePath(workspace().path, props.file?.path ?? "");
-  const panelDirectory = () => props.filePanelDirectory || props.directory;
-  const openFile = () => {
-    const ui = useUIStore.getState();
-    const path = directoryKeyOn(workspace(), absolute());
-    ui.openContextFileAtLine(panelDirectory(), path, props.file?.line || 1, 1);
-    mobileActions()?.openFiles();
-  };
-  const openDiff = () => {
-    const ui = useUIStore.getState();
-    const relative = getRelativePath(absolute(), workspace().path);
-    if (!ui.isMobile) ui.openContextDiff(panelDirectory(), relative);
-    ui.navigateToDiff(relative, false, "working");
-  };
-  const action = (label: string, icon: IconName, onPress: () => void) => (
-    <Tooltip content={label}>
-      <Button variant="ghost" size="icon" class="size-6 shrink-0 text-muted-foreground hover:text-foreground"
-        accessibilityLabel={label} onPress={onPress}>
-        <Icon name={icon} class="size-3.5" />
-      </Button>
-    </Tooltip>
-  );
-  return (
-    <>
-      <DiffViewToggle testID={`tool-diff-${props.partId}-${props.file?.index ?? 0}-mode`}
-        mode={props.mode} onModeChange={props.onModeChange} iconClassName="size-3.5" />
-      <If when={Boolean(props.directory && props.file?.path)}>
-        <If when={!props.file?.deleted}>
-          {action(t("chat.toolPart.openFileAtFirstChange"), "file-edit", openFile)}
-        </If>
-        {action(t("chat.toolPart.openFileDiff"), "git-pull-request", openDiff)}
-      </If>
-    </>
-  );
-}
-
-function ApplyPatchBody(props: { partId: string; directory: string; filePanelDirectory?: string; files: ToolDiffFile[] }) {
-  const mode = useToolDiffMode();
-  return (
-    <View class="min-w-0 gap-3">
-      <Each of={props.files} key={(file) => file.index}>
-        {(file) => {
-          const workspace = () => locationOf(props.directory);
-          const absolute = () => toAbsoluteFilePath(workspace().path, file().path);
-          const relative = () => getRelativePath(absolute(), workspace().path);
-          return (
-            <View class="min-w-0">
-              <View class="mb-1 min-w-0 flex-row items-center gap-1 py-1">
-                {renderPathLikeGitChanges(relative())}
-                <ToolDiffActions partId={props.partId} file={file()} directory={props.directory}
-                  filePanelDirectory={props.filePanelDirectory} mode={mode()} onModeChange={mode.set} />
-              </View>
-              <ToolDiff partId={props.partId} fileIndex={file().index} split={mode() === "side-by-side"} />
-            </View>
-          );
-        }}
-      </Each>
-    </View>
-  );
-}
-
-/** React's diff entry header for a one-file change: path, layout toggle and open actions above the diff. */
-function ToolDiffBody(props: { partId: string; directory: string; filePanelDirectory?: string; file?: ToolDiffFile; mode: DiffViewMode; onModeChange: (mode: DiffViewMode) => void }) {
-  const workspace = () => locationOf(props.directory);
-  const relative = () => props.file?.path ? getRelativePath(toAbsoluteFilePath(workspace().path, props.file.path), workspace().path) : "";
-  return (
-    <View class="min-w-0">
-      {props.file?.path ? (
-        <View class="mb-1 min-w-0 flex-row items-center gap-1 py-1">
-          {renderPathLikeGitChanges(relative())}
-          <ToolDiffActions partId={props.partId} file={props.file} directory={props.directory}
-            filePanelDirectory={props.filePanelDirectory} mode={props.mode} onModeChange={props.onModeChange} />
-        </View>
-      ) : null}
-      <ToolDiff partId={props.partId} split={props.mode === "side-by-side"} />
-    </View>
-  );
-}
-
 export function ToolRow(props: {
   row: () => Of<"tool">;
+  sessionID?: () => string;
   directory: () => string;
   filePanelDirectory?: () => string;
   openSession?: (sessionId: string, directory: string | null) => void;
@@ -623,6 +532,12 @@ export function ToolRow(props: {
       typeof value === "number" && Number.isFinite(value));
     return { path, line };
   });
+  const shownTarget = () => {
+    const { target, tool } = row();
+    if (!target || !(tool === "read" || isFileChangeTool(tool))) return target;
+    const root = locationOf(props.directory()).path;
+    return getRelativePath(toAbsoluteFilePath(root, target), root);
+  };
   const openReadFile = () => {
     const file = readFile();
     const directory = props.directory();
@@ -714,7 +629,7 @@ export function ToolRow(props: {
             <Text class={`${ROW_TEXT} min-w-0 flex-1 truncate whitespace-nowrap text-tools-description`}>{text()}</Text>
           )}
         </If>
-        <If when={row().script?.preview ?? row().target}>
+        <If when={row().script?.preview ?? shownTarget()}>
           {(target) => (
             <View class={`min-w-0 flex-1 flex-row items-center gap-1 ${row().tool === "read" ? "hover:opacity-90" : ""}`}>
               <If when={(row().tool === "read" || Boolean(fileTarget())) && useUIStore((ui) => ui.showToolFileIcons)}>
@@ -753,6 +668,9 @@ export function ToolRow(props: {
           {() => <ExpandedShell row={row} />}
         </If>
       </If>
+      <Each of={row().mcpApps ?? []} key={(app) => `${props.sessionID?.() ?? ""}:${row().partId}:${app.key}:${app.resourceUri}`}>
+        {(app) => <McpAppRow view={app()} directory={props.directory()} sessionID={props.sessionID?.() ?? ""} />}
+      </Each>
     </View>
   );
 }
@@ -762,7 +680,7 @@ export function ReasoningRow(props: { row: () => Of<"reasoning">; onToggle: () =
   return (
     <View style={indent(row().depth)}>
       <Guides depth={() => row().depth} />
-      <View
+      <If when={!row().inline}><View
         role="button"
         accessibilityLabel={t(row().open ? "chat.reasoningTrace.collapseAria" : "chat.reasoningTrace.expandAria")}
         accessibilityState={{ expanded: row().open }}
@@ -774,7 +692,7 @@ export function ReasoningRow(props: { row: () => Of<"reasoning">; onToggle: () =
         <If when={!row().open && !row().live}>
           <Text class={`${ROW_TEXT} min-w-0 flex-1 truncate whitespace-nowrap text-tools-description`}>{row().preview}</Text>
         </If>
-      </View>
+      </View></If>
       <If when={row().open}>
         <View class="relative ms-2 max-h-80 ps-3 pt-1 pb-2">
           <View class="absolute inset-s-0 top-0 bottom-0 w-px bg-tools-border" />
@@ -810,6 +728,11 @@ export function TextRow(props: {
   const menu = props.selectionMenu;
   const messageId = () => menu?.messageOf(props.row().partId) ?? null;
   const selection = menu ? createPartSelection(messageId) : null;
+  const result = computed(() => {
+    const row = props.row();
+    const source = row.live ? null : NativeTranscript.finalizedResultSource(row.partId);
+    return source ? parseGeneratedJsonResult(source) : null;
+  });
   return (
     <View ref={box.set} class="relative my-1" style={indent(props.row().depth)}>
       <SelectionMark kind="answer" selection={props.selection} />
@@ -824,18 +747,22 @@ export function TextRow(props: {
           textSelection={selection.driver}
         />
       ) : null}
-      <ChatPartText
-        partId={props.row().partId}
-        variant="assistant"
-        phone={props.phone === true}
-        tableExpansion={props.row().depth === 0 ? props.tableExpansion : undefined}
-        search={props.search}
-        uiBlocks={props.uiBlocks ? { blocks: props.uiBlocks, settled: () => !props.row().live } : undefined}
-        onSelect={(text, rect) => {
-          props.onSelect(text);
-          selection?.report(text, rect);
-        }}
-      />
+      <If when={result()} else={
+        <ChatPartText
+          partId={props.row().partId}
+          variant="assistant"
+          phone={props.phone === true}
+          tableExpansion={props.row().depth === 0 ? props.tableExpansion : undefined}
+          search={props.search}
+          uiBlocks={props.uiBlocks ? { blocks: props.uiBlocks, settled: () => !props.row().live } : undefined}
+          onSelect={(text, rect) => {
+            props.onSelect(text);
+            selection?.report(text, rect);
+          }}
+        />
+      }>
+        {(value) => <GeneratedJsonResultCard result={value()} testID="generated-json-result" />}
+      </If>
     </View>
   );
 }

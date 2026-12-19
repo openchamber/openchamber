@@ -106,7 +106,7 @@ export type ChatColumnProps = {
 
 const noop = () => undefined;
 type ActionRow = Extract<Row, { kind: "user" | "footer" }>;
-const hasActionText = (row: ActionRow) => row.kind === "user" ? row.partId !== null : row.hasText;
+const hasActionText = (row: ActionRow) => row.kind === "user" ? row.partIds.length > 0 : row.hasText;
 
 type SearchResults = NonNullable<ChatSearchBarProps["searchResults"]>;
 type SearchScrollNode = NonNullable<ChatSearchBarProps["scrollNode"]>;

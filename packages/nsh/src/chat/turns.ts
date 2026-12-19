@@ -1,0 +1,180 @@
+import type { MessageShell, PartShell } from "openchamber-native";
+import { z } from "zod";
+
+import { createRunTracker, reportFoldOf } from "@/components/chat/lib/runningStep";
+import { createNoticeTurnSplitter, isBackgroundReportEntry, isSkippedTimelineRole, isTurnOpeningNotice } from "@/components/chat/lib/timelineRoles";
+import { isInvisibleText } from "@/lib/invisibleText";
+import { readContextPart } from "@/lib/messages/contextParts";
+import type { Message } from "@/lib/opencode/model";
+import { readSessionNotice } from "@/lib/opencode/session-notices";
+export type StepNotice = { messageId: string; at: "before" | "after"; notice: MessageShell };
+
+export type Turn = {
+  id: string;
+  user: MessageShell | null;
+  hiddenPrompt?: boolean;
+  assistant: MessageShell[];
+  opening?: MessageShell;
+  waiting?: MessageShell[];
+  inSteps?: StepNotice[];
+  shell?: MessageShell;
+};
+
+const json = z.record(z.string(), z.json());
+const recordSchema = z.object({
+  role: z.string().optional().catch(undefined),
+  text: z.string().catch(""),
+  description: z.string().optional().catch(undefined),
+  metadata: json.optional().catch(undefined),
+  created: z.number().optional().catch(undefined),
+  time: z.object({ created: z.number() }).optional().catch(undefined),
+  status: z.enum(["running", "completed", "failed"]).catch("completed"),
+  reason: z.enum(["auto", "manual"]).catch("manual"),
+  summary: z.string().catch(""),
+  error: z.object({ type: z.string(), message: z.string() }).optional().catch(undefined),
+});
+
+const messages = new WeakMap<MessageShell, Message>();
+
+function noticeMessage(shell: MessageShell): Message {
+  const base = { id: shell.id, sessionID: "" };
+  const record = shell.notice ? recordSchema.safeParse(JSON.parse(shell.notice)).data : undefined;
+  const time = { created: record?.created ?? record?.time?.created ?? (shell.created || Number.MAX_SAFE_INTEGER) };
+  if (record?.role === "compaction") {
+    return { ...base, role: "compaction", time, reason: record.reason, status: record.status, summary: record.summary, error: record.error };
+  }
+  return { ...base, role: "synthetic", time, text: record?.text ?? "", description: record?.description, metadata: record?.metadata };
+}
+
+const finishSchema = z.enum(["stop", "length", "tool-calls", "content-filter", "error", "unknown"]);
+const errorSchema = z.object({ type: z.string(), message: z.string() }).catch({ type: "unknown", message: "" });
+
+function turnMessage(shell: MessageShell): Message {
+  const base = { id: shell.id, sessionID: "" };
+  const time = { created: shell.created, completed: shell.completed ?? undefined };
+  switch (shell.role) {
+    case "user":
+      return { ...base, role: "user", time };
+    case "shell":
+      return { ...base, role: "shell", time, shellID: shell.id, command: "", status: shell.completed == null ? "running" : "exited" };
+    case "idle":
+      return { ...base, role: "idle", time, outcome: "succeeded" };
+    default:
+      return {
+        ...base, role: "assistant", time, agent: shell.agent ?? "", providerID: shell.providerId ?? "", modelID: shell.modelId ?? "",
+        finish: shell.finish ? finishSchema.catch("unknown").parse(shell.finish) : undefined,
+        error: shell.error ? errorSchema.parse(JSON.parse(shell.error)) : undefined,
+      };
+  }
+}
+export function timelineMessage(shell: MessageShell): Message {
+  const known = messages.get(shell);
+  if (known) return known;
+  const message = shell.role === "notice" ? noticeMessage(shell) : turnMessage(shell);
+  messages.set(shell, message);
+  return message;
+}
+
+const shownText = (part: PartShell) => part.hasVisibleText ?? (part.preview == null || !isInvisibleText(part.preview));
+const isComment = (shell: MessageShell, message: Message): boolean => message.role === "synthetic"
+  && (shell.notice == null || Boolean(readContextPart({ type: "text", metadata: message.metadata })));
+
+export const isHiddenPrompt = (message: MessageShell): boolean =>
+  message.role === "user" && !message.promptOriginSessionId && !message.parts.some((part) => part.kind !== "text" || shownText(part));
+export const movesTurnBounds = (message: MessageShell): boolean =>
+  (message.role !== "user" && message.role !== "assistant") || isHiddenPrompt(message);
+export function splitTurns(shells: readonly MessageShell[]): Turn[] {
+  const turns: Turn[] = [];
+  let current: Turn | undefined;
+  let pending: MessageShell[] = [];
+  let afterContext = false;
+  const splitAtNotice = createNoticeTurnSplitter();
+  const run = createRunTracker((step: MessageShell) => timelineMessage(step));
+  const open = (turn: Turn) => {
+    turns.push(turn);
+    current = turn;
+  };
+  const wait = () => {
+    if (pending.length > 0 && current?.assistant.length === 0) current.waiting = [...(current.waiting ?? []), ...pending];
+    pending = [];
+  };
+  const place = (step: MessageShell, at: StepNotice["at"], notice: MessageShell) => {
+    const owner = turns.findLast((turn) => turn.assistant.some((message) => message.id === step.id));
+    if (owner) owner.inSteps = [...(owner.inSteps ?? []), { messageId: step.id, at, notice }];
+  };
+
+  shells.forEach((shell, index) => {
+    const message = timelineMessage(shell);
+    const noticeIndex = splitAtNotice(message, index);
+    const fold = reportFoldOf(run, message);
+    if (fold) {
+      const step = fold === "step" ? run.reportStepAt(message.time.created) : null;
+      if (step) place(step, "after", shell);
+      else pending.push(shell);
+      afterContext = false;
+      return;
+    }
+    if (isBackgroundReportEntry(message)) {
+      afterContext = false;
+      wait();
+      run.end();
+      open({ id: shell.id, user: null, opening: shell, assistant: [] });
+      return;
+    }
+    if (readSessionNotice(message)) {
+      const step = run.stepAt(message.time.created);
+      if (step) place(step, "after", shell);
+      else pending.push(shell);
+      return;
+    }
+    if (message.role === "idle") run.idle();
+    if (isSkippedTimelineRole(message.role)) {
+      afterContext ||= isComment(shell, message);
+      return;
+    }
+    const followsContext = afterContext;
+    afterContext = false;
+    if (message.role === "user") {
+      wait();
+      run.prompt(message.time.created);
+      const hiddenPrompt = !followsContext && isHiddenPrompt(shell);
+      if (current && hiddenPrompt) return;
+      open({ id: shell.id, user: shell, hiddenPrompt, assistant: [] });
+      return;
+    }
+    if (message.role === "assistant") {
+      const opener = noticeIndex >= 0 ? shells[noticeIndex] : undefined;
+      const before = pending.filter((notice) => notice !== opener);
+      pending = [];
+      if (opener) {
+        for (const turn of turns) turn.inSteps = turn.inSteps?.filter((item) => item.notice !== opener);
+        open({ id: opener.id, user: null, opening: opener, assistant: [] });
+      }
+      if (!current) return;
+      current.assistant.push(shell);
+      for (const notice of before) place(shell, "before", notice);
+      run.step(shell);
+      return;
+    }
+    wait();
+    run.end();
+    if (isTurnOpeningNotice(message)) open({ id: shell.id, user: null, opening: shell, assistant: [] });
+    else if (message.role === "shell") turns.push({ id: shell.id, user: null, assistant: [], shell });
+  });
+  wait();
+  return turns;
+}
+export const lastTurn = (turns: readonly Turn[]): Turn | undefined => turns.findLast((turn) => !turn.shell);
+export function finalMessage(turn: Turn): MessageShell | undefined {
+  const last = turn.assistant.at(-1);
+  return last?.finish === "stop" && last.parts.some((part) => part.kind === "text" && part.hasVisibleText !== false) ? last : undefined;
+}
+
+export function carryingTurn(turns: readonly Turn[], working: boolean): string | undefined {
+  if (!working) return undefined;
+  const own = turns.filter((turn) => !turn.shell);
+  const last = own.at(-1);
+  const previous = own.at(-2);
+  if (!last?.user || !previous || previous.assistant.at(-1)?.finish !== "tool-calls") return undefined;
+  return finalMessage(last) ? undefined : previous.id;
+}

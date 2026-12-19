@@ -476,6 +476,12 @@
       ],
       "cases": 7
     },
+    "components/chat/lib/runningStep.ts": {
+      "tests": [
+        "components/chat/lib/attachSyntheticContext.test.ts"
+      ],
+      "cases": 26
+    },
     "components/chat/lib/scroll/timelineScrollAnchoring.ts": {
       "tests": [
         "components/chat/lib/scroll/timelineScrollAnchoring.test.ts"
@@ -763,6 +769,12 @@
       ],
       "cases": 13
     },
+    "components/chat/message/sessionNoticePresentation.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/message/sessionNoticePresentation.cases.js"
+      ],
+      "cases": 45
+    },
     "components/chat/message/shellCommandOf.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/components/chat/message/shellCommandOf.cases.js"
@@ -775,11 +787,23 @@
       ],
       "cases": 11
     },
+    "components/chat/message/timelineNoticeToolParts.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/components/chat/message/timelineNoticeToolParts.cases.js"
+      ],
+      "cases": 11
+    },
     "components/chat/message/toolOutputDialogMermaid.ts": {
       "tests": [
         "components/chat/message/ToolOutputDialog.test.ts"
       ],
       "cases": 2
+    },
+    "components/chat/message/wake.ts": {
+      "tests": [
+        "lib/opencode/dispatched-session.test.ts"
+      ],
+      "cases": 7
     },
     "components/chat/mobileControlsUtils.ts": {
       "tests": [
@@ -3098,6 +3122,12 @@
       ],
       "cases": 6
     },
+    "lib/opencode/mcp-apps.ts": {
+      "tests": [
+        "../../nsh/tools/shared-ts/cases/lib/opencode/mcp-apps.cases.js"
+      ],
+      "cases": 7
+    },
     "lib/opencode/message-ownership.ts": {
       "tests": [
         "../../nsh/tools/shared-ts/cases/lib/opencode/message-ownership.cases.js"
@@ -3543,6 +3573,12 @@
         "../../nsh/tools/shared-ts/cases/lib/settings/settingValue.cases.js"
       ],
       "cases": 6
+    },
+    "lib/share-pages/answer.ts": {
+      "tests": [
+        "lib/share-pages/answer.test.ts"
+      ],
+      "cases": 3
     },
     "lib/shiki/languageRelatives.ts": {
       "tests": [
