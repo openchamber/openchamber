@@ -1,9 +1,10 @@
-import { expect, mock, test } from 'bun:test';
+import { afterAll, expect, jest, mock, test } from 'bun:test';
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
 
 import type { ToolPart } from '@/lib/opencode/model';
-import type { RequestedSecret } from '@/lib/opencode/tools';
+import type { RequestedSecret, RequestedSecretRun } from '@/lib/opencode/tools';
+import type { SecretCardRead, SecretRunFields } from '@/lib/secretRequestAnswer';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -21,38 +22,72 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 });
 
-mock.module('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }), isRightToLeft: () => false }));
-mock.module('@/sync/sync-context', () => ({ useSessionDirectory: () => '/project' }));
-mock.module('@/lib/secretRequestAnswer', () => ({ answerSecretRequest: async () => undefined, readSecretRunFields: async () => null, forgetSavedSecret: async () => null }));
+let directory = '/project';
+let cardRead: SecretCardRead | null = null;
+let reads = 0;
+let readCard: () => Promise<SecretCardRead | null> = async () => cardRead;
+let answer: () => Promise<void> = async () => undefined;
+let forget: () => Promise<SecretRunFields | null> = async () => null;
+const answers: unknown[] = [];
+mock.module('@/lib/i18n', () => ({
+  useI18n: () => ({ t: (key: string, params?: { machine?: string }) => (params?.machine ? `${key}:${params.machine}` : key) }),
+  isRightToLeft: () => false,
+}));
+mock.module('@/sync/sync-context', () => ({ useSessionDirectory: () => directory }));
+mock.module('@/lib/secretRequestAnswer', () => ({
+  answerSecretRequest: async (input: unknown) => {
+    answers.push(input);
+    return answer();
+  },
+  readSecretCard: async () => {
+    reads += 1;
+    return readCard();
+  },
+  forgetSavedSecret: async () => forget(),
+}));
 mock.module('@/components/ui', () => ({ toast: { error: () => undefined } }));
 mock.module('@/components/chat/lib/scroll/timelineScrollIntent', () => ({ dispatchPageWaiting: () => undefined }));
 mock.module('@/stores/useUIStore', () => ({ useUIStore: () => false }));
 mock.module('./ToolPart', () => ({ default: () => null }));
 
 const { createRoot } = await import('react-dom/client');
-const { SecretRequestCard } = await import('./SecretRequestCard');
+const { SecretRequestCard, SecretRunCard } = await import('./SecretRequestCard');
+const { resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
 
-test('the eye reveals the typed value and hides it again', async () => {
+afterAll(() => browser.close());
+
+const part: ToolPart = {
+  id: 'part-1',
+  sessionID: 'ses-1',
+  messageID: 'msg-1',
+  type: 'tool',
+  tool: 'openchamber_secret',
+  callID: 'call-1',
+  state: { status: 'pending', input: {}, raw: '' },
+};
+const request: RequestedSecret = { label: 'API key', reason: 'Needed for the test run', placeholder: undefined };
+
+const renderCard = async (check: (container: HTMLDivElement) => void | Promise<void>, card: React.ReactElement = <SecretRequestCard part={part} request={request} />) => {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const part: ToolPart = {
-    id: 'part-1',
-    sessionID: 'ses-1',
-    messageID: 'msg-1',
-    type: 'tool',
-    tool: 'openchamber_secret',
-    callID: 'call-1',
-    state: { status: 'pending', input: {}, raw: '' },
-  };
-  const request: RequestedSecret = { label: 'API key', reason: 'Needed for the test run', placeholder: undefined };
-
   try {
-    await act(async () => root.render(<SecretRequestCard part={part} request={request} />));
+    await act(async () => root.render(card));
+    await check(container);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+};
+
+test('the eye reveals the typed value and hides it again, and hidden it is a one-time-code password field that keyboards do not learn from and Chrome does not offer to save', async () => {
+  directory = '/project';
+  await renderCard(async (container) => {
     const input = () => container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!;
     const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-pressed]')!;
 
     expect(input().type).toBe('password');
+    expect(input().getAttribute('autocomplete')).toBe('one-time-code');
     expect(toggle().getAttribute('aria-label')).toBe('chat.secretRequest.showSecret');
     expect(toggle().getAttribute('aria-pressed')).toBe('false');
 
@@ -65,18 +100,313 @@ test('the eye reveals the typed value and hides it again', async () => {
 
     await act(async () => toggle().click());
     expect(input().type).toBe('text');
+    expect(input().getAttribute('autocomplete')).toBe('one-time-code');
     expect(input().value).toBe('sk-test-value');
     expect(toggle().getAttribute('aria-label')).toBe('chat.secretRequest.hideSecret');
     expect(toggle().getAttribute('aria-pressed')).toBe('true');
 
     await act(async () => toggle().click());
     expect(input().type).toBe('password');
+    expect(input().getAttribute('autocomplete')).toBe('one-time-code');
     expect(input().value).toBe('sk-test-value');
     expect(toggle().getAttribute('aria-label')).toBe('chat.secretRequest.showSecret');
     expect(toggle().getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+test('a run card keeps each secret field alone in its form, so Safari finds no username to offer to save it with, and Enter or Run still sends it', async () => {
+  directory = '/project';
+  answers.length = 0;
+  const run: RequestedSecretRun = { reason: 'Needed for the test run', command: 'deploy', program: 'deploy', fields: [{ env: 'API_KEY', label: 'API key', placeholder: undefined }] };
+  cardRead = { kind: 'card', card: { fields: ['API_KEY'], reused: [], saved: [], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false } };
+  useGlobalBlockingRequestsStore.setState({
+    bySession: new Map([[part.sessionID, { directory, permissions: [], forms: [], pages: [{ id: part.callID, sessionID: part.sessionID, title: 'deploy' }] }]]),
+  });
+  const sent = { sessionId: 'ses-1', callId: 'call-1', values: { API_KEY: 'fixture-not-a-secret' }, remember: [], save: [], saveGlobally: [], saved: [] };
+  try {
+    for (const press of ['enter', 'run'] as const) {
+      await renderCard(async (container) => {
+        const input = container.querySelector<HTMLInputElement>('input[aria-label="API key"]')!;
+        expect(input.type).toBe('password');
+        // The keep select's hidden input is in the card, with an id, which is what Safari pairs as a username.
+        expect([...container.querySelectorAll('input')].some((other) => other !== input && other.id)).toBe(true);
+        expect([...input.closest('form')!.querySelectorAll('input')]).toEqual([input]);
+
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(globalThis.HTMLInputElement.prototype, 'value')!.set!.call(input, 'fixture-not-a-secret');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => {
+          if (press === 'enter') input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          else [...container.querySelectorAll('button')].find((button) => button.textContent === 'chat.secretRun.submit')!.click();
+        });
+        expect(answers).toEqual([sent]);
+      }, <SecretRunCard part={part} run={run} />);
+      answers.length = 0;
+    }
+  } finally {
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('a machine card the hub accepts here names the machine the value goes to', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  cardRead = { kind: 'open' };
+  await renderCard((container) => {
+    expect(container.querySelector('input[aria-label="chat.secretRequest.inputLabel"]')).not.toBeNull();
+    expect(container.textContent).toContain('chat.secretRequest.privacyOnMachine:sessions.sidebar.grouping.machineUnnamed');
+    expect(container.textContent).not.toContain('chat.secretRequest.onMachine');
+  });
+});
+
+test('a machine card answered in another window drops its input at once, though the call still reads as running', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  cardRead = { kind: 'open' };
+  useGlobalBlockingRequestsStore.setState({
+    bySession: new Map([[part.sessionID, { directory, permissions: [], forms: [], pages: [{ id: part.callID, sessionID: part.sessionID, title: 'API key' }] }]]),
+  });
+  try {
+    await renderCard(async (container) => {
+      expect(container.querySelectorAll('input').length).toBe(1);
+
+      readCard = () => new Promise(() => undefined);
+      await act(async () => resetGlobalBlockingRequests());
+      expect(container.querySelectorAll('input').length).toBe(0);
+      expect(container.querySelector('[data-waiting-page]')).toBeNull();
+    });
+  } finally {
+    readCard = async () => cardRead;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('a machine card whose wait this window hears nothing about asks only while the machine confirms the wait', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  cardRead = { kind: 'not-waiting' };
+  jest.useFakeTimers();
+  try {
+    await renderCard(async (container) => {
+      expect(container.querySelectorAll('input').length).toBe(0);
+
+      cardRead = { kind: 'open' };
+      await advance(2_000);
+      expect(container.querySelectorAll('input').length).toBe(1);
+
+      cardRead = { kind: 'not-waiting' };
+      await advance(4_000);
+      expect(container.querySelectorAll('input').length).toBe(0);
+    });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a machine card that cannot be answered here keeps the machine-only note, with the update it needs', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  cardRead = { kind: 'machine-only', needsUpdate: true, retry: null };
+  await renderCard((container) => {
+    expect(container.querySelector('input')).toBeNull();
+    expect(container.textContent).toContain('chat.secretRequest.onMachine');
+    expect(container.textContent).toContain('chat.secretRequest.machineNeedsUpdate:sessions.sidebar.grouping.machineUnnamed');
+  });
+  cardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
+  await renderCard((container) => {
+    expect(container.querySelector('input')).toBeNull();
+    expect(container.textContent).toContain('chat.secretRequest.onMachine');
+    expect(container.textContent).not.toContain('machineNeedsUpdate');
+  });
+});
+
+test('a machine card checks again when the window moves to another route to the hub', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  cardRead = { kind: 'open' };
+  await renderCard(async (container) => {
+    expect(container.querySelectorAll('input').length).toBe(1);
+    cardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
+    await act(async () => {
+      browser.dispatchEvent(new browser.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
+    });
+    expect(container.querySelectorAll('input').length).toBe(0);
+    expect(container.textContent).toContain('chat.secretRequest.onMachine');
+  });
+});
+
+const advance = async (ms: number) => {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
+};
+
+test('a machine card the hub cannot reach right now shows the machine-only note and reads again, less and less often', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  cardRead = { kind: 'machine-only', needsUpdate: false, retry: 'unreachable' };
+  reads = 0;
+  jest.useFakeTimers();
+  try {
+    await renderCard(async (container) => {
+      expect(container.textContent).toContain('chat.secretRequest.onMachine');
+      expect(reads).toBe(1);
+      await advance(2_000);
+      expect(reads).toBe(2);
+      await advance(3_999);
+      expect(reads).toBe(2);
+      await advance(1);
+      expect(reads).toBe(3);
+      expect(container.textContent).toContain('chat.secretRequest.onMachine');
+
+      cardRead = { kind: 'open' };
+      await advance(8_000);
+      expect(reads).toBe(4);
+      expect(container.querySelectorAll('input').length).toBe(1);
+    });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a machine card the hub refuses for good is not read again', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  cardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
+  reads = 0;
+  jest.useFakeTimers();
+  try {
+    await renderCard(async (container) => {
+      await advance(120_000);
+      expect(reads).toBe(1);
+      expect(container.textContent).toContain('chat.secretRequest.onMachine');
+    });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a read started after a failed send never brings the inputs back over a newer machine-only answer', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  cardRead = { kind: 'open' };
+  let finishSlowRead: (read: SecretCardRead) => void = () => undefined;
+  try {
+    await renderCard(async (container) => {
+      const input = container.querySelector<HTMLInputElement>('input')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(globalThis.HTMLInputElement.prototype, 'value')!.set!.call(input, 'fixture-not-a-secret');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      answer = async () => {
+        throw new Error('the hub did not take it');
+      };
+      readCard = () => new Promise((resolve) => {
+        finishSlowRead = resolve;
+      });
+      await act(async () => {
+        container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+
+      readCard = async () => cardRead;
+      cardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
+      await act(async () => {
+        browser.dispatchEvent(new browser.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
+      });
+      expect(container.textContent).toContain('chat.secretRequest.onMachine');
+
+      await act(async () => finishSlowRead({ kind: 'open' }));
+      expect(container.querySelectorAll('input').length).toBe(0);
+      expect(container.textContent).toContain('chat.secretRequest.onMachine');
+    });
+  } finally {
+    answer = async () => undefined;
+    readCard = async () => cardRead;
+  }
+});
+
+test('a Forget that lands after a newer machine-only read never brings the inputs back', async () => {
+  directory = '/nodes/a1b2c3d4e5f6/home/me/app';
+  const saved: SecretRunFields = { fields: ['API_KEY'], reused: [], saved: ['API_KEY'], savedGlobally: [], savedInBoth: [], canSave: true, canSaveGlobally: false };
+  const run: RequestedSecretRun = { reason: 'Needed for the test run', command: 'deploy', program: 'deploy', fields: [{ env: 'API_KEY', label: 'API key', placeholder: undefined }] };
+  cardRead = { kind: 'card', card: saved };
+  let finishForget: (card: SecretRunFields) => void = () => undefined;
+  forget = () => new Promise((resolve) => {
+    finishForget = resolve;
+  });
+  useGlobalBlockingRequestsStore.setState({
+    bySession: new Map([[part.sessionID, { directory, permissions: [], forms: [], pages: [{ id: part.callID, sessionID: part.sessionID, title: 'deploy' }] }]]),
+  });
+  try {
+    await renderCard(async (container) => {
+      const forgetButton = [...container.querySelectorAll('button')].find((button) => button.textContent === 'chat.secretRun.forgetSaved')!;
+      await act(async () => forgetButton.click());
+
+      cardRead = { kind: 'machine-only', needsUpdate: false, retry: null };
+      await act(async () => {
+        browser.dispatchEvent(new browser.CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
+      });
+      expect(container.textContent).toContain('chat.secretRequest.onMachine');
+
+      await act(async () => finishForget({ ...saved, saved: [] }));
+      expect(container.querySelectorAll('input').length).toBe(0);
+      expect(container.textContent).toContain('chat.secretRequest.onMachine');
+    }, <SecretRunCard part={part} run={run} />);
+  } finally {
+    forget = async () => null;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('in a run card with several fields, the keyboard key says Next while another field is empty, and Enter moves there until all are filled', async () => {
+  answers.length = 0;
+  const part: ToolPart = {
+    id: 'part-3',
+    sessionID: 'ses-3',
+    messageID: 'msg-3',
+    type: 'tool',
+    tool: 'openchamber_secret_run',
+    callID: 'call-3',
+    state: { status: 'pending', input: {}, raw: '' },
+  };
+  const run: RequestedSecretRun = {
+    reason: 'Needed for the test run',
+    command: 'deploy',
+    program: 'deploy',
+    fields: [{ env: 'API_KEY', label: 'API key', placeholder: undefined }, { env: 'API_SECRET', label: 'API secret', placeholder: undefined }],
+  };
+  directory = '/project';
+  cardRead = { kind: 'card', card: { fields: ['API_KEY', 'API_SECRET'], reused: [], saved: [], savedGlobally: [], savedInBoth: [], canSave: false, canSaveGlobally: false } };
+  useGlobalBlockingRequestsStore.setState({
+    bySession: new Map([[part.sessionID, { directory, permissions: [], forms: [], pages: [{ id: part.callID, sessionID: part.sessionID, title: 'deploy' }] }]]),
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const field = (label: string) => container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  const type = (label: string, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(globalThis.HTMLInputElement.prototype, 'value')!.set!.call(field(label), value);
+    field(label).dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const enter = (label: string) => act(async () => {
+    field(label).closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+
+  try {
+    await act(async () => root.render(<SecretRunCard part={part} run={run} />));
+    expect(field('API key').getAttribute('enterkeyhint')).toBe('next');
+    expect(field('API secret').getAttribute('enterkeyhint')).toBe('next');
+
+    await type('API key', 'fixture-key');
+    await enter('API key');
+    expect(document.activeElement).toBe(field('API secret'));
+    expect(answers).toEqual([]);
+    expect(field('API key').getAttribute('enterkeyhint')).toBe('next');
+    expect(field('API secret').getAttribute('enterkeyhint')).toBeNull();
+
+    await type('API secret', 'fixture-secret');
+    await enter('API secret');
+    expect(answers).toEqual([{ sessionId: 'ses-3', callId: 'call-3', values: { API_KEY: 'fixture-key', API_SECRET: 'fixture-secret' }, remember: [], save: [], saveGlobally: [], saved: [] }]);
   } finally {
     await act(async () => root.unmount());
     container.remove();
-    browser.close();
+    cardRead = null;
+    answers.length = 0;
+    resetGlobalBlockingRequests();
   }
 });

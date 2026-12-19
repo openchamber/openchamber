@@ -54,6 +54,37 @@ const isTrustedProxy = (address: string) => {
 
 const firstHeader = (value: string | string[] | undefined) => (Array.isArray(value) ? value.join(',') : value ?? '');
 
+const FORWARDING_HEADERS = new Set(['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip']);
+
+const isForwarded = (headers: IncomingHttpHeaders | undefined) => Object.keys(headers ?? {}).some((name) => {
+  const header = name.toLowerCase();
+  return FORWARDING_HEADERS.has(header) || header.startsWith('x-forwarded-');
+});
+
+const hostnameOf = (value: string) => {
+  try {
+    return new URL(`http://${value}`).hostname;
+  } catch {
+    return null;
+  }
+};
+
+export const isLoopbackHostHeader = (value: string | undefined) => {
+  const hostname = value ? hostnameOf(value) : null;
+  if (hostname === null) return false;
+  if (hostname === 'localhost' || hostname === '[::1]') return true;
+  return net.isIPv4(hostname) && hostname.startsWith('127.');
+};
+
+export const isSecureOrLocalConnection = (req: AddressRequest & { socket?: { encrypted?: boolean } | undefined }) => {
+  if (req.socket?.encrypted === true) return true;
+  const peer = normalizeAddress(req.socket?.remoteAddress);
+  if (isLoopbackAddress(peer) && hasRelayProvenance(req)) return true;
+  if (!isTrustedProxy(peer)) return false;
+  if (!isForwarded(req.headers)) return isLoopbackAddress(peer) && isLoopbackHostHeader(req.headers?.host);
+  return firstHeader(req.headers?.['x-forwarded-proto']).split(',').every((proto) => proto.trim().toLowerCase() === 'https');
+};
+
 export const rateLimitKey = (req: AddressRequest, noIpFallback: string) => {
   const peer = normalizeAddress(req.socket?.remoteAddress);
   if (!peer) {
