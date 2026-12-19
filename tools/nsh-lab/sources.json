@@ -1294,7 +1294,7 @@
     },
     "loop/tests/baseline.py": {
       "executable": false,
-      "sha256": "7086bd27ef29677b262bb4c576f3838fe1f323712525d9243ad187d9fe79b418"
+      "sha256": "b87d3b1e579fc9dbd8126ec9a14bf7e87dff76f55e66dabe841144e84ce1c7bf"
     },
     "loop/tests/engine.py": {
       "executable": false,
@@ -1310,7 +1310,7 @@
     },
     "loop/tests/test_baseline.py": {
       "executable": false,
-      "sha256": "56c06c6f255547f6ebbce4c17d73ef95f07b091f001ec22de411225534b261ca"
+      "sha256": "fecf277d3d564aa44c234b48b0ab8e80746d8a1b0f7ee74b9412f61c219f1252"
     },
     "loop/tests/test_bundle.rs": {
       "executable": false,

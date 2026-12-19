@@ -34,6 +34,17 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(affected(files, report, ["packages/nsh/ext/src/lib.rs"]), files)
         self.assertEqual(affected(files, {}, []), files)
 
+    def test_only_execution_inputs_invalidate_the_suite(self):
+        report = {k: dict(deps=[k + ".tsx"], results=[failure("assertion")]) for k in ("button", "composer")}
+        files = set(report)
+        folder = "tools/nsh-lab/loop/tests/"
+        for name in ("README.md", "visual_backlog.py", "test_visual_backlog.py", "test_baseline.py"):
+            self.assertEqual(affected(files, report, [folder + name]), set(), name)
+            self.assertEqual(affected(files, report, [folder + name, "button.tsx"]), {"button"}, name)
+        for name in ("baseline.py", "engine.py", "run.py", "install.sh", "test_bundle.rs"):
+            self.assertEqual(affected(files, report, [folder + name]), files, name)
+        self.assertEqual(affected(files, report, ["packages/nsh/scripts/nsh-patches.sh"]), files)
+
     def test_host_errors_are_retried_and_never_published(self):
         report = {"button": dict(deps=[], results=[failure("host exited", "[file]")])}
         self.assertEqual(affected({"button"}, report, []), {"button"})

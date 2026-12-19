@@ -42,9 +42,15 @@ def affected(files, baseline, changes):
         return files
     paths = set(changes)
     global_inputs = ("packages/nsh/ext/", "packages/nsh/patches/", "packages/nsh/tools/",
-                     "packages/nsh/tests/fixtures/", "packages/ui/src/lib/i18n/", "tools/nsh-lab/loop/tests/")
+                     "packages/nsh/tests/fixtures/", "packages/ui/src/lib/i18n/")
+    execution_inputs = {
+        "bun.lock", "package.json", "packages/nsh/scripts/nsh-patches.sh",
+        "tools/nsh-lab/loop/tests/baseline.py", "tools/nsh-lab/loop/tests/engine.py",
+        "tools/nsh-lab/loop/tests/run.py", "tools/nsh-lab/loop/tests/install.sh",
+        "tools/nsh-lab/loop/tests/test_bundle.rs",
+    }
     if any(p.startswith(global_inputs) or p.endswith(("/package.json", "/nsh-rust.lock", "/nsh.json", "/scripts/nsh"))
-           or p in ("bun.lock", "package.json") for p in paths):
+           or p in execution_inputs for p in paths):
         return files
     return {file for file in files if file not in baseline or file in paths
             or (paths and not paths.isdisjoint(baseline[file]["deps"]))
