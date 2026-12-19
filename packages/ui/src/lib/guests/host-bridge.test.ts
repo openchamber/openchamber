@@ -46,6 +46,7 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   pickModel: overrides.pickModel ?? (async () => null),
   storage: overrides.storage ?? (async () => ({ storage: true, op: 'keys', keys: [] })),
   setStatusControls: overrides.setStatusControls ?? (() => {}),
+  setStatusSummary: overrides.setStatusSummary,
   openSession: overrides.openSession ?? (() => {}),
   toast: overrides.toast ?? (() => {}),
   notify: overrides.notify ?? (async () => ({ ok: true, result: { delivered: true } })),
@@ -191,6 +192,23 @@ describe('answerGuestMessage', () => {
       throw new HostRequestError('UNSUPPORTED', 'Only mounted status frames own header controls.');
     } }));
     expect(unsupported).toMatchObject({ type: 'result', ok: false, code: 'UNSUPPORTED' });
+  });
+
+  test('publishes status summary through the frame owner and reports unsupported owners', async () => {
+    const seen: Array<[string | null, number]> = [];
+    const set: GuestMessage = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'status-summary', id: 'summary-1', payload: { summary: 'UTC 10:15', scope: 3 } };
+    const clear: GuestMessage = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'status-summary', id: 'summary-2', payload: { summary: null, scope: 3 } };
+    const first = await answerGuestMessage(set, effects({ setStatusSummary: (next, scope) => { seen.push([next, scope]); } }));
+    const second = await answerGuestMessage(clear, effects({ setStatusSummary: (next, scope) => { seen.push([next, scope]); } }));
+    expect(seen).toEqual([['UTC 10:15', 3], [null, 3]]);
+    expect(first).toMatchObject({ type: 'result', id: 'summary-1', ok: true });
+    expect(second).toMatchObject({ type: 'result', id: 'summary-2', ok: true });
+    const missingHandler = await answerGuestMessage(set, effects());
+    expect(missingHandler).toMatchObject({ type: 'result', id: 'summary-1', ok: false, code: 'UNSUPPORTED' });
+    const refused = await answerGuestMessage(set, effects({ setStatusSummary: () => {
+      throw new HostRequestError('UNSUPPORTED', 'This frame has no status header.');
+    } }));
+    expect(refused).toMatchObject({ type: 'result', id: 'summary-1', ok: false, code: 'UNSUPPORTED' });
   });
 
   test('forwards toast buttons and persistence to the host without awaiting a click', async () => {

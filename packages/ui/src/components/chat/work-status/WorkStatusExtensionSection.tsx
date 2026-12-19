@@ -54,10 +54,21 @@ const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = 
   }, [heightKey]);
   const iconSrc = guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset);
   const [statusControls, setStatusControls] = React.useState<GuestStatusControlBinding | null>(null);
-  const [summary, setSummary] = React.useState<string>();
+  const summaryScope = JSON.stringify([guest.id, guest.storageId, guest.version, guest.revision, guest.statusSource?.path ?? guest.statusEntry ?? null, directory, sessionId]);
+  const [summaryState, setSummaryState] = React.useState<{ scope: string; text: string | undefined }>({ scope: summaryScope, text: undefined });
+  if (summaryState.scope !== summaryScope) {
+    setSummaryState({ scope: summaryScope, text: undefined });
+  }
+  const summary = summaryState.scope === summaryScope ? summaryState.text : undefined;
   const rememberSummary = React.useCallback((text: string | undefined) => {
-    if (useUIStore.getState().workStatusExpandedSections[sectionId] ?? defaultExpanded) setSummary(text);
-  }, [defaultExpanded, sectionId]);
+    if (useUIStore.getState().workStatusExpandedSections[sectionId] ?? defaultExpanded) {
+      setSummaryState((current) => (
+        current.scope === summaryScope && current.text === text
+          ? current
+          : { scope: summaryScope, text }
+      ));
+    }
+  }, [defaultExpanded, sectionId, summaryScope]);
   const actionLayout = statusControls && statusControls.controls.length >= 3 ? 'below' : 'inline';
 
   return (
@@ -99,7 +110,9 @@ const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = 
                 item={null}
                 onResize={handleResize}
                 statusDirectory={directory}
+                statusSessionId={sessionId}
                 onStatusControls={setStatusControls}
+                onStatusSummary={rememberSummary}
               />
             </React.Suspense>
           </ErrorBoundary>
