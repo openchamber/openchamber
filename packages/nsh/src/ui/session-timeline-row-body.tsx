@@ -94,7 +94,7 @@ const LTR_CHAR = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/;
 const present = (node: JSX.Element): boolean => node !== null && node !== undefined && node !== false && node !== "";
 const isPrimitive = (node: JSX.Element): node is string | number => typeof node === "string" || typeof node === "number";
 const iconSources = new Map(Object.entries(icons));
-const startAlign = () => ({ writingDirection: "auto" as const, textAlign: getInlineStartSide(direction()) });
+const startAlign = (dir: "ltr" | "rtl" = direction()) => ({ direction: dir, writingDirection: dir, textAlign: getInlineStartSide(dir) });
 
 const parseReservePx = (reserveClass: string | undefined): number => {
   if (!reserveClass) return 0;
@@ -316,9 +316,14 @@ export function SessionTimelineRowBody(props: SessionTimelineRowBodyProps) {
     "min-w-0 flex-1 truncate text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-normal",
     props.titleClassName,
   );
+  const titleDirection = (): "ltr" | "rtl" => {
+    const value = title();
+    return isPrimitive(value) ? (firstStrongDirection(String(value)) ?? direction()) : direction();
+  };
   const textStyle = (): TextStyle => {
     const mask = maskStyle();
-    return mask ? { ...startAlign(), ...mask } : startAlign();
+    const align = startAlign(titleDirection());
+    return mask ? { ...align, ...mask } : align;
   };
   const titleLine = () => titleIsText()
     ? <Text class={titleClass()} style={textStyle()}>{title()}</Text>
