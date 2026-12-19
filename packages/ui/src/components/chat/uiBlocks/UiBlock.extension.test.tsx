@@ -92,6 +92,24 @@ describe('a block of a machine that has not said what it has', () => {
     expect(container.textContent).toContain('Workshop is offline');
     unread = null;
   });
+
+  test('a drawn acknowledgement waits for the catalog of a block it could already parse', async () => {
+    unread = 'Workshop is offline';
+    let drawnCount = 0;
+    const source = 'root = Stack([badge])\nbadge = Badge("Ready")';
+    const view = () => (
+      <I18nProvider>
+        <ThemeSystemContext.Provider value={themeSystem}>
+          <UiBlock key="draw-ack" source={source} complete host={{ kind: 'page', answered: null, submit: async () => {} }} onDrawn={() => { drawnCount += 1; }} />
+        </ThemeSystemContext.Provider>
+      </I18nProvider>
+    );
+    await act(() => root.render(view()));
+    expect(drawnCount).toBe(0);
+    unread = null;
+    await act(() => root.render(view()));
+    expect(drawnCount).toBe(1);
+  });
 });
 
 describe('a page with an extension frame', () => {

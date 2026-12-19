@@ -73,7 +73,8 @@ const chatCardsPlugin = (rewritten) => ({
       if (!code.includes('function progressHooks(record, keys, shown, settled)')) return;
       const start = 'const call = nestedCall(context.id, options.executeTool(name, tool, input, {';
       const finish = 'const args = displayInput(input);';
-      for (const marker of [start, finish]) {
+      const progress = 'codemode: true,\n            progress: () => Effect.void,';
+      for (const marker of [start, finish, progress]) {
         if (code.split(marker).length !== 2) throw new Error(`Review Code Mode card handling: ${marker}`);
       }
       rewritten.add(path);
@@ -97,7 +98,11 @@ const chatCardsPlugin = (rewritten) => ({
                 items[row] = { ...items[row], metadata: { ...metadata, openchamberCallID: id } };
                 return;
               }
-              ${finish}`) };
+              ${finish}`).replace(progress, `codemode: true,
+            progress: (update) => chatCard ? record((items) => {
+              const row = keys.get(key);
+              if (row !== undefined && items[row]) items[row] = { ...items[row], metadata: { ...update, openchamberCallID: id } };
+            }) : Effect.void,`) };
     });
   },
 });

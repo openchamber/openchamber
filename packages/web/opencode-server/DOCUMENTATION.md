@@ -50,7 +50,9 @@ has attached `metadata.openchamberCallID` to the matching row by call key.
 Render and secret cards need the full input, including HTML longer than
 the normal preview. Refuse a card that would exceed the row budget before
 starting it. Keep its ID when the result arrives, even when the script
-discards the result. The plugin runtime advertises this support only in
+discards the result. The card's own progress replaces the rest of that
+row's metadata, because the render tool reports there that the server accepted
+a page and the chat may draw it. The plugin runtime advertises this support only in
 the bundle. On upgrades check both the live progress and final metadata.
 
 ### Why session assets use the session's location

@@ -19,3 +19,9 @@ export const shareFoldBlock = (fields: readonly string[] | null) => (fields ? St
           args.share = share
         }
 ` : '');
+
+export const RENDER_ACCEPTED_HEADER = 'x-openchamber-render-accepted';
+
+export const REPORT_RENDER_ACCEPTED = `
+          const accepted = response.headers.get(${JSON.stringify(RENDER_ACCEPTED_HEADER)}) === "1" ? { accepted: true } : {}
+          if (accepted.accepted) await progress(accepted)`;

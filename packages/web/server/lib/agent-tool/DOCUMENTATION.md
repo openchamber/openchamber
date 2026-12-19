@@ -579,6 +579,19 @@ while an external OpenCode went on) answers with the tool's connection-lost
 note in place of the raw fetch error, which an agent read as a reason to ask
 again.
 
+### Why the render callback says accepted before its result
+
+The chat may draw a `ui` page before its call ends, but only one the server
+accepted, and the client cannot tell: it would have to repeat every refusal
+rule. So once `render.page` waits for the draw, the route sends the headers
+early with `x-openchamber-render-accepted: 1`, and the plugin puts
+`accepted: true` in the call's progress metadata, where `renderedPage` reads
+it. The last progress repeats it, so the page does not turn back into a row
+just before the result. An event on the control stream was rejected: it needs
+its own store and its own path to paired machines, and can arrive before the
+call it names. Code Mode drops nested progress, so the bundled OpenCode passes
+a card's progress to its row (`packages/web/opencode-server/DOCUMENTATION.md`).
+
 ## Security invariants
 
 - `pool.*` uses the calling `sessionID` even when a payload supplies another

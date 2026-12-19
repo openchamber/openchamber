@@ -84,7 +84,7 @@ export interface ControlOptions {
   contextCallId?: string;
   contextMessageId?: string;
   startedByExtension?: string;
-  secretRunAuthorized?: boolean;
+  secretRunAuthorized?: boolean; onAccepted?: () => void;
   hubCaller?: HubCaller;
 }
 
@@ -996,7 +996,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       }
       if (action === 'render.page') {
         return await renderPage(input, {
-          sessionId: asNonEmptyString(options.contextSessionId),
+          sessionId: asNonEmptyString(options.contextSessionId), onAccepted: options.onAccepted,
           callId: asNonEmptyString(options.contextCallId),
           directory: asNonEmptyString(contextDirectory),
           signal: options.signal,

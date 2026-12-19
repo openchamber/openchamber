@@ -1947,10 +1947,10 @@ describe('render.page', () => {
       .rejects.toMatchObject({ message: expect.stringContaining('Send it and title together in one call') });
   });
 
-  it('shows a ui program the way it shows html, named by its title', async () => {
+  it('accepts a ui program named by its title, and claims no draw when no chat can report one', async () => {
     const { service } = createService();
     const result = await service.execute('render.page', { ui: 'root = Stack([Text("hi")])', title: 'Pick' }, '/repo');
-    expect(result).toMatchObject({ shown: true, title: 'Pick' });
+    expect(result).toEqual({ drawn: 'unconfirmed', title: 'Pick', note: expect.any(String) });
   });
 
   it.each([

@@ -481,6 +481,13 @@ const cardCall = (tool, action, parameters) => ({
   arguments: { code: `return await tools.${tool}(${JSON.stringify({ action, parameters })})` },
 })
 
+// The result JSON can arrive quoted once more by the script that returned it.
+const renderOutcome = (result) => {
+  if (/\\?"shown\\?":\s*true/.test(result)) return "shown"
+  const error = /Undefined names: missingThing|The block needs root/.exec(result)?.[0]
+  return result.includes("ui-not-drawn") && error ? `not drawn, ${error}` : "unconfirmed"
+}
+
 /**
  * Turns the behavior scenarios (`scripts/verify`) play that no design shot
  * shows. `OPERATOR_PROMPT` makes the agent start a worker session as part of
@@ -886,6 +893,19 @@ const VERIFY_TURNS = [
       },
     ],
     answer: "The release checks are complete.\n",
+  },
+  // Pages that do not wait: the answer says what each call returned to the agent.
+  {
+    id: "verify_drawn_pages",
+    prompt: "Show the release status on three pages.",
+    steps: [
+      ["Undefined name", "root = Stack([missingThing])"],
+      ["Other root", 'root = Steps([{title: "Only step"}])'],
+      ["Valid page", 'root = Stack([note])\nnote = Text("The release is ready to publish.")'],
+    ].map(([title, ui]) => ({ text: `Showing the page: ${title}.`, calls: [cardCall("openchamber_render", "render.page", { title, ui })] })),
+    answer: (_prompt, toolResults) => ["Undefined name", "Other root", "Valid page"]
+      .map((title, index) => `${title}: ${renderOutcome(fixtureMessageText(toolResults[index]?.content))}`)
+      .join("\n\n"),
   },
   {
     id: "verify_live_reasoning",

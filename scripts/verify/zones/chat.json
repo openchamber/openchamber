@@ -2816,10 +2816,10 @@
     {
       "id": "page-cards",
       "name": "Rendered pages between steps",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/engine/native/rows/rowView.ts", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/message/parts/HtmlRenderFrame.tsx"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/engine/native/rows/rowView.ts", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/message/parts/HtmlRenderFrame.tsx", "packages/ui/src/components/chat/message/parts/UiPageFrame.tsx"],
       "what": "A page the assistant shows appears between the steps of its turn and stays visible after the answer.",
       "reach": "Use Collapsed activity with the live preview on, and ask the assistant to show a page while it works.",
-      "proof": "Exactly one page card appears between the two steps in the live preview. After the turn settles it remains above the final answer with Activity closed or open.",
+      "proof": "Exactly one page card appears between the two steps in the live preview. After the turn settles it remains above the final answer with Activity closed or open. A ui page that cannot be drawn returns the parser's error to the agent, and only a drawn one returns shown.",
       "scenarios": [
         {
           "id": "live-and-settled",
@@ -2847,6 +2847,24 @@
             {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "Checking the release gate next."}},
             {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "The release checks are complete."}},
               {"do": "see", "on": "chat.renderedPage", "title": "Release checklist", "count": 1}
+          ]
+        },
+        {
+          "id": "draw-result",
+          "kind": "path",
+          "title": "The agent hears whether a ui page it showed was drawn",
+          "steps": [
+            {"do": "settings", "values": {"chatRenderMode": "live"}},
+            {"do": "session.create", "as": "s", "title": "Release status pages"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Show the verification decision cards."},
+            {"do": "see", "on": "chat.decisionTitle", "text": "Which document"},
+            {"do": "session.send", "session": "s", "prompt": "Show the release status on three pages.", "wait": false},
+            {"do": "see", "on": "chat.answer", "text": "Valid page: shown", "timeout": 60},
+            {"do": "session.idle", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "Undefined name: not drawn, Undefined names: missingThing"},
+            {"do": "see", "on": "chat.answer", "text": "Other root: not drawn, The block needs root"},
+            {"do": "see", "on": "chat.pageBlock", "text": "The release is ready to publish.", "count": 1}
           ]
         }
       ]
