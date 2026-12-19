@@ -998,6 +998,12 @@ native, unusable-patch and long-diagnostic cases.
 - Tool-row title selection never opens a file or toggles the row. Nested buttons
   retain Enter and Space. Header quick-open and expanded file actions resolve
   their first changed line from the same patch.
+- Per-file totals win over a raw diff in a tool row's counts. A raw diff counts
+  every visible change once, even in a fragment shorter or longer than its hunk
+  ranges. Code starting with `--` or `++` looks like a file header there, so the
+  ranges only decide which of the two a line pair is; they never limit the count.
+  The Worked line stays stricter: it gives no count from a hunk cut short and
+  ignores rows past the ranges (`lib/turns/liveActivitySummary.ts`).
 - Unknown change counts suppress totals instead of becoming zero. A locally
   captured pending start remains the timer origin when server timing arrives,
   preventing a visible jump; only a new tool identity resets it.

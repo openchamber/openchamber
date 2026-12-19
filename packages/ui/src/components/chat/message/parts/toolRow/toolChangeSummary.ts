@@ -2,6 +2,49 @@ import type { Metadata } from '@/lib/opencode/model';
 import { getPatchText } from '../toolDiffUtils';
 import { toolFileDiffs } from '@/lib/opencode/tools';
 
+const HUNK_RANGES = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
+
+const countVisibleChanges = (diffText: string) => {
+    const lines = diffText.split('\n');
+    let added = 0;
+    let removed = 0;
+    let inHunk = false;
+    let oldRemaining = 0;
+    let newRemaining = 0;
+
+    const startsNextFile = (index: number): boolean => {
+        if (!lines[index].startsWith('--- ') || !lines[index + 1]?.startsWith('+++ ')) return false;
+        const following = lines[index + 2];
+        const pairCompletesHunk = oldRemaining === 1 && newRemaining === 1;
+        if (following?.startsWith('@@')) return !pairCompletesHunk;
+        return !following && oldRemaining <= 0 && newRemaining <= 0;
+    };
+
+    for (const [index, line] of lines.entries()) {
+        if (line.startsWith('@@')) {
+            const ranges = HUNK_RANGES.exec(line);
+            inHunk = true;
+            oldRemaining = ranges ? Number(ranges[1] ?? 1) : 0;
+            newRemaining = ranges ? Number(ranges[2] ?? 1) : 0;
+            continue;
+        }
+        if (line.startsWith('diff --git ') || (inHunk && startsNextFile(index))) inHunk = false;
+
+        if (line.startsWith('+')) {
+            if (inHunk || !line.startsWith('+++')) added++;
+            newRemaining--;
+        } else if (line.startsWith('-')) {
+            if (inHunk || !line.startsWith('---')) removed++;
+            oldRemaining--;
+        } else if (!line.startsWith('\\')) {
+            oldRemaining--;
+            newRemaining--;
+        }
+    }
+
+    return { added, removed };
+};
+
 export const parseDiffStats = (metadata?: Metadata): { added: number; removed: number } | null => {
     const files = toolFileDiffs(metadata);
     if (files.length > 0) {
@@ -19,21 +62,7 @@ export const parseDiffStats = (metadata?: Metadata): { added: number; removed: n
         ?? getPatchText(metadata?.diff);
     if (!diffText) return null;
 
-    let added = 0;
-    let removed = 0;
-    let lineStart = 0;
-
-    for (let index = 0; index <= diffText.length; index += 1) {
-        if (index < diffText.length && diffText.charCodeAt(index) !== 10) {
-            continue;
-        }
-
-        const line = diffText.slice(lineStart, index);
-        if (line.startsWith('+') && !line.startsWith('+++')) added++;
-        if (line.startsWith('-') && !line.startsWith('---')) removed++;
-        lineStart = index + 1;
-    }
-
+    const { added, removed } = countVisibleChanges(diffText);
     if (added === 0 && removed === 0) return null;
     return { added, removed };
 };
