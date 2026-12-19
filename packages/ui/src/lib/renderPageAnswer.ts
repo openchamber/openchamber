@@ -8,7 +8,7 @@ const errorSchema = z.object({ error: z.string().min(1) }).catch({ error: '' });
 export async function answerRenderedPage(input: {
     sessionId: string;
     callId: string;
-} & ({ summary: string; data: JsonValue } | { notDrawn: string[] } | { declined: true })): Promise<void> {
+} & ({ summary: string; data: JsonValue } | { notDrawn: string[] } | { drawn: true } | { declined: true })): Promise<void> {
     const response = await runtimeFetch('/api/openchamber/render/answer', {
         directory: useSessionUIStore.getState().getDirectoryForSession(input.sessionId),
         method: 'POST',

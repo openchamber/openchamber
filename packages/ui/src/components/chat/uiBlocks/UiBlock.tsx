@@ -23,6 +23,7 @@ import { MarkdownContent } from '../MarkdownRenderer';
 import { MarkdownPresentationContext } from '../markdown/MarkdownPresentationContext';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { axisTicks } from './axisTicks';
+import { BlockErrorBoundary } from './BlockErrorBoundary';
 import { ExtensionBlockFrame } from './ExtensionBlockFrame';
 import { extensionArgs } from './extensionArgs';
 import { useExtensionBlocks } from './useExtensionBlocks';
@@ -1102,36 +1103,14 @@ function Node({ value }: { value: BlockValue }) {
   return <Renderer props={node.data.props} />;
 }
 
-class BlockErrorBoundary extends React.Component<
-  { source: string; fallback: React.ReactNode; onFailed?: (errors: string[]) => void; children: React.ReactNode },
-  { failed: boolean; source: string }
-> {
-  state = { failed: false, source: this.props.source };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  componentDidCatch(error: Error) {
-    this.props.onFailed?.([`The chat failed to draw this block: ${error.message}`]);
-  }
-
-  static getDerivedStateFromProps(props: { source: string }, state: { source: string }) {
-    return props.source !== state.source ? { source: props.source, failed: false } : null;
-  }
-
-  render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
-  }
-}
-
-export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, draft, outlineNoteAnswer = false }: {
+export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, actions, draft, outlineNoteAnswer = false }: {
   source: string;
   complete: boolean;
   host?: UiBlockHost;
   draft?: ReplyDraftStorage; outlineNoteAnswer?: boolean;
   actions?: (hasNote: boolean) => React.ReactNode;
   onNotDrawn?: (errors: string[]) => void;
+  onDrawn?: () => void;
 }) {
   const { t } = useI18n();
   const themeSystem = useOptionalThemeSystem();
@@ -1338,7 +1317,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   return (
     <div ref={blockRef} data-oc-ui-block="" className="oc-ui-block my-3">
       {offline && !disabled ? <p className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</p> : null}
-      <BlockErrorBoundary source={source} fallback={fallback} onFailed={onNotDrawn}>
+      <BlockErrorBoundary source={source} fallback={fallback} onFailed={onNotDrawn} onSuccess={onDrawn ? () => { if (parsed.kind === 'ready' && !unread) onDrawn(); } : undefined}>
         <FormContext.Provider value={form}>
           <SlotContext.Provider value={slot}>
             <ExtensionBlocksContext.Provider value={extensionContext}>
