@@ -417,7 +417,7 @@ impl Workspace {
     }
 
     /// The sessions among `ids` that are known children, as `id` and `parent` pairs.
-    pub fn parents_of(ids: Vec<String>) -> Vec<SessionParent> {
+    pub fn parents_of(ids: Vec<String>, _cx: &mut ModuleCx) -> Vec<SessionParent> {
         ids.into_iter().filter_map(|id| known_parent(&id).map(|parent| SessionParent { id, parent })).collect()
     }
 
