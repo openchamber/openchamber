@@ -290,7 +290,8 @@ export function SettingsCardSearch(props: SettingsCardSearchProps) {
         placeholder={props.placeholder}
         label={props.placeholder}
         size={props.compact ? "compact" : "default"}
-        class="ps-7"
+        class="ps-7 pointer-coarse:h-9"
+        inputClass="pointer-coarse:h-9 pointer-coarse:text-[16px]"
       />
       <View class="pointer-events-none absolute inset-y-0 start-2 justify-center" accessibilityElementsHidden>
         <Icon name="search" class="size-3.5 text-muted-foreground" />

@@ -32,7 +32,7 @@ declare module "nsh/types" {
   }
 }
 
-const LABEL = "text-[13.5px] leading-[20px]";
+const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 
 const LIST_FADE = 12;
 
@@ -449,7 +449,7 @@ function ThemeList(props: ThemeListProps) {
       testID={props.testID}
       ref={(ref) => { scroller = ref; }}
       class="relative max-h-[20.5rem] flex-col overflow-hidden rounded-xl bg-oc-tile px-1 py-3"
-      style={{ maskImage: mask(), paddingRight: contentHeight() > viewport() && viewport() > 0 ? 15 : undefined }}
+      style={{ maskImage: mask(), paddingEnd: !props.touch && contentHeight() > viewport() && viewport() > 0 ? 15 : undefined }}
       onLayout={({ bounds }) => viewport.set(bounds.size.height)}
       onScroll={({ offset: at, contentSize, size }) => {
         offset.set(at.y);

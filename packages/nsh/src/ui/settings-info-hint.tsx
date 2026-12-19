@@ -32,7 +32,7 @@ export function SettingsInfoHint(props: SettingsInfoHintProps) {
   const trigger = (withTooltip: boolean) => (
     <View
       testID={props.triggerTestID ?? partID("trigger")}
-      class={`h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-[4px] text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${props.className ?? ""}`}
+      class={`size-5 shrink-0 cursor-help items-center justify-center rounded-[4px] text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-9 ${props.className ?? ""}`}
       role="button"
       accessible
       focusable
