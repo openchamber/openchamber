@@ -12,6 +12,7 @@ import {
   ZEN_JEV_MODEL,
   ZEN_JEV_PAID_MODEL,
 } from './defaults.js';
+import type { GeminiDecisionModel } from './defaults.js';
 import { readEnterprisePolicy } from '../enterprise-mode.js';
 import type { EnterprisePolicyOptions } from '../enterprise-mode.js';
 import type { CustomEndpoint } from './store.js';
@@ -24,6 +25,7 @@ export interface ClassifierKeys {
   openrouterKey?: string | null;
   vercelKey?: string | null;
   geminiKey?: string | null;
+  geminiModel?: GeminiDecisionModel;
   customEndpoint?: CustomEndpoint | null;
 }
 export interface Classifier {
@@ -133,7 +135,7 @@ export const classifierEndpoint = (...args:
     return { url: VERCEL_JEV_API_URL, model: VERCEL_JEV_MODEL, headers: { authorization: `Bearer ${vercelKey}` } };
   }
   if (source === 'gemini') {
-    return { url: GEMINI_DECISIONS_API_URL, model: GEMINI_DECISIONS_MODEL, headers: { 'x-goog-api-key': keys.geminiKey }, format: 'gemini' };
+    return { url: GEMINI_DECISIONS_API_URL, model: keys.geminiModel ?? GEMINI_DECISIONS_MODEL, headers: { 'x-goog-api-key': keys.geminiKey }, format: 'gemini' };
   }
   if (source === 'zen-key') {
     return { url: ZEN_JEV_API_URL, model: ZEN_JEV_PAID_MODEL, headers: { authorization: `Bearer ${zenKey}`, 'x-opencode-client': ZEN_CLIENT_ID } };

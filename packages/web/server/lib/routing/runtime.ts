@@ -1,7 +1,7 @@
 import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 import { AUTO_MODEL_REF, BUILTIN_CATEGORIES, ZEN_JEV_PROMOTION_ACTIVE, isAutoModel } from './defaults.js';
-import { createRoutingStore, parseEffectiveConfig } from './store.js';
+import { createRoutingStore, geminiModelSchema, parseEffectiveConfig } from './store.js';
 import { buildPermissionRequest, buildProbeRequest, buildRoutingRequest, createJevClient, decidePermission, decideRouting, isProbeAnswer } from './jev.js';
 import { jsonObjectSchema, safetyActionFor } from './safety-action.js';
 import type { SafetyAction, ToolCallInput } from './safety-action.js';
@@ -173,16 +173,17 @@ export function createRoutingRuntime({
   const enabledCategories = (config: RoutingConfig) => config.categories.filter((category) => category.enabled);
 
   const resolveAccess = async () => {
-    const [typesafeKey, stored, savedEndpoint, ownGeminiKey] = await Promise.all([
+    const [typesafeKey, stored, savedEndpoint, ownGeminiKey, geminiModel] = await Promise.all([
       store.readToken(),
       store.readClassifierSource(),
       store.readCustomEndpoint(),
       store.readGeminiKey().then(usableGeminiKey),
+      store.readGeminiModel(),
     ]);
     const pinned = readPinnedEndpoint();
     const customEndpoint = pinned ?? savedEndpoint;
     const providerKeys = await readProviderKeys();
-    const keys = { typesafeKey, customEndpoint, ...providerKeys, geminiKey: ownGeminiKey ?? providerKeys.geminiKey ?? null };
+    const keys = { typesafeKey, customEndpoint, ...providerKeys, geminiKey: ownGeminiKey ?? providerKeys.geminiKey ?? null, geminiModel };
     const selected = !enterpriseMode() ? stored : pinned && stored !== 'off' ? 'custom' : 'off';
     const classifier = resolveClassifier({ selected, ...keys, zenPromotionActive });
     const source = classifier.effective;
@@ -192,7 +193,7 @@ export function createRoutingRuntime({
         ? keys.geminiKey ? classifierEndpoint(source, { ...keys, geminiKey: keys.geminiKey }) : null
         : source ? classifierEndpoint(source, keys) : null;
     return {
-      classifier, endpoint, tokenPresent: Boolean(typesafeKey), geminiKeyPresent: Boolean(ownGeminiKey), customEndpoint, pinned: pinned !== null,
+      classifier, endpoint, tokenPresent: Boolean(typesafeKey), geminiKeyPresent: Boolean(ownGeminiKey), geminiModel, customEndpoint, pinned: pinned !== null,
     };
   };
 
@@ -223,6 +224,7 @@ export function createRoutingRuntime({
       jevAvailable,
       tokenPresent: access.tokenPresent,
       geminiKeyPresent: access.geminiKeyPresent,
+      geminiModel: access.geminiModel,
       customEndpoint: describeCustomEndpoint(access.customEndpoint, access.pinned),
       enterpriseMode: enterpriseMode(),
       jevSource: access.classifier.effective === 'typesafe' ? 'typesafe' : 'zen-free',
@@ -533,6 +535,14 @@ export function createRoutingRuntime({
     return publishUpdated();
   };
 
+  const setGeminiModel = async (model: JsonValue | undefined) => {
+    if (enterpriseMode()) throw Object.assign(new Error(ENTERPRISE_MODE_ERROR), { status: 403 });
+    const parsed = geminiModelSchema.safeParse(model);
+    if (!parsed.success) throw Object.assign(new Error('Choose Gemini Decision 1 or Gemini Decision 2'), { status: 400 });
+    await store.writeGeminiModel(parsed.data);
+    return publishUpdated();
+  };
+
   const setGeminiKey = async (key: JsonValue | undefined) => {
     const parsed = geminiKeySchema.safeParse(key);
     if (!parsed.success) throw Object.assign(new Error('A Gemini API key is required, without spaces or control characters'), { status: 400 });
@@ -648,6 +658,7 @@ export function createRoutingRuntime({
     setToken,
     clearToken,
     setGeminiKey,
+    setGeminiModel,
     clearGeminiKey,
     setClassifierSource,
     setCustomEndpoint,

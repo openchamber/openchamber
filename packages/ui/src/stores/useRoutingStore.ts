@@ -9,10 +9,12 @@ import {
   saveClassifierSource,
   saveCustomEndpoint,
   saveGeminiKey,
+  saveGeminiModel,
   saveRoutingConfig,
   saveRoutingToken,
   type ClassifierSource,
   type CustomEndpointInput,
+  type GeminiDecisionModel,
   type RoutingConfig,
   type RoutingJevSource,
   type RoutingState,
@@ -44,6 +46,7 @@ interface RoutingStoreState extends RoutingState {
   setToken: (token: string) => Promise<void>;
   clearToken: () => Promise<void>;
   setGeminiKey: (key: string) => Promise<void>;
+  setGeminiModel: (model: GeminiDecisionModel) => Promise<void>;
   clearGeminiKey: () => Promise<void>;
   setClassifierSource: (source: ClassifierSource) => Promise<void>;
   setCustomEndpoint: (endpoint: CustomEndpointInput) => Promise<void>;
@@ -113,6 +116,7 @@ export function createRoutingStore(directory?: string) {
   setToken: (token) => mutate(() => saveRoutingToken(token, directory)),
   clearToken: () => mutate(() => clearRoutingToken(directory)),
   setGeminiKey: (key) => mutate(() => saveGeminiKey(key, directory)),
+  setGeminiModel: (model) => mutate(() => saveGeminiModel(model, directory)),
   clearGeminiKey: () => mutate(() => clearGeminiKey(directory)),
   setClassifierSource: (source) => mutate(() => saveClassifierSource(source, directory)),
   setCustomEndpoint: (endpoint) => mutate(() => saveCustomEndpoint(endpoint, directory)),

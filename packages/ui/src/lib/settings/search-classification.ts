@@ -10,6 +10,13 @@ export const CLASSIFICATION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode && ctx.routingAvailable,
   },
   {
+    id: 'providers.classification.geminiModel',
+    page: 'providers',
+    titleKey: 'settings.classification.gemini.model.label',
+    keywords: ['gemini decision 1', 'gemini decision 2', 'google decisions'],
+    isAvailable: (ctx) => !ctx.isVSCode && !ctx.enterpriseMode && ctx.geminiModelAvailable === true,
+  },
+  {
     id: 'providers.classification.format',
     page: 'providers',
     titleKey: 'settings.classification.custom.format.label',
