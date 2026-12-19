@@ -211,7 +211,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
       }
       setIsWaiting(true);
       setOpen(true);
-      void openExternalUrl(authorizationUrl);
+      void openExternalUrl(authorizationUrl, { system: true });
       const deadline = Date.now() + AUTHORIZATION_WATCH_MS;
       pollTimerRef.current = window.setInterval(() => {
         void (async () => {

@@ -196,7 +196,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
       attemptRef.current = payload.attempt ?? null;
       setIsWaiting(true);
       setOpen(true);
-      void openExternalUrl(payload.authorizationUrl);
+      void openExternalUrl(payload.authorizationUrl, { system: true });
 
       const deadline = Date.now() + AUTHORIZATION_WATCH_MS;
       pollTimerRef.current = window.setInterval(() => {
@@ -409,7 +409,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           {createTokenUrl || (tokenFormat?.scopes.length ?? 0) > 0 ? (
             <div className="typography-meta flex flex-col items-start gap-0.5 text-muted-foreground">
               {createTokenUrl ? (
-                <Button size="xs" variant="link" className="h-auto p-0" onClick={() => void openExternalUrl(createTokenUrl)}>
+                <Button size="xs" variant="link" className="h-auto p-0" onClick={() => void openExternalUrl(createTokenUrl, { system: true })}>
                   {t('settings.sourceControl.token.create')}
                 </Button>
               ) : null}

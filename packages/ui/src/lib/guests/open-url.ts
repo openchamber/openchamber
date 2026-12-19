@@ -49,7 +49,7 @@ export const openGuestUrl = async (url: string, directory: string | null, suppor
     openContextPreview(directory, url);
     return true;
   }
-  return openExternalUrl(url);
+  return openExternalUrl(url, { system: true });
 };
 
 const PRIVATE_NAME = /(?:^|\.)(?:localhost|localdomain|local|lan|home|internal|intranet|corp|private|home\.arpa|ts\.net)$/;
