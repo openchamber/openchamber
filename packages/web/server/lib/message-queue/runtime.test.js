@@ -955,8 +955,10 @@ describe('message queue runtime', () => {
   it('moves an unreadable queue file aside instead of treating it as empty', async () => {
     const dataDir = makeDataDir();
     fs.writeFileSync(path.join(dataDir, 'message-queue.json'), '{ not json');
+    const before = Date.now();
     const { runtime } = createRuntime({ dataDir });
     await runtime.load();
+    expect(runtime.snapshot().revision).toBeGreaterThanOrEqual(before);
     expect(runtime.snapshot().sessions).toEqual([]);
     expect(fs.readdirSync(dataDir).some((name) => name.startsWith('message-queue.json.corrupt-'))).toBe(true);
   });

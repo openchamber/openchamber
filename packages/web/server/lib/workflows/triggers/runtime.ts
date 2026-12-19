@@ -6,7 +6,7 @@ import { savedFingerprint } from '../saved.js';
 import type { createSavedWorkflows } from '../saved.js';
 import type { TriggeredStart } from '../contracts.js';
 import { WorkflowScriptError, parseWorkflowScript } from '../script.js';
-import { isCronTrigger, isEventTrigger, isWebhookTrigger, nextCronFire, webhookTriggerOf } from './meta.js';
+import { MAX_TRIGGERS, isCronTrigger, isEventTrigger, isWebhookTrigger, nextCronFire, webhookTriggerOf } from './meta.js';
 import type { CronTrigger, EventTrigger, TriggerArgs, TriggerDetails, TriggerPayload, WorkflowTrigger } from './meta.js';
 import { triggerKeyOf } from './store.js';
 import type { TriggerEntry, TriggerFire, TriggerStore } from './store.js';
@@ -34,6 +34,7 @@ const detailsSchema = z.record(z.string(), z.json()).catch({});
 const endedSchema = z.object({ outcome: z.literal('ended'), summary: z.string().optional() });
 
 export interface TriggerEvents {
+  stopRestored: (owners: Set<string>) => Promise<void>;
   has: (owner: string, source: string) => Promise<boolean>;
   start: (owner: string, input: { directory: string; source: string; args: TriggerArgs }) => Promise<void>;
   stop: (owner: string, source: string) => Promise<void>;
@@ -66,9 +67,14 @@ interface TriggersOptions {
 }
 
 type EventSlot = { index: number; trigger: EventTrigger; arming?: Promise<void>; retry?: () => void };
+type Unresolved = { owners: Set<string>; settled: Promise<void>; settle: () => void };
 type Armed = { fingerprint: string; timers: ReturnType<typeof setTimeout>[]; owners: Map<string, EventSlot> };
 
 const failureText = (error: Parameters<typeof String>[0]) => (error instanceof Error ? error.message : String(error));
+
+const isMissingFile = (error: Parameters<typeof String>[0]) => error instanceof OpenChamberControlError && error.statusCode === 404;
+
+class WorkflowUnreadableError extends Error {}
 
 export const createWorkflowTriggers = ({
   store,
@@ -95,6 +101,38 @@ export const createWorkflowTriggers = ({
   const unavailable = new Error('OpenCode is not ready');
   const canFire = () => !stopped && startupReady() && openCodeReady();
   const retries = new Map<string, ReturnType<typeof setTimeout>>();
+  const unresolved = new Map<string, Unresolved>();
+
+  const ownersOf = (key: string, fingerprint: string) => new Set(Array.from({ length: MAX_TRIGGERS }, (_, index) => ownerOf(key, index, fingerprint)));
+
+  const settle = (key: string) => {
+    unresolved.get(key)?.settle();
+    unresolved.delete(key);
+  };
+
+  const holdWakes = (key: string, fingerprint: string) => {
+    settle(key);
+    let release = () => {};
+    const settled = new Promise<void>((resolve) => { release = resolve; });
+    const owners = new Set([...ownersOf(key, fingerprint), ...(armed.get(key)?.owners.keys() ?? [])]);
+    unresolved.set(key, { owners, settled, settle: release });
+  };
+
+  const retryArming = (entry: TriggerEntry, resumeEvents: boolean, error: Parameters<typeof String>[0]) => {
+    console.warn(`[workflow-triggers] could not read ${entry.name} in ${entry.directory}; trying again later:`, failureText(error));
+    if (retries.has(entry.key)) return;
+    const retry = timers.setTimeout(() => {
+      retries.delete(entry.key);
+      void store.get(entry.key).then((fresh) => fresh && arm(fresh, resumeEvents)).catch(() => undefined);
+    }, RETRY_DELAY_MS);
+    retry.unref?.();
+    retries.set(entry.key, retry);
+  };
+
+  const whenResolved = async (owner: string) => {
+    const find = () => [...unresolved.values()].find(({ owners }) => owners.has(owner));
+    for (let held = find(); held; held = find()) await held.settled;
+  };
 
   const record = async (entry: TriggerEntry, fire: Omit<TriggerFire, 'at'>) => {
     await store.update(entry, (stored) => { stored.lastFire = { at: now(), ...fire }; }).catch(() => undefined);
@@ -139,8 +177,15 @@ export const createWorkflowTriggers = ({
     try {
       script = await saved.read(entry.directory, entry.name);
     } catch (error) {
+      const reason = `The saved workflow could not be read: ${failureText(error)}`;
+      if (!isMissingFile(error)) {
+        if (!canFire()) throw unavailable;
+        retryArming(entry, true, error);
+        holdWakes(entry.key, expected);
+        throw new WorkflowUnreadableError(reason);
+      }
       disarm(entry.key);
-      await record(entry, { index, outcome: 'failed', reason: `The saved workflow could not be read: ${failureText(error)}` });
+      await record(entry, { index, outcome: 'failed', reason });
       return null;
     }
     const fingerprint = savedFingerprint(script);
@@ -217,21 +262,21 @@ export const createWorkflowTriggers = ({
     if (!canFire()) throw unavailable;
     const slot = `${entry.key}:${index}`;
     if (!await store.claim(slot, occurrence)) return;
-    const admitted = await admission(entry, index, expected);
-    if (!admitted) return;
-    if (admitted.open < admitted.concurrency) {
-      await launch(entry, index, payload, payload.kind, admitted).catch(async (error) => {
-        if (error === unavailable) await store.unclaim(slot, occurrence);
-        throw error;
-      });
-      return;
+    try {
+      const admitted = await admission(entry, index, expected);
+      if (!admitted) return;
+      if (admitted.open < admitted.concurrency) await launch(entry, index, payload, payload.kind, admitted);
+      else if (payload.kind === 'event') await enqueue(entry, index, payload, admitted, occurrence);
+      else await record(entry, { index, outcome: 'skipped', reason: openText(admitted.open, admitted.concurrency) });
+    } catch (error) {
+      if (error === unavailable || error instanceof WorkflowUnreadableError) await store.unclaim(slot, occurrence);
+      throw error;
     }
-    if (payload.kind === 'event') return enqueue(entry, index, payload, admitted, occurrence);
-    return record(entry, { index, outcome: 'skipped', reason: openText(admitted.open, admitted.concurrency) });
   }).catch((error) => {
-    if (error !== unavailable) return record(entry, { index, outcome: 'failed', reason: failureText(error) });
-    if (payload.kind === 'event') throw error;
-    return undefined;
+    const retryable = error === unavailable || error instanceof WorkflowUnreadableError;
+    if (retryable && payload.kind === 'event') throw error;
+    if (error === unavailable) return undefined;
+    return record(entry, { index, outcome: 'failed', reason: failureText(error) });
   });
 
   const drain = (key: string) => serialize(key, async () => {
@@ -263,7 +308,7 @@ export const createWorkflowTriggers = ({
       await remove();
     }
   }, async (error) => {
-    if (error !== unavailable) console.warn(`[workflow-triggers] could not start a waiting event of ${key}:`, failureText(error));
+    if (error !== unavailable && !(error instanceof WorkflowUnreadableError)) console.warn(`[workflow-triggers] could not start a waiting event of ${key}:`, failureText(error));
   });
 
   const fireWebhook = (key: string, payload: TriggerDetails, verifiedFingerprint: string): Promise<WebhookFire> => exclusive(key, async (): Promise<WebhookFire> => {
@@ -349,22 +394,29 @@ export const createWorkflowTriggers = ({
     const pendingRetry = retries.get(entry.key);
     if (pendingRetry) timers.clearTimeout(pendingRetry);
     retries.delete(entry.key);
-    if (stopped || !entry.approved) return disarm(entry.key);
+    if (stopped || !entry.approved) {
+      settle(entry.key);
+      return disarm(entry.key);
+    }
     if (!canFire()) return;
-    const script = await saved.read(entry.directory, entry.name).catch((error) => {
-      console.warn(`[workflow-triggers] could not read ${entry.name} in ${entry.directory}; trying again later:`, failureText(error));
-      return null;
-    });
+    let script;
+    try {
+      script = await saved.read(entry.directory, entry.name);
+    } catch (error) {
+      if (!canFire()) return;
+      retryArming(entry, resumeEvents, error);
+      if (!isMissingFile(error)) return holdWakes(entry.key, entry.approved);
+    }
     if (!canFire()) return;
-    if (script === null) {
+    if (unresolved.has(entry.key)) void drain(entry.key);
+    settle(entry.key);
+    if (script === undefined || savedFingerprint(script) !== entry.approved) {
+      const current = armed.has(entry.key);
       disarm(entry.key);
-      const retry = timers.setTimeout(() => void store.get(entry.key).then((fresh) => fresh && arm(fresh)).catch(() => undefined), RETRY_DELAY_MS);
-      retry.unref?.();
-      retries.set(entry.key, retry);
+      if (!current && resumeEvents) await events.stopRestored(ownersOf(entry.key, entry.approved));
       return undefined;
     }
-    const fingerprint = savedFingerprint(script);
-    if (fingerprint !== entry.approved) return disarm(entry.key);
+    const fingerprint = entry.approved;
     const previous = armed.get(entry.key);
     if (previous?.fingerprint === fingerprint) {
       if (resumeEvents) await Promise.all([...previous.owners.keys()].map((owner) => armEvent(entry, previous, owner)));
@@ -389,9 +441,10 @@ export const createWorkflowTriggers = ({
     return next;
   }
 
-  const receiveWake = async (owner: string, wake: TriggerWake, deliveryKey: string) => {
+  const receiveWake = async (owner: string, wake: TriggerWake, deliveryKey: string): Promise<boolean> => {
     if (!isWorkflowTriggerOwner(owner)) return false;
     await ready;
+    await whenResolved(owner);
     if (stopped) throw new Error('Workflow triggers are shutting down');
     if (!canFire()) throw unavailable;
     for (const [key, current] of armed) {
@@ -405,7 +458,12 @@ export const createWorkflowTriggers = ({
       } else {
         const details = detailsSchema.parse(JSON.parse(JSON.stringify(wake.metadata)));
         delete details.source;
-        await fire(entry, slot.index, { ...details, kind: 'event', source: slot.trigger.event, args: slot.trigger.args, description: wake.description }, deliveryKey, current.fingerprint);
+        try {
+          await fire(entry, slot.index, { ...details, kind: 'event', source: slot.trigger.event, args: slot.trigger.args, description: wake.description }, deliveryKey, current.fingerprint);
+        } catch (error) {
+          if (error instanceof WorkflowUnreadableError) return receiveWake(owner, wake, deliveryKey);
+          throw error;
+        }
       }
       schedule(current, REARM_DELAY_MS, () => void armEvent(entry, current, owner));
       return true;
@@ -499,6 +557,7 @@ export const createWorkflowTriggers = ({
     stopped = true;
     markReady();
     for (const retry of retries.values()) timers.clearTimeout(retry);
+    for (const key of unresolved.keys()) settle(key);
     for (const current of armed.values()) for (const timer of current.timers) timers.clearTimeout(timer);
     armed.clear();
   };

@@ -65,7 +65,7 @@ const setup = async ({ openRuns = 0, blocked = false, openCodeUp = true, failSta
     },
     openRuns: async () => state.open,
     isEnabled: async () => true,
-    events: { has: async () => false, start: async () => {}, stop: async () => {} },
+    events: { has: async () => false, start: async () => {}, stop: async () => {}, stopRestored: async () => {} },
   });
 
   const encryption = await globalThis.crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);

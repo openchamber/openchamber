@@ -127,7 +127,9 @@ request, and each wait request carries that same idle stop.
   the message id minted and persisted before the first attempt, OpenCode's 409
   counts as delivered, 404 ends the wait, eight failed attempts give up. A
   wake that comes due while an attempt is in flight is tried at that
-  attempt's end. Attempts are spaced by `QUIET_MS` (500 ms). The id is saved
+  attempt's end. A failed wake keeps its own retry delay: another wake of the
+  session or an idle event goes ahead without bringing that retry forward. An unknown archive state counts as
+  a failed attempt and sends nothing. The id is saved
   before the send because a second attempt would otherwise mint another and
   OpenCode would admit the wake twice. When wired to a hub that exposes
   `isConnected()`, wake delivery, script checks, and orphan collection wait
@@ -157,11 +159,16 @@ or give reconciliation time to replace it with an ended notice.
 
 ## Persistence
 
+`wait-file.ts` owns the stored shape, its validation, the failure-window
+adjustment at load and the atomic write; `runtime.ts` orders the writes and
+undoes failed changes.
+
 `<data-dir>/extension-waits.json`, written atomically, owner-readable only:
 `{ id, sessionID, directory, guestId, type, title, label, args, state,
 startedAt, nextCheckAt, failingSince, wake }` per wait. `state` is the opaque
 JSON the service handed back, posted again on the next check; `failingSince`
-survives a restart, so the six hours count across it. A timer has `guestId`
+counts only through the file's `savedAt` at restart. Older files lack that
+timestamp, so their failure window starts again at load. A timer has `guestId`
 `null` and its due time as `nextCheckAt`, so one that came due while the
 server was down fires on the next start. A malformed file is moved aside, one
 unreadable wait is dropped alone, a failed read keeps writes off until a load
