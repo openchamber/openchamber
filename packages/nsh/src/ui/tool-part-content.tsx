@@ -55,7 +55,7 @@ export type ToolPartContentProps = ToolRowContentProps & {
   testID?: string;
 };
 
-const ROW_TEXT = "typography-meta leading-5 sm:leading-6 tracking-normal";
+const ROW_TEXT = "text-[12.5px] leading-5 sm:leading-6 tracking-normal";
 const FINAL = new Set(["completed", "error", "aborted", "failed", "timeout", "cancelled"]);
 const WHOLE = { status: "whole" } as const;
 const WAITING = { status: "loading", showProgress: false } as const;
@@ -171,7 +171,9 @@ export function ToolPartContent(props: ToolPartContentProps) {
   );
   const heading = () => (
     <MinDurationShineText active={active() && !error()} title={multi() ? undefined : title()} minDurationMs={300}
-      class={`${ROW_TEXT} shrink-0 font-normal ${error() ? "text-status-error" : "text-tools-description"}`}>{title()}</MinDurationShineText>
+      class={`${ROW_TEXT} shrink-0 font-normal ${error() ? "text-status-error" : "text-tools-description"}`}>
+      <Text>{title()}</Text>
+    </MinDurationShineText>
   );
   const bodyDescription = () => {
     const summary = description();
@@ -179,18 +181,18 @@ export function ToolPartContent(props: ToolPartContentProps) {
     const reason = justification(summary);
     const failure = error() && !expanded() ? props.failureReason : undefined;
     return (
-      <View class={`min-w-0 flex-1 flex-row items-center gap-1 text-tools-description ${ROW_TEXT}`}>
-        <View class="min-w-0 flex-1 flex-row items-center gap-1">
-          {reason ? <Text class={`min-w-0 truncate ${ROW_TEXT}`} tooltip={rowTooltip(<Text>{reason}</Text>)}>{reason}</Text> : null}
+      <View class={`min-w-0 shrink flex-1 flex-row items-center gap-1 text-tools-description ${ROW_TEXT}`}>
+        <View class="min-w-0 shrink flex-1 flex-row items-center gap-1">
+          {reason ? <Text class={`min-w-0 shrink truncate ${ROW_TEXT}`} tooltip={rowTooltip(<Text>{reason}</Text>)}>{reason}</Text> : null}
           {!reason && detail ? (
             summary.descriptionPath && summary.descriptionPath === detail
               ? renderAnimatedPathWithIcon(summary.descriptionPath, animate(), false, showIcons(), ROW_TEXT, part("path"))
               : isShellTool(tool()) && !summary.guestSubtitle
-                ? <Text class={`min-w-0 truncate text-tools-title ${ROW_TEXT}`} tooltip={rowTooltip(<Text>{detail}</Text>)}>
+                ? <Text class={`min-w-0 shrink truncate text-tools-title ${ROW_TEXT}`} tooltip={rowTooltip(<Text>{detail}</Text>)}>
                     {tokenizeShellCommand(detail).map((token) => <Text class={TOKEN_CLASS[token.kind]}>{token.text}</Text>)}
                   </Text>
-                : <View class="min-w-0" tooltip={rowTooltip(<Text>{detail}</Text>)}>
-                    <AnimatedText variant={animate() ? "generate-effect" : "static"} class={`min-w-0 truncate text-tools-title ${ROW_TEXT}`}>{detail}</AnimatedText>
+                : <View class="min-w-0 shrink" tooltip={rowTooltip(<Text>{detail}</Text>)}>
+                    <AnimatedText variant={animate() ? "generate-effect" : "static"} class={`min-w-0 shrink truncate text-tools-title ${ROW_TEXT}`}>{detail}</AnimatedText>
                   </View>
           ) : null}
           {failure ? <>

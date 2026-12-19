@@ -30,7 +30,6 @@ function ShellCase({ state }: { state: ShellToolFixtureState }) {
         isMobile={false}
         alwaysShowActions
         animateTailText={false}
-        durationText="0.1s"
         sessionDirectory={shellFixtureDirectory}
         running={part().state.status === "running" ? running : undefined}
         liveOutput={output()}
@@ -50,10 +49,12 @@ function ShellCase({ state }: { state: ShellToolFixtureState }) {
         }}
       />
       {phase === "running" || phase === "stop-fails" ? (
-        <Button testID={`${id}-settle`} size="xs" variant="ghost" label="Finish command update" onPress={() => settle?.()} />
-      ) : null}
-      {phase === "running" ? (
-        <Button testID={`${id}-complete`} size="xs" variant="ghost" label="Complete command" onPress={() => part.set(shellFixturePart({ ...state, phase: "completed" }))} />
+        <View class="flex-row flex-wrap items-center">
+          <Button testID={`${id}-settle`} size="xs" variant="ghost" label="Finish command update" onPress={() => settle?.()} />
+          {phase === "running" ? (
+            <Button testID={`${id}-complete`} size="xs" variant="ghost" label="Complete command" onPress={() => part.set(shellFixturePart({ ...state, phase: "completed" }))} />
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
