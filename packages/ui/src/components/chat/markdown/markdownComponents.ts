@@ -1,6 +1,6 @@
 import type { Components, StreamdownProps } from 'streamdown';
 import type { MermaidControls } from './MarkdownPresentationContext';
-import { ExportSafeImage, ExportSafeSource, ExportSafeVideo, MarkdownBodyParagraph, MarkdownListItem, MarkdownStrong, MarkdownSummary } from './MarkdownBodyComponents';
+import { ExportSafeImage, ExportSafeSource, ExportSafeVideo, MarkdownBodyParagraph, MarkdownListItem, MarkdownPre, MarkdownStrong, MarkdownSummary } from './MarkdownBodyComponents';
 import { MarkdownPicture } from './MarkdownMedia';
 import { MarkdownLink, MarkdownInlineCode } from './MarkdownLink';
 import { MarkdownCode } from './MarkdownCode';
@@ -20,6 +20,7 @@ export const markdownComponents: Components = {
   a: MarkdownLink,
   inlineCode: MarkdownInlineCode,
   code: MarkdownCode,
+  pre: MarkdownPre,
   table: MarkdownTable,
   td: MarkdownTableCell,
   th: MarkdownTableCell,
