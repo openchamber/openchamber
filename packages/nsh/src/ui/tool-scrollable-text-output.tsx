@@ -1,4 +1,5 @@
 import { View } from "nsh";
+import type { TextStyle } from "nsh";
 import type { ComponentProps } from "react";
 import { guestToolTableRows, resolveGuestToolCard } from "@/lib/guests/tool-presentation";
 import { isShellTool } from "@/lib/opencode/tools";
@@ -25,6 +26,7 @@ export type ToolScrollableTextOutputProps = Omit<ReactProps, "onShowPopup"> & {
 };
 
 const CODE = "font-mono text-[12px] leading-[18px] text-muted-foreground";
+const COLLAPSED_CODE: TextStyle = { backgroundColor: "transparent", padding: 0, lineHeight: 22 };
 
 export function ToolScrollableTextOutput(props: ToolScrollableTextOutputProps) {
   return () => {
@@ -42,7 +44,15 @@ export function ToolScrollableTextOutput(props: ToolScrollableTextOutputProps) {
         </View>
       );
     }
-    const code = (language: string) => <HighlightedCode code={output} language={language} wrap />;
+    const code = (language: string) => (
+      <HighlightedCode
+        code={output}
+        language={language}
+        style={{ backgroundColor: "transparent" }}
+        codeStyle={COLLAPSED_CODE}
+        wrap
+      />
+    );
     if (mode === "text" || mode === "code") {
       return <View testID={props.testID}>{code(mode === "code" ? presentation?.language ?? "text" : "text")}</View>;
     }
