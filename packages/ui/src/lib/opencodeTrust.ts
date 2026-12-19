@@ -22,7 +22,7 @@ const assessmentSchema = z.object({
   items: z.array(itemSchema),
 });
 
-const refusalSchema = z.object({ code: z.literal(OPENCODE_TRUST_REQUIRED), directory: z.string() });
+const refusalSchema = z.object({ code: z.literal(OPENCODE_TRUST_REQUIRED), directory: z.string(), activation: z.boolean().default(false) });
 
 export type OpenCodeTrustItem = z.infer<typeof itemSchema>;
 type OpenCodeTrustAssessment = z.infer<typeof assessmentSchema>;
@@ -93,30 +93,35 @@ export const forgetOpenCodeTrustDeclines = (): void => {
   declined.clear();
 };
 
-export const openCodeTrustRefusalDirectory = async (response: Response): Promise<string | null> => {
+export const readOpenCodeTrustRefusal = async (response: Response): Promise<{ directory: string; activation: boolean } | null> => {
   if (response.status !== 403) return null;
   try {
     const parsed = refusalSchema.safeParse(await response.clone().json());
-    return parsed.success ? parsed.data.directory : null;
+    return parsed.success ? { directory: parsed.data.directory, activation: parsed.data.activation } : null;
   } catch {
     return null;
   }
 };
 
+export const openCodeTrustRefusalDirectory = async (response: Response): Promise<string | null> => (
+  (await readOpenCodeTrustRefusal(response))?.directory ?? null
+);
+
 const readAssessment = async (response: Response): Promise<OpenCodeTrustAssessment> => (
   assessmentSchema.parse(await response.json())
 );
 
-const fetchAssessment = async (directory: string): Promise<OpenCodeTrustAssessment> => {
-  const response = await runtimeFetch(OPENCODE_TRUST_ROUTE, { query: { directory } });
+const fetchAssessment = async (directory: string, activation = false): Promise<OpenCodeTrustAssessment> => {
+  const response = await runtimeFetch(OPENCODE_TRUST_ROUTE, { query: { directory, activation: activation ? 'true' : undefined } });
   if (!response.ok) throw new Error(`Folder trust check answered ${response.status}`);
   return readAssessment(response);
 };
 
 type TrustAnswer = { kind: 'trusted' } | { kind: 'changed'; assessment: OpenCodeTrustAssessment };
 
-const recordTrust = async (assessment: OpenCodeTrustAssessment): Promise<TrustAnswer> => {
+const recordTrust = async (requestedDirectory: string, assessment: OpenCodeTrustAssessment, activation: boolean): Promise<TrustAnswer> => {
   const response = await runtimeFetch(OPENCODE_TRUST_ROUTE, {
+    query: { directory: requestedDirectory, activation: activation ? 'true' : undefined },
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ directory: assessment.directory, fingerprint: assessment.fingerprint }),
@@ -126,7 +131,7 @@ const recordTrust = async (assessment: OpenCodeTrustAssessment): Promise<TrustAn
   return { kind: 'trusted' };
 };
 
-const askForTrust = (assessment: OpenCodeTrustAssessment, generation: number, spellings: ReadonlySet<string>): Promise<boolean> => new Promise<boolean>((resolve) => {
+const askForTrust = (requestedDirectory: string, assessment: OpenCodeTrustAssessment, generation: number, spellings: ReadonlySet<string>, activation: boolean): Promise<boolean> => new Promise<boolean>((resolve) => {
   const show = (current: OpenCodeTrustAssessment): void => {
     if (generation !== runtimeGeneration) { resolve(false); return; }
     pendingRequest = {
@@ -135,7 +140,7 @@ const askForTrust = (assessment: OpenCodeTrustAssessment, generation: number, sp
       settle: async (choice) => {
         if (choice === 'skip') {
           declined.add(`${current.directory}\n${current.fingerprint}`);
-          pauseFolder(current.directory, spellings);
+          if (!activation) pauseFolder(current.directory, spellings);
           pendingRequest = null;
           emitChange();
           resolve(false);
@@ -143,7 +148,7 @@ const askForTrust = (assessment: OpenCodeTrustAssessment, generation: number, sp
         }
         let answer: TrustAnswer;
         try {
-          answer = await recordTrust(current);
+          answer = await recordTrust(requestedDirectory, current, activation);
         } catch (error) {
           console.warn('[opencode-trust] Failed to save the answer:', error);
           return 'failed';
@@ -168,8 +173,8 @@ const askForTrust = (assessment: OpenCodeTrustAssessment, generation: number, sp
 const alwaysCurrent = () => true;
 
 export const requestOpenCodeTrust = (directory: string, {
-  deliberate, background = false, throwOnError = false, alias, isCurrent = alwaysCurrent,
-}: { deliberate: boolean; background?: boolean; throwOnError?: boolean; alias?: string; isCurrent?: () => boolean }): Promise<boolean> => {
+  deliberate, background = false, throwOnError = false, alias, activation = false, isCurrent = alwaysCurrent,
+}: { deliberate: boolean; activation?: boolean; background?: boolean; throwOnError?: boolean; alias?: string; isCurrent?: () => boolean }): Promise<boolean> => {
   const generation = runtimeGeneration;
   const ownsRequest = () => generation === runtimeGeneration && isCurrent();
   if (!ownsRequest()) return Promise.resolve(false);
@@ -182,7 +187,8 @@ export const requestOpenCodeTrust = (directory: string, {
       return false;
     },
   );
-  const existing = inFlight.get(directory);
+  const requestKey = activation ? `${directory}\nactivation` : directory;
+  const existing = inFlight.get(requestKey);
   if (existing) {
     if (alias) existing.spellings.add(alias);
     if (deliberate || !existing.owners.has(isCurrent)) existing.owners.set(isCurrent, deliberate);
@@ -208,7 +214,7 @@ export const requestOpenCodeTrust = (directory: string, {
     }
     return hasBackgroundOwner ? 'background' : null;
   };
-  const readWhileOwned = () => currentIntent() ? fetchAssessment(directory) : Promise.resolve(null);
+  const readWhileOwned = () => currentIntent() ? fetchAssessment(directory, activation) : Promise.resolve(null);
   const decisionAfterRead = (assessment: OpenCodeTrustAssessment | null | undefined) => {
     const intent = currentIntent();
     if (!assessment || !intent) return false;
@@ -224,12 +230,12 @@ export const requestOpenCodeTrust = (directory: string, {
     if (initial === false || initial === true) return initial;
     const turn = promptQueue.then(async () => {
       const current = decisionAfterRead(await readWhileOwned());
-      return current === false || current === true ? current : askForTrust(current, generation, spellings);
+      return current === false || current === true ? current : askForTrust(directory, current, generation, spellings, activation);
     });
     promptQueue = turn.catch(() => undefined);
     return turn;
-  })().finally(() => { if (inFlight.get(directory)?.request === request) inFlight.delete(directory); });
-  inFlight.set(directory, { request, spellings, owners });
+  })().finally(() => { if (inFlight.get(requestKey)?.request === request) inFlight.delete(requestKey); });
+  inFlight.set(requestKey, { request, spellings, owners });
   return resultForCaller(request);
 };
 

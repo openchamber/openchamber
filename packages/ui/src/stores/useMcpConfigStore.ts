@@ -6,6 +6,7 @@ import { startConfigUpdate } from '@/lib/configUpdate';
 import { refreshAfterOpenCodeRestart } from '@/stores/useAgentsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { opencodeClient } from '@/lib/opencode/client';
+import { readOpenCodeTrustRefusal, requestOpenCodeTrust } from '@/lib/opencodeTrust';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 
@@ -215,11 +216,20 @@ function mcpMutations(
       const query = configDirectory ? `?directory=${encodeURIComponent(configDirectory)}` : '';
       const directoryHeader = configDirectory ? { 'x-opencode-directory': configDirectory } : undefined;
       const name = action === 'create' ? change.config.name : change.name;
-      const response = await runtimeFetch(`/api/config/mcp/${encodeURIComponent(name)}${query}`, {
+      const send = () => runtimeFetch(`/api/config/mcp/${encodeURIComponent(name)}${query}`, {
         method: MCP_WRITES[action].method,
         headers: body ? { 'Content-Type': 'application/json', ...directoryHeader } : directoryHeader,
         ...(body && { body: JSON.stringify(body) }),
       });
+      let response = await send();
+      const refusal = await readOpenCodeTrustRefusal(response);
+      if (refusal) {
+        const approved = await requestOpenCodeTrust(configDirectory ?? refusal.directory, {
+          deliberate: true, activation: refusal.activation, throwOnError: true,
+        });
+        if (!approved || !runtimeActive()) return { ok: false };
+        response = await send();
+      }
       const payload = await response.json().catch(() => null);
       if (!response.ok) throw new Error(payload?.error || `Failed to ${action} MCP server`);
       if (!runtimeActive()) return { ok: false };

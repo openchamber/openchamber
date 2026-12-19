@@ -22,6 +22,8 @@ type CapturedRequest = { url: string; method: string; body: CapturedMcpBody };
 let captured: CapturedRequest[] = [];
 let listResponse: unknown[] = [];
 let delayedList: Promise<Response> | null = null;
+let answerTrust: ((url: URL, init?: RequestInit) => Response) | null = null;
+let commandApproved = true;
 
 const runtimeFetchMock = async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
@@ -29,11 +31,15 @@ const runtimeFetchMock = async (url: string, init?: RequestInit) => {
     if (delayedList) return delayedList;
     return new Response(JSON.stringify(listResponse), { headers: { 'Content-Type': 'application/json' } });
   }
+  if (!commandApproved) {
+    return Response.json({ error: 'paused', code: 'opencode_trust_required', directory: '/machine/path', activation: true }, { status: 403 });
+  }
   captured.push({ url, method, body: JSON.parse(String(init?.body ?? '{}')) });
   return new Response(JSON.stringify({}), { headers: { 'Content-Type': 'application/json' } });
 };
 
 environment.respond(async (url, init) => {
+  if (url.pathname === '/api/opencode/trust' && answerTrust) return answerTrust(url, init);
   if (url.pathname.startsWith('/api/config/mcp')) return runtimeFetchMock(`${url.pathname}${url.search}`, init);
   if (url.pathname === '/api/fs/home') return Response.json({ home: '/workspace', chatsRoot: '/workspace/chats' });
   if (url.pathname === '/api/location' || url.pathname === '/api/session') return Response.json({}, { status: 401 });
@@ -43,6 +49,8 @@ const { useProjectsStore } = await import('./useProjectsStore');
 useProjectsStore.setState({ projects: [{ id: 'project', path: '/workspace/project' }], activeProjectId: 'project' });
 
 const { useMcpConfigStore } = await import('./useMcpConfigStore');
+const { useMcpStore } = await import('./useMcpStore');
+const { getOpenCodeTrustSnapshot, isOpenCodeTrustPaused, settleOpenCodeTrust, subscribeOpenCodeTrust } = await import('@/lib/opencodeTrust');
 
 /** What the MCP page hands the store for a remote server with nothing set. */
 const remoteDraft = (overrides: Partial<McpDraft> = {}): McpDraft => ({
@@ -213,4 +221,49 @@ describe('useMcpConfigStore round trip', () => {
     expect(entry?.legacy).toBe(true);
     expect(entry?.protocol).toBeUndefined();
   });
+});
+
+test('switching on a disabled server asks about its command before the configuration changes', async () => {
+  const directory = '/workspace/project';
+  const trustRequests: string[] = [];
+  captured = [];
+  listResponse = [{ name: 'probe', type: 'local', command: ['fixture'], disabled: true }];
+  commandApproved = false;
+  answerTrust = (url, init) => {
+    const method = init?.method ?? 'GET';
+    trustRequests.push(`${method} ${url.searchParams.get('directory')} ${url.searchParams.get('activation')}`);
+    if (method === 'POST') commandApproved = true;
+    return Response.json({
+      directory: '/machine/path', trusted: commandApproved, fingerprint: 'fp',
+      items: [{ kind: 'mcp', source: 'opencode.json', name: 'probe', detail: 'fixture' }],
+    });
+  };
+  const prompted = () => new Promise<void>((resolve) => {
+    const unsubscribe = subscribeOpenCodeTrust(() => {
+      if (!getOpenCodeTrustSnapshot()) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+  try {
+    let prompt = prompted();
+    const declined = useMcpStore.getState().setEnabled('probe', true, directory);
+    await prompt;
+    expect(getOpenCodeTrustSnapshot()?.items[0]?.detail).toBe('fixture');
+    await settleOpenCodeTrust('skip');
+    await declined;
+    expect(captured).toEqual([]);
+    expect(isOpenCodeTrustPaused('/machine/path')).toBe(false);
+
+    prompt = prompted();
+    const approved = useMcpStore.getState().setEnabled('probe', true, directory);
+    await prompt;
+    expect(await settleOpenCodeTrust('trust')).toBe('saved');
+    await approved;
+    expect(captured.map(({ method, body }) => [method, body])).toEqual([['PATCH', { disabled: false }]]);
+    expect(trustRequests.at(-1)).toBe(`POST ${directory} true`);
+  } finally {
+    commandApproved = true;
+    answerTrust = null;
+  }
 });

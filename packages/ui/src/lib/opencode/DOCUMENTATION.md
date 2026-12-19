@@ -62,6 +62,7 @@ generic rendering.
   timeout on WebViews without `AbortSignal.any`. Long-lived streams are excluded.
 - Folder trust refusal suspends the request until an answer. Saved trust permits
   a retry, including trust saved in another window; a decline remains a refusal.
+  `folder-trust-fetch.ts` owns this wait and retry for every client request.
 - `LocationNotFoundError` stays outside the HTTP 404 tag map. Permission readers
   interpret 404 as settled, so mapping a missing location to it would let
   auto-accept fail open. Other permission and form read failures preserve state.

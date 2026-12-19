@@ -265,9 +265,9 @@ and `mode`) and in the agent files of `.opencode/` (`agent/`, `agents/`,
 `mode/`, `modes/`): a project's rules are evaluated after the user's, so such
 an allow silently overrides the user's ask.
 
-A folder with only models, skills, remote MCP servers without such values,
-or allows the user never restricted opens without a prompt, and editing
-those never asks again. Asks and denies only tighten the user's rules, so
+A folder with only models, skills, disabled local MCP servers, remote MCP
+servers without such values, or allows the user never restricted opens without
+a prompt, and editing those never asks again. Asks and denies only tighten the user's rules, so
 they do not count. Instruction URLs do not count: the repository's own
 `AGENTS.md` can say the same. A configuration file that does not parse
 counts as code, and so does an agent file that names permissions and that
@@ -277,14 +277,60 @@ still read what these parsers reject. A `{env:…}` or `{file:…}` token after
 
 ### Why command approvals include the launch configuration
 
-The settings reader resolves `mcp.servers` over legacy `mcp` entries by
-name. The assessment also counts legacy commands without a type. MCP,
-language server and formatter items display the command but hash the
+MCP, language server and formatter items display the command but hash the
 structured entry. A change to argument boundaries, the working directory
 or the environment can change what runs even when the displayed text matches.
 Remote MCP substitutions also bind the approval to the server entry, so
 changing the destination or headers asks again. Environment and header
 values stay out of the prompt and the trust store.
+
+A local MCP entry is hashed without its on/off flag and `timeout`, with its
+keys and the folder's servers sorted: Settings rewrites the entry in its own
+key order, and switching an approved server off and on must not ask again.
+Approvals recorded before that, over the entry as written, still count and are
+renewed when the folder is read (`recordedFingerprint`).
+
+### Why a disabled MCP command counts only when it is connected
+
+OpenCode leaves a local server stopped with `disabled: true` in `mcp.servers`
+or `enabled: false` in a legacy `mcp` entry, so opening the folder does not
+ask about it. Each format honors only its own flag. Counting the command on
+open asked in every project below a shared parent configuration.
+
+Connecting the server overrides that flag. `refusalFor` reads the
+configuration again for `POST /api/experimental/mcp/:server/connect`, and when
+the folder disables that server it requires approval of a fingerprint that
+includes its command. Any other server keeps the answer the folder opened with.
+Neither that read nor the prompt's replaces that answer, so an edit made since
+the folder opened does not close it. The refusal and the trust route carry
+`activation` so the prompt shows and records that fingerprint. Such an
+approval also covers opening the folder, which keeps approvals given while
+disabled commands were still counted. Declining it leaves the folder open.
+
+Switching the server on in its configuration starts the command too, so
+`PATCH /api/config/mcp/:name` needs the same approval before it writes the
+file. `refusalForMcpUpdate` (`mcp-writes.ts`) answers for both runtimes:
+`mcp-update-gate.ts` on the server and `vscode/src/bridge-mcp-trust-runtime.ts`
+in the extension. It
+refuses only an update that leaves a disabled server of the folder enabled, so
+other MCP settings stay editable in a paused folder. An update that says
+nothing about the switch passes when Settings reads the entry as disabled; a
+legacy entry with `enabled: false` and `disabled: false` is written back
+enabled, so it asks. Settings writes to the real folder behind a symlink, so a
+server only that folder inherits is refused when the symlink was named.
+
+### Why a server saved through Settings counts as approved
+
+The user typed that command, so switching it off and on must not ask about it.
+`trackMcpWrite` reads the folder before and after a create or update and
+records the result only when the earlier state was approved and that one server
+is all that changed, to exactly what Settings saved. A folder with anything else unapproved records nothing.
+
+### Why a legacy MCP entry stays next to a native one of the same name
+
+OpenCode prefers the `mcp.servers` entry, but runs the legacy one when its own
+schema rejects the native entry. A copy of that schema here would drift from
+the OpenCode that runs and hide a command that starts, so both are listed.
 
 ### Why an allow counts only against the user's own rules
 
@@ -372,6 +418,9 @@ it keeps its own middleware.
 - A folder OpenCode already runs reloads its plugins when they change on disk.
   The gate decides when a location starts; switching a running folder to a
   branch with different plugins loads them as the OpenCode CLI would.
+  The same goes for an MCP command added or enabled in the configuration of an
+  open folder outside OpenChamber: OpenCode watches the file and starts the command itself, with no
+  request for the gate to hold. The next opening asks.
 - A plugin's imports are followed when they name a file by a literal relative
   or absolute path. Package imports, `tsconfig` path aliases, computed import
   specifiers and files a plugin reads and evaluates itself are not, so a

@@ -103,6 +103,7 @@ describe('VS Code webview bridge requests', () => {
         status: 403,
         code: 'opencode_trust_required',
         directory: '/untrusted/repo',
+        activation: true,
         error: 'OpenCode is paused for this folder until you trust the plugins and commands in its configuration',
     }));
 
@@ -125,6 +126,7 @@ describe('VS Code webview bridge requests', () => {
       error: 'OpenCode is paused for this folder until you trust the plugins and commands in its configuration',
       code: 'opencode_trust_required',
       directory: '/untrusted/repo',
+      activation: true,
     });
 
     const genericError = new BridgeRequestError('OpenCode API unavailable', undefined);

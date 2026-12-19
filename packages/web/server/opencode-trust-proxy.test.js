@@ -23,6 +23,7 @@ describe('OpenCode proxy folder trust', () => {
   let plain;
   let upstreamHits;
   let upstreamBodies;
+  let trust;
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'opencode-trust-proxy-')));
@@ -49,6 +50,7 @@ describe('OpenCode proxy folder trust', () => {
     upstreamServer = await listen(upstream);
     const upstreamPort = upstreamServer.address().port;
 
+    trust = createOpenCodeTrust({ storePath: path.join(root, 'opencode-trust.json'), homeDirectory: path.join(root, 'home') });
     const app = express();
     // As in the server: OpenCode routes reach the proxy with their body unread.
     app.use('/api/opencode', express.json());
@@ -63,7 +65,7 @@ describe('OpenCode proxy folder trust', () => {
       ensureOpenCodeApiPrefix: () => {},
       readWorktreeBootstrapStatus: async () => ({ status: 'ready' }),
       waitForWorktreeRemovalToSettle: async () => {},
-      openCodeTrust: createOpenCodeTrust({ storePath: path.join(root, 'opencode-trust.json'), homeDirectory: path.join(root, 'home') }),
+      openCodeTrust: trust,
     });
     proxyServer = await listen(app);
     base = `http://127.0.0.1:${proxyServer.address().port}`;
@@ -170,6 +172,39 @@ describe('OpenCode proxy folder trust', () => {
     expect((await move('ses_plain', repo)).status).toBe(200);
     expect(upstreamHits).toEqual(['POST /api/session/ses_plain/move']);
     expect(upstreamBodies).toEqual([{ directory: repo }]);
+  });
+
+  it('opens a folder with a disabled MCP command and asks before connecting it', async () => {
+    const configure = (disabled) => writeFile(path.join(plain, 'opencode.json'), JSON.stringify({
+      mcp: { servers: { 'my tool': { type: 'local', command: ['fixture'], disabled } } },
+    }));
+    await configure(true);
+    const headers = { 'x-opencode-directory': encodeURIComponent(plain) };
+    const connect = (name = 'my tool') => fetch(`${base}/api/experimental/mcp/${encodeURIComponent(name)}/connect`, { method: 'POST', headers });
+    const trustUrl = `${base}/api/opencode/trust?activation=true&directory=${encodeURIComponent(plain)}`;
+
+    trust.followLocations(true);
+    expect((await fetch(`${base}/api/mcp`, { headers })).status).toBe(200);
+    expect((await connect('users own')).status).toBe(200);
+    upstreamHits.length = 0;
+    const refused = await connect();
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: OPENCODE_TRUST_REQUIRED, directory: plain, activation: true });
+    expect(upstreamHits).toEqual([]);
+
+    const shown = await (await fetch(trustUrl)).json();
+    expect(shown).toMatchObject({ trusted: false, items: [{ kind: 'mcp', name: 'my tool', detail: 'fixture' }] });
+    expect((await fetch(trustUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ directory: plain, fingerprint: shown.fingerprint }),
+    })).status).toBe(200);
+    expect((await connect()).status).toBe(200);
+
+    upstreamHits.length = 0;
+    await configure(false);
+    expect((await connect()).status).toBe(200);
+    expect(upstreamHits).toEqual(['POST /api/experimental/mcp/my%20tool/connect']);
   });
 
   it('moves a session between folders that run nothing', async () => {

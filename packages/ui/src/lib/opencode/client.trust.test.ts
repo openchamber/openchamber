@@ -75,6 +75,41 @@ describe("OpenCode folder trust in the client", () => {
     }
   })
 
+  test("asks before connecting a disabled MCP server and leaves the folder open when declined", async () => {
+    const directory = "/repo/activation"
+    let trusted = false
+    const connects: boolean[] = []
+    const fetch = spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input.toString(), init)
+      const url = new URL(request.url)
+      if (url.pathname === "/api/opencode/trust") {
+        if (url.searchParams.get("activation") !== "true") return assessment(directory, true)
+        if (request.method === "POST") trusted = true
+        return assessment(directory, trusted)
+      }
+      connects.push(trusted)
+      return trusted
+        ? new Response(null, { status: 204 })
+        : Response.json({ error: "paused", code: "opencode_trust_required", directory, activation: true }, { status: 403 })
+    })
+    try {
+      const client = createRuntimeOpencodeClient({ baseUrl: "https://trust.test/api", directory })
+      const declined = client.experimental.mcp.connect({ server: "probe" }).catch(() => "refused")
+      await nextPrompt()
+      await settleOpenCodeTrust("skip")
+      expect(await declined).toBe("refused")
+      expect(isOpenCodeTrustPaused(directory)).toBe(false)
+
+      const accepted = client.experimental.mcp.connect({ server: "probe" })
+      await nextPrompt()
+      expect(await settleOpenCodeTrust("trust")).toBe("saved")
+      await accepted
+      expect(connects).toEqual([false, false, true])
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
   test("a declined folder stays closed for background reads and asks again for a new session", async () => {
     const directory = "/repo/declined"
     const fetch = spyOn(globalThis, "fetch").mockImplementation(async (input) => {
