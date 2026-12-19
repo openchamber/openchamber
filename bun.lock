@@ -348,7 +348,7 @@
         "rehype-sanitize": "6.0.0",
         "simple-git": "^4.0.2",
         "sonner": "^2.0.7",
-        "sql.js": "1.16.0",
+        "sql.js": "1.17.0",
         "streamdown": "2.7.1",
         "strip-json-comments": "^5.0.3",
         "tailwind-merge": "^3.3.1",
@@ -511,11 +511,11 @@
     "electron",
   ],
   "patchedDependencies": {
-    "@tanstack/virtual-core@3.22.1": "bun-patches/@tanstack+virtual-core+3.22.1.patch",
     "@codemirror/view@6.44.3": "bun-patches/@codemirror%2Fview@6.44.3.patch",
     "happy-dom@21.0.4": "bun-patches/happy-dom@21.0.4.patch",
     "zod@4.6.7": "bun-patches/zod@4.6.7.patch",
     "streamdown@2.7.1": "bun-patches/streamdown@2.7.1.patch",
+    "@tanstack/virtual-core@3.22.1": "bun-patches/@tanstack+virtual-core+3.22.1.patch",
   },
   "overrides": {
     "@codemirror/autocomplete": "6.20.4",
@@ -3699,7 +3699,7 @@
 
     "sprintf-js": ["sprintf-js@1.0.3", "", {}, "sha512-D9cPgkvLlV3t3IzL0D0YLvGA9Ahk4PcvVwUbN0dSGr1aP0Nrt4AEnTUbuGvquEC0mA64Gqt1fzirlRs5ibXx8g=="],
 
-    "sql.js": ["sql.js@1.16.0", "", {}, "sha512-q/JOZuJfmVh8Zf8Eo+cMJvtxAWeWBqTfJ6AQYGXZmcaLGHMwhA2niH3fQYHrBtPeOss1ttzHec07K5+rHaMRMw=="],
+    "sql.js": ["sql.js@1.17.0", "", {}, "sha512-HNdo5+2eSTEm7iLcfXUd2mjZX3Oe+5mJ0uDgIpirS7gSLHhZIw9kWDWxNcDVeFGEIBxJlkgo525g0CZJoH8GgA=="],
 
     "ssri": ["ssri@13.0.1", "", { "dependencies": { "minipass": "^7.0.3" } }, "sha512-QUiRf1+u9wPTL/76GTYlKttDEBWV1ga9ZXW8BG6kfdeyyM8LGPix9gROyg9V2+P0xNyF3X2Go526xKFdMZrHSQ=="],
 
