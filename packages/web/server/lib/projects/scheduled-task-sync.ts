@@ -1,5 +1,6 @@
 import type { JsonValue } from '../shared/json-values.js';
 import { isRecord } from '../shared/object-guards.js';
+import { isRunInProgress } from './loop-task-adoption.js';
 import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskWriteOptions } from './contracts.js';
 
 type TaskSnapshot = { scheduledTasks: ScheduledTask[]; rawTasksByID: Map<string, JsonValue> };
@@ -8,6 +9,7 @@ type Dependencies<Snapshot extends TaskSnapshot> = {
   withLock<T>(project: string, run: () => Promise<T>): Promise<T>;
   read(project: string): Promise<Snapshot>;
   write(project: string, snapshot: Snapshot, tasks: ScheduledTask[], replacedIDs: Set<string>): Promise<void>;
+  createId(): string;
   normalize(input: ScheduledTaskInput, existing: ScheduledTask | null): ScheduledTask;
 };
 
@@ -85,10 +87,15 @@ export const createScheduledTaskSync = <Snapshot extends TaskSnapshot>(deps: Dep
     matches: (task: ScheduledTask | null) => boolean, canonical: (task: ScheduledTask) => boolean, targetStillMatches: () => boolean) => deps.withLock(project, async () => {
     if (!targetStillMatches()) return 'unavailable';
     const current = await deps.read(project);
-    const existing = current.scheduledTasks.find((task) => task.id === id) ?? null;
-    if (existing?.loopFile) return 'unavailable';
+    const holder = current.scheduledTasks.find((task) => task.id === id) ?? null;
+    const loop = holder?.loopFile ? holder : null;
+    const existing = loop ? null : holder;
     if (!matches(existing)) return 'changed';
-    const next = current.scheduledTasks.filter((task) => task.id !== id);
+    if (loop && definition && isRunInProgress(loop)) return 'unavailable';
+    const next = current.scheduledTasks.flatMap((task) => {
+      if (task.id !== id) return [task];
+      return loop ? [{ ...loop, id: deps.createId() }] : [];
+    });
     if (definition) {
       try {
         const { runsOn, enabled, input } = definition;
@@ -115,5 +122,6 @@ export const createScheduledTaskSync = <Snapshot extends TaskSnapshot>(deps: Dep
   });
   const ownsScheduledTask = (task: ScheduledTask) => !task.runsOn || localDevices.has(task.runsOn)
     || (!task.loopFile && (task.enabled || task.takenOver === true));
-  return { assignOwnership, notifyTasks, methods: { configureTaskSyncDevice, ownsScheduledTask, listSyncTasks, importScheduledTask, subscribeTasks } };
+  const isForeignLoopBinding = (task: ScheduledTask) => Boolean(device && task.loopFile && !ownsScheduledTask(task));
+  return { assignOwnership, notifyTasks, isForeignLoopBinding, methods: { configureTaskSyncDevice, ownsScheduledTask, listSyncTasks, importScheduledTask, subscribeTasks } };
 };

@@ -1664,6 +1664,75 @@ describe('scheduled-tasks runtime prompt dispatch', () => {
   });
 });
 
+describe('scheduled-tasks runtime loop runs', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['runs a loop started by hand', false],
+    ['does not start a synced task that takes the loop\'s id while a manual run begins', true],
+  ])('%s', async (_case, importDuringStart) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'oc-loop-run-'));
+    const repository = path.join(root, 'repo');
+    const loops = path.join(repository, '.agents', 'loops');
+    await mkdir(loops, { recursive: true });
+    await mkdir(path.join(repository, '.git'));
+    await writeFile(path.join(loops, 'report.md'), '---\nname: Report\nschedule: "0 9 * * *"\nmodel: provider/model\n---\nLoop prompt\n');
+    vi.spyOn(os, 'homedir').mockReturnValue(path.join(root, 'home'));
+    const prompts = [];
+    vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : input);
+      if (pathname.endsWith('/prompt')) prompts.push(String(init?.body));
+      return Response.json({ data: pathname === '/api/session' ? { id: 'ses_loop' } : { id: 'msg_accepted' } });
+    }));
+    const config = createProjectConfigRuntime({ fsPromises: await import('fs/promises'), path, projectsDirPath: path.join(root, 'projects') });
+    const id = 'loop:project:Report';
+    let importing = null;
+    let starting = false;
+    const runtime = createRuntime({
+      projectConfigRuntime: config,
+      listProjects: async () => [{ id: 'proj', path: repository }],
+      buildOpenCodeUrl: (pathname) => `http://localhost:1${pathname}`,
+      getOpenCodeAuthHeaders: () => ({}), waitForOpenCodeReady: async () => {}, readSessionMetadata: async () => ({}),
+      readProcessInstance: async () => {
+        if (starting && importDuringStart) {
+          importing ??= config.importScheduledTask('proj', id, {
+            input: { name: 'Synced', schedule: { kind: 'daily', times: ['23:00'], timezone: 'UTC' }, execution: { prompt: 'Synced prompt', providerID: 'provider', modelID: 'model' } },
+            runsOn: 'device_a', enabled: true,
+          }, (current) => current === null, () => true, () => true);
+        }
+        return 'test-process-instance';
+      },
+      logger: { info() {}, warn() {} },
+    });
+    try {
+      await runtime.start();
+      starting = true;
+      const result = await runtime.runNow('proj', id);
+      const stored = await config.listScheduledTasks('proj');
+      if (!importDuringStart) {
+        expect(result.ok).toBe(true);
+        expect(prompts).toEqual([expect.stringContaining('Loop prompt')]);
+        expect(stored).toMatchObject([{ id, state: { lastStatus: 'sent', lastSessionId: 'ses_loop' } }]);
+        return;
+      }
+      expect(await importing).toBe('applied');
+      expect(result).toEqual({ ok: false, skipped: true });
+      expect(prompts).toEqual([]);
+      expect(stored).toMatchObject([
+        { name: 'Report', loopFile: path.join(loops, 'report.md') },
+        { id, name: 'Synced', enabled: false, state: { lastStatus: 'idle' } },
+      ]);
+      expect(stored[1].state.lastRunAt).toBeUndefined();
+    } finally {
+      runtime.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('scheduled-tasks runtime chats scope', () => {
   afterEach(() => {
     vi.unstubAllGlobals();

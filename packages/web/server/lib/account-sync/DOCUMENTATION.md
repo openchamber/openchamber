@@ -258,8 +258,13 @@ machine-bound. `importScheduledTask` preserves the authored ID, checks the
 revision under the checkout lock and refreshes the scheduler after applying
 a change. `runsOn` follows the last enable, and the enabled intent merges with
 it as one field. An import can keep an already enabled local owner running or
-turn it off; it cannot start a task on the receiving device. Transfers take
-effect as devices reconcile.
+turn it off; it cannot start a task on the receiving device. A same-named loop
+there takes an imported task over only when the task's `runsOn` is empty or
+names that device, because a loop takes over only a task its device owns
+(`../scheduled-tasks/DOCUMENTATION.md`, *Loop reconciliation rules*).
+When a loop here already holds the incoming ID, the loop's task moves to a
+new one and the import keeps its own.
+Transfers take effect as devices reconcile.
 
 A claim (`../projects/DOCUMENTATION.md`) changes `runsOn` on a paused task
 without anyone toggling it, so its time says nothing about intent. When the

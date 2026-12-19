@@ -192,6 +192,30 @@ The approval fingerprint covers the name, schedule and execution that the user
 approves. The enabled flag is the value approval gates, so toggling it does not
 change the approved definition.
 
+### Why a loop takes over only a task this device owns
+
+A takeover keeps the task's auto-accept, agent, variant and `runsOn`, and
+loop approval covers only the file. A task synced from another device would
+then run here, as that device's task, with settings nobody turned on here.
+Loop tasks are not synced, so the next sync would also delete the task on the
+device that owns it. The takeover checks ownership. A check in the scheduler
+was the alternative, and it would stop too much: every task saved while signed
+in carries this device's id, so the scheduler would skip all of them while
+that id is unknown (at startup before account sync loads its keys, or signed
+out). When account sync starts and supplies the id, it syncs every project,
+so a task this device owns that the takeover skipped is taken over then.
+
+### Why a loop task carries no `runsOn`
+
+A takeover drops `runsOn` and `syncEnabled`, since loop tasks are not synced. A
+stored loop task whose `runsOn` names another device was therefore bound by an
+older build that did not check ownership. Reconciliation drops that row and
+the loop gets a task with only the file's settings, or keeps the separate one
+it already has. The older build overwrote the other device's definition, so
+nothing here tries to rebuild it. While the file does not parse, the row stays
+paused. While this device's id is unknown the row is left alone: it could be
+this device's own, and pausing it would stop that loop for anyone signed out.
+
 ### Why repository scope wins when the project is also the user folder
 
 A loop under the project's own `.agents/loops` remains repository content even
@@ -762,9 +786,19 @@ project write lock on every `syncProject` when the project path is known:
   the task in place instead of leaving a stale duplicate behind. A loop whose
   name matches a JSON task (no `loopFile`) takes that task over instead: its
   schedule/execution/enabled are overwritten from the file while the task's
-  `id` and runtime `state` are preserved (markdown wins on conflict).
-  A synced task marked `takenOver` is left alone and the loop gets its own row
-  (`../projects/DOCUMENTATION.md`).
+  `id` and runtime `state` are preserved (markdown wins on conflict). It takes
+  over only a task this device owns (`ownsScheduledTask`: no `runsOn`, a
+  `runsOn` naming this device now or under an earlier id, or a task that is
+  enabled here). A same-named task another device owns stays as it is and the
+  loop gets its own task beside it, as an account-imported loop does. So does a
+  synced task marked `takenOver` (`../projects/DOCUMENTATION.md`): it is left
+  alone and the loop gets its own row. While the loop's own task is running or
+  queued, a same-named task waits for the next reconciliation, so the run keeps
+  the task it records into. While account sync has not given the
+  store this device's id yet, a paused task with a `runsOn` counts as another
+  device's. Only reconciliation sets `loopFile`: a save keeps the stored value
+  and ignores the one a client sends, so a save cannot bind a task to a loop
+  file past this check.
 - **UI-only fields survive adoption.** Execution fields the file format does
   not define (`goalEnabled`, `goalTokenBudget`, `permissionAutoAccept`,
   `variant`) are preserved from the task when a loop adopts it; only fields the
@@ -777,10 +811,31 @@ project write lock on every `syncProject` when the project path is known:
   its last good definition — a transiently malformed file (mid-edit, bad merge)
   never deletes a task or its runtime state.
 - **Creation.** Loops without a matching task are created under a deterministic
-  `loop:<scope>:<name>` id so runtime state survives restarts. At most one task
-  is driven per loop file; orphan duplicates of the same file are unscheduled.
+  `loop:<scope>:<name>` id so runtime state survives restarts. When another
+  task already holds that id (one created or synced with it, or a renamed loop
+  whose old name another file now uses), the loop gets a fresh id: two rows
+  with one id collapse into one at the next write. When account sync brings a
+  task whose id a loop here already holds, the synced task keeps the id and
+  the loop's task moves to a fresh one with its state. The import waits while
+  the loop's run is `running` or `queued`, because that run reports back by
+  id. Run now on a loop claims `running` only while the id still belongs to
+  that loop file, so a move that got there first stops the run instead of
+  starting the synced task. At most one task is driven per loop file; orphan
+  duplicates of the same file are unscheduled.
+  A takeover, by path or by name, claims the file in the same round, so a task
+  already on the file is dropped right away. A loop renamed to the name of a
+  task listed before its own, or a same-named task that has just become this
+  device's, never leaves two enabled tasks on one file.
 - **Scope precedence.** Project-scope loops shadow user-scope loops with the
-  same name; among project files the nearest ancestor wins.
+  same name; among project files the nearest ancestor wins. When the project is
+  the home folder, a file in `~/.agents/loops` is found in both scopes and
+  counts once, in project scope, under the project's path. Folders are compared
+  by their real path, so a home reached through a symlink counts as the same
+  folder. An account-imported file there (one with an import marker in
+  `~/.agents/loops`) runs only with both its import approval and the repository
+  one. It keeps its own task beside a same-named local loop, as in any other
+  project, and one that waits for approval and does not parse still holds its
+  task back.
 - **Malformed files** (missing `name`/`schedule`/`model`/body, invalid cron,
   unreadable) are reported to the scheduler as `definition: null` entries and
   warned about; they never block valid loops in the same or other scopes.

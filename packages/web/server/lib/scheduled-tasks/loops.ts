@@ -5,7 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { parseMdFile, writeMdFile } from '../opencode/markdown-files.js';
-import { getAncestors, findWorktreeRoot } from '../opencode/config-files.js';
+import { getAncestors, findWorktreeRoot, realPathOrResolved } from '../opencode/config-files.js';
 import { MAX_TASK_CHECK_LENGTH, MAX_TASK_NAME_LENGTH } from '../projects/task-text-limits.js';
 import { directoryReachability } from '../directory-reachability/index.js';
 import { controlErrorFields } from '../openchamber-control/error.js';
@@ -44,6 +44,7 @@ const isLoopFrontmatter = (value: unknown): value is {
 
 const LOOP_DIR_NAME = 'loops';
 const USER_LOOP_ROOT = () => path.join(os.homedir(), '.agents', LOOP_DIR_NAME);
+const isInUserLoopRoot = (filePath: string) => realPathOrResolved(path.dirname(filePath)) === realPathOrResolved(USER_LOOP_ROOT());
 
 const splitProviderModel = (value: string | null) => {
   const raw = value;
@@ -136,6 +137,7 @@ export const loopFingerprint = (definition: LoopDefinition) => createHash('sha25
 
 export const isLoopCheckApproved = (loopFile: string, check: string, approvals: JsonObject) => {
   if (path.dirname(path.resolve(loopFile)) === USER_LOOP_ROOT()) return !personalLoopNeedsApproval(loopFile);
+  if (isInUserLoopRoot(loopFile) && personalLoopNeedsApproval(loopFile)) return false;
   const definition = parseLoopDefinition(loopFile);
   return definition !== null && definition.execution.check === check && approvals[loopFile] === loopFingerprint(definition);
 };
@@ -146,7 +148,7 @@ export const setLoopFileEnabled = (filePath: string, enabled: boolean) => {
   }
   const { frontmatter, body } = parseMdFile(filePath);
   writeMdFile(filePath, { ...(frontmatter ?? {}), enabled: Boolean(enabled) }, body);
-  if (enabled && path.dirname(path.resolve(filePath)) === USER_LOOP_ROOT()) approvePersonalLoop(filePath);
+  if (enabled && isInUserLoopRoot(filePath)) approvePersonalLoop(filePath);
   return true;
 };
 
@@ -168,32 +170,34 @@ const walkLoopMdFiles = (rootDir: string) => {
 
 export const discoverLoopFiles = (projectPath: string | null | undefined) => {
   const files: LoopFile[] = [];
-  for (const filePath of walkLoopMdFiles(USER_LOOP_ROOT())) {
-    files.push({ filePath, scope: 'user' });
-  }
+  const projectRoots = new Set<string>();
   if (projectPath) {
     const worktreeRoot = findWorktreeRoot(projectPath) || path.resolve(projectPath);
     for (const ancestor of getAncestors(projectPath, worktreeRoot)) {
       const root = path.join(ancestor, '.agents', LOOP_DIR_NAME);
+      const physicalRoot = realPathOrResolved(root);
+      if (projectRoots.has(physicalRoot)) continue;
+      projectRoots.add(physicalRoot);
       for (const filePath of walkLoopMdFiles(root)) {
         files.push({ filePath, scope: 'project' });
       }
     }
   }
-  return files;
+  if (projectRoots.has(realPathOrResolved(USER_LOOP_ROOT()))) return files;
+  return [...walkLoopMdFiles(USER_LOOP_ROOT()).map((filePath): LoopFile => ({ filePath, scope: 'user' })), ...files];
 };
 
 export const discoverLoops = (projectPath: string | null | undefined) => {
   const byName = new Map<string, DiscoveredLoop>();
   const loops: DiscoveredLoop[] = [];
   for (const { filePath, scope } of discoverLoopFiles(projectPath)) {
+    const accountImported = isInUserLoopRoot(filePath) && personalLoopWasImported(filePath);
     const definition = parseLoopDefinition(filePath);
     if (!definition) {
-      const held = scope === 'user' && personalLoopWasImported(filePath) && personalLoopNeedsApproval(filePath);
+      const held = accountImported && personalLoopNeedsApproval(filePath);
       loops.push({ scope, filePath, definition: null, held });
       continue;
     }
-    const accountImported = scope === 'user' && personalLoopWasImported(filePath);
     if (accountImported && personalLoopNeedsApproval(filePath)) definition.enabled = false;
     const loop: DiscoveredLoop = { scope, filePath, definition, fingerprint: loopFingerprint(definition) };
     if (accountImported) {
