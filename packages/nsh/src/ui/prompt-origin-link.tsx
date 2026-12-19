@@ -1,5 +1,6 @@
 import { computed, Text, View } from "nsh";
 
+import { dominantTextDirection } from "@/lib/i18n/textDirection";
 import type { PromptOrigin } from "@/lib/opencode/prompt-origin";
 
 import { t } from "../lib/i18n";
@@ -17,6 +18,7 @@ const LINK = "min-w-0 shrink truncate py-0.5 cursor-pointer underline-offset-2 t
 export function PromptOriginLink(props: PromptOriginLinkProps) {
   const title = () => props.liveTitle ?? props.origin.title;
   const hasTitle = computed(() => Boolean(title()));
+  const titleDirection = computed(() => dominantTextDirection(title()?.match(/\p{L}/u)?.[0]));
   const label = () => title() || t("chat.message.userText.promptedByUnknown");
   const parts = computed(() => t("chat.message.userText.promptedBy", { title: TITLE_SLOT }).split(TITLE_SLOT));
   const open = () => {
@@ -28,7 +30,7 @@ export function PromptOriginLink(props: PromptOriginLinkProps) {
       role="button"
       accessibilityLabel={label()}
       class={LINK}
-      style={{ minHeight: 0, numberOfLines: 1, writingDirection: hasTitle() ? "auto" : undefined }}
+      style={{ minHeight: 0, numberOfLines: 1, direction: titleDirection(), writingDirection: titleDirection() }}
       tooltip={title() || undefined}
       onPress={open}
     >
@@ -37,11 +39,16 @@ export function PromptOriginLink(props: PromptOriginLinkProps) {
   );
   return () => {
     if (!hasTitle()) return button();
+    const [before, after] = parts();
     return (
       <View class="min-w-0 shrink flex-row items-center whitespace-pre">
-        {parts()[0] ? <Text testID={props.testID && `${props.testID}-before`} class="shrink-0 whitespace-pre">{parts()[0]}</Text> : null}
+        {before ? (
+          <Text testID={props.testID && `${props.testID}-before`} class={`shrink-0 whitespace-pre${before.endsWith(" ") ? " me-[3px]" : ""}`}>
+            {before}
+          </Text>
+        ) : null}
         {button()}
-        {parts()[1] ? <Text testID={props.testID && `${props.testID}-after`} class="shrink-0 whitespace-pre">{parts()[1]}</Text> : null}
+        {after ? <Text testID={props.testID && `${props.testID}-after`} class="shrink-0 whitespace-pre">{after}</Text> : null}
       </View>
     );
   };
