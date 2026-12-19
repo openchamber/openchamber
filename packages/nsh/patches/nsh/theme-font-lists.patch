@@ -1,0 +1,108 @@
+diff --git a/crates/nsh-base/src/theme.rs b/crates/nsh-base/src/theme.rs
+index c655c39..47ea39b 100644
+--- a/crates/nsh-base/src/theme.rs
++++ b/crates/nsh-base/src/theme.rs
+@@ -26,7 +26,7 @@
+ use std::sync::{Arc, LazyLock};
+ 
+ use nsh_core::{
+-    Color, JsonValue,
++    Color, FamilyName, JsonValue,
+     color::Hsla,
+     element::{AdaptiveColor, FONT_MONO, FONT_SANS, SharedString, Tokens},
+     geometry::{Points, px},
+@@ -805,21 +805,38 @@ impl<'a> NumberParser<'a> {
+     }
+ }
+ 
+-/// The family of a CSS `font-family` list that the platform draws with:
+-/// its first, unquoted (`None`: a generic family, the system's font).
+-fn font_family(value: &str) -> Option<&str> {
+-    let first = value.split(',').next()?.trim().trim_matches(['"', '\'']);
+-    let generic = matches!(
+-        first,
+-        "" | "sans-serif"
+-            | "serif"
+-            | "system-ui"
+-            | "ui-sans-serif"
+-            | "ui-serif"
+-            | "-apple-system"
+-            | "BlinkMacSystemFont"
+-    );
+-    (!generic).then_some(first)
++/// The families of a CSS `font-family` list, as `fontFamily` takes them
++/// (`None`: a generic family first, the system's font). The platform draws
++/// with the first it has. A name is written without its quotes, which the
++/// `font-*` utilities strip from the ends of a value, unless it needs them.
++fn font_family(value: &str) -> Option<String> {
++    let mut list = String::new();
++    for family in nsh_core::font_families(value) {
++        let name = match family {
++            FamilyName::System | FamilyName::Serif if list.is_empty() => return None,
++            FamilyName::System => "system-ui",
++            FamilyName::Serif => "serif",
++            FamilyName::Monospace => "monospace",
++            FamilyName::Rounded => "ui-rounded",
++            FamilyName::Named(name) => name,
++            _ => continue,
++        };
++        if !list.is_empty() {
++            list.push_str(", ");
++        }
++        let plain = matches!(family, FamilyName::Named(_))
++            && !name.contains([',', '\\'])
++            && nsh_core::font_families(name).next() == Some(family);
++        if plain || !matches!(family, FamilyName::Named(_)) {
++            list.push_str(name);
++        } else {
++            let quote = if name.contains('"') { '\'' } else { '"' };
++            list.push(quote);
++            list.push_str(name);
++            list.push(quote);
++        }
++    }
++    (!list.is_empty()).then_some(list)
+ }
+ 
+ /// The tokens theme file `json` sets, and only those: an embedding app's
+@@ -1248,6 +1265,26 @@ mod tests {
+         assert_eq!(theme.font_sans, None);
+     }
+ 
++    #[test]
++    fn a_font_list_keeps_its_fallbacks() {
++        for (list, kept) in [
++            (
++                r#""SFMono-Regular", "Menlo", "Segoe UI Mono", monospace"#,
++                Some("SFMono-Regular, Menlo, Segoe UI Mono, monospace"),
++            ),
++            ("Inter", Some("Inter")),
++            (
++                r#"Inter, "serif", "ACME, Inc""#,
++                Some(r#"Inter, "serif", "ACME, Inc""#),
++            ),
++            (r#"-apple-system, "Segoe UI", sans-serif"#, None),
++            ("ui-monospace, Menlo", Some("monospace, Menlo")),
++            (" , ", None),
++        ] {
++            assert_eq!(font_family(list).as_deref(), kept, "{list}");
++        }
++    }
++
+     #[test]
+     fn css_vars_go_over_the_default() {
+         let theme = Theme::from_json(
+@@ -1272,8 +1309,11 @@ mod tests {
+         assert_eq!(hex(theme.sidebar_ring.light), 0x7c3aed);
+         assert_eq!(theme.radius, px(8.0));
+         assert_eq!(theme.number("radius-card"), Some(14.0));
+-        assert_eq!(theme.font_sans.as_deref(), Some("Inter"));
+-        assert_eq!(theme.font_mono.as_deref(), Some("JetBrains Mono"));
++        assert_eq!(theme.font_sans.as_deref(), Some("Inter, system-ui"));
++        assert_eq!(
++            theme.font_mono.as_deref(),
++            Some("JetBrains Mono, monospace")
++        );
+         // Of no kind a token has.
+         assert_eq!(theme.tokens().get("shadow-sm"), None);
+         // Keys left out keep the default.
