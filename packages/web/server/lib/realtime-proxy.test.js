@@ -348,4 +348,36 @@ describe('realtime proxy', () => {
       uiAuthController.dispose?.();
     }
   });
+
+  it('closes the proxied client cleanly when upstream closes without a status code or drops abnormally', async () => {
+    for (const action of ['bare-close', 'terminate']) {
+      const upstreamServer = http.createServer();
+      const upstreamWs = new WebSocketServer({ server: upstreamServer });
+      upstreamWs.on('connection', (socket) => {
+        socket.on('message', () => {
+          if (action === 'bare-close') socket.close();
+          else socket.terminate();
+        });
+      });
+      const upstreamOrigin = await listen(upstreamServer);
+      const { origin, runtime } = await startProxyServer({ apiBaseUrl: upstreamOrigin });
+      let client;
+      try {
+        const target = `${upstreamOrigin.replace(/^http:/, 'ws:')}/api/global/event/ws`;
+        client = new WebSocket(buildRealtimeProxyWsUrl(origin, target), {
+          headers: { Origin: 'openchamber-ui://app' },
+        });
+        const closeCode = await new Promise((resolve, reject) => {
+          client.once('open', () => client.send('trigger'));
+          client.once('close', (code) => resolve(code));
+          client.once('error', reject);
+        });
+        expect(closeCode).toBe(1000);
+      } finally {
+        client?.terminate();
+        upstreamWs.close();
+        runtime.stop();
+      }
+    }
+  });
 });
