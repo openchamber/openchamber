@@ -3,16 +3,26 @@ import { expect, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import type { NotificationPayload } from '@/lib/api/types';
+import {
+  cancelGuestPageLeave,
+  clearGuestPageDirty,
+  confirmGuestPageLeave,
+  setGuestPageDirty,
+  useGuestPageDirtyStore,
+} from '@/lib/guests/page-dirty';
+import { useGuestsStore } from '@/lib/guests/store';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useUIStore } from '@/stores/useUIStore';
 import { configureRuntimeUrlResolver } from '@/lib/runtime-url';
 import { createWebNotificationsAPI } from '../../../web/src/api/notifications';
 
-const infoToasts: Array<{ title: string; id?: string; description?: string }> = [];
+type CapturedToastAction = { label: string; onClick: () => void };
+const infoToasts: Array<{ title: string; id?: string; description?: string; action?: CapturedToastAction }> = [];
 
 mock.module('@/components/ui', () => ({
   toast: {
-    info: (title: string, options?: { id?: string; description?: string }) => {
-      infoToasts.push({ title, id: options?.id, description: options?.description });
+    info: (title: string, options?: { id?: string; description?: string; action?: CapturedToastAction }) => {
+      infoToasts.push({ title, id: options?.id, description: options?.description, action: options?.action });
     },
   },
 }));
@@ -42,7 +52,7 @@ test('shares one control stream, deduplicates main-stream delivery, and retires 
   }
   const previousSettings = useUIStore.getState();
   for (const [name, value] of Object.entries({
-    window: dom, document: dom.document, navigator: dom.navigator,
+    window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
     Element: dom.Element, HTMLElement: dom.HTMLElement, Node: dom.Node,
     Event: dom.Event, CustomEvent: dom.CustomEvent,
     EventSource: EventSourceFixture, Notification: NotificationFixture,
@@ -111,10 +121,87 @@ test('shares one control stream, deduplicates main-stream delivery, and retires 
     });
     expect(delivered).toEqual(['Done', 'New runtime']);
 
+    // Focused extension toast Open action guards leaving an active dirty full-screen page.
+    const runtimeKey = getRuntimeKey();
+    useGuestsStore.getState().resetForRuntimeSwitch(runtimeKey);
+    useGuestsStore.getState().replaceCatalog([
+      { id: 'dirty-page', name: 'Dirty Page', icon: 'notification-3', enabled: true, pageEntry: 'page/index.html', capabilities: { requested: ['notify'], granted: ['notify'] } },
+      { id: 'other-ext', name: 'Other Ext', icon: 'notification-3', enabled: true, pageEntry: 'page/index.html', capabilities: { requested: ['notify'], granted: ['notify'] } },
+    ], runtimeKey);
+    const dirtyToken = Symbol('web-toast-dirty');
+    useUIStore.setState({ openGuestPageId: 'dirty-page' });
+    setGuestPageDirty(dirtyToken, { guestId: 'dirty-page', runtimeKey, dirty: true });
+    const waitForPendingLeave = () => new Promise<void>((resolve) => {
+      if (useGuestPageDirtyStore.getState().pendingLeave) { resolve(); return; }
+      const unsub = useGuestPageDirtyStore.subscribe((state) => {
+        if (state.pendingLeave) { unsub(); resolve(); }
+      });
+    });
+    try {
+      await act(async () => next.emit({
+        title: 'Other Ext: Alert',
+        body: 'Needs review',
+        tag: 'plugin-ext-toast-guard',
+        kind: 'plugin',
+        guestId: 'other-ext',
+        showWhenFocused: true,
+      }));
+      const openAction = infoToasts.at(-1)?.action;
+      expect(openAction?.label).toBe('Open');
+      if (!openAction) throw new Error('expected Open action on extension toast');
+
+      await act(async () => {
+        openAction.onClick();
+        await waitForPendingLeave();
+      });
+      expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+      await act(async () => { cancelGuestPageLeave(); await Promise.resolve(); });
+      expect(useUIStore.getState().openGuestPageId).toBe('dirty-page');
+
+      await act(async () => {
+        openAction.onClick();
+        await waitForPendingLeave();
+      });
+      await act(async () => { confirmGuestPageLeave(); await Promise.resolve(); await Promise.resolve(); });
+      expect(useUIStore.getState().openGuestPageId).toBe('other-ext');
+    } finally {
+      clearGuestPageDirty(dirtyToken);
+      cancelGuestPageLeave();
+      useGuestsStore.getState().resetForRuntimeSwitch(runtimeKey);
+      useUIStore.setState({ openGuestPageId: null });
+    }
+
     await act(async () => root.render(<Probe enabled={false} />));
     await act(async () => next.emit({ ...payload, title: 'Unmounted notification listener' }));
     expect(delivered).toEqual(['Done', 'New runtime']);
     expect(next.readyState).toBe(1); // Other control consumers still own it.
+
+    type DesktopInvokeArgs = { payload?: Record<string, string | boolean | undefined> };
+    const desktopCalls: Array<{ cmd: string; args?: DesktopInvokeArgs }> = [];
+    Object.defineProperty(window, '__OPENCHAMBER_DESKTOP__', {
+      value: { invoke: async (cmd: string, args?: DesktopInvokeArgs) => { desktopCalls.push({ cmd, args }); } },
+      configurable: true,
+    });
+    await notifications.notifyAgentCompletion({
+      title: 'Codex Forecast: Reset in 24h',
+      body: '9% left',
+      tag: 'plugin-ext-0123456789abcdef',
+      kind: 'plugin',
+      guestId: 'codex-forecast',
+      runtimeKey: 'host:srv',
+      requireHidden: true,
+    });
+    expect(desktopCalls).toHaveLength(1);
+    expect(desktopCalls[0]).toMatchObject({
+      cmd: 'desktop_notify',
+      args: {
+        payload: {
+          title: 'Codex Forecast: Reset in 24h',
+          guestId: 'codex-forecast',
+          runtimeKey: 'host:srv',
+        },
+      },
+    });
   } finally {
     await act(async () => root.unmount());
     unsubscribeControl();

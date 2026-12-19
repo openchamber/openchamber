@@ -1,4 +1,5 @@
 import { isEnterpriseMode } from '../enterprise-mode.js';
+import { isGuestPanelId } from '../guests/catalog.js';
 import { genericNotificationTitle, truncateNotificationText } from './message.js';
 import { hasErrorMessage } from './inputs.js';
 import type { JsonValue } from './contracts.js';
@@ -43,6 +44,15 @@ export const itemPhoneLink = ({ url, directory }: PushItemTarget) => {
   return `openchamber://tracker-item?${params.toString()}`;
 };
 
+export const extensionWebRoute = (guestId: string): string => `/?${new URLSearchParams({ extension: guestId }).toString()}`;
+
+export const extensionPhoneLink = (webUrl: string): string | null => {
+  if (!webUrl.startsWith('/?')) return null;
+  const guestId = new URLSearchParams(webUrl.slice(2)).get('extension')?.trim() ?? '';
+  if (!isGuestPanelId(guestId)) return null;
+  return `openchamber://extension/${encodeURIComponent(guestId)}`;
+};
+
 export const workflowRunPhoneLink = (webUrl: string): string | null => {
   if (!webUrl.startsWith('/?')) return null;
   const query = new URLSearchParams(webUrl.slice(2));
@@ -66,7 +76,9 @@ type FanoutPayload = TriggerPushPayload & { phoneBody: string; item?: PushItemTa
 
 const sealedContentOf = (payload: FanoutPayload, title: string): PushContent => {
   const sealed: PushContent = { title, body: payload.phoneBody };
-  const url = payload.item ? itemPhoneLink(payload.item) : workflowRunPhoneLink(payload.data.url);
+  const url = payload.item
+    ? itemPhoneLink(payload.item)
+    : workflowRunPhoneLink(payload.data.url) ?? extensionPhoneLink(payload.data.url);
   if (url) sealed.url = url;
   return sealed;
 };
@@ -99,7 +111,8 @@ export const createPushFanout = ({
   const toWebPushPayload = ({ item, ...payload }: TriggerPushPayload & { item?: PushItemTarget | undefined }, genericTitle: string): TriggerPushPayload => {
     if (!isEnterpriseMode()) return item ? { ...payload, data: { ...payload.data, url: itemWebRoute(item) } } : payload;
     const { sessionName: _sessionName, ...rest } = payload.data ?? {};
-    return { ...payload, title: genericTitle, body: '', data: rest };
+    const url = rest.url.startsWith('/?extension=') ? '/' : rest.url;
+    return { ...payload, title: genericTitle, body: '', data: { ...rest, url } };
   };
 
   return async ({ phoneBody, scenarioTitle, claim, ...pushPayload }: FanoutPayload & { claim?: PushClaim | undefined }, options: PushOptions): Promise<boolean> => {

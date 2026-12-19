@@ -1,5 +1,6 @@
 import { promptAccountKeys } from '@/lib/account/accountKeysPrompt';
 import { reloadAccountMachine, runMachineConnect } from '@/lib/account/machineConnectFlow';
+import { hasActiveDirtyGuestPage, requestGuestPageLeave } from '@/lib/guests/page-dirty';
 import { openExternalUrl } from '@/lib/url';
 import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
@@ -39,7 +40,18 @@ export const activeServerIsNot = ({ serverId, instanceId }: InstanceTarget): boo
   return Boolean(instanceId && active.instanceId && active.instanceId !== instanceId);
 };
 
-export const switchToNotifiedInstance = async ({ serverId, instanceId }: InstanceTarget): Promise<SavedInstanceSwitchOutcome> => {
+const isActiveServer = ({ serverId, instanceId }: InstanceTarget): boolean => {
+  const active = findActiveConnection();
+  if (!active) return false;
+  return Boolean(serverId && pushServerIdOf(active) === serverId) || Boolean(instanceId && active.instanceId === instanceId);
+};
+
+export const switchToNotifiedInstance = async (target: InstanceTarget): Promise<SavedInstanceSwitchOutcome> => {
+  if (hasActiveDirtyGuestPage() && !isActiveServer(target)) {
+    const leaveDecision = await requestGuestPageLeave();
+    if (!leaveDecision.allowed) return 'unavailable';
+  }
+  const { serverId, instanceId } = target;
   if (serverId) {
     const outcome = await switchToSavedInstance(serverId);
     if (outcome !== 'unavailable') return outcome;

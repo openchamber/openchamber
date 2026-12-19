@@ -12,6 +12,7 @@ import type { GuestRecord } from '../guests/contracts.js';
 import type { NotificationPayload } from './contracts.js';
 import { hasErrorMessage } from './inputs.js';
 import { resolvePluginPushTag, type PluginNotice } from './plugin-push.js';
+import { extensionWebRoute } from './push-fanout.js';
 
 export const GUEST_NOTIFY_WINDOW_MS = 60_000;
 export const GUEST_NOTIFY_RATE_PER_MINUTE = 5;
@@ -167,6 +168,7 @@ export const createGuestNotificationEmitter = ({
       body,
       tag: resolvedTag,
       kind: 'plugin',
+      guestId: verified.id,
       requireHidden: true,
       showWhenFocused: input.showWhenFocused === true || settings.notificationMode === 'always',
     };
@@ -175,6 +177,7 @@ export const createGuestNotificationEmitter = ({
       title,
       body,
       pushTag: resolvedTag,
+      webUrl: extensionWebRoute(verified.id),
     }).catch((error) => {
       console.warn('[Notification] extension push failed:', hasErrorMessage(error) ? error.message : error);
     });

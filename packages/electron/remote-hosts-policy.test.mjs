@@ -59,6 +59,8 @@ test('with other machines off, saved hosts open nowhere and the saved default is
   }
   assert.equal(remoteHosts.intercepts(null, 'desktop_open_host_session', { runtimeKey: 'host:ssh-box' }), true);
   assert.equal(remoteHosts.intercepts(null, 'desktop_open_host_session', { runtimeKey: 'local' }), false);
+  assert.equal(remoteHosts.intercepts(null, 'desktop_open_host_extension', { runtimeKey: 'host:ssh-box', guestId: 'codex-forecast' }), true);
+  assert.equal(remoteHosts.intercepts(null, 'desktop_open_host_extension', { runtimeKey: 'local', guestId: 'codex-forecast' }), false);
   assert.equal(remoteHosts.intercepts(null, 'desktop_new_window_at_url', { url: REMOTE }), true);
   assert.equal(remoteHosts.intercepts(null, 'desktop_new_window_at_url', { url: LOCAL }), false);
   assert.deepEqual(await remoteHosts.answer('desktop_host_probe', {}), { status: 'unreachable', latencyMs: 0 });

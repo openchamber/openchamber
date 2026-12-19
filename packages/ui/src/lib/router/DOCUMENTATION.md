@@ -48,6 +48,10 @@ window focus, acknowledgement deadlines, and document-navigation fallback.
   tab runs timers on whole seconds. An older page answers only a boolean.
 - `item`, `itemDir` and `itemTab` name a tracker item a notification click opens once
   (`lib/trackerItemRequests.ts`, answered by `hooks/useTrackerItemRequestAnswers.ts`).
+  `extension` names an extension id a notification click opens once (`lib/guests/open-extension-from-link.ts`),
+  subject to manifest-id validation (kebab-case `PANEL_ID`, the same ids a manifest may declare),
+  active/approved status, folder/phone scope, and the dirty fullscreen page leave guard.
+  Its target names `/`; an open `/mobile.html` takes it in place, since a document load would drop Settings and an unsaved page.
   They are listed in `hasRouteParams`, so the route is removed from the address
   bar after it is applied, and neither a reload nor Back opens it again. A route
   without a session leaves the open session alone.

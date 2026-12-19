@@ -4,7 +4,7 @@ const REMOTE_HOSTS_POLICY_MESSAGE = 'Your organization\'s policy turns off other
 
 const LOCAL_RUNTIME_KEY = 'local';
 const ALWAYS_REFUSED = new Set(['desktop_new_window_for_host', 'desktop_remote_password_login', 'desktop_host_update_server', 'desktop_ssh_connect']);
-const REFUSED_OFF_LOCAL = new Set(['desktop_open_host_session', 'desktop_open_host_tracker_item', 'desktop_open_host_workflow_run']);
+const REFUSED_OFF_LOCAL = new Set(['desktop_open_host_session', 'desktop_open_host_tracker_item', 'desktop_open_host_workflow_run', 'desktop_open_host_extension']);
 
 const trimmed = (value) => (value == null ? '' : String(value).trim());
 const originOf = (value) => URL.parse(trimmed(value))?.origin ?? null;
