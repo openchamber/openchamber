@@ -13,6 +13,7 @@ import { getSettingsPageMeta } from './metadata';
 import { OPENCHAMBER_TOOLS_SEARCH_ITEMS } from './search-openchamber-tools';
 import { GENERAL_ENVIRONMENT_SEARCH_ITEMS } from './search-general-environment';
 import { CHAT_ACTIVITY_SEARCH_ITEMS } from './search-chat-activity';
+import { CHAT_ASSISTANCE_SEARCH_ITEMS } from './search-chat-assistance';
 import { CHAT_IMAGE_SEARCH_ITEMS } from './search-chat-images';
 import { CHAT_SENDING_SEARCH_ITEMS } from './search-chat-sending';
 import { SESSION_DEFAULTS_SEARCH_ITEMS } from './search-session-defaults';
@@ -38,6 +39,7 @@ export type SettingsSearchItem = SettingsSearchTitle & {
   descriptionKey?: I18nKey;
   descriptionParams?: I18nParams;
   keywords?: string[];
+  keywordsOutsideVSCode?: string[];
   isAvailable?: (ctx: SettingsSearchAvailabilityContext) => boolean;
 };
 
@@ -330,32 +332,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.visual.section.messageStreamTransport',
     keywords: ['streaming', 'sse', 'websocket'],
   },
-  {
-    id: 'chat.session-recap',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.sessionRecap',
-    keywords: ['recap', 'assist', 'small model', 'summary'],
-  },
-  {
-    id: 'chat.session-assistance',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.section.sessionAssistance',
-    keywords: ['recap', 'suggestion', 'subagent'],
-  },
-  {
-    id: 'chat.session-suggestion',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.sessionSuggestion',
-    keywords: ['suggestion', 'assist', 'small model', 'follow up'],
-  },
-  {
-    id: 'chat.session-review-offer',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.sessionReviewOffer',
-    descriptionKey: 'settings.openchamber.visual.field.sessionReviewOfferInfo',
-    keywords: ['review', 'walkthrough', 'changes', 'diff', 'jev', 'classification'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
+  ...CHAT_ASSISTANCE_SEARCH_ITEMS,
   ...SESSION_GOAL_SEARCH_ITEMS,
   {
     id: 'chat.reasoning-traces',
@@ -1448,6 +1425,7 @@ export function buildSettingsSearchResults({
       description,
       getPageTitle(item.page),
       ...(item.keywords ?? []),
+      ...(runtimeCtx.isVSCode ? [] : item.keywordsOutsideVSCode ?? []),
     ].filter(Boolean).join(' '));
 
     if (!terms.every((term) => haystack.includes(term))) {
