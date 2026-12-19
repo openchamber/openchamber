@@ -10,6 +10,8 @@ import { useNativeToolRowsEnvironment } from './tools/useNativeToolRowsEnvironme
 import { useNativeUserEnvironment } from './user/userEnvironment';
 import { useNativeAssistantEnvironment } from './assistant/assistantEnvironment';
 import { useNoticeEnvironment } from './rows/noticeEnvironment';
+import { CONVERSATION_ONLY_REWIND_CAPABILITY } from '@/lib/opencode/server-capabilities';
+import { useServerCapability } from '@/lib/opencode/useServerCapability';
 
 export const useNativeContext = (hub: IslandHub, sessionId: string, directory: string | undefined): NativeContext => {
     const i18n = useI18n();
@@ -18,6 +20,7 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
     const user = useNativeUserEnvironment(directory);
     const assistant = useNativeAssistantEnvironment(sessionId);
     const notices = useNoticeEnvironment();
+    const conversationOnlyRewind = useServerCapability(CONVERSATION_ONLY_REWIND_CAPABILITY, directory);
     const settings = useUIStore(useShallow((state) => ({
         showToolFileIcons: state.showToolFileIcons,
         showReasoningTraces: state.showReasoningTraces,
@@ -35,10 +38,11 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
         device,
         directory,
         sessionId,
+        conversationOnlyRewind,
         settings,
         toolRows,
         user,
         assistant,
         notices,
-    }), [assistant, device, directory, hub, i18n, notices, sessionId, settings, toolRows, user]);
+    }), [assistant, conversationOnlyRewind, device, directory, hub, i18n, notices, sessionId, settings, toolRows, user]);
 };

@@ -67,7 +67,7 @@ for (const path of ['user tile', 'user citation', 'assistant attachment', 'expan
         let dispose: (() => void) | undefined;
         try {
             useUIStore.setState({ userMessageRenderingMode: 'plain', isImagePreviewOpen: false });
-            const context = await harness.render(<ChatMessage {...(user ? prompt : answer)} />);
+            const context = { ...await harness.render(<ChatMessage {...(user ? prompt : answer)} />), conversationOnlyRewind: true };
             const view = user ? createNativeUserMessage(prompt, context) : createNativeAssistantMessage(answer, context);
             dispose = view.dispose;
             await harness.commit(() => harness.native.append(view.element));

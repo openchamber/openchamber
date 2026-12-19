@@ -199,6 +199,7 @@ test('a subagent run reverts and forks from its row, with the actions each surfa
     expect(actions().map((button) => button.dataset.rowTooltip)).toEqual([
         context.i18n.t('chat.messageBody.actions.revert'), context.i18n.t('chat.messageBody.actions.fork'),
     ]);
+    expect(actions()[0].disabled).toBe(true);
     const calls: unknown[][] = [];
     const { revertToMessage, forkFromMessage } = useSessionUIStore.getState();
     useSessionUIStore.setState({
@@ -206,14 +207,22 @@ test('a subagent run reverts and forks from its row, with the actions each surfa
         forkFromMessage: async (...args) => { calls.push(['fork', ...args]); },
     });
     try {
+        await harness.commit(() => view.update(row, env, { ...context, conversationOnlyRewind: true }));
         await harness.commit(() => actions()[0].click());
         const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
         expect(items.map((item) => item.textContent)).toEqual(['Rewind conversation only', 'Rewind conversation and files']);
         expect(calls).toEqual([]);
         await harness.commit(() => items[0].click());
+        await harness.commit(() => view.update(row, env, { ...context, conversationOnlyRewind: false }));
+        expect(actions()[0].hasAttribute('aria-haspopup')).toBe(false);
+        await harness.commit(() => actions()[0].click());
         await harness.commit(() => actions()[1].click());
     } finally { useSessionUIStore.setState({ revertToMessage, forkFromMessage }); }
-    expect(calls).toEqual([['revert', sessionID, 'subagent', { files: false }], ['fork', sessionID, 'subagent']]);
+    expect(calls).toEqual([
+        ['revert', sessionID, 'subagent', { files: false }],
+        ['revert', sessionID, 'subagent', { files: true }],
+        ['fork', sessionID, 'subagent'],
+    ]);
     // Pointer devices lay the actions over the end of the line; a phone keeps them as a row below it.
     expect(actions()[0].parentElement?.classList.contains('absolute')).toBe(true);
     await harness.commit(() => view.update(row, env, { ...context, notices: { ...notices, mobile: true } }));

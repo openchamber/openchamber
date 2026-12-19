@@ -99,6 +99,17 @@ The repository credential helper is compared with `originalUrl` without its quer
 ## Public exports (core-routes.js)
 - `registerServerStatusRoutes(app, dependencies)`: registers status/system endpoints:
   - `GET /health`
+  - `GET /api/version`: returns the server compatibility contract. Its
+    capability list is read at request time. Conversation-only rewind
+    (`api.session-revert-conversation-only.v1`) is listed when the active
+    OpenCode has the route: the managed or adopted bundled server by its launch
+    record, any other upstream by `readConversationRewindSupport`. It is in
+    `pendingCapabilities` while OpenCode is not running or has not answered, so
+    clients keep rewind disabled. An empty `pendingCapabilities` without the
+    capability is confirmed lack of support; servers from before this contract
+    omit the field. Settings changes waiting for restart never alter the
+    answer. `GET /health` never asks the upstream, so it reports an upstream
+    other than the bundled process as pending.
   - `POST /api/system/shutdown`
   - `GET /api/system/info`: open before login, because the CLI matches `pid` against its pid file to recognise its own server. `port` and `tunnelUrl` are included only for a caller `isRequestAuthorized` accepts.
 - `isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController })`: whether a request carries credentials `/api` would accept, without refusing it. Routes open before login use it to leave private details out.

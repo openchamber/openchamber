@@ -20,7 +20,9 @@ import { foldPromptEntries } from './lib/promptPreviews';
 import { useDeviceInfo } from '@/lib/device';
 import { cn } from '@/lib/utils';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
-import { REWIND_MODES } from './message/rewindModes';
+import { rewindModesFor } from './message/rewindModes';
+import { CONVERSATION_ONLY_REWIND_CAPABILITY } from '@/lib/opencode/server-capabilities';
+import { useServerCapability } from '@/lib/opencode/useServerCapability';
 
 interface TimelineDialogProps {
     open: boolean;
@@ -115,6 +117,7 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
     const forkFromMessage = useSessionUIStore((state) => state.forkFromMessage);
     const { isMobile, isTablet } = useDeviceInfo();
     const alwaysShowActions = isMobile || isTablet;
+    const conversationOnlyRewind = useServerCapability(CONVERSATION_ONLY_REWIND_CAPABILITY, currentSessionDirectory);
 
     const [forkingMessageId, setForkingMessageId] = React.useState<string | null>(null);
     const itemRefs = React.useRef<(HTMLDivElement | null)[]>([]);
@@ -419,8 +422,8 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                                             </div>
                                         </div>
                                         <div className="col-span-full flex flex-wrap justify-end gap-x-1 pe-2">
-                                            {REWIND_MODES.map(({ label, files }) => (
-                                                <Button key={label} size="xs" variant="ghost" onClick={(event) => {
+                                            {rewindModesFor(conversationOnlyRewind).map(({ label, files }) => (
+                                                <Button key={label} size="xs" variant="ghost" disabled={conversationOnlyRewind === undefined} onClick={(event) => {
                                                     event.stopPropagation();
                                                     void revertToMessage(currentSessionId, message.info.id, { files })
                                                         .then(() => onOpenChange(false)).catch(() => undefined);

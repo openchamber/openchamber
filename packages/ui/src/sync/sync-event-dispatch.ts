@@ -18,6 +18,7 @@ import { useBtwStore } from "@/stores/useBtwStore"
 import { syncDebug } from "./debug"
 import { normalizePath } from "@/lib/pathNormalization"
 import { opencodeClient } from "@/lib/opencode/client"
+import { serverCapabilities } from "@/lib/opencode/server-capabilities"
 import { processVSCodePermissionAutoAccept } from "./vscode-permission-auto-accept"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { detachedChildReadDirectory } from "./session-admission"
@@ -107,6 +108,12 @@ export function handleEvent(
   }
 
   if (isControlStreamOnlyEvent(payload)) return
+
+  if (payload.type === "server.connected" && expectedRuntimeKey === getRuntimeKey()) {
+    const connectedDirectory = normalizeEventDirectory(rawDirectory)
+    if (connectedDirectory === "global") serverCapabilities.invalidate()
+    else serverCapabilities.invalidateLocation(connectedDirectory)
+  }
 
   if (payload.type === "session.images.changed") {
     if (expectedRuntimeKey === getRuntimeKey()) sessionEvents.imagesChanged(payload.properties.sessionID)

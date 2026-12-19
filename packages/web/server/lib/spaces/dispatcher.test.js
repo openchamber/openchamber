@@ -104,6 +104,7 @@ const startInside = async ({ password = TOKEN } = {}) => {
     res.setHeader('set-cookie', 'planted=1; Path=/');
     res.json({ ok: true });
   });
+  app.get('/api/version', (_req, res) => res.json({ status: 'ok', runtime: 'space', compatibility: { apiVersion: 1, minClientApiVersion: 1, capabilities: ['api.session-revert-conversation-only.v1'] } }));
   app.get('/api/session/:id', (req, res) => res.json({ id: req.params.id }));
   app.all('/api/redirect', (_req, res) => {
     res.setHeader('location', '/api/session/host-session');
@@ -819,6 +820,21 @@ describe('space dispatcher', () => {
     const again = await fetch(host.url(`/api/spaces/${ID}/echo?again=1`));
     expect(again.status).toBe(200);
     expect(await again.json()).toMatchObject({ url: '/api/echo?again=1' });
+  });
+
+  it('forwards /api/spaces/<id>/version to the space server rather than answering from the host', async () => {
+    await start({ host: { commonMiddleware: true } });
+    const hostVersion = await fetch(host.url('/api/version'));
+    expect(hostVersion.status).toBe(200);
+    expect((await hostVersion.json()).compatibility.capabilities).not.toContain('api.session-revert-conversation-only.v1');
+
+    const spaceVersion = await fetch(host.url(`/api/spaces/${ID}/version`));
+    expect(spaceVersion.status).toBe(200);
+    expect(await spaceVersion.json()).toMatchObject({
+      runtime: 'space',
+      compatibility: { capabilities: ['api.session-revert-conversation-only.v1'] },
+    });
+    expect(inside.seen.map((entry) => entry.url)).toContain('/version');
   });
 
   it('keeps the space token out of every answer and every log line when the login fails', async () => {

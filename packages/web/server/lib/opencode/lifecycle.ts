@@ -434,7 +434,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     });
 
     let closePromise: Promise<void> | null = null;
-    const launch = { binary, args: prefixArgs, cwd, env: spawnEnv.env };
+    const launch = { binary, args: prefixArgs, cwd, env: spawnEnv.env, wrapperType: launchWrapperType };
     const serverProcess: ManagedOpenCodeProcess = {
       readLaunch: () => launch,
       url: null,

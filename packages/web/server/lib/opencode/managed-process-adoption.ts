@@ -136,7 +136,7 @@ export const recoverManagedOpenCode = async ({
   let closing: Promise<void> | null = null;
   let exited = false;
   const verifyAlive = adopted.verifyAlive;
-  const launchContext = { binary: launch.binary, args: launch.args, cwd, env: childEnv };
+  const launchContext = { binary: launch.binary, args: launch.args, cwd, env: childEnv, wrapperType: launch.wrapperType ?? null };
   state.openCodeProcess = {
     readLaunch: () => launchContext,
     pid: adopted.pid,

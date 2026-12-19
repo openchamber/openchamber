@@ -9,6 +9,7 @@ import { resolveClientCreation } from '../client-auth/hub-clients.js';
 import { createApiAuthGate, isRouteGatedApiRequest } from './api-auth-gate.js';
 import { createBrowserSessionAuth } from './browser-session-auth.js';
 import { registerHealthRoute } from './health-route.js';
+import { serverCompatibility } from './server-compatibility.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { DiagnosticJournal, OpenCodeLoad } from '../diagnostics/contracts.js';
 import type { AuthContext, createUiAuth } from '../ui-auth/ui-auth.js';
@@ -28,6 +29,7 @@ import type { RelayPairingCandidate } from '../relay/service.js';
 import type { TunnelRoutesDependencies } from '../tunnels/routes.js';
 import type { createClientPushAccess } from '../notifications/client-push-access.js';
 import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
+import type { OpenCodeCapabilitySnapshot } from '../opencode/server-capabilities.js';
 
 const FORWARDING_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-real-ip'];
 
@@ -47,7 +49,8 @@ export interface ServerStatusDependencies {
   serverStartedAt: string;
   containerInstanceId?: string | undefined;
   gracefulShutdown: (options: { exitProcess: boolean }) => Promise<void>;
-  getHealthSnapshot: () => object;
+  getHealthSnapshot: () => OpenCodeCapabilitySnapshot;
+  readConversationRewindSupport?: () => Promise<boolean | undefined>;
   getServerPort?: () => number | null;
   getTunnelUrl?: () => string | null;
   getServerId?: () => Promise<string | null>;
@@ -172,31 +175,17 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
     tunnelAuthController = null,
     uiAuthController = null,
     readOpenCodeLoad = null,
+    readConversationRewindSupport,
   } = dependencies;
 
   const resolveServerId = () => readServerId(getServerId);
-
-  const compatibility = {
-    apiVersion: 1,
-    minClientApiVersion: 1,
-    capabilities: [
-      'api.health.v1',
-      'api.runtime-url.v1',
-      'api.raw-file.v1',
-      'api.notifications.emit.v1',
-      'realtime.sse.v1',
-      'realtime.websocket.global-events.v1',
-      'terminal.websocket.v1',
-      'api.message-part-shells.v1', 'api.cold-message-window.v1', 'api.session-index.v1', 'api.session-roots-only.v1',
-    ],
-  };
 
   const isLocalPeer = (req: Request) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress ?? '')
     && !req.headers['x-openchamber-relay-connection']
     && !FORWARDING_HEADERS.some((header) => req.headers[header] !== undefined)
     && (!tunnelAuthController?.classifyRequestScope || tunnelAuthController.classifyRequestScope(req) === 'local');
 
-  registerHealthRoute({ app, getHealthSnapshot, resolveServerId, openchamberVersion, runtimeName, compatibility, isLocalPeer });
+  registerHealthRoute({ app, getHealthSnapshot, resolveServerId, openchamberVersion, runtimeName, getCompatibility: () => serverCompatibility(getHealthSnapshot()), isLocalPeer });
 
   const requireLocalDiagnostics: RequestHandler = (req, res, next) => {
     if (!isLocalPeer(req)) {
@@ -237,7 +226,7 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
       openchamberVersion,
       runtime: runtimeName,
       startedAt: serverStartedAt,
-      compatibility,
+      compatibility: await serverCompatibility(getHealthSnapshot(), readConversationRewindSupport),
       ...identity,
     });
   });

@@ -153,14 +153,17 @@ afterEach(async () => {
 });
 
 let readContext: (() => ReturnType<typeof useNativeContext>) | undefined;
+let conversationOnlyRewind: boolean | undefined = true;
 function CaptureContext() {
-    const context = useNativeContext(hub, sessionId, directory);
+    const nativeContext = useNativeContext(hub, sessionId, directory);
+    const context = { ...nativeContext, conversationOnlyRewind };
     readContext = () => context;
     return <IslandHost hub={hub} />;
 }
 
-type DrawOptions = { expansion?: boolean; onToggle?: (id: string) => void };
+type DrawOptions = { expansion?: boolean; onToggle?: (id: string) => void; conversationOnlyRewind?: boolean | null };
 async function drawRows(rows: RenderRow[], options: DrawOptions = {}) {
+    conversationOnlyRewind = options.conversationOnlyRewind === null ? undefined : options.conversationOnlyRewind ?? true;
     const env: TimelineRowContextValue = {
         turnExpansion: new Map(options.expansion === undefined ? [] : [['prompt', options.expansion]]),
         onToggleTurnActivity: options.onToggle ?? noop, shouldAnimateUserMessage: () => false, onUserAnimationConsumed: noop,
@@ -319,13 +322,16 @@ test('a session notice waiting before the first step stays in the turn head', as
 test('updating a sticky prompt keeps focus inside it', async () => {
     useUIStore.setState({ stickyUserHeader: true });
     const first = { kind: 'turn' as const, key: 'turn', isLastTurn: true, turn: projectTurnRecords([prompt, step(0)]).turns[0] };
-    await drawRows(headRows(first));
-    const target = native.querySelector<HTMLElement>('[data-turn-sticky-header] button');
+    await drawRows(headRows(first), { conversationOnlyRewind: null });
+    const disabledRewind = native.querySelector<HTMLButtonElement>('[data-turn-sticky-header] button[aria-label="Revert to this message"]');
+    expect(disabledRewind?.disabled).toBe(true);
+    const target = native.querySelector<HTMLElement>('[data-turn-sticky-header] button:not(:disabled)');
     expect(target !== null).toBe(true);
+    expect(target).not.toBe(disabledRewind);
     target?.focus();
     expect(document.activeElement === target).toBe(true);
     const next = { kind: 'turn' as const, key: 'turn', isLastTurn: true, turn: projectTurnRecords([prompt, step(0), step(1)]).turns[0] };
-    await drawRows(headRows(next));
+    await drawRows(headRows(next), { conversationOnlyRewind: null });
     expect(document.activeElement === target).toBe(true);
 });
 

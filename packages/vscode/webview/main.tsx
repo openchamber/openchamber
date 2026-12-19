@@ -32,6 +32,7 @@ import { handleProviderBridgeRequest } from './providerBridgeRoutes';
 import { handleFsBridgeRequest } from './fsBridgeRoutes';
 import { jsonResponse } from './jsonResponse';
 import { mcpBridgeResponse } from './mcpBridgeRoute';
+import { localRuntimeInfoResponse } from './localRuntimeInfo';
 import { parsePluginRegistrySpecs } from './pluginRegistrySpecs';
 
 type ConnectionStatus = 'connecting' | 'connected' | 'error' | 'disconnected';
@@ -378,15 +379,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   const pathname = url.pathname;
   const normalizedPathname = pathname !== '/' ? pathname.replace(/\/+$/, '') : pathname;
 
-  if (normalizedPathname === '/api/system/info' && method === 'GET') {
-    const config = window.__VSCODE_CONFIG__;
-    return jsonResponse({
-      openchamberVersion: config?.extensionVersion || 'VS Code Extension',
-      runtime: 'vscode',
-      platform: config?.platform || '',
-      arch: config?.arch || '',
-    });
-  }
+  const runtimeInfo = await localRuntimeInfoResponse(normalizedPathname, method, window.__VSCODE_CONFIG__, () => sendBridgeMessage('api:opencode/capabilities'));
+  if (runtimeInfo) return runtimeInfo;
 
   if (normalizedPathname === '/api/preview/targets') {
     return unsupportedWebRouteResponse('Preview proxy');

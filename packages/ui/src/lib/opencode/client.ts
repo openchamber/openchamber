@@ -2,7 +2,7 @@ import { directoryHeaders, toOpenCodeDirectory } from "./directory-headers"
 
 import { AgentUnavailableError } from "./agent-unavailable-error"
 import { isWindowedChildSession } from "@/lib/windowedChildSession"
-import { ROOTS_ONLY_CAPABILITY, ROOTS_ONLY_HEADER, ServerCapabilities } from "./server-capabilities"
+import { ROOTS_ONLY_CAPABILITY, ROOTS_ONLY_HEADER, serverCapabilities } from "./server-capabilities"
 import { readFolderAgents } from "./folder-agents"
 import { requireModelCatalogLocations, waitForLocationPlugins } from "./location-plugins"
 import { isLocationNotFoundError } from "./location-errors"
@@ -521,7 +521,6 @@ class OpencodeService {
   private client: OpenCodeClient
   private baseUrl: string
   private scopedClients: Map<string, OpenCodeClient> = new Map()
-  private capabilities = new ServerCapabilities()
   private currentDirectory: string | undefined = undefined
   private directoryContextQueue: Promise<void> = Promise.resolve()
   private listDirectoryInFlight: Map<string, Promise<FilesystemEntry[]>> = new Map()
@@ -550,6 +549,7 @@ class OpencodeService {
   }
 
   reconnectToRuntimeBaseUrl(): void {
+    serverCapabilities.invalidateAll()
     const runtimeBase = resolveRuntimeBaseUrl()
     const nextBaseUrl = ensureAbsoluteBaseUrl(runtimeBase || DEFAULT_BASE_URL)
     this.baseUrl = nextBaseUrl
@@ -865,7 +865,7 @@ class OpencodeService {
       }, options.machineId ? { headers: { ...headers, "x-openchamber-machine-head": options.machineId } } : headers ? { headers } : undefined),
     )
     let response: Awaited<ReturnType<typeof list>>
-    if (rootsOnly && this.capabilities.has(ROOTS_ONLY_CAPABILITY)) {
+    if (rootsOnly && serverCapabilities.has(ROOTS_ONLY_CAPABILITY)) {
       try {
         response = await list({ [ROOTS_ONLY_HEADER]: "1" })
       } catch (error) {
@@ -972,7 +972,7 @@ class OpencodeService {
     )
     let shells: string | undefined
     if (options?.partShells) {
-      shells = await this.capabilities.messageShellsVersion(PART_SHELLS_VERSION, options.coldWindow, location)
+      shells = await serverCapabilities.messageShellsVersion(PART_SHELLS_VERSION, options.coldWindow, location)
       if (!isCurrent()) throw new Error("Runtime instance changed")
     }
     let response: Awaited<ReturnType<typeof list>>
@@ -982,7 +982,7 @@ class OpencodeService {
       } catch (error) {
         if (isRelayModeActive() || !isCurrent()) throw error
         response = await list().catch(() => { throw error })
-        if (isCurrent()) this.capabilities.rejectMessageShells(location)
+        if (isCurrent()) serverCapabilities.rejectMessageShells(location)
       }
     } else {
       response = await list()
@@ -1009,11 +1009,11 @@ class OpencodeService {
   }
 
   learnMessagePageShellsSupport(): void {
-    this.capabilities.learn()
+    serverCapabilities.learn()
   }
 
   supportsSessionWindow(): Promise<boolean> {
-    return this.capabilities.supports(ROOTS_ONLY_CAPABILITY)
+    return serverCapabilities.supports(ROOTS_ONLY_CAPABILITY)
   }
 
   async getSessionMessage(id: string, messageID: string, directory?: string | null): Promise<{ info: Message; parts: Part[] }> {
