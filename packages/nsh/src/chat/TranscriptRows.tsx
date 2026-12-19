@@ -458,7 +458,7 @@ function ExpandedShell(props: { row: () => Of<"tool"> }) {
   const canCopy = () => props.row().status === "completed" && NativeTranscript.hasCopyableToolOutput(partId());
   const copyOutput = () => NativeTranscript.copyableToolOutput(partId());
   return (
-    <View class="ms-5 min-w-0 gap-1 pb-1">
+    <View class="ms-2 min-w-0 gap-1 border-s border-tools-border pb-1 ps-[11px]">
       <If when={command()}>
         {(value) => <Text class="py-1 select-text whitespace-pre-wrap break-words font-mono text-[12px] leading-[18px] text-muted-foreground">{value()}</Text>}
       </If>
@@ -689,6 +689,12 @@ export function ToolRow(props: {
         <Text class={`${ROW_TEXT} shrink-0 font-normal transition-opacity duration-200 ${row().status === "error" ? "text-status-error" : "text-tools-description"} ${row().status === "running" ? "opacity-70" : ""}`}>
           {isTodoWriteTool(row().tool) ? t("chat.workStatus.section.tasks") : getToolMetadata(row().tool).displayName}
         </Text>
+        <If when={row().duration}>
+          {(duration) => <Text class={`${ROW_TEXT} shrink-0 tabular-nums text-muted-foreground`}>{duration()}</Text>}
+        </If>
+        <If when={row().runningSince}>
+          {(start) => <ToolDuration start={start()} />}
+        </If>
         <If when={fileTarget() && props.directory()}>
           <View role="button" accessibilityLabel={t("chat.toolPart.openFile")}
             onPress={openChangedFile} tooltip={rowTooltip(t("chat.toolPart.openFile"))}
@@ -722,12 +728,6 @@ export function ToolRow(props: {
           )}
         </If>
         <Counts additions={() => row().additions} deletions={() => row().deletions} />
-        <If when={row().duration}>
-          {(duration) => <Text class={`${ROW_TEXT} shrink-0 tabular-nums text-muted-foreground`}>{duration()}</Text>}
-        </If>
-        <If when={row().runningSince}>
-          {(start) => <ToolDuration start={start()} />}
-        </If>
       </View>
       <If when={headerDiffActions()}>
         <View class="shrink-0 flex-row items-center gap-1 opacity-0 transition-opacity group-hover/tool:opacity-100 group-focus-within/tool:opacity-100 pointer-coarse:opacity-100">
