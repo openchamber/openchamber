@@ -100,7 +100,7 @@ export const knowledgePair = async (factory: (machine: KnowledgeMachine) => Sync
   try {
     const a = await make('a', true);
     const b = await make('b', attachB);
-    return { a, b, server, stop };
+    return { a, b, server, shared, stop };
   } catch (error) {
     await stop();
     throw error;

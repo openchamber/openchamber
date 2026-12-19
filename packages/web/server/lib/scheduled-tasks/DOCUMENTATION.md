@@ -763,6 +763,8 @@ project write lock on every `syncProject` when the project path is known:
   name matches a JSON task (no `loopFile`) takes that task over instead: its
   schedule/execution/enabled are overwritten from the file while the task's
   `id` and runtime `state` are preserved (markdown wins on conflict).
+  A synced task marked `takenOver` is left alone and the loop gets its own row
+  (`../projects/DOCUMENTATION.md`).
 - **UI-only fields survive adoption.** Execution fields the file format does
   not define (`goalEnabled`, `goalTokenBudget`, `permissionAutoAccept`,
   `variant`) are preserved from the task when a loop adopts it; only fields the

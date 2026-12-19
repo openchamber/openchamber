@@ -430,6 +430,32 @@ describe('project-config runtime', () => {
     }
   });
 
+  it('writes only the device of a task it claims for sync and keeps the rest of the stored record', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const projectID = 'path_claim';
+      const filePath = runtime.resolveProjectConfigPath(projectID);
+      const claimed = {
+        id: 'claimed', name: 'nightly', enabled: true, runsOn: 'device_a', targetSessionId: 'ses_bound', futureField: { kept: true },
+        schedule: { kind: 'daily', time: '09:00', timezone: 'UTC' },
+        execution: { prompt: 'x'.repeat(20_001), providerID: 'openai', modelID: 'gpt-4.1', futureOption: 1 },
+        state: { lastStatus: 'idle', futureState: 'kept' },
+        createdAt: 1, updatedAt: 2,
+      };
+      const paused = { ...claimed, id: 'paused', enabled: false };
+      await writeFile(filePath, JSON.stringify({ scheduledTasks: [claimed, paused] }), 'utf8');
+      runtime.configureTaskSyncDevice('device_b');
+      expect(await runtime.listSyncTasks(projectID)).toMatchObject([
+        { id: 'claimed', runsOn: 'device_b', syncEnabled: true },
+        { id: 'paused', runsOn: 'device_a' },
+      ]);
+      const raw = JSON.parse(await readFile(filePath, 'utf8'));
+      expect(raw.scheduledTasks).toEqual([{ ...claimed, runsOn: 'device_b', syncEnabled: true }, paused]);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('preserves unknown project config keys when writing scheduled tasks', async () => {
     const { runtime, cleanup } = await createRuntime();
     try {
