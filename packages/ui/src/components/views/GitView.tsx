@@ -1717,7 +1717,13 @@ const GitViewBody: React.FC<GitViewProps> = ({
     return <GitRepositoryUnreadableState directory={unreadable.directory} message={unreadable.message} />;
   }
 
-  if (isGitRepo === null || (isGitRepo === true && !status)) {
+  // Turn diffs come from the session's own tool parts (OpenCode `session.diff`),
+  // not from git: a turn-scope view must render even when the directory is not
+  // a repository (or detection is still pending), mirroring DiffView's
+  // `activeDiffScope !== 'turn'` exemptions.
+  const turnScope = activeScope === 'turn';
+
+  if (!turnScope && (isGitRepo === null || (isGitRepo === true && !status))) {
     return (
       <div className="flex h-full items-center justify-center">
         <div className="flex items-center gap-2 text-muted-foreground">
@@ -1728,7 +1734,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
     );
   }
 
-  if (isGitRepo === false) {
+  if (!turnScope && isGitRepo === false) {
     return picksByHand && repositoryListing ? <RepositoryPickList listing={repositoryListing} /> : (
       <NestedRepoResolutionStates
         root={currentDirectory}

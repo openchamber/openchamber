@@ -2068,3 +2068,20 @@ test('turning off Show all repositories keeps only the active repository in the 
   expect(view.container.querySelector('[data-git-header-repository]')?.textContent).toBe('project-single-mode');
   await act(async () => { useUIStore.getState().setGitShowAllRepositories(true); });
 }, 90_000);
+
+test('turn scope keeps its own surface in a directory that is not a repository', async () => {
+  const root = '/project-not-a-repository';
+  const view = await mountGitView({ root, complete: true, statuses: [] });
+  // Working scope in a non-repo directory still shows the repository empty state.
+  await view.until(() => view.container.textContent?.includes('This directory is not a Git repository') === true);
+
+  // A turn diff comes from the session's tool parts, not from git: the turn
+  // scope must render its own surface instead of the repository empty state.
+  await view.scope('turn');
+  await view.until(() => view.container.textContent?.includes('No last turn changes to display') === true);
+  expect(view.container.textContent?.includes('This directory is not a Git repository')).toBe(false);
+
+  // Other scopes keep the guard: back to working, the empty state returns.
+  await view.scope('working');
+  await view.until(() => view.container.textContent?.includes('This directory is not a Git repository') === true);
+}, 60_000);
