@@ -119,6 +119,31 @@ describe('DictationStreamSender resume', () => {
         expect(client.starts[0].dictationId).toBe('dic_fixed');
     });
 
+    test('a resume while the initial start is in flight waits for it instead of replaying buffered segments', async () => {
+        const client = new FakeClient();
+        let releaseStart: () => void = () => {};
+        const gate = new Promise<void>((resolve) => {
+            releaseStart = resolve;
+        });
+        client.beforeStart = () => gate;
+        const sender = new DictationStreamSender({
+            client,
+            getStartOptions: () => ({ provider: 'local' }),
+            createDictationId: () => 'dic_fixed',
+        });
+
+        const starting = sender.restartStream();
+        sender.enqueueSegment('a');
+        sender.enqueueSegment('b');
+        const resumed = sender.resumeStream();
+        releaseStart();
+        await Promise.all([starting, resumed]);
+
+        expect(client.starts).toHaveLength(1);
+        expect(client.chunks.map((chunk) => chunk.seq)).toEqual([0, 1]);
+        expect(client.chunks.map((chunk) => chunk.audio)).toEqual(['a', 'b']);
+    });
+
     test('starts one resume per outage, not one per segment', async () => {
         const client = new FakeClient();
         const sender = new DictationStreamSender({

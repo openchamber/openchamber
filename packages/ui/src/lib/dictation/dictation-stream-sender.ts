@@ -184,6 +184,10 @@ export class DictationStreamSender {
         if (this.reopenOnNextSegment) {
             return;
         }
+        if (this.startPromise && !this.streamReady) {
+            await this.startPromise.catch(() => undefined);
+            return;
+        }
         const dictationId = this.dictationId;
         if (!dictationId) {
             if (this.segments.length > 0) {

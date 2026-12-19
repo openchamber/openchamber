@@ -1,4 +1,6 @@
 
+import { z } from 'zod';
+
 import {
   Pcm16MonoResampler,
   parsePcmRateFromFormat,
@@ -21,6 +23,7 @@ export interface DictationStartOptions {
 
 export interface StreamingTranscriptionSession {
   requiredSampleRate: number;
+  startupTimeoutMs?: number;
   appendPcm16: (audio: Buffer) => void;
   commit: () => void;
   clear: () => void;
@@ -118,6 +121,10 @@ const NOISE_FLOOR_WINDOW_CHUNKS = 10;
 const QUIET_ABOVE_FLOOR_RATIO = 3;
 const QUIET_BELOW_SPEECH_RATIO = 6;
 const QUIET_RMS_MIN = 200;
+const sessionErrorDetailsSchema = z.object({
+  retryable: z.boolean().optional(),
+  reasonCode: z.string().optional(),
+});
 
 const secondsToPcm16Bytes = (seconds: number, sampleRate: number) =>
   seconds > 0 ? Math.max(1, Math.round(seconds * sampleRate * 2)) : 0;
@@ -346,7 +353,13 @@ export class DictationStreamManager {
         return;
       }
       const message = (hasMessage(err) && err.message) || String(err);
-      this.failAndCleanupStream(dictationId, message, true);
+      const details = sessionErrorDetailsSchema.safeParse(err);
+      this.failAndCleanupStream(
+        dictationId,
+        message,
+        details.success ? details.data.retryable ?? true : true,
+        details.success ? details.data.reasonCode : undefined,
+      );
     });
 
     this.streams.set(dictationId, {
@@ -514,8 +527,8 @@ export class DictationStreamManager {
     });
   }
 
-  failAndCleanupStream(dictationId: string, error: DictationSessionResult['error'], retryable: boolean) {
-    this.failStream(dictationId, error, retryable);
+  failAndCleanupStream(dictationId: string, error: DictationSessionResult['error'], retryable: boolean, reasonCode?: string) {
+    this.failStream(dictationId, error, retryable, reasonCode);
     this.cleanupStream(dictationId);
   }
 
@@ -575,7 +588,7 @@ export class DictationStreamManager {
 
     const transcriptionMs = Math.max(
       this.finalTimeoutMs,
-      Math.min(FINAL_TIMEOUT_MAX_MS, this.finalTimeoutMs + extraMs),
+      Math.min(FINAL_TIMEOUT_MAX_MS, this.finalTimeoutMs + (state.stt.startupTimeoutMs ?? 0) + extraMs),
     );
     return transcriptionMs + (state.correction ? CORRECTION_TIMEOUT_MS : 0);
   }
