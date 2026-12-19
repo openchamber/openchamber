@@ -657,7 +657,7 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
   const approvalButton = (mobile: boolean) => (
     <SelectionApprovalButton
       testID={part("approve")}
-      mobile={mobile}
+      mobile={mobile} class={mobile ? "flex-[1_1_40%]" : undefined}
       getSelection={getApprovalSelection}
       onSuccess={finishApproval}
       getScope={(): MobileCommentScope | null => props.mobileCommentController?.getScope() ?? null}
@@ -707,7 +707,7 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
               class={cx(MOBILE_BUTTON, "flex-auto")}
             >
               <Icon name="chat-1" class="size-5 shrink-0" />
-              <Text class="whitespace-normal">{t("chat.textSelection.actions.comment")}</Text>
+              <Text class="min-w-0 shrink whitespace-normal">{t("chat.textSelection.actions.comment")}</Text>
             </Button>
             {props.canReadAloud ? (
               <Button
@@ -719,7 +719,7 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
                 class={cx(MOBILE_BUTTON, "flex-[1_0_auto]")}
               >
                 <Icon name="volume-up" class={cx("size-5 shrink-0", isReading() && "text-primary-text")} />
-                <Text class="whitespace-normal">
+                <Text class="min-w-0 shrink whitespace-normal">
                   {isReading() ? t("chat.textSelection.actions.stopReading") : t("chat.textSelection.actions.read")}
                 </Text>
               </Button>
@@ -737,7 +737,7 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
                 class={cx(MOBILE_BUTTON, "min-w-0 flex-[1_1_40%]")}
               >
                 <Icon name="chat-ai-3" class="size-5 shrink-0" />
-                <Text class="min-w-0 whitespace-normal">{t("chat.textSelection.actions.askOpenChamber")}</Text>
+                <Text class="min-w-0 shrink whitespace-normal">{t("chat.textSelection.actions.askOpenChamber")}</Text>
               </Button>
             ) : null}
             {props.isVSCodeRuntime ? null : (
@@ -754,7 +754,7 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
                 {isAddingToNotes()
                   ? <Icon name="loader-4" testID={part("notes-loading")} class="size-5 shrink-0 animate-spin" />
                   : <Icon name="booklet" class="size-5 shrink-0" />}
-                <Text class="min-w-0 whitespace-normal">{t("chat.textSelection.actions.addToNotes")}</Text>
+                <Text class="min-w-0 shrink whitespace-normal">{t("chat.textSelection.actions.addToNotes")}</Text>
               </Button>
             )}
             {actions().map((entry) => (
@@ -767,7 +767,7 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
                 class={cx(MOBILE_BUTTON, "min-w-0 flex-[1_1_40%]")}
               >
                 <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} class="size-5 shrink-0" />
-                <Text class="min-w-0 whitespace-normal">{entry.action.label}</Text>
+                <Text class="min-w-0 shrink whitespace-normal">{entry.action.label}</Text>
               </Button>
             ))}
             {hasApproval() ? approvalButton(true) : null}

@@ -7,6 +7,7 @@ import { DEFAULT_SELECTION_APPROVAL_TEXT, useUIStore } from "@/stores/useUIStore
 
 import { t } from "../lib/i18n";
 import { getRuntimeKey } from "../state/runtime-switch";
+import { cx } from "./class-names";
 import { icons } from "./icons";
 import { rowTooltip } from "./row-tooltip";
 import { toast } from "./toast";
@@ -20,6 +21,7 @@ export type SelectionApprovalButtonProps = {
   addDraft?: ReturnType<typeof useInlineCommentDraftStore.getState>["addDraft"];
   focusInput?: () => void;
   testID?: string;
+  class?: string;
 };
 
 const MOBILE = "flex-row max-w-full min-w-0 items-center gap-2 rounded-xl bg-foreground/[0.04] px-3 py-2.5 text-start text-sm font-medium leading-[17.5px] text-foreground transition-opacity duration-150 active:opacity-80";
@@ -85,7 +87,7 @@ export function SelectionApprovalButton(props: SelectionApprovalButtonProps) {
       role="button"
       focusable
       accessibilityLabel={label()}
-      class={props.mobile ? MOBILE : DESKTOP}
+      class={cx(props.mobile ? MOBILE : DESKTOP, props.class)}
       focusVisibleStyle={props.mobile ? mobileFocusStyle() : undefined}
       onPress={(event) => {
         if (!props.mobile && event.clickCount > 0) closeTooltip();
