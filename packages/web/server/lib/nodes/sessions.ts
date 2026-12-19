@@ -65,7 +65,7 @@ export interface HubProject {
   prefix?: string;
 }
 
-const atSamePathInRepository = (left: string | undefined, right: string | undefined) => left === undefined || right === undefined || left === right;
+export const atSamePathInRepository = (left: string | undefined, right: string | undefined) => left === undefined || right === undefined || left === right;
 
 const isIdentityUnread = (project: { identity: string | null; identityUnread?: boolean | undefined }) => project.identityUnread ?? project.identity === null;
 
