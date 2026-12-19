@@ -12,6 +12,8 @@
 4. Pushes the commits without force. If GitHub refuses because the branch moved, the changes stay in the queue and the next round stacks them on the new tip.
 5. Publishes the last commit: checks the receipt and every file against the manifest, then swaps the preview's `site` link in one rename.
 
+A failed gate stops the build at once, and a page has to fail the smoke twice, each time on a fresh stand whose OpenCode still answers. A stand that hangs is replaced and never counts against the change; when none can finish, the same changes go again in the next round. Checks (`land check`) go alone and let waiting submits pass for up to 30 minutes.
+
 A failed batch lands nothing. Changes whose files the report names go behind the others and are checked alone; the rest go again together. When the report names nobody, or everybody, the batch is halved. A change is refused only after it failed alone.
 
 A warm round takes about a minute and a half whatever the batch touches (TypeScript, `packages/ui`, Rust). A changed engine patch rebuilds the engine crates and takes several minutes more.
@@ -55,7 +57,19 @@ Write `$home/config.json`: `ssh` (the command with its options, as a list), `hos
 
 The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. It drops its native debug cache when that passes 12 GiB, its whole Cargo cache when under 18 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 15 GiB it refuses to build.
 
+### Disk
+
+`disk_sweep.py` keeps room for everybody on the worker. It deletes only build output that the next build makes again: Cargo's profile folders, while it holds Cargo's own lock on them and no program runs from them, and idle `.nsh/test/build` bundles. Sources, patches, sites, logs and evidence are never candidates. Each work folder may hold 15 GiB of caches. Under 60 GiB free, caches idle for 20 minutes go from the longest unused on. Under 35 GiB, every cache that no build holds goes.
+
+A systemd user timer, `nsh-disk-sweep.timer`, runs it every five minutes with the arguments in `NSH_LAND_ROOT/disk_sweep.args`, one a line: the folder with everybody's work folders, and `--keep` for the folders it must leave alone (the landing's own, the lab, the preview's). Its log is `NSH_LAND_ROOT/disk_sweep.log`. Every landing updates the script from the branch, and runs it first when under 30 GiB is free.
+
+`python3 -B tools/nsh-lab/land/disk_sweep_test.py` tests it.
+
 ## Decisions
+
+### Why a sweep and not one shared build cache
+
+Cargo locks a shared build folder for a whole build, so agents and landings would wait for each other's compiles. Each checkout also has its own path, so only the libraries would be shared, not the app's crates, which take most of the room.
 
 ### Why the repository's packager and not the lab's bundler
 

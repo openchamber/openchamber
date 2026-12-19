@@ -32,7 +32,7 @@ $land submit -m "fix(nsh): what the user sees now"
 cd ~ && $land drop my-topic
 ```
 
-`submit` runs every check itself. `$land check` runs the same without pushing and takes a round of its own, so use it only for a change you do not want to land yet.
+`submit` runs every check itself. `$land check` runs the same without pushing and takes a round of its own after the submits that wait, so use it only for a change you do not want to land yet.
 
 `submit` takes every edit in the copy, so keep one topic per copy. After landing the copy moves to the new tip, ready for the next edit. The subject is a conventional commit; add a body after an empty line. The copy has no `node_modules`: the worker runs type-check, lint and tests.
 
@@ -46,6 +46,14 @@ What it answers:
 - `<commit> is not in the preview`: the change is on the branch. Run `$land publish`.
 
 Chrome opens the page against a fixed test server, so a change to the server itself (`packages/web`) is checked only by type-check and lint here. Run it in a development instance before you land it.
+
+When a piece has landed and you build nothing more for it on BB, delete the Cargo cache in your work folder there (`CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`); a sweep takes idle caches anyway when the disk runs low, so never keep anything else in them.
+
+Stop every test stand you start on BB, and then what it leaves: its OpenCode runs outside the stand's process group and survives `kill`. Enough leftovers make every new OpenCode on BB hang, for everybody. After stopping the stand run this with its folder; it stops only `opencode serve` processes whose `HOME` lies in it:
+
+```sh
+~/oc-workers/nsh-land/stop-stand ~/oc-workers/MY-WORK/stand
+```
 
 Never push to `port/nsh` yourself, and never edit the preview's folder on the worker. `$land status` shows the branch tip, what the preview shows, the worker's free disk and the queue. How it works is in [land/README.md](land/README.md).
 

@@ -73,6 +73,12 @@ const click = async (kind, ...values) => {
   await page.mouse("mouseReleased", point, { button: "left", buttons: 0, clickCount: 1 })
 }
 
+const screenshot = async () => {
+  if (!process.env.SMOKE_SCREENSHOT) return
+  const { data } = await page.client.send("Page.captureScreenshot", { format: "png" })
+  writeFileSync(process.env.SMOKE_SCREENSHOT, Buffer.from(data, "base64"))
+}
+
 const passed = async () => {
   await assertHealthy()
   console.log(`PASS ${stage}`)
@@ -132,10 +138,7 @@ try {
   await waitFor("id", "transcript")
   await waitFor("id", "chat-input")
   await passed()
-  if (process.env.SMOKE_SCREENSHOT) {
-    const { data } = await page.client.send("Page.captureScreenshot", { format: "png" })
-    writeFileSync(process.env.SMOKE_SCREENSHOT, Buffer.from(data, "base64"))
-  }
+  await screenshot()
 
   stage = "draft"
   await click("id", "shell-titlebar-new-session")
@@ -168,6 +171,9 @@ try {
   await wait(400)
   await assertHealthy()
   console.log("VERDICT PASS")
+} catch (error) {
+  if (page) await screenshot().catch(() => {})
+  throw error
 } finally {
   page?.client.close()
   chrome.kill()

@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 WORKER = r'''set -eu
 echo "$1 ${2:-}" >> "$NSH_LAND_ROOT/calls"
 [ "$1" = verify ] || exit 0
+if [ -s "$NSH_LAND_ROOT/hung" ]; then sed -i.bak 1d "$NSH_LAND_ROOT/hung"; echo "The stand hangs"; exit 75; fi
 sleep "$(cat "$NSH_LAND_ROOT/delay" 2>/dev/null || echo 1)"
 cd "$NSH_LAND_ROOT/repo"
 bad=$(git grep -l BAD "$2" -- packages | sed "s/^[^:]*://") || true
@@ -138,7 +139,9 @@ class Queue(unittest.TestCase):
                                "c": self.submit("c", "new", verb="check")})
         holder.communicate()
         self.assertEqual([code for _, code in answers.values()], [0, 0, 0], answers)
-        self.assertEqual(len(self.calls("verify")), 3)
+        calls = self.calls("verify")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(self.calls("publish"), calls[:1], "the change that lands goes before the checks")
         self.assertEqual(self.landed(), ["fix: b"])
 
     def test_killing_the_author_who_started_the_round_keeps_it_going(self):
@@ -163,6 +166,12 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.finish({"b": stays})["b"][1], 0)
         holder.communicate()
         self.assertEqual(self.landed(), ["fix: b"])
+
+    def test_a_worker_failure_is_not_the_changes_fault(self):
+        (self.worker / "hung").write_text("x\nx\n")
+        answers = self.queue({"a": "new", "b": "new"})
+        self.assertEqual([code for _, code in answers.values()], [0, 0], answers)
+        self.assertEqual(len(self.calls("verify")), 3)
 
     def test_a_push_from_elsewhere_is_built_upon(self):
         (self.worker / "delay").write_text("4")

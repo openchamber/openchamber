@@ -30,7 +30,7 @@ step() {
   if ((rc)); then
     printf 'FAILED %s (%ss). Full log on the worker: %s\n' "$name" "$((SECONDS - start))" "$logs/$name.log"
     grep -vE '^warn |Found [0-9]+ warnings and 0 errors|: reaches sync/.*hot path|is not in shared-modules\.json' "$logs/$name.log" | tail -60
-    return 1
+    return "$rc"
   fi
   printf 'ok %s %ss\n' "$name" "$((SECONDS - start))"
 }
@@ -107,6 +107,7 @@ PY
 
 clean_up() {
   stop_stand
+  for pid in ${checks:-} ${lane:-}; do kill -TERM -- "-$pid" 2>/dev/null || true; done
   rm -rf "$stage"
 }
 
@@ -119,10 +120,19 @@ stop_stand() {
   done
   stand_pid=''
   proxy_pid=''
+  [[ ! -x $L/stop-stand ]] || "$L/stop-stand" "$L/stand"
+}
+
+# The stand's own OpenCode answers. When the machine runs out of something, it starts and then hangs.
+stand_answers() {
+  local path
+  for path in '/api/session?limit=1' /api/provider; do
+    curl -fsS -m 15 "http://127.0.0.1:$1$path" -o /dev/null || return 1
+  done
 }
 
 smoke() {
-  local site=$1 stand=$L/stand port='' proxy
+  local site=$1 stand=$L/stand port='' proxy rc=0
   mkdir -p "$stand"
   rm -rf "$stand/tmp"
   rsync -a --delete --exclude '/tmp/' --exclude '/.git' "$FIXTURE/" "$stand/"
@@ -134,21 +144,24 @@ smoke() {
   for _ in {1..120}; do
     port=$(sed -n 's/.*holding: server http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$logs/stand.log" | tail -1)
     [[ -z $port ]] || break
-    kill -0 "$stand_pid" || { tail -30 "$logs/stand.log"; return 1; }
+    kill -0 "$stand_pid" || { tail -30 "$logs/stand.log"; return 75; }
     sleep 1
   done
-  [[ -n $port ]] || { echo "The fixture server did not start"; return 1; }
+  [[ -n $port ]] || { echo "The fixture server did not start"; return 75; }
+  stand_answers "$port" || { echo "The stand's OpenCode does not answer"; return 75; }
   proxy=$(PATH="$STAND_PATH" node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
   PATH="$STAND_PATH" setsid node "$PREVIEW_PROXY" "$proxy" "static:$site" "$port" > "$logs/proxy.log" 2>&1 &
   proxy_pid=$!
   for _ in {1..30}; do curl -fsS "http://127.0.0.1:$proxy/" -o /dev/null 2>/dev/null && break; sleep 0.5; done
   PATH="$STAND_PATH" SMOKE_SCREENSHOT="$logs/app.png" node packages/nsh/scripts/test-build/web-smoke.mjs "http://127.0.0.1:$proxy/" \
-    "$stand/tmp/ui-shots/project" 'Повтор запиту спрацьовує після скасування' retry.ts README.md 'A small support inbox' | tee "$logs/verdict"
-  grep -Fxq 'VERDICT PASS' "$logs/verdict"
+    "$stand/tmp/ui-shots/project" 'Повтор запиту спрацьовує після скасування' retry.ts README.md 'A small support inbox' | tee "$logs/verdict" || rc=$?
+  if ((rc == 0)) && grep -Fxq 'VERDICT PASS' "$logs/verdict"; then return 0; fi
+  stand_answers "$port" || { echo "The stand's OpenCode stopped answering"; return 75; }
+  return 1
 }
 
 verify() {
-  local parent=$1 build=$L/builds/$commit checks lane=0 types site tree failed=0
+  local parent=$1 build=$L/builds/$commit types site tree failed=0 broken=0 rc tool
   [[ $parent =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full parent id" >&2; exit 64; }
   logs=$L/logs/$commit
   stage=$L/builds/.stage
@@ -156,6 +169,16 @@ verify() {
   rm -rf "$logs" "$stage" "$L/repo/packages/nsh/.nsh/test/build"
   find "$TMPDIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
   mkdir -p "$logs"
+  # The worker's timer runs this copy every five minutes; a landing runs it only when the disk filled up since.
+  for tool in disk_sweep.py stop-stand; do
+    if git -C "$L/repo" show "$parent:tools/nsh-lab/land/$tool" > "$L/$tool.new" 2>/dev/null; then
+      chmod 700 "$L/$tool.new"
+      mv "$L/$tool.new" "$L/$tool"
+    fi
+  done
+  if (($(free_gib) < 30)) && [[ -s $L/disk_sweep.args ]]; then
+    python3 "$L/disk_sweep.py" "@$L/disk_sweep.args" || true
+  fi
   # A small cache frees nothing worth the minutes it takes to compile it again.
   if (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 12)); then
     echo "Dropping this worker's native debug cache: over 12 GiB"
@@ -175,6 +198,8 @@ verify() {
   mkdir -p "$OPENCHAMBER_NSH_HOME/ghostty/$(sed -n 's/^const COMMIT: &str = "\([0-9a-f]*\)";$/\1/p' packages/nsh/ext/ghostty-term/build.rs)"
   step install bun install --frozen-lockfile --ignore-scripts || exit 1
   step packages bash -c 'bun run --cwd packages/sdk build && bun run --cwd packages/account-core build' || exit 1
+  # Job control gives each lane its own process group, so a failed gate can stop the build with all it started.
+  set -m
   step check-changed bun run check:changed -- --fast --base "$parent" &
   checks=$!
   (
@@ -184,9 +209,17 @@ verify() {
     types=$!
     step package ./scripts/nsh package --target web --out "$stage" || { wait "$types"; exit 1; }
     wait "$types"
-  ) || lane=1
-  wait "$checks" || failed=1
-  if ((failed || lane)); then exit 1; fi
+  ) &
+  lane=$!
+  set +m
+  if ! wait "$checks"; then
+    failed=1
+    if kill -TERM -- "-$lane" 2>/dev/null; then echo "Stopped the build: the gate failed"; fi
+  fi
+  checks=''
+  wait "$lane" || failed=1
+  lane=''
+  if ((failed)); then exit 1; fi
   step touched-tests touched_tests "$parent" || exit 1
   # `nsh` rewrites the committed Cargo.lock with this host's unused patches.
   git checkout -q -- .
@@ -194,7 +227,17 @@ verify() {
   [[ -s $site/index.html ]] || { echo "The package has no index.html"; exit 1; }
   stitch_fetch "$site"
   (cd "$site" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$stage/web-files.sha256"
-  step smoke smoke "$site" || exit 1
+  # A page that is broken fails twice on a stand that answers. A stand that hangs says nothing about the change.
+  for _ in 1 2 3 4; do
+    rc=0
+    step smoke smoke "$site" || rc=$?
+    ((rc)) || break
+    stop_stand
+    ((rc == 75)) || broken=$((broken + 1))
+    ((broken < 2)) || exit 1
+    echo "Trying the smoke again on a fresh stand"
+  done
+  ((rc == 0)) || { echo "No smoke could finish on this worker"; exit 75; }
   stop_stand
   printf '{"commit":"%s","parent":"%s","tree":"%s","manifest":"%s","smoke":"PASS","at":"%s"}\n' "$commit" "$parent" "$tree" \
     "$(sha256sum "$stage/web-files.sha256" | cut -d' ' -f1)" "$(date -u +%FT%TZ)" > "$stage/receipt.json"

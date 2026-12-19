@@ -28,6 +28,8 @@ WORKER = "tools/nsh-lab/land/worker.sh"
 QUEUE = ROOT / "queue"
 # More changes in one batch make a failure likelier and the touched tests longer.
 BATCH = 8
+# A check takes a round of its own, so changes that can land go before it unless it has waited this long.
+CHECK_YIELDS = 30 * 60
 SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9,/ -]+\))?!?: \S.*")
 
 
@@ -217,7 +219,7 @@ class Ticket:
                     return False
         except FileNotFoundError:
             return False
-        self.state = read_json(self.state_path) or {"turn": self.at, "cap": BATCH}
+        self.state = read_json(self.state_path) or {"turn": self.at + (CHECK_YIELDS if self.check else 0), "cap": BATCH}
         return not self.result_path.exists()
 
     def save(self, **state):
@@ -305,9 +307,13 @@ def lead(_):
     report = log.read_text(errors="replace")
     outcome = "failed"
     if code in (75, 255):
+        # The machine failed, not the change: the same tickets go again, and only give up when it keeps failing.
         outcome = "worker"
         for ticket in members:
-            ticket.answer(False, report + "The build worker could not check this. Nothing was pushed; run the same command again.")
+            tries = ticket.state.get("tries", 0) + 1
+            ticket.save(tries=tries)
+            if tries == 4:
+                ticket.answer(False, report + "The build worker failed four times, not your change. Nothing was pushed; run the same command again later.")
     elif code and len(batch) > 1:
         split(batch, report)
     elif code:
