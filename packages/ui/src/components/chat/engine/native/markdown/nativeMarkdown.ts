@@ -42,7 +42,7 @@ import { alertTitleKey } from '../../../markdown/markdownAlertPresentation';
 import { hastString } from '../../../markdown/hastProperty';
 import { plainCodeLines, singleCodeBlock, syncCodeLines, type LiveCode } from './nativeCodeBlock';
 import { plainParagraphTextNode, singlePlainParagraphText, updatePlainParagraph } from './plainParagraph';
-import { subscribeAppearance } from './markdownAppearance';
+import { subscribeAppearance, syncHyphenation } from './markdownAppearance';
 import { createCodeActions, syncCommandHosts } from './nativeCodeActions';
 import { markdownAlertKind } from '../../../markdown/remarkAlerts';
 import { fenceReplyUiBlocks, loadProgramCheck, needsProgramCheck } from '../../../uiBlocks/taggedBlocks';
@@ -162,7 +162,10 @@ export class NativeMarkdownView {
     this.element.addEventListener('pointerdown', releaseFileReferenceTabStop);
     this.removeCopy = bindMarkdownCopy(this.element);
     this.syncWrap();
-    const unsubscribeAppearance = subscribeAppearance({ wrap: () => this.syncWrap(), locale: () => this.syncLabels() });
+    const unsubscribeAppearance = subscribeAppearance({
+      wrap: () => this.syncWrap(), locale: () => this.syncLabels(),
+      hyphenation: () => this.syncHyphenation(),
+    });
     const unsubscribeRuntime = subscribeRuntimeEndpointChanged(() => {
       this.runtimeKey = getRuntimeKey();
       syncAttribute(this.root, 'data-oc-runtime', this.runtimeKey);
@@ -218,6 +221,7 @@ export class NativeMarkdownView {
     if (streaming && previous && content.length < previous.length) content = previous;
     if (previous === content && !streamChanged && !this.rebuildingUiBlock) return false;
     this.source = content;
+    if (useUIStore.getState().messageHyphenation) this.syncHyphenation();
     this.mode ??= streaming || this.options.unsettledPart ? 'streaming' : 'static';
     const previousFileReferences = this.root.getAttribute('data-oc-file-references');
     if (streamChanged) this.state = this.presentation(streaming);
@@ -353,6 +357,10 @@ export class NativeMarkdownView {
         code,
       },
     };
+  }
+
+  private syncHyphenation(): void {
+    if (this.options.user || this.mediaMode === 'assistant') syncHyphenation(this.element, this.source ?? '');
   }
 
   private syncWrap(): void {

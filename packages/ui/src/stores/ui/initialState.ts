@@ -231,6 +231,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'chatWidth'
   | 'codeBlockLineWrap'
   | 'tableCellWrap'
+  | 'messageHyphenation'
   | 'copyMessagesAsPlainText'
   | 'imageExportTarget'
   | 'selectionQuickReplies'
@@ -487,6 +488,7 @@ export const createInitialUIState = (): Pick<UIStore,
   chatWidth: 'default',
   codeBlockLineWrap: true,
   tableCellWrap: true,
+  messageHyphenation: false,
   copyMessagesAsPlainText: true,
   imageExportTarget: 'file',
   selectionQuickReplies: [...DEFAULT_SELECTION_QUICK_REPLIES],

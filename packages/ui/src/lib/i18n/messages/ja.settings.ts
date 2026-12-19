@@ -2740,6 +2740,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': '表のセル内で折り返す',
   'settings.openchamber.visual.field.tableCellWrapAria': '表のセル内で折り返す',
   'settings.openchamber.visual.field.tableCellWrapInfo': '表をチャットの幅に収め、セル内の長いテキストを横スクロールせずに折り返します。',
+  'settings.openchamber.visual.field.messageHyphenation': 'メッセージ内の単語をハイフンで折り返す',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'ブラウザーの辞書を使用します。対応状況は言語によって異なります。',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': 'メッセージをプレーンテキストでコピー',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': 'メッセージをプレーンテキストでコピー',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': '返信や選択範囲をコピーすると、** や # などの Markdown 記号を含まず、表示どおりのテキストになります。',

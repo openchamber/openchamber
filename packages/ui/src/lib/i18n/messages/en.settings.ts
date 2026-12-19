@@ -2741,6 +2741,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': 'Wrap table cells',
   'settings.openchamber.visual.field.tableCellWrapAria': 'Wrap table cells',
   'settings.openchamber.visual.field.tableCellWrapInfo': 'Tables fit the chat width and wrap long cell text instead of scrolling sideways.',
+  'settings.openchamber.visual.field.messageHyphenation': 'Hyphenate words in messages',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'Uses your browser dictionaries. Support varies by language.',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': 'Copy messages as plain text',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': 'Copy messages as plain text',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': 'Copying a reply or a selection gives the text as you see it, without Markdown symbols like ** or #.',

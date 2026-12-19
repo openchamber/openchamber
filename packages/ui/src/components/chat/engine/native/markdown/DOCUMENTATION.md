@@ -29,6 +29,11 @@ Preview, file and other Markdown surfaces keep `MarkdownContent`.
   Wrap buttons are native. `data-row-tooltip` supplies the list tooltip label
   without changing the accessible button or mounting another component.
 
+- Automatic hyphenation is off by default. The browser lays out message text
+  with its own dictionaries. Cyrillic text uses the first matching browser
+  language preference because the interface can be in another language.
+  The source, cached tree and copied message stay unchanged.
+
 ## Decisions
 
 ### Why reuse the patched Streamdown compiler

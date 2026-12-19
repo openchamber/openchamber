@@ -76,6 +76,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setChatWidth'
   | 'setCodeBlockLineWrap'
   | 'setTableCellWrap'
+  | 'setMessageHyphenation'
   | 'setSelectionQuickReplies'
   | 'setCopyMessagesAsPlainText'
   | 'setImageExportTarget'
@@ -403,6 +404,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setTableCellWrap: (value) => {
     set({ tableCellWrap: value });
+  },
+
+  setMessageHyphenation: (value) => {
+    set({ messageHyphenation: value });
   },
 
   setSelectionQuickReplies: (value) => {

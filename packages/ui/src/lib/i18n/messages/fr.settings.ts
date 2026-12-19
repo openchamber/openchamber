@@ -2604,6 +2604,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': 'Renvoyer à la ligne dans les cellules de tableau',
   'settings.openchamber.visual.field.tableCellWrapAria': 'Renvoyer à la ligne dans les cellules de tableau',
   'settings.openchamber.visual.field.tableCellWrapInfo': 'Les tableaux tiennent dans la largeur du chat et le texte long des cellules passe à la ligne au lieu de défiler horizontalement.',
+  'settings.openchamber.visual.field.messageHyphenation': 'Césure automatique dans les messages',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'Utilise les dictionnaires du navigateur. La prise en charge varie selon la langue.',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': 'Copier les messages en texte brut',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': 'Copier les messages en texte brut',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': 'Copier une réponse ou une sélection donne le texte tel que vous le voyez, sans symboles Markdown comme ** ou #.',

@@ -2707,6 +2707,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': '表格单元格自动换行',
   'settings.openchamber.visual.field.tableCellWrapAria': '表格单元格自动换行',
   'settings.openchamber.visual.field.tableCellWrapInfo': '表格适应聊天宽度，单元格中的长文本自动换行，而不是横向滚动。',
+  'settings.openchamber.visual.field.messageHyphenation': '消息中的单词自动断字',
+  'settings.openchamber.visual.field.messageHyphenationInfo': '使用浏览器词典。支持情况因语言而异。',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': '以纯文本复制消息',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': '以纯文本复制消息',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': '复制回复或选中的内容时，得到的是所见的文本，不含 ** 或 # 等 Markdown 符号。',

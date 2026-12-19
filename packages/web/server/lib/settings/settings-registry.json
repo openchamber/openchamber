@@ -525,6 +525,9 @@
     "tableCellWrap": {
       "scope": "profile"
     },
+    "messageHyphenation": {
+      "scope": "profile"
+    },
     "copyMessagesAsPlainText": {
       "scope": "profile"
     },

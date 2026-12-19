@@ -111,7 +111,7 @@ type BooleanSettingsKey =
   | 'sidebarShowPinnedSection' | 'sidebarDetailedZoneRows' | 'sidebarShowSubagentSessions' | 'sidebarShowOtherMachines' | 'sidebarWorktreeNameByBranch'
   | 'draftStartersVisible' | 'draftStartersCraftGoalAdded' | 'draftStartersScheduleTaskAdded'
   | 'showReasoningTraces' | 'expandReasoningWhileStreaming'
-  | 'codeBlockLineWrap' | 'tableCellWrap' | 'copyMessagesAsPlainText' | 'autoSaveEnabled' | 'fileEditorWrapLines'
+  | 'codeBlockLineWrap' | 'tableCellWrap' | 'messageHyphenation' | 'copyMessagesAsPlainText' | 'autoSaveEnabled' | 'fileEditorWrapLines'
   | 'confirmFileTreeMove' | 'layoutAnimations' | 'sidebarEdgePeekEnabled' | 'openLinksInBrowserPanel' | 'agentBrowserSharesLogins'
   | 'openTrackerLinksOnBoard' | 'diffWrapLines' | 'diffHideWhitespace' | 'allowPromptingSubagentSessions' | 'referencePreviewNewestFirst'
   | 'referencePreviewCollapseDescription'
@@ -655,11 +655,8 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.expandReasoningWhileStreaming)) {
       result.expandReasoningWhileStreaming = candidate.expandReasoningWhileStreaming;
     }
-    if (isBoolean(candidate.codeBlockLineWrap)) {
-      result.codeBlockLineWrap = candidate.codeBlockLineWrap;
-    }
-    if (isBoolean(candidate.tableCellWrap)) {
-      result.tableCellWrap = candidate.tableCellWrap;
+    for (const key of ['codeBlockLineWrap', 'tableCellWrap', 'messageHyphenation'] as const) {
+      if (isBoolean(candidate[key])) result[key] = candidate[key];
     }
     const legacyApprovalText = z.string().transform((value) => value.slice(0, 1000)).safeParse(candidate.selectionApprovalText);
     if (legacyApprovalText.success) result.selectionApprovalText = legacyApprovalText.data;

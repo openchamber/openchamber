@@ -2707,6 +2707,8 @@ export const settingsDict = {
   "settings.openchamber.visual.field.tableCellWrap": "Quebrar texto nas células de tabelas",
   "settings.openchamber.visual.field.tableCellWrapAria": "Quebrar texto nas células de tabelas",
   "settings.openchamber.visual.field.tableCellWrapInfo": "As tabelas cabem na largura do chat e o texto longo das células quebra a linha em vez de rolar para o lado.",
+  'settings.openchamber.visual.field.messageHyphenation': 'Hifenizar palavras nas mensagens',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'Usa os dicionários do navegador. O suporte varia conforme o idioma.',
   "settings.openchamber.visual.field.copyMessagesAsPlainText": "Copiar mensagens como texto simples",
   "settings.openchamber.visual.field.copyMessagesAsPlainTextAria": "Copiar mensagens como texto simples",
   "settings.openchamber.visual.field.copyMessagesAsPlainTextInfo": "Ao copiar uma resposta ou uma seleção, você recebe o texto como o vê, sem símbolos de Markdown como ** ou #.",

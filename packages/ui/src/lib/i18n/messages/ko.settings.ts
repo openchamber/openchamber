@@ -2707,6 +2707,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': '표 셀 줄 바꿈',
   'settings.openchamber.visual.field.tableCellWrapAria': '표 셀 줄 바꿈',
   'settings.openchamber.visual.field.tableCellWrapInfo': '표를 채팅 너비에 맞추고 긴 셀 텍스트를 가로 스크롤 대신 줄 바꿈합니다.',
+  'settings.openchamber.visual.field.messageHyphenation': '메시지에서 단어를 하이픈으로 나누기',
+  'settings.openchamber.visual.field.messageHyphenationInfo': '브라우저 사전을 사용합니다. 지원 여부는 언어에 따라 다릅니다.',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': '메시지를 일반 텍스트로 복사',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': '메시지를 일반 텍스트로 복사',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': '답변이나 선택한 부분을 복사하면 ** 나 # 같은 Markdown 기호 없이 화면에 보이는 그대로의 텍스트가 복사됩니다.',

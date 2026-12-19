@@ -2580,6 +2580,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': 'Tablo Hücrelerini Kaydır',
   'settings.openchamber.visual.field.tableCellWrapAria': 'Tablo hücrelerini kaydır',
   'settings.openchamber.visual.field.tableCellWrapInfo': 'Tablolar sohbet genişliğine sığar ve uzun hücre metni yana kaydırmak yerine alt satıra geçer.',
+  'settings.openchamber.visual.field.messageHyphenation': 'Mesajlarda sözcükleri hecele',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'Tarayıcı sözlüklerini kullanır. Destek dile göre değişir.',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': 'Mesajları Düz Metin Olarak Kopyala',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': 'Mesajları düz metin olarak kopyala',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': 'Bir yanıtı veya seçimi kopyaladığınızda metin, ** veya # gibi Markdown simgeleri olmadan gördüğünüz haliyle kopyalanır.',

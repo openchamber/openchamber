@@ -2714,6 +2714,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.tableCellWrap': 'Tekst in tabelcellen afbreken',
   'settings.openchamber.visual.field.tableCellWrapAria': 'Tekst in tabelcellen afbreken',
   'settings.openchamber.visual.field.tableCellWrapInfo': 'Tabellen passen in de breedte van de chat en lange celtekst wordt afgebroken in plaats van zijwaarts te scrollen.',
+  'settings.openchamber.visual.field.messageHyphenation': 'Woorden afbreken in berichten',
+  'settings.openchamber.visual.field.messageHyphenationInfo': 'Gebruikt de woordenboeken van de browser. Ondersteuning verschilt per taal.',
   'settings.openchamber.visual.field.copyMessagesAsPlainText': 'Berichten als platte tekst kopiëren',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextAria': 'Berichten als platte tekst kopiëren',
   'settings.openchamber.visual.field.copyMessagesAsPlainTextInfo': 'Als je een antwoord of selectie kopieert, krijg je de tekst zoals je hem ziet, zonder Markdown-tekens zoals ** of #.',
