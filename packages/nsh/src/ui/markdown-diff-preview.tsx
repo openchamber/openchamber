@@ -1,8 +1,9 @@
 import { computed, Text, View } from "nsh";
-import type { DiffPatchEntry } from "@/components/chat/message/parts/toolDiffUtils";
+import { PatchDiff } from "openchamber-native";
+
+import { getDiffPatchEntries, type DiffPatchEntry } from "@/components/chat/message/parts/toolDiffUtils";
 
 import { PlainDiffFallback } from "./plain-diff-fallback";
-import ToolPartDiffPreview from "./tool-part-diff-preview";
 
 export type MarkdownDiffPreviewProps = {
   source: string;
@@ -22,8 +23,8 @@ export function prepareMarkdownDiffPatch(source: string): string {
 
 export function MarkdownDiffPreview(props: MarkdownDiffPreviewProps) {
   const richEntries = computed(() => {
-    const entries = props.entries;
-    return entries?.length && entries.every((entry) => entry.renderMode === "diff") ? entries : null;
+    const entries = props.entries ?? getDiffPatchEntries(undefined, prepareMarkdownDiffPatch(props.source), (path) => path);
+    return entries.length && entries.every((entry) => entry.renderMode === "diff") ? entries : null;
   });
   const partID = (part: string) => props.testID && `${props.testID}-${part}`;
 
@@ -39,7 +40,7 @@ export function MarkdownDiffPreview(props: MarkdownDiffPreviewProps) {
                 </Text>
               </View>
             </If>
-            <ToolPartDiffPreview diff={entry().patch} diffViewMode="unified" />
+            <PatchDiff patch={entry().patch} />
           </View>
         )}
       </Each>

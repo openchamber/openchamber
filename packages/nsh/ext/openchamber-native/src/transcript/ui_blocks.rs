@@ -17,10 +17,15 @@
 
 use std::borrow::Cow;
 
+use nsh_base::{MarkdownExtension, text_view::CustomNode};
 use nsh_core::prelude::*;
 
 /// The language a UI block's fence names.
 pub const LANGUAGE: &str = "openui-lang";
+/// The language a diff's fence names, in any case.
+pub const DIFF: &str = "diff";
+/// A UI block's own margin.
+const MARGIN: f32 = 12.0;
 const META: &str = "oc-ui-block:";
 const OPEN: &str = ":open";
 const FIRST: &str = ":first";
@@ -38,7 +43,40 @@ pub struct PartUiBlock {
     pub complete: bool,
 }
 
-/// What [`fence_ui_blocks`] wrote in a block's info string.
+/// Which fences the text view hands to TSX: a reply's UI blocks, and diffs,
+/// which every part draws as a change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Drawn {
+    pub ui_blocks: bool,
+    pub diffs: bool,
+}
+
+impl Drawn {
+    pub fn extensions(self) -> Vec<MarkdownExtension> {
+        let language = |on: bool, name: &'static str| on.then(|| MarkdownExtension::language(name, name));
+        language(self.ui_blocks, LANGUAGE).into_iter().chain(language(self.diffs, DIFF)).collect()
+    }
+}
+
+/// A fence's custom node as TSX draws it. A UI block has its own 12 pt margin
+/// (`my-3`) that stands for the blocks' `gap`, as React's margins collapse; at
+/// the text's start and end it goes, as `.markdown-content`'s first and last
+/// child. A diff's block has none.
+pub fn render_fence(node: &CustomNode, ui_block: Option<Renderer<PartUiBlock>>, diff: Option<Renderer<PartUiBlock>>, gap: f32) -> AnyElement {
+    let is_diff = node.name == DIFF;
+    let Some(render) = (if is_diff { diff } else { ui_block }) else { return view().into_element() };
+    let meta = read_meta(node.attributes.get("meta").map(String::as_str))
+        .unwrap_or(Meta { index: u32::MAX, complete: true, first: false, last: false });
+    let block = PartUiBlock { code: SharedString::from(node.text.clone()), complete: meta.complete };
+    let drawn = render.render(format!("{}:{}", node.name, meta.index), block);
+    if is_diff {
+        return drawn.into_element();
+    }
+    let edge = |at_edge: bool| px(if at_edge { -MARGIN } else { -gap });
+    drawn.mt(edge(meta.first)).mb(edge(meta.last)).into_element()
+}
+
+/// What [`fence_blocks`] wrote in a block's info string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Meta {
     /// The block's place among the text's blocks.
@@ -51,7 +89,7 @@ pub struct Meta {
     pub last: bool,
 }
 
-/// A custom node's `meta` as [`fence_ui_blocks`] wrote it: `None` for a
+/// A custom node's `meta` as [`fence_blocks`] wrote it: `None` for a
 /// fence it did not write.
 pub fn read_meta(meta: Option<&str>) -> Option<Meta> {
     let mut rest = meta?.trim().strip_prefix(META)?;
@@ -170,12 +208,12 @@ struct Fence {
     end: usize,
     marks: String,
     prefix: String,
-    block: bool,
+    block: Option<&'static str>,
 }
 
-/// The fences of `lines`: where each opens and closes, and whether it is a
-/// UI block.
-fn fences(lines: &[&str]) -> Vec<Fence> {
+/// The fences of `lines`: where each opens and closes, and the language TSX
+/// draws it as.
+fn fences(lines: &[&str], drawn: Drawn) -> Vec<Fence> {
     let mut found: Vec<Fence> = Vec::new();
     let mut in_container = false;
     let mut index = 0;
@@ -213,9 +251,11 @@ fn fences(lines: &[&str]) -> Vec<Fence> {
         let bound = (index + 1..lines.len()).find(|&at| !inside(at)).unwrap_or(lines.len());
         let last = (index + 1..bound).find(|&at| closes(split(lines[at]).rest, marks));
         let body_end = last.unwrap_or(bound);
-        let block = language == LANGUAGE
+        let ui_block = language == LANGUAGE
             || (language == "openui" && meta.is_empty())
             || (language.is_empty() && !nested && starts_program(&lines[index + 1..body_end]));
+        let diff = drawn.diffs && language.eq_ignore_ascii_case(DIFF);
+        let block = if diff { Some(DIFF) } else { (drawn.ui_blocks && ui_block).then_some(LANGUAGE) };
         found.push(Fence { first: index, last, end: body_end.saturating_sub(usize::from(last.is_none())).max(index), marks: marks.to_owned(), prefix: line.prefix.to_owned(), block });
         index = last.map_or(bound, |close| close + 1);
     }
@@ -241,9 +281,9 @@ fn take_body<'a>(body: &'a str, out: &mut Vec<Cow<'a, str>>) -> bool {
     true
 }
 
-fn opener_line(blocks: &mut u32, prefix: &str, marks: &str, complete: bool, first: bool, last: bool) -> String {
+fn opener_line(blocks: &mut u32, language: &str, prefix: &str, marks: &str, complete: bool, first: bool, last: bool) -> String {
     let line = format!(
-        "{prefix}{marks}{LANGUAGE} {META}{blocks}{}{}{}",
+        "{prefix}{marks}{language} {META}{blocks}{}{}{}",
         if complete { "" } else { OPEN },
         if first { FIRST } else { "" },
         if last { LAST } else { "" },
@@ -265,12 +305,28 @@ pub fn has_ui_block(text: &str) -> bool {
 /// place and whether it is complete: closed, or `live` is off. The text as
 /// it is when it holds no block.
 pub fn fence_ui_blocks(text: &str, live: bool) -> Cow<'_, str> {
-    if !text.contains("openui") && !mentions_program(text) {
+    fence_blocks(text, live, Drawn { ui_blocks: true, diffs: false })
+}
+
+/// Whether a line opens a diff's fence, or may (in a quote or a list item).
+fn mentions_diff(text: &str) -> bool {
+    text.lines().any(|line| {
+        let Some(at) = line.find("```").or_else(|| line.find("~~~")) else { return false };
+        let info = line[at..].trim_start_matches(['`', '~']).trim_start();
+        info.get(..DIFF.len()).is_some_and(|word| word.eq_ignore_ascii_case(DIFF))
+    })
+}
+
+/// [`fence_ui_blocks`] for the fences `drawn` names.
+pub fn fence_blocks(text: &str, live: bool, drawn: Drawn) -> Cow<'_, str> {
+    let ui_blocks = drawn.ui_blocks && (text.contains("openui") || mentions_program(text));
+    if !ui_blocks && !(drawn.diffs && mentions_diff(text)) {
         return Cow::Borrowed(text);
     }
     let lines: Vec<&str> = text.split('\n').collect();
-    let fences = fences(&lines);
-    if !fences.iter().any(|f| f.block) && !text.contains(OPEN_TAG) {
+    let fences = fences(&lines, drawn);
+    let tagged = ui_blocks && text.contains(OPEN_TAG);
+    if !fences.iter().any(|f| f.block.is_some()) && !tagged {
         return Cow::Borrowed(text);
     }
     let mut out: Vec<Cow<'_, str>> = Vec::with_capacity(lines.len() + 2);
@@ -283,10 +339,10 @@ pub fn fence_ui_blocks(text: &str, live: bool) -> Cow<'_, str> {
         {
             let fence = next.next().expect("peeked");
             let end = fence.end;
-            if fence.block {
+            if let Some(language) = fence.block {
                 let first = blank(&lines[..index]);
                 let last = blank(&lines[fence.end + 1..]);
-                out.push(Cow::Owned(opener_line(&mut blocks, &fence.prefix, &fence.marks, fence.last.is_some() || !live, first, last)));
+                out.push(Cow::Owned(opener_line(&mut blocks, language, &fence.prefix, &fence.marks, fence.last.is_some() || !live, first, last)));
             } else {
                 out.push(Cow::Borrowed(lines[index]));
             }
@@ -296,7 +352,7 @@ pub fn fence_ui_blocks(text: &str, live: bool) -> Cow<'_, str> {
         }
         let line = lines[index];
         let indent = line.len() - line.trim_start_matches(' ').len();
-        if indent > 3 || !line[indent..].starts_with(OPEN_TAG) {
+        if !tagged || indent > 3 || !line[indent..].starts_with(OPEN_TAG) {
             out.push(Cow::Borrowed(line));
             index += 1;
             continue;
@@ -312,7 +368,7 @@ pub fn fence_ui_blocks(text: &str, live: bool) -> Cow<'_, str> {
             let after = &tail[tail.find(CLOSE_TAG).map_or(0, |found| found + CLOSE_TAG.len())..];
             after.trim().is_empty() && blank(&lines[at + 1..])
         });
-        out.push(Cow::Owned(opener_line(&mut blocks, "", "```", close.is_some() || !live, first, last)));
+        out.push(Cow::Owned(opener_line(&mut blocks, LANGUAGE, "", "```", close.is_some() || !live, first, last)));
         let first = &line[indent + OPEN_TAG.len()..];
         let mut done = !first.trim().is_empty() && take_body(first, &mut out);
         index += 1;
@@ -392,6 +448,18 @@ mod tests {
             blocks("> ```text\n> example\n\n```openui\nroot = Stack([])\n```", false),
             "> ```text\n> example\n\n```openui-lang oc-ui-block:0:last\nroot = Stack([])\n```"
         );
+    }
+
+    #[test]
+    fn a_diff_fence_names_its_place_and_state() {
+        let drawn = Drawn { ui_blocks: false, diffs: true };
+        let text = "See:\n\n```diff\n-old\n+new\n```\n\n```openui-lang\nroot = Stack([])\n```\n\n- item\n  ```Diff\n  +more";
+        assert_eq!(
+            fence_blocks(text, true, drawn),
+            "See:\n\n```diff oc-ui-block:0\n-old\n+new\n```\n\n```openui-lang\nroot = Stack([])\n```\n\n- item\n  ```diff oc-ui-block:1:open:last\n  +more"
+        );
+        assert!(matches!(fence_blocks("```rust\nlet diff = 1;\n```", false, drawn), Cow::Borrowed(_)));
+        assert!(!has_ui_block("```diff\n-old\n+new\n```"));
     }
 
     #[test]

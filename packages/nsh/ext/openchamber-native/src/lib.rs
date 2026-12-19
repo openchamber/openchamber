@@ -51,7 +51,7 @@ pub use perf::Perf;
 pub use secure_store::SecureStore;
 pub use sync::{Data, Machines, MessageText, Workspace};
 pub use text_probe::{ImeStep, KeyTiming, TextProbe};
-pub use transcript::{PartImage, PartText, ToolDiff, ToolOutput, Transcript};
+pub use transcript::{PartImage, PartText, PatchDiff, ToolDiff, ToolOutput, Transcript};
 
 /// What the crate exports to TSX, imported from `openchamber-native`.
 #[native_module("openchamber-native")]
@@ -92,6 +92,7 @@ fn native(registry: &mut Registry) {
         .register::<MessageText>()
         .register::<PartImage>()
         .register::<PartText>()
+        .register::<PatchDiff>()
         .register::<ToolDiff>()
         .register::<ToolOutput>();
     registry.module::<routes::Pairing>().class::<routes::PairedHub>();

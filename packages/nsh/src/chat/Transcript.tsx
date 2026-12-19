@@ -1,5 +1,5 @@
-import { cleanup, effect, List, signal, untracked, View } from "nsh";
-import type { Accessor, JSX, ListRef, ScrollEvent, ViewRef } from "nsh";
+import { cleanup, effect, List, reduceMotion, signal, untracked, View } from "nsh";
+import type { Accessor, JSX, ListRef, ScrollEvent, ViewRef, WheelEvent } from "nsh";
 import { Perf } from "openchamber-native";
 
 import { openSessionLink } from "@/lib/router/openSessionFromRoute";
@@ -18,7 +18,9 @@ import { NoticeRow } from "./NoticeRow";
 import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
-import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow, type TranscriptTableExpansion } from "./TranscriptRows";
+import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
+import type { TranscriptTableExpansion } from "./part-text";
+import { createEndFollow, type EndGeometry } from "./follow-end";
 import type { LiveUiBlocks } from "./live-ui-block";
 import { createUiBlockAnswers } from "./ui-block-answers";
 
@@ -32,10 +34,10 @@ const asNotice = (row: Row) => (row.kind === "notice" ? row : null);
 const asPage = (row: Row) => (row.kind === "page" ? row : null);
 const asFooter = (row: Row) => (row.kind === "footer" ? row : null);
 
+const ANSWER_TOP = 4;
 export const TAIL_RESERVE = 208;
 /** The rows' width (`max-w-[720px]` below): the message column, whatever the chat width setting says. */
 export const MESSAGE_COLUMN_WIDTH = 720;
-const AT_END_BAND = 40;
 const HISTORY_REACH_VIEWPORTS = 2;
 const ALIGNED_WITHIN = 1;
 const SCROLLED_OFF_TOP = 1;
@@ -52,6 +54,8 @@ export type TranscriptView = {
   holdMatch: (anchor: RowAnchor, match: PartMatch) => () => void;
   anchor: () => RowAnchor | null;
   atEnd: () => boolean;
+  toEnd: () => void;
+  sent: () => void;
   resetPosition: () => void;
 };
 
@@ -79,6 +83,7 @@ export function Transcript(props: {
   onTopTurn?: (turnId: string | null) => void;
   history?: { hasOlder: Accessor<boolean>; loading: Accessor<boolean>; loadOlder: () => void; testID?: string };
   /** Below the rows, scrolling with them (React's MessageList `listFooter`). */
+  pinEnd?: boolean;
   footer?: () => JSX.Element;
   /** React's TextSelectionMenu over the answers' text (Comment, Ask, Add to chat), for the live chat. */
   selectionMenu?: boolean;
@@ -145,12 +150,60 @@ export function Transcript(props: {
   const hovered = signal<{ key: string; turn: string; kind: "user" | "answer" } | null>(null);
   const nearStart = signal(true);
   let list: ListRef | undefined;
-  effect(() => {
-    const sent = store.sentPrompt();
-    if (!sent) return;
-    const index = untracked(() => store.rows().findIndex((row) => row.kind === "user" && row.messageId === sent));
-    if (index >= 0) list?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+  let contentStart: ViewRef | undefined;
+  let rowsEnd: ViewRef | undefined;
+  let contentEnd: ViewRef | undefined;
+  const cells = new Set<{ view: ViewRef; row: () => Row }>();
+  const startPadding = () => props.topInset ?? (history ? 0 : 48);
+  const endPadding = () => props.tailReserve ?? TAIL_RESERVE;
+  const readEnd = async (replyKey: string | null): Promise<EndGeometry | null> => {
+    if (!list || !contentStart || !rowsEnd || !contentEnd || untracked(store.rows).length === 0) return null;
+    const reply = replyKey === null ? undefined : [...cells].find((cell) => untracked(cell.row).key === replyKey);
+    const [view, start, rows, end, floor, box] = await Promise.all([
+      list.measure(), contentStart.measure(), rowsEnd.measure(), contentEnd.measure(),
+      props.floor?.()?.measure() ?? null, reply?.view.measure() ?? null,
+    ]);
+    if (!view || !start || !rows || !end) return null;
+    const viewport = view.bounds.size.height;
+    const top = start.pagePosition.y - startPadding();
+    const bottom = end.pagePosition.y + endPadding();
+    const visibleEnd = Math.min(view.pagePosition.y + viewport, floor?.pagePosition.y ?? Infinity);
+    return {
+      scroll: view.pagePosition.y - top,
+      end: Math.max(0, bottom - top - viewport),
+      viewport,
+      footer: bottom - rows.pagePosition.y,
+      hiddenBelow: rows.pagePosition.y - visibleEnd,
+      reply: box && replyKey !== null
+        ? { key: replyKey, top: box.pagePosition.y + ANSWER_TOP - top, bottom: box.pagePosition.y + box.bounds.size.height - top }
+        : null,
+    };
+  };
+  const follow = createEndFollow({
+    read: readEnd,
+    scrollTo: (offset) => list?.scrollToOffset({ offset, animated: false }),
+    scrollToEnd: () => list?.scrollToEnd({ animated: false }),
+    streamingReply: () => untracked(store.rows).findLast((row) => row.kind === "text" && row.live)?.key ?? null,
+    running: () => untracked(store.busy),
+    reducedMotion: () => untracked(reduceMotion),
+    onAtEndChange: (next) => props.onAtEndChange?.(next),
+    following: props.initialScrollAtEnd ?? true,
+    pinned: props.pinEnd,
   });
+  cleanup(follow.dispose);
+  effect(() => {
+    store.busy();
+    untracked(follow.runningChanged);
+  });
+  effect(() => {
+    store.rows();
+    endPadding();
+    untracked(follow.grew);
+  });
+  const toggle = (row: Row & { open: boolean }, change: () => void) => {
+    if (!row.open) follow.expand();
+    change();
+  };
 
   // React's startPositionRestore: a jump lands on estimated heights, so the row is put
   // back each frame until it holds still, the user scrolls, or the time runs out.
@@ -158,16 +211,31 @@ export function Transcript(props: {
   const stopHold = () => hold?.cancel();
   cleanup(stopHold);
 
+  let lastSent = untracked(store.sentPrompt);
+  effect(() => {
+    const sent = store.sentPrompt();
+    if (!sent || sent === lastSent) return;
+    lastSent = sent;
+    const index = untracked(() => store.rows().findIndex((row) => row.kind === "user" && row.messageId === sent));
+    if (index >= 0) untracked(() => {
+      stopHold();
+      follow.sent();
+    });
+  });
+
   effect(() => {
     const request = store.scrollRequest();
     if (!request) return;
     untracked(stopHold);
-    if ("end" in request) list?.scrollToEnd({ animated: false });
-    else list?.scrollToIndex({ index: request.index, animated: false, viewPosition: 0, viewOffset: request.viewOffset });
+    if ("end" in request) {
+      untracked(follow.toEnd);
+      return;
+    }
+    untracked(follow.release);
+    list?.scrollToIndex({ index: request.index, animated: false, viewPosition: 0, viewOffset: request.viewOffset });
   });
 
   let anchor: RowAnchor | null = null;
-  let viewAtEnd = true;
   let measuring = 0;
   // A list emptied while the session switches has no reading position: the last one stands.
   const track = () => {
@@ -181,6 +249,7 @@ export function Transcript(props: {
   };
   const holdAnchor = (target: RowAnchor) => {
     stopHold();
+    follow.release();
     let finished = false;
     let frame: number | undefined;
     let frames = 0;
@@ -227,6 +296,7 @@ export function Transcript(props: {
   };
   const holdMatch = (target: RowAnchor, match: PartMatch) => {
     stopHold();
+    follow.release();
     const alignRow = () => {
       const index = store.indexOfAnchor(target);
       if (index < 0) return false;
@@ -255,7 +325,7 @@ export function Transcript(props: {
     const viewport = list;
     const session = store.session()?.id;
     if (!viewport || !session) return;
-    const wasAtEnd = atEnd;
+    const wasAtEnd = follow.atEnd();
     const ticket = ++noteReveal;
     stopHold();
     const [pageBox, listBox, floorBox] = await Promise.all([
@@ -267,8 +337,12 @@ export function Transcript(props: {
     if (pageBox.pagePosition.y + pageBox.bounds.size.height <= visibleBottom) return;
     const index = store.indexOfRowKey({ rowKey: key });
     if (index === undefined) return;
-    if (wasAtEnd) viewport.scrollToEnd({ animated: false });
-    else viewport.scrollToIndex({ index, viewPosition: 1, viewOffset: visibleBottom - bottom, animated: false });
+    if (wasAtEnd) {
+      follow.toEnd();
+      return;
+    }
+    follow.release();
+    viewport.scrollToIndex({ index, viewPosition: 1, viewOffset: visibleBottom - bottom, animated: false });
   };
   const takeViewport = () => {
     stopHold();
@@ -278,26 +352,43 @@ export function Transcript(props: {
     takeViewport();
     props.onUserScroll?.();
   };
+  const wheel = (event: WheelEvent) => {
+    userScroll();
+    follow.wheel(event.delta.y);
+  };
+  const drag = () => {
+    userScroll();
+    follow.release();
+  };
   const view: TranscriptView = {
     endPosition: () => {
       if (!list) return Promise.resolve(null);
-      list.scrollToEnd({ animated: false });
+      follow.toEnd();
       return list.measureScrollPosition();
     },
     scrollToRow: (index, viewOffset) => {
+      follow.release();
       list?.scrollToIndex({ index, animated: false, viewPosition: 0, viewOffset });
       track();
     },
     holdAnchor,
     holdMatch,
     anchor: () => anchor,
-    atEnd: () => viewAtEnd,
+    atEnd: follow.atEnd,
+    toEnd: () => {
+      takeViewport();
+      follow.toEnd();
+    },
+    sent: () => {
+      takeViewport();
+      follow.sent();
+    },
     resetPosition: () => {
       takeViewport();
       nearStart.set(true);
       measuring += 1;
       anchor = null;
-      viewAtEnd = true;
+      follow.reset(true);
     },
   };
 
@@ -313,13 +404,6 @@ export function Transcript(props: {
   let travelled = 0;
   let last: number | null = null;
   let logged = 0;
-  let atEnd = true;
-  const reportEnd = (event: ScrollEvent) => {
-    const next = event.contentSize.height - event.offset.y - event.size.height <= AT_END_BAND;
-    if (next === atEnd) return;
-    atEnd = next;
-    props.onAtEndChange?.(next);
-  };
   const logScroll = flags.scrollLog
     ? (event: ScrollEvent) => {
         const y = event.offset.y;
@@ -332,25 +416,23 @@ export function Transcript(props: {
         }
       }
     : undefined;
-  const onScroll = props.onAtEndChange || props.onScrolledChange || props.onView || props.onContentHeight || history || logScroll
-    ? (event: ScrollEvent) => {
-        reportEnd(event);
-        reportScrolled(event);
-        if (history) nearStart.set(event.offset.y < event.size.height * HISTORY_REACH_VIEWPORTS);
-        props.onContentHeight?.(event.contentSize.height);
-        if (props.onView && store.rows().length > 0) {
-          viewAtEnd = event.contentSize.height - event.offset.y - event.size.height <= AT_END_BAND;
-          track();
-        }
-        logScroll?.(event);
-      }
-    : undefined;
+  const onScroll = (event: ScrollEvent) => {
+    if (store.rows().length > 0) follow.scrolled({ offset: event.offset.y, content: event.contentSize.height, viewport: event.size.height });
+    reportScrolled(event);
+    if (history) nearStart.set(event.offset.y < event.size.height * HISTORY_REACH_VIEWPORTS);
+    props.onContentHeight?.(event.contentSize.height);
+    if (props.onView && store.rows().length > 0) track();
+    logScroll?.(event);
+  };
 
   // The opaque background lets Chromium scroll the list on the compositor
   // at 1x and keep LCD text (patches/nsh/web-compositor-scroll.md).
   return (
     <List
-      onLayout={props.expandTables ? ({ bounds }) => viewportWidth.set(bounds.size.width) : undefined}
+      onLayout={({ bounds }) => {
+        if (props.expandTables) viewportWidth.set(bounds.size.width);
+        follow.grew();
+      }}
       ref={(node: ListRef) => {
         list = node;
         props.onView?.(view);
@@ -363,24 +445,34 @@ export function Transcript(props: {
       onScroll={onScroll}
       onLoadMoreAtStart={history ? () => nearStart.set(true) : undefined}
       loadMoreAtStartThreshold={HISTORY_REACH_VIEWPORTS}
-      onWheel={userScroll}
-      onScrollDragStart={userScroll}
-      scrollEventThrottle={onScroll ? 100 : undefined}
+      onWheel={wheel}
+      onScrollDragStart={drag}
+      scrollEventThrottle={100}
       testID={props.testID ?? "transcript"}
-      header={history ? () => (
-        <ChatHistoryHeader
-          buttonTestID={history.testID}
-          shown={nearStart() && history.hasOlder()}
-          loading={history.loading()}
-          onLoadOlder={() => {
-            takeViewport();
-            history.loadOlder();
-          }}
-        />
-      ) : undefined}
-      footer={props.footer}
+      header={() => (
+        <View ref={(node: ViewRef) => { contentStart = node; }}>
+          {history ? (
+            <ChatHistoryHeader
+              buttonTestID={history.testID}
+              shown={nearStart() && history.hasOlder()}
+              loading={history.loading()}
+              onLoadOlder={() => {
+                takeViewport();
+                history.loadOlder();
+              }}
+            />
+          ) : null}
+        </View>
+      )}
+      footer={() => (
+        <View>
+          <View ref={(node: ViewRef) => { rowsEnd = node; }} />
+          {props.footer?.()}
+          <View ref={(node: ViewRef) => { contentEnd = node; }} />
+        </View>
+      )}
       class="flex-1 bg-background"
-      contentStyle={{ paddingTop: props.topInset ?? (history ? 0 : 48), paddingBottom: props.tailReserve ?? TAIL_RESERVE }}
+      contentStyle={{ paddingTop: startPadding(), paddingBottom: endPadding() }}
     >
       {(row: () => Row) => (
         <View
@@ -389,6 +481,12 @@ export function Transcript(props: {
         >
           <View
             testID={`transcript-row-${row().key}`}
+            ref={(node: ViewRef) => {
+              const cell = { view: node, row };
+              cells.add(cell);
+              cleanup(() => cells.delete(cell));
+            }}
+            onLayout={follow.grew}
             class="w-full max-w-[720px]"
             onMouseEnter={props.renderActions ? () => {
               const current = row();
@@ -406,6 +504,7 @@ export function Transcript(props: {
                   row={r}
                   contexts={() => props.contextsOf?.(r().messageId) ?? NO_CONTEXTS}
                   search={store.search}
+                  onExpand={follow.expand}
                   selected={() => props.isPromptSelected?.(r().messageId) ?? false}
                   selecting={props.promptSelectionMode}
                   onToggleSelection={() => props.onTogglePromptSelection?.(r().messageId)}
@@ -414,14 +513,14 @@ export function Transcript(props: {
                 />
               )}
             </If>
-            <If when={asFold(row())}>{(r) => <FoldRow row={r} onToggle={() => store.toggle(r())} />}</If>
-            <If when={asGroup(row())}>{(r) => <GroupRow row={r} onToggle={() => store.toggle(r())} onMore={() => store.toggleGroupMore(r())}
+            <If when={asFold(row())}>{(r) => <FoldRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
+            <If when={asGroup(row())}>{(r) => <GroupRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} onMore={() => toggle({ ...r(), open: r().more?.open === true }, () => store.toggleGroupMore(r()))}
               directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} />}</If>
             <If when={asTool(row())}>{(r) => (
               <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
-                sessionID={() => store.session()?.id ?? ""} openSession={props.openSession} onToggle={() => store.toggle(r())} />
+                sessionID={() => store.session()?.id ?? ""} openSession={props.openSession} onToggle={() => toggle(r(), () => store.toggle(r()))} />
             )}</If>
-            <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => store.toggle(r())} />}</If>
+            <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
             <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={store.select} selectionMenu={selectionMenu} uiBlocks={uiBlocks}
               selection={props.selectionOf && r().opensAnswer ? () => props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : undefined} />}</If>
             <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} />}</If>

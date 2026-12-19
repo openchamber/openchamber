@@ -243,9 +243,9 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   });
 
   // A local send or an explicit jump takes precedence over a pending unread measurement.
-  const resumeLatest = () => {
+  const goTo = (place: "toEnd" | "sent") => () => {
     entry.takeViewport();
-    transcript.scrollToEnd();
+    view?.[place]();
   };
 
   const history = data.loadOlder ? {
@@ -752,7 +752,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     directory: () => props.directory,
     active: () => active() && selectedMessages() === null,
     working,
-    scrollToBottomOnSend: resumeLatest,
+    scrollToBottomOnSend: goTo("sent"),
     send: (message) => {
       const sessionId = props.sessionId;
       return sessionId ? transcript.send(sessionId, message) : Promise.reject(new Error("No session is open"));
@@ -869,7 +869,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               sessionIsWorking={working()}
               streamingModel={streamingModel()}
               waitingPageStatus={waitingPage()}
-              onResumeToLatest={resumeLatest}
+              onResumeToLatest={goTo("toEnd")}
               userOwnsScroll={!atEnd()}
               promptReadOnly={promptReadOnly()}
               messageSelectionActive={selectedMessages() !== null}
@@ -883,7 +883,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               active={active()}
               operatorChild={isOperatorChildSession(promptSession())}
               onAbortOperation={stopSession}
-              scrollToBottomOnSend={resumeLatest}
+              scrollToBottomOnSend={goTo("sent")}
             />
             {/* React's one app-level host reads useSnippetsStore.quickCreate: the # picker's
                 "Add new snippet" and a message's "Save as snippet" both request it there. Keeping a
@@ -955,7 +955,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               open={timelineOpen()}
               onOpenChange={(open) => snapshot(useUIStore).setTimelineDialogOpen(open)}
               onScrollToMessage={(messageId) => Promise.resolve(transcript.revealMessage(messageId))}
-              onResumeToLatest={resumeLatest}
+              onResumeToLatest={goTo("toEnd")}
               onScrollByTurnOffset={promptNavigation.scrollByTurnOffset}
               canLoadEarlier={history?.hasOlder()}
               isLoadingEarlier={history?.loading()}

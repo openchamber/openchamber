@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use nsh_core::prelude::*;
 
 pub use store::{MessageShell, PartShell, PromptText, SessionShell, TranscriptChange};
-pub use tool_diff::ToolDiff;
+pub use tool_diff::{PatchDiff, ToolDiff};
 pub use ui_blocks::PartUiBlock;
 pub use view::{PartImage, PartText, ToolOutput};
 

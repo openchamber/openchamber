@@ -158,6 +158,7 @@ export function BtwMessages(props: {
         gutter="px-0"
         rowClass=""
         footer={footer}
+        pinEnd
         onContentHeight={contentHeight.set}
       />
     </View>

@@ -21,6 +21,7 @@ import { cx } from "./class-names";
 import { useConfirmDialog } from "./confirm-dialog";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
+import { MarkdownSuggestionContext } from "./markdown-fences";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { ReferenceMarkdownEditor } from "./reference-markdown-editor";
 import { rowTooltip } from "./row-tooltip";
@@ -252,17 +253,19 @@ function CommentBody(props: { comment: ReferenceCommentItem; shared: Shared; tes
   const shown = () => (props.shared.rewriteMarkdown ? props.shared.rewriteMarkdown(props.comment.body) : props.comment.body);
   return () =>
     shown().trim() ? (
-      <SimpleMarkdownRenderer
-        testID={props.testID}
-        content={shown()}
-        className="mt-1"
-        enableFileReferences={false}
-        allowRawHtml
-        singleTilde
-        repositoryLinks={props.shared.links.repository}
-        emojiShortcodes={props.shared.emojiShortcodesOf?.(shown()) ?? null}
-        directory={props.shared.links.directory}
-      />
+      <MarkdownSuggestionContext.Provider value={props.comment.location ? { excerpt: props.comment.excerpt ?? null } : null}>
+        <SimpleMarkdownRenderer
+          testID={props.testID}
+          content={shown()}
+          className="mt-1"
+          enableFileReferences={false}
+          allowRawHtml
+          singleTilde
+          repositoryLinks={props.shared.links.repository}
+          emojiShortcodes={props.shared.emojiShortcodesOf?.(shown()) ?? null}
+          directory={props.shared.links.directory}
+        />
+      </MarkdownSuggestionContext.Provider>
     ) : null;
 }
 

@@ -1,0 +1,90 @@
+import { computed } from "nsh";
+import type { ViewRef } from "nsh";
+import { PartText } from "openchamber-native";
+
+import { phoneSurface } from "../host/phone-surface";
+import { t } from "../lib/i18n";
+import { codeBlockLineWrap, setCodeBlockLineWrap, setTableCellWrap, tableCellWrap } from "../stores/chat-wrap";
+import type { PartSearchStore } from "../stores/transcript-search";
+import { MarkdownProposal } from "../ui/markdown-fences";
+import type { TextSelectionRect } from "../ui/text-selection-menu";
+import { createPartFileLinks } from "./file-readers";
+import { LiveUiBlock, type LiveUiBlocks } from "./live-ui-block";
+
+const NO_TERMS: string[] = [];
+
+export type TranscriptTableExpansion = {
+  width: () => number;
+  keys: (partId: string) => string[];
+  set: (partId: string, key: string, expanded: boolean) => void;
+};
+
+export function ChatPartText(props: {
+  partId: string;
+  variant: "user" | "assistant" | "reasoning";
+  phone?: boolean;
+  tableExpansion?: TranscriptTableExpansion;
+  search?: PartSearchStore;
+  clip?: () => ViewRef | undefined;
+  onSelect?: (text: string, rect: TextSelectionRect) => void;
+  uiBlocks?: { blocks: LiveUiBlocks; settled: () => boolean };
+}) {
+  let view: ViewRef | undefined;
+  const uiBlocks = props.uiBlocks;
+  const fileLinks = uiBlocks
+    ? createPartFileLinks({ partId: () => props.partId, directory: uiBlocks.blocks.directory, settled: uiBlocks.settled })
+    : null;
+  const search = computed(() => props.search?.partSearch(props.partId) ?? null);
+  const reportLayout = (top: number, height: number) => {
+    const order = search()?.current ?? null;
+    if (order === null) return;
+    props.search?.reportLayout({
+      partId: () => props.partId,
+      order,
+      measure: async () => {
+        const [part, clip] = await Promise.all([view?.measure() ?? null, props.clip?.()?.measure() ?? null]);
+        if (!part) return null;
+        const match = { top: part.pagePosition.y + top, height };
+        if (!clip) return match;
+        const box = { top: clip.pagePosition.y, height: clip.bounds.size.height };
+        return match.top < box.top - 1 || match.top + height > box.top + box.height + 1 ? box : match;
+      },
+    });
+  };
+  return (
+    <PartText
+      ref={(node: ViewRef) => {
+        view = node;
+      }}
+      partId={props.partId}
+      variant={props.variant}
+      phone={props.phone ?? phoneSurface()}
+      searchTerms={search()?.terms ?? NO_TERMS}
+      searchCurrent={search()?.current ?? undefined}
+      onSearchMatchLayout={({ top, height }) => reportLayout(top, height)}
+      codeWrap={codeBlockLineWrap()}
+      codeCopyLabel={t("markdownRenderer.code.actions.copyTitle")}
+      codeCopiedLabel={t("markdownRenderer.code.actions.copiedTitle")}
+      tableCellWrap={tableCellWrap()}
+      tableExpand={props.tableExpansion !== undefined}
+      tableExpandWidth={props.tableExpansion?.width() ?? 0}
+      expandedTableKeys={props.tableExpansion?.keys(props.partId) ?? NO_TERMS}
+      tableExpandLabel={t("markdownRenderer.table.actions.expandTitle")}
+      tableFitLabel={t("markdownRenderer.table.actions.fitMessageWidthTitle")}
+      onTableExpansionChange={({ key, expanded }) => props.tableExpansion?.set(props.partId, key, expanded)}
+      onCodeWrapChange={({ wrap }) => setCodeBlockLineWrap(wrap)}
+      onTableCellWrapChange={({ wrap }) => setTableCellWrap(wrap)}
+      onSelectionChange={({ text, left, top, width, height }) => props.onSelect?.(text, { left, top, width, height })}
+      pressableCodes={fileLinks?.pressable() ?? NO_TERMS}
+      onCodePress={(event) => fileLinks?.press(event)}
+      renderUiBlock={uiBlocks
+        ? (block: { code: string; complete: boolean }) => (
+          <LiveUiBlock code={block.code} complete={block.complete} partId={props.partId} settled={uiBlocks.settled()} blocks={uiBlocks.blocks} />
+        )
+        : undefined}
+      renderDiff={(block: { code: string; complete: boolean }) => (
+        <MarkdownProposal code={block.code} language="diff" isIncomplete={!block.complete} />
+      )}
+    />
+  );
+}

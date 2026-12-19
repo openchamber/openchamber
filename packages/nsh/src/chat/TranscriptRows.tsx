@@ -1,6 +1,6 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
-import { PartImage, PartText, ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
+import { PartImage, ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
 
 import { contextPartClipsWhenCollapsed, contextPartsPastCollapse } from "@/components/chat/message/partUtils";
 import { INLINE_TEXT_LINK_STYLE, USER_BUBBLE_TEXT_LINK_CLASS } from "@/components/chat/message/body/userBubbleLinkStyle";
@@ -20,7 +20,6 @@ import { t } from "../lib/i18n";
 import { formatTurnDuration } from "../lib/timeFormat";
 import { turnFooterModel } from "../lib/turn-footer-model";
 import { select } from "../state/bind";
-import { codeBlockLineWrap, setCodeBlockLineWrap, setTableCellWrap, tableCellWrap } from "../stores/chat-wrap";
 import type { PartSearchStore } from "../stores/transcript-search";
 import { GeneratedJsonResultCard } from "../ui/generated-json-result-card";
 import { ErrorContent } from "../ui/assistant-message-body";
@@ -40,11 +39,11 @@ import { getToolMetadata } from "@/lib/toolHelpers";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPaths";
 import UserContextPart from "../ui/parts-user-context-part";
-import { TextSelectionMenu, type TextSelectionRect } from "../ui/text-selection-menu";
+import { TextSelectionMenu } from "../ui/text-selection-menu";
 
 import { createPartSelection, liveSelectionMenuProps, type GuestSelectionActions } from "./live-selection";
-import { createPartFileLinks } from "./file-readers";
-import { LiveUiBlock, type LiveUiBlocks } from "./live-ui-block";
+import type { LiveUiBlocks } from "./live-ui-block";
+import { ChatPartText, type TranscriptTableExpansion } from "./part-text";
 import type { PromptContext } from "./message-contexts";
 import { activityLabels, foldTitle, readToolState } from "./activity-summary";
 import type { Row, Summary } from "./rows";
@@ -55,8 +54,6 @@ import { useToolDiffMode, ToolDiffActions, ApplyPatchBody, ToolDiffBody } from "
 import { BlockBody } from "../ui/tool-block-line";
 
 type Of<K extends Row["kind"]> = Extract<Row, { kind: K }>;
-
-const NO_TERMS: string[] = [];
 
 /** A row's selection state while the transcript selects messages; null outside that mode. */
 export type RowSelection = { selected: boolean; toggle: () => void };
@@ -82,80 +79,6 @@ function SelectionMark(props: { kind: "prompt" | "answer"; selection?: () => Row
       </View>
     );
   };
-}
-
-export type TranscriptTableExpansion = {
-  width: () => number;
-  keys: (partId: string) => string[];
-  set: (partId: string, key: string, expanded: boolean) => void;
-};
-
-function ChatPartText(props: {
-  partId: string;
-  variant: "user" | "assistant" | "reasoning";
-  /** Override the current surface for embedded transcripts. */
-  phone?: boolean;
-  tableExpansion?: TranscriptTableExpansion;
-  search?: PartSearchStore;
-  clip?: () => ViewRef | undefined;
-  onSelect?: (text: string, rect: TextSelectionRect) => void;
-  uiBlocks?: { blocks: LiveUiBlocks; settled: () => boolean };
-}) {
-  let view: ViewRef | undefined;
-  const uiBlocks = props.uiBlocks;
-  const fileLinks = uiBlocks
-    ? createPartFileLinks({ partId: () => props.partId, directory: uiBlocks.blocks.directory, settled: uiBlocks.settled })
-    : null;
-  const search = computed(() => props.search?.partSearch(props.partId) ?? null);
-  const reportLayout = (top: number, height: number) => {
-    const order = search()?.current ?? null;
-    if (order === null) return;
-    props.search?.reportLayout({
-      partId: () => props.partId,
-      order,
-      measure: async () => {
-        const [part, clip] = await Promise.all([view?.measure() ?? null, props.clip?.()?.measure() ?? null]);
-        if (!part) return null;
-        const match = { top: part.pagePosition.y + top, height };
-        if (!clip) return match;
-        const box = { top: clip.pagePosition.y, height: clip.bounds.size.height };
-        return match.top < box.top - 1 || match.top + height > box.top + box.height + 1 ? box : match;
-      },
-    });
-  };
-  return (
-    <PartText
-      ref={(node: ViewRef) => {
-        view = node;
-      }}
-      partId={props.partId}
-      variant={props.variant}
-      phone={props.phone ?? phoneSurface()}
-      searchTerms={search()?.terms ?? NO_TERMS}
-      searchCurrent={search()?.current ?? undefined}
-      onSearchMatchLayout={({ top, height }) => reportLayout(top, height)}
-      codeWrap={codeBlockLineWrap()}
-      codeCopyLabel={t("markdownRenderer.code.actions.copyTitle")}
-      codeCopiedLabel={t("markdownRenderer.code.actions.copiedTitle")}
-      tableCellWrap={tableCellWrap()}
-      tableExpand={props.tableExpansion !== undefined}
-      tableExpandWidth={props.tableExpansion?.width() ?? 0}
-      expandedTableKeys={props.tableExpansion?.keys(props.partId) ?? NO_TERMS}
-      tableExpandLabel={t("markdownRenderer.table.actions.expandTitle")}
-      tableFitLabel={t("markdownRenderer.table.actions.fitMessageWidthTitle")}
-      onTableExpansionChange={({ key, expanded }) => props.tableExpansion?.set(props.partId, key, expanded)}
-      onCodeWrapChange={({ wrap }) => setCodeBlockLineWrap(wrap)}
-      onTableCellWrapChange={({ wrap }) => setTableCellWrap(wrap)}
-      onSelectionChange={({ text, left, top, width, height }) => props.onSelect?.(text, { left, top, width, height })}
-      pressableCodes={fileLinks?.pressable() ?? NO_TERMS}
-      onCodePress={(event) => fileLinks?.press(event)}
-      renderUiBlock={uiBlocks
-        ? (block: { code: string; complete: boolean }) => (
-          <LiveUiBlock code={block.code} complete={block.complete} partId={props.partId} settled={uiBlocks.settled()} blocks={uiBlocks.blocks} />
-        )
-        : undefined}
-    />
-  );
 }
 
 const META = "text-[12.5px] leading-[18px]";
@@ -249,12 +172,17 @@ export function UserRow(props: {
   onToggleSelection?: () => void;
   /** The gutter checkbox while the transcript selects messages. */
   selection?: () => RowSelection | null;
+  /** The collapsed prompt is about to open. */
+  onExpand?: () => void;
 }) {
   const collapsible = select(useUIStore, (state) => state.collapsibleUserMessages);
   // The prompt expanded in this cell, so a recycled cell shows the next prompt collapsed.
   const expandedMessage = signal<string | null>(null);
   const expanded = () => expandedMessage() === props.row().messageId;
-  const setExpanded = (open: boolean) => expandedMessage.set(open ? props.row().messageId : null);
+  const setExpanded = (open: boolean) => {
+    if (open) props.onExpand?.();
+    expandedMessage.set(open ? props.row().messageId : null);
+  };
   const measuredHeights = signal(0);
   const naturalHeight = () => {
     measuredHeights();

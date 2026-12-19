@@ -12,6 +12,7 @@ import { cx } from "./class-names";
 import { InlineCommentInput } from "./inline-comment-input";
 import { icons } from "./icons";
 import { Icon } from "./icon";
+import { MarkdownSuggestionContext } from "./markdown-fences";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { Spinner } from "./spinner";
 import { Textarea } from "./textarea";
@@ -75,12 +76,14 @@ export function ReviewAvatar(props: ReviewAvatarProps) {
 
 function ReviewCommentBody(props: { body: string; excerpt: ReviewCommentExcerpt | null }) {
   return (
-    <SimpleMarkdownRenderer
-      content={props.body}
-      className="[&_img]:h-auto [&_img]:max-w-full"
-      enableFileReferences={false}
-      singleTilde
-    />
+    <MarkdownSuggestionContext.Provider value={{ excerpt: props.excerpt }}>
+      <SimpleMarkdownRenderer
+        content={props.body}
+        className="[&_img]:h-auto [&_img]:max-w-full"
+        enableFileReferences={false}
+        singleTilde
+      />
+    </MarkdownSuggestionContext.Provider>
   );
 }
 

@@ -4,7 +4,7 @@
 //! the row and the id changes, they follow it.
 
 use nsh_base::{
-    MarkdownExtension, MarkdownOptions, TextViewClasses, TextViewCodePressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart, TextViewParts, TextViewSearch,
+    MarkdownOptions, TextViewClasses, TextViewCodePressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart, TextViewParts, TextViewSearch,
     TextViewSearchMatch, TextViewSelectionEvent,
     text_view, theme,
 };
@@ -14,15 +14,13 @@ use nsh_core::prelude::*;
 use super::store::{PartSignals, part, part_signals};
 use super::stream_commit::committed_len;
 use super::tool_diff::ToolBodyProps;
-use super::ui_blocks::{self, PartUiBlock, fence_ui_blocks};
+use super::ui_blocks::{self, Drawn, PartUiBlock, fence_blocks};
 use crate::highlight;
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
 /// The gap between the chat text's blocks (`--markdown-paragraph-spacing`).
 const BLOCK_GAP: f32 = 10.4;
-/// A UI block's own vertical margin (`UiBlock`'s `my-3`).
-const UI_BLOCK_MARGIN: f32 = 12.0;
 
 fn base64(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -108,6 +106,8 @@ pub struct PartTextProps {
     /// handed over with its program and whether it is complete, under a key
     /// that stays while the reply streams. Without it they show as code.
     pub render_ui_block: Prop<Option<Renderer<PartUiBlock>>>,
+    /// Draws a `diff` fence as a change (React's `MarkdownDiff`).
+    pub render_diff: Prop<Option<Renderer<PartUiBlock>>>,
     /// The inline code that names a file TSX confirmed (React's
     /// `useConfirmedInlineFile`): drawn as a link and reported when
     /// pressed (`onCodePress`).
@@ -309,8 +309,8 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     });
     // While an assistant part streams, the view takes the text up to its
     // last committed point (`stream_commit`), not a half-written construct.
-    // With UI blocks drawn, their fences are found here (`ui_blocks`).
-    let blocks = move || props.render_ui_block.with(Option::is_some);
+    // The fences TSX draws are found here (`ui_blocks`).
+    let drawn = move || Drawn { ui_blocks: props.render_ui_block.with(Option::is_some), diffs: props.render_diff.with(Option::is_some) };
     let reveal = signal(None::<SharedString>);
     let timer = Rc::new(RefCell::new(None::<nsh_core::element::Spawned<()>>));
     let pending_timer = Rc::clone(&timer);
@@ -360,10 +360,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         } else {
             signals.text.get()
         };
-        if !blocks() {
-            return Some(text);
-        }
-        Some(match fence_ui_blocks(&text, live) {
+        Some(match fence_blocks(&text, live, drawn()) {
             std::borrow::Cow::Borrowed(_) => text,
             std::borrow::Cow::Owned(fenced) => SharedString::from(fenced),
         })
@@ -372,18 +369,8 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     text_view()
         .classes(move || chat_classes())
         .markdown(move || shown.get())
-        .extensions(move || if blocks() { vec![MarkdownExtension::language(ui_blocks::LANGUAGE, ui_blocks::LANGUAGE)] } else { Vec::new() })
-        .render_custom(move |node: &CustomNode| {
-            let Some(render) = props.render_ui_block.get() else { return view().into_element() };
-            let meta = ui_blocks::read_meta(node.attributes.get("meta").map(String::as_str))
-                .unwrap_or(ui_blocks::Meta { index: u32::MAX, complete: true, first: false, last: false });
-            let block = PartUiBlock { code: SharedString::from(node.text.clone()), complete: meta.complete };
-            // The block's own 12 pt margin (`my-3`) stands for the blocks' gap, as React's margins
-            // collapse; at the text's start and end it goes, as `.markdown-content`'s first and
-            // last child.
-            let edge = |at_edge: bool| px(if at_edge { -UI_BLOCK_MARGIN } else { -BLOCK_GAP });
-            render.render(format!("ui-block:{}", meta.index), block).mt(edge(meta.first)).mb(edge(meta.last)).into_element()
-        })
+        .extensions(move || drawn().extensions())
+        .render_custom(move |node: &CustomNode| ui_blocks::render_fence(node, props.render_ui_block.get(), props.render_diff.get(), BLOCK_GAP))
         .code_block_header(true)
         .code_block_line_numbers(true)
         .code_block_wrap(wrap)
@@ -454,7 +441,7 @@ pub(super) fn count_matches(part_id: &str, terms: Vec<SharedString>) -> u32 {
     let Some(part) = part(part_id) else { return 0 };
     let shown = if part.live { &part.text[..committed_len(&part.text)] } else { part.text.as_str() };
     let options = MarkdownOptions { streaming: part.live, ..Default::default() };
-    TextViewSearch::new(terms, None).matches(&Parser::new().options(options).markdown(shown))
+    TextViewSearch::new(terms, None).matches(&Parser::new().options(options).extensions(Drawn { ui_blocks: false, diffs: true }.extensions()).markdown(shown))
 }
 
 /// The code in a settled part's text, each once, in reading order, outside

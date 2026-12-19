@@ -1,7 +1,7 @@
 //! A file tool's change, as the React chat's tool row draws it with
 //! `@pierre/diffs`: [`ToolDiff`] and the geometry it takes from the patch.
 
-use nsh_base::{DiffIndicators, DiffLayout, DiffSeparator, DiffUnifiedNumbers, DiffViewStyles, diff_view, text_view::PartStyle, theme};
+use nsh_base::{DiffIndicators, DiffLayout, DiffSeparator, DiffUnifiedNumbers, DiffViewElement, DiffViewEvent, DiffViewStyles, diff_view, text_view::PartStyle, theme};
 use nsh_core::element::{Style, StyleRefinement};
 use nsh_core::prelude::*;
 use serde_json::Value;
@@ -128,8 +128,7 @@ fn separator_lines(hunks: &[Hunk], separator: &DiffSeparator) -> u32 {
     }
 }
 
-/// The digits of a diff's largest line number (at least two, as the gutter
-/// counts them).
+/// The digits of a diff's largest line number.
 fn number_digits(hunks: &[Hunk]) -> u32 {
     let last = hunks
         .iter()
@@ -137,7 +136,7 @@ fn number_digits(hunks: &[Hunk]) -> u32 {
         .max()
         .unwrap_or(1)
         .max(1);
-    (last.ilog10() + 1).max(2)
+    last.ilog10() + 1
 }
 
 /// A mono column at 12 pt: the advance of the fonts the React row and NSH
@@ -150,9 +149,11 @@ const DIFF_SEPARATOR: f32 = 24.0;
 /// in the React row).
 const DIFF_TOP: f32 = 8.0;
 const DIFF_BOTTOM: f32 = 15.0;
+/// The React row's `max-h-[60vh]`.
+const DIFF_MAX: f32 = 480.0;
 
 /// The height a diff of `patch` takes: its lines, a separator before each
-/// hunk, and the padding, at most 480 pt (the React row's `max-h-[60vh]`).
+/// hunk, and the padding.
 fn diff_height(patch: &str, bottom: f32) -> f32 {
     let lines = patch
         .lines()
@@ -163,7 +164,7 @@ fn diff_height(patch: &str, bottom: f32) -> f32 {
         .count();
     let hunks = hunks(patch);
     let separators = hunks.len() - usize::from(hunks.first().is_some_and(starts_at_top));
-    (lines as f32 * DIFF_LINE + separators as f32 * DIFF_SEPARATOR + DIFF_TOP + bottom).min(480.0)
+    lines as f32 * DIFF_LINE + separators as f32 * DIFF_SEPARATOR + DIFF_TOP + bottom
 }
 
 /// Whether a hunk starts at the file's first line on both sides: nothing
@@ -220,7 +221,8 @@ fn diff_styles() -> DiffViewStyles {
 }
 
 /// A file tool's change as the React row draws it with `@pierre/diffs`:
-/// unified, one number column padded 2ch before and 1ch + 2 after, code 1ch
+/// unified, one number column padded 2ch before (the view's gutter holds two
+/// digits at least, so 1ch before a single one) and 1ch + 2 after, code 1ch
 /// past the gutter, no change indicators, 12 pt mono rows of 20 pt that
 /// wrap, 24 pt separators only where lines are hidden, on the diff's
 /// background with a 6 pt radius, at most 480 pt tall with its own scroll
@@ -245,16 +247,46 @@ pub fn ToolDiff(props: ToolDiffProps) -> impl IntoElement {
             tool.patch().map(SharedString::from)
         }).flatten()
     });
+    let height = move || px(patch.get().map(|p| diff_height(&p, bottom).min(DIFF_MAX)).unwrap_or(0.0));
+    change(patch, move || if props.split.get() { DiffLayout::Split } else { DiffLayout::Unified }, bottom)
+        .h(height)
+        .mr(px(if grouped { 0.0 } else { 6.0 }))
+}
+
+/// The props of [`PatchDiff`].
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct PatchDiffProps {
+    /// A unified diff of one file.
+    pub patch: Prop<SharedString>,
+}
+
+/// The change a reply's `diff` fence shows, as tall as its lines lay out
+/// (React's `ToolPartDiffPreview` outside a tool row, which has no scroll of
+/// its own).
+#[component]
+pub fn PatchDiff(props: PatchDiffProps) -> impl IntoElement {
+    let patch = computed(move || Some(props.patch.get()));
+    let laid_out = signal(None::<Points>);
+    let estimated = move || px(patch.get().map_or(0.0, |p| diff_height(&p, DIFF_TOP)));
+    change(patch, || DiffLayout::Unified, DIFF_TOP)
+        .on_scroll(move |event: &DiffViewEvent| {
+            if let DiffViewEvent::Scroll(_, content, _) = event {
+                laid_out.set(Some(content.height));
+            }
+        })
+        .h(move || laid_out.get().unwrap_or_else(estimated))
+}
+
+fn change(patch: Memo<Option<SharedString>>, layout: impl Fn() -> DiffLayout + 'static, bottom: f32) -> DiffViewElement {
     let parsed = computed(move || patch.get().map(|p| hunks(&p)).unwrap_or_default());
-    let height = move || px(patch.get().map(|p| diff_height(&p, bottom)).unwrap_or(0.0));
     let number_end = COLUMN + 2.0;
     diff_view()
         .patch(move || patch.get())
-        .layout(move || if props.split.get() { DiffLayout::Split } else { DiffLayout::Unified })
+        .layout(layout)
         .unified_numbers(DiffUnifiedNumbers::One)
         .indicators(DiffIndicators::None)
         .background(false)
-        .number_padding_start(Some(2.0 * COLUMN))
+        .number_padding_start(move || Some(if number_digits(&parsed.get()) < 2 { COLUMN } else { 2.0 * COLUMN }))
         .number_padding_end(Some(number_end))
         .text_padding(Some(COLUMN))
         .separator_height(Some(DIFF_SEPARATOR))
@@ -273,8 +305,6 @@ pub fn ToolDiff(props: ToolDiffProps) -> impl IntoElement {
             let start = (2.0 + digits) * COLUMN + number_end + COLUMN + 8.83;
             separator_label(separator_lines(&hunks, separator), start)
         })
-        .h(height)
-        .mr(px(if grouped { 0.0 } else { 6.0 }))
         .rounded(px(6.0))
         .bg(token("diff-bg"))
         .overflow_hidden()

@@ -1,0 +1,169 @@
+import { expect, test } from "bun:test";
+
+import { createEndFollow, type EndGeometry } from "../../src/chat/follow-end";
+
+function reader(options: { running?: boolean; reply?: { top: number; height: () => number }; pinned?: boolean } = {}) {
+  let time = 0;
+  let frames: ((time: number) => void)[] = [];
+  let running = options.running ?? true;
+  let content = 1000;
+  let pinned = false;
+  const list = { scroll: 400, viewport: 600, footer: 100 };
+  const seen: number[] = [];
+  const atEnd: boolean[] = [];
+  const geometry = (key: string | null): EndGeometry => ({
+    scroll: list.scroll,
+    end: Math.max(0, content - list.viewport),
+    viewport: list.viewport,
+    footer: list.footer,
+    hiddenBelow: content - list.footer - list.scroll - list.viewport + list.footer,
+    reply: options.reply && key !== null ? { key, top: options.reply.top, bottom: options.reply.top + options.reply.height() } : null,
+  });
+  const follow = createEndFollow({
+    read: async (key) => geometry(key),
+    scrollTo: (offset) => {
+      pinned = false;
+      list.scroll = Math.max(0, Math.min(offset, content - list.viewport));
+      seen.push(list.scroll);
+    },
+    scrollToEnd: () => {
+      pinned = true;
+      list.scroll = content - list.viewport;
+    },
+    streamingReply: () => (options.reply && running ? "reply" : null),
+    running: () => running,
+    reducedMotion: () => false,
+    pinned: options.pinned,
+    onAtEndChange: (next) => atEnd.push(next),
+    now: () => time,
+    nextFrame: (run) => {
+      frames.push(run);
+      return () => { frames = frames.filter((frame) => frame !== run); };
+    },
+  });
+  const settle = async (count = 120) => {
+    for (let i = 0; i < count; i += 1) {
+      time += 16;
+      const due = frames;
+      frames = [];
+      for (const frame of due) frame(time);
+      for (let tick = 0; tick < 6; tick += 1) await Promise.resolve();
+    }
+  };
+  const scrollBy = (delta: number) => {
+    list.scroll = Math.max(0, Math.min(list.scroll + delta, content - list.viewport));
+    follow.scrolled({ offset: list.scroll, content, viewport: list.viewport });
+  };
+  return {
+    follow, list, seen, atEnd, settle, scrollBy,
+    grow(by: number) {
+      content += by;
+      if (pinned) list.scroll = content - list.viewport;
+      follow.grew();
+    },
+    stop() {
+      running = false;
+      follow.runningChanged();
+    },
+    below: () => content - list.viewport - list.scroll,
+  };
+}
+
+test("a reader at the end glides after a growing reply", async () => {
+  const page = reader();
+  page.follow.runningChanged();
+  await page.settle(3);
+  page.grow(120);
+  await page.settle();
+  expect(page.below()).toBe(0);
+  expect(page.seen.length).toBeGreaterThan(5);
+  expect(page.atEnd).toEqual([]);
+});
+
+test("the follow stops at the start of a reply taller than the screen", async () => {
+  let height = 100;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  for (let i = 0; i < 10; i += 1) {
+    height += 100;
+    page.grow(100);
+    await page.settle(40);
+  }
+  expect(page.list.scroll).toBe(884);
+  expect(page.atEnd).toEqual([false]);
+  page.follow.toEnd();
+  await page.settle(5);
+  height += 100;
+  page.grow(100);
+  await page.settle();
+  expect(page.below()).toBe(0);
+});
+
+test("a scroll up keeps the place until the reader comes back to the end", async () => {
+  const page = reader();
+  page.follow.runningChanged();
+  await page.settle(3);
+  page.follow.wheel(-150);
+  page.scrollBy(-150);
+  expect(page.atEnd).toEqual([false]);
+  page.grow(200);
+  await page.settle();
+  expect(page.list.scroll).toBe(250);
+  page.follow.wheel(900);
+  page.scrollBy(900);
+  page.grow(200);
+  await page.settle();
+  expect(page.below()).toBe(0);
+  expect(page.atEnd).toEqual([false, true]);
+});
+
+test("an opened row stays where it was, and closing it follows the end again", async () => {
+  const page = reader();
+  page.follow.runningChanged();
+  await page.settle(3);
+  page.scrollBy(0);
+  page.follow.expand();
+  page.grow(300);
+  await page.settle();
+  expect(page.list.scroll).toBe(400);
+  expect(page.atEnd).toEqual([false]);
+  page.grow(-300);
+  await page.settle();
+  page.grow(80);
+  await page.settle();
+  expect(page.below()).toBe(0);
+});
+
+test("growth at rest keeps the end at once", async () => {
+  const page = reader({ running: false });
+  page.grow(200);
+  expect(page.below()).toBe(0);
+  expect(page.seen).toEqual([]);
+});
+
+test("a message sent from further up brings the reader to the end", async () => {
+  const page = reader({ running: false });
+  page.follow.release();
+  page.scrollBy(-300);
+  page.follow.sent();
+  expect(page.below()).toBe(0);
+  await page.settle(3);
+  page.grow(120);
+  await page.settle();
+  expect(page.below()).toBe(0);
+  expect(page.seen.length).toBeGreaterThan(5);
+});
+
+test("a pinned transcript keeps the end of a tall reply, without a glide", async () => {
+  let height = 100;
+  const page = reader({ pinned: true, reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  for (let i = 0; i < 10; i += 1) {
+    height += 100;
+    page.grow(100);
+    await page.settle(5);
+    expect(page.below()).toBe(0);
+  }
+  expect(page.seen).toEqual([]);
+  expect(page.atEnd).toEqual([]);
+});

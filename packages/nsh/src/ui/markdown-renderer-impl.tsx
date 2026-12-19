@@ -1,7 +1,7 @@
 import { cleanup, colorScheme, computed, effect, ErrorBoundary, Image, openUrl, pixelRatio, signal, Text, untracked, Video, View } from "nsh";
 import type { JSX, Signal } from "nsh";
 import { TextView } from "nsh/base";
-import type { MarkdownExtension, TextViewBlock, TextViewClasses, TextViewCodeBlockLinks, TextViewCodePressEvent, TextViewCustomNode, TextViewDocument, TextViewImage, TextViewImageContext, TextViewImageNearEvent, TextViewInline, TextViewLinkPressEvent, TextViewRef } from "nsh/base";
+import type { TextViewBlock, TextViewClasses, TextViewCodeBlockLinks, TextViewCodePressEvent, TextViewCustomNode, TextViewDocument, TextViewImage, TextViewImageContext, TextViewImageNearEvent, TextViewInline, TextViewLinkPressEvent, TextViewRef } from "nsh/base";
 
 import type { Frontmatter } from "@/components/chat/markdown/frontmatter";
 import type { MarkdownDocumentAssets } from "@/components/chat/markdown/MarkdownMediaContext";
@@ -26,11 +26,9 @@ import { FadeInOnReveal } from "./fade-in-on-reveal";
 import { FrontmatterProperties } from "./frontmatter-properties";
 import { Icon } from "./icon";
 import { createMarkdownFileReferences } from "./markdown-file-references";
+import { fenceExtensions, renderFence } from "./markdown-fences";
 import { MarkdownFileReferencesContext } from "./markdown-link";
 import { createMarkdownMediaOwner } from "./markdown-media-owner";
-import { MarkdownMermaid } from "./markdown-mermaid";
-import { MarkdownSvg } from "./markdown-svg";
-import { MarkdownUiBlock } from "./markdown-ui-block";
 import { Spinner } from "./spinner";
 
 /** What the media owner reads from the runtime (`markdownImageAssets`, `runtimeFetch`, the authenticated asset URL in React); the host gives them. */
@@ -199,12 +197,6 @@ function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?
 
 // React's limit of path tokens confirmed per code block outside VS Code (`confirmCodePaths`).
 const CODE_PATH_LIMIT = 80;
-
-const LANGUAGE_RENDERERS: readonly MarkdownExtension[] = [
-  { name: "mermaid", language: "mermaid" },
-  { name: "openui-lang", language: "openui-lang" },
-  { name: "svg", language: "svg" },
-];
 
 type MediaOwner = ReturnType<typeof createMarkdownMediaOwner>;
 type MediaAsset = NonNullable<Awaited<ReturnType<MediaOwner["resolve"]>>>;
@@ -600,10 +592,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
   const purpose = () => props.purpose;
   const uiBlocks = () => (props.uiBlocks ?? false) && purpose() !== "copy";
   const svgFences = () => (props.svgFences ?? false) && !purpose();
-  const extensions = () =>
-    LANGUAGE_RENDERERS.filter((renderer) =>
-      renderer.name === "openui-lang" ? uiBlocks() : renderer.name === "svg" ? svgFences() : true,
-    );
+  const extensions = () => fenceExtensions({ content: props.content, uiBlocks: uiBlocks(), svg: svgFences(), proposals: !purpose() });
 
   const renderCustom = (node: TextViewCustomNode, media: MediaDocument): JSX.Element => {
     if (node.name === IMAGE_ROW) {
@@ -622,12 +611,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
         </Text>
       );
     }
-    const code = node.text ?? "";
-    const renderer = { code, language: node.name, isIncomplete: isStreaming() };
-    if (node.name === "mermaid") return <MarkdownMermaid {...renderer} />;
-    if (node.name === "openui-lang") return <MarkdownUiBlock {...renderer} />;
-    if (node.name === "svg") return <MarkdownSvg {...renderer} />;
-    return <Text>{code}</Text>;
+    return renderFence(node, isStreaming());
   };
 
   // The document's width, for the `srcset` candidate a document image picks.
