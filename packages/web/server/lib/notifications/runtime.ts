@@ -114,6 +114,7 @@ interface NotificationTriggerSettings extends NotificationMessageSettings {
   notifyOnWorkDone?: JsonField;
   notifyOnWaitingOnYou?: JsonField;
   notifyOnError?: JsonField;
+  notifyOnSubagentErrors?: JsonField;
   notifyOnQuestion?: JsonField;
   notifyOnPullRequests?: JsonField;
 }
@@ -442,7 +443,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     return parentID;
   };
 
-
   const readFormAsk = (payload: NotificationTriggerEvent) => {
     const form = payload.properties?.form;
     const header = isString(form?.title) ? form.title.trim() : '';
@@ -717,6 +717,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       if (info?.role === 'assistant' && info?.finish === 'error' && sessionId && payload.properties?.turnEnded === true) {
         const settings = await readSettingsFromDisk();
         if (settings.notifyOnError === false) return;
+        if (settings.notifyOnSubagentErrors !== true && await fetchSessionParentId(sessionId, notificationDirectory, spaceId)) return;
 
         const now = Date.now();
         const lastAt = lastErrorNotificationAt.get(sessionId) ?? 0;
@@ -1173,7 +1174,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }, wait);
     batch.timer.unref?.();
   };
-
 
   return {
     notifyShareAnswer,

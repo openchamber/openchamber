@@ -16,6 +16,7 @@ import { sealPushContent } from './push-seal.js';
 const makeRuntime = ({ metadata = {}, settings = {}, isInAutoReview, isAnyUiVisible, isAnyInteractiveClientVisible = () => true } = {}) => {
   const emitDesktopNotification = vi.fn(() => true);
   const broadcastUiNotification = vi.fn();
+  const sendPushToAllUiSessions = vi.fn(async () => undefined);
   const sendApnsToAllUiSessions = vi.fn(async () => undefined);
   const runtime = createNotificationTriggerRuntime({
     readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true, ...settings }),
@@ -27,7 +28,7 @@ const makeRuntime = ({ metadata = {}, settings = {}, isInAutoReview, isAnyUiVisi
     shouldApplyResolvedTemplateMessage: () => false,
     emitDesktopNotification,
     broadcastUiNotification,
-    sendPushToAllUiSessions: vi.fn(async () => undefined),
+    sendPushToAllUiSessions,
     sendApnsToAllUiSessions,
     isAnyInteractiveClientVisible,
     isAnyUiVisible,
@@ -36,7 +37,7 @@ const makeRuntime = ({ metadata = {}, settings = {}, isInAutoReview, isAnyUiVisi
     readSessionMetadata: async () => metadata,
     isInAutoReview,
   });
-  return { runtime, emitDesktopNotification, broadcastUiNotification, sendApnsToAllUiSessions };
+  return { runtime, emitDesktopNotification, broadcastUiNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions };
 };
 
 const stepStarted = (sessionID, id) => ({
@@ -234,6 +235,117 @@ describe('error notification on v2 step failures', () => {
     }
     expect(emitDesktopNotification).toHaveBeenCalledTimes(2);
     expect(emitDesktopNotification.mock.calls[1][0]).toMatchObject({ kind: 'error', sessionId: 'ses_7' });
+  });
+});
+
+describe('subagent error notifications', () => {
+  const sessionError = (sessionID) => ({ type: 'session.error', properties: { sessionID, error: { message: 'boom' } } });
+  const stubSessionRecord = (record) => {
+    const fetchMock = vi.fn(async () => (record ? Response.json({ data: record }) : new Response('down', { status: 503 })));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  it('announces child errors when on without looking up the parent, even with subagent completions off', async () => {
+    const fetchMock = stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
+    try {
+      const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnSubtasks: false, notifyOnSubagentErrors: true } });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+      expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error', sessionId: 'ses_child' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('suppresses a confirmed child error by default, before cooldown or dispatch', async () => {
+    stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
+    const settings = {};
+    try {
+      const { runtime, emitDesktopNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions } = makeRuntime({
+        settings,
+        isAnyInteractiveClientVisible: () => false,
+      });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(emitDesktopNotification).not.toHaveBeenCalled();
+      expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+      expect(sendApnsToAllUiSessions).not.toHaveBeenCalled();
+
+      settings.notifyOnSubagentErrors = true;
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+      expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+      expect(sendApnsToAllUiSessions).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('filters pushes the same way with pop-ups off, and root errors still reach the phone and browser', async () => {
+    const settings = { nativeNotificationsEnabled: false };
+    try {
+      const { runtime, emitDesktopNotification, sendPushToAllUiSessions, sendApnsToAllUiSessions } = makeRuntime({
+        settings,
+        isAnyInteractiveClientVisible: () => false,
+      });
+      stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+      expect(sendApnsToAllUiSessions).not.toHaveBeenCalled();
+
+      stubSessionRecord({ id: 'ses_root' });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_root'));
+      expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+      expect(sendApnsToAllUiSessions).toHaveBeenCalledTimes(1);
+
+      settings.notifyOnSubagentErrors = true;
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(2);
+      expect(sendApnsToAllUiSessions).toHaveBeenCalledTimes(2);
+      expect(emitDesktopNotification).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps a cached child parent from session events without a session lookup', async () => {
+    const fetchMock = stubSessionRecord(null);
+    try {
+      const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnSubagentErrors: false } });
+      await runtime.maybeSendPushForTrigger({ type: 'session.created', properties: { sessionID: 'ses_child', info: { id: 'ses_child', parentID: 'ses_parent' } } });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(emitDesktopNotification).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('announces root errors and errors whose parent cannot be confirmed when off', async () => {
+    for (const sessionID of ['ses_root', 'ses_unknown']) {
+      stubSessionRecord(sessionID === 'ses_root' ? { id: sessionID } : null);
+      try {
+        const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnSubagentErrors: false } });
+        await runtime.maybeSendPushForTrigger(sessionError(sessionID));
+        expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+        expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error' });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
+  it('respects the global error toggle for child errors', async () => {
+    const fetchMock = stubSessionRecord({ id: 'ses_child', parentID: 'ses_parent' });
+    try {
+      const { runtime, emitDesktopNotification } = makeRuntime({ settings: { notifyOnError: false, notifyOnSubagentErrors: true } });
+      await runtime.maybeSendPushForTrigger(sessionError('ses_child'));
+      expect(emitDesktopNotification).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

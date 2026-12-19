@@ -2297,6 +2297,8 @@ export const settingsDict = {
   "settings.notifications.page.events.subtaskLabel": "Finalización do subaxente",
   "settings.notifications.page.events.errorAria": "Erros do axente",
   "settings.notifications.page.events.errorLabel": "Erros do axente",
+  "settings.notifications.page.events.subagentErrorsAria": "Erros dos subaxentes",
+  "settings.notifications.page.events.subagentErrorsLabel": "Erros dos subaxentes",
   "settings.notifications.page.events.questionAria": "Preguntas do axente",
   "settings.notifications.page.events.questionLabel": "Preguntas do axente",
   "settings.notifications.page.template.title": "Modelos de notificacións",

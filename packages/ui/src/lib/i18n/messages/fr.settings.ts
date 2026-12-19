@@ -2218,6 +2218,8 @@ export const settingsDict = {
   'settings.notifications.page.events.subtaskLabel': 'Achèvement du sous-agent',
   'settings.notifications.page.events.errorAria': 'Erreurs d\'agent',
   'settings.notifications.page.events.errorLabel': 'Erreurs d\'agent',
+  'settings.notifications.page.events.subagentErrorsAria': 'Erreurs des sous-agents',
+  'settings.notifications.page.events.subagentErrorsLabel': 'Erreurs des sous-agents',
   'settings.notifications.page.events.questionAria': 'Questions des agents',
   'settings.notifications.page.events.questionLabel': 'Questions aux agents',
   'settings.notifications.page.template.title': 'Modèles de notifications',

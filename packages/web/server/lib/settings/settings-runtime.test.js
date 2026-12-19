@@ -1949,7 +1949,7 @@ describe('settings runtime: notification templates', () => {
       await fsPromises.writeFile(settingsFilePath, JSON.stringify({ locale: 'zh-CN', notificationTemplates: legacySeed }));
       const settings = await runtime.readSettingsFromDiskMigrated();
       expect(settings.notificationTemplates).toEqual(emptyTemplates);
-      expect(settings).toMatchObject({ notifyOnWorkDone: false, notifyOnWaitingOnYou: false });
+      expect(settings).toMatchObject({ notifyOnWorkDone: false, notifyOnWaitingOnYou: false, notifyOnSubagentErrors: false });
     } finally {
       await cleanup();
     }

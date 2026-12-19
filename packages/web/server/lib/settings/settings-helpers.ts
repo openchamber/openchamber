@@ -120,7 +120,7 @@ type BooleanSettingsKey =
   | 'sessionWorkEnabled' | 'sessionWorkIncludesPinned' | 'sessionDoneHintEnabled' | 'sessionReviewOfferEnabled' | 'sessionGoalEnabled' | 'sessionGoalDefaultBudgetEnabled' | 'sessionCostAlertsEnabled'
   | 'collapsibleThinkingBlocks' | 'showTextJustificationActivity' | 'showDeletionDialog' | 'nativeNotificationsEnabled'
   | 'suppressMobilePushWhileDesktopActive'
-  | 'notifyOnSubtasks' | 'notifyOnCompletion' | 'notifyOnWorkDone' | 'notifyOnWaitingOnYou' | 'notifyOnPullRequests' | 'notifyOnError' | 'notifyOnQuestion'
+  | 'notifyOnSubtasks' | 'notifyOnCompletion' | 'notifyOnWorkDone' | 'notifyOnWaitingOnYou' | 'notifyOnPullRequests' | 'notifyOnError' | 'notifyOnSubagentErrors' | 'notifyOnQuestion'
   | 'summarizeLastMessage' | 'autoDeleteEnabled' | 'sessionRetentionOnlyArchived' | 'sessionRetentionIncludeInWork'
   | 'mergedWorktreeCleanupEnabled' | 'worktreeArchiveOnDoneEnabled' | 'smallModelUseDefault' | 'autoCreateWorktree'
   | 'gitmojiEnabled' | 'defaultFileViewerPreview' | 'inputSpellcheckEnabled' | 'enterToSend' | 'enterToSendConfigured'
@@ -749,7 +749,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       }
     }
     const notificationFlags = [
-      'notifyOnSubtasks', 'notifyOnCompletion', 'notifyOnPullRequests',
+      'notifyOnSubtasks', 'notifyOnCompletion', 'notifyOnPullRequests', 'notifyOnSubagentErrors',
       'notifyOnWorkDone', 'notifyOnWaitingOnYou', 'suppressMobilePushWhileDesktopActive',
     ] as const;
     for (const key of notificationFlags) {

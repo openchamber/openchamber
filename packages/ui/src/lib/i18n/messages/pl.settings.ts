@@ -837,6 +837,8 @@ export const settingsDict = {
   'settings.notifications.page.events.completionLabel': 'Zakończenie pracy agenta',
   'settings.notifications.page.events.errorAria': 'Błędy agenta',
   'settings.notifications.page.events.errorLabel': 'Błędy agenta',
+  'settings.notifications.page.events.subagentErrorsAria': 'Błędy subagentów',
+  'settings.notifications.page.events.subagentErrorsLabel': 'Błędy subagentów',
   'settings.notifications.page.events.questionAria': 'Pytania agenta',
   'settings.notifications.page.events.questionLabel': 'Pytania agenta',
   'settings.notifications.page.events.subtaskAria': 'Zakończenie pracy podagenta',

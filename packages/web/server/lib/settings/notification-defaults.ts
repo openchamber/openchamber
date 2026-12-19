@@ -6,6 +6,7 @@ export const DEFAULT_NOTIFICATION_SWITCHES = {
   notifyOnCompletion: true,
   notifyOnPullRequests: true,
   notifyOnError: true,
+  notifyOnSubagentErrors: false,
   notifyOnQuestion: true,
   notifyOnWorkDone: false,
   notifyOnWaitingOnYou: false,

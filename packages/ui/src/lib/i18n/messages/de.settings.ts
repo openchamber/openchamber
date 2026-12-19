@@ -2274,6 +2274,8 @@ export const settingsDict = {
   'settings.notifications.page.events.subtaskLabel': 'Unteragentenabschluss',
   'settings.notifications.page.events.errorAria': 'Agentenfehler',
   'settings.notifications.page.events.errorLabel': 'Agentenfehler',
+  'settings.notifications.page.events.subagentErrorsAria': 'Unteragentenfehler',
+  'settings.notifications.page.events.subagentErrorsLabel': 'Unteragentenfehler',
   'settings.notifications.page.events.questionAria': 'Agentenfragen',
   'settings.notifications.page.events.questionLabel': 'Agentenfragen',
   'settings.notifications.page.template.title': 'Benachrichtigungsvorlagen',
