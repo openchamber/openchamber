@@ -1,6 +1,10 @@
 import { create } from 'zustand';
 
+import { getRuntimeKey, isTransientRuntimeKey } from '@/lib/runtime-switch';
+import { lostSiteLessTrackerProviders, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
+
 import type { ComposerReference } from './composerReferences';
+import { connectedComposerReferences } from './linkedReferenceDrafts';
 
 export type ComposerReferenceHandoff =
     | { kind: 'session'; sessionId: string; columnId?: string }
@@ -12,6 +16,12 @@ type PendingComposerReferences = {
     consume: (target: ComposerReferenceHandoff) => ComposerReference[];
     consumeForComposer: (targets: readonly ComposerReferenceHandoff[], columnId?: string | null) => ComposerReference[];
     dropColumn: (columnId: string) => void;
+};
+
+const targetMatchesActiveRuntime = (target: ComposerReferenceHandoff): boolean => {
+    if (target.kind !== 'draft') return true;
+    const active = getRuntimeKey();
+    return isTransientRuntimeKey(active) || target.runtimeKey === active;
 };
 
 const sameComposerReferenceTarget = (a: ComposerReferenceHandoff, b: ComposerReferenceHandoff): boolean => {
@@ -60,8 +70,9 @@ export const resolveComposerReferenceHandoffTargets = (input: {
 export const usePendingComposerReferences = create<PendingComposerReferences>()((set, get) => ({
     pending: [],
     push: (references, target) => {
-        if (references.length === 0) return;
-        set((state) => ({ pending: [...state.pending, { references: [...references], target }] }));
+        const kept = targetMatchesActiveRuntime(target) ? connectedComposerReferences(references) : [...references];
+        if (kept.length === 0) return;
+        set((state) => ({ pending: [...state.pending, { references: kept, target }] }));
     },
     consume: (target) => get().consumeForComposer([target]),
     consumeForComposer: (targets, columnId) => {
@@ -71,7 +82,7 @@ export const usePendingComposerReferences = create<PendingComposerReferences>()(
         const remaining = pending.filter((entry) => !matches(entry) && !(columnId && entry.target.columnId === columnId));
         if (taken.length === 0 && remaining.length === pending.length) return [];
         set({ pending: remaining });
-        return taken.flatMap((entry) => entry.references);
+        return connectedComposerReferences(taken.flatMap((entry) => entry.references));
     },
     dropColumn: (columnId) => {
         const { pending } = get();
@@ -79,3 +90,19 @@ export const usePendingComposerReferences = create<PendingComposerReferences>()(
         if (remaining.length !== pending.length) set({ pending: remaining });
     },
 }));
+
+useTrackerAuthStore.subscribe((next, previous) => {
+    if (next.entries === previous.entries) return;
+    const { pending } = usePendingComposerReferences.getState();
+    if (pending.length === 0) return;
+    const lostSiteLess = lostSiteLessTrackerProviders(previous.entries, next.entries);
+    let changed = false;
+    const updated = pending.flatMap((entry) => {
+        if (!targetMatchesActiveRuntime(entry.target)) return [entry];
+        const kept = connectedComposerReferences(entry.references, next.entries, lostSiteLess);
+        if (kept.length !== entry.references.length) changed = true;
+        if (kept.length === 0) return [];
+        return [kept.length === entry.references.length ? entry : { ...entry, references: kept }];
+    });
+    if (changed) usePendingComposerReferences.setState({ pending: updated });
+});

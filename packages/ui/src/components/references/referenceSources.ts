@@ -1,5 +1,6 @@
 
 import * as React from 'react';
+import { z } from 'zod';
 
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
@@ -26,7 +27,13 @@ import { useSourceControlProvider, useSourceControlProviderRegistry, useSourceCo
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { getSourceControlAuthKey, hasConnectedSourceControlAccount, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useRepositoryBinding, useRepositoryBindings } from '@/lib/source-control/repository-binding';
-import { currentTrackerAccountId, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
+import {
+    didLoseSiteLessTrackerAccount,
+    hasValidTrackerAccount,
+    isTrackerInstanceConnected,
+    trackerAccountIdOn,
+    useTrackerAuthStore,
+} from '@/stores/useTrackerAuthStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { normalizeProjectPath, resolveProjectForSessionDirectory } from '@/lib/projectResolution';
@@ -223,8 +230,8 @@ export function useRepositorySourceStatus(directory: string | null): ReferenceSo
     return hosts.length > 0 || (defaultChecked && !anyConnected) ? 'disconnected' : 'ready';
 }
 
-export const useTrackerAccountId = (provider: string | null): string => useTrackerAuthStore((state) => (
-    provider ? currentTrackerAccountId(state.entries[provider]) : ''
+export const useTrackerAccountId = (provider: string | null, instance?: string | null): string => useTrackerAuthStore((state) => (
+    provider ? trackerAccountIdOn(state.entries[provider], instance) : ''
 ));
 
 const readContextCacheKey = (context: SourceControlReadContext): unknown[] => [
@@ -561,6 +568,30 @@ const trackerDetailKey = (provider: string, account: string, itemId: string, ins
     JSON.stringify([getRuntimeKey(), provider, account, instance?.toLowerCase() ?? '', itemId])
 );
 
+const trackerAccountKeySchema = z.tuple([z.string(), z.string(), z.string()]).rest(z.unknown());
+const trackerDetailKeySchema = z.tuple([z.string(), z.string(), z.string(), z.string(), z.string()]);
+
+useTrackerAuthStore.subscribe((next, previous) => {
+    if (next.entries === previous.entries) return;
+    const activeRuntime = getRuntimeKey();
+    const lostAccount = (runtimeKey: string, provider: string, account: string, instance?: string): boolean => {
+        const entry = next.entries[provider];
+        if (runtimeKey !== activeRuntime || !entry?.hasChecked) return false;
+        if (!isTrackerInstanceConnected(entry, instance)) return true;
+        return account ? !hasValidTrackerAccount(entry, account) : didLoseSiteLessTrackerAccount(previous.entries[provider], entry);
+    };
+    const isStaleAccountKey = (key: string): boolean => {
+        const [runtimeKey, provider, account] = trackerAccountKeySchema.parse(JSON.parse(key));
+        return lostAccount(runtimeKey, provider, account);
+    };
+    trackerDetails.forget((key) => {
+        const [runtimeKey, provider, account, instance] = trackerDetailKeySchema.parse(JSON.parse(key));
+        return lostAccount(runtimeKey, provider, account, instance);
+    });
+    trackerLists.forget(isStaleAccountKey);
+    trackerSavedFilterLists.forget(isStaleAccountKey);
+});
+
 const fetchTrackerItem = async (trackers: TrackerAPI, provider: string, itemId: string, instance?: string): Promise<TrackerItem> => {
     const result = await trackers.get(provider, itemId, instance);
     if (result.connected === false) throw new Error(`${provider} is not connected`);
@@ -569,7 +600,7 @@ const fetchTrackerItem = async (trackers: TrackerAPI, provider: string, itemId: 
 };
 
 export function readTrackerItemDetail(trackers: TrackerAPI, provider: string, itemId: string, instance?: string): Promise<TrackerItem> {
-    const account = currentTrackerAccountId(useTrackerAuthStore.getState().entries[provider]);
+    const account = trackerAccountIdOn(useTrackerAuthStore.getState().entries[provider], instance);
     return trackerDetails.ensure(trackerDetailKey(provider, account, itemId, instance), () => fetchTrackerItem(trackers, provider, itemId, instance));
 }
 
@@ -578,7 +609,7 @@ export function useTrackerItemDetail(item: { provider: string; id: string; ident
     const provider = item?.provider ?? null;
     const itemId = item?.id ?? null;
     const instance = item?.instance;
-    const account = useTrackerAccountId(provider);
+    const account = useTrackerAccountId(provider, instance);
     const key = provider && itemId && trackers ? trackerDetailKey(provider, account, itemId, instance) : null;
     const fetch = React.useCallback(async () => {
         if (!trackers || !provider || !itemId) throw new Error('Trackers are not available here');

@@ -98,7 +98,10 @@ preferences are inputs to these owners.
   mentions, snippets and context against what the user saw when typing.
 - Session-link and reference resolution publishes results synchronously to refs
   so an immediate send sees them. A second send cannot overtake an outstanding
-  resolution, and an unreadable link remains literal text.
+  resolution, and an unreadable link remains literal text. Pasted reference
+  links reset on runtime switch, drop a tracker entry when its re-paste fails or
+  when `useTrackerAuthStore` disconnects their tracker provider or site, and
+  outgoing send and queue assembly filter out disconnected tracker references.
 - Shared-page keys go only to server intake and never remain in queued or sent
   text. A pasted shared page replaces a selection directly; wrapping it as a
   Markdown link could leave its key in the draft.

@@ -1688,8 +1688,14 @@ command can leave the queue untouched and delivery can take only part of it.
   tracker item attached posts that tracker's session-started
   status (`lib/trackers/sessionStatus.ts`), for a tracker whose descriptor
   offers `sessionComments`. Tracker chips are `tracker-item` references keyed
-  `${provider}:${IDENTIFIER}`; a queued or restored message from before
-  trackers carries `linear-issue`, which reads back as Linear's.
+  `${provider}:${instance}:${IDENTIFIER}` when site-scoped and
+  `${provider}:${IDENTIFIER}` when site-less; a queued or restored message from before
+  trackers carries `linear-issue`, which reads back as Linear's. When a tracker
+  provider, site, or site-less workspace account disconnects in
+  `useTrackerAuthStore`, `linkedReferenceDrafts.ts` and
+  `pendingComposerReferences.ts` prune matching `tracker-item` chips across the
+  active runtime's drafts while preserving connected tracker sites and
+  repository references.
   The same module's `buildComposerContext` captures that context when a message
   is **queued** instead of sent: the chips leave the composer with the message
   (as `QueuedContextPart`s on the queue item), the server or the VS Code
@@ -2124,12 +2130,18 @@ its submodules' links already read through it.
   holds for an extension's review-portal address too (`urls.resolve`): only a
   paste asks the extension to convert it, and only a change request comes
   back as a chip, which opens that change request rather than the portal
-  address. A pasted link read again that now finds no item, or another one,
-  loses its earlier result, including the item a restored queued message
-  attached to it (unless another link in the text still names that item); a
-  failed read keeps it.
-  A link this composer has read before draws as its chip again wherever it reappears
-  (typed or restored), with that read.
+  address. A pasted link read again that now finds no item or another one
+  drops its earlier pasted-link entry from `referenceLinks`. A failed read drops
+  it only for a tracker link; a repository link keeps its earlier result. A
+  fulfilled re-read also drops any restored queued change request attached to
+  that portal link in `linkedReferenceDrafts` unless another link in the text
+  still names that item, while a failed read leaves restored queued change
+  requests untouched. Disconnecting a tracker account or site in
+  `useTrackerAuthStore` immediately prunes matching `tracker-item` entries from
+  `referenceLinks`, refuses paste reads that were in flight when their site or
+  workspace account disconnected, even if another account is current by then, and omits disconnected tracker items when building outgoing prompt
+  context. A link this composer has read before draws as its chip again wherever
+  it reappears while its account stays connected.
 - An item attached any other way (the issue, PR and tracker pickers, an
   extension's `attach`, a handed-over or restored item, a shared page) is its
   link in the text too: the draft keeps the item (`linkedReferenceDrafts.ts`),

@@ -127,6 +127,7 @@ export type ListCache<T> = {
     loadMore: (key: string) => void;
     read: (key: string) => CachedList<T> | null;
     subscribe: (key: string, listener: Listener) => () => void;
+    forget: (picked: (key: string) => boolean) => void;
     clear: () => void;
 };
 
@@ -154,6 +155,7 @@ const mergeFirstPage = <T,>(
 
 export function createListCache<T>(keyOf: ItemKey<T>, limit = 40, now: () => number = Date.now): ListCache<T> {
     const store = new KeyedStore<ListRecord<T>>(limit);
+    let lastGeneration = 0;
 
     const update = (key: string, record: ListRecord<T>, patch: Partial<ListRecord<T>>) => {
         store.set(key, { ...record, ...patch });
@@ -166,7 +168,7 @@ export function createListCache<T>(keyOf: ItemKey<T>, limit = 40, now: () => num
             return Promise.resolve();
         }
         const keepsPages = !options?.force && existing?.status === 'ready' && existing.pageReads.length > 1;
-        const generation = (existing?.generation ?? 0) + (keepsPages ? 0 : 1);
+        const generation = keepsPages ? existing.generation : (lastGeneration += 1);
         store.set(key, existing
             ? { ...existing, refreshing: true, loadingMore: keepsPages && existing.loadingMore, generation, fetchPage }
             : {
@@ -272,6 +274,7 @@ export function createListCache<T>(keyOf: ItemKey<T>, limit = 40, now: () => num
         loadMore,
         read: (key) => store.get(key) ?? null,
         subscribe: (key, listener) => store.subscribe(key, listener),
+        forget: (picked) => store.forget(picked),
         clear: () => store.clear(),
     };
 }

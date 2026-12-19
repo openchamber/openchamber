@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
+import { useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
+
 import type { ComposerReference } from './composerReferences';
 import {
     resolveComposerReferenceHandoffTarget,
@@ -24,6 +26,7 @@ const draft = (workDraftId = 'draft-a', runtimeKey = 'runtime-a') => ({ kind: 'd
 
 describe('pending composer references', () => {
     beforeEach(() => {
+        useTrackerAuthStore.getState().resetForRuntimeSwitch();
         usePendingComposerReferences.setState({ pending: [] });
     });
 
@@ -91,6 +94,45 @@ describe('pending composer references', () => {
         usePendingComposerReferences.getState().push([issue(221)], { kind: 'session', sessionId: 'session-a' });
         expect(usePendingComposerReferences.getState().consume(draft())).toEqual([]);
         expect(numbers(usePendingComposerReferences.getState().consume({ kind: 'session', sessionId: 'session-a' }))).toEqual([221]);
+    });
+
+    test('disconnecting Site A prunes pending Site A tracker handoffs while keeping Site B', () => {
+        const siteA = 'https://a.example.com';
+        const siteB = 'https://b.example.com';
+        const accountA = { id: `${siteA}:u-a`, name: 'Alice', instance: siteA, current: false, status: 'valid' as const };
+        const accountB = { id: `${siteB}:u-b`, name: 'Bob', instance: siteB, current: true, status: 'valid' as const };
+        useTrackerAuthStore.getState().setStatus('ext-jira', {
+            connected: true,
+            account: accountB,
+            accounts: [accountA, accountB],
+        });
+        const chipA: ComposerReference = {
+            kind: 'tracker-item',
+            provider: 'ext-jira',
+            identifier: 'PROJ-1',
+            instance: siteA,
+            title: 'Project 1',
+            url: `${siteA}/browse/PROJ-1`,
+            contextText: 'Tracker context PROJ-1',
+        };
+        const chipB: ComposerReference = {
+            kind: 'tracker-item',
+            provider: 'ext-jira',
+            identifier: 'OPS-2',
+            instance: siteB,
+            title: 'Ops 2',
+            url: `${siteB}/browse/OPS-2`,
+            contextText: 'Tracker context OPS-2',
+        };
+
+        usePendingComposerReferences.getState().push([chipA, chipB], draft());
+        useTrackerAuthStore.getState().setStatus('ext-jira', {
+            connected: true,
+            account: accountB,
+            accounts: [accountB],
+        });
+
+        expect(usePendingComposerReferences.getState().consume(draft())).toEqual([chipB]);
     });
 });
 
