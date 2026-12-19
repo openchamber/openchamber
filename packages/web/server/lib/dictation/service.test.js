@@ -114,5 +114,50 @@ describe('dictation model choice', () => {
     expect(status.activeModel).toBe('parakeet-ultra-int8');
     expect(status.available).toBe(true);
   });
+
+  it('hands over an installed model before the worker loads it and still recovers from corrupt files', async () => {
+    const modelId = 'parakeet-ultra-int8';
+    await installModel(modelsDir, modelId);
+    let failLoad;
+    const createSession = vi.spyOn(DictationWorkerClient.prototype, 'createSession')
+      .mockReturnValue(new Promise((_, reject) => { failLoad = reject; }));
+    try {
+      const { session } = await service.createSttSession({ provider: 'local', localModel: modelId, localVocabulary: 'composer' });
+      expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ modelId, vocabulary: 'composer' }), expect.anything());
+      const failure = new Promise((resolve) => session.on('error', resolve));
+      failLoad(new Error('Protobuf parsing failed'));
+      expect(await failure).toMatchObject({ retryable: true, reasonCode: 'model_corrupt' });
+      expect((await service.getStatus({ provider: 'local', localModel: modelId })).available).toBe(false);
+    } finally {
+      createSession.mockRestore();
+    }
+  });
+
+  it('loads the current build when the earlier one is replaced during loading', async () => {
+    const modelId = 'parakeet-ultra-int8';
+    const { extractedDir, replacesDirs: [earlierBuild] } = getLocalSttModelSpec(modelId);
+    await installModel(modelsDir, modelId, earlierBuild);
+    const download = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', download);
+    const createSession = vi.spyOn(DictationWorkerClient.prototype, 'createSession')
+      .mockImplementationOnce(async () => {
+        await vi.waitFor(() => expect(download).toHaveBeenCalled());
+        await installModel(modelsDir, modelId);
+        throw new Error('files are gone');
+      })
+      .mockResolvedValueOnce({ sessionId: 's1', requiredSampleRate: 16000 });
+    const commit = vi.spyOn(DictationWorkerClient.prototype, 'commitSession').mockReturnValue(undefined);
+    try {
+      const { session } = await service.createSttSession({ provider: 'local', localModel: modelId });
+      session.commit();
+      await vi.waitFor(() => expect(commit).toHaveBeenCalledWith('s1'));
+      expect(createSession.mock.calls.map(([config]) => path.basename(config.modelDir))).toEqual([earlierBuild, extractedDir]);
+      session.close();
+    } finally {
+      createSession.mockRestore();
+      commit.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
