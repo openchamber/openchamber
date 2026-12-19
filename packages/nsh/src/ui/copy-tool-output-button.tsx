@@ -58,7 +58,7 @@ export function CopyToolOutputButton(props: CopyToolOutputButtonProps) {
           class="h-6 w-6 rounded-md bg-surface-elevated/80 text-muted-foreground hover:text-foreground"
           onPress={() => void copy()}
         >
-          <Icon testID={props.testID ? `${props.testID}-icon` : undefined} name={copied() ? "check" : "file-copy"} class="h-3.5 w-3.5" />
+          <Icon testID={props.testID ? `${props.testID}-icon` : undefined} name={copied() ? "check" : "file-copy"} />
         </Button>
       </View>
     );
