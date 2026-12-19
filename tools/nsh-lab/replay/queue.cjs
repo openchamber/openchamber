@@ -56,7 +56,7 @@ function createQueue({time=clock(),data=fork(baseData),dir,broadcast=()=>{},app}
   const {createMessageQueueRuntime}=load(web+'message-queue/runtime.ts');
   const {registerMessageQueueRoutes}=load(web+'message-queue/routes.ts');
   const runtime=createMessageQueueRuntime({
-    dataDir:dir||'/memory',broadcastGlobalUiEvent:broadcast,now:time.now,isDeliveryHeld:()=>true,
+    globalEventHub:{isConnected:()=>true},dataDir:dir||'/memory',broadcastGlobalUiEvent:broadcast,now:time.now,isDeliveryHeld:()=>true,
     buildOpenCodeUrl:missing('dispatch'),getOpenCodeAuthHeaders:missing('auth'),fetchImpl:missing('fetch')
   });
   const fast=app?null:router();

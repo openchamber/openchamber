@@ -13,7 +13,7 @@ def main():
         env=dict(os.environ,NSH_LAB_STORE=str(store))
         def lab(*args):
             return json.loads(subprocess.check_output([root.parent/"lab",*args],env=env))
-        lab("base","ad80162f4a9542c5c01107b6ef5556d1a036c0e0",DEFAULT)
+        lab("base","e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4",DEFAULT)
         preview=lab("preview","--baseline")
         run=preview["run"]
         rows=[]

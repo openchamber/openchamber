@@ -29,23 +29,23 @@ case ${1:-help} in
       export CAUSE_VERIFY=1
       node src/causes/plan.mjs "$box" "$@"
     fi
-    ln -s "$root"/{base-ad80162f,generated,web} "$box/"
+    ln -s "$root"/{base-e48fb08b,generated,web} "$box/"
     cd "$box"
-    bash src/stage "$PWD/base-ad80162f" "$PWD/work"
+    bash src/stage "$PWD/base-e48fb08b" "$PWD/work"
     for pkg in account-core web; do
       mkdir "work/packages/$pkg"
-      cp -r "base-ad80162f/packages/$pkg"/{src,tsconfig*.json,package.json} "work/packages/$pkg/"
+      cp -r "base-e48fb08b/packages/$pkg"/{src,tsconfig*.json,package.json} "work/packages/$pkg/"
       dep="$deps/packages/$pkg/node_modules"
       if [[ -d $dep ]]; then ln -s "$dep" "work/packages/$pkg/"; fi
     done
-    ln -s "$PWD/base-ad80162f/packages/web/server" work/packages/web/server
-    cp -r base-ad80162f/packages/nsh/harness work/packages/nsh/
+    ln -s "$PWD/base-e48fb08b/packages/web/server" work/packages/web/server
+    cp -r base-e48fb08b/packages/nsh/harness work/packages/nsh/
     chmod -R u+w work/packages/nsh/harness
     if [[ -z ${CAUSE_VERIFY:-} ]]; then
       node -e 'const all=require(process.argv[1]);require("fs").writeFileSync("selection.json",JSON.stringify(all.filter(g=>["form-dock","permission-dock","behavior-page","agents-page"].includes(g.unit))))' "$root/$GALLERY_BUILD/compiled/selection.json"
     else
       mkdir work/packages/nsh/units
-      cp -r base-ad80162f/packages/nsh/units/{font-artifact,theme-backdrop,use-reference-image-preview,git-settings,markdown-media,media-artifact,tunnel-settings,walkthrough-hunk-run} work/packages/nsh/units/
+      cp -r base-e48fb08b/packages/nsh/units/{font-artifact,theme-backdrop,use-reference-image-preview,git-settings,markdown-media,media-artifact,tunnel-settings,walkthrough-hunk-run} work/packages/nsh/units/
     fi
     node src/generate.mjs
     node src/causes/experiment.mjs 2>"$CAUSE_OUT/errors.log" || { head -8 "$CAUSE_OUT/errors.log" | cut -c1-210; exit 1; }

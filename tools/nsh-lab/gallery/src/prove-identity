@@ -12,19 +12,19 @@ ln -s "$root/evidence" evidence
 # copies of source and runtime trees instead of modifying any shared bytes.
 cp -r "$root/web" .
 for p in ui/src nsh/src nsh/harness nsh/reference sdk/src account-core/src web/src; do
-  mkdir -p "base-ad80162f/packages/$(dirname "$p")"
-  cp -r "$root/base-ad80162f/packages/$p" "base-ad80162f/packages/$p"
+  mkdir -p "base-e48fb08b/packages/$(dirname "$p")"
+  cp -r "$root/base-e48fb08b/packages/$p" "base-e48fb08b/packages/$p"
 done
-ln -s "$root/base-ad80162f/packages/nsh/units" base-ad80162f/packages/nsh/units
-ln -s "$root/base-ad80162f/packages/web/server" base-ad80162f/packages/web/server
-cp "$root/base-ad80162f"/{postcss.config.js,bun.lock} base-ad80162f/
-cp "$root/base-ad80162f/packages/nsh/nsh.json" base-ad80162f/packages/nsh/
-chmod -R u+w base-ad80162f web
+ln -s "$root/base-e48fb08b/packages/nsh/units" base-e48fb08b/packages/nsh/units
+ln -s "$root/base-e48fb08b/packages/web/server" base-e48fb08b/packages/web/server
+cp "$root/base-e48fb08b"/{postcss.config.js,bun.lock} base-e48fb08b/
+cp "$root/base-e48fb08b/packages/nsh/nsh.json" base-e48fb08b/packages/nsh/
+chmod -R u+w base-e48fb08b web
 verify(){
   node --input-type=module -e 'import {validate,snapshot} from "./src/identity.mjs";console.log(validate(".",snapshot())?"current":"stale")'
 }
 [[ $(verify) = current ]]
-for f in base-ad80162f/packages/nsh/src/ui/timeline-dialog.tsx base-ad80162f/packages/ui/src/components/chat/TimelineDialog.tsx base-ad80162f/packages/nsh/src/ui/scrollable-overlay.tsx web/*/*.wasm; do
+for f in base-e48fb08b/packages/nsh/src/ui/timeline-dialog.tsx base-e48fb08b/packages/ui/src/components/chat/TimelineDialog.tsx base-e48fb08b/packages/nsh/src/ui/scrollable-overlay.tsx web/*/*.wasm; do
   size=$(stat -c %s "$f")
   printf x >> "$f"
   [[ $(verify) = stale ]]

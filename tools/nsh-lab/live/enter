@@ -1,0 +1,36 @@
+#!/bin/bash
+# Run a command as the same user in private network, process and IPC namespaces, with only loopback and no
+# privileges, seeing the folders named before `--` as read-only:
+#   enter ALIAS_TARGET [READ_ONLY_FOLDER ...] -- NAME=VALUE ... COMMAND [ARGUMENT ...]
+# The command's environment holds only the named values and LAB_ALIAS, a short path to ALIAS_TARGET.
+# Bubblewrap does it where the machine lets a user make a namespace. Ubuntu's AppArmor forbids that by default;
+# there passwordless `sudo unshare` makes the same namespaces and drops every privilege before the command starts.
+set -euo pipefail
+target=$1
+shift
+folders=()
+while [[ $1 != -- ]]; do folders+=("$1"); shift; done
+shift
+drop=(/usr/bin/setpriv --no-new-privs)
+box=(/usr/bin/bwrap --unshare-user --uid "$(id -u)" --gid "$(id -g)" --unshare-pid --unshare-net --unshare-ipc
+  --die-with-parent --new-session --cap-drop ALL --bind / / --proc /proc --dev /dev)
+if "${drop[@]}" "${box[@]}" -- /bin/true 2>/dev/null; then
+  for folder in "${folders[@]}"; do box+=(--ro-bind "$folder" "$folder"); done
+  exec "${drop[@]}" "${box[@]}" --symlink "$target" /dev/nsh-live --chdir "$PWD" -- \
+    /usr/bin/env -i LAB_ALIAS=/dev/nsh-live "$@"
+fi
+# shellcheck disable=SC2016
+exec sudo -n /usr/bin/unshare --mount --net --pid --ipc --mount-proc --fork --kill-child /bin/bash -euc '
+  uid=$1 gid=$2 target=$3 count=$4
+  shift 4
+  ip link set lo up
+  mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
+  ln -s "$target" /dev/shm/nsh-live
+  for ((i = 0; i < count; i++)); do
+    mount --bind "$1" "$1"
+    mount -o remount,bind,ro "$1"
+    shift
+  done
+  exec /usr/bin/setsid --wait /usr/bin/setpriv --reuid="$uid" --regid="$gid" --init-groups --no-new-privs \
+    --inh-caps=-all --ambient-caps=-all --bounding-set=-all /usr/bin/env -i LAB_ALIAS=/dev/shm/nsh-live "$@"
+' enter "$(id -u)" "$(id -g)" "$target" "${#folders[@]}" "${folders[@]}" "$@"

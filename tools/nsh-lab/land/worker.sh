@@ -263,6 +263,22 @@ verify() {
   echo "verified $commit"
 }
 
+# The edit loop opens on the branch tip. A newer landing replaces a seal that still runs.
+seal_loop() {
+  local loop=${L%/*}/nsh-loop new
+  new=$(mktemp -d "$loop/.kit.XXXXXX") || return 0
+  git -C "$L/repo" archive "$commit:tools/nsh-lab/loop" | tar x -C "$new"
+  git -C "$L/repo" show "$commit:tools/nsh-lab/land/build" > "$L/build.new"
+  chmod 700 "$L/build.new"
+  mv "$L/build.new" "$L/build"
+  rsync -a --delete "$new/" "$loop/kit/"
+  rm -rf "$new"
+  export XDG_RUNTIME_DIR=/run/user/$UID
+  systemctl --user stop nsh-loop-tip.service 2>/dev/null || true
+  systemd-run --user --quiet --collect --unit=nsh-loop-tip --slice=nshbuilds.slice -p "StandardOutput=file:$loop/seal.log" -p "StandardError=file:$loop/seal.log" \
+    python3 -B "$loop/kit/worker.py" seal "$commit"
+}
+
 check_site() { printf '%s  %s\n' "$2" "$1" | sha256sum --strict --quiet -c - && (cd "$3" && sha256sum --strict --quiet -c "$1"); }
 
 publish() {
@@ -295,6 +311,7 @@ PY
   mv -Tf "$stage/manifest" site.web-files.sha256
   find generations -mindepth 2 -maxdepth 2 -name receipt.json -printf '%T@ %h\n' | sort -rn | tail -n +6 | cut -d' ' -f2- \
     | { grep -Fxv "$target" || true; } | xargs -r rm -rf --
+  seal_loop || echo "The edit loop stays on the older tip; see nsh-loop/seal.log"
   echo "published $commit"
 }
 

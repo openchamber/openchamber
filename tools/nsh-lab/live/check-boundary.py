@@ -44,8 +44,7 @@ if args.linux:
     uid, gid = str(os.getuid()), str(os.getgid())
     command = [*boundary, "inside", uid, gid, os.readlink("/proc/self/ns/net"), os.readlink("/proc/self/ns/pid")]
     assert subprocess.run(command, capture_output=True).returncode != 0
-    subprocess.run(["/usr/bin/setpriv", "--no-new-privs", "/usr/bin/bwrap", "--unshare-user", "--uid", uid,
-                    "--gid", gid, "--unshare-pid", "--unshare-net", "--unshare-ipc", "--die-with-parent",
-                    "--new-session", "--cap-drop", "ALL", "--ro-bind", "/", "/", "--proc", "/proc",
-                    "--dev", "/dev", "--", *command], check=True, timeout=10)
+    subprocess.run([str(here / "enter"), str(here), str(here), "--", *command], check=True, timeout=20)
+    writable = [str(here / "enter"), str(here), str(here), "--", "/usr/bin/touch", str(here / "written")]
+    assert subprocess.run(writable, capture_output=True, timeout=20).returncode != 0, "Read-only folder is writable"
     print("Namespace: worker UID, no privileges, loopback only")

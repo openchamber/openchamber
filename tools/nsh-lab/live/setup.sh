@@ -4,13 +4,13 @@ umask 077
 cd "$(dirname "$0")"
 p=${NSH_PROOF:-$(python3 ../integration/machine.py local proof)}
 base=${NSH_LAB_SOURCE:-$(python3 ../integration/machine.py local base)}
-ref=$p/inputs/seal-chat/proofs/ref-ad80162f
-fixed=$p/inputs/seal-final/archive/ad80162f
+ref=$p/inputs/seal-chat/proofs/ref-e48fb08b
+fixed=$p/inputs/seal-final/archive/e48fb08b
 check() { test "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" || { echo "identity mismatch: $1" >&2; exit 1; }; }
-check "$fixed/logs/web-files.sha256" ab629b80a10086afbe0e496ee65cee15cc13fa2590423662a1f001f28af2f5f4
+check "$fixed/logs/web-files.sha256" 0cb202f5a060d9f592b271ce840ea976c34296bd534d31c169f1e874a7e05afe
 (cd "$fixed/web/OpenChamber NSH Test" && sha256sum --strict --quiet -c "$fixed/logs/web-files.sha256")
 check "$p/inputs/minute-loop/live_bundle" 9cb95400102bbc701d96dbdf673928b668940a9f1dde2d27bac1b72c49107f61
-check "$ref/packages/nsh/.nsh/rust-describe/description.json" cfb2d8c9f62b98e97d63d9d567e8344a872e8d9457e06d8da62c0079e049e2ce
+check "$ref/packages/nsh/.nsh/rust-describe/description.json" b98de36a6505e1390df1891bd0b7b33ac69f44013b64a4fbc70c1da80196cd84
 dest=${1:?private scratch directory}
 mkdir -m700 "$dest"
 dest=$(realpath "$dest")

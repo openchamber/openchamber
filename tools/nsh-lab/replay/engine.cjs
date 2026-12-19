@@ -5,7 +5,7 @@ const {createRequire} = require('node:module');
 const {createHash} = require('node:crypto');
 const setting = require('./machine.cjs');
 const assert = require('node:assert/strict');
-const tree = 'ad80162f4a9542c5c01107b6ef5556d1a036c0e0';
+const tree = 'e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4';
 const deps = setting('deps');
 if (!fs.existsSync(path.join(deps,'packages/ui/node_modules/happy-dom'))) throw Error('Expected prepared UI dependencies at local.deps');
 const dep = createRequire(path.resolve(deps,'packages/ui/package.json'));
@@ -23,7 +23,7 @@ function observe(edit){
   instrument=edit;
   programs.clear();
 }
-const ui = 'packages/ui/src/', nsh = 'packages/nsh/src/', web = 'packages/web/server/lib/';
+const ui = 'packages/ui/src/', nsh = 'packages/nsh/src/', web = 'packages/web/server/lib/', sdk = /^@openchamber\/sdk(\/schemas)?$/;
 const missing = (name) => () => {throw Error(`Outside replay scenario: ${name}`)};
 
 // Only ComposerHost needs a slice: its policy and submit callback live inside the JSX.
@@ -48,7 +48,7 @@ function slices(file, text) {
   if (file.endsWith('ComposerHost.tsx')) {
     const attribute = one(n => n.type === 'JSXAttribute' && n.name.name === 'onSend' && n.value.expression?.type === 'ArrowFunctionExpression');
     const disabled = one(n => n.type === 'JSXAttribute' && n.name.name === 'sendDisabled');
-    return `export function primary({props,choices,busy,drafts,key,btwOn,btwActive,prompt,parseSlashCommand,guestRouteFor}) {
+    return `export function primary({props,choices,drafts,key,btwOn,btwActive,followUp,sessionFolder,chatActionUnavailable,isFirstSendPending,sessionCommandOf,composerMode,IS_MOBILE,parseSlashCommand,guestRouteFor}) {
       const ${variable('blocked')};
       return {send: ${attribute.slice(attribute.indexOf('{')+1,-1)}, disabled:()=>(${disabled.slice(disabled.indexOf('{')+1,-1)})};
     }`;
@@ -105,11 +105,12 @@ function realm(time, ports={}) {
     loaded.set(file,mod);
     function resolve(id) {
       if (Object.hasOwn(ports,id)) return ports[id];
-      if (['react','zustand','zustand/middleware','zod','path','os'].includes(id)) return dep(id);
+      if (['react','zustand','zustand/middleware','zod','path','os','clsx','tailwind-merge','fuse.js'].includes(id)) return dep(id);
       let name = id.startsWith('@/') ? ui+id.slice(2) :
+        sdk.test(id) ? 'packages/sdk/src/'+(id.split('/')[2]??'index') :
         id.startsWith('.') ? path.posix.join(path.posix.dirname(file),id) : null;
       if (!name) throw Error(`Unbound ${id} from ${file}`);
-      name = name.replace(/\.js$/,'')+'.ts';
+      name = name.replace(/\.[jt]s$/,'')+'.ts';
       if (name===web+'dispatch-results/runtime.ts') name=web+'dispatch-results/message.ts';
       return load(name);
     }

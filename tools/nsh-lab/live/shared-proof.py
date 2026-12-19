@@ -33,11 +33,11 @@ original=(base/file).read_text()
 def compose(*flags):
     return json.loads(subprocess.check_output([lab,'--store',store,*flags],text=True))
 if not args.reuse:
-    compose('base','ad80162f',base)
+    compose('base','e48fb08b',base)
 def client(i):
     runfile=work/f'{i}.json'
     title=f'Author-{i:02d}'
-    changed=original.replace('{title}</Text>','{"'+title+' " + title}</Text>')
+    changed=original.replace('{title()}</Text>\n        <If','{"'+title+' " + title()}</Text>\n        <If')
     if not runfile.exists():
         path=work/title/file
         path.parent.mkdir(parents=True,exist_ok=True)

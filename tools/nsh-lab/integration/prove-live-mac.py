@@ -38,9 +38,9 @@ def main():
 
     source = Path(invoke("exact-source", [LAB, "shared", "get", DOCK, "--into", evidence]).strip())
     original = source.read_text()
-    assert original.count("{title}</Text>") == 1
+    assert original.count("{title()}</Text>\n        <If") == 1
     source.write_text(original.replace("text-[12.5px] leading-[18px]", "text-[12.6px] leading-[18px]")
-                      .replace("{title}</Text>", '{"Mac preview proof: " + title}</Text>'))
+                      .replace("{title()}</Text>\n        <If", '{"Mac preview proof: " + title()}</Text>\n        <If'))
     command = [*commands, "serve", "--versions", "1", "--idle-seconds", "120", "--file", DOCK]
     with (evidence / "serve.log").open("wb") as log:
         started = monotonic()

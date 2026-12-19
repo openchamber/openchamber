@@ -145,7 +145,7 @@ def shared_command(args):
     if args.command == "init":
         author = author_for("init")
         info = json.loads(require_output(invoke(bb_command("init", key), capture=True)))
-        print(f"Shared ad80162f lab ready for {author}. Base {info['digest'][:12]}.", file=sys.stderr)
+        print(f"Shared e48fb08b lab ready for {author}. Base {info['digest'][:12]}.", file=sys.stderr)
         print(author)
         return 0
     if args.command == "get":

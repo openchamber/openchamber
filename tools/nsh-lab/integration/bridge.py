@@ -18,7 +18,7 @@ from compose import (
     LabError, Store, atomic_write, digest, encoded, hierarchy_conflicts, materialize, read_json,
     read_preview, relpath, remove_tree, runtime_env, verify_snapshot,
 )
-from machine import setting
+from machine import setting, ssh_options
 from ssh_session import session_command
 
 
@@ -44,9 +44,9 @@ class ProofHosts(Mapping):
         return setting(role, "ssh")
 
 
-BASE = "ad80162f4a9542c5c01107b6ef5556d1a036c0e0"
+BASE = "e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4"
 HOSTS = ProofHosts()
-SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
+SSH = ["ssh", *ssh_options(), "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
        "-o", "ControlPath=none", "-o", "ConnectTimeout=10"]
 MAX_TRANSFER = 32 * 1024 * 1024
 ROOT = Path(__file__).resolve().parent
@@ -62,7 +62,7 @@ def export(argument, blobs):
     run, report, source, after = read_preview(argument, materialize_source=False)
     base = report["base"]
     if base["label"] != BASE:
-        raise LabError("the remote proof VMs use the sealed ad80162f base")
+        raise LabError("the remote proof VMs use the sealed e48fb08b base")
     store = Store(run.parent.parent)
     before = store.manifest(base)
     changes = {path: after.get(path) for path in set(before) | set(after) if before.get(path) != after.get(path)}

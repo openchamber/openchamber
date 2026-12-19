@@ -18,7 +18,7 @@ const inputs=['logs/web-files.sha256',setting('bundle'),dep+'/bun.lock',dep+'/pa
 const pinned=JSON.parse(fs.readFileSync('logs/resources.json'));
 const portable=Object.fromEntries(Object.entries(pinned).map(([file,value])=>[
   file===setting('bundle')?'bundle':file.startsWith(dep+'/')?'deps/'+file.slice(dep.length+1):file,value]));
-if(createHash('sha256').update(JSON.stringify(portable,null,2)+'\n').digest('hex')!=='51cc13a7e35ed9c585e1778fc91f3044e4e5702ffa1e81420b666abcd090b4ef')throw Error('Untrusted gallery resources');
+if(createHash('sha256').update(JSON.stringify(portable,null,2)+'\n').digest('hex')!=='7a372f3eaa71adac45eba9c8d9a7c0e0b5ae7c3a52b8132b6081c7291e5cfe6e')throw Error('Untrusted gallery resources');
 function verify(list,manifest){
   for(const f of list)if(hash(f)!==manifest[f])throw Error(`Unverified resource ${f}`);
 }

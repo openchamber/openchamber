@@ -72,14 +72,14 @@ def relocate(root):
         (lab / "integration").mkdir(parents=True)
         shutil.copy(original / "integration/machine.py", lab / "integration")
         shutil.copytree(original / "gallery/src", gallery / "src")
-        for name in ("web", "generated", "base-ad80162f/packages/nsh/units"):
+        for name in ("web", "generated", "base-e48fb08b/packages/nsh/units"):
             (gallery / name).mkdir(parents=True)
         for name in ("nsh/src", "nsh/harness", "nsh/reference/react", "account-core/src", "ui/src", "sdk/src", "web/src"):
-            (gallery / "base-ad80162f/packages" / name).mkdir(parents=True)
+            (gallery / "base-e48fb08b/packages" / name).mkdir(parents=True)
         for name in ("bun.lock", "postcss.config.js", "packages/nsh/nsh.json"):
-            (gallery / "base-ad80162f" / name).touch()
+            (gallery / "base-e48fb08b" / name).touch()
         (lab / "convert").touch(mode=0o700)
-        fields = dict(root=str(lab), base=str(gallery / "base-ad80162f"), deps=str(lab / "deps"),
+        fields = dict(root=str(lab), base=str(gallery / "base-e48fb08b"), deps=str(lab / "deps"),
                       bundle=str(lab / "convert"), chrome=str(lab / "convert"))
         config = root / "map.json"
         config.write_text(json.dumps(dict(local="gallery", machines=dict(gallery=fields))))

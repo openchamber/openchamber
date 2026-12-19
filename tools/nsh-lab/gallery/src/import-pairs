@@ -18,21 +18,21 @@ GALLERY_SEAL=$(node src/identity.mjs snapshot)
 export GALLERY_SEAL
 node --disable-warning=ExperimentalWarning src/import.mjs "$box" "$@"
 cp -r src "$box/"
-ln -s "$PWD"/{base-ad80162f,web,generated} "$box/"
+ln -s "$PWD"/{base-e48fb08b,web,generated} "$box/"
 cd "$box"
-bash src/stage "$PWD/base-ad80162f" "$PWD/work"
+bash src/stage "$PWD/base-e48fb08b" "$PWD/work"
 ln -s "$PWD/work/packages/ui/node_modules" work/packages/nsh/reference/react/node_modules
-cp -r base-ad80162f/packages/nsh/harness work/packages/nsh/
+cp -r base-e48fb08b/packages/nsh/harness work/packages/nsh/
 mkdir work/packages/nsh/units
-cp -r base-ad80162f/packages/nsh/units/{font-artifact,theme-backdrop,use-reference-image-preview,git-settings,markdown-media,media-artifact,tunnel-settings,walkthrough-hunk-run} work/packages/nsh/units/
+cp -r base-e48fb08b/packages/nsh/units/{font-artifact,theme-backdrop,use-reference-image-preview,git-settings,markdown-media,media-artifact,tunnel-settings,walkthrough-hunk-run} work/packages/nsh/units/
 for pkg in account-core web; do
   mkdir "work/packages/$pkg"
-  cp -r "base-ad80162f/packages/$pkg"/{src,tsconfig*.json,package.json} "work/packages/$pkg/"
+  cp -r "base-e48fb08b/packages/$pkg"/{src,tsconfig*.json,package.json} "work/packages/$pkg/"
   dep="$deps/packages/$pkg/node_modules"
   if [[ -d $dep ]]; then ln -s "$dep" "work/packages/$pkg/"; fi
 done
-ln -s "$PWD/base-ad80162f/packages/web/server" work/packages/web/server
-ln -s "$PWD/base-ad80162f/packages/web/public" work/packages/web/public
+ln -s "$PWD/base-e48fb08b/packages/web/server" work/packages/web/server
+ln -s "$PWD/base-e48fb08b/packages/web/public" work/packages/web/public
 chmod -R u+w work/packages/nsh/harness
 node src/generate.mjs
 node src/build.mjs >"$out/build.log" 2>&1 || { grep -E 'failed|resolve|Error|not exported|ENOENT' "$out/build.log" | cut -c1-220 | head -6; exit 2; }

@@ -112,7 +112,7 @@ def check(c):c.verify(call(*c.args,'status')['versions'][0],c.version)
 safety()
 assert subprocess.check_output([cli,'live','host-status']).startswith(b'No live host')
 if not (store/'base.json').exists():
-    call('--store',store,'base','ad80162f',base)
+    call('--store',store,'base','e48fb08b',base)
 authors=[Author(i) for i in range(1,51)]
 assert len({c.candidate for c in authors})==50
 print('50 previews',flush=True)

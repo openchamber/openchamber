@@ -27,7 +27,7 @@ from paths import base as DEFAULT
 cache = state/"cache"
 SCOPE = "nsh-core layout and mount only"
 CORE_CRATE_TYPE = "bin"
-BASE_MANIFEST="9ce5351f41e2bb458731af5a9ec4f617d7a5f43e8a6bbb0046581fec2ee8c6c6"
+BASE_MANIFEST="4857ccdf04d7a4b0142a80b07a637bfe88ef5fc37fb2a4f2d930bc5f3c3adc92"
 
 class Unsupported(ValueError):
     pass

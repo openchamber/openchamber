@@ -166,27 +166,27 @@ if args.command=='trial':
 if validator:
     if not os.getenv('NSH_LAB_RUN') or not os.getenv('NSH_LAB_CANDIDATE'):
         parser.error('Validator needs NSH_LAB_RUN and NSH_LAB_CANDIDATE. For interactive use: lab live prove.')
-    targets={'packages/nsh/src/ui/form-dock.tsx':('title','Questions'),
-             'packages/nsh/src/ui/form-field-control.tsx':('label','Retry limit')}
+    targets={'packages/nsh/src/ui/form-dock.tsx':('title','\n        <If','Questions'),
+             'packages/nsh/src/ui/form-field-control.tsx':('label','','Retry limit')}
     checked=[]
     expected={}
     if os.getenv('NSH_LAB_BASE_SOURCE') and os.getenv('NSH_LAB_CHANGED_PATHS'):
         base=Path(os.environ['NSH_LAB_BASE_SOURCE'])
         changed=json.loads(Path(os.environ['NSH_LAB_CHANGED_PATHS']).read_text())
-        for path,(var,original) in targets.items():
+        for path,(var,tail,original) in targets.items():
             if path not in changed or not (base/path).is_file() or not (source/path).is_file():
                 continue
             old=(base/path).read_bytes().decode()
             new=(source/path).read_bytes().decode()
-            anchor='{'+var+'}</Text>'
+            anchor='{'+var+'()}</Text>'+tail
             if old.count(anchor)!=1:
                 continue
             before,after=old.split(anchor)
-            suffix='</Text>'+after
+            suffix='</Text>'+tail+after
             if not new.startswith(before) or not new.endswith(suffix):
                 continue
             expr=new[len(before):-len(suffix)]
-            match=re.fullmatch(r'\{"([A-Za-z0-9 :!_-]{1,50})" \+ '+var+r'\}',expr)
+            match=re.fullmatch(r'\{"([A-Za-z0-9 :!_-]{1,50})" \+ '+var+r'\(\)\}',expr)
             if match and match[1].strip():
                 expected[var]=match[1]+original
                 checked.append(path)

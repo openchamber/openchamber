@@ -62,7 +62,7 @@ export async function proveRegions({covered,report,c,exercise}){
         const old=path.join(base,p),fresh=path.join(source,p),target=path.join(work,p);
         for(const f of [old,fresh,target])if(!fs.lstatSync(f).isFile())throw Error('not a regular file');
         const before=fs.readFileSync(old,'utf8'),after=fs.readFileSync(fresh,'utf8');
-        if(before!==fs.readFileSync(path.join('base-ad80162f',p),'utf8')||after!==fs.readFileSync(target,'utf8'))throw Error('baseline or staged content mismatch');
+        if(before!==fs.readFileSync(path.join('base-e48fb08b',p),'utf8')||after!==fs.readFileSync(target,'utf8'))throw Error('baseline or staged content mismatch');
         if((fs.statSync(old).mode&0o111)!==(fs.statSync(fresh).mode&0o111))throw Error('mode changed');
         const spans=regions(before,after);
         let edited=after;

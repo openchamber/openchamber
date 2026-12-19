@@ -24,7 +24,7 @@ the lab. The client needs `capture.ssh` and `capture.root`. SSH uses the
 host alias and the worker reads its own map. On the worker set `local` to
 the entry with these absolute paths:
 
-* `root` points to the installed lab. `base` is the sealed `ad80162f` tree.
+* `root` points to the installed lab. `base` is the sealed `e48fb08b` tree.
 * `proof` holds private state under `nsh-lab/capture/ROOT_HASH`. Keep it outside the
   checkout. The worker account must own it.
 * `reactRef` points to the prepared React reference with workspace

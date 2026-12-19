@@ -18,7 +18,7 @@ function digest(files){
 }
 export function snapshot(){
   cache.clear();
-  const base='base-ad80162f';
+  const base='base-e48fb08b';
   const files=['nsh/src','nsh/reference/react','nsh/harness','ui/src','account-core/src','sdk/src','web/src'].flatMap(dir=>tree(`${base}/packages/${dir}`));
   files.push(...tree('generated'),...tree('web'),...['generate.mjs','build.mjs','server.mjs','chrome.mjs','wide.mjs','fast.mjs','fixture.mjs','catalog.mjs','render-import.mjs','stage','identity.mjs','import-pairs'].map(f=>'src/'+f),
     `${base}/bun.lock`,`${base}/postcss.config.js`,`${base}/packages/nsh/nsh.json`,process.execPath,
@@ -32,7 +32,7 @@ export function validate(dir,expected){
   const {key,...content}=manifest;
   if(content.version!==3||!expected||content.source!==expected||key!==sha(JSON.stringify(content)))return null;
   for(const [file,value] of Object.entries(content.deps)){
-    if(!file.includes('/node_modules/')&&!file.startsWith(setting('deps')+'/')&&!file.startsWith('base-ad80162f/'))return null;
+    if(!file.includes('/node_modules/')&&!file.startsWith(setting('deps')+'/')&&!file.startsWith('base-e48fb08b/'))return null;
     if(hash(file)!==value)return null;
   }
   return key;
@@ -48,12 +48,12 @@ if(process.argv[1]===import.meta.filename){
       const rel=path.relative(path.resolve('work'),abs);
       if(!rel.startsWith('../')){
         staged[rel]=hash(abs);
-        const origin='base-ad80162f/'+rel;
+        const origin='base-e48fb08b/'+rel;
         if(fs.existsSync(origin)&&!rel.includes('/fixtures/')&&!rel.endsWith('reference/react/main.tsx')&&!rel.endsWith('/vite.config.mjs')&&!rel.includes('/i18n/catalog')&&hash(origin)!==hash(abs))throw Error('Unexpected staged bytes: '+rel);
       }else{
-        const from=path.relative(fs.realpathSync('base-ad80162f'),abs);
+        const from=path.relative(fs.realpathSync('base-e48fb08b'),abs);
         if(from.startsWith('../')&&!abs.includes('/node_modules/'))throw Error('Unbound dependency: '+abs);
-        deps[from.startsWith('../')?abs:'base-ad80162f/'+from]=hash(abs);
+        deps[from.startsWith('../')?abs:'base-e48fb08b/'+from]=hash(abs);
       }
     }
     const source=snapshot();

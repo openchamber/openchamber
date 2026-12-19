@@ -22,7 +22,7 @@ const snapshot=async(v,expected)=>{
 }
 const region=`(()=>{const r=document.querySelector('[data-testid="composer-live-form-surface"]').getBoundingClientRect();return {x:Math.ceil(r.x),y:Math.ceil(r.y),w:Math.floor(r.width)-2,h:Math.floor(r.height)-2}})()`
 export function compare(a,b,box){
-  const {PNG}=createRequire(import.meta.url)(`${process.env.NSH_PROOF}/inputs/seal-chat/proofs/ref-ad80162f/node_modules/.bun/pngjs@5.0.0/node_modules/pngjs`)
+  const {PNG}=createRequire(import.meta.url)(`${process.env.NSH_PROOF}/inputs/seal-chat/proofs/ref-e48fb08b/node_modules/.bun/pngjs@5.0.0/node_modules/pngjs`)
   const [x,y]=[a,b].map(name=>PNG.sync.read(fs.readFileSync(`${output}/${name}.png`)))
   assert.equal(x.width,y.width)
   assert.equal(x.height,y.height)
@@ -104,7 +104,7 @@ export async function single(engine,v,count,baseline) {
   let last
   for(let n=1;n<=count;n++){
     last=`Edit ${String(n).padStart(2,'0')}`
-    await edit(dock,change(v.base.get(dock).source,'{title}</Text>','{`'+last+' ${title}`}</Text>'),'text',last+' Questions')
+    await edit(dock,change(v.base.get(dock).source,'{title()}</Text>\n        <If','{`'+last+' ${title()}`}</Text>\n        <If'),'text',last+' Questions')
     if(n===1)await p.shot('first')
   }
   const textMs=stats(receipts.map(r=>r.ms))
@@ -113,10 +113,10 @@ export async function single(engine,v,count,baseline) {
   const styled=await edit(dock,change(current(dock),'text-foreground">{`'+last,'text-primary font-bold">{`'+last),'style',last)
   assert.notEqual(styled.visible.color,receipts[0].visible.color)
   assert.notEqual(styled.visible.weight,receipts[0].visible.weight)
-  const insert=change(current(dock),'${title}`}</Text>','${title}`}</Text><Text class="text-primary text-[12px]">Added</Text>')
+  const insert=change(current(dock),'${title()}`}</Text>','${title()}`}</Text><Text class="text-primary text-[12px]">Added</Text>')
   await edit(dock,insert,'insert','Added')
-  await edit(field,change(current(field),'{label}</Text>','{`Field: ${label}`}</Text>'),'field','Field: Retry limit')
-  const event=change(current(dock),'onPress={() => step.set(i)}','onPress={() => step.set(1 - i)}')
+  await edit(field,change(current(field),'{label()}</Text>','{`Field: ${label()}`}</Text>'),'field','Field: Retry limit')
+  const event=change(current(dock),'onPress={() => step.set(index())}','onPress={() => step.set(1 - index())}')
   await edit(dock,event,'handler',last)
   const preserved=await state(p)
   const rejected=[]
@@ -129,7 +129,7 @@ export async function single(engine,v,count,baseline) {
   assert.equal(invalidation.mode,'reload-required')
   const expected=v.revision
   await p.eval(`(()=>{const w=[...document.querySelectorAll('iframe')].map(f=>f.contentWindow).find(w=>w.__ocLive);w.__danger=()=>{const el=window.__probe.el;el.value="corrupted";el.dispatchEvent(new Event('input',{bubbles:true}));throw Error("mutation")}})()`)
-  const dangerous=current(field).replace('Field: ${label}','Field: ${globalThis.__danger()}')
+  const dangerous=current(field).replace('Field: ${label()}','Field: ${globalThis.__danger()}')
   const refused=await engine.edit(i,field,dangerous,{revision:expected})
   assert.equal(refused.mode,'reload-required')
   await snapshot(v,'Field: Retry limit')

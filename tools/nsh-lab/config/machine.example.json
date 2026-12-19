@@ -11,12 +11,12 @@
     },
     "gallery": {
       "ssh": "lab-gallery", "root": "/opt/nsh-lab", "proof": "/opt/nsh-proof", "base": "/opt/nsh-base",
-      "deps": "/opt/nsh-proof/inputs/seal-chat/proofs/ref-ad80162f",
+      "deps": "/opt/nsh-proof/inputs/seal-chat/proofs/ref-e48fb08b",
       "bundle": "/opt/nsh-proof/inputs/minute-loop/live_bundle", "chrome": "/opt/nsh-proof/tools/opt/google/chrome/chrome"
     },
     "replay": {
       "ssh": "lab-replay", "root": "/opt/nsh-lab", "proof": "/opt/nsh-proof", "base": "/opt/nsh-base",
-      "deps": "/opt/nsh-proof/inputs/seal-chat/proofs/ref-ad80162f",
+      "deps": "/opt/nsh-proof/inputs/seal-chat/proofs/ref-e48fb08b",
       "chrome": "/opt/nsh-proof/tools/opt/google/chrome/chrome", "drive": "/opt/drive/bin/opencode",
       "nativeState": "/opt/native-state"
     },

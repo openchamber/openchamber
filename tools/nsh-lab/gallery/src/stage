@@ -10,7 +10,7 @@ cp -r "$base"/packages/nsh/{src,theme,tsconfig.json,nsh.json} "$work/packages/ns
 cp -r "$base"/packages/ui/{src,package.json,tsconfig*.json} "$work/packages/ui/"
 cp -r "$base"/packages/sdk/{src,package.json,tsconfig*.json} "$work/packages/sdk/"
 cp "$base"/{tsconfig.json,postcss.config.js,package.json} "$work/"
-cp -r base-ad80162f/packages/nsh/reference "$work/packages/nsh/"
+cp -r base-e48fb08b/packages/nsh/reference "$work/packages/nsh/"
 chmod -R u+w "$work"
 for d in . packages/{ui,sdk,nsh}; do
   if [[ -d "$p/$d/node_modules" ]]; then ln -s "$p/$d/node_modules" "$work/$d/"; fi

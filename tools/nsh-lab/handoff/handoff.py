@@ -34,8 +34,8 @@ from compose import (
 LIMIT = 48 * 1024 * 1024
 BASE_IDLE_SECONDS = 90
 BASE_TOTAL_SECONDS = 3600
-BASE_ARCHIVE = "base-ad80162f.tar.gz"
-BASE_ARCHIVE_SHA256 = "b7b8358aa414ce3d4cc25b2fb77e71201ff1b1138908bbb3fcbdd1a84f3658fe"
+BASE_ARCHIVE = "base-e48fb08b.tar.gz"
+BASE_ARCHIVE_SHA256 = "de79fc15c22db656a20b29639423c03d8ace30b2b52f0d7a65521a08f2e768af"
 
 
 def identifier(value, length=64):
@@ -337,7 +337,7 @@ def fetch_base(folder):
     # ._index.tsx as AppleDouble metadata and skips the file.
     with tarfile.open(archive, "r:gz") as stream:
         stream.extractall(folder)
-    return folder / "base-ad80162f"
+    return folder / "base-e48fb08b"
 
 
 def fetch(args):
@@ -346,7 +346,7 @@ def fetch(args):
     parent = private_parent(outside_checkout(args.parent.resolve(strict=True)))
     package, blobs, pin, raw = fetch_response(name(args.workspace), identifier(args.run, 32), identifier(args.candidate))
     if package["base"] != {"schema": 1, "label": SEALED_BASE, "digest": SEALED_MANIFEST}:
-        raise LabError("BB handoff does not use the sealed ad80162f base")
+        raise LabError("BB handoff does not use the sealed e48fb08b base")
     if args.base or in_bb():
         sealed = args.base or Path(setting("local", "base"))
         base = sealed.resolve(strict=True)

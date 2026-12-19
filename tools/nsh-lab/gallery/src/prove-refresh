@@ -4,5 +4,5 @@ tmp=$(mktemp -d "$PWD/probe-XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 export GALLERY_WORK="$tmp/work" GALLERY_BUNDLE="$tmp/bundle" NSH_LAB_RUN="$PWD/evidence/$1"
 mkdir -p "$NSH_LAB_RUN"
-bash src/stage "$PWD/base-ad80162f" "$GALLERY_WORK"
+bash src/stage "$PWD/base-e48fb08b" "$GALLERY_WORK"
 node src/refresh-proof.mjs

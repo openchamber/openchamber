@@ -13,7 +13,7 @@ def main():
         tmp=Path(d)
         def lab(*args):
             return json.loads(subprocess.check_output([root.parent/"lab",*args],env=dict(os.environ,NSH_LAB_STORE=str(store)),timeout=430))
-        lab("base","ad80162f4a9542c5c01107b6ef5556d1a036c0e0",DEFAULT)
+        lab("base","e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4",DEFAULT)
         base=compose.scan(DEFAULT,readonly=True)
         runs=[]
         editor="packages/nsh/src/ui/composer/Composer.tsx"

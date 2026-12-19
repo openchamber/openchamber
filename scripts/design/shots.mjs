@@ -34,6 +34,7 @@ Options:
   --themes <list>    dark,light (default: both)
   --reseed           Rebuild the seeded sessions even when the cache matches
   --hold             Keep the server and Chrome running after the shots, until Ctrl-C
+  --hold-only        Only start the seeded server and keep it running, without Chrome and shots
   --chrome <path>    Chrome executable
   --help             Show this help
 
@@ -85,7 +86,7 @@ const projectConfig = (fixturePort) => {
 }
 
 const parseArgs = (argv) => {
-  const options = { label: null, only: null, themes: ["dark", "light"], reseed: false, hold: false, chrome: null }
+  const options = { label: null, only: null, themes: ["dark", "light"], reseed: false, hold: false, holdOnly: false, chrome: null }
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index]
     if (value === "--help") { console.log(HELP); process.exit(0) }
@@ -94,10 +95,11 @@ const parseArgs = (argv) => {
     else if (value === "--themes") options.themes = String(argv[++index]).split(",").map((item) => item.trim()).filter(Boolean)
     else if (value === "--reseed") options.reseed = true
     else if (value === "--hold") options.hold = true
+    else if (value === "--hold-only") options.holdOnly = true
     else if (value === "--chrome") options.chrome = argv[++index]
     else throw new Error(`Unknown option: ${value}`)
   }
-  if (!options.label || !/^[\w.-]+$/.test(options.label)) throw new Error("--label <name> is required (letters, digits, dot, dash, underscore)")
+  if (!options.holdOnly && (!options.label || !/^[\w.-]+$/.test(options.label))) throw new Error("--label <name> is required (letters, digits, dot, dash, underscore)")
   if (options.themes.some((theme) => theme !== "dark" && theme !== "light")) throw new Error("--themes takes dark and/or light")
   return options
 }
@@ -891,6 +893,10 @@ const main = async () => {
     writeProject(ports.fixturePort, { uncommitted: true })
     server = await startServer(ports)
     log(`server ${server.url}, seeded in ${Math.round((Date.now() - startedAt) / 1000)}s`)
+  }
+  if (options.holdOnly) {
+    log(`holding: server ${server.url}, sessions ${JSON.stringify(seed.ids)}`)
+    await new Promise(() => {})
   }
 
   const chromePort = await reservePort()

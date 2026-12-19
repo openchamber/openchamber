@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 const exec = promisify(execFile)
 const proof = process.env.NSH_PROOF
 const helper = `${proof}/inputs/minute-loop/live_bundle`
-const packages = `${proof}/inputs/seal-chat/proofs/ref-ad80162f/node_modules/.bun`
+const packages = `${proof}/inputs/seal-chat/proofs/ref-e48fb08b/node_modules/.bun`
 const require = createRequire(import.meta.url)
 const babel = name => require(`${packages}/@babel+${name}@7.29.0/node_modules/@babel/${name}`)
 const {parse} = babel('parser'), traverse = babel('traverse').default
@@ -28,23 +28,7 @@ function dependencies(root) {
   let unsafe = root.node.async===true || root.isAwaitExpression() || root.isYieldExpression() ||
     root.isMetaProperty() || root.isThisExpression() || root.isAssignmentExpression() || root.isUpdateExpression()
   const calls=[]
-  let pureClassCalls=true
-  const primitive=p=>{
-    if(p.isStringLiteral()||p.isBooleanLiteral()||p.isNumericLiteral()||p.isNullLiteral())return true
-    if(p.isConditionalExpression())return primitive(p.get('consequent'))&&primitive(p.get('alternate'))
-    if(!p.isIdentifier())return false
-    const binding=p.scope.getBinding(p.node.name)
-    return binding?.constant && binding.kind==='const'&&binding.path.isVariableDeclarator()&&
-      binding.path.get('id').isIdentifier()&&binding.path.get('init').isStringLiteral()
-  }
-  const collect=p=>{
-    calls.push([p.node.start,p.node.end])
-    const binding=p.scope.getBinding('cx')?.path
-    if(!p.isCallExpression()||p.node.callee.name!=='cx'||!binding?.isImportSpecifier()||
-       binding.node.imported.name!=='cx'||binding.parent.source.value!=='./class-names'||
-       !p.parentPath.isJSXExpressionContainer()||p.parentPath.parentPath.node.name?.name!=='class'||
-       !p.get('arguments').every(primitive))pureClassCalls=false
-  }
+  const collect=p=>{calls.push([p.node.start,p.node.end])}
   const getter=p=>{
     if(!root.isArrowFunctionExpression()||p===root)unsafe=true
   }
@@ -88,7 +72,7 @@ function dependencies(root) {
     Function(p){if(p.node.async || p.node.generator)unsafe=true},
   })
   const shadowed=globals.some(name=>root.scope.hasOwnBinding(name)||root.scope.getBinding(name))
-  return {names:[...names].sort(),unsafe,shadowed,calls,pureClassCalls}
+  return {names:[...names].sort(),unsafe,shadowed,calls}
 }
 
 // An island replaces only its own NSH child value. Signals and native controls
@@ -115,7 +99,6 @@ export function inspect(file, source) {
         prev.names=[...new Set([...prev.names,...deps.names])].sort()
         prev.unsafe ||= deps.unsafe
         prev.calls.push(...deps.calls)
-        prev.pureClassCalls &&= deps.pureClassCalls
       } else spans.push({kind:'children',start,end,...deps,parts:[source.slice(start,end)]})
       p.skip()
     },
@@ -223,8 +206,6 @@ export class Compiler {
   constructor(root) {
     this.root=root
     this.pkg=`${root}/packages/nsh`
-    const cxFile=`${this.pkg}/src/ui/class-names.ts`
-    this.trustedClass=fs.existsSync(cxFile)&&sha(fs.readFileSync(cxFile))==='c308a3cd2a0a13a9b057b4814a969f548c61262f79642f6c9a9eded858459815'
     this.metadata=`${this.pkg}/.nsh/rust-describe/description.json`
     this.draftsFile=`${root}/packages/ui/src/components/chat/formDrafts.ts`
     this.originalDrafts=fs.existsSync(this.draftsFile)?fs.readFileSync(this.draftsFile,'utf8'):null
@@ -298,8 +279,8 @@ globalThis.__ocImportDraft();
       const b=base.spans[i]
       if (s.expr===current.spans[i].expr) continue
       if (s.unsafe || b.unsafe || s.names.some(name=>!b.names.includes(name))) return {reload:`Changed lexical scope in ${s.key}`}
-      if(s.kind!=='handler' && s.calls.length && !(s.pureClassCalls&&b.pureClassCalls&&this.trustedClass&&
-        path.dirname(base.file)==='packages/nsh/src/ui'&&JSON.stringify(s.calls)===JSON.stringify(b.calls)))return {reload:`Render-time calls in ${s.key}`}
+      // The island already repeats its own calls whenever a signal in it changes, so an edit may keep them.
+      if(s.kind!=='handler' && !s.calls.every(call=>b.calls.includes(call)))return {reload:`Render-time calls in ${s.key}`}
       edits.push(`[${JSON.stringify(b.key)},${s.expr===b.expr?'null':`(${b.names.join(',')})=>(${s.expr})`}]`)
     }
     if (!edits.length) return {noop:true}

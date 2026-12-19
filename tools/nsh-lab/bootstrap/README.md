@@ -31,12 +31,12 @@ publication and failure controls. It does not qualify a real worker.
 The input directory contains:
 
 * `base/`: the complete read-only export of tree
-  `ad80162f4a9542c5c01107b6ef5556d1a036c0e0`, including executable bits,
+  `e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4`, including executable bits,
   relative links and `._index.tsx`. Verify with `integration/export_base.py
   TREE ABSOLUTE_DIR`. Extract the trusted archive using Python on macOS;
   AppleDouble handling in some tar tools discards tracked files.
-* `integration/base-ad80162f.tar.gz`: SHA-256
-  `b7b8358aa414ce3d4cc25b2fb77e71201ff1b1138908bbb3fcbdd1a84f3658fe`.
+* `integration/base-e48fb08b.tar.gz`: SHA-256
+  `de79fc15c22db656a20b29639423c03d8ace30b2b52f0d7a65521a08f2e768af`.
   The installer copies these exact bytes to the installed `integration/`
   for handoff. It never extracts an untrusted archive.
 * `proof/`: only the three trees below. Supply independent directories,
@@ -55,11 +55,11 @@ react-ref/packages/web/dist/index.html
 react-ref/packages/web/scripts/register-server-sources.mjs
 react-ref/packages/web/bin/cli.js
 inputs/minute-loop/live_bundle
-inputs/seal-chat/proofs/ref-ad80162f/node_modules/
-inputs/seal-chat/proofs/ref-ad80162f/packages/ui/node_modules/
-inputs/seal-chat/proofs/ref-ad80162f/packages/nsh/.nsh/rust-describe/description.json
-inputs/seal-final/archive/ad80162f/logs/web-files.sha256
-inputs/seal-final/archive/ad80162f/web/OpenChamber NSH Test/
+inputs/seal-chat/proofs/ref-e48fb08b/node_modules/
+inputs/seal-chat/proofs/ref-e48fb08b/packages/ui/node_modules/
+inputs/seal-chat/proofs/ref-e48fb08b/packages/nsh/.nsh/rust-describe/description.json
+inputs/seal-final/archive/e48fb08b/logs/web-files.sha256
+inputs/seal-final/archive/e48fb08b/web/OpenChamber NSH Test/
 ```
 
 Include the full Chrome distribution, React server, web build and runtime
@@ -71,7 +71,7 @@ installer checks executable permissions and ELF architecture. It cannot
 authenticate arbitrary operator-supplied binaries or prove they start.
 
 Leave `inputs/portable-overflow-5d6412f57c/packet.env` and the six provider
-modules under `inputs/seal-chat/proofs-ad80162f/main13b/` absent. Bootstrap
+modules under `inputs/seal-chat/proofs-e48fb08b/main13b/` absent. Bootstrap
 writes quoted `NODE` and `REACT_ROOT` assignments for the final paths and
 copies the fixture from `bootstrap/fixture`. OpenCode is relative to the
 parent of `REACT_ROOT`. Keep these files private.

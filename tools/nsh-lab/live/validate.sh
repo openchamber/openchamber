@@ -15,7 +15,7 @@ cleanup(){
 }
 trap cleanup EXIT
 compose(){ ../lab --store "$store" "$@"; }
-compose base ad80162f "$base" >"$dir/base.json"
+compose base e48fb08b "$base" >"$dir/base.json"
 dock=packages/nsh/src/ui/form-dock.tsx
 other=packages/nsh/src/ui/about-release-notes.tsx
 for test in pass unchecked skipped failure;do
@@ -23,9 +23,9 @@ for test in pass unchecked skipped failure;do
   if [[ $test == unchecked ]];then file=$other;fi
   mkdir -p "$dir/$test/$(dirname "$file")"
   if [[ $test == failure ]];then
-    sed 's|{title}</Text>|{"REJECTED"}</Text>|' "$base/$file" >"$dir/$test/$file"
+    perl -0pe 's|\{title\(\)\}(</Text>\n        <If)|{"REJECTED"}$1|' "$base/$file" >"$dir/$test/$file"
   elif [[ $test == pass ]];then
-    sed 's|{title}</Text>|{"Integration: " + title}</Text>|' "$base/$file" >"$dir/$test/$file"
+    perl -0pe 's|\{title\(\)\}(</Text>\n        <If)|{"Integration: " + title()}$1|' "$base/$file" >"$dir/$test/$file"
   elif [[ $test == skipped ]];then
     sed 's|field.url)|field.url.trim())|' "$base/$file" >"$dir/$test/$file"
   else

@@ -30,7 +30,7 @@ def run():
             if r.returncode!=code:
                 raise RuntimeError((name,r.returncode,r.stderr[:1200],r.stdout[:800]))
             return json.loads(r.stdout)
-        invoke("base","base","ad80162f4a9542c5c01107b6ef5556d1a036c0e0",DEFAULT)
+        invoke("base","base","e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4",DEFAULT)
         baseline=invoke("baseline","preview","--baseline")
         previews={"Column":baseline}
         author=tmp/"author"

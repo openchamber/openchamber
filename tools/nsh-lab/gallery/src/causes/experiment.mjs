@@ -22,9 +22,9 @@ const candidate=process.env.CAUSE_VERIFY==='1'?(await import('./verify.mjs')).ca
 const edits=candidate?.edits??[
   ['settings-page-layout','SettingsPageLayout','w-full max-w-[840px] self-center','w-full max-w-[840px] self-center bg-status-error'],
   ['permission-dock','PermissionDock','min-w-0 truncate text-foreground">{title()}','min-w-0 truncate text-status-error">{title()}'],
-  ['form-dock','FormDock','leading-[20px] text-foreground">{title}</Text>','leading-[20px] text-status-error">{title}</Text>'],
+  ['form-dock','FormDock','leading-[20px] text-foreground">{title()}</Text>\n        <If','leading-[20px] text-status-error">{title()}</Text>\n        <If'],
 ].map(([u,symbol,from,to])=>{
-  const file=path(u),base=fs.readFileSync(`base-ad80162f/${file}`,'utf8');
+  const file=path(u),base=fs.readFileSync(`base-e48fb08b/${file}`,'utf8');
   if(base.split(from).length!==2||fs.readFileSync(`work/${file}`,'utf8')!==base)throw Error('Expected one site: '+file);
   const edited=base.replace(from,to);
   return {base,edited,change:{path:file,symbol,before:sha(base),after:sha(edited),line:base.slice(0,base.indexOf(from)).split('\n').length}};

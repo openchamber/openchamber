@@ -48,7 +48,9 @@ function factory(side){
       '@/lib/opencode/client':{opencodeClient:{getSdkClient:()=>({}),getActiveSessionStatuses:()=>pending}},
       '@/sync/child-store':{ChildStoreManager:class{configure(){} ensureChild(){return store}}},
       '@/sync/session-message-loader':{SessionMessageLoader:class{}},'@/sync/sync-runtime-context':{},
-      './hooks/use-hook':{provide(){},provideToEveryHook(){}},'./runtime-switch':bindings['@/lib/runtime-switch']
+      './hooks/use-hook':{provide(){},provideToEveryHook(){}},'./runtime-switch':bindings['@/lib/runtime-switch'],
+      './connection-bridge':{streamReconnects:()=>false},'../chat/pending-prompts':{sendingSessions:()=>new Set()},
+      '../chat/staged-reverts':{stagedReverts:()=>new Map()}
     });
     const {bridgeSync,setStreamingSession}=load(nsh+'state/sync-bridge.ts');
     bridgeSync({directory:()=>directory,sessions:()=>({entries:[{directory,items:rows}]}),

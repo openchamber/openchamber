@@ -56,6 +56,7 @@ function validate(result) {
   for(const [name,extension] of Object.entries(extensions))extension.validate(result[name]);
   assert.equal(draft.first,null);
   assert.equal(reconnect.first,null);
+  assert.equal(queue.first,null);
   const d=draft.trace.map(r=>r.react);
   assert.equal(d[2].saved,'');
   assert.equal(d[3].saved,'review @helper now');

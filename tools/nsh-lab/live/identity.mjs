@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 const root=import.meta.dirname
 const proof=process.env.NSH_PROOF
 const require=createRequire(import.meta.url)
-const {parse}=require(`${proof}/inputs/seal-chat/proofs/ref-ad80162f/node_modules/.bun/@babel+parser@7.29.0/node_modules/@babel/parser`)
+const {parse}=require(`${proof}/inputs/seal-chat/proofs/ref-e48fb08b/node_modules/.bun/@babel+parser@7.29.0/node_modules/@babel/parser`)
 const source=JSON.parse(fs.readFileSync(path.join(root,'runtime-manifest.json')))
 assert.equal(source.schema,1)
 const entries=new Map()

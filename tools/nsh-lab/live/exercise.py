@@ -46,7 +46,7 @@ with subprocess.Popen([*args, 'serve', '--lazy','--versions', '2', '--idle-secon
         versions=sorted(command('status')['versions'],key=lambda x:x['version'])
         assert len(versions) == 2 and all(item['state']['focused'] for item in versions)
         file = 'packages/nsh/src/ui/form-dock.tsx'
-        source = (base / file).read_text().replace('{title}</Text>', '{"LIVE " + title}</Text>')
+        source = (base / file).read_text().replace('{title()}</Text>\n        <If', '{"LIVE " + title()}</Text>\n        <If')
         edit = ['edit', '--version', '1', '--file', file, '--from', '-']
         result = command(*edit, '--revision', '0', source=source)
         assert result['mode'] == 'hot' and result['version']['state'] == versions[0]['state']

@@ -1064,7 +1064,7 @@ def server(command, key, request):
         if request["digest"] != state["accepted"]:
             if state["mode"] == "shared" and not shared_executor_owns_marker(state):
                 raise LabError("the original shared lease no longer owns this edit; reopen the saved revision")
-            pending = pending_edit(state, body, request.get("reload", False) and state["mode"] == "isolated")
+            pending = pending_edit(state, body, state["mode"] == "isolated")
             atomic_write(journal, encoded(pending))
             send_edit(state, pending)
             pending, outcome = reconcile(store, key, state, state_file, journal)

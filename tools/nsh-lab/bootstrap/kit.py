@@ -10,13 +10,13 @@ import stat
 from export_base import verify as verify_tree
 
 HERE = Path(__file__).resolve().parent
-TREE = "ad80162f4a9542c5c01107b6ef5556d1a036c0e0"
-ARCHIVE = Path("integration/base-ad80162f.tar.gz")
-ARCHIVE_SHA = "b7b8358aa414ce3d4cc25b2fb77e71201ff1b1138908bbb3fcbdd1a84f3658fe"
-REF = Path("inputs/seal-chat/proofs/ref-ad80162f")
-FIXTURE = Path("inputs/seal-chat/proofs-ad80162f/main13b")
+TREE = "e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4"
+ARCHIVE = Path("integration/base-e48fb08b.tar.gz")
+ARCHIVE_SHA = "de79fc15c22db656a20b29639423c03d8ace30b2b52f0d7a65521a08f2e768af"
+REF = Path("inputs/seal-chat/proofs/ref-e48fb08b")
+FIXTURE = Path("inputs/seal-chat/proofs-e48fb08b/main13b")
 PACKET = Path("inputs/portable-overflow-5d6412f57c/packet.env")
-WEB = Path("inputs/seal-final/archive/ad80162f")
+WEB = Path("inputs/seal-final/archive/e48fb08b")
 SITE = Path("web/OpenChamber NSH Test")
 MANIFEST = Path("logs/web-files.sha256")
 HELPER = Path("inputs/minute-loop/live_bundle")
@@ -24,8 +24,8 @@ DESCRIPTION = REF / "packages/nsh/.nsh/rust-describe/description.json"
 NODE = Path("tools/usr/bin/node")
 PINS = {
     HELPER: "9cb95400102bbc701d96dbdf673928b668940a9f1dde2d27bac1b72c49107f61",
-    DESCRIPTION: "cfb2d8c9f62b98e97d63d9d567e8344a872e8d9457e06d8da62c0079e049e2ce",
-    WEB / MANIFEST: "ab629b80a10086afbe0e496ee65cee15cc13fa2590423662a1f001f28af2f5f4",
+    DESCRIPTION: "b98de36a6505e1390df1891bd0b7b33ac69f44013b64a4fbc70c1da80196cd84",
+    WEB / MANIFEST: "0cb202f5a060d9f592b271ce840ea976c34296bd534d31c169f1e874a7e05afe",
 }
 MODULES = ("fixture-provider", "fixture-conversations", "fixture-forge",
            "fixture-review", "fixture-routing", "shell-command")

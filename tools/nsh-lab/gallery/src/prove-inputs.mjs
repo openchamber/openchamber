@@ -8,10 +8,10 @@ const sha=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 const sources=['permission-dock','form-dock'].map(name=>{
   const file=`packages/nsh/src/ui/${name}.states.ts`;
   const digest=sha('work/'+file);
-  if(sha('base-ad80162f/'+file)!==digest)throw Error(`Unsealed scene source: ${file}`);
+  if(sha('base-e48fb08b/'+file)!==digest)throw Error(`Unsealed scene source: ${file}`);
   return {file,sha256:digest};
 });
-const report={schema:1,source:'ad80162f4a9542c5c01107b6ef5556d1a036c0e0',sources,
+const report={schema:1,source:'e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4',sources,
   api:'In-memory fixture; no upstream',backend:sha('src/fixture.mjs'),server:sha('src/server.mjs'),
   web:sha('logs/web-files.sha256'),profile:'New temporary Chrome profile',checks:[]};
 const c=await chrome();

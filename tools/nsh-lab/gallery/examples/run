@@ -33,7 +33,7 @@ cp "$fixture"/*.{json,nsh.tsx,react.tsx} "$box/src/fixtures/"
 cd "$box"
 mkdir logs
 cp "$root"/logs/{web-files.sha256,resources.json} logs/
-ln -s "$root"/{base-ad80162f,generated,web} .
+ln -s "$root"/{base-e48fb08b,generated,web} .
 mkdir -p "$out"
 bash src/prepare >"$out/build.log" 2>&1 || { tail -20 "$out/build.log"; exit 2; }
 for spec in "$fixture"/*.json; do

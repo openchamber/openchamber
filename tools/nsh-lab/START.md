@@ -4,10 +4,16 @@ Use the lab to edit a private copy of NSH, see the change in a synthetic session
 
 ## The whole way
 
-1. Edit: in the lab's live loop ([Edit and see a frame](#edit-and-see-a-frame)) for a screen it can show, or in a landing copy for anything else.
-2. Land: one command checks, builds, opens the result in Chrome, commits, pushes and publishes ([Land a finished change](#land-a-finished-change)).
+1. Edit in a landing copy: `~/.openchamber-nsh/land/land copy my-topic`.
+2. See it, test it and compare it with React in the [edit loop](loop/README.md): `~/.openchamber-nsh/loop show`, `test FILE`, `types`, `pair SCENARIO`. Each takes seconds and takes any file. **Never make a private full build** for this; the loop replaces it. If it cannot show your change, say so in your report instead of building around it.
+3. Compare motion too. Whatever opens, closes, arrives or answers the pointer gets a `motion(...)` in its scenario. A missing animation is yours to find, not the person's who uses the app.
+4. Land: one command checks, builds, opens the result in Chrome, commits, pushes and publishes ([Land a finished change](#land-a-finished-change)).
 
-The operator's Mac already has both tools: the lab in `~/.openchamber-nsh/lab` and the landing command at `~/.openchamber-nsh/land/land`. There, set `LAB=~/.openchamber-nsh/lab` and skip [First installation](#first-installation). That installed lab is older than this source and has no `deploy.py` or `integration/machine.py`; its own `START.md` describes it.
+The operator's Mac already has both tools: the lab in `~/.openchamber-nsh/lab` and the landing command at `~/.openchamber-nsh/land/land`. There, set `LAB=~/.openchamber-nsh/lab` and skip [First installation](#first-installation).
+
+The lab below adds sealed evidence to single screens. **It shows the merged code (base `e48fb08b`, commit `506ee259`).** If you were already at work, run `cd ~/.openchamber-nsh/lab && ./lab work start FILE SCREEN --base` again: the path is the same, and a draft from the old base does not carry over. Copy your edit into the new file that `start` prints. What to expect: `start` 10 to 30 seconds, an edit inside JSX 2 seconds, any other edit in the same `.tsx` file 10 to 15 seconds, `shared check` of `live` or `gallery` half a minute each and of `replay` 20 seconds, `gallery import` of a React and NSH pair 40 seconds; on a busy worker a check takes up to two minutes. The lab takes `.tsx` files of `packages/nsh/src`; it does not take `.ts`, `packages/ui` or Rust changes.
+
+The lab before the merge stays in `~/.openchamber-nsh/lab-ad80162f` for reading old drafts; do not start new work there.
 
 ## Land a finished change
 
@@ -49,7 +55,7 @@ Chrome opens the page against a fixed test server, so a change to the server its
 
 When a piece has landed and you build nothing more for it on BB, delete the Cargo cache in your work folder there (`CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`); a sweep takes idle caches anyway when the disk runs low, so never keep anything else in them.
 
-To build or test on BB before you land, use the shared warm cache. Copy your checkout's files to a folder of your own there and run:
+Only for what the loop cannot do, such as a change of the web packager, there is a full build on the shared warm cache. Copy your checkout's files to a folder of your own on BB and run:
 
 ```sh
 ~/oc-workers/nsh-land/build ~/oc-workers/MY-WORK/src --out ~/oc-workers/MY-WORK/out check types package test=tests/app/sidebar.test.tsx
@@ -72,7 +78,7 @@ It came in with `beda9ec4`. Files moved and dependencies changed, so work starte
 - **A landing copy without edits** may be older: make a fresh one.
 - **A landing copy with edits:** commit them there, run `git fetch origin && git rebase origin/port/nsh`, resolve, then `submit`. `git merge-base --is-ancestor beda9ec4 HEAD` succeeds when you are on the new tip.
 - **A work folder on BB:** copy the files there again from the rebased checkout, with `rsync --delete`, so that files main removed do not stay. Then build and test again; results from before the merge prove nothing about it.
-- **The lab** still has the sealed base `ad80162f`, from before the merge. What it shows is the old code: make the change in a landing copy, and use the lab only for the look of a screen that main did not touch.
+- **The lab** already has the merged code; see [The whole way](#the-whole-way) if you had a draft open in it.
 
 ## First installation
 
@@ -91,7 +97,7 @@ LAB="$(python3 -B integration/machine.py local root)" &&
 
 Continue only if source verification and installed verification exit 0. Install into an unused root. The Mac client needs no Linux toolchain, checkout, or base archive for private editing.
 
-**Trusted donor and BB operator.** The release contains scripts and fixtures. Obtain the approved offline inputs separately: the sealed source export in `base/`, its original archive in `integration/base-ad80162f.tar.gz`, and the prepared `proof/` tree. The [offline kit checklist](bootstrap/README.md#supply-a-trusted-offline-kit) gives exact locations for the Linux tools, React reference, OpenCode binary, dependencies, helper, description and sealed web files. Bootstrap supplies the provider and generates the destination's `packet.env`. Do not bring over an existing worker's environment or session data.
+**Trusted donor and BB operator.** The release contains scripts and fixtures. Obtain the approved offline inputs separately: the sealed source export in `base/`, its original archive in `integration/base-e48fb08b.tar.gz`, and the prepared `proof/` tree. The [offline kit checklist](bootstrap/README.md#supply-a-trusted-offline-kit) gives exact locations for the Linux tools, React reference, OpenCode binary, dependencies, helper, description and sealed web files. Bootstrap supplies the provider and generates the destination's `packet.env`. Do not bring over an existing worker's environment or session data.
 
 On the trusted donor, from the lab source or installation, run:
 
@@ -99,7 +105,7 @@ On the trusted donor, from the lab source or installation, run:
 python3 -B bootstrap/bootstrap.py digest --inputs /absolute/path/to/approved-kit
 ```
 
-Obtain the expected `proofSha256` through a separate trusted channel. Put it in the worker's active role in the external map. The base archive must match `b7b8358aa414ce3d4cc25b2fb77e71201ff1b1138908bbb3fcbdd1a84f3658fe`; the exported tree must match `ad80162f4a9542c5c01107b6ef5556d1a036c0e0`.
+Obtain the expected `proofSha256` through a separate trusted channel. Put it in the worker's active role in the external map. The base archive must match `de79fc15c22db656a20b29639423c03d8ace30b2b52f0d7a65521a08f2e768af`; the exported tree must match `e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4`.
 
 On BB, from the fresh installed lab root, with unused `base` and `proof` destinations:
 
@@ -112,7 +118,7 @@ python3 -B bootstrap/bootstrap.py install --inputs /absolute/path/to/approved-ki
 
 Bootstrap must report `ok: true`. `verify` is offline and checks the full kit, including the helper, description, web manifest and every listed file. Preflight must exit 0 before you start a live lease. On gallery and replay workers follow their adapter setup and [signing instructions](DOCUMENTATION.md#prepare-worker-inputs) before running shared checks.
 
-**What is verified.** The sealed archive and all 1,476 web files were checked against their pins. The helper rebuild matched output on three proof inputs but produced a different ELF SHA-256. Keep using the approved `9cb95400…` helper; the rebuilt helper cannot replace it. A complete qualified Linux kit is still a prerequisite: the source release and the recovered archive and web files alone do not provide one.
+**What is verified.** The sealed archive and all 1,589 web files were checked against their pins. The helper rebuild matched output on three proof inputs but produced a different ELF SHA-256. Keep using the approved `9cb95400…` helper; the rebuilt helper cannot replace it. A complete qualified Linux kit is still a prerequisite: the source release and the recovered archive and web files alone do not provide one.
 
 ## Check your connection
 
@@ -126,14 +132,14 @@ file=packages/nsh/src/ui/form-dock.tsx
 ./lab work start "$file" form-dock
 ```
 
-Open the `before` PNG from the response. Expect `NSH Lab (synthetic)` and the expanded `Questions` form. Open the file at `edit` and change the expanded header's `{title}</Text>` to `{"Preview: " + title}</Text>`. `start` uses your accepted private source when available; add `--base` to start from the sealed file. For the sidebar, use `packages/nsh/src/ui/work-status-context-section.tsx` with the `sidebar` screen.
+Open the `before` PNG from the response. Expect `NSH Lab (synthetic)` and the expanded `Questions` form. Open the file at `edit` and change the expanded header's `<Text class="min-w-0 truncate text-[13.5px] leading-[20px] text-foreground">{title()}</Text>` (the second one in the file) to `{"Preview: " + title()}`. `start` uses your accepted private source when available; add `--base` to start from the sealed file. For the sidebar, use `packages/nsh/src/ui/work-status-context-section.tsx` with the `sidebar` screen.
 
 ```sh
 ./lab work update
 ./lab work status
 ```
 
-After `update`, open the `after` PNG. Expect `Preview: Questions` and an incremented revision. Save the `delta` if you intend to share this edit. A frame proves what rendered in that fixture; shared checks determine whether the candidate is ready to hand off. A rejected edit leaves the previous revision active. If a reply is lost or a frame is missing, check status first and follow the recovery steps below.
+After `update`, open the `after` PNG. Expect `Preview: Questions`. An edit inside fixed JSX swaps in place and increments the revision. Any other edit to the file opens the page again: the first one starts an environment of its own and takes up to a minute, the next ones 10 to 15 seconds. Save the `delta` if you intend to share this edit. A frame proves what rendered in that fixture; shared checks determine whether the candidate is ready to hand off. A rejected edit leaves the previous revision active. If a reply is lost or a frame is missing, check status first and follow the recovery steps below.
 
 `work start --park-seconds N` defaults to 60 seconds. An idle page may freeze after 15 seconds and unload at the configured threshold. Use `--park-seconds 0` only when you need the page to stay active; it disables both transitions for that lease. The separate `--idle` lease expiry still applies.
 

@@ -46,7 +46,7 @@ def preview(name, *authors, expected):
 
 
 try:
-    lab("base", "ad80162f4a9542c5c01107b6ef5556d1a036c0e0", source)
+    lab("base", "e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4", source)
     draft = "packages/nsh/src/chat/live-drafts.ts"
     hook = "packages/ui/src/components/chat/composer/state/useComposerDraft.ts"
     route = "packages/web/server/lib/message-queue/routes.ts"

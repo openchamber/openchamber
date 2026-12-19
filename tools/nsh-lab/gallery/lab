@@ -67,12 +67,12 @@ if [[ $command = find || $command = import ]]; then
 fi
 if [[ $command != rebuild ]]; then node src/resources.mjs "$command" || exit 2; fi
 if [[ -n ${NSH_LAB_SOURCE:-} || $command = bench || $command = serve || $command = canvas ]]; then
-  [[ ${NSH_LAB_BASE:-ad80162f} = ad80162f || $NSH_LAB_BASE = ad80162f4a9542c5c01107b6ef5556d1a036c0e0 ]] || { echo 'Expected ad80162f' >&2; exit 2; }
+  [[ ${NSH_LAB_BASE:-e48fb08b} = e48fb08b || $NSH_LAB_BASE = e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4 ]] || { echo 'Expected e48fb08b' >&2; exit 2; }
   tmp=$(mktemp -d "$root/run-XXXXXXXX")
   trap 'find "$tmp" -type d -exec chmod u+w {} +; rm -rf -- "$tmp"' EXIT
   export GALLERY_WORK=$tmp/work GALLERY_BUNDLE=$tmp/bundle
   [[ ${NSH_LAB_SOURCE:-/} = /* ]] || exit 2
-  bash src/stage "${NSH_LAB_SOURCE:-$root/base-ad80162f}" "$GALLERY_WORK" || exit 2
+  bash src/stage "${NSH_LAB_SOURCE:-$root/base-e48fb08b}" "$GALLERY_WORK" || exit 2
 fi
 case "$command" in
   rebuild) bash src/rebuild || exit 2 ;;

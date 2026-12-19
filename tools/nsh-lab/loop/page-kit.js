@@ -1,0 +1,296 @@
+// Injected into every page before the app's own scripts run. Works through shadow roots, so one
+// vocabulary finds the same control, and the same movement, on the React page and on the NSH page.
+(() => {
+  if (window.__kit) return
+  // The hot-reload dev page shows its connection state in a pill of its own; the packaged page has none.
+  addEventListener("DOMContentLoaded", () => {
+    const style = document.createElement("style")
+    style.textContent = "#status { display: none !important }"
+    document.head.append(style)
+  })
+  const round = (value) => Math.round(value * 100) / 100
+  const box = (element) => {
+    const rect = element.getBoundingClientRect()
+    return { x: round(rect.left), y: round(rect.top), w: round(rect.width), h: round(rect.height) }
+  }
+  const shown = (element) => {
+    const rect = element.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) return false
+    for (let node = element; node; node = node.parentElement ?? (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null)) {
+      const style = getComputedStyle(node)
+      if (style.visibility === "hidden" || style.display === "none" || style.opacity === "0") return false
+    }
+    return true
+  }
+  const onScreen = (element) => {
+    const rect = element.getBoundingClientRect()
+    return rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth
+  }
+  const deep = () => {
+    const out = []
+    const walk = (node) => {
+      for (const element of node.querySelectorAll("*")) {
+        out.push(element)
+        if (element.shadowRoot) walk(element.shadowRoot)
+      }
+    }
+    walk(document)
+    return out
+  }
+  const ownText = (element) => [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join("").trim()
+  const labelOf = (element) => element.getAttribute("aria-label") ?? element.getAttribute("title") ?? ""
+  const idOf = (element) => element.getAttribute("data-testid") ?? element.id ?? ""
+  const matches = (element, spec) => {
+    if (spec.sel && !element.matches(spec.sel)) return false
+    if (spec.id && idOf(element) !== spec.id) return false
+    if (spec.label && labelOf(element) !== spec.label) return false
+    if (spec.labelPrefix && !labelOf(element).startsWith(spec.labelPrefix)) return false
+    if (spec.text || spec.contains) {
+      const whole = String(element.value ?? element.textContent ?? "").trim()
+      const own = ownText(element)
+      const leaf = element.children.length === 0
+      if (spec.text && !(own === spec.text || (leaf && whole === spec.text))) return false
+      if (spec.contains && !(own.includes(spec.contains) || (leaf && whole.includes(spec.contains)))) return false
+    }
+    if (spec.role && element.getAttribute("role") !== spec.role) return false
+    if (spec.tag && element.tagName.toLowerCase() !== spec.tag) return false
+    if (spec.under) {
+      const roots = window.__kit.find(spec.under)
+      if (!roots.some((root) => root === element || root.contains(element) || root.shadowRoot?.contains(element))) return false
+    }
+    if (spec.nth !== undefined) return true
+    return true
+  }
+  const CONTROL = 'button, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="combobox"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="slider"], [role="textbox"], [role="link"], input, textarea, select, a[href]'
+  const describe = (element) => {
+    const style = getComputedStyle(element)
+    const rect = box(element)
+    return {
+      tag: element.tagName.toLowerCase(),
+      id: idOf(element) || undefined,
+      label: labelOf(element) || undefined,
+      role: element.getAttribute("role") ?? undefined,
+      text: ownText(element).slice(0, 80) || undefined,
+      placeholder: element.getAttribute("placeholder") ?? undefined,
+      disabled: element.hasAttribute("disabled") || element.getAttribute("aria-disabled") === "true" || undefined,
+      pressed: element.getAttribute("aria-pressed") ?? undefined,
+      expanded: element.getAttribute("aria-expanded") ?? undefined,
+      selected: element.getAttribute("aria-selected") ?? undefined,
+      checked: element.getAttribute("aria-checked") ?? undefined,
+      haspopup: element.getAttribute("aria-haspopup") ?? undefined,
+      box: rect,
+      radius: style.borderRadius,
+      bg: stored(style.backgroundColor),
+      color: stored(style.color),
+      fontSize: style.fontSize,
+      fontWeight: style.fontWeight,
+      lineHeight: style.lineHeight,
+      padding: style.padding,
+      gap: style.gap,
+      border: style.borderTopWidth === "0px" ? undefined : `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`,
+      opacity: style.opacity,
+    }
+  }
+  // A computed color as the canvas stores it, so oklab() and color-mix() compare with plain rgb().
+  let canvas
+  const colors = new Map()
+  const stored = (value) => {
+    let known = colors.get(value)
+    if (known === undefined) colors.set(value, known = asStored(value))
+    return known
+  }
+  const asStored = (value) => {
+    if (!/oklab|oklch|color\(|lab\(|lch\(/.test(value)) return value
+    try {
+      canvas ??= document.createElement("canvas")
+      const context = canvas.getContext("2d", { willReadFrequently: true })
+      context.clearRect(0, 0, 1, 1)
+      context.fillStyle = value
+      context.fillRect(0, 0, 1, 1)
+      const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data
+      return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${Math.round((a / 255) * 100) / 100})`
+    } catch {
+      return value
+    }
+  }
+  const parentOf = (node) => node.parentElement ?? (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null)
+  // One entry per line of text, named by how it begins: the apps split a line into elements differently.
+  const seen = (root) => {
+    const parts = [], styles = new Map(), about = new Map(), range = document.createRange()
+    const styleOf = (node) => { let style = styles.get(node); if (!style) styles.set(node, style = getComputedStyle(node)); return style }
+    // Opacity, clip, background and turn a node gets from everything around it.
+    const around = (node) => {
+      if (!node) return { opacity: 1, top: 0, bottom: innerHeight, left: 0, right: innerWidth, background: "", turn: 0 }
+      const known = about.get(node)
+      if (known) return known
+      const style = styleOf(node), outer = around(parentOf(node))
+      // The chat's own scroller cuts whatever passes its edge; that is scrolling, not a row opening.
+      const hides = style.overflowY !== "visible" || style.overflowX !== "visible", rect = hides ? node.getBoundingClientRect() : null
+      const clips = hides && rect.height < innerHeight * 0.6
+      const own = {
+        opacity: style.visibility === "hidden" ? 0 : outer.opacity * Number(style.opacity),
+        top: clips ? Math.max(outer.top, rect.top) : outer.top, bottom: clips ? Math.min(outer.bottom, rect.bottom) : outer.bottom,
+        left: clips ? Math.max(outer.left, rect.left) : outer.left, right: clips ? Math.min(outer.right, rect.right) : outer.right,
+        background: /, 0\)$|^transparent$/.test(style.backgroundColor) ? outer.background : style.backgroundColor,
+        turn: outer.turn,
+      }
+      if (style.rotate !== "none") own.turn += Math.round(parseFloat(style.rotate))
+      if (style.transform !== "none") { const matrix = new DOMMatrix(style.transform); own.turn += Math.round(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI) }
+      about.set(node, own)
+      return own
+    }
+    const add = (text, node, rect, tint) => {
+      if (rect.bottom < 0 || rect.top > innerHeight || !rect.width) return
+      const { opacity, background, turn, top, bottom, left, right } = around(node)
+      const from = Math.max(rect.top, top), height = Math.min(rect.bottom, bottom) - from
+      if (height <= 0.5 || Math.min(rect.right, right) <= Math.max(rect.left, left) || opacity < 0.01) return
+      parts.push({ text, x: rect.left, right: rect.right, y: rect.top, middle: rect.top + Math.min(rect.height, 24) / 2, height, opacity, turn, color: tint ?? styleOf(node).color, background: tint ? around(parentOf(node)).background : background })
+    }
+    const walk = (node) => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) {
+          const text = child.nodeValue.replace(/[\s\u2022\u00b7\u2026]+/g, "")
+          if (!text) continue
+          range.selectNodeContents(child)
+          add(text, node, range.getClientRects()[0] ?? range.getBoundingClientRect())
+        } else if (child.nodeType === Node.ELEMENT_NODE && child.tagName !== "STYLE" && child.tagName !== "SCRIPT") {
+          const rect = child.getBoundingClientRect()
+          if (rect.width > 3 && rect.width <= 28 && rect.height <= 28 && (child.matches("svg, img") || styleOf(child).maskImage !== "none" || styleOf(child).backgroundImage !== "none")) { add("", child, rect, styleOf(child).maskImage !== "none" ? styleOf(child).backgroundColor : undefined); continue }
+          if (child.shadowRoot) walk(child.shadowRoot)
+          walk(child)
+        }
+      }
+    }
+    const top = window.__kit.find(root)[0]
+    if (top) { if (top.shadowRoot) walk(top.shadowRoot); walk(top) }
+    parts.sort((a, b) => a.middle - b.middle)
+    const lines = []
+    for (const part of parts) {
+      const line = lines.findLast((item) => Math.abs(item.middle - part.middle) <= 5)
+      if (line) line.parts.push(part); else lines.push({ middle: part.middle, parts: [part] })
+    }
+    const out = {}, used = new Map()
+    const put = (name, part) => {
+      const count = (used.get(name) ?? 0) + 1
+      used.set(name, count)
+      out[count > 1 ? `${name} (${count})` : name] = { y: Math.round(part.y), height: Math.round(part.height), opacity: round(part.opacity), turn: part.turn, color: stored(part.color), background: stored(part.background) }
+    }
+    for (const line of lines) {
+      line.parts.sort((a, b) => a.x - b.x)
+      const words = line.parts.filter((part) => part.text), name = words.map((part) => part.text).join("").slice(0, 22)
+      if (name) put(`line "${name}"`, words[0])
+      for (const part of line.parts) if (!part.text) put(`icon in "${name}"`, part)
+      // What a pointer lights up is often the end of a line, such as its buttons or counts.
+      if (words.length > 1) put(`end of "${name}"`, words[words.length - 1])
+    }
+    return out
+  }
+  window.__kit = {
+    find: (spec) => deep().filter((element) => shown(element) && matches(element, spec)),
+    center: (element) => {
+      const rect = element.getBoundingClientRect()
+      return { ...box(element), cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2 }
+    },
+    box: (element) => box(element),
+    shown,
+    // The chain from the first element `spec` finds up to the body, across shadow roots.
+    ancestors: (spec) => {
+      const out = []
+      let node = window.__kit.find(spec)[0]
+      while (node && node !== document.body) {
+        const info = describe(node)
+        const cls = [...node.classList].slice(0, 10).join(" ")
+        const shadow = node.getRootNode() instanceof ShadowRoot
+        out.push(`${info.tag}${info.id ? "#" + info.id : ""}${info.label ? ` aria=${JSON.stringify(info.label)}` : ""}${info.role ? ` role=${info.role}` : ""} [${info.box.x},${info.box.y} ${info.box.w}x${info.box.h}]${cls ? ` .${cls}` : ""}${shadow ? " (in shadow)" : ""}`)
+        node = node.parentElement ?? (shadow ? node.getRootNode().host : null)
+      }
+      return out
+    },
+    // Every visible text node on the page with its box and how it is drawn.
+    texts: () => {
+      const out = []
+      const ranges = document.createRange()
+      const walk = (node) => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+        while (walker.nextNode()) {
+          const value = walker.currentNode.nodeValue
+          if (!value.trim()) continue
+          const parent = walker.currentNode.parentElement
+          if (!parent || ["SCRIPT", "STYLE", "NOSCRIPT"].includes(parent.tagName)) continue
+          if (!shown(parent)) continue
+          ranges.selectNodeContents(walker.currentNode)
+          const rects = [...ranges.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0)
+          if (!rects.length) continue
+          const style = getComputedStyle(parent)
+          let control = parent
+          let label
+          for (let node = parent; node && !label; node = node.parentElement ?? (node.getRootNode() instanceof ShadowRoot ? node.getRootNode().host : null)) {
+            if (node.matches?.(CONTROL)) { control = node; label = labelOf(node) || ownText(node).slice(0, 60) || undefined }
+          }
+          out.push({
+            text: value.replace(/\s+/g, " ").trim().slice(0, 120),
+            box: { x: round(rects[0].left), y: round(rects[0].top), w: round(rects[rects.length - 1].right - rects[0].left), h: round(rects[0].height) },
+            fontSize: style.fontSize,
+            fontWeight: style.fontWeight,
+            color: stored(style.color),
+            lineHeight: style.lineHeight,
+            fontFamily: style.fontFamily.split(",")[0],
+            control: label,
+          })
+        }
+        for (const element of node.querySelectorAll("*")) if (element.shadowRoot) walk(element.shadowRoot)
+      }
+      walk(document)
+      return out
+    },
+    // Every visible control on the page with how it is drawn.
+    controls: () => deep().filter((element) => element.matches(CONTROL) && shown(element) && onScreen(element)).map(describe),
+    // One line per element under the elements `spec` finds, shadow roots included, for looking at a tree by eye.
+    outline: (spec, maxDepth = 14) => {
+      const lines = []
+      const walk = (node, depth) => {
+        for (const element of node.children) {
+          const info = describe(element)
+          const flags = [info.id && `#${info.id}`, info.role && `role=${info.role}`, info.label && `aria=${JSON.stringify(info.label)}`, info.text && `text=${JSON.stringify(info.text.slice(0, 40))}`,
+            info.placeholder && `ph=${JSON.stringify(info.placeholder)}`, info.pressed && `pressed=${info.pressed}`, info.expanded && `expanded=${info.expanded}`, info.selected && `selected=${info.selected}`,
+            info.checked && `checked=${info.checked}`, info.disabled && "disabled"].filter(Boolean).join(" ")
+          const draw = info.box.w || info.box.h ? ` {fs ${info.fontSize} lh ${info.lineHeight} fw ${info.fontWeight} c ${info.color} bg ${info.bg} r ${info.radius} p ${info.padding} gap ${info.gap}}` : ""
+          const cls = [...element.classList].slice(0, 14).join(" ")
+          lines.push(`${" ".repeat(depth)}${info.tag}${info.box.w || info.box.h ? "" : " (empty)"} [${info.box.x},${info.box.y} ${info.box.w}x${info.box.h}]${flags ? ` ${flags}` : ""}${cls ? ` .${cls}` : ""}${draw}`)
+          if (depth < maxDepth) walk(element, depth + 1)
+          if (element.shadowRoot) walk(element.shadowRoot, depth)
+        }
+      }
+      for (const root of window.__kit.find(spec)) walk(root, 0)
+      return lines.join("\n")
+    },
+    text: () => {
+      let text = ""
+      const walk = (node) => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+        while (walker.nextNode()) text += walker.currentNode.nodeValue + "\n"
+        for (const element of node.querySelectorAll("*")) if (element.shadowRoot) walk(element.shadowRoot)
+      }
+      walk(document)
+      return text
+    },
+    // What a person sees move under `root`: every text and icon, once a frame, from the first input on.
+    // Opacity is multiplied up the tree and height is what its scrolling or clipping parents let through, so
+    // it does not matter which element an app animates, or how.
+    record: (root, ms) => new Promise((done) => {
+      const frames = []
+      let start = null
+      const begin = () => { start ??= performance.now() }
+      for (const type of ["pointerdown", "pointermove", "keydown"]) addEventListener(type, begin, { capture: true, once: true })
+      const asked = performance.now()
+      const tick = () => {
+        const at = start === null ? -1 : performance.now() - start
+        if (start !== null || !frames.length) frames.push([Math.max(0, Math.round(at)), seen(root)])
+        if (start === null && performance.now() - asked > 8000) return done({ error: "no input reached the page" })
+        if (at < ms) requestAnimationFrame(tick)
+        else done({ frames, start: performance.timeOrigin + start })
+      }
+      tick()
+    }),
+  }
+})()

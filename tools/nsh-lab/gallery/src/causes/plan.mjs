@@ -5,7 +5,7 @@ const [box,input,...args]=process.argv.slice(2);
 import {setting} from '../machine.mjs';
 const lab=fs.realpathSync(setting('root'));
 const baseRoot=fs.realpathSync(setting('base'));
-check(fs.realpathSync('base-ad80162f')===baseRoot,'Wrong sealed base');
+check(fs.realpathSync('base-e48fb08b')===baseRoot,'Wrong sealed base');
 function local(p){
   const abs=path.resolve(p);
   check(abs.startsWith(lab+'/')&&fs.realpathSync(abs)===abs,'Expected VM1 lab path without symlinks');

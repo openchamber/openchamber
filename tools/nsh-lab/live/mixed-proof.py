@@ -87,7 +87,7 @@ try:
     node=proof/'tools/usr/bin/node'
     subprocess.run([node,'-e',"""
     const fs=require('node:fs'),assert=require('node:assert/strict')
-    const {PNG}=require(process.env.NSH_PROOF+'/inputs/seal-chat/proofs/ref-ad80162f/node_modules/.bun/pngjs@5.0.0/node_modules/pngjs')
+    const {PNG}=require(process.env.NSH_PROOF+'/inputs/seal-chat/proofs/ref-e48fb08b/node_modules/.bun/pngjs@5.0.0/node_modules/pngjs')
     const read=f=>PNG.sync.read(fs.readFileSync(f)).data
     const ref=read(process.argv[1]),proof=JSON.parse(fs.readFileSync('proof.json'))
     for(const r of proof.filter(r=>['style','sidebar'].includes(r.name))){

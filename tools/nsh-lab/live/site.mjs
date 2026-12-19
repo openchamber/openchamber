@@ -9,7 +9,7 @@ import {createHash} from 'node:crypto'
 import {virtualProject} from './fixture-api.mjs'
 
 const { NSH_PROOF, STAND, PROJECT } = process.env
-const fixed = `${NSH_PROOF}/inputs/seal-final/archive/ad80162f/web/OpenChamber NSH Test`
+const fixed = `${NSH_PROOF}/inputs/seal-final/archive/e48fb08b/web/OpenChamber NSH Test`
 const template = fs.readFileSync(`${fixed}/index.html`, 'utf8')
 const tag = id => new RegExp(`(<script[^>]*id="${id}"[^>]*>)([\\s\\S]*?)(</script>)`)
 const manifest = JSON.parse(template.match(tag('nsh-app'))[2])
@@ -74,10 +74,10 @@ export function viewAssets(pub,boot){
       <script defer src="/view-gate.js"></script></head><body>Connecting to the lab view…</body></html>`)]
   ])
   for(const name of generated.keys())names.add(name)
-  // ad80162f loads these browser modules by URL outside the app chunk map.
-  const browserModules=`address animation bootstrap buffer canvas components dom environment fetch gesture host hot
-    i18n keymap list loader modules navigation page path reactive realm resource runtime scope standard testing values web-bridge`
-  for(const file of browserModules.split(/\s+/))names.add(`browser.875a915776/${file}.js`)
+  // The page loads these browser modules by URL outside the app chunk map.
+  const browserModules=fs.readdirSync(fixed).filter(name=>/^browser\.[0-9a-f]{10}$/.test(name))
+  assert.equal(browserModules.length,1)
+  for(const file of fs.readdirSync(`${fixed}/${browserModules[0]}`))if(file.endsWith('.js'))names.add(`${browserModules[0]}/${file}`)
   for(const asset of [app.runtime,app.glue,app.wasm,app.host,...Object.values(app.assets),...Object.values(app.data),
     ...Object.values(app.sides).map(side=>side.url),...app.fonts,...Object.values(app.chunkFonts).flat(),
     ...[...pub.html.matchAll(/(?:src|href)="([^"]+)"/g)].map(m=>m[1])]){

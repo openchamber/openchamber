@@ -3,7 +3,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {relative,sha} from './input.mjs';
 const parser=createRequire(import.meta.url)('../../work/node_modules/.bun/@babel+parser@7.29.0/node_modules/@babel/parser/lib/index.js');
-const root=fs.realpathSync('base-ad80162f');
+const root=fs.realpathSync('base-e48fb08b');
 const graph=new Map();
 const file=p=>relative(p)&&p.startsWith('packages/')&&fs.statSync(root+'/'+p,{throwIfNoEntry:false})?.isFile()&&fs.realpathSync(root+'/'+p)===root+'/'+p;
 function resolve(from,spec){

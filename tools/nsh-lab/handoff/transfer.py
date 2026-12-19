@@ -49,7 +49,7 @@ def transfer(owner, destination, author, accepted):
                     or not head.is_file() or head.read_text().strip() != accepted):
                 raise LabError("requested delta is not the current accepted revision of this private work owner")
             if source.base() != BASE:
-                raise LabError("private work is not bound to the sealed ad80162f base")
+                raise LabError("private work is not bound to the sealed e48fb08b base")
             _, incoming = source.delta(owner, accepted)
             if not incoming:
                 raise LabError("the accepted revision has no changes to transfer")

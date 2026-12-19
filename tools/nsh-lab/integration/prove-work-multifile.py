@@ -95,8 +95,8 @@ def main():
         first = run("start_A", "start", A, "form-dock", "--idle", "480")
         a = Path(first["edit"])
         original_a = a.read_text()
-        assert original_a.count("{title}</Text>") == 1
-        a.write_text(original_a.replace("{title}</Text>", '{"Prior A: " + title}</Text>'))
+        assert original_a.count("{title()}</Text>\n        <If") == 1
+        a.write_text(original_a.replace("{title()}</Text>\n        <If", '{"Prior A: " + title()}</Text>\n        <If'))
         saved = run("save_A", "update")
         assert saved["delta"]
         run("close_A", "close")
@@ -110,8 +110,8 @@ def main():
         invalid = run("invalid_B", "update", expected=1)
         assert invalid["status"] == "edit-rejected" and invalid["revision"] == second["revision"]
         assert invalid["last_good_frame"] == second["before"] and "after" not in invalid
-        assert original_b.count("{label}</Text>") == 1
-        change = original_b.replace("{label}</Text>", '{"New B: " + label}</Text>')
+        assert original_b.count("{label()}</Text>") == 1
+        change = original_b.replace("{label()}</Text>", '{"New B: " + label()}</Text>')
         b.write_text(change + '\nexport { brokenDependency } from "./nsh-lab-missing-proof-module";\n')
         error = run("failed_isolated_fallback", "update", expected=2)
         assert error["status"] == "fallback-failed" and error["previous_version"] == "kept"

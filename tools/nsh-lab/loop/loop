@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""See, test and compare an edit of this checkout in seconds, on the branch tip's compiled app.
+
+  loop show                     put the edits on your page; prints its address on the worker
+  loop test FILE...             run these test files
+  loop types                    type-check
+  loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
+  loop view                     open your pages on this Mac until Ctrl+C
+  loop sh 'COMMAND'             run something in your checkout on the worker
+  loop close                    stop your pages and delete your place on the worker
+
+Run it inside a landing copy (`land copy NAME`). Every command first sends what changed since the last one.
+"""
+
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+WORKER = [os.environ.get("NSH_LOOP_SSH", str(Path.home() / ".openchamber-nsh/bb.sh"))]
+HOME = "oc-workers/nsh-loop"
+MOVED = 93
+
+
+def git(*args, env=None, check=True):
+    result = subprocess.run(["git", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, **(env or {})})
+    if check and result.returncode:
+        sys.exit(f"git {args[0]} failed: {result.stderr.decode(errors='replace').strip()}")
+    return result.stdout.decode().strip() if not result.returncode else None
+
+
+def tree_now():
+    """The checkout as one Git tree, new files included; the author's own index stays as it is."""
+    index = Path(git("rev-parse", "--absolute-git-dir")) / "index"
+    with tempfile.TemporaryDirectory() as folder:
+        own = Path(folder) / "index"
+        own.write_bytes(index.read_bytes())
+        env = {"GIT_INDEX_FILE": str(own)}
+        git("add", "-A", env=env)
+        return git("write-tree", env=env)
+
+
+def package(root, before, after, extra):
+    """What the worker needs to go from one tree to the other."""
+    changed, gone = [], []
+    items = git("diff-tree", "-r", "-z", "--no-renames", "--name-status", before, after).split("\0") if before != after else []
+    for status, path in zip(items[::2], items[1::2]):
+        (gone if status == "D" else changed).append(path)
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w") as tar:
+        def add(name, content):
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+        add("request.json", json.dumps({"before": before, "after": after, "gone": gone}).encode())
+        for path in changed:
+            tar.add(root / path, f"files/{path}", recursive=False)
+        for name, path in extra.items():
+            tar.add(path, f"scenario/{name}")
+    return data.getvalue(), changed, gone
+
+
+def call(name, arguments, data=b"", **how):
+    command = f"cd ~/{HOME} && exec python3 -B kit/worker.py {shlex.join([name, *arguments])}"
+    return subprocess.run([*WORKER, command], input=data, **how)
+
+
+def send(name, root, arguments, extra=None):
+    after, state = tree_now(), Path(git("rev-parse", "--absolute-git-dir")) / "nsh-loop.json"
+    known = json.loads(state.read_text()) if state.exists() else {}
+    for _ in range(3):
+        before = known.get("tree") or ""
+        if not before or git("cat-file", "-t", before, check=False) is None:
+            git("fetch", "-q", "origin", "port/nsh")
+            place = json.loads(call(name, ["start"], stdout=subprocess.PIPE, check=True).stdout)
+            before, tip = place["tree"], git("rev-parse", "origin/port/nsh")
+            if place["tip"] != tip:
+                print(f"`tip` here is {place['tip'][:9]}; the branch is at {tip[:9]}. Your own files are sent whole, so only `tip` is older", flush=True)
+        data, changed, gone = package(root, before, after, extra or {})
+        if changed or gone:
+            print(f"{len(changed)} files sent" + (f", {len(gone)} deleted" if gone else ""), flush=True)
+        code = call(name, arguments, data).returncode
+        if code != MOVED:
+            # The worker took the files before it ran anything, so also after a failed test.
+            state.write_text(json.dumps({"tree": after}))
+            return code
+        known = {}
+    sys.exit("The worker's copy keeps changing; is another session using this checkout?")
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        sys.exit(__doc__)
+    verb, arguments = sys.argv[1], sys.argv[2:]
+    caller, root = Path.cwd(), Path(git("rev-parse", "--show-toplevel"))
+    name = root.name
+    extra = {}
+    if verb == "pair":
+        if not arguments:
+            sys.exit("Name the scenario file")
+        scenario = (caller / arguments[0]).resolve()
+        # Its neighbours too: scenarios share helpers.
+        extra = {path.name: path for path in scenario.parent.glob("*.mjs")}
+        arguments = [scenario.name, *arguments[1:]]
+    if verb == "test":
+        arguments = [str((caller / file).resolve().relative_to(root)) if (caller / file).exists() else file for file in arguments]
+    os.chdir(root)
+    if verb == "close":
+        (Path(git("rev-parse", "--absolute-git-dir")) / "nsh-loop.json").unlink(missing_ok=True)
+        sys.exit(call(name, ["close"]).returncode)
+    if verb == "view":
+        ports = json.loads(call(name, ["ports"], stdout=subprocess.PIPE, check=True).stdout)
+        print("\n".join(f"{side}: http://127.0.0.1:{port}/" for side, port in ports.items()), flush=True)
+        forwards = [part for port in ports.values() for part in ("-L", f"{port}:127.0.0.1:{port}")]
+        os.execvp(WORKER[0], [*WORKER, "-N", *forwards])
+    if verb not in ("show", "test", "types", "pair", "sh"):
+        sys.exit(__doc__)
+    code = send(name, root, [verb, *arguments], extra)
+    if verb == "pair" and code in (0, 1):
+        out = Path(tempfile.gettempdir()) / "nsh-loop" / name / Path(arguments[0]).stem
+        out.mkdir(parents=True, exist_ok=True)
+        pictures = call(name, ["pictures", Path(arguments[0]).stem], stdout=subprocess.PIPE).stdout
+        with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
+            tar.extractall(out)
+        print(f"Pictures: {out}")
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

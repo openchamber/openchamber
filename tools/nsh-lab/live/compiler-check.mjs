@@ -43,13 +43,16 @@ export async function checkCompiler(compiler) {
   const write=pair('function X(draft){return <View title={draft.label}/>} ')
   const sideEffect=incremental(write,write,write.source.replace('draft.label','(draft.set("bad"),draft.fail())'))
   assert((await compiler.delta(write,write,sideEffect)).reload)
-  for(const src of ['function X(cx){return <View title={false ? cx() : "safe"}/>}','function X(draft){return <View title={false ? draft.erase : "safe"}/>}']){
-    const original=pair(src)
-    const edit=incremental(original,original,original.source.replace('false','true'))
-    assert((await compiler.delta(original,original,edit)).reload)
-  }
+  const getter=pair('function X(draft){return <View title={false ? draft.erase : "safe"}/>}')
+  const reached=incremental(getter,getter,getter.source.replace('false','true'))
+  assert((await compiler.delta(getter,getter,reached)).reload)
+  const call=pair('function X(title){return <View><Text>{title()}</Text></View>}')
+  const kept=incremental(call,call,call.source.replace('{title()}','{"B: "+title()}'))
+  assert((await compiler.delta(call,call,kept)).code)
+  const added=incremental(call,call,call.source.replace('{title()}','{title()+title(1)}'))
+  assert((await compiler.delta(call,call,added)).reload)
   const classes=pair('import {cx} from "./class-names";function X(classes){return <View><Text class={cx(classes)}>A</Text></View>}')
   const changed=incremental(classes,classes,classes.source.replace('>A<','>B<'))
-  assert((await compiler.delta(classes,classes,changed)).reload)
+  assert((await compiler.delta(classes,classes,changed)).code)
   return {whitespace:true,shadow:true,async:true,uniqueNames:true,syntax:true,tagScope:true,lexical:true,sideEffect:true}
 }

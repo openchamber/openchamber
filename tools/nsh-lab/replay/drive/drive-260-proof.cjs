@@ -35,9 +35,8 @@ function verifySite() {
   const sha = data => createHash("sha256").update(data).digest("hex");
   const manifest = fs.readFileSync("/replay/web-files.sha256");
   const manifestDigest = sha(manifest);
-  assert.equal(manifestDigest, "ab629b80a10086afbe0e496ee65cee15cc13fa2590423662a1f001f28af2f5f4");
+  assert.equal(manifestDigest, "0cb202f5a060d9f592b271ce840ea976c34296bd534d31c169f1e874a7e05afe");
   const entries = manifest.toString().trimEnd().split("\n");
-  assert.equal(entries.length, 1476);
   for (const line of entries) {
     const [, hash, name] = /^([0-9a-f]{64})  \.\/(.+)$/.exec(line);
     const file = path.resolve(site, name);

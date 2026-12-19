@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {snapshot} from './identity.mjs';
 import {check as validate} from './binding.mjs';
 import {collect,totals} from './records.mjs';
-const base='base-ad80162f/packages/nsh';
+const base='base-e48fb08b/packages/nsh';
 const read=file=>fs.readFileSync(file,'utf8');
 const files=dir=>fs.readdirSync(`${base}/${dir}`,{recursive:true}).sort();
 const slug=/^[a-zA-Z0-9_-]{1,100}$/;
@@ -21,7 +21,7 @@ const inputs=files('src').filter(f=>f.endsWith('.states.ts'));
 const stored='evidence/discovery/index.json';
 const messages=new Map();
 for(const locale of ['en','uk'])for(const suffix of ['','.settings']){
-  const file=`base-ad80162f/packages/ui/src/lib/i18n/messages/${locale}${suffix}.ts`;
+  const file=`base-e48fb08b/packages/ui/src/lib/i18n/messages/${locale}${suffix}.ts`;
   if(!fs.existsSync(file))continue;
   for(const [,key,value] of read(file).matchAll(/^\s*'([^']+)':\s*'((?:\\.|[^'\\]){1,100})',/gm)){
     if(!messages.has(key))messages.set(key,[]);
@@ -72,7 +72,7 @@ function index(){
     const common=exports(n).filter(f=>exports(r).includes(f)&&norm(f)===norm(unit+'Fixture'));
     const ref=[...r.matchAll(/from ["']@\/(components\/[^"']+)["']/g)].map(m=>m[1]+'.tsx');
     const react=ref.filter(f=>norm(path.basename(f,'.tsx'))===norm(unit));
-    const real=n.includes('/'+unit+'"')&&react.length===1&&fs.existsSync('base-ad80162f/packages/ui/src/'+react[0]);
+    const real=n.includes('/'+unit+'"')&&react.length===1&&fs.existsSync('base-e48fb08b/packages/ui/src/'+react[0]);
     const group={unit,files:files.filter(Boolean).map(f=>'packages/nsh/'+f),reference:react[0],component:common[0],states:[],reason:'missing pair'};
     if(react.length)group.files.push('packages/ui/src/'+react[0]);
     if(n&&r&&state){
@@ -162,7 +162,7 @@ function index(){
     identifiedByKind:Object.fromEntries(['id hint','component only','example only','unknown'].map(k=>[k,rows.filter(r=>r.id&&r.kind===k).length])),
     screensWithGeneratedHint:screens.filter(s=>s.rows.some(r=>r.units.some(u=>generated.some(g=>g.unit===u)))).length,
     oldScripts:bb.scriptCount,reachRows:bb.reachCount};
-  return {base:'ad80162f',summary,groups,screens};
+  return {base:'e48fb08b',summary,groups,screens};
 }
 export function find(){
   const data=index();

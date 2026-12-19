@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix="lab's 100% ", dir=args.output.parent) a
     run(py, "-B", "live/check-boundary.py", "--linux")
     run(py, "-B", "bootstrap/bootstrap.py", "install-live", "--inputs", args.inputs)
     fixture = lab / "bootstrap/fixture/fixture-conversations.mjs"
-    installed = temp / "proof/inputs/seal-chat/proofs-ad80162f/main13b/fixture-conversations.mjs"
+    installed = temp / "proof/inputs/seal-chat/proofs-e48fb08b/main13b/fixture-conversations.mjs"
     run("sha256sum", fixture, installed)
     assert fixture.read_bytes() == installed.read_bytes()
     for scope in ("verify-node", "verify-live"):

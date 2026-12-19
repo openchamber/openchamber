@@ -20,7 +20,7 @@ fs.mkdirSync(out,{recursive:true});
 const write=(key,val)=>fs.writeFileSync(`${out}/${key}.json`,JSON.stringify(val,null,2)+'\n');
 const hash=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const root=path.resolve(process.env.GALLERY_WORK||'work','packages/nsh');
-const report={base:process.env.NSH_LAB_BASE??'ad80162f4a9542c5c01107b6ef5556d1a036c0e0',candidate:process.env.NSH_LAB_CANDIDATE??null,
+const report={base:process.env.NSH_LAB_BASE??'e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4',candidate:process.env.NSH_LAB_CANDIDATE??null,
   sources:Object.fromEntries(['src/ui/form-dock.tsx','src/ui/permission-dock.tsx','gallery.tsx'].map(f=>[f,hash(`${root}/${f}`)])),
   releaseManifest:hash('logs/web-files.sha256'),cases:[]};
 const covered=new Set();
@@ -286,7 +286,7 @@ try{
   report.coverage={checked:report.error?[]:[...covered],excluded:'All other paths including native, imported helpers, fixed React, runtime, generated resources and fixture inputs'};
   if(report.changed)report.coverage.uncovered=report.changed.filter(p=>!covered.has(p));
   report.resources={keys:hash('logs/resources.json'),reference:hash('logs/reference.json'),golden:golden?seal:null};
-  const manifest=path.join(process.env.NSH_LAB_SOURCE??'base-ad80162f','../receipt.json');
+  const manifest=path.join(process.env.NSH_LAB_SOURCE??'base-e48fb08b','../receipt.json');
   if(process.env.NSH_LAB_SOURCE&&fs.existsSync(manifest)){
     const remote=JSON.parse(fs.readFileSync(manifest));
     if(remote.candidate===report.candidate)report.coverage.uncovered=(remote.changed_paths??[]).filter(p=>!report.coverage.checked.includes(p));

@@ -13,7 +13,7 @@ gallery = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(gallery.parent / "integration"))
 from machine import setting
 
-SEAL = "1341466cdde3b67160d869227e94b114c50a5d2f544d9761e2197f70873c865e"
+SEAL = "830199a7a720e7a85e890f79beb9c29fa480b5175b50ddc83b1f569354353db0"
 
 
 def verified(root):
@@ -84,7 +84,7 @@ def install(root, target):
             dest.write((root / "logs/web-files.sha256").read_bytes())
         shutil.copytree(root / "web", replay / "sealed/web")
         return
-    for name in ("generated", "golden", "evidence", "work", "react", "bundle", "base-ad80162f"):
+    for name in ("generated", "golden", "evidence", "work", "react", "bundle", "base-e48fb08b"):
         if os.path.lexists(gallery / name):
             raise ValueError("Use a fresh gallery installation")
     pins = bind(root, Path(setting("local", "deps")), Path(setting("local", "bundle")))

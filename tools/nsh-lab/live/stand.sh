@@ -4,7 +4,7 @@ umask 077
 launcher=$(cd "$(dirname "$0")" && pwd -P)
 host=$SCRATCH/host
 fixture=$host/synthetic
-kit=$NSH_PROOF/inputs/seal-chat/proofs-ad80162f/main13b
+kit=$NSH_PROOF/inputs/seal-chat/proofs-e48fb08b/main13b
 NODE=$NSH_PROOF/tools/usr/bin/node
 REACT_ROOT=$NSH_PROOF/react-ref
 export HOME=$fixture/home OPENCHAMBER_DATA_DIR=$fixture/data OPENCHAMBER_HOST=127.0.0.1

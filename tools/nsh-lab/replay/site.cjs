@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 const {SHA,tree}=require('./engine.cjs');
-const manifestDigest='ab629b80a10086afbe0e496ee65cee15cc13fa2590423662a1f001f28af2f5f4';
+const manifestDigest='0cb202f5a060d9f592b271ce840ea976c34296bd534d31c169f1e874a7e05afe';
 function verify(site){
   if(!site)return null;
   const manifest=fs.readFileSync(path.join(__dirname,'web-files.sha256'));
@@ -25,7 +25,7 @@ function verify(site){
   }
   walk(site);
   assert.equal(files.size,0,`Incomplete site: ${files.keys().next().value}`);
-  return {scope:'sealed-base-only',tree,sourceManifest:'9ce5351f41e2bb458731af5a9ec4f617d7a5f43e8a6bbb0046581fec2ee8c6c6',
+  return {scope:'sealed-base-only',tree,sourceManifest:'4857ccdf04d7a4b0142a80b07a637bfe88ef5fc37fb2a4f2d930bc5f3c3adc92',
     manifestDigest,count,candidateUIVerified:false};
 }
 module.exports={verify};

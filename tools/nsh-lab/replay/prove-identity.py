@@ -25,7 +25,7 @@ def lab(*args, expected=0):
 
 
 try:
-    lab("base", "ad80162f4a9542c5c01107b6ef5556d1a036c0e0", source)
+    lab("base", "e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4", source)
     name = "packages/nsh/src/chat/live-drafts.ts"
     original = (source / name).read_text()
     changes = {

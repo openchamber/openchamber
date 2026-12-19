@@ -39,7 +39,7 @@ for name in sys.argv[1:] or tests:
             manifest=scan(source)
             key=digest(encoded(manifest))
             folder=Path(tempfile.mkdtemp(dir=out,prefix=name+'-'))
-            report=run_check(adapter,source,folder/'run',{'label':'ad80162f4a9542c5c01107b6ef5556d1a036c0e0'},key,180,manifest,base,[file])
+            report=run_check(adapter,source,folder/'run',{'label':'e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4'},key,180,manifest,base,[file])
             report.update(candidate=key,changed=file,uncovered=sorted({file}-set(report['coverage']['paths'])))
             (out/(name+'.json')).write_text(json.dumps(report,indent=2))
             print(name,report,flush=True)

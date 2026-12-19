@@ -18,14 +18,14 @@ def inside(user, group, network, pid):
             "Expected the unprivileged worker identity")
     for name, value in (("uid", uid), ("gid", gid)):
         mapping = Path(f"/proc/self/{name}_map").read_text().split()
-        # Bubblewrap may nest a second user namespace under its setup namespace.
-        require(mapping in ([str(value), str(value), "1"], [str(value), "0", "1"]),
+        # Bubblewrap may nest a second user namespace under its setup namespace. `sudo unshare` keeps the machine's.
+        require(mapping in ([str(value), str(value), "1"], [str(value), "0", "1"], ["0", "0", "4294967295"]),
                 f"Unexpected {name} mapping")
     for name, original in (("net", network), ("pid", pid)):
         require(os.readlink(f"/proc/self/ns/{name}") != original, f"Inherited {name} namespace")
     status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
     require(status["NoNewPrivs"].strip() == "1" and all(
-        int(status[key], 16) == 0 for key in ("CapEff", "CapPrm", "CapInh", "CapAmb")
+        int(status[key], 16) == 0 for key in ("CapEff", "CapPrm", "CapInh", "CapAmb", "CapBnd")
     ), "Unexpected process privileges")
     require([name for _, name in socket.if_nameindex()] == ["lo"], "Expected loopback only")
     with socket.socket() as probe:

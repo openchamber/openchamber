@@ -19,6 +19,10 @@ HERE = Path(__file__).resolve().parent
 # Compiles ext/ once per content, like Cargo. `slow` in a source makes it take long.
 NSH = """#!/bin/bash
 set -e
+if [ -e patches/engine.patch ]; then
+  engine="$CARGO_BUILD_BUILD_DIR/engine-$(sha256sum < patches/engine.patch | cut -c1-12)"
+  if [ ! -e "$engine" ]; then echo "engine $(cat patches/engine.patch)" >> "$COMPILED"; echo compiled > "$engine"; fi
+fi
 rust=$(cat ext/lib.rs | sha256sum | cut -c1-12); out="$CARGO_BUILD_BUILD_DIR/$1-$rust"
 if [ ! -e "$out" ]; then echo "$1 $(cat ext/lib.rs)" >> "$COMPILED"; sleep 1; echo compiled > "$out"; fi
 if grep -q slow src/app.tsx; then echo $$ > "$COMPILED.pid"; sleep 60; fi
@@ -38,7 +42,11 @@ class Builds(unittest.TestCase):
         self.addCleanup(lambda: subprocess.run(["sudo", "-n", "rm", "-rf", str(self.root)], check=True))
         land = self.root / "land"
         (land / "bin").mkdir(parents=True)
-        shutil.copy(HERE / "build", land / "build")
+        text = (HERE / "build").read_text()
+        # The pause between two compilers is for real ones, which take their memory late.
+        quick = text.replace("COMPILE_PAUSE = 14, 30", "COMPILE_PAUSE = 1, 0")
+        self.assertNotEqual(quick, text)
+        (land / "build").write_text(quick)
         (land / "bin/bun").write_text(BUN)
         (land / "bin/bun").chmod(0o755)
         self.compiled = self.root / "compiled"
@@ -84,6 +92,23 @@ class Builds(unittest.TestCase):
         self.assertEqual([process.communicate() and process.returncode for process in running], [0, 0, 0])
         self.assertEqual([(out / "app.tsx").read_text() for out in outs], ["app 0", "app 1", "app 2"])
         self.assertEqual(self.compiled.read_text(), "package two\n")
+
+    def test_new_rust_starts_from_the_compiled_rust_most_like_it(self):
+        for name, rust, engine in (("a", "two", "new"), ("b", "other", "old"), ("c", "three", "new"), ("d", "four", "old")):
+            source = self.source(name, rust=rust)
+            (source / "packages/nsh/patches").mkdir()
+            (source / "packages/nsh/patches/engine.patch").write_text(engine)
+            self.assertEqual(self.build(source, "check")[0], 0)
+        self.assertEqual([line for line in self.compiled.read_text().splitlines() if line.startswith("engine")], ["engine new", "engine old"])
+
+    def test_a_failed_step_does_not_hide_the_next_one(self):
+        source = self.source("a")
+        nsh = source / "packages/nsh/scripts/nsh"
+        nsh.write_text(NSH + 'if [ "$2" = tests/bad.test.ts ]; then exit 1; fi\n')
+        code, text = self.build(source, "test=tests/bad.test.ts", "test=tests/good.test.ts")
+        self.assertEqual(code, 1, text)
+        self.assertIn("FAILED test tests/bad.test.ts", text)
+        self.assertIn("ok test tests/good.test.ts", text)
 
     def test_other_rust_dependencies_compile_again(self):
         self.build(self.source("a"), "check")
@@ -176,13 +201,47 @@ class Builds(unittest.TestCase):
         text = second.communicate(timeout=20)[0]
         self.assertEqual(second.returncode, 0, text)
 
-    def test_a_small_build_passes_the_line_of_big_ones(self):
-        big = [self.start(self.source(f"big{number}", app="slow"), "--out", str(self.root / "out"), "package") for number in range(3)]
+    def test_the_build_that_waits_longest_goes_first(self):
+        (self.root / "nsh-slots/compile-places").write_text("1")
+        first = self.start(self.source("first-slow", app="slow", rust="two"), "check")
+        while "Building after" not in first.stdout.readline():
+            self.assertIsNone(first.poll())
+        # Waits for the first one's Rust, and joins the line only when that ends.
+        oldest = self.start(self.source("oldest", rust="two"), "--out", str(self.root / "oldest-out"), "package")
+        self.assertIn("same Rust", oldest.stdout.readline())
+        later = [self.start(self.source(f"later{number}", rust=f"r{number}"), "check") for number in range(6)]
+        time.sleep(2)
+        # One takes the place and one stands first while the oldest is still on its way; then it is its turn.
+        first.terminate()
+        first.communicate(timeout=20)
+        self.assertEqual(oldest.communicate(timeout=60) and oldest.returncode, 0)
+        for process in later:
+            self.assertEqual(process.communicate(timeout=60) and process.returncode, 0)
+        order = [line.split()[1] for line in self.compiled.read_text().splitlines()]
+        self.assertLessEqual(order.index("two", 1), 3, order)
+
+    def test_builds_with_the_same_ui_share_its_declarations(self):
+        bun = BUN.replace("echo end", 'mkdir -p packages/ui/.tsbuild; [ -e packages/ui/.tsbuild/made ] || echo made >> "$TYPES"; touch packages/ui/.tsbuild/made; echo end')
+        (self.root / "land/bin/bun").write_text(bun)
+        def source(name, ui):
+            made = self.source(name)
+            (made / "bun.lock").write_text("new, so it installs")
+            (made / "packages/ui/src").mkdir(parents=True)
+            (made / "packages/ui/src/a.ts").write_text(ui)
+            return made
+        for name, ui in (("a", "one"), ("b", "one"), ("c", "two"), ("d", "one")):
+            code, text = self.build(source(name, ui), "check")
+            self.assertEqual(code, 0, text)
+        self.assertEqual((self.root / "types").read_text().split().count("made"), 2)
+
+    def test_a_build_that_compiles_nothing_passes_the_line_of_big_ones(self):
+        (self.root / "nsh-slots/compile-places").write_text("3")
+        big = [self.start(self.source(f"big{number}", app="slow", rust=f"r{number}"), "check") for number in range(3)]
         for process in big:
             while "Building after" not in process.stdout.readline():
                 self.assertIsNone(process.poll())
-        fourth = self.start(self.source("fourth"), "--out", str(self.root / "fourth-out"), "package")
-        code, text = self.build(self.source("small"), "check")
+        fourth = self.start(self.source("fourth", rust="r4"), "check")
+        code, text = self.build(self.source("small"), "--out", str(self.root / "out"), "package")
         self.assertEqual(code, 0, text)
         self.assertIsNone(fourth.poll())
         big[0].terminate()
@@ -200,12 +259,12 @@ class Builds(unittest.TestCase):
         self.assertEqual(code, 1, text)
 
     def test_layers_nobody_uses_are_deleted(self):
-        for number in range(10):
+        for number in range(14):
             self.assertEqual(self.build(self.source("s", rust=f"r{number}"), "check")[0], 0)
         slots = self.root / "nsh-slots"
         kept = {layer for path in (slots / "keys").glob("[!.]*") for layer in json.loads(path.read_text())["layers"]} | {"empty", (slots / "base").read_text()}
         self.assertEqual({path.name for path in (slots / "layers").iterdir()}, kept)
-        self.assertLessEqual(len(kept), 10)
+        self.assertLessEqual(len(list((slots / "keys").glob("[!.]*"))), 12)
         self.assertEqual(list((slots / "runs").iterdir()), [])
 
 

@@ -14,7 +14,7 @@ export function collect(dir,key,rows,limit=Infinity){
   const compact=fs.existsSync(dir+'/rows.jsonl'),file=dir+(compact?'/rows.jsonl':'/pairs.json');
   const start=fs.statSync(file).birthtimeMs;
   const summary=compact?null:read(file);
-  if(summary&&(summary.key!==key||summary.base!=='ad80162f'))throw Error('Wrong build');
+  if(summary&&(summary.key!==key||summary.base!=='e48fb08b'))throw Error('Wrong build');
   const cases=compact?fs.readFileSync(file,'utf8').split('\n').slice(0,-1).slice(0,limit).map(s=>JSON.parse(s)):summary.cases;
   const pending=new Map(),local=new Map();
   for(const [order,row] of cases.entries()){

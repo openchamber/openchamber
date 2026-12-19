@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run composition controls using untouched ad80162f sources as input."""
+"""Run composition controls using untouched e48fb08b sources as input."""
 
 import argparse
 import hashlib
@@ -12,7 +12,7 @@ import time
 
 LAB = Path(__file__).resolve().parents[1]
 ROOT = LAB / "integration"
-TREE = "ad80162f4a9542c5c01107b6ef5556d1a036c0e0"
+TREE = "e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4"
 SELECT = "packages/nsh/src/ui/select.tsx"
 TRIGGER = "packages/nsh/src/ui/select-trigger.tsx"
 

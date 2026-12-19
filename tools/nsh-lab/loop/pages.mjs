@@ -1,0 +1,37 @@
+// The checkout's own server with made-up sessions, and one address per app in front of it.
+//   node pages.mjs seed           only make the sessions, for the sealed tip
+//   node pages.mjs '{"ports":{...},"sites":{"nsh":DIR,"tip":DIR},"out":FILE}'
+// React is what the server itself serves. /api, /auth and /health go to the server from every address.
+import { spawn } from "node:child_process"
+import { writeFileSync } from "node:fs"
+import process from "node:process"
+import { serve } from "./proxy.mjs"
+
+const REPO = process.env.LOOP_REPO
+let child, stopping = false
+for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => { stopping = true; child.kill("SIGTERM") })
+
+/** A server on the seeded chats and project, as they were before anyone used them. */
+const start = () => new Promise((done) => {
+  const own = child = spawn("node", ["scripts/design/shots.mjs", "--hold-only"], { cwd: REPO, stdio: ["ignore", "pipe", "inherit"] })
+  own.on("exit", (code) => { if (stopping || !own.replaced) process.exit(stopping ? 0 : code ?? 1) })
+  let text = ""
+  own.stdout.setEncoding("utf8").on("data", (chunk) => {
+    process.stdout.write(chunk)
+    text += chunk
+    const found = text.match(/holding: server http:\/\/127\.0\.0\.1:(\d+), sessions (\{.*\})\n/)
+    if (found) done({ server: Number(found[1]), sessions: JSON.parse(found[2]) })
+  })
+})
+const stop = () => new Promise((done) => { child.replaced = true; child.once("exit", done); child.kill("SIGTERM") })
+
+let ready = await start()
+if (process.argv[2] === "seed") {
+  stopping = true
+  child.kill("SIGTERM")
+} else {
+  const { ports, sites, out } = JSON.parse(process.argv[2])
+  const reset = async () => { await stop(); ready = await start(); writeFileSync(out, JSON.stringify(ready)) }
+  for (const [side, port] of Object.entries(ports)) await serve({ port, server: () => ready.server, site: sites[side], reset })
+  writeFileSync(out, JSON.stringify(ready))
+}

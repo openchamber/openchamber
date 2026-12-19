@@ -71,7 +71,9 @@ A systemd user timer, `nsh-disk-sweep.timer`, runs it every five minutes with th
 
 `build` gives agents a warm build without a cache of their own. Every build gets a private overlay mount at `~/oc-workers/nsh-slots/1`: the shared cache below, read-only, and an empty folder on top. It copies its source there by content, so unchanged files stay unchanged for Cargo, and what it writes is thrown away. The one exception: the first build of some Rust keeps its folder as a layer, and later builds of the same Rust mount it too. Others with that Rust wait for the first one instead of compiling it beside it.
 
-Eight builds run at once, at most three of them compile or package; the rest wait in order. A number in `nsh-slots/places` changes the eight at once, also for those that wait. A build also waits while less than 9 GiB of memory is available. Type checks run one at a time: after a change in `packages/ui` one takes 6 GiB. Linking the web runtime takes 6 GiB as well. All builds together get at most 28 GiB (`nshbuilds.slice`); past that Linux stops a build and not the worker. Starting the same build again, after a lost connection for example, replaces the first one. Layers of the eight Rust versions used last stay, of two when under 40 GiB is free. `nsh-slots/builds.jsonl` has the wait, the compiled steps and the time of every step.
+Ten builds run at once, at most six of them compile or package. The rest wait in the order they came; a build that compiles nothing passes the ones that do. A number in `nsh-slots/places` or `nsh-slots/compile-places` changes this at once, also for those that wait. A build also waits while less than 9 GiB of memory is available, one that compiles while less than 14 GiB is. Type checks of `packages/ui` run one at a time, because one takes 6 GiB, and builds with the same `packages/ui` share the result. All builds together get at most 28 GiB (`nshbuilds.slice`); past that Linux stops a build and not the worker. Starting the same build again, after a lost connection for example, replaces the first one. A step that fails does not stop the next one. New Rust starts from the compiled Rust most like it. Layers of the twelve Rust versions used last stay, of three when under 45 GiB is free, and those of waiting builds always. `nsh-slots/builds.jsonl` has the wait, the compiled steps and the time of every step.
+
+Agents do not need it for their own edits: the [edit loop](../loop/README.md) works on the compiled tip. Every `publish` starts `loop/worker.py seal` for the new tip.
 
 The disk sweep must leave this folder alone: `--keep nsh-slots` in its arguments. It deletes caches by their Cargo locks, and a build locks them through its mount.
 
@@ -93,7 +95,7 @@ Cargo locks a shared build folder for a whole build, so agents and landings woul
 
 ### Why the repository's packager and not the lab's bundler
 
-The lab's `live_bundle` swaps a TypeScript bundle into one sealed site. It is faster per edit and belongs to the edit loop, but it knows only the sealed tree and cannot take Rust, patches or a moved base. With a warm cache `nsh package --target web` takes about 25 seconds for any tree, so there is one path and no kind of change it refuses.
+The lab's `live_bundle` swaps a TypeScript bundle into one sealed site. It is faster per edit and belongs to the edit loop, but it knows only the sealed tree and cannot take Rust, patches or a moved base. With a warm cache `nsh package --target web` takes about 25 seconds for any tree, so a landing has one path and no kind of change it refuses. The edit loop uses that bundler.
 
 ### Why the smoke runs before the push
 

@@ -8,7 +8,7 @@ import sys
 
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent / "integration"))
-from machine import setting
+from machine import setting, ssh_options
 from bridge import command_for
 from ssh_session import session_command
 sys.path.insert(0, str(here / "src"))
@@ -16,7 +16,7 @@ from metadata import LIMIT, store, validate
 
 
 def command(role, args, forward=False):
-    options = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+    options = ["ssh", *ssh_options(), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                "-o", "UpdateHostKeys=no", "-o", "ControlPath=none"]
     if forward:
         options += ["-t", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:48769:127.0.0.1:48769"]

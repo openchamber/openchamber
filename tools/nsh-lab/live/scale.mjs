@@ -102,7 +102,7 @@ export async function freezeProbe(engine,v,check=async v=>{
 }) {
   if(!v.label){
     const file=defaults[0]
-    await engine.edit(v.i,file,v.files.get(file).source.replace('{title}</Text>','{`V1-R1 ${title}`}</Text>'),{revision:0})
+    await engine.edit(v.i,file,v.files.get(file).source.replace('{title()}</Text>\n        <If','{`V1-R1 ${title()}`}</Text>\n        <If'),{revision:0})
     v.label='V1-R1 Questions'
   }
   const p=v.p
@@ -186,7 +186,7 @@ export async function scale(engine,count,rounds,one) {
     const receipts=await all(versions,async v=>{
       const stamp=now()
       const id=`V${v.i}-R${round}`
-      const source=src.replace('{title}</Text>','{`'+id+' ${title}`}</Text>')
+      const source=src.replace('{title()}</Text>\n        <If','{`'+id+' ${title()}`}</Text>\n        <If')
       const dir=`${output}/versions/${v.i}`
       fs.mkdirSync(dir,{recursive:true})
       const dest=`${dir}/form-dock.tsx`
@@ -256,7 +256,7 @@ export async function scale(engine,count,rounds,one) {
   json('cycles',cycles)
   console.log('restored',cycle,resumed.latency)
   }
-  const source=src.replace('{title}</Text>','{`Isolated ${title}`}</Text>')
+  const source=src.replace('{title()}</Text>\n        <If','{`Isolated ${title()}`}</Text>\n        <If')
   // Exercise the late caret write even on runs where Chrome settles immediately.
   await engine.park(first.i)
   await engine.resume(first.i)

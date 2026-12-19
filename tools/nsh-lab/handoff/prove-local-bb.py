@@ -76,7 +76,7 @@ try:
          error="could not provide the requested handoff")
     wrong_base = root / "wrong-base"
     wrong_base.mkdir()
-    (wrong_base / "file").write_text("not ad80162f")
+    (wrong_base / "file").write_text("not e48fb08b")
     call(*handoff, run_id, candidate, "--parent", out, "--base", wrong_base,
          with_env=confirmed_env, error="does not match the confirmed base")
     assert not list(out.iterdir())

@@ -37,6 +37,12 @@ def config_path():
     return path
 
 
+def ssh_options():
+    """An `ssh_config` beside the machine map holds the workers' aliases without an edit of the user's own file."""
+    path = config_path().parent / "ssh_config"
+    return ["-F", str(path)] if path.is_file() else []
+
+
 def _unique(pairs):
     result = {}
     for key, value in pairs:
@@ -92,6 +98,9 @@ if __name__ == "__main__":
     parser.add_argument("role")
     parser.add_argument("field")
     args = parser.parse_args()
+    if (args.role, args.field) == ("local", "ssh-options"):
+        print("\n".join(ssh_options()))
+        parser.exit()
     try:
         print(setting(args.role, args.field))
     except ConfigError as error:

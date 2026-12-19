@@ -16,7 +16,7 @@ def cli(*args):
     return json.loads(proc.stdout)
 try:
     base=Path(setting('local','base'))
-    cli('base','ad80162f4a9542c5c01107b6ef5556d1a036c0e0',base)
+    cli('base','e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4',base)
     dock='packages/nsh/src/ui/form-dock.tsx'
     original=(base/dock).read_text()
     positive=original.replace('"chat.questionCard.next"','"chat.questionCard."+"next"')

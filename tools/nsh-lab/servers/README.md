@@ -14,7 +14,7 @@ path outside the lab. Set `local` to `client` on the client. Configure
 `servers.ssh` as a trusted SSH alias and `servers.root` as the absolute
 installed lab path. The worker reads its own map under its own login.
 
-The Linux worker needs `local.base` pointing at the sealed `ad80162f`
+The Linux worker needs `local.base` pointing at the sealed `e48fb08b`
 tree, a private `local.proof` outside the checkout and `local.reactRef`
 pointing at the prepared React reference. The latter supplies `bun.lock`,
 root and web dependencies, built-in extensions, account-core and SDK builds.

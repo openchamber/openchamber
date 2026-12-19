@@ -30,7 +30,7 @@ selects an absolute file outside the lab. Each worker reads its own map.
 Set `local` to its role and provide absolute paths:
 
 - `root`: this installed lab, containing `native/` and `integration/`.
-- `base`: read-only sealed source for tree `ad80162f4a9542c5c01107b6ef5556d1a036c0e0`.
+- `base`: read-only sealed source for tree `e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4`.
 - `nativeState`: private, writable directory separate from the lab, base,
   proof and map. Create it before invoking Python directly. Keep it local to
   one worker. Use a separate state for the large packaging experiments.
@@ -85,8 +85,8 @@ Set `gtkFrame` to the qualified sealed PNG, and `gtkDependencies` to the
 qualified JSON mapping proof-relative filenames to SHA-256. An older absolute
 trace with a single prefix is accepted only after normalization and checksum
 verification. `window.py` also checks the sealed package in
-`proof/jobs/seal-linux-pkg-ad80162f`, `inputs/minute-loop/live_bundle`,
-`inputs/seal-chat/proofs/ref-ad80162f`, Bun and QuickJS under `proof`.
+`proof/jobs/seal-linux-pkg-e48fb08b`, `inputs/minute-loop/live_bundle`,
+`inputs/seal-chat/proofs/ref-e48fb08b`, Bun and QuickJS under `proof`.
 Quick mode also needs the pinned Node and Babel parser. The host needs user
 systemd, Xvfb, D-Bus, xdotool, strace, cc and X11 and PNG development files.
 

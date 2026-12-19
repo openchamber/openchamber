@@ -39,7 +39,7 @@ def main():
             if r.stderr: (out/(label+".stderr")).write_text(r.stderr)
             if r.returncode!=code: raise RuntimeError((label,r.returncode,r.stderr[:900],r.stdout[:400]))
             return json.loads(r.stdout)
-        lab("base","base","ad80162f4a9542c5c01107b6ef5556d1a036c0e0",DEFAULT)
+        lab("base","base","e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4",DEFAULT)
         baseline=lab("baseline","preview","--baseline")
         lab("edit","edit","split",author,name)
         preview=lab("preview","preview","split")

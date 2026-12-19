@@ -3,7 +3,7 @@ set -euo pipefail
 box=$(mktemp -d "$PWD/seal-XXXXXXXX")
 trap 'rm -rf -- "$box"' EXIT
 cp -r src golden lab "$box/"
-ln -s "$PWD"/{react,web,generated,logs,work,bundle,base-ad80162f} "$box/"
+ln -s "$PWD"/{react,web,generated,logs,work,bundle,base-e48fb08b} "$box/"
 cd "$box"
 digest(){ sha256sum golden/* | sha256sum; }
 reject(){

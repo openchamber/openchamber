@@ -10,7 +10,7 @@ rebuilt=$root/build-private/target/release/examples/live_bundle
 description=$app/.nsh/rust-describe/description.json
 output=$root/comparison-private
 mkdir "$output"
-printf '%s  %s\n' 9cb95400102bbc701d96dbdf673928b668940a9f1dde2d27bac1b72c49107f61 "$original" cfb2d8c9f62b98e97d63d9d567e8344a872e8d9457e06d8da62c0079e049e2ce "$description" | sha256sum -c
+printf '%s  %s\n' 9cb95400102bbc701d96dbdf673928b668940a9f1dde2d27bac1b72c49107f61 "$original" b98de36a6505e1390df1891bd0b7b33ac69f44013b64a4fbc70c1da80196cd84 "$description" | sha256sum -c
 printf '%s  %s\n' \
   077d7106ebae3a84515118cb49c938d5f2911fe124005d1ec890b006822504d8 "$here/form-entry.tsx" \
   2266c2e2fbf04683fb948eafcf591b6c9ce7db6c4534a12b850653b08908c1df "$app/src/ui/form-dock.tsx" \

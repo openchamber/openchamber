@@ -49,7 +49,7 @@ def main():
             target = vm / "integration" / filename
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / "integration" / filename, target)
-        source = vm / "gallery/base-ad80162f"
+        source = vm / "gallery/base-e48fb08b"
         (root / "machine.json").write_text(json.dumps({"local": "gallery", "machines": {
             "gallery": {"base": str(source), "root": str(vm)}}}))
         source.mkdir(parents=True)

@@ -21,12 +21,12 @@ REQUIRED = {
     "integration/work.py", "integration/work_adapter.py", "integration/ssh_session.py", "integration/receipts.py",
     "integration/load_remote.py", "live/boundary.py", "live/shared.py", "live/identity.mjs", "live/stand.sh",
     "bootstrap/kit.py", "bootstrap/fixture/fixture-conversations.mjs",
-    "live/lab", "live/isolate", "live/runtime-manifest.json", "gallery/lab", "replay/lab", "native/lab",
+    "live/lab", "live/isolate", "live/enter", "live/runtime-manifest.json", "gallery/lab", "replay/lab", "native/lab",
     "replay/drive/drive-260-run.sh", "native/windows/build.ps1", "handoff/handoff.py",
     "transport/probe.py", "servers/space", "capture/lab",
 }
 MODULES = {name.split("/")[0] for name in REQUIRED if "/" in name}
-EXECUTABLES = {name for name in REQUIRED if Path(name).name in {"lab", "isolate", "space"}}
+EXECUTABLES = {name for name in REQUIRED if Path(name).name in {"lab", "isolate", "enter", "space"}}
 
 
 def check(condition, message):

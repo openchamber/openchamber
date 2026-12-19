@@ -15,7 +15,7 @@ const host=randomUUID()
 const main=new Engine()
 const leases=new Map()
 const baseFiles=[...defaults,'packages/nsh/src/ui/work-status-context-section.tsx']
-const baseDigest='9ce5351f41e2bb458731af5a9ec4f617d7a5f43e8a6bbb0046581fec2ee8c6c6'
+const baseDigest='4857ccdf04d7a4b0142a80b07a637bfe88ef5fc37fb2a4f2d930bc5f3c3adc92'
 const buildId=process.env.NSH_LAB_LIVE_OWNER
 const verifyRuntime=()=>{
   const id=JSON.parse(execFileSync(process.execPath,['identity.mjs']))

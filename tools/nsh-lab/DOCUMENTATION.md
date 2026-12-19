@@ -49,7 +49,7 @@ and installation. Use a different root for each independent stand.
   separate system calls: processes running as the same Unix account must
   respect the scope lock.
 * `root` is the installed lab, `proof` holds the worker toolchain and prepared
-  inputs, and `base` is the read-only `ad80162f` source. `deps` is a prepared
+  inputs, and `base` is the read-only `e48fb08b` source. `deps` is a prepared
   dependency tree. Set `chrome`, `bundle`, `drive` and `reactRef` to the
   paths required by the corresponding modules. Keep the native job directory
   `nativeState` separate. The optional `stage` identifies a separate installed
@@ -98,7 +98,7 @@ Rust toolchain under `local.proof/tools/.rustup`.
 
 On BB run these commands from the installed directory, replacing `ABSOLUTE_DIR`
 with the absolute directory of approved offline inputs. It contains `base/`,
-`integration/base-ad80162f.tar.gz`, and `proof/` with `tools/` (including
+`integration/base-e48fb08b.tar.gz`, and `proof/` with `tools/` (including
 `bin/opencode`), `inputs/` and `react-ref/`. Bootstrap provisions the shared
 kit. Follow each adapter's README for its runtime, fixtures, generated files
 and staging. On the trusted source machine, run
@@ -117,7 +117,7 @@ python3 bootstrap/bootstrap.py verify
 The bootstrap commands report JSON on success. Treat a nonzero exit, missing
 asset, digest mismatch or different active engine identity as a failed setup.
 Keep the pinned hashes in `live/setup.sh`. Verify the base independently with
-`python3 integration/export_base.py ad80162f4a9542c5c01107b6ef5556d1a036c0e0 "$(python3 integration/machine.py local base)"`.
+`python3 integration/export_base.py e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4 "$(python3 integration/machine.py local base)"`.
 Full installation copies the pinned archive into `local.root/integration/`
 for [handoff](handoff/README.md). On gallery and replay workers it also
 installs the adapter's web tree and manifest. No binaries or project

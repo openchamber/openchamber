@@ -10,6 +10,7 @@ absolute installed directory. `bb` is the Linux build worker.
 | Need | Where it runs | Details |
 | --- | --- | --- |
 | Install or replace the lab | Mac and each configured worker | [Deployment and machine map](DOCUMENTATION.md), [offline kit and helper rebuild](bootstrap/README.md) |
+| See, test and compare any edit of a landing copy, motion included | Mac client; runs on BB | [Edit loop](loop/README.md) |
 | Commit, push and publish a finished change; preview on real data | Mac client; gate and build on BB | [Land a finished change](START.md#land-a-finished-change), [how it works](land/README.md) |
 | Edit a private version or share an accepted revision | Mac client or directly on BB | [Daily workflow](START.md#edit-and-see-a-frame), [transfer](START.md#give-the-accepted-edit-to-the-integrator) |
 | See and interact with live synthetic UI | BB; commands available from Mac | [Live adapter](live/README.md), [draft recovery](START.md#recover-a-live-draft-after-a-failed-thaw) |
@@ -53,7 +54,7 @@ Use `form-dock` for the dock or its form-field control. For the sidebar:
 ./lab work start packages/nsh/src/ui/work-status-context-section.tsx sidebar
 ```
 
-To see a change in the expanded Questions form, run `./lab work start packages/nsh/src/ui/form-dock.tsx form-dock`. In the returned `edit` file, change `{title}</Text>` to `{"Preview: " + title}</Text>`. Run `./lab work update` and open the returned `after` PNG. The expanded form shows “Preview: Questions 2 of 2”.
+To see a change in the expanded Questions form, run `./lab work start packages/nsh/src/ui/form-dock.tsx form-dock`. In the returned `edit` file, change the second `{title()}</Text>` to `{"Preview: " + title()}</Text>`. Run `./lab work update` and open the returned `after` PNG. The expanded form shows “Preview: Questions 2 of 2”.
 
 The live stand uses synthetic data and displays `NSH Lab (synthetic)` and `NSH lab 1`. To use a different supported live fixture, copy `live/sidebar.json` and pass `--scenario /absolute/path.json`. Set `path` to the file the fixture exercises, along with `scope`, `actions`, `before`, `after`, `change` and `replace` as in the example. The CLI copies only the JSON you select to your private run. `start --base` opens the sealed source even if a private delta exists.
 
@@ -134,13 +135,13 @@ On APFS, leave out `--base` to use the lab's verified archive extraction. It pre
 
 The lab reads source from a sealed export, records each author's changes against that same source, and assembles a new preview in lab storage. Keep the sealed source and every checkout outside the lab store.
 
-`local.base` points to the read-only export. Its tree ID is `ad80162f4a9542c5c01107b6ef5556d1a036c0e0`. Preserve executable files and symlinks.
+`local.base` points to the read-only export. Its tree ID is `e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4`. Preserve executable files and symlinks.
 
 ## Start with the sealed source
 
 ```sh
 cd "$LAB"
-./lab base ad80162f4a9542c5c01107b6ef5556d1a036c0e0 "$(python3 integration/machine.py local base)"
+./lab base e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4 "$(python3 integration/machine.py local base)"
 ./lab status
 ```
 
@@ -225,22 +226,22 @@ Append the adapter's command and arguments to run it with that candidate. The re
 
 ## Copy the sealed source to another machine
 
-Copy `integration/base-ad80162f.tar.gz` and `integration/export_base.py` from BB to a new private directory. Check the pinned digest before extracting. Use Python to preserve the tracked `._index.tsx` on macOS:
+Copy `integration/base-e48fb08b.tar.gz` and `integration/export_base.py` from BB to a new private directory. Check the pinned digest before extracting. Use Python to preserve the tracked `._index.tsx` on macOS:
 
 ```sh
 python3 -B - <<'PY'
 import hashlib, tarfile
-with open("base-ad80162f.tar.gz", "rb") as file:
+with open("base-e48fb08b.tar.gz", "rb") as file:
     digest = hashlib.sha256()
     for chunk in iter(lambda: file.read(1024 * 1024), b""):
         digest.update(chunk)
-    if digest.hexdigest() != "b7b8358aa414ce3d4cc25b2fb77e71201ff1b1138908bbb3fcbdd1a84f3658fe":
+    if digest.hexdigest() != "de79fc15c22db656a20b29639423c03d8ace30b2b52f0d7a65521a08f2e768af":
         raise SystemExit("Wrong base archive")
     file.seek(0)
     with tarfile.open(fileobj=file, mode="r:gz") as archive:
         archive.extractall(".", **({"filter": "fully_trusted"} if hasattr(tarfile, "fully_trusted_filter") else {}))
 PY
-python3 export_base.py ad80162f4a9542c5c01107b6ef5556d1a036c0e0 base-ad80162f
+python3 export_base.py e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4 base-e48fb08b
 ```
 
 `export_base.py` recalculates the full source tree from the extracted file bytes, modes and symlink targets.

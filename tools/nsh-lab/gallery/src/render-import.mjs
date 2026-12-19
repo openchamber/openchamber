@@ -5,7 +5,7 @@ import {serve} from './server.mjs';
 const out=process.env.GALLERY_IMPORT_OUT;
 const selection=JSON.parse(fs.readFileSync('selection.json'));
 const c=await chrome();
-const report={base:'ad80162f',key:JSON.parse(fs.readFileSync(out+'/identity.json')).key,scope:'synthetic fixture render only',cases:[]};
+const report={base:'e48fb08b',key:JSON.parse(fs.readFileSync(out+'/identity.json')).key,scope:'synthetic fixture render only',cases:[]};
 const save=()=>fs.writeFileSync(out+'/pairs.json',JSON.stringify(report,null,2));
 async function exercise(recipe){
   const target=async(id,wait=false)=>{

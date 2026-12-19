@@ -12,8 +12,8 @@ gallery_base() {
   local base
   base=$(gallery_setting base) || return
   [[ -d $base/packages/nsh ]] || { echo 'Missing sealed NSH base' >&2; return 2; }
-  if [[ ! -e base-ad80162f ]]; then ln -s "$base" base-ad80162f; fi
-  [[ base-ad80162f -ef $base ]] || { echo 'Unexpected gallery base' >&2; return 2; }
+  if [[ ! -e base-e48fb08b ]]; then ln -s "$base" base-e48fb08b; fi
+  [[ base-e48fb08b -ef $base ]] || { echo 'Unexpected gallery base' >&2; return 2; }
 }
 
 gallery_build() {

@@ -22,7 +22,7 @@ function ports(storage) {
     return read;
   };
   // Scope and session tree remain fixed for the form replay. Derived collections read on demand.
-  const runtime={getRuntimeKey:()=>target.runtimeKey,captureRuntimeInstance:()=>()=>true};
+  const runtime={getRuntimeKey:()=>target.runtimeKey,isTransientRuntimeKey:()=>false,captureRuntimeInstance:()=>()=>true};
   return {
     nsh:{signal,untracked:fn=>fn(),effect:fn=>fn(),cleanup:()=>{},computed:fn=>fn},
     '@/lib/runtime-switch':runtime,'../../state/runtime-switch':runtime,
@@ -112,9 +112,9 @@ async function queueClient(side,realDir) {
       return server.request(url,init);
     }}
   });
-  let queue,view;
+  let view;
+  const queue=c.load(ui+'stores/messageQueueStore.ts');
   if (side==='react') {
-    queue=c.load(ui+'stores/messageQueueStore.ts');
     const {useComposerSendActions}=c.load(composer+'input/useComposerSendActions.ts');
     view=mount(()=>{
       send=useComposerSendActions({
@@ -129,11 +129,23 @@ async function queueClient(side,realDir) {
     });
   } else {
     const {primary}=c.load(nsh+'app/composer/ComposerHost.tsx');
-    host=primary({props:{sessionId},choices:{modelReady:()=>true},busy:()=>phase!=='idle',drafts:c.live,key:()=>sessionId,
-      btwOn:()=>false,btwActive:()=>false,prompt:()=>{action='send';return true},parseSlashCommand:()=>null,guestRouteFor:()=>null});
+    // Product code decides between sending and queueing. What either starts is the store call below.
+    Object.assign(c.bindings,{
+      './dismiss-waiting':{},'./prompt-commands':{promptCommandOf:()=>null},'./unconfirmed-sends':{},
+      './session-prompt':{createSessionPrompt:()=>({prompt:()=>{action='send'}})}
+    });
+    const {createFollowUpSend}=c.load(nsh+'app/composer/follow-up-send.ts');
+    const followUp=createFollowUpSend({
+      drafts:c.live,isShell:()=>false,working:()=>phase!=='idle',pageWaiting:()=>false,asking:()=>false,
+      queue:{origin:()=>null,rest:()=>[],followUp:()=>choice,enqueue:()=>{action='queue';return true}}
+    });
+    const no=()=>false,none=()=>null;
+    host=primary({props:{sessionId},choices:{modelReady:()=>true},drafts:c.live,key:()=>sessionId,followUp,
+      btwOn:no,btwActive:no,sessionFolder:{holdsSend:no},chatActionUnavailable:no,isFirstSendPending:no,
+      sessionCommandOf:none,composerMode:()=>'normal',IS_MOBILE:false,parseSlashCommand:none,guestRouteFor:none});
   }
   const store=()=>queue.useMessageQueueStore.getState();
-  const items=()=>queue?store().getQueueForTarget(target):server.runtime.sessionSnapshot(sessionId).items;
+  const items=()=>store().getQueueForTarget(target);
   return {time:c.time,requests,broadcasts,async step(e) {
     action=null;
     switch(e.op) {
@@ -144,7 +156,7 @@ async function queueClient(side,realDir) {
       case 'primary':{
         assert.ok(c.current().text);
         if(send) send();
-        else if(host.disabled()||!host.send(c.current())) action='blocked';
+        else if(host.disabled()||!host.send(c.current(),{direct:false})) action='blocked';
         if(action==='queue'){
           const content=c.current().text;
           await store().addToQueue(target,{content,sendConfig:{...config,modelID:model}});
@@ -152,8 +164,8 @@ async function queueClient(side,realDir) {
         if(action && action!=='blocked') React.act(()=>{c.edit('')});
         break;
       }
-      case 'stale':if(queue) queue.applyMessageQueueUpdatedEvent(broadcasts[e.index],target.runtimeKey);break;
-      case 'pop':if(queue && items().length){
+      case 'stale':queue.applyMessageQueueUpdatedEvent(broadcasts[e.index],target.runtimeKey);break;
+      case 'pop':if(items().length){
         const item=await store().popToInput(target,items()[0].id);
         React.act(()=>{c.edit(item.content)});
       }break;
@@ -191,7 +203,7 @@ function forms(side) {
       for (const event of events){recordDirectoryRecoveryEvent(store,event);applyDirectoryEvent(state,event)}
     }};
     recover();
-    read=()=>scope.collectScopedBlockingRequests(sessions,state.form,sessionId,[]);
+    read=()=>scope.collectScopedBlockingRequests(scope.computeSubtreeIds(sessions,sessionId),state.form,[]);
   } else {
     const original=bindings.nsh.computed;
     let first=true;
@@ -204,12 +216,13 @@ function forms(side) {
       '@/sync/selection-store':{},'../../lib/i18n':{},'@/lib/sessionBtwMetadata':{isBtwSession:()=>false},
       '../../ported/components/session/sidebar/nativeSidebarLists':{sessionOfNativeRow:r=>r},
       '../../sources/desktop-data':{sessions:()=>({items:sessions})},
-      '../../state/bind':{memo:fn=>fn,select:s=>s.getState},
+      '../../state/bind':{memo:fn=>fn,select:s=>s.getState},'../connection/action-availability':{chatActionUnavailable:()=>false},
+      '@/lib/opencode/websearch':{},'@/sync/request-reveal':{},
       '@/lib/opencode/client':{opencodeClient:{getScopedSdkClient:()=>({}),listPendingForms:request,listPendingPermissions:async()=>[]}},
       '@/sync/event-pipeline':{createEventPipeline:s=>{stream=s;return {cleanup(){}}}}
     });
     const {liveForms}=load(nsh+'app/composer/live-forms.ts');
-    const {dock}=liveForms(()=>sessionId,()=>directory,missing('reply'));
+    const {dock}=liveForms(()=>sessionId,()=>directory,missing('reply'),{});
     read=()=>dock.forms;
   }
   const {routeWireEvent}=load(ui+'lib/opencode/events.ts');

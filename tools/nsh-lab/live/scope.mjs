@@ -25,7 +25,7 @@ export function privateSession({id}){
       const decoded=decodeURIComponent(url)
       if(foreign(decoded,id)||decoded.includes('..')||decoded.includes('\\')||decoded.includes('%'))return false
       const route=url.split('?')[0].replaceAll(id,'SELF')
-      return route==='/health'||(route.startsWith('/api/')&&routes.has(route.slice(5)))||
+      return ['/health','/auth/session','/auth/passkey/status'].includes(route)||(route.startsWith('/api/')&&routes.has(route.slice(5)))||
         /^\/api\/(?:projects\/path_[\w-]+\/config|source-control\/\w+\/auth\/status)$/.test(route)
     }catch{return false}
   }

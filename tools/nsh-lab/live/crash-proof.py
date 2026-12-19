@@ -26,7 +26,7 @@ def until(fn,seconds=40):
 class Private:
     def __init__(self,name,author):
         self.root=Path(tempfile.mkdtemp(dir=here.parent,prefix='t-'))
-        for pattern in ('*.mjs','*.ts','shared.py','lab','stand.sh','setup.sh','isolate','boundary.py','lease_client.py','runtime-manifest.json'):
+        for pattern in ('*.mjs','*.ts','shared.py','lab','stand.sh','setup.sh','isolate','enter','boundary.py','lease_client.py','runtime-manifest.json'):
             for src in here.glob(pattern):shutil.copy2(src,self.root/src.name)
         self.lab=self.root/'lab'
         self.unit='nsh-live-'+hashlib.sha256(str(self.root).encode()).hexdigest()[:12]+'.service'

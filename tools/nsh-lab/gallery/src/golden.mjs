@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 
-// ad80162f: 42 sealed NSH observations, each JSON plus its PNG.
-export const seal='0c191967809a1112a57493bdf541ee6745f6c660625ee28547bc1d3e23adb9f4';
+// e48fb08b: 42 sealed NSH observations, each JSON plus its PNG.
+export const seal='db3c9b295438487a35ba0394a9755ba8980e91b092653fad92124ddd46383b8a';
 export function loadGolden(){
   if(process.env.GALLERY_RECORD!==undefined)throw Error('Recording is disabled. The sealed gallery is read-only.');
   if(!fs.lstatSync('golden').isDirectory())throw Error('Expected a real golden directory');

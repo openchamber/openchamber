@@ -50,7 +50,7 @@ def main():
             run(ROOT, "integration/machine.py", "local", "root", ok=False)
         if args.parser:
             proof = root / "synthetic"
-            parser_dir = proof / "inputs/seal-chat/proofs/ref-ad80162f/node_modules/.bun/@babel+parser@7.29.0/node_modules/@babel/parser"
+            parser_dir = proof / "inputs/seal-chat/proofs/ref-e48fb08b/node_modules/.bun/@babel+parser@7.29.0/node_modules/@babel/parser"
             parser_dir.parent.mkdir(parents=True)
             assert json.loads((args.parser / "package.json").read_bytes())["version"] == "7.29.0"
             parser_dir.symlink_to(args.parser.resolve(strict=True))

@@ -21,8 +21,8 @@ def main():
     candidate = json.loads((run / "result.json").read_bytes())
     source = Path(candidate["source"])
     original = (source / DOCK).read_text()
-    assert original.count("{title}</Text>") == 1
-    changed = original.replace("{title}</Text>", '{"Integration smoke: " + title}</Text>')
+    assert original.count("{title()}</Text>\n        <If") == 1
+    changed = original.replace("{title()}</Text>\n        <If", '{"Integration smoke: " + title()}</Text>\n        <If')
     command = [LAB / "lab", "live", "--from-run", run]
     evidence = run / "adapters/live"
     evidence.mkdir(parents=True, exist_ok=True)

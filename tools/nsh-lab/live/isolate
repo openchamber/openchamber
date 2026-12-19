@@ -13,15 +13,11 @@ if [[ ${1:-} != --inside ]]; then
   mkdir -p "$run"
   run=$(realpath "$run")
   printf 'Receipts: %s\n' "$run"
-  exec /usr/bin/setpriv --no-new-privs /usr/bin/bwrap \
-    --unshare-user --uid "$(id -u)" --gid "$(id -g)" --unshare-pid --unshare-net --unshare-ipc \
-    --die-with-parent --new-session --cap-drop ALL --bind / / --proc /proc --dev /dev \
-    --symlink "$PWD" /dev/nsh-live \
-    --ro-bind "$root" "$root" --ro-bind "$base" "$base" --chdir "$PWD" --clearenv \
-    --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 --setenv PROOF_RUN "$run" \
-    --setenv NSH_LAB_SOURCE "$source" --setenv NSH_LAB_BASE "${NSH_LAB_BASE:-ad80162f}" \
-    --setenv NSH_LAB_CANDIDATE "${NSH_LAB_CANDIDATE:-}" --setenv NSH_LAB_LIVE_OWNER "${NSH_LAB_LIVE_OWNER:-}" \
-    --setenv NSH_PROOF "$root" -- /bin/bash ./isolate --inside "$(id -u)" "$(id -g)" \
+  exec ./enter "$PWD" "$root" "$base" -- \
+    PATH=/usr/bin:/bin LANG=C.UTF-8 PROOF_RUN="$run" \
+    NSH_LAB_SOURCE="$source" NSH_LAB_BASE="${NSH_LAB_BASE:-e48fb08b}" \
+    NSH_LAB_CANDIDATE="${NSH_LAB_CANDIDATE:-}" NSH_LAB_LIVE_OWNER="${NSH_LAB_LIVE_OWNER:-}" \
+    NSH_PROOF="$root" /bin/bash ./isolate --inside "$(id -u)" "$(id -g)" \
     "$(readlink /proc/self/ns/net)" "$(readlink /proc/self/ns/pid)" "$@"
 fi
 python3 -IB ./boundary.py inside "$2" "$3" "$4" "$5"
@@ -39,7 +35,7 @@ scratch=$(mktemp -d "$PWD/scratch.XXXXXXXX")
 export SCRATCH=$scratch TMPDIR=$scratch
 export PROOF_RUN=$scratch
 export NSH_LAB_RUN=$run
-kit=$NSH_PROOF/inputs/seal-chat/proofs-ad80162f/main13b
+kit=$NSH_PROOF/inputs/seal-chat/proofs-e48fb08b/main13b
 pids=()
 cleanup() {
   trap - EXIT HUP INT TERM
@@ -70,9 +66,9 @@ export PROJECT="$scratch/host/synthetic/NSH-Lab" STAND=47967
 python3 -IB ./boundary.py ready "$scratch"
 export HOME=$scratch/browser
 mkdir "$HOME"
-# Chrome puts SingletonSocket under TMPDIR. The private /dev alias keeps
+# Chrome puts SingletonSocket under TMPDIR. The private alias keeps
 # its Unix socket path short while all writes stay on the lab filesystem.
-TMPDIR="/dev/nsh-live/${scratch##*/}" "$NSH_PROOF/tools/opt/google/chrome/chrome" --headless --no-sandbox --disable-dev-shm-usage \
+TMPDIR="$LAB_ALIAS/${scratch##*/}" "$NSH_PROOF/tools/opt/google/chrome/chrome" --headless --no-sandbox --disable-dev-shm-usage \
   --disable-background-networking --disable-renderer-backgrounding \
   --disable-backgrounding-occluded-windows --no-first-run --disable-features=MacAppCodeSignClone \
   --remote-debugging-address=127.0.0.1 --remote-debugging-port=0 --user-data-dir="$HOME/profile" \

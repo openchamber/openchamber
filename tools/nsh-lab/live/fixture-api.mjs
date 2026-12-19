@@ -86,6 +86,8 @@ export async function fixtureApi({session:{id,title},formId}){
   add('guests',{guests:[]})
   add('session-drafts',{drafts:{}})
   add('session-folders',{folders:[]})
+  routes.set('GET /auth/session',JSON.stringify({authenticated:true}))
+  routes.set('GET /auth/passkey/status',JSON.stringify({enabled:false,hasPasskeys:false,passkeyCount:0,rpID:null}))
   routes.set('GET /health',JSON.stringify({status:'ok',isOpenCodeReady:true,serverId:'synthetic',openCodeRunning:true}))
   return (req,res)=>{
     const key=req.method+' '+req.url.split('?')[0]
