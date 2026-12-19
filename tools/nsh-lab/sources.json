@@ -934,15 +934,15 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "5c208fe56c5aac918f713282279fe122e3ac6e91e18bf254e6f10a7d30df4fe4"
+      "sha256": "494e983dd1fde452ecf458fa3148d571812e7eb8823ed1a24e300557f43e5b40"
     },
     "land/build": {
       "executable": true,
-      "sha256": "632fb66825aaa1d724f806d94b39dd666f8deceac588316fbfe8c9a7dec1ff2d"
+      "sha256": "3111a3c835032ab5fc3d0c47ce8e46ea2a797a55ea4d03e2e7472ee1c80133f6"
     },
     "land/build_test.py": {
       "executable": true,
-      "sha256": "2792c836e53c0a01f95ad252ec0763a955789a3db835deda21ffbacb1319db11"
+      "sha256": "0f305a28971474aff0b139e0236a4d1b3ea418d12be6a70c799c45b18104e986"
     },
     "land/disk_sweep.py": {
       "executable": false,

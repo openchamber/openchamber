@@ -35,7 +35,7 @@ SLOTS = LAND.parent / "nsh-slots"
 # Cargo keeps this path in what it compiles, so it stays the same for every build. Each one mounts its own.
 MOUNT = SLOTS / "1"
 LAYERS, KEYS, RUNS, REQUESTS, BASE = (SLOTS / name for name in ("layers", "keys", "runs", "requests", "base"))
-COUNT = int(os.environ.get("NSH_BUILD_SLOTS", "3"))
+PLACES = 5
 # The stands on the worker take most of its memory, and one build takes up to 6 GiB. Past the limit Linux
 # stops a build instead of the whole machine.
 FREE_MEMORY_GIB = 9
@@ -106,6 +106,13 @@ def only_one_compiles(key, steps):
         yield
 
 
+def places():
+    """How many builds run at once. A number in nsh-slots/places changes it, also for builds that wait already."""
+    with contextlib.suppress(FileNotFoundError, ValueError):
+        return int((SLOTS / "places").read_text())
+    return PLACES
+
+
 def free_memory():
     for line in Path("/proc/meminfo").read_text().splitlines():
         if line.startswith("MemAvailable:"):
@@ -124,15 +131,15 @@ def take_place():
             fcntl.flock(queue, fcntl.LOCK_EX)
         place = None
         while not place:
-            held = []
-            for number in range(COUNT):
+            held, count = [], places()
+            for number in range(count):
                 lock = (SLOTS / f"place-{number}").open("a")
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     held.append(lock)
                 except BlockingIOError:
                     lock.close()
-            if held and (len(held) == COUNT or free_memory() >= FREE_MEMORY_GIB):
+            if held and (len(held) == count or free_memory() >= FREE_MEMORY_GIB):
                 place = held.pop()
             for lock in held:
                 lock.close()

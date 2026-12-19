@@ -139,6 +139,21 @@ class Builds(unittest.TestCase):
         self.assertGreaterEqual(len(words), 12)
         self.assertEqual(words, ["start", "end"] * (len(words) // 2))
 
+    def test_builds_wait_for_a_place(self):
+        (self.root / "nsh-slots/places").write_text("1")
+        first = self.start(self.source("slow", app="slow"), "check")
+        pid = Path(f"{self.compiled}.pid")
+        while not pid.exists():
+            time.sleep(0.1)
+        second = self.start(self.source("next"), "check")
+        time.sleep(3)
+        self.assertIsNone(second.poll())
+        (self.root / "nsh-slots/places").write_text("2")
+        text = second.communicate(timeout=20)[0]
+        self.assertEqual(second.returncode, 0, text)
+        first.terminate()
+        first.communicate(timeout=20)
+
     def test_layers_nobody_uses_are_deleted(self):
         for number in range(10):
             self.assertEqual(self.build(self.source("s", rust=f"r{number}"), "check")[0], 0)
