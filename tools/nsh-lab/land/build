@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Build a checkout on the worker in a warm slot instead of a cold cache of your own.
+
+  build SRC [--out DIR] STEP ...     steps, in order: check, types, package, test=FILE
+
+SRC is a folder with the repository's files on this machine; it is copied, never changed. `package`
+puts what `nsh package --target web` makes into --out. A step prints `ok NAME 12s` or `FAILED NAME`
+with the end of its log. `types` always runs `check` first.
+
+Why slots: the web runtime ends in a link over the whole engine that takes minutes on one core, and
+Cargo repeats it for every checkout path. A slot is one fixed path with a warm cache, so a change
+without Rust in it does not compile any. Builds wait in order for one of a few slots.
+"""
+
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+LAND = Path(__file__).resolve().parent
+SLOTS = LAND.parent / "nsh-slots"
+COUNT = int(os.environ.get("NSH_BUILD_SLOTS", "3"))
+# A slot with the same Rust answers in under a minute, another one compiles for several.
+WAIT_FOR_SAME_RUST = 150
+STEP_LIMIT = 30 * 60
+DEBUG_CAP_GIB = 16
+
+
+def rust_key(source):
+    """What the compiled part of the app depends on."""
+    digest = hashlib.sha256()
+    package = source / "packages/nsh"
+    files = [package / "nsh.json", package / "scripts/nsh"]
+    for folder in ("ext", "patches"):
+        files += sorted(path for path in (package / folder).rglob("*") if "target" not in path.parts and path.name != "Cargo.lock")
+    for path in files:
+        if path.is_file() and not path.name.endswith((".md", ".d.ts")):
+            digest.update(f"{path.relative_to(package)}\0".encode() + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def slot_key(slot):
+    with contextlib.suppress(FileNotFoundError):
+        return (slot / "rust-key").read_text()
+    return ""
+
+
+def last_used(slot):
+    with contextlib.suppress(FileNotFoundError):
+        return (slot / "lock").stat().st_mtime
+    return 0
+
+
+@contextlib.contextmanager
+def take_slot(key):
+    SLOTS.mkdir(exist_ok=True)
+    slots = [SLOTS / str(number) for number in range(1, COUNT + 1)]
+    for slot in slots:
+        slot.mkdir(exist_ok=True)
+    started = time.time()
+    # The kernel wakes the waiters of this lock in the order they came; the first in line looks for a slot.
+    with (SLOTS / "queue.lock").open("a") as queue:
+        try:
+            fcntl.flock(queue, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Waiting for a build slot", flush=True)
+            fcntl.flock(queue, fcntl.LOCK_EX)
+        first = time.time()
+        while True:
+            same_rust = any(slot_key(slot) == key for slot in slots)
+            for slot in sorted(slots, key=lambda slot: (slot_key(slot) != key, last_used(slot))):
+                if same_rust and slot_key(slot) != key and time.time() - first < WAIT_FOR_SAME_RUST:
+                    continue
+                lock = (slot / "lock").open("a")
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    lock.close()
+                    continue
+                break
+            else:
+                time.sleep(1)
+                continue
+            break
+    os.utime(slot / "lock")
+    try:
+        yield slot, time.time() - started
+    finally:
+        lock.close()
+
+
+def environment(slot):
+    """The landing's toolchain with this slot's folders."""
+    dump = subprocess.run(["bash", "-c", '. "$1/env.sh" && env -0', "_", str(LAND)], stdout=subprocess.PIPE, check=True).stdout
+    env = dict(item.split("=", 1) for item in os.fsdecode(dump).split("\0") if "=" in item)
+    folders = {"HOME": "home", "OPENCHAMBER_NSH_HOME": "nsh", "CARGO_BUILD_BUILD_DIR": "build", "CARGO_TARGET_DIR": "target", "TMPDIR": "tmp"}
+    for name, folder in folders.items():
+        (slot / folder).mkdir(exist_ok=True)
+        env[name] = str(slot / folder)
+    cli = next((LAND / "cache/nsh").glob("nsh-[0-9]*"), None)
+    if cli and not (slot / "nsh" / cli.name / "bin/nsh").exists():
+        subprocess.run(["cp", "-a", f"{LAND}/cache/nsh/.", str(slot / "nsh")], check=True)
+    env["CARGO_BUILD_JOBS"] = "10"
+    return env
+
+
+class Failed(Exception):
+    pass
+
+
+class Builder:
+    def __init__(self, slot, env):
+        self.slot, self.env, self.repo, self.times = slot, env, slot / "repo", {}
+        shutil.rmtree(slot / "logs", ignore_errors=True)
+        (slot / "logs").mkdir()
+
+    def run(self, name, *command, cwd="", quiet=False, shown=None):
+        started = time.time()
+        log = self.slot / "logs" / f"{name}.log"
+        with log.open("wb") as output:
+            process = subprocess.Popen(command, cwd=self.repo / cwd, env=self.env, stdin=subprocess.DEVNULL,
+                                       stdout=output, stderr=output, start_new_session=True)
+            try:
+                code = process.wait(STEP_LIMIT)
+            except subprocess.TimeoutExpired:
+                code = "time limit"
+            finally:
+                # The step's own children, also when this build is stopped.
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+        seconds = round(time.time() - started)
+        self.times[shown or name] = seconds
+        if code:
+            print(f"FAILED {shown or name} {seconds}s ({code})")
+            noise = ("warn ", "check-imports:")
+            lines = [line for line in log.read_text(errors="replace").splitlines()
+                     if not line.startswith(noise) and "reaches sync/" not in line and "is not in shared-modules.json" not in line]
+            print("\n".join(lines[-80:]), flush=True)
+            raise Failed(name)
+        if not quiet:
+            print(f"ok {shown or name} {seconds}s", flush=True)
+        return log
+
+    def copy(self, source):
+        self.repo.mkdir(exist_ok=True)
+        # By content and without times: Cargo compiles again what has a new time, so an equal file keeps its own.
+        self.run("copy", "rsync", "-rlpc", "--delete", "--exclude=node_modules", "--exclude=/.git", "--exclude=/packages/nsh/.nsh",
+                 "--exclude=/packages/sdk/dist", "--exclude=/packages/account-core/dist", "--exclude=/tmp", f"{source}/", f"{self.repo}/", cwd="..", quiet=True)
+
+    def prepare(self):
+        lock = hashlib.sha256((self.repo / "bun.lock").read_bytes() + (self.repo / "package.json").read_bytes()).hexdigest()
+        done = self.slot / "installed"
+        if not (self.repo / "node_modules").exists() or not done.exists() or done.read_text() != lock:
+            self.run("install", "bun", "install", "--frozen-lockfile", "--ignore-scripts")
+            done.write_text(lock)
+        self.run("packages", "bash", "-c", "bun run --cwd packages/sdk build && bun run --cwd packages/account-core build", quiet=True)
+        # `nsh` makes its own Cargo locks from this one, and only when they are missing.
+        rust, seen = hashlib.sha256((self.repo / "packages/nsh/nsh-rust.lock").read_bytes()).hexdigest(), self.slot / "rust-lock"
+        if not seen.exists() or seen.read_text() != rust:
+            for workspace in ("rust", "rust-describe"):
+                (self.repo / "packages/nsh/.nsh" / workspace / "Cargo.lock").unlink(missing_ok=True)
+            seen.write_text(rust)
+        ghostty = (self.repo / "packages/nsh/ext/ghostty-term/build.rs").read_text()
+        commit = next((line.split('"')[1] for line in ghostty.splitlines() if line.startswith("const COMMIT: &str")), None)
+        if commit:
+            (self.slot / "nsh/ghostty" / commit).mkdir(parents=True, exist_ok=True)
+
+    def step(self, step, out):
+        if step == "check":
+            self.run("native-check", "./scripts/nsh", "check", cwd="packages/nsh")
+        elif step == "types":
+            self.run("types", "../../node_modules/.bin/tsc", "--noEmit", "-p", "tsconfig.json", cwd="packages/nsh")
+        elif step == "package":
+            stage = self.slot / "stage"
+            shutil.rmtree(stage, ignore_errors=True)
+            self.run("package", "./scripts/nsh", "package", "--target", "web", "--out", str(stage), cwd="packages/nsh")
+            out.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["rsync", "-a", f"{stage}/", f"{out}/"], check=True)
+            shutil.rmtree(stage)
+        else:
+            file = step.removeprefix("test=").removeprefix("packages/nsh/")
+            log = self.run("test", "./scripts/nsh", "test", file, cwd="packages/nsh", shown=f"test {file}")
+            print("\n".join(log.read_text(errors="replace").splitlines()[-3:]), flush=True)
+
+
+def trim(slot):
+    debug = slot / "build/debug"
+    if debug.exists():
+        size = int(subprocess.run(["du", "-xsBG", str(debug)], stdout=subprocess.PIPE).stdout.split(b"G")[0])
+        if size > DEBUG_CAP_GIB:
+            shutil.rmtree(debug, ignore_errors=True)
+    shutil.rmtree(slot / "repo/packages/nsh/.nsh/test/build", ignore_errors=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("steps", nargs="+", metavar="STEP")
+    args = parser.parse_args()
+    # The type check reads declarations that `nsh check` writes; without it they are the last build's.
+    if "types" in args.steps:
+        args.steps = ["check", *(step for step in args.steps if step != "check")]
+    source = args.source.resolve()
+    if not (source / "packages/nsh/nsh.json").is_file():
+        parser.error(f"{source} has no packages/nsh")
+    if SLOTS in source.parents:
+        parser.error("build your own folder, not a slot")
+    for step in args.steps:
+        if step not in ("check", "types", "package") and not step.startswith("test="):
+            parser.error(f"unknown step {step}")
+    if "package" in args.steps and not args.out:
+        parser.error("package needs --out")
+    if "NSH_BUILD_SCOPE" not in os.environ:
+        # All slots together weigh as much as one login session, so a landing and the previews stay ahead of them.
+        scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "CPUWeight=100"]
+        env = {**os.environ, "NSH_BUILD_SCOPE": "1", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+        command = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+        if subprocess.run([*scope, "true"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            command = [*scope, *command]
+        os.execvpe(command[0], command, env)
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(number, lambda *_: sys.exit(130))
+    os.umask(0o022)
+    key = rust_key(source)
+    with take_slot(key) as (slot, waited):
+        warm = slot_key(slot) == key
+        print(f"Slot {slot.name} after {waited:.0f}s" + ("" if warm else "; its Rust differs, so this one compiles for a few minutes"), flush=True)
+        (slot / "rust-key").unlink(missing_ok=True)
+        started, builder, code = time.time(), Builder(slot, environment(slot)), 0
+        try:
+            builder.copy(source)
+            builder.prepare()
+            for step in args.steps:
+                builder.step(step, args.out and args.out.resolve())
+        except Failed:
+            code = 1
+        finally:
+            if warm or ("package" in builder.times and not code):
+                (slot / "rust-key").write_text(key)
+            with (SLOTS / "builds.jsonl").open("a") as history:
+                history.write(json.dumps({"at": started, "source": str(source), "slot": slot.name, "waited": round(waited),
+                                          "warm": warm, "failed": code, "times": builder.times}) + "\n")
+            trim(slot)
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

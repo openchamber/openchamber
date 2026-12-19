@@ -15,6 +15,10 @@ if [[ $verb != delta && $verb != status ]]; then
   exec 9>"$L/lock"
   flock -n 9 || { echo "Waiting for the build that is running on the worker"; flock 9; }
 fi
+if [[ $verb == verify || $verb == publish ]]; then
+  # Others build here too. Everybody waits for a landing, so it goes ahead of them.
+  sudo -n systemctl set-property --runtime "session-${XDG_SESSION_ID:-none}.scope" CPUWeight=1000 2>/dev/null || true
+fi
 # shellcheck source=/dev/null
 . "$L/env.sh"
 app='OpenChamber NSH Test'
@@ -170,7 +174,7 @@ verify() {
   find "$TMPDIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
   mkdir -p "$logs"
   # The worker's timer runs this copy every five minutes; a landing runs it only when the disk filled up since.
-  for tool in disk_sweep.py stop-stand; do
+  for tool in disk_sweep.py stop-stand build; do
     if git -C "$L/repo" show "$parent:tools/nsh-lab/land/$tool" > "$L/$tool.new" 2>/dev/null; then
       chmod 700 "$L/$tool.new"
       mv "$L/$tool.new" "$L/$tool"
@@ -180,8 +184,8 @@ verify() {
     python3 "$L/disk_sweep.py" "@$L/disk_sweep.args" || true
   fi
   # A small cache frees nothing worth the minutes it takes to compile it again.
-  if (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 12)); then
-    echo "Dropping this worker's native debug cache: over 12 GiB"
+  if (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 24)); then
+    echo "Dropping this worker's native debug cache: over 24 GiB"
     rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
   fi
   if (($(free_gib) < 18 && $(size_gib "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR") >= 5)); then
@@ -192,6 +196,11 @@ verify() {
   cd "$L/repo"
   git checkout -q -f --detach "$commit"
   git clean -fdq
+  # `nsh` makes its own Cargo locks from this one, and only when they are missing.
+  if ! sha256sum -c --status "$L/rust-lock.sha256" 2>/dev/null; then
+    rm -f packages/nsh/.nsh/rust/Cargo.lock packages/nsh/.nsh/rust-describe/Cargo.lock
+    sha256sum packages/nsh/nsh-rust.lock > "$L/rust-lock.sha256"
+  fi
   tree=$(git rev-parse "$commit^{tree}")
   trap clean_up EXIT
   trap 'exit 130' INT TERM HUP

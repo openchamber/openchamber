@@ -49,6 +49,14 @@ Chrome opens the page against a fixed test server, so a change to the server its
 
 When a piece has landed and you build nothing more for it on BB, delete the Cargo cache in your work folder there (`CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR`); a sweep takes idle caches anyway when the disk runs low, so never keep anything else in them.
 
+To build or test on BB before you land, use a shared build slot. Copy your checkout's files to a folder of your own there and run:
+
+```sh
+~/oc-workers/nsh-land/build ~/oc-workers/MY-WORK/src --out ~/oc-workers/MY-WORK/out check types package test=tests/app/sidebar.test.tsx
+```
+
+Name only the steps you need; `package` puts the web app into `--out`. Do not run Cargo or `nsh` in a folder of your own: it compiles the whole engine there, and it slows everybody. The slots are warm, and a change without Rust compiles none.
+
 Stop every test stand you start on BB, and then what it leaves: its OpenCode runs outside the stand's process group and survives `kill`. Enough leftovers make every new OpenCode on BB hang, for everybody. After stopping the stand run this with its folder; it stops only `opencode serve` processes whose `HOME` lies in it:
 
 ```sh

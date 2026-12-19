@@ -55,7 +55,7 @@ Write `$home/config.json`: `ssh` (the command with its options, as a list), `hos
 - `LAB_STORES`: the lab's `integration` folder, for `--delta`
 - `CHROME_BINARY`: a Chrome wrapper that passes `--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2`. Without it headless Chrome reports no mouse and NSH draws its larger touch sizes.
 
-The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. It drops its native debug cache when that passes 12 GiB, its whole Cargo cache when under 18 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 15 GiB it refuses to build.
+The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. It drops its native debug cache when that passes 24 GiB, its whole Cargo cache when under 18 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 15 GiB it refuses to build.
 
 ### Disk
 
@@ -65,7 +65,17 @@ A systemd user timer, `nsh-disk-sweep.timer`, runs it every five minutes with th
 
 `python3 -B tools/nsh-lab/land/disk_sweep_test.py` tests it.
 
+## Build slots
+
+`build` gives agents a warm build outside the landing. `~/oc-workers/nsh-slots/1` to `3` each hold one checkout path and one Cargo cache. A build copies its source there by content, so unchanged files stay unchanged for Cargo, and waits in order when all are busy. It prefers a slot that last built the same Rust. `nsh-slots/builds.jsonl` has the wait and the time of every step. Each landing installs `build`, `stop-stand` and `disk_sweep.py` from the branch tip.
+
+A landing gets ten times the CPU weight of one login session. The slots share the weight of the worker's user services.
+
 ## Decisions
+
+### Why fixed slots and not a compiler cache
+
+Cargo and the final web link depend on the path of the checkout, so every new folder compiled the engine and linked it again, minutes on one core. A cache of compiled crates does not keep that link. A fixed path does.
 
 ### Why a sweep and not one shared build cache
 
