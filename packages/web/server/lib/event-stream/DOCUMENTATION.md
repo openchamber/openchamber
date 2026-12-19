@@ -50,8 +50,9 @@ This module contains the OpenChamber message-stream WebSocket protocol and runti
 ### Upstream reader helpers
 - `DEFAULT_UPSTREAM_STALL_TIMEOUT_MS`: default idle timeout before an attached upstream SSE fetch is aborted for reconnect.
 - `DEFAULT_UPSTREAM_RECONNECT_DELAY_MS`: default delay between upstream reconnect attempts.
-- `createUpstreamSseReader(...)`: creates a start/stop reader for OpenCode SSE streams. The reader parses SSE blocks, tracks the latest `Last-Event-ID`, reconnects after closed or stalled upstream streams, and reports events through callbacks.
-- `reconnectDelayMs` takes a number or a function. A number is the base of the reader's exponential backoff, and the failure counter increments before the delay is computed, so the first failure waits the base delay. A function belongs to a caller that keeps its own backoff.
+- `DEFAULT_UPSTREAM_MAX_EVENT_BYTES`: default 16 MiB cap on any single SSE event block before the stream fails with `stream_error` and reconnects.
+- `createUpstreamSseReader(...)`: creates a start/stop reader for OpenCode SSE streams. The reader frames SSE blocks in raw UTF-8 bytes up to `maxEventBytes`, tracks the latest `Last-Event-ID`, reconnects after closed, stalled, or truncated upstream streams, and reports events through callbacks.
+- `reconnectDelayMs` takes a number or a function. A number is the base of the reader's exponential backoff, and the failure counter increments before the delay is computed, so the first failure waits the base delay. A function receives that failure count and returns the delay, for a caller with its own base and cap (`../upstreams/event-sources.ts`).
 
 ## Runtime behavior
 - Browser clients connect to the WS endpoints above.
@@ -135,6 +136,14 @@ The runtime imports the `ws` constructor at runtime and its socket types from `s
 ### Why an upstream reader cancels its response before reconnecting
 
 A read or callback can fail while the upstream response is still open. Each attempt cancels its own reader, or the response body if no reader was acquired, so a later attempt cannot leave the old connection behind when it replaces the abort controller.
+
+### Why the upstream SSE reader caps an unfinished event at 16 MiB in raw bytes
+
+Each incoming chunk resets the stall timer so a slow legitimate event can finish streaming, which meant a peer sending bytes without an event delimiter could grow the string buffer without bound. The reader frames events in raw UTF-8 bytes before decoding and caps each event block at 16 MiB (`DEFAULT_UPSTREAM_MAX_EVENT_BYTES`), matching `MESSAGE_STREAM_WS_MAX_BUFFERED_BYTES` and the relay's 16 MiB frame ceiling while still letting events larger than the 8 MiB replay ring reach live clients. Counting UTF-8 bytes after decoding into a string was rejected because a single oversized chunk would still allocate and decode before failing, and rescanning the accumulated string on every chunk would turn small writes quadratic. Exceeding the cap, or reaching EOF with non-comment bytes that do not form a valid event, routes through `stream_error` with backoff so a broken or truncated stream stays distinct from a valid empty close. A block that parses as JSON is complete even when its value is falsy, so only a failed parse counts as truncated.
+
+### Why a greeting does not reset the reconnect backoff
+
+OpenCode and the control stream greet every connection (`server.connected`, `openchamber:event-stream-ready`), so a peer that breaks SSE framing right after the greeting would be dialled at the base delay forever if an open response or the greeting reset the failure count. After a framing error the count survives both. Any other event, a clean close or a stall resets it, and a connection lost for another reason starts again from the base delay, because an idle stream that drops now and then is healthy.
 
 ### Why a managed restart rebinds readers and does not wait for them to notice
 A managed OpenCode restart can land on a new port while the old process, or an orphaned survivor of it, still holds the previous one. An SSE reader stays pinned to the URL it connected to and a healthy stream never notices, so the UI would stop receiving events until the app restarts (#2638). `rebindUpstream` restarts the shared hub, which re-dials `buildOpenCodeUrl` and reads the current port on its next attempt, and closes the directory-scoped client sockets. Those clients reconnect with `Last-Event-ID` and establish the stream against the new port. The runtime tracks directory sockets because a per-connection reader otherwise keeps streaming from the orphaned process. Each reader the hub starts carries a generation, and callbacks of a stopped one change nothing: the old reader's loop can end after the replacement connected, and its late disconnect would otherwise mark the live upstream lost, so clients would hear `upstream-unavailable` while events still flowed.

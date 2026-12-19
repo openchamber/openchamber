@@ -168,6 +168,42 @@ describe('createNodeEventSources', () => {
     expect(seeded.seen.map(({ requests }) => Object.keys(requests))).toEqual([['current']]);
   });
 
+  it.each([
+    { name: 'event', path: NODE_EVENT_PATH, greeting: 'server.connected' },
+    { name: 'control', path: NODE_CONTROL_PATH, greeting: 'openchamber:event-stream-ready' },
+  ])('backs off up to a minute while the $name stream breaks after its greeting, then starts over once it is healthy', async ({ name, path, greeting }) => {
+    vi.useFakeTimers();
+    const { host, events, streams } = start();
+    const request = host.request;
+    let opened = 0;
+    host.request = async (nodeId, options) => {
+      if (options.path === path) opened += 1;
+      return request(nodeId, options);
+    };
+    const breakStream = (...types) => {
+      for (const type of types) send(streams[name], { type });
+      streams[name].end('data: {"type":"cut"');
+    };
+    const expectReconnectAfter = async (delay) => {
+      const before = opened;
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(opened).toBe(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(opened).toBe(before + 1);
+    };
+
+    await events.follow();
+    await vi.advanceTimersByTimeAsync(0);
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]) {
+      breakStream(greeting);
+      await expectReconnectAfter(delay);
+    }
+    breakStream(greeting, 'fixture.healthy');
+    await expectReconnectAfter(1_000);
+    breakStream(greeting);
+    await expectReconnectAfter(2_000);
+  });
+
   it('passes the accepted control events with keyed directories and takes the machine\'s status', async () => {
     const { events, streams, ui, statuses, control } = start();
     await events.follow();
