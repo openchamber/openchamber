@@ -611,7 +611,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
         </Text>
       );
     }
-    return renderFence(node, isStreaming());
+    return renderFence(node, isStreaming(), props.directory ?? "");
   };
 
   // The document's width, for the `srcset` candidate a document image picks.

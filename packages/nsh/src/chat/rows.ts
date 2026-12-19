@@ -459,6 +459,8 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
       target = description.value;
     }
   }
+  const timed = isShellTool(tool) || tool === "openchamber_image"
+    || (isSubagentTool(tool) && readToolState(states, part.id).metadata?.status !== "running");
   const apps = part.kind === "tool" && part.status === "completed" && !isFileChangeTool(tool) && !isNavigationTool(tool) ? mcpAppViews(toolPart(part, states)) : [];
   return {
     kind: "tool",
@@ -468,10 +470,10 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
     partId: part.id,
     tool,
     status: part.status ?? "pending",
-    duration: isShellTool(tool) && part.started != null && part.ended != null
+    duration: timed && part.started != null && part.ended != null
       ? formatSettledToolDuration(part.started, part.ended)
       : null,
-    runningSince: isShellTool(tool) && part.status === "running" ? part.started ?? undefined : undefined,
+    runningSince: timed && part.status === "running" ? part.started ?? undefined : undefined,
     target,
     additions: part.additions,
     deletions: part.deletions,

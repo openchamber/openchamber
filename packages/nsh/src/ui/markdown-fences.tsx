@@ -9,6 +9,7 @@ import { MarkdownCode } from "./markdown-code";
 import { MarkdownMermaid } from "./markdown-mermaid";
 import { MarkdownSvg } from "./markdown-svg";
 import { MarkdownUiBlock } from "./markdown-ui-block";
+import { replyUiBlockRenderer } from "./reply-ui-block-renderer";
 
 export const MarkdownSuggestionContext = context<{ excerpt: ReviewCommentExcerpt | null } | null>(null);
 
@@ -42,11 +43,17 @@ export function MarkdownProposal(props: { code: string; language: string; isInco
   );
 }
 
-export function renderFence(node: TextViewCustomNode, isIncomplete: boolean): JSX.Element {
+export function renderFence(node: TextViewCustomNode, isIncomplete: boolean, directory: string): JSX.Element {
   const code = node.text ?? "";
   if (node.name.startsWith(PROPOSAL)) return <MarkdownProposal code={code} language={node.name.slice(PROPOSAL.length)} isIncomplete={isIncomplete} />;
   if (node.name === "mermaid") return <MarkdownMermaid code={code} language={node.name} isIncomplete={isIncomplete} />;
-  if (node.name === "openui-lang") return <MarkdownUiBlock code={code} language={node.name} isIncomplete={isIncomplete} />;
+  if (node.name === "openui-lang") {
+    return (
+      <View class="-my-[10.4px] w-full min-w-0">
+        <MarkdownUiBlock code={code} language={node.name} isIncomplete={isIncomplete} directory={directory} replyUiBlockComponent={replyUiBlockRenderer()} />
+      </View>
+    );
+  }
   if (node.name === "svg") return <MarkdownSvg code={code} language={node.name} isIncomplete={isIncomplete} />;
   return <Text>{code}</Text>;
 }

@@ -537,12 +537,6 @@ export function ToolRow(props: {
         <Text class={`${ROW_TEXT} shrink-0 font-normal transition-opacity duration-200 ${row().status === "error" ? "text-status-error" : "text-tools-description"} ${row().status === "running" ? "opacity-70" : ""}`}>
           {isTodoWriteTool(row().tool) ? t("chat.workStatus.section.tasks") : getToolMetadata(row().tool).displayName}
         </Text>
-        <If when={row().duration}>
-          {(duration) => <Text class={`${ROW_TEXT} shrink-0 tabular-nums text-muted-foreground`}>{duration()}</Text>}
-        </If>
-        <If when={row().runningSince}>
-          {(start) => <ToolDuration start={start()} />}
-        </If>
         <If when={fileTarget() && props.directory()}>
           <View role="button" accessibilityLabel={t("chat.toolPart.openFile")}
             onPress={openChangedFile} tooltip={rowTooltip(t("chat.toolPart.openFile"))}
@@ -553,6 +547,12 @@ export function ToolRow(props: {
         <If when={taskSession()}>
           {(id) => <OpenSubtaskButton sessionId={id()} agent={taskAgent()} agentLabel={taskAgent().charAt(0).toUpperCase() + taskAgent().slice(1)}
             isMobile={useUIStore((ui) => ui.isMobile)} openSubtask={openSubtask} />}
+        </If>
+        <If when={row().duration}>
+          {(duration) => <Text class={`${ROW_TEXT} shrink-0 tabular-nums text-muted-foreground`}>{duration()}</Text>}
+        </If>
+        <If when={row().runningSince}>
+          {(start) => <ToolDuration start={start()} />}
         </If>
         <If when={row().questionCount !== undefined}>
           <Text class={`${ROW_TEXT} min-w-0 shrink truncate text-tools-title`}>{t("chat.toolPart.questionsAsked", { count: row().questionCount ?? 0 })}</Text>
@@ -588,7 +588,7 @@ export function ToolRow(props: {
         <If when={isShellTool(row().tool) && !row().hasDiff && row().status !== "error"} else={
           <BlockBody onToggle={props.onToggle}>
             <If when={fileGroups()} else={
-              <If when={row().hasDiff} else={<TranscriptToolDetails row={row()} />}>
+              <If when={row().hasDiff} else={<TranscriptToolDetails row={row()} directory={props.directory()} />}>
                 <ToolDiffBody partId={row().partId} directory={props.directory()} filePanelDirectory={props.filePanelDirectory?.()}
                   file={diffFiles()[0]} mode={mode()} onModeChange={mode.set} />
               </If>

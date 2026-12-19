@@ -1,15 +1,18 @@
 import { computed, Text, View } from "nsh";
 import { ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
+import { fenceUiBlocks } from "@/components/chat/uiBlocks/taggedBlocks";
 import { isQuestionTool, isSubagentTool, isTodoWriteTool, todoWriteItems } from "@/lib/opencode/tools";
 import { formatToolInput } from "@/lib/toolHelpers";
 
 import { t } from "../lib/i18n";
 import { askedQuestions } from "../lib/question-input";
 import { FormMarkdown } from "../ui/form-markdown";
+import { SimpleMarkdownRenderer } from "../ui/markdown-renderer";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
 import { ToolTodoList } from "../ui/tool-todo-list";
 import { readToolState } from "./activity-summary";
 import type { Row } from "./rows";
+import { subagentReport } from "./subagent-report";
 import { toolOutputLanguage } from "./tool-output-language";
 
 const META = "text-[12.5px] leading-[18px]";
@@ -39,7 +42,7 @@ function QuestionBody(props: { partId: string }) {
   );
 }
 
-export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" }> }) {
+export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" }>; directory: string }) {
   const state = computed(() => readToolState(NativeTranscript.toolState, props.row.partId));
   return () => {
     const { partId, status, tool, target, script } = props.row;
@@ -65,16 +68,18 @@ export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" 
       const launchReceipt = state().metadata?.status === "running"
         && report?.startsWith("The subagent is working in the background (sessionID:");
       return (
-        <ToolScrollableSection maxHeightClass="max-h-60" disableHorizontal>
-          <View class="gap-2">
-            {typeof prompt === "string" && prompt.trim()
-              ? <Text class={`${PROSE} select-text whitespace-pre-wrap break-words text-muted-foreground`}>{prompt}</Text>
-              : null}
-            {report && !launchReceipt
-              ? <FormMarkdown content={report} size="meta" />
-              : <Text class={`${META} text-muted-foreground`}>{t("chat.toolPart.noOutputProduced")}</Text>}
-          </View>
-        </ToolScrollableSection>
+        <View class="gap-2">
+          {typeof prompt === "string" && prompt.trim() ? (
+            <ToolScrollableSection maxHeightClass="max-h-60">
+              <Text class={`${PROSE} select-text whitespace-pre-wrap break-words text-muted-foreground`}>{prompt}</Text>
+            </ToolScrollableSection>
+          ) : null}
+          {report && !launchReceipt ? (
+            <ToolScrollableSection>
+              <SimpleMarkdownRenderer content={fenceUiBlocks(subagentReport(report))} singleTilde={false} variant="tool" directory={props.directory} uiBlocks />
+            </ToolScrollableSection>
+          ) : <Text class={`${META} text-muted-foreground`}>{t("chat.toolPart.noOutputProduced")}</Text>}
+        </View>
       );
     }
     const search = tool === "grep" || tool === "glob";
