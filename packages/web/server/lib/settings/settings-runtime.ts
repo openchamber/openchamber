@@ -112,7 +112,7 @@ const normalizeNotificationTemplates = (templates: SettingsDocument[string]) => 
   return { templates: next, changed };
 };
 
-export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
+export { readPersistedLocale } from './locale.js'; export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
   const {
     fsPromises,
     path,

@@ -76,8 +76,11 @@ entries (`../session-knowledge/`), the control service routes the actions
   New reports and changes to the Pool snapshot emit `openchamber:lead-overview-changed`
   with `properties.sessionId` after storage. Reading the panel never emits it.
 - Reading or paging `lead.overview` costs no model call. Only a visible panel
-  requests `lead.refreshOverview`. New facts, direction changes and decisions permit a refresh after the
-  15-minute cooldown. A durable claim precedes catalog discovery. Clients
+  requests `lead.refreshOverview`. New facts, direction changes, decisions and
+  UI locale changes permit a refresh after the 15-minute cooldown. Clients send
+  the active locale on Overview reads and refreshes. Older clients omit it and
+  use the saved server setting; an unrecognized tag falls back to English with a
+  warning. A durable claim precedes catalog discovery. Clients
   share a pending generation and a failed attempt retains the previous summary.
   `configured-only` accepts the user's Small Model or OpenCode's configured
   title model. The default chat model and other providers are never substitutes.
@@ -86,7 +89,8 @@ entries (`../session-knowledge/`), the control service routes the actions
 
 The summary describes the lead's current directions, results and decisions.
 Worker excerpts provide context, not the current state. A fingerprint of the
-lead's input at generation time and the fact cursor travel with the summary.
+lead's input, including the requested UI locale, and the fact cursor travel with
+the summary.
 `summaryOutdated` marks the last success if either changed, a source is stale or
 an older summary lacks a fingerprint. `refresh.needed` compares the same inputs
 and requires something to summarize. Incomplete sources prevent a start.
@@ -94,6 +98,21 @@ Each success stores the start time, fingerprint and fact cursor of its input.
 Changes during generation stay pending for the next visible Overview refresh,
 at least 15 minutes after the attempt started. Failures keep the previous success.
 Writing a summary does not change its own inputs.
+
+### Why the summary fingerprint includes the UI locale
+
+The summary is prose for the person reading Overview. The same facts can need a
+new summary after that person changes language, so locale is part of the input
+identity. Keeping it in the fingerprint makes the previous summary visibly
+outdated and lets the normal cooldown govern the replacement.
+
+### Why Overview keeps one summary across client locales
+
+A lead has one shared summary row. Clients normally share the saved profile
+locale. If two clients request different languages, each compares the stored
+summary with its own locale, so the 15-minute cooldown bounds regeneration and
+one client can still see the summary as outdated. Per-language summary storage
+would require a journal migration and is outside this fix.
 
 ### Directions and team statistics
 
@@ -198,7 +217,8 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
   suspends that participant. A disconnect checkpoints elapsed time and clears
   live membership. Reconnect reconciles active sessions with outstanding
   requests and the current index. Stored history cannot start a clock.
-- `lead.strategy` takes `sessionId` and boolean `enabled`. Every lead starts
+- `lead.strategy` takes `sessionId`, boolean `enabled` and an optional `locale`
+  for the returned Overview projection. Every lead starts
   opted out. Only enabled time advances its independent three-hour clock.
   Disabling pauses that clock and cancels outstanding work. A review starts
   with a fresh prompt, the lead's exact model and variant, the brief, current

@@ -10,7 +10,7 @@ import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { LeadBriefStore } from './brief-store.js';
 import { decisionInput, pageInput, replySchema, type LeadJournal } from './journal.js';
 import { answeredKey } from './metadata.js';
-import type { createLeadOverview } from './overview.js';
+import type { createLeadOverview, OverviewLocale } from './overview.js';
 import type { createStrategy } from './strategy.js';
 import type { createPoolStore } from '../pools/store.js';
 
@@ -31,9 +31,9 @@ export interface LeadActionDependencies {
   changedOverview: (owner: string) => void;
   changedBrief: (owner: string) => void;
   answerAdmitted: (sessionId: string, directory: string, messageId: string) => Promise<boolean>;
-  overview: (sessionId: string, digest?: LeadDigest, before?: number, compact?: boolean, directionId?: string) => Projection;
-  refreshOverview: (sessionId: string, directory: string, digest?: LeadDigest, compact?: boolean) => Promise<Projection>;
-  strategy: (sessionId: string, directory: string, enabled: boolean, digest?: LeadDigest, compact?: boolean) => Promise<Projection>;
+  overview: (sessionId: string, digest?: LeadDigest, before?: number, compact?: boolean, directionId?: string, locale?: OverviewLocale) => Projection | Promise<Projection>;
+  refreshOverview: (sessionId: string, directory: string, digest?: LeadDigest, compact?: boolean, locale?: OverviewLocale) => Promise<Projection>;
+  strategy: (sessionId: string, directory: string, enabled: boolean, digest?: LeadDigest, compact?: boolean, locale?: OverviewLocale) => Promise<Projection>;
   getSession: (sessionId: string) => Promise<LeadSession | null>;
   updateMetadata: (sessionId: string, decide: MetadataDecider, directory: string) => Promise<{ changed: boolean }>;
   hasAvailableIcon: (extensionId: string, packId: string, iconId: string) => Promise<boolean>;
@@ -43,7 +43,7 @@ export interface LeadActionDependencies {
   now?: () => number;
 }
 
-type LeadActionInput = Pick<ControlInput, 'compact' | 'poolId' | 'key' | 'selectedKey' | 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
+type LeadActionInput = Pick<ControlInput, 'compact' | 'locale' | 'poolId' | 'key' | 'selectedKey' | 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color' | 'topic' | 'decision' | 'reason' | 'supersedes' | 'directionId' | 'before' | 'messageId' | 'reply' | 'confirm'>;
 
 type DigestWriteOutcome = { applied: AppliedDigest | { error: string } | null };
 type AnswerWriteOutcome = { answered: string[] | null };
@@ -85,6 +85,7 @@ const avatarInputSchema = z.object({
   color: z.union([z.enum(LEAD_COLOR_KEYS), z.string().regex(LEAD_HEX_COLOR).transform((hex) => hex.toLowerCase())]).nullable(),
 });
 const digestInputSchema = z.object({ questions: sectionInputSchema, tracks: sectionInputSchema, news: sectionInputSchema, suggestions: sectionInputSchema });
+const overviewLocaleSchema = z.string().max(64).optional();
 
 const BRIEF_FIELDS = briefInputSchema.keyof().options;
 const DIGEST_FIELD_HINTS = new Map(Object.entries({
@@ -325,15 +326,17 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
     }
     if (action === 'lead.strategy') {
       if (contextSessionId) throw createError('Only the user controls strategic review', 403);
-      const setting = z.object({ sessionId: z.string(), enabled: z.boolean() }).safeParse(input);
-      if (!setting.success) throw createError('A sessionId and enabled boolean are required', 400);
+      const setting = z.object({ sessionId: z.string(), enabled: z.boolean(), locale: overviewLocaleSchema }).safeParse(input);
+      if (!setting.success) throw createError('A sessionId and enabled boolean are required; locale must be a string', 400);
       const session = await requireLead(setting.data.sessionId);
-      return strategy(session.id, session.directory, setting.data.enabled, readLead(session.metadata)?.digest, input.compact === true);
+      return strategy(session.id, session.directory, setting.data.enabled, readLead(session.metadata)?.digest, input.compact === true, setting.data.locale);
     }
     if (action === 'lead.refreshOverview') {
       if (contextSessionId) throw createError('Only the user refreshes the overview', 403);
-      const session = await requireLead(z.string().safeParse(input.sessionId).data ?? null);
-      return refreshOverview(session.id, session.directory, readLead(session.metadata)?.digest, input.compact === true);
+      const request = z.object({ sessionId: z.string(), locale: overviewLocaleSchema }).safeParse(input);
+      if (!request.success) throw createError('sessionId is required and locale must be a string', 400);
+      const session = await requireLead(request.data.sessionId);
+      return refreshOverview(session.id, session.directory, readLead(session.metadata)?.digest, input.compact === true, request.data.locale);
     }
     if (action === 'lead.overview' || action === 'lead.decisions') {
       if (action === 'lead.overview' && contextSessionId) throw createError('Only the user reads the overview', 403);
@@ -342,10 +345,10 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
       const page = pageInput.safeParse(input);
       if (!page.success) throw createError('before must be a positive sequence number', 400);
       if (action === 'lead.overview') {
-        const mode = z.object({ compact: z.boolean().optional(), directionId: z.string().min(1).optional() }).safeParse(input);
+        const mode = z.object({ compact: z.boolean().optional(), directionId: z.string().min(1).optional(), locale: overviewLocaleSchema }).safeParse(input);
         if (!mode.success) throw createError('Invalid Overview selection', 400);
         if (mode.data.compact && page.data.before) return journal.page(session.id, page.data.before);
-        return overview(session.id, readLead(session.metadata)?.digest, page.data.before, mode.data.compact, mode.data.directionId);
+        return overview(session.id, readLead(session.metadata)?.digest, page.data.before, mode.data.compact, mode.data.directionId, mode.data.locale);
       }
       const error = leadFieldError(action, input);
       if (error) throw createError(error, 400);
