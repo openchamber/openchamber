@@ -112,7 +112,7 @@ export async function confirmGitLabInstance({ origin, fetch: fetchImpl = fetch, 
     || (requiresAuthentication && hasGitLabMarker));
 }
 
-export async function probeGitLabAuth({ origin, clientId, fetch: fetchImpl = fetch, timeoutMs = 10_000, glabAvailable = false }: GitLabOAuthOptions & { glabAvailable?: boolean }) {
+export async function probeGitLabAuth({ origin, clientId, fetch: fetchImpl = fetch, timeoutMs = 10_000, glabAvailable = false, noDeviceGrant = false }: GitLabOAuthOptions & { glabAvailable?: boolean; noDeviceGrant?: boolean }) {
   if (!await confirmGitLabInstance({ origin, fetch: fetchImpl, timeoutMs })) return { confirmed: false, device: { available: false, reason: 'not-gitlab' }, pat: { available: false, reason: 'not-gitlab' }, cli: { available: false, reason: 'not-gitlab' } };
 
   if (!clientId) {
@@ -123,6 +123,7 @@ export async function probeGitLabAuth({ origin, clientId, fetch: fetchImpl = fet
       cli: cliCapability(glabAvailable),
     };
   }
+  if (noDeviceGrant) return { confirmed: true, device: { available: false, reason: 'not-checked' }, pat: { available: true }, cli: cliCapability(glabAvailable) };
 
   let response;
   try {

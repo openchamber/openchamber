@@ -730,9 +730,9 @@ export function createProvider(options: GitLabProviderOptions) {
     descriptor,
     classifyFailure: classifyGitLabFailure,
     auth: Object.freeze({
-      capabilities: async ({ instance: origin }: Instance) => {
+      capabilities: async ({ instance: origin, noDeviceGrant = false }: Instance & { noDeviceGrant?: boolean }) => {
         const clientId = await getClientId(origin);
-        const probe = await probeGitLabAuth({ origin, clientId, fetch: fetchImpl, timeoutMs, glabAvailable: false });
+        const probe = await probeGitLabAuth({ origin, clientId, fetch: fetchImpl, timeoutMs, glabAvailable: false, noDeviceGrant });
         const cliAvailable = probe.confirmed && Boolean(await getUsableGlab(origin));
         const cli = cliAvailable ? { available: true } : { available: false, reason: 'cli-unavailable' };
         return {
