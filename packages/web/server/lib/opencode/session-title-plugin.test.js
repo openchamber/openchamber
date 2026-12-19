@@ -133,6 +133,42 @@ describe('session title plugin', () => {
     expect(Object.keys(ordinary.tools)).toEqual(['execute', 'shell', 'other_mcp']);
   });
 
+  it('keeps review tools out of ordinary requests on every model request hook', async () => {
+    const { hooks } = await loadPlugin();
+    const tools = { execute: {}, shell: {}, review_read: {}, review_submit: {} };
+    for (const hookName of ['context', 'compaction', 'generate']) {
+      const ordinary = { agent: 'build', tools: { ...tools } };
+      await hooks.get(hookName)(ordinary);
+      expect(Object.keys(ordinary.tools)).toEqual(['execute', 'shell']);
+
+      const reviewing = {
+        agent: 'openchamber-private-review', tools: { ...tools }, system: [{ text: 'project notes' }], options: {},
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'PRIVATE_REVIEW\nGoal' }] }],
+      };
+      await hooks.get(hookName)(reviewing);
+      expect(Object.keys(reviewing.tools)).toEqual(['review_read', 'review_submit']);
+      if (hookName === 'context') {
+        expect(reviewing.system).not.toEqual([{ text: 'project notes' }]);
+        expect(reviewing.options.maxTokens).toBe(2400);
+      } else {
+        expect(reviewing.system).toEqual([{ text: 'project notes' }]);
+        expect(reviewing.options.maxTokens).toBeUndefined();
+      }
+    }
+  });
+
+  it('leaves the forced answer tool of a private-review generate request callable', async () => {
+    const { hooks } = await loadPlugin();
+    // OpenCode offers only `respond` here and requires the model to call it.
+    const draft = { agent: 'openchamber-private-review', tools: { respond: {} }, system: [], options: {}, messages: [] };
+    await hooks.get('generate')(draft);
+    expect(Object.keys(draft.tools)).toEqual(['respond']);
+
+    const regular = { ...draft, tools: { respond: {}, review_read: {} } };
+    await hooks.get('context')(regular);
+    expect(Object.keys(regular.tools)).toEqual(['review_read']);
+  });
+
   describe('title hook', () => {
     const titleDraft = (text) => ({
       sessionID: 'ses_1',

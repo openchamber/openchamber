@@ -424,10 +424,11 @@ describe('managed agent tool runtime', () => {
     const withoutKnowledge = [];
     const hooksOff = {};
     await loadTools(dataDir, 'knowledge-plan-store-off', hooksOff, [], withoutKnowledge);
-    expect(hooksOff.generate).toBeUndefined();
-    const planDraft = { agent: 'plan', messages: [reminder, prompt] };
-    await hooksOff.context?.(planDraft);
-    expect(planDraft.messages).toEqual([reminder, prompt]);
+    for (const hook of ['context', 'compaction', 'generate']) {
+      const draft = { agent: 'plan', messages: [reminder, prompt] };
+      await hooksOff[hook]?.(draft);
+      expect(draft.messages).toEqual([reminder, prompt]);
+    }
     expect(withoutKnowledge.length).toBeGreaterThan(0);
     expect(withoutKnowledge.some(({ description }) => description.includes('~/.opencode/plan'))).toBe(false);
   });
@@ -635,12 +636,14 @@ describe('managed agent tool runtime', () => {
     const sessions = { ses_child: { permissions: allow }, ses_sub: { data: { parentID: 'ses_child', permissions: allow } } };
     const hooks = {};
     await loadTools(dataDir, 'report-tool-gate', hooks, [], [], { session: { get: async ({ sessionID }) => sessions[sessionID] } });
-    const sees = async (sessionID) => {
+    const sees = async (hook, sessionID) => {
       const draft = { sessionID, agent: 'build', messages: [], tools: { openchamber: {}, openchamber_report: {} } };
-      await hooks.context(draft);
+      await hooks[hook](draft);
       return Object.hasOwn(draft.tools, 'openchamber_report');
     };
-    expect([await sees('ses_child'), await sees('ses_sub')]).toEqual([true, false]);
+    for (const hook of ['context', 'compaction', 'generate']) {
+      expect([await sees(hook, 'ses_child'), await sees(hook, 'ses_sub')]).toEqual([true, false]);
+    }
 
     await prepareManagedEnv(runtime, { includeControl: false, includeWeb: true });
     expect((await loadTools(dataDir, 'report-tool-off')).openchamber_report).toBeUndefined();

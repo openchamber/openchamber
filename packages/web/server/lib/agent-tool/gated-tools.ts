@@ -1,8 +1,11 @@
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
+import { MODEL_REQUEST_HOOKS } from '../opencode/model-request-hooks.js';
 import {
   REPORT_MAX_MINUTES,
   REPORT_STATES,
 } from '../dispatch-results/report.js';
+
+export { MODEL_REQUEST_HOOKS };
 
 export const WORKFLOW_ANSWER_PARAMETER_PROPERTIES = {
   answer: { type: 'object', description: 'Your answer, the JSON value matching the schema in your prompt. When that schema is not an object, pass { "value": <your value> }' },
@@ -35,11 +38,12 @@ export const FETCH_WHEN_SERVER_ANSWERS = `const fetchWhenServerAnswers = async (
 `;
 
 export const REPORT_SUBAGENT_HOOK = `
-    await ctx.session.hook("context", async (draft) => {
+    const removeReportFromSubagents = async (draft) => {
       if (!draft.tools || !Object.hasOwn(draft.tools, ${JSON.stringify(REPORT_TOOL)})) return
       const session = await ctx.session.get({ sessionID: draft.sessionID }).catch(() => null)
       if (session?.parentID ?? session?.data?.parentID) delete draft.tools[${JSON.stringify(REPORT_TOOL)}]
-    })`;
+    }
+    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, removeReportFromSubagents)`;
 
 export const managedPermissionRules = ({ includeControl = false, includeWorkflow = false }: { includeControl?: boolean | undefined; includeWorkflow?: boolean | undefined } = {}) => [
   ...(includeWorkflow ? [WORKFLOW_ANSWER_TOOL] : []),
