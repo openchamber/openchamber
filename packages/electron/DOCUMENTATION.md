@@ -33,30 +33,27 @@ Only windows created with that material get the preload capability to clear
 their workspace. DWM owns the effect; Electron's `transparent` option and
 the Linux theme alpha path must stay off on Windows.
 
-When the focused chat covers at least half the window, two non-activating
-`BaseWindow`s sit behind it: Acrylic at the back and an opaque rectangle
-inside the chat bounds. This cuts DWM blending when the transcript scrolls.
-Neither window runs a renderer. Keep the chat, popovers and input together
-in the original window. Reset its transparent background after removing
-the material: Electron otherwise paints an opaque canvas over the blur.
-
-Raise the backing and then the window with `moveTop()`. Electron's
-`moveAbove(layer)` inserts the window after whatever sits directly above
-the layer, and a freshly shown layer can sit right under the last topmost
-window. When that window belongs to an elevated process, such as WireGuard's
-tray tooltip, Windows refuses the insert with access denied, Electron
-ignores the failure, and the transparent window stays under its own layers
-as a grey frame around a black rectangle. `HWND_TOP` names no neighbour.
-Windows ignored it for a background process in testing, and `settle` runs
-only while the window has focus, so its process is in the foreground.
-
-Use the ordinary material while moving or resizing, when unfocused, in
-fullscreen, on top, or without a reliable opaque chat rectangle. A theme
-can make the chat transparent, and a detached context window has no chat.
-The extra layers cost more when the sidebar itself scrolls. Listen once
-on the opposite surface and switch back when the chat next scrolls.
+Each window keeps its own Acrylic material and toggles it only when the
+device's window transparency setting changes. Restore the transparent
+background color after turning the material back on: Electron otherwise
+paints an opaque canvas over the blur. The chat card stays opaque and the
+transcript scroll layer keeps its own fill (`.oc-acrylic .oc-chat-frame .chat-scroll`).
 Check the actual desktop over a patterned background when measuring:
 `capturePage` alone cannot show whether DWM is still drawing Acrylic.
+
+#### Why single-window Acrylic and not two backdrop BaseWindows
+
+Two unowned `BaseWindow`s (`glass` and an opaque `backing`) behind the main
+window caused four visible flash frames whenever layers were rebuilt, and
+Electron's `moveTop()` and `moveAbove()` exposed hidden layers above the main
+window while risking silent UIPI failures (`ERROR_ACCESS_DENIED`) next to
+elevated windows. `SetWindowRgn` also leaves DWM Acrylic unclipped at 100%
+scaling on build 22621, and separate top-level windows cannot follow system
+maximize or restore animations. Measured on Windows 11 build 22621 at
+1920x1080 75 Hz (`Intel Iris Xe` and `RTX 2050`), the dual-window layout
+showed no frame-rate or `dwm.exe` GPU advantage over single-window Acrylic.
+Keeping a single window removes the flicker, z-order and animation defects
+without adding a Windows native addon.
 
 #### Why macOS appearance belongs to each window
 
