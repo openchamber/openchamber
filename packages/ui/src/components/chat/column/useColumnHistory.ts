@@ -1,6 +1,6 @@
 import React from 'react';
-import type { Message, Part } from '@/lib/opencode/model';
-import { keepCommandSubagentReports } from '@/lib/opencode/subagent-run';
+import type { ChatMessageEntry } from '../lib/turns/types';
+import { projectSubagentHistory } from '@/lib/opencode/subagent-run';
 import { dropReplyCommandRows } from '@/lib/opencode/reply-command';
 import { useSessionStartTimes, useSessionMessageLoader } from '@/sync/sync-context';
 import { useChatTimelineController, type UseChatTimelineControllerResult } from '../hooks/useChatTimelineController';
@@ -10,14 +10,19 @@ const HISTORY_TRIM_DELAY_MS = 3000;
 
 type TimelineControllerArgs = Parameters<typeof useChatTimelineController>[0];
 
+export function projectColumnHistory(allMessages: ChatMessageEntry[], leadMessages: ChatMessageEntry[] | undefined, sessionStartTimes: ReadonlyMap<string, number>) {
+    const { messages, reports } = projectSubagentHistory(allMessages, (childID) => sessionStartTimes.get(childID));
+    return { viewportMessages: dropReplyCommandRows(leadMessages ?? messages), subagentHistory: reports };
+}
+
 export const useColumnHistory = ({
     active,
     currentSessionId,
     currentSessionKey,
     effectiveSessionDirectory,
     messageLoader,
-    sessionMessages,
-    conversation,
+    allMessages,
+    leadMessages,
     historyMeta,
     sessionIsWorking,
     scrollRef,
@@ -37,8 +42,8 @@ export const useColumnHistory = ({
     currentSessionKey: string | null;
     effectiveSessionDirectory: string | undefined;
     messageLoader: ReturnType<typeof useSessionMessageLoader>;
-    sessionMessages: Array<{ info: Message; parts: Part[] }>;
-    conversation: boolean;
+    allMessages: ChatMessageEntry[];
+    leadMessages: ChatMessageEntry[] | undefined;
     historyMeta: TimelineControllerArgs['historyMeta'];
     sessionIsWorking: boolean;
     scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -54,9 +59,10 @@ export const useColumnHistory = ({
     loadHistoryUntilMessageRef: React.MutableRefObject<UseChatTimelineControllerResult['loadHistoryUntilMessage']>;
 }) => {
     const sessionStartTimes = useSessionStartTimes(effectiveSessionDirectory);
-    const viewportMessages = React.useMemo(
-        () => dropReplyCommandRows(keepCommandSubagentReports(sessionMessages, (childSessionID) => sessionStartTimes.get(childSessionID))),
-        [sessionStartTimes, sessionMessages],
+    const conversation = leadMessages !== undefined;
+    const { viewportMessages, subagentHistory } = React.useMemo(
+        () => projectColumnHistory(allMessages, leadMessages, sessionStartTimes),
+        [allMessages, leadMessages, sessionStartTimes],
     );
 
     const timelineController = useChatTimelineController({
@@ -126,6 +132,7 @@ export const useColumnHistory = ({
     };
 
     return {
+        subagentHistory,
         timelineController,
         controllerLoadHistoryUntilMessage,
         resumeToLatestInstant,

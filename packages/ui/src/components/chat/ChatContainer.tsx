@@ -237,6 +237,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     });
     const { chatRootRef, chatSearch, messageSearchEnabled, closeChatSearch } = useChatSearch({ active, currentSessionId });
     const {
+        subagentHistory,
         timelineController,
         controllerLoadHistoryUntilMessage,
         resumeToLatestInstant,
@@ -248,8 +249,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         currentSessionKey,
         effectiveSessionDirectory,
         messageLoader,
-        sessionMessages,
-        conversation: projection !== null,
+        allMessages,
+        leadMessages: projection?.messages,
         historyMeta,
         sessionIsWorking,
         scrollRef,
@@ -378,6 +379,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             onTimelineDataChange={onTimelineDataChange}
             messageListRef={messageListRef}
             renderedMessages={timelineController.renderedMessages}
+            subagentHistory={subagentHistory}
             isLoadingOlder={timelineController.isLoadingOlder}
             sessionIsWorking={sessionIsWorking && !projection?.background}
             streamingMessageId={streamingMessageId}

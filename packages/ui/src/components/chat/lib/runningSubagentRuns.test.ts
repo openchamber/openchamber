@@ -92,8 +92,8 @@ describe('selectRunningSubagentRuns', () => {
     test('leaves children to the tool call or report that already shows them', () => {
         const call = assistant('msg_a', 5);
         const runs = selectRunningSubagentRuns(state({
-            sessions: [session('ses_tool', 10), session('ses_reported', 10)],
-            busy: ['ses_tool', 'ses_reported'],
+            sessions: [session('ses_resumed', 1), session('ses_tool', 10), session('ses_reported', 10)],
+            busy: ['ses_tool', 'ses_reported', 'ses_resumed'],
             messages: [call, report('ses_reported')],
             parts: {
                 msg_a: [subagentCall('msg_a', {
@@ -101,11 +101,28 @@ describe('selectRunningSubagentRuns', () => {
                     input: { agent: 'general' },
                     metadata: { sessionID: 'ses_tool' },
                     time: { start: 6 },
+                }), subagentCall('msg_a', {
+                    status: 'running', input: { sessionID: 'ses_resumed' }, time: { start: 7 },
                 })],
             },
         }), PARENT);
 
         expect(runs).toHaveLength(0);
+    });
+
+    test('keeps the running row when a follow-up to the child failed before reaching it', () => {
+        const runs = selectRunningSubagentRuns(state({
+            sessions: [session('ses_command', 10)],
+            busy: ['ses_command'],
+            messages: [assistant('msg_a', 20)],
+            parts: {
+                msg_a: [subagentCall('msg_a', {
+                    status: 'error', input: { sessionID: 'ses_command' }, error: 'Subagent denied', time: { start: 21, end: 22 },
+                })],
+            },
+        }), PARENT);
+
+        expect(runs.map((run) => run.metadata?.childID)).toEqual(['ses_command']);
     });
 
     test('does not claim a child a running tool call may still be joined to', () => {

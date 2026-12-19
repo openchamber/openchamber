@@ -3,12 +3,11 @@ import { describe, expect, test } from "bun:test"
 import type { AssistantMessage, Session, SyntheticMessage, ToolPart } from "./model"
 import {
   findSubagentCancellation,
-  findSubagentRun,
   isRunningSubagentRunMessage,
   readBackgroundSubagentChildID,
   readSubagentRun,
   runningSubagentRunMessage,
-  keepCommandSubagentReports,
+  projectSubagentHistory,
   subagentCancellationNote,
 } from "./subagent-run"
 
@@ -96,9 +95,25 @@ describe("subagent calls that went to the background", () => {
     expect(readBackgroundSubagentChildID(call({ sessionID: "ses_child" }, "running"))).toBeUndefined()
   })
 
-  test("finds the report of one child", () => {
-    expect(findSubagentRun([report()], "ses_child")?.reportedAt).toBe(20)
-    expect(findSubagentRun([report()], "ses_other")).toBeUndefined()
+  test("a later report cannot replace the original answer, even after history is reloaded", () => {
+    const first = call({ status: "running", sessionID: "ses_child" })
+    const start = { info: assistant, parts: [first] }
+    const followUp = {
+      info: { ...assistant, id: "next" },
+      parts: [{ ...first, id: "again", messageID: "next", callID: "again", state: { ...first.state, input: { sessionID: "ses_child" } } }],
+    }
+    const earlier = { info: report({ text: "First" }), parts: [] }
+    const late = { info: report({ id: "late", text: "Later" }), parts: [] }
+    const history = [start, earlier, followUp, late]
+    for (const records of [history, structuredClone(history)]) {
+      const { messages, reports } = projectSubagentHistory(records, () => undefined)
+      expect(reports.get("ses_child")).toMatchObject({ output: "First", reportedAt: 20 })
+      expect(messages.map(({ info }) => info.id)).toEqual(["msg_assistant", "next", "late"])
+      expect(readSubagentRun(messages[2].info)).toMatchObject({ called: true, output: "Later" })
+    }
+    for (const records of [[start, followUp], [start, followUp, late], [followUp, late]]) {
+      expect(projectSubagentHistory(records, () => undefined).reports.get("ses_child")).toBe("unassigned")
+    }
   })
 
   test("keeps only the reports of commands that started inside the loaded records", () => {
@@ -110,13 +125,43 @@ describe("subagent calls that went to the background", () => {
       { info: report({ id: "msg_unknown", metadata: { source: "subagent", childID: "ses_unknown", state: "completed" } }), parts: [] },
     ]
     const startedAt = new Map([["ses_child", 6], ["ses_command", 7], ["ses_earlier", 1]])
-    const kept = keepCommandSubagentReports(records, (id) => startedAt.get(id))
-    expect(kept.map((record) => record.info.id)).toEqual(["msg_assistant", "msg_command"])
+    const { messages, reports } = projectSubagentHistory(records, (id) => startedAt.get(id))
+    expect(messages.map((record) => record.info.id)).toEqual(["msg_assistant", "msg_command"])
+    expect(reports.get("ses_child")).toMatchObject({ reportedAt: 20 })
+    expect(reports.has("ses_command")).toBe(false)
+  })
+
+  test("a follow-up that reached the child and then failed still guards the original answer", () => {
+    const failed: ToolPart = {
+      ...call({}),
+      state: { status: "error", input: { sessionID: "ses_child" }, error: "Cancelled", metadata: { sessionID: "ses_child" }, time: { start: 21, end: 22 } },
+    }
+    const { messages, reports } = projectSubagentHistory([
+      { info: assistant, parts: [call({ status: "running", sessionID: "ses_child" })] },
+      { info: report({ text: "First" }), parts: [] },
+      { info: { ...assistant, id: "next" }, parts: [failed] },
+      { info: report({ id: "late", text: "Later", time: { created: 30 } }), parts: [] },
+    ], () => undefined)
+    expect(reports.get("ses_child")).toMatchObject({ output: "First", reportedAt: 20 })
+    expect(messages.map(({ info }) => info.id)).toEqual(["msg_assistant", "next", "late"])
+  })
+
+  test("keeps a command's report when a follow-up failed before reaching the child", () => {
+    const failed: ToolPart = {
+      ...call({}),
+      state: { status: "error", input: { sessionID: "ses_child" }, error: "Subagent denied", time: { start: 6, end: 7 } },
+    }
+    const calling: AssistantMessage = { ...assistant, finish: "tool-calls" }
+    const records = [{ info: calling, parts: [failed] }, { info: report(), parts: [] }]
+    const { messages, reports } = projectSubagentHistory(records, () => 5)
+    expect(messages.map(({ info }) => info.id)).toEqual(["msg_assistant", "msg_report"])
+    expect(reports.has("ses_child")).toBe(false)
+    expect(readSubagentRun(messages[1].info)?.called).toBeUndefined()
   })
 
   test("returns the same records when nothing is dropped", () => {
     const records = [{ info: report(), parts: [] }]
-    expect(keepCommandSubagentReports(records, () => 20)).toBe(records)
+    expect(projectSubagentHistory(records, () => 20).messages).toBe(records)
 })
 })
 
@@ -141,8 +186,8 @@ describe("stopping a subagent", () => {
       description: note.description,
       metadata: note.metadata,
     }
-    expect(findSubagentCancellation([report(), message], "ses_child")).toBe(true)
-    expect(findSubagentCancellation([message], "ses_other")).toBe(false)
-    expect(findSubagentCancellation([report()], "ses_child")).toBe(false)
+    expect(findSubagentCancellation([report(), message], "ses_child", { start: 25, end: 35 })).toBe(true)
+    expect(findSubagentCancellation([message], "ses_other", { start: 25, end: 35 })).toBe(false)
+    expect(findSubagentCancellation([report()], "ses_child", { start: 15, end: 35 })).toBe(false)
   })
 })
