@@ -94,7 +94,7 @@ const META = "text-[12.5px] leading-[18px]";
 const MICRO = "text-[12px] leading-[17px]";
 const INPUT = "self-start font-mono text-[12px] leading-[18px] text-muted-foreground";
 const TOOL_INPUT = "rounded-xl bg-syntax-background";
-const TRANSPARENT_CODE: TextStyle = { backgroundColor: "transparent" };
+const TRANSPARENT_CODE: TextStyle = { backgroundColor: "transparent", padding: 0, lineHeight: 22 };
 const OVERSIZED_PATCH_HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
 const stringValue = z.string();
 const integer = (value: number) => formatNumberToLocaleString(value, "en-US", { useGrouping: false });
@@ -112,7 +112,7 @@ function ToolError(props: { error: string; testID?: string }) {
 function InputCode(props: { code: string; language: string; preserveLineEndings?: boolean }) {
   return (
     <View style={{ direction: "ltr" }}>
-      <HighlightedCode language={props.language} code={props.code} style={{ padding: 0 }} codeStyle={TRANSPARENT_CODE} wrap preserveLineEndings={props.preserveLineEndings} />
+      <HighlightedCode language={props.language} code={props.code} style={{ backgroundColor: "transparent" }} codeStyle={TRANSPARENT_CODE} wrap preserveLineEndings={props.preserveLineEndings} />
     </View>
   );
 }
@@ -346,7 +346,7 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
     const calls = executeToolCalls(metadata());
     return (
       <View class="gap-2">
-        {script ? scroll("script", <InputCode code={script} language="javascript" />, { maxHeightClass: "max-h-60", class: TOOL_INPUT }) : null}
+        {script ? scroll("script", <InputCode code={script} language="javascript" />, { maxHeightClass: "max-h-60" }) : null}
         {calls.length > 0 ? (
           <View class="gap-1">
             <Text class={cx(META, "font-medium text-muted-foreground")}>{t("chat.toolPart.scriptCalls")}</Text>
@@ -382,14 +382,14 @@ export function ToolExpandedContent(props: ToolExpandedContentProps) {
     const errorText = error();
     return (
       <View testID={props.testID} class="relative gap-2">
-        {inputCode ? scroll("input-code", <InputCode {...inputCode} preserveLineEndings />, { maxHeightClass: "max-h-60", class: TOOL_INPUT }) : null}
+        {inputCode ? scroll("input-code", <InputCode {...inputCode} preserveLineEndings />, { maxHeightClass: "max-h-60" }) : null}
         {isQuestionTool(tool()) ? result() : (
           <>
             {isExecute ? renderExecute() : null}
             {inputText.trim() ? scroll("input", writePreview
               ? <DiffPreview diff={writePreview} diffViewMode={diffViewMode()} />
               : <Text class={isSubagentTool(tool()) ? cx(META, "text-muted-foreground") : INPUT}>{inputText}</Text>,
-            { maxHeightClass: writePreview && props.isExpanded ? "max-h-[50vh]" : "max-h-60", class: TOOL_INPUT }) : null}
+             { maxHeightClass: writePreview && props.isExpanded ? "max-h-[50vh]" : "max-h-60", class: TOOL_INPUT }) : null}
             {shouldRenderResult() ? (
               <View>
                 {result()}
