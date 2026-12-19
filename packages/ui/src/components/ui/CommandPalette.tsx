@@ -65,6 +65,7 @@ import { rankBySubsequence } from '@/lib/search/subsequenceSearch';
 import { matchSegments, type MatchRange } from '@/lib/search/matchSegments';
 import { MatchHighlight } from './MatchHighlight';
 import { useI18n } from '@/lib/i18n';
+import { formatCount } from '@/lib/i18n/intl';
 import { cn } from '@/lib/utils';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { buildCommandPaletteFileSearchKey, scoreCommandPaletteFiles } from './commandPaletteFilesState';
@@ -946,7 +947,7 @@ export const CommandPalette: React.FC = () => {
                 : t('search.omni.status.unsupported')
               : null;
   const messageIndexing = messageSearch.status === 'ready' && messageSearch.index?.backfill.state === 'running'
-    ? t('commandPalette.messages.indexing', { done: messageSearch.index.backfill.done, total: messageSearch.index.backfill.total })
+    ? t('commandPalette.messages.indexing', { done: formatCount(messageSearch.index.backfill.done), total: formatCount(messageSearch.index.backfill.total) })
     : null;
   const noMessageHits = messageSearch.status === 'ready' && messageHits.length === 0 && archivedMessageHits.length === 0;
   const messageContentBlocksGlobalEmpty = hasQuery
