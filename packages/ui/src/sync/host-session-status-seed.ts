@@ -5,7 +5,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getAllSyncSessionMap } from './sync-refs';
 import { traitsOf } from '@/lib/locations/traits';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
-import { applyGlobalSessionStatusEvents, hasBackgroundWork, useGlobalSessionStatusStore, watchGlobalSessionStatusWrites } from './global-session-status';
+import { applyGlobalSessionStatusEvents, hasRunningBackgroundWork, useGlobalSessionStatusStore, watchGlobalSessionStatusWrites } from './global-session-status';
 import { readHostBlockingRequestsSnapshot, type HostBlockingSnapshotScope } from './global-blocking-requests';
 import { applyHostTurnStarts, needsHostTurnStarts } from './session-activity-timing';
 import { seedSessionContextFromHost, sessionContextRevision } from './session-live-work';
@@ -52,7 +52,7 @@ export const buildHostTurnStarts = (
 };
 
 const isHeldHere = (sessionId: string, activeSessionIds: ReadonlySet<string>): boolean => (
-  !activeSessionIds.has(sessionId) && hasBackgroundWork(sessionId, activeSessionIds)
+  !activeSessionIds.has(sessionId) && hasRunningBackgroundWork(sessionId, activeSessionIds)
 );
 
 let inFlight: { runtimeKey: string; promise: Promise<void>; scoped: boolean; readAgain: HostBlockingSnapshotScope | null } | null = null;
