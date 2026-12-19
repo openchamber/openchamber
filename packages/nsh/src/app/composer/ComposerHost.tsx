@@ -1632,11 +1632,11 @@ export function ComposerHost(props: ComposerHostProps) {
     get hasPendingPermission() {
       return permissions().length > 0;
     },
+    get offline() { return chatActionUnavailable(); },
     formDock,
     permissionDock: {
       get permissions() { return permissions(); },
       isFromSubagent: id => id !== props.sessionId,
-      get offline() { return chatActionUnavailable(); },
       shortcutHints: (permission) => {
         const shortcuts = permissionActions(permission.sessionID, permission.id)?.shortcuts;
         return shortcuts ? {

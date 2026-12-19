@@ -39,6 +39,7 @@ export type ComposerFooterProps = {
   stopIconSizeClass: string;
   canSend: boolean;
   canAbort: boolean;
+  offline?: boolean;
   canQueueFollowUp: boolean;
   hasContent: boolean;
   permissionMode: PermissionMode;
@@ -172,6 +173,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
       stopIconSizeClass={props.stopIconSizeClass}
       canSend={props.canSend}
       canAbort={props.canAbort}
+      offline={props.offline}
       canQueueFollowUp={props.canQueueFollowUp}
       hasContent={props.hasContent}
       currentSessionId={props.sessionId}
@@ -323,6 +325,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
                 stopIconSizeClass={props.stopIconSizeClass}
                 canSend={props.canSend && parallel.runCount >= 2 && !parallel.launching}
                 canAbort={false}
+                offline={props.offline}
                 canQueueFollowUp={false}
                 hasContent={props.hasContent}
                 currentSessionId={props.sessionId}

@@ -115,7 +115,8 @@ export type ComposerFormProps = {
   autocomplete?: Omit<Autocomplete, "currentSessionId">;
   historySearch?: Parameters<typeof PromptHistorySearchPanel<Attachment>>[0];
   largeTextPasteOffer?: LargePaste;
-  permissionDock?: Omit<Parameters<typeof PermissionDock>[0], "sessionId" | "directory" | "hidden">;
+  offline?: boolean;
+  permissionDock?: Omit<Parameters<typeof PermissionDock>[0], "sessionId" | "directory" | "hidden" | "offline">;
   formDock?: Omit<Parameters<typeof FormDock>[0], "sessionId" | "directory" | "hidden">;
   btwPanel?: Omit<Parameters<typeof BtwPanel>[0], "parentSessionId" | "hidden" | "onExit">;
   selectionBar?: Omit<Parameters<typeof MessageSelectionBar>[0], "sessionId" | "directory" | "isMobile" | "radius">;
@@ -239,7 +240,7 @@ function ComposerForm(props: ComposerFormProps) {
             <MobilePillComposer
               {...props.pill} messageContent={withAttachmentChips(props.pill.message, props.attachmentFilenames ?? [], "pill")}
               sessionId={props.sessionId} newSessionDraftOpen={props.newSessionDraftOpen} hasContent={props.hasContent && !props.pendingFirstSend}
-              isVSCode={props.isVSCode} canAbort={props.canAbort} canQueueFollowUp={canQueueFollowUp()}
+              isVSCode={props.isVSCode} canAbort={props.canAbort} canQueueFollowUp={canQueueFollowUp()} offline={props.offline}
               topRow={props.composerTopRows} attachments={props.contextRows ? <View class="px-3 pt-1">{props.contextRows}</View> : null}
               bottomRow={props.mobileModelAgentRow} onExpand={props.onExpandMobile} mobileShell={shell()} onPrimaryAction={props.onPrimaryAction}
               onPickLocalFiles={props.onPickLocalFiles} onAbort={props.onAbort} testID={id("pill")}
@@ -345,7 +346,7 @@ function ComposerForm(props: ComposerFormProps) {
                       <ComposerFooter
                         testID={id("footer")} isMobile={props.isMobile} isVSCode={props.isVSCode}
                         sessionId={props.sessionId} directory={directory()} newSessionDraftOpen={props.newSessionDraftOpen}
-                        radius={radius()} canSend={canSend()} canAbort={props.canAbort} canQueueFollowUp={canQueueFollowUp()}
+                        radius={radius()} canSend={canSend()} canAbort={props.canAbort} canQueueFollowUp={canQueueFollowUp()} offline={props.offline}
                         hasContent={props.hasContent} dictationActive={props.mobileShell ? props.mobileShell.dictationActive() : footer().dictationActive} attachGuests={props.isMobile ? [] : footer().attachGuests}
                         onPrimaryAction={props.onPrimaryAction} onAbort={props.onAbort} onPickLocalFiles={props.onPickLocalFiles}
                         isBtw={props.isBtwActive}
@@ -414,7 +415,7 @@ function ComposerForm(props: ComposerFormProps) {
       {props.draftPresentation && props.draftTargets?.selectedProject && props.draftTargets.selectedProject.kind !== "chat" && props.presetChips ? (
         <View class="mx-auto mt-4 w-full" style={column()}><DraftPresetChips {...props.presetChips} class={props.draftTargets.presentationClassName} /></View>
       ) : null}
-      {() => <PermissionDock {...props.permissionDock} sessionId={props.sessionId} directory={directory()} hidden={hideDocks()} />}
+      {() => <PermissionDock {...props.permissionDock} offline={props.offline} sessionId={props.sessionId} directory={directory()} hidden={hideDocks()} />}
       {() => <FormDock {...props.formDock} sessionId={props.sessionId} directory={directory()} hidden={hideDocks() || props.hasPendingPermission === true} />}
       {props.sessionId && props.btwPanel ? (
         <BtwPanel {...props.btwPanel} parentSessionId={props.sessionId} hidden={!props.isBtwPanelVisible} onExit={props.onExitBtw ?? noop} />
