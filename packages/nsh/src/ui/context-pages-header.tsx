@@ -54,7 +54,7 @@ export function ContextPagesHeader(props: ContextPagesHeaderProps) {
               accessibilityLabel={t("contextPanel.actions.backToPanel", { panel: listLabel() })}
               onPress={backToPages}
             >
-              <Icon name="arrow-left" class="size-4 shrink-0 rtl:-scale-x-100" accessibilityElementsHidden />
+              <Icon name="arrow-left" class="size-4 shrink-0" accessibilityElementsHidden />
             </Button>
           ) : (
             <Image

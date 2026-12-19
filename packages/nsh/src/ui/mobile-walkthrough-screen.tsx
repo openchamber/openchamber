@@ -107,7 +107,7 @@ export function MobileWalkthroughScreen(props: MobileWalkthroughScreenProps) {
     <View testID={props.testID} class="h-full flex-col overflow-hidden bg-background text-foreground">
       <View testID={part("header")} class={`${MOBILE_HEADER_CLASS} border-b border-edge text-foreground`}>
         <View testID={part("back")} role="button" accessibilityLabel={t("header.actions.backAria")} class={MOBILE_HEADER_BUTTON_CLASS} onPress={goBack}>
-          <Icon name="arrow-left" class="size-5 rtl:-scale-x-100" />
+          <Icon name="arrow-left" class="size-5" />
         </View>
         <View class="min-w-0 flex-1 px-1">
           <Text role="header" accessibilityLevel={2} class={`truncate ${MOBILE_HEADER_TITLE_CLASS}`}>{t("contextPanel.mode.walkthrough")}</Text>

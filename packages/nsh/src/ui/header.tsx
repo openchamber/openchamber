@@ -336,7 +336,7 @@ export function Header(props: HeaderProps = {}) {
     if (surface) {
       return (
         <>
-          <HeaderControl testID={part(props.testID, "back")} icon="arrow-left" class="me-1 rtl:-scale-x-100" label={t("header.mainSurface.backToChat")} onPress={props.closeSurface} />
+          <HeaderControl testID={part(props.testID, "back")} icon="arrow-left" class="me-1" label={t("header.mainSurface.backToChat")} onPress={props.closeSurface} />
           <View class="me-3 min-w-0 items-start px-1">
             <Text class={NORMAL_TITLE}>{surfaceTitle(surface)}</Text>
             {surface.kind === "run" ? <Text class={SUBTITLE}>{t("multirun.overview.headerTitle")}</Text> : null}

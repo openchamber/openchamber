@@ -172,7 +172,7 @@ function PaletteBody(props: Props) {
         {mode() === "messages" ? (
           <View class="absolute top-8 inset-x-0 h-[37px] flex-row items-center border-b border-border px-2.5">
             <Button variant="ghost" size="xs" accessibilityLabel={props.labels.back} onPress={back}>
-              <Icon name="arrow-left" class="h-3.5 w-3.5 rtl:-scale-x-100" />
+              <Icon name="arrow-left" class="h-3.5 w-3.5" />
               <Text>{props.labels.back}</Text>
             </Button>
           </View>

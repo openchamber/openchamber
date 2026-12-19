@@ -181,7 +181,7 @@ function HeaderToggle(props: HeaderProps & {
           !(props.collapsed || props.alwaysShowActions || hovered() || focused() && keyboardFocus()) && "opacity-0",
         )}
       >
-        <Icon name={props.collapsed ? "arrow-right-s" : "arrow-down-s"} class={props.collapsed ? "size-3.5 rtl:-scale-x-100" : "size-3.5"} />
+        <Icon name={props.collapsed ? "arrow-right-s" : "arrow-down-s"} class="size-3.5" />
       </View>
       {props.statusIndicator ? <View class="ms-0.5 shrink-0 flex-row items-center">{props.statusIndicator}</View> : null}
       {props.loading ? (

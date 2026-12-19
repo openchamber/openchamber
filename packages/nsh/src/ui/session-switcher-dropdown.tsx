@@ -287,7 +287,7 @@ function SwitcherRow(props: NodeProps) {
         size,
       )}
     >
-      <Icon name={expanded() ? "arrow-down-s" : "arrow-right-s"} class={cx(size, !expanded() && "rtl:-scale-x-100")} />
+      <Icon name={expanded() ? "arrow-down-s" : "arrow-right-s"} class={size} />
     </View>
   );
   return (

@@ -115,13 +115,13 @@ export function RevertedMessagesStrip(props: RevertedMessagesStripProps) {
                 }
                 class={`flex-row min-w-0 flex-1 shrink items-center justify-start gap-2 rounded-[7px] text-sm font-normal text-muted-foreground hover:text-foreground ${touch ? "h-9" : "h-7"}`}
               >
-                <Icon name={"arrow-go-back"} class="size-3.5 shrink-0 rtl:-scale-x-100" />
+                <Icon name={"arrow-go-back"} class="size-3.5 shrink-0" />
                 <Text class="min-w-0 shrink truncate text-start">{disclosureLabel()}</Text>
                 <Icon name={expanded() ? "arrow-up-s" : "arrow-down-s"} class="size-4 shrink-0" />
               </View>
             }
           >
-            <Icon name={"arrow-go-back"} class="size-3.5 shrink-0 text-muted-foreground rtl:-scale-x-100" />
+            <Icon name={"arrow-go-back"} class="size-3.5 shrink-0 text-muted-foreground" />
             <Text class={PREVIEW}>{preview(items()[0])}</Text>
           </If>
           <View

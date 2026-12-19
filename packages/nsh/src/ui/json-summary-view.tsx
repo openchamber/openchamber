@@ -123,7 +123,7 @@ function JsonSummarySection(props: ValueProps & { summary: string; preview?: str
         <Icon
           name="arrow-right-s"
           testID={nodeID(props, "chevron")}
-          class={`size-3.5 shrink-0 rtl:-scale-x-100 transition-transform duration-150 ${expanded() ? "rotate-90 rtl:-rotate-90" : ""}`}
+          class={`size-3.5 shrink-0 transition-transform duration-150 ${expanded() ? "rotate-90 rtl:-rotate-90" : ""}`}
         />
         <Text class="min-w-0 shrink truncate font-medium">{label()}</Text>
       </View>

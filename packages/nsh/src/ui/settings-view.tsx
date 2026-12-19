@@ -484,7 +484,7 @@ export function SettingsView(props: SettingsViewProps) {
           <View class={`${MOBILE_HEADER_CLASS} bg-background ${showing() === "nav" ? "" : "border-b border-edge"}`}>
             {showing() !== "nav" ? (
               <Button testID={part(props.testID, "back")} variant="ghost" size="icon" onPress={back} class={MOBILE_HEADER_BUTTON_CLASS} accessibilityLabel={backLabel()}>
-                <Icon name="arrow-left" class="size-5 rtl:-scale-x-100" accessibilityElementsHidden />
+                <Icon name="arrow-left" class="size-5" accessibilityElementsHidden />
               </Button>
             ) : null}
             <View class="min-w-0 flex-1 flex-row items-center gap-2 px-1">

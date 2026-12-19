@@ -126,7 +126,7 @@ function ParentButton(props: { testID?: string; title?: string; onPress: () => v
         class={BUTTON_CLASS}
         accessibilityLabel={t("chat.container.returnToParent.aria")}
       >
-        <Icon name="arrow-left" class="size-4 rtl:-scale-x-100" />
+        <Icon name="arrow-left" class="size-4" />
         <Text class="font-normal">{t("chat.container.returnToParent.label")}</Text>
       </Button>
     </View>

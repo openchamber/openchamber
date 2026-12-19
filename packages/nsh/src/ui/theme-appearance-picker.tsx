@@ -12,6 +12,7 @@ import { readThemePackage, searchThemeCatalog } from "@/lib/theme/vscode/catalog
 import { importVSCodeTheme } from "@/lib/theme/vscode/import";
 import type { Theme, ThemeMode } from "@/types/theme";
 
+import { dominantTextDirection } from "@/lib/i18n/textDirection";
 import { direction, t } from "../lib/i18n";
 import { useHook } from "../state/hooks/use-hook";
 import { cx } from "./class-names";
@@ -500,7 +501,7 @@ function ThemeList(props: ThemeListProps) {
                 )}
               >
                 <ThemeSwatch theme={theme} />
-                <Text class="min-w-0 flex-1 truncate whitespace-nowrap" style={{ writingDirection: "auto" }}>{label}</Text>
+                <Text class="min-w-0 flex-1 truncate whitespace-nowrap" style={{ direction: dominantTextDirection(label) }}>{label}</Text>
                 {selected() ? <Icon name="check" class="size-4 shrink-0 text-muted-foreground" /> : null}
                 {deletable && props.exportTheme ? (
                   <View

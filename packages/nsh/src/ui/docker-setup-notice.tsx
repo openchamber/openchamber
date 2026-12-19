@@ -256,7 +256,7 @@ export function DockerSetupNotice(props: DockerSetupNoticeProps) {
                   >
                     <Text class="group-hover:underline">{t("spaces.setup.action.details")}</Text>
                     <View class="ms-0.5" accessibilityElementsHidden>
-                      <Icon name={showOutput() ? "arrow-down-s" : "arrow-right-s"} class={showOutput() ? "size-3.5" : "size-3.5 rtl:-scale-x-100"} />
+                      <Icon name={showOutput() ? "arrow-down-s" : "arrow-right-s"} class="size-3.5" />
                     </View>
                   </View>
                   <If when={showOutput()}>

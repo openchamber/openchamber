@@ -423,7 +423,7 @@ export function DropdownMenuSub(props: DropdownMenuSubProps) {
             {props.icon ? <Icon name={props.icon} class="size-3.5 text-muted-foreground" /> : null}
             <Text class={props.icon || props.detail ? "flex-1" : undefined}>{props.label}</Text>
             {props.detail ? <Text class="ms-4 text-muted-foreground">{props.detail}</Text> : null}
-            <Icon name="arrow-right-s" class="ms-auto size-3.5 text-muted-foreground rtl:-scale-x-100" />
+            <Icon name="arrow-right-s" class="ms-auto size-3.5 text-muted-foreground" />
           </View>
         }
       >

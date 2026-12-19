@@ -132,7 +132,7 @@ export function MarkdownSummary(props: MarkdownSummaryProps) {
         class="mt-[0.25em] shrink-0 self-start"
         style={{ transform: props.open ? [{ rotate: "90deg" }] : undefined }}
       >
-        <Icon name="arrow-right-s" class="size-3.5 rtl:-scale-x-100" />
+        <Icon name="arrow-right-s" class="size-3.5" />
       </View>
       <View class="min-w-0 flex-1">{props.children}</View>
     </View>

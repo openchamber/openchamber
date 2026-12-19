@@ -114,7 +114,7 @@ export function PlanTodos(props: PlanTodosProps) {
         onPress={() => open.set(!open())}
         class="self-start flex-row items-center gap-1 whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover"
       >
-        <Icon name={open() ? "arrow-down-s" : "arrow-right-s"} class={`size-3.5 ${open() ? "" : "rtl:rotate-180 rtl:-scale-x-100"}`} />
+        <Icon name={open() ? "arrow-down-s" : "arrow-right-s"} class={`size-3.5 ${open() ? "" : "rtl:rotate-180"}`} />
         <Text testID={id("title")}>{t("planView.todos.title")}</Text>
         <Text testID={id("progress")} class="tabular-nums">{progress()}</Text>
       </View>

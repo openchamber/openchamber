@@ -91,7 +91,7 @@ export function GitDrillHeader(props: GitDrillHeaderProps) {
         }
       >
         <View accessibilityElementsHidden class="pointer-events-none">
-          <Icon name="arrow-left" class="size-4 rtl:-scale-x-100" />
+          <Icon name="arrow-left" class="size-4" />
         </View>
       </View>
       <View class="min-w-0 flex-1 ps-0.5">

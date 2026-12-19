@@ -131,7 +131,7 @@ function QuestionForm(props: QuestionFormProps) {
           accessibilityLabel={t("chat.workflow.question.send")}
           onPress={() => { void send(); }}
         >
-          <Icon name="send-plane" class="size-3.5 shrink-0 rtl:-scale-x-100" accessibilityElementsHidden />
+          <Icon name="send-plane" class="size-3.5 shrink-0" accessibilityElementsHidden />
           <Text>{t("chat.workflow.question.send")}</Text>
         </Button>
       </View>

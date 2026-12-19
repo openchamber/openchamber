@@ -84,7 +84,7 @@ export function HunkActions(props: HunkActionsProps) {
                     class={cx(
                       "pointer-events-none",
                       action === "stage" ? "size-4" : "size-3.5",
-                      busy() ? "animate-spin" : action !== "stage" && "rtl:-scale-x-100",
+                      busy() && "animate-spin",
                     )}
                   />
                 </Button>

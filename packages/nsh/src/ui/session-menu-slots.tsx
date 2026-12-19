@@ -167,7 +167,7 @@ function SubTrigger(props: TriggerProps, dropdown: boolean) {
       tooltip={props.hint ? hint.tooltip() : undefined}
     >
       {props.children}
-      <Icon name="arrow-right-s" class={`ms-auto size-3.5 text-muted-foreground rtl:-scale-x-100 ${slotClass(props).includes("[&>svg]:me-1") ? "me-1" : ""}`} />
+      <Icon name="arrow-right-s" class={`ms-auto size-3.5 text-muted-foreground ${slotClass(props).includes("[&>svg]:me-1") ? "me-1" : ""}`} />
     </View>
   );
 }

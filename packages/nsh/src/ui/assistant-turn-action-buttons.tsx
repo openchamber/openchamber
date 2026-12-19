@@ -342,7 +342,7 @@ export function TranscriptRowActions(props: {
             <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.actions.revert")}</Text>}>
               <Button variant="ghost" size="icon" class={ROW_ACTION}
                 accessibilityLabel={t("chat.messageBody.actions.revertAria")} onPress={props.onRevert}>
-                <Icon name="arrow-go-back" class="size-[13px] rtl:-scale-x-100" />
+                <Icon name="arrow-go-back" class="size-[13px]" />
               </Button>
             </Tooltip>
           ) : null}

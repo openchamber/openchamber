@@ -89,7 +89,7 @@ function MobileCaption(props: {
       class={`${SECTION_HEADER_CLASS} w-full gap-1`}
     >
       <Text class={`min-w-0 truncate font-medium text-muted-foreground ${LABEL}`}>{props.label}</Text>
-      <Icon name={props.collapsed ? "arrow-right-s" : "arrow-down-s"} class={`size-4 shrink-0 text-muted-foreground ${props.collapsed ? "rtl:-scale-x-100" : ""}`} />
+      <Icon name={props.collapsed ? "arrow-right-s" : "arrow-down-s"} class="size-4 shrink-0 text-muted-foreground" />
       {props.statusIndicator ? <View class="ms-0.5 shrink-0 flex-row items-center">{props.statusIndicator}</View> : null}
     </View>
   );

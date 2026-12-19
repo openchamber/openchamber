@@ -1,6 +1,5 @@
 import { effect, Overlay, signal, Text, View } from "nsh";
 
-import { DIRECTIONAL_ICONS } from "@/components/icon/directionalIcons";
 import type { IconName as ReactIconName } from "@/components/icon/icons";
 import { CONTEXT_SURFACES } from "@/lib/surfaces/registry";
 import { CONTEXT_ZONES } from "@/lib/workspace/zones";
@@ -92,7 +91,7 @@ export function ZoneDropOverlay(props: ZoneDropOverlayProps) {
                 )}
                 style={{ ...rect, borderStyle: active() ? "solid" : "dashed" }}
               >
-                <Icon name={icon} class={cx("size-6", DIRECTIONAL_ICONS.has(icon) && "rtl:-scale-x-100", active() && "text-primary")} />
+                <Icon name={icon} class={cx("size-6", active() && "text-primary")} />
                 <Text class="max-w-full truncate px-3 text-[13.5px] leading-[20px]">
                   {t(center ? "contextPanel.zone.dropCenter" : TARGET_LABEL_KEYS[zone])}
                 </Text>

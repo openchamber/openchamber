@@ -37,7 +37,7 @@ export function ZoneMoveMenuItems(props: ZoneMoveMenuItemsProps) {
           >
             <Icon
               name={center() ? "layout-center" : icon}
-              class={`me-2 size-4 text-muted-foreground${zone === "bottom" ? "" : " rtl:-scale-x-100"}`}
+              class="me-2 size-4 text-muted-foreground"
             />
             <Text class="shrink">{label()}</Text>
           </ContextMenuItem>

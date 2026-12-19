@@ -146,7 +146,7 @@ export function SettingsCard(props: SettingsCardProps) {
               accessibilityElementsHidden
               class="ms-auto size-4 shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-70 group-focus-visible:opacity-70"
             >
-              <Icon name="arrow-right-s" class="size-4 rtl:-scale-x-100" />
+              <Icon name="arrow-right-s" class="size-4" />
             </View>
           ) : null}
         </View>
@@ -341,7 +341,7 @@ export function SettingsBackButton(props: SettingsBackButtonProps) {
       accessibilityLabel={props.label}
     >
       <View tooltip={<TooltipContent><Text>{props.label}</Text></TooltipContent>}>
-        <Icon name="arrow-left-s" class="size-4 rtl:-scale-x-100" />
+        <Icon name="arrow-left-s" class="size-4" />
       </View>
     </Button>
   );
