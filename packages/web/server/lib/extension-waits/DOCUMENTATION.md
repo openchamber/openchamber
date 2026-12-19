@@ -351,5 +351,9 @@ A background subagent or an `ownWork` session with result delivery wakes its
 parent with its result. Telling the parent to wait again after every wake led
 it to arm redundant timers. The `wait.start` description, timer reply and
 fired-wake footer say to start another wait only for something still pending
-that will not wake the session itself. A child report leaves running timers in
-place; they may be waiting on an independent event.
+that will not wake the session itself, and the shared session guidance names
+background subagents and `ownWork` sessions at the wait instruction itself. The
+timer reply arrives when the timer already runs, so it names the new wait's
+`waitId` for `wait.stop` in case the timer only watches such a child; without
+the id the agent would stop every wait of the session. A child report leaves
+running timers in place; they may be waiting on an independent event.
