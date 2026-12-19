@@ -1277,6 +1277,20 @@ disconnected, and switching on a server its config already enables is a
 reconnect. Settings keeps its separate connect and disconnect buttons, which
 are runtime-only.
 
+The MCP page's "Keep MCP switches in the chat temporary" checkbox
+(`mcpSwitchRuntimeOnly`, a profile preference, off by default) turns
+`setEnabled` into a plain connect or disconnect that never reads or writes a
+config file, the way OpenCode's own switch works. People who keep servers
+`disabled` in the config and turn one on for a single task want the file left
+alone; the cost they accept is the one above, so a switched-off server comes
+back when OpenCode starts the location again.
+
+The choice lives in `useMcpSwitchModeStore`, keyed by OpenChamber instance, and
+not in `useUIStore`: one remembered value would carry over to the next instance
+and change how its switches work. An instance that never saved it reads off.
+The map is persisted so that a click before the settings read, or after a failed
+one, still leaves the config files alone.
+
 #### Why saved MCP OAuth recovery checks live status first
 
 The status shown in Settings may predate a runtime disconnect. The retry
