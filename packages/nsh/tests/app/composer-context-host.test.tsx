@@ -467,18 +467,20 @@ describe("a new-session draft with comments", () => {
       await app.type(INPUT, "Original folder");
       await app.press("id:add-first");
       await app.press("id:hold-note");
+      await app.press("id:hold-create");
       await app.waitUntil(() => app.enabled(SEND));
       await app.press(SEND);
-      await app.waitUntil(() => probeCount(app, "note-pending") === 1);
+      await app.waitUntil(() => probeCount(app, "create:ses_new_1:/work/wt") === 1);
       await app.paste(INPUT, { text: "Follow-up draft" });
       await app.waitUntil(() => app.value(INPUT) === "Follow-up draft");
       await app.press("id:retarget-draft");
       await app.waitUntil(() => app.texts().includes("folder /work/app"));
       expect(app.value(INPUT)).toBe("Follow-up draft");
       expect(app.enabled(SEND)).toBe(false);
+      await app.press("id:accept-create");
+      await app.waitUntil(() => app.texts().includes("session ses_new_1") && probeCount(app, "note-pending") === 1);
+      expect(prompts).toEqual([]);
       await app.press(fail ? "id:release-note" : "id:accept-note");
-
-      await app.waitUntil(() => app.texts().includes("session ses_new_1"));
       expect(opened).toEqual(["ses_new_1"]);
       expect(registered).toEqual([{ id: "ses_new_1", directory: "/work/wt" }]);
       if (fail) {
@@ -487,6 +489,7 @@ describe("a new-session draft with comments", () => {
         expect(app.texts()).toContain("session-comments 1");
         expect(prompts).toEqual([]);
       } else {
+        await app.waitUntil(() => prompts.length === 1);
         expect(app.value(INPUT)).toBe("");
         expect(prompts).toEqual([{ session: "ses_new_1", text: "Original folder" }]);
       }
@@ -514,7 +517,7 @@ describe("a new-session draft with comments", () => {
     await app.type(INPUT, "Replacement draft");
     await app.press("id:add-second");
     await app.waitFor("id:composer-context-rows");
-    expect(app.enabled(SEND)).toBe(false);
+    expect(app.enabled(SEND)).toBe(true);
     await app.press("id:release-note");
     await app.wait(0);
 
@@ -523,7 +526,7 @@ describe("a new-session draft with comments", () => {
     expect(app.texts()).toContain("draft-comments 1");
     await app.press("id:open-created");
     await app.waitUntil(() => app.texts().some((text) => text.includes("held note refused")));
-    expect(opened).toEqual([]);
+    expect(opened).toEqual(["ses_new_1"]);
     expect(app.value(INPUT)).toBe("Original draft");
     expect(app.texts()).toContain("session-comments 1");
     await app.waitUntil(() => app.enabled(SEND));
@@ -532,6 +535,27 @@ describe("a new-session draft with comments", () => {
     expect(prompts[0]).toEqual({ session: "ses_new_1", text: "Original draft" });
     expect(probeCount(app, "note:ses_new_1:first")).toBe(1);
     expect(probeCount(app, "note:ses_new_1:second")).toBe(0);
+  });
+
+  test("the created chat opens before the prompt leaves, and takes the next message only after it", async () => {
+    const prompts: Prompt[] = [];
+    const app = await openDraftComposer({ prompt: (prompt) => { prompts.push(prompt); } });
+    await app.waitFor(INPUT);
+    await app.type(INPUT, "First message");
+    await app.press("id:add-first");
+    await app.press("id:hold-note");
+    await app.waitUntil(() => app.enabled(SEND));
+    await app.press(SEND);
+    await app.waitUntil(() => app.texts().includes("session ses_new_1") && probeCount(app, "note-pending") === 1);
+    expect(prompts).toEqual([]);
+    await app.type(INPUT, "Second message");
+    expect(app.enabled(SEND)).toBe(false);
+    await app.keyboard.press("enter");
+    expect(app.value(INPUT)).toBe("Second message");
+    await app.press("id:accept-note");
+    await app.waitUntil(() => prompts.length === 1 && app.enabled(SEND));
+    expect(app.value(INPUT)).toBe("Second message");
+    expect(prompts).toEqual([{ session: "ses_new_1", text: "First message" }]);
   });
 
   test("a replacement draft cannot send from the same folder until the older create failure is restored", async () => {

@@ -1,6 +1,7 @@
 import type { PromptAttachment } from "openchamber-native";
 
-import { useConfigStore } from "@/stores/useConfigStore";
+import { isAutoModel } from "@/lib/routing/autoModel";
+import { selectCatalogLoadedForDirectory, selectConfigAgentsForDirectory, useConfigStore } from "@/stores/useConfigStore";
 
 type ModelPair = { providerID: string; modelID: string };
 
@@ -24,6 +25,24 @@ export function filePart(file: PromptAttachment) {
 export function splitModel(model: string | null): ModelPair | null {
   const slash = model?.indexOf("/") ?? -1;
   return model && slash > 0 ? { providerID: model.slice(0, slash), modelID: model.slice(slash + 1) } : null;
+}
+
+export type SendPicks = { agent: string | null; model: string | null; variant: string | null };
+
+export function pickedSelection({ agent, model, variant }: SendPicks) {
+  const picked = splitModel(model);
+  return {
+    model: picked ? { providerID: picked.providerID, id: picked.modelID, variant } : undefined,
+    agent: agent ?? undefined,
+  };
+}
+
+export function selectionAfterCreate(picks: SendPicks, directory: string) {
+  const { model, agent } = pickedSelection(picks);
+  const config = useConfigStore.getState();
+  const unlisted = agent !== undefined && selectCatalogLoadedForDirectory(config, "agents", directory)
+    && !selectConfigAgentsForDirectory(config, directory).some((entry) => entry.id === agent);
+  return { model: model && isAutoModel(model.providerID, model.id) ? model : undefined, agent: unlisted ? agent : undefined };
 }
 
 export function sendTarget(model: string | null): ModelPair | null {

@@ -6,7 +6,7 @@ import { commitSessionRevert, findLiveSession } from "@/sync/session-actions";
 import { parseLeadingSlash } from "@/sync/slash-invocation";
 import { resolveSlashRoute } from "@/sync/slash-route";
 
-import { filePart, sendTarget, splitModel } from "./send-parts";
+import { filePart, pickedSelection, selectionAfterCreate, sendTarget } from "./send-parts";
 
 type SlashCommandSend = {
   runtimeKey: string;
@@ -18,6 +18,7 @@ type SlashCommandSend = {
   agent: string | null;
   model: string | null;
   variant: string | null;
+  createdIn?: string;
   context?: SyntheticContextInput[];
   delivery?: "steer";
   skills?: SkillMentions;
@@ -46,7 +47,7 @@ export async function readSlashRoute(text: string, directory: string | null) {
  * opencodeClient.sendCommand sends through OpenCode's session.command.
  */
 export async function sendSlashCommand(input: SlashCommandSend): Promise<void> {
-  const picked = splitModel(input.model);
+  const selection = input.createdIn === undefined ? pickedSelection(input) : selectionAfterCreate(input, input.createdIn);
   const target = sendTarget(input.model);
   const parts = input.files.map(filePart);
   const files = target ? await filesForModel(target, parts, input.directory, input.isCurrent) : parts;
@@ -59,8 +60,7 @@ export async function sendSlashCommand(input: SlashCommandSend): Promise<void> {
     command: input.command.name,
     arguments: input.command.argumentsText,
     files,
-    model: picked ? { providerID: picked.providerID, id: picked.modelID, variant: input.variant } : undefined,
-    agent: input.agent ?? undefined,
+    ...selection,
     directory: input.directory,
     delivery: input.delivery,
     context: [...(input.context ?? []), ...(instruction ? [{ text: instruction }] : [])],

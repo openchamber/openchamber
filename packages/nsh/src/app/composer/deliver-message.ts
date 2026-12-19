@@ -10,6 +10,7 @@ import { contextItems, type ComposerContext } from "./composer-context";
 import { readOutgoingText } from "./outgoing-text";
 import { sendPrompt } from "./prompt-send";
 import { promptFile } from "./queued-files";
+import type { SendPicks } from "./send-parts";
 import { readSlashRoute, sendSlashCommand } from "./slash-command-send";
 import type { TrackedSend } from "./unconfirmed-sends";
 
@@ -23,10 +24,12 @@ export async function deliverMessage(send: {
   confirmedMentions?: readonly string[];
   files: PromptAttachment[];
   queued?: readonly QueuedMessage[];
-  picks: { agent: string | null; model: string | null; variant: string | null };
+  picks: SendPicks;
+  createdIn?: string;
   synthetic: readonly Pick<SyntheticContextPart, "id" | "text">[];
   delivery?: "steer";
   unconfirmed: TrackedSend | null;
+  onLeaving?: () => void | Promise<void>;
 }): Promise<"command" | "prompt"> {
   const { context, isCurrent, assertRuntime, sessionId, directory, picks, synthetic, unconfirmed, delivery, queued = [] } = send;
   const typed = await readOutgoingText(send.text, send.confirmedMentions ?? [], directory);
@@ -45,8 +48,8 @@ export async function deliverMessage(send: {
   assertRuntime();
   const files = [...queued.flatMap((item) => (item.attachments ?? []).map(promptFile)), ...send.files];
   const route = {
-    runtimeKey: context.runtimeKey, isCurrent, sessionId, directory, files, agent: picks.agent, model: picks.model, variant: picks.variant,
-    context: items, delivery, skills, onContextAdmitted: context.delivered, onLeaving: unconfirmed?.progress.requestLeaving,
+    runtimeKey: context.runtimeKey, isCurrent, sessionId, directory, files, agent: picks.agent, model: picks.model, variant: picks.variant, createdIn: send.createdIn,
+    context: items, delivery, skills, onContextAdmitted: context.delivered, onLeaving: send.onLeaving ?? unconfirmed?.progress.requestLeaving,
   };
   if (slash?.kind === "command") {
     await sendSlashCommand({ ...route, command: slash.command });

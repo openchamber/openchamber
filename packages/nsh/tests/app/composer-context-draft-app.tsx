@@ -22,7 +22,7 @@ import { Button } from "../../src/ui/button";
 import { catalogFor } from "./composer-context-catalog";
 import { installComposerContextProviders } from "./composer-context-providers";
 import { Toaster } from "../../src/ui/sonner";
-import { installComposerSync } from "./composer-sync";
+import { installComposerSync, pickAtCreate } from "./composer-sync";
 
 const DIRECTORY = "/work/wt";
 const OTHER_DIRECTORY = "/work/app";
@@ -143,6 +143,7 @@ let heldNote: Promise<void> | undefined;
 let settleNote = (_error?: Error) => {};
 let holdCreate = false;
 let rejectCreate = () => {};
+let acceptCreate = () => {};
 let finishWorktree = () => {};
 let holdRepository = false;
 let finishRepository = () => {};
@@ -162,14 +163,16 @@ if (holdAttachment) {
   };
 }
 
-opencodeClient.createSession = async (_options, directory) => {
+opencodeClient.createSession = async (options, directory) => {
+  pickAtCreate(options);
   nextSession += 1;
   const id = `ses_new_${nextSession}`;
   const resolved = directory ?? DIRECTORY;
   let heldCreate: Promise<void> | undefined;
   if (holdCreate) {
     holdCreate = false;
-    heldCreate = new Promise<void>((_resolve, reject) => {
+    heldCreate = new Promise<void>((resolve, reject) => {
+      acceptCreate = resolve;
       rejectCreate = () => reject(new Error("create refused"));
     });
   }
@@ -270,6 +273,7 @@ const renderControls = () => (
     <Button testID="release-note" label="Refuse held note" onPress={() => settleNote(new Error("held note refused"))} />
     <Button testID="accept-note" label="Accept held note" onPress={() => settleNote()} />
     <Button testID="hold-create" label="Hold next create" onPress={() => { holdCreate = true; }} />
+    <Button testID="accept-create" label="Accept held create" onPress={() => acceptCreate()} />
     <Button testID="reject-create" label="Refuse held create" onPress={() => rejectCreate()} />
     <Button testID="seed-directory" label="Set the shell directory" onPress={() => shellDirectory.set(DIRECTORY)} />
     <Button testID="retarget-draft" label="Change the stored draft folder" onPress={() => {

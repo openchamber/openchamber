@@ -4,7 +4,7 @@ import { opencodeClient, type SkillMentions, type SyntheticContextInput } from "
 import { filesForModel } from "@/sync/model-attachment-paths";
 import { optimisticSend } from "@/sync/session-actions";
 
-import { filePart, sendTarget, splitModel } from "./send-parts";
+import { filePart, pickedSelection, selectionAfterCreate, sendTarget } from "./send-parts";
 
 export type PromptSend = {
   runtimeKey: string;
@@ -16,6 +16,7 @@ export type PromptSend = {
   agent: string | null;
   model: string | null;
   variant: string | null;
+  createdIn?: string;
   context?: SyntheticContextInput[];
   delivery?: "steer";
   agentMention?: string;
@@ -26,7 +27,7 @@ export type PromptSend = {
 };
 
 export async function sendPrompt(input: PromptSend): Promise<void> {
-  const picked = splitModel(input.model);
+  const selection = input.createdIn === undefined ? pickedSelection(input) : selectionAfterCreate(input, input.createdIn);
   const target = sendTarget(input.model);
   const parts = input.files.map(filePart);
   const files = target ? await filesForModel(target, parts, input.directory, input.isCurrent) : parts;
@@ -47,8 +48,7 @@ export async function sendPrompt(input: PromptSend): Promise<void> {
         directory: input.directory,
         messageId,
         providerID: target?.providerID ?? "",
-        model: picked ? { providerID: picked.providerID, id: picked.modelID, variant: input.variant } : undefined,
-        agent: input.agent ?? undefined,
+        ...selection,
         text: input.text,
         files,
         agentMentions: input.agentMention ? [{ name: input.agentMention }] : undefined,

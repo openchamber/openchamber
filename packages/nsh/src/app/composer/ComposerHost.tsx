@@ -92,6 +92,9 @@ import { selectConfigAgentsForDirectory, useConfigStore } from "@/stores/useConf
 import { renderComposerForm } from "../../ui/render-composer-form";
 import { createComposerAutocomplete } from "./composer-autocomplete";
 import { deliverMessage } from "./deliver-message";
+import { holdFirstSend, isFirstSendPending } from "./first-sends";
+import { removeUnusedChatFolder, type PreparedChat } from "./prepared-chat";
+import { pickedSelection } from "./send-parts";
 import { createBtwSelection, picksOfBtw } from "./btw-selection";
 import { createMissingAttachments } from "./missing-attachments";
 import { flushOnLeaving } from "./flush-on-leaving";
@@ -409,7 +412,7 @@ export function ComposerHost(props: ComposerHostProps) {
       const panel = btwPanel();
       return panel.creating || Boolean(btwPanels()[id]?.pendingSend) || drafts.isSending(key());
     }
-    return !id;
+    return !id || isFirstSendPending(id);
   };
 
   const show = (id: string) => {
@@ -608,9 +611,11 @@ export function ComposerHost(props: ComposerHostProps) {
       }
     };
     // Adopt the draft's folder before session creation so closing the draft cannot delete it.
-    let preparedChat: { directory: string; cleanup: (directory: string) => Promise<void> } | null = null;
+    let preparedChat: PreparedChat | null = null;
     let creating = false;
     let created: { id: string; directory: string } | null = null;
+    let sending = { token, owner: sendKey };
+    let releaseFirstSend = () => {};
     // The worktree wait registers at once, as before: a pending Quick worktree that finishes while
     // the attachments convert must still be found.
     const worktree = worktreeDirectory();
@@ -651,13 +656,26 @@ export function ComposerHost(props: ComposerHostProps) {
         creating = true;
         const mintedId = descendingId("ses");
         unconfirmed?.progress.sessionMinted(mintedId, sentDraft.target === "chat" ? resolved : null);
-        const { id } = await opencodeClient.createSession({ id: mintedId, metadata }, resolved).catch((error: Error) => {
+        const { id } = await opencodeClient.createSession({ id: mintedId, metadata, ...pickedSelection(selection) }, resolved).catch((error: Error) => {
           console.error("[composer] session creation failed", error);
           throw new Error("Failed to create session");
         });
         created = { id, directory: resolved };
+        const createdKey = sessionKey(id, context.runtimeKey);
+        drafts.bind(createdKey, createChatDraftIdentity(context.runtimeKey, resolved, id));
         if (!sameRuntime()) throw new Error();
         Data.registerSession(id, resolved);
+        drafts.settled(sendKey, token);
+        sending = drafts.sentAlongside(createdKey);
+        releaseFirstSend = holdFirstSend(id);
+        if (stillOwnsDraft()) {
+          movePendingDraft({ directory: resolved, sessionKey: id });
+          openCreated(id, resolved);
+        }
+        const onLeaving = () => {
+          releaseFirstSend();
+          return unconfirmed?.progress.requestLeaving();
+        };
         if (!shellSend) promptHistory.record(context.runtimeKey, id, resolved, message.text, message.attachments);
         const current = () => sameRuntime() && getRuntimeApiBaseUrl() === base;
         const assertRuntime = () => {
@@ -665,22 +683,14 @@ export function ComposerHost(props: ComposerHostProps) {
         };
         assertRuntime();
         if (shellSend) {
-          await unconfirmed?.progress.requestLeaving();
+          await onLeaving();
           await opencodeClient.shellSession({ runtimeKey: context.runtimeKey, sessionId: id, directory: resolved, command: message.text });
           if (sameRuntime()) composerMode.set("normal");
         } else {
           if (goal) await goal.save(id, resolved);
           assertRuntime();
-          await deliverMessage({ context, isCurrent: current, assertRuntime, sessionId: id, directory: resolved, text: message.text, files, picks: selection, synthetic: [...pendingParts, ...(goal?.synthetic ?? []).map((text) => ({ text }))], confirmedMentions: message.confirmedMentions, unconfirmed });
+          await deliverMessage({ context, isCurrent: current, assertRuntime, sessionId: id, directory: resolved, text: message.text, files, picks: selection, createdIn: resolved, synthetic: [...pendingParts, ...(goal?.synthetic ?? []).map((text) => ({ text }))], confirmedMentions: message.confirmedMentions, unconfirmed, onLeaving });
         }
-        return { id, resolved };
-      })
-      .then(({ id, resolved }) => {
-        drafts.settled(sendKey, token);
-        unconfirmed?.settle();
-        if (!stillOwnsDraft()) return;
-        movePendingDraft({ directory: resolved, sessionKey: id });
-        openCreated(id, resolved);
       })
       .catch((error: Error) => {
         const restoreParts = (to: InlineCommentDraftTarget | null) => {
@@ -688,26 +698,15 @@ export function ComposerHost(props: ComposerHostProps) {
           holdPendingParts(identity, pendingParts);
           goal?.restore(identity);
         };
-        const orphan = preparedChat;
-        if (!created && orphan) {
-          const cleanup = !creating ? orphan.cleanup(orphan.directory)
-            : sameRuntime() ? opencodeClient.listSessions(orphan.directory)
-              .then((sessions) => sessions.length === 0 && sameRuntime() ? orphan.cleanup(orphan.directory) : undefined)
-              : undefined;
-          void cleanup?.catch((cleanupError: unknown) => console.warn("[composer] prepared chat folder left in place", cleanupError));
-        }
+        if (!created && preparedChat) removeUnusedChatFolder(preparedChat, creating, sameRuntime);
         if (created) {
           const createdTarget = { directory: created.directory, sessionKey: created.id };
-          const ownsDraft = stillOwnsDraft();
-          if (ownsDraft) movePendingDraft(createdTarget);
           const createdKey = sessionKey(created.id, context.runtimeKey);
-          drafts.bind(createdKey, createChatDraftIdentity(context.runtimeKey, created.directory, created.id));
-          const restored = drafts.failed(createdKey, message, null, token, sendKey);
+          const restored = drafts.failed(createdKey, message, null, sending.token, sending.owner);
           if (!restored) return;
           reportSendFailure(error, message.attachments.length > 0);
           context.restore(createdTarget, !hasMessage(restored));
           restoreParts(createdTarget);
-          if (ownsDraft) openCreated(created.id, created.directory);
           return;
         }
         const restored = drafts.failed(draftKey, message, null, token, sendKey);
@@ -717,7 +716,8 @@ export function ComposerHost(props: ComposerHostProps) {
         restoreParts(null);
       })
       .finally(() => {
-        drafts.settled(sendKey, token);
+        releaseFirstSend();
+        drafts.settled(sending.owner, sending.token);
         unconfirmed?.settle();
       });
     return true;

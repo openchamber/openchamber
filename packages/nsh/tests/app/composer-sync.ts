@@ -23,6 +23,14 @@ export function holdNextPrompt(): () => void {
   return refuse;
 }
 
+const picked = new Map<"agent" | "model" | "variant", string | null>();
+
+/** The model and agent a created session starts with, as the server keeps them. */
+export function pickAtCreate(options: Parameters<typeof opencodeClient.createSession>[0]): void {
+  picked.set("agent", options?.agent ?? null).set("variant", options?.model?.variant ?? null)
+    .set("model", options?.model ? `${options.model.providerID}/${options.model.id}` : null);
+}
+
 let heldRevert: Promise<void> | undefined;
 
 /** Keeps the next staged revert waiting until the returned function lets it through. */
@@ -57,7 +65,6 @@ export function installComposerSync(directory: string, items: SessionRow[] = [])
   useConfigStore.setState({ isConnected: true, hasEverConnected: true, connectionPhase: "connected" });
   // What the test's server holds: the messages it took, even when its answer got lost.
   const taken = new Map<string, string>();
-  const picked = new Map<"agent" | "model" | "variant", string | null>();
   const session = {
     switchModel: async ({ model }: { model: { providerID: string; id: string; variant?: string | null } }) => {
       picked.set("model", `${model.providerID}/${model.id}`).set("variant", model.variant ?? null);
