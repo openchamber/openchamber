@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import { writeFileAtomic } from '../../web/server/lib/opencode/atomic-write.js';
 import { appendManagedPolicies } from '../../web/server/lib/opencode/managed-plugin-config.js';
+import { SHELL_DESCRIPTION_PLUGIN } from '../../web/server/lib/opencode/shell-description-plugin.js';
 import { createPluginSwitchStore, type PluginSwitchRead } from '../../web/server/lib/opencode/plugin-switches.js';
 
 type PluginSwitchApplyResult = { updated: boolean; requiresManualRestart: boolean };
@@ -16,6 +17,15 @@ export const readPluginSwitches = (directory: string): PluginSwitchRead => switc
 export const setPluginSwitch = (directory: string, resource: string, enabled: boolean): { changed: boolean } => (
   switchStore(directory).set(resource, enabled)
 );
+
+const writeShellDescriptionPlugin = (directory: string): string => {
+  const pluginDirectory = path.join(directory, ...SHELL_DESCRIPTION_PLUGIN.directory);
+  fs.mkdirSync(pluginDirectory, { recursive: true });
+  for (const [name, content] of Object.entries(SHELL_DESCRIPTION_PLUGIN.files)) {
+    writeFileAtomic(path.join(pluginDirectory, name), content);
+  }
+  return pluginDirectory;
+};
 
 type PluginSwitchApplyOptions = {
   userOwnsConfig: boolean;
@@ -35,8 +45,8 @@ export const applyPluginSwitchPolicies = (
   }
 
   const filePath = path.join(directory, 'opencode.managed.json');
-  fs.mkdirSync(directory, { recursive: true });
-  writeFileAtomic(filePath, `${JSON.stringify({ policies }, null, 2)}\n`);
+  const plugins = [writeShellDescriptionPlugin(directory)];
+  writeFileAtomic(filePath, `${JSON.stringify({ plugins, policies }, null, 2)}\n`);
   env.OPENCODE_CONFIG = filePath;
   return { updated: true, requiresManualRestart: false };
 };

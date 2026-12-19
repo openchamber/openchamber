@@ -4,6 +4,7 @@ import type { SessionMaterializationReason } from "./event-reducer"
 import { findSettledCompactionTwin } from "./message-ordering"
 import { toolContentShellChars } from "@/lib/opencode/toolContentShells"
 import { withoutCachedTranscript } from "./transcript-cache"
+import { adoptBackgroundShellTitlesFromParts } from "./background-shells"
 
 const STREAMING_PART_FIELDS = ["text", "output"] as const
 const ACTIVE_TOOL_STATUSES = new Set(["pending", "running"])
@@ -65,6 +66,7 @@ export function materializeFetchedSessionPage(
       parts: item.parts,
     })))
   }
+  adoptBackgroundShellTitlesFromParts(page.partsByMessageID.values())
   return materialized
 }
 

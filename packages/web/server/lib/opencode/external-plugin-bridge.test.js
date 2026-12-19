@@ -57,14 +57,17 @@ const createMockPluginContext = (initialTools = []) => {
     const added = {};
     const removed = [];
     const namespaces = [];
+    const tools = initialTools.map((tool) => ({ ...tool }));
     const editor = {
-      list: () => initialTools,
+      list: () => tools,
+      get: (id) => tools.find((tool) => tool.id === id),
+      update: (id, fn) => fn(tools.find((tool) => tool.id === id)),
       namespace: (ns) => namespaces.push(ns),
       add: (tool) => { added[tool.name] = tool; },
       remove: (id) => { removed.push(id); },
     };
     for (const transform of toolTransforms) transform(editor);
-    return { added, removed, namespaces };
+    return { added, removed, namespaces, tools };
   };
 
   const runAgentTransform = (originalSystem = 'Original OpenCode title prompt') => {
@@ -267,6 +270,41 @@ describe('external-plugin-bridge', () => {
       const closedDraft = await mock.runTitleHook(styledTitleSystem);
       expect(closedDraft.system[0].text).toBe(styledTitleSystem);
       expect(closedDraft.messages.at(-1).content).toHaveLength(1);
+    } finally {
+      await cleanup?.();
+    }
+  });
+
+  it('asks for shell descriptions only while connected, and always lets an unreadable one through as a plain call', async () => {
+    const dataDir = await createTempDir('oc-ext-shell-');
+    const runtime = createExternalPluginBridgeRuntime({
+      fsPromises: fs,
+      path,
+      dataDir,
+      readSettings: () => ({}),
+      ensureCredentials: () => ({ url: 'http://127.0.0.1:41234/api/openchamber/agent-tool', token: 'bridge-secret-token' }),
+      isExternalLocal: () => true,
+    });
+    const pluginDir = await runtime.materializePlugin();
+    const mod = await import(`${path.join(pluginDir, 'index.js')}?t=${Date.now()}`);
+    const inputOf = (fields) => ({ fields, mapFields: (fn) => inputOf(fn(fields)) });
+    const text = { annotate: (note) => note };
+    const mock = createMockPluginContext([{ id: 'shell', options: {}, input: inputOf({ command: text, workdir: text }) }]);
+    let beforeExecute;
+    mock.ctx.tool.hook = async (name, fn) => { if (name === 'execute.before') beforeExecute = fn; };
+    const shellFields = () => Object.keys(mock.runToolTransform().tools.find((tool) => tool.id === 'shell').input.fields);
+    const cleanup = await mod.default.setup(mock.ctx);
+
+    try {
+      expect(shellFields()).toEqual(['command', 'workdir']);
+      await runtime.syncBridge();
+      await vi.waitFor(() => expect(shellFields()).toEqual(['command', 'workdir', 'description']));
+      await runtime.cleanupBridge();
+      await vi.waitFor(() => expect(shellFields()).toEqual(['command', 'workdir']));
+
+      const event = { tool: 'shell', input: { command: 'ls', description: null } };
+      await beforeExecute(event);
+      expect(event.input).toEqual({ command: 'ls' });
     } finally {
       await cleanup?.();
     }

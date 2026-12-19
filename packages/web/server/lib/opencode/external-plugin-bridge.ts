@@ -7,6 +7,7 @@ import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { LIMIT_FAILOVER_PLUGIN_HELPERS, createLimitFailoverSetupCode } from '../limit-failover/runtime.js';
 import { createPermissionHookPluginHelpers, createPermissionHookSetupCode } from '../permission-auto-accept/hook.js';
 import { AGENT_SHELL_PLUGIN_HELPERS, createAgentShellSetupCode } from '../environment/agent-shell.js';
+import { createShellDescriptionHookCode, SHELL_DESCRIPTION_PLUGIN_HELPERS } from './shell-description-plugin.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
 import { isRecord } from '../shared/guards.js';
@@ -262,6 +263,7 @@ ${agentTool.helpers}
 ${LIMIT_FAILOVER_PLUGIN_HELPERS}
 ${createPermissionHookPluginHelpers()}
 ${AGENT_SHELL_PLUGIN_HELPERS}
+${SHELL_DESCRIPTION_PLUGIN_HELPERS}
 ${SESSION_TITLE_PLUGIN_HELPERS}
 export default {
   id: ${JSON.stringify(EXTERNAL_PLUGIN_ID)},
@@ -284,6 +286,7 @@ export default {
       toolRegistration = await ctx.tool.transform((tools) => {
         const connection = resolveConnection()
         if (!connection) return
+        askForShellDescription(tools)
         const enabled = connection.tools
 ${agentTool.transformBody}
       })
@@ -379,6 +382,7 @@ ${createPermissionHookSetupCode({ callbackExpr: 'permissionCallback()', isActive
 ${createSessionTitleSetupCode({ isActiveExpr: 'Boolean(resolveConnection())' })}
 ${reviewSetup('resolveConnection()', 'Boolean(resolveConnection())')}
 ${createAgentShellSetupCode({ callbackExpr: 'agentShellCallback()' })}
+${createShellDescriptionHookCode()}
 
     let startupReorderTimer = null
     if (lastActive && toolRegistration && typeof toolRegistration.dispose === "function") {

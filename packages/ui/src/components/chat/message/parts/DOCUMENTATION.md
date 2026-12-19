@@ -780,9 +780,23 @@ could otherwise simplify that back into the bug (#6806).
 
 OpenCode has no output event, so every running row that shows output costs one
 read a second. A collapsed row shows no output, so it reads nothing; foreground
-and background rows follow the same rule through `useShellOutput`. Reading the
-whole output on every progress update is not an option: OpenCode sends one
-update, with the `shellID`, when the command starts.
+and background rows and the composer strip's expanded command rows follow the
+same rule through `useShellOutput`. Reading the whole output on every progress
+update is not an option: OpenCode sends one update, with the `shellID`, when the
+command starts.
+
+### Why a shell row leads with the description and keeps the command beside it
+
+A shell call that carries `input.description` shows it first, with the command
+in the space left over; a call without one renders exactly as before. The label
+(`toolRow/ShellCallLabel.tsx`, `shellCallLabel` in the native rows, classes in
+`shellCallLabelClasses.ts`) is one line high and wraps, so a command with less
+than its minimum width left drops out whole instead of showing a few letters.
+It clips with `overflow-clip`, because `mobile.css` turns a
+`flex-1 overflow-hidden` box into a scroller.
+Opening the row shows the whole description and the full command. On a phone the
+row drops the word "Shell", which its icon already says. The composer strip uses
+the same label.
 
 ### Why a write row prefers a reported diff to its input preview
 

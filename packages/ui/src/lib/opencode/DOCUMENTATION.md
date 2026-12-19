@@ -233,6 +233,11 @@ generic rendering.
   session list.
 - Image tool metadata and synthetic completion messages provide live job
   boundaries. The global job list supplies authority after a stream gap.
+- A running shell from the wire keeps the optional call id OpenCode puts in its
+  metadata (`RunningShell.callID`); its optional title is only a trimmed
+  non-blank shell call `input.description`, never a synthesized summary.
+  Our OpenCode plugin asks the model for it, and a call without it keeps the
+  raw command.
 - Notice rows avoid duplicating context chips, tool completions, child reports
   and specialized cards. Instruction changes appear only for an environment
   move; plugin descriptions remain verbatim. Page answers parse the JSON line

@@ -9,6 +9,7 @@ import {
   readShellCompletion,
   runningShellFromWire,
   shellCompletionFailed,
+  shellTitleFromCallInput,
 } from "./background-shell"
 import type { Message, SyntheticMessage, ToolPart } from "./model"
 
@@ -104,12 +105,20 @@ describe("runningShellFromWire", () => {
     status: "running",
     command: "sleep 300",
     file: "/tmp/sh_1.out",
-    metadata: { sessionID: "ses_1" },
+    metadata: { sessionID: "ses_1", callID: "call_sh_1" },
     time: { started: 1000 },
   }
 
-  test("keeps running commands started for a session", () => {
+  test("keeps running commands started for a session and the call that started them", () => {
     expect(runningShellFromWire(info)).toEqual({
+      id: "sh_1",
+      sessionID: "ses_1",
+      command: "sleep 300",
+      file: "/tmp/sh_1.out",
+      startedAt: 1000,
+      callID: "call_sh_1",
+    })
+    expect(runningShellFromWire({ ...info, metadata: { sessionID: "ses_1" } })).toEqual({
       id: "sh_1",
       sessionID: "ses_1",
       command: "sleep 300",
@@ -121,6 +130,19 @@ describe("runningShellFromWire", () => {
   test("drops exited commands and commands without a session", () => {
     expect(runningShellFromWire({ ...info, status: "exited" })).toBeUndefined()
     expect(runningShellFromWire({ ...info, metadata: {} })).toBeUndefined()
+  })
+})
+
+describe("shellTitleFromCallInput", () => {
+  test("reads the short description a shell call carried, trimmed", () => {
+    expect(shellTitleFromCallInput({ command: "bun run dev", description: " Start the dev server " })).toBe("Start the dev server")
+  })
+
+  test("leaves commands without a description or command unnamed", () => {
+    expect(shellTitleFromCallInput({ command: "bun run dev", background: true, workdir: "/repo" })).toBeUndefined()
+    expect(shellTitleFromCallInput({ command: "bun run dev", description: "  " })).toBeUndefined()
+    expect(shellTitleFromCallInput({ description: "Only a title" })).toBeUndefined()
+    expect(shellTitleFromCallInput(undefined)).toBeUndefined()
   })
 })
 

@@ -4,7 +4,7 @@ import { buttonVariants } from '@/components/ui/button-variants';
 import { subscribeDurationTicker } from '@/hooks/useDurationTicker';
 import { usePublishToolRowContent } from '@/hooks/usePublishToolRowContent';
 import { isFinalToolStatus, type ToolPart } from '@/lib/opencode/model';
-import { readBackgroundShellID, readRunningShellID } from '@/lib/opencode/background-shell';
+import { readBackgroundShellID, readRunningShellID, shellTitleFromCallInput } from '@/lib/opencode/background-shell';
 import { toolContentShellChars } from '@/lib/opencode/toolContentShells';
 import { guestToolHeaderReadsOutput, renderGuestToolHeader, type GuestToolRule } from '@/lib/guests/tool-presentation';
 import {
@@ -17,6 +17,7 @@ import { isToolExpandedInCache, readExpandedToolsCache, writeExpandedToolsCache 
 import { scheduleDeferredToolBodyMount } from '../../../message/parts/toolRow/deferredExpandedContent';
 import { formatDuration } from '../../../message/parts/toolRow/formatDuration';
 import { scriptPresentation } from '../../../message/parts/toolRow/scriptPresentation';
+import { SHELL_DESCRIBED_NAME_CLASS } from '../../../message/parts/toolRow/shellCallLabelClasses';
 import { FOLD_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heightMotion';
 import { subtaskAgentLabel } from '../../../message/parts/toolRow/useOpenSubtask';
 import { parseDiffStats, parseWriteLineCount } from '../../../message/parts/toolRow/toolChangeSummary';
@@ -31,7 +32,7 @@ import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
 import {
     busyTitle, DESCRIPTION_COLOR, ERROR_COLOR, fileIcon, ICON_ACTION_CLASS, ICON_COLOR,
-    shellCommandSpan, syncColor, textSpan, TOOL_COLOR, toolDiffCount, toolIcon, toolPath,
+    shellCallLabel, shellCommandSpan, syncColor, textSpan, TOOL_COLOR, toolDiffCount, toolIcon, toolPath,
 } from './toolDom';
 import { patchFiles } from './patchFiles';
 import { ExpandedToolIsland, GuestHeaderContentCompletion, ToolBoundary, ToolControllerIsland, type ToolController } from './toolRowIslands';
@@ -146,6 +147,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     const descriptionInner = el('div', 'flex items-center gap-1 flex-1 min-w-0');
     const description = textSpan();
     const shellDescription = shellCommandSpan();
+    const shellLabel = shellCallLabel();
     const pathContainer = el('span', 'min-w-0 inline-flex items-center gap-1 overflow-hidden');
     const pathIcon = fileIcon('h-3.5 w-3.5 flex-shrink-0');
     const pathLabel = toolPath({
@@ -316,6 +318,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         const justification = !guest?.subtitle && !isShellTool(tool) && !isPatchTool(tool)
             && !(descriptionPath && (isEditTool(tool) || isWriteTool(tool)))
             && inputDescription?.trim() ? inputDescription : undefined;
+        const shellTitle = isShellTool(tool) && !guest?.subtitle ? shellTitleFromCallInput(toolInput) : undefined;
         const failureDetail = script?.issue || (isError && !expanded ? current.failureReason : undefined);
         action = createToolRowOpenActions({
             part, normalizedPartTool: tool, input: toolInput, metadata, currentDirectory: directory, isTaskTool, onToggle,
@@ -340,7 +343,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         syncColor(chosenIcon, isError ? ERROR_COLOR : ICON_COLOR);
         (multi ? patchIcon : icon).update(rowTool, presentation, nextContext.islands);
         syncClass(chevronContainer, `absolute inset-0 transition-opacity flex items-center justify-center ${chevronOpacity}`);
-        busy.update(isActive && !isError, cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0'), 300);
+        busy.update(isActive && !isError, cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0', shellTitle && SHELL_DESCRIBED_NAME_CLASS), 300);
         syncColor(title, isError ? ERROR_COLOR : DESCRIPTION_COLOR);
         syncAttribute(title, 'title', multi ? undefined : displayName);
         syncText(titleText, displayName);
@@ -384,6 +387,9 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
                     syncAttribute(pathContainer, 'title', descriptionPath);
                     syncChildren(pathContainer, [...(showIcon ? [pathIcon.node] : []), pathLabel(descriptionPath, animate)]);
                     descriptions.push(pathContainer);
+                } else if (shellTitle) {
+                    shellLabel.sync(shellTitle, detail, expanded, TOOL_ROW_DESCRIPTION_CLASS, animate);
+                    descriptions.push(shellLabel.node);
                 } else if (isShellTool(tool) && !guest?.subtitle) {
                     shellDescription.sync(detail, cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS), TOOL_COLOR, detail, animate);
                     descriptions.push(shellDescription.node);
