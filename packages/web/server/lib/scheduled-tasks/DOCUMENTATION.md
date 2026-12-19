@@ -72,6 +72,15 @@ runs on a cold server too.
 
 ## Decisions
 
+### Why task counts come from their own route and leave out what they cannot read
+
+The Scheduled tasks page marks the projects that have tasks, and one task list
+per project would sync every project, loop files included, each time the page
+opens. `counts` reads only the stored project configs, which hold the loops of
+the last sync too, so a project folder on an unreachable disk cannot hold the
+answer up. A project whose config fails to read is missing from the answer: 0
+would claim it has no tasks. Chats are counted under their public id.
+
 ### Why exit 1 skips and every other failure is an error
 
 `grep`, `jq -e` and `test` say "nothing found" with exit 1, so a one-liner
@@ -934,6 +943,7 @@ project write lock on every `syncProject` when the project path is known:
   - `PATCH /api/projects/:projectId/scheduled-tasks/:taskId/loop-file`
   - `DELETE /api/projects/:projectId/scheduled-tasks/:taskId/loop-file`
   - `POST /api/projects/:projectId/scheduled-tasks/:taskId/run`
+  - `GET /api/openchamber/scheduled-tasks/counts`
   - `GET /api/openchamber/scheduled-tasks/status`
   - `GET /api/openchamber/events`
 

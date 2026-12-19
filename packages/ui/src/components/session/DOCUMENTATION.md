@@ -93,6 +93,19 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   Only the newest request for the scope on screen can replace the list or finish
   its spinner. Task actions retain the scope of the displayed list, and an editor
   retains the task owner captured when it opened. A scope reorder changes neither.
+- The Scheduled tasks page lists the projects that have tasks first, each with its
+  number of tasks, paused ones included, and keeps the sidebar's order inside both
+  groups. The numbers come from one request when the page opens, and every task
+  list the page reads or writes replaces its project's number. While they are
+  unavailable the list stays in one group without numbers, so a failed read never
+  says a project has no tasks. The selected project is kept in view by
+  `useRevealInScroller`: `scrollIntoView` also shifted the clipped page sideways in
+  a narrow window.
+- That page swaps its project column for the phone's sheet picker when the page
+  itself is narrower than 42rem, the width the Archive page uses too. A container
+  query decides, so opening the sidebar changes both in the same frame; a measured
+  width would paint the old layout first. The column stays mounted while hidden
+  and keeps its search.
 - Moving a task writes its destination copy before deleting its source. A failed
   source deletion leaves 2 copies and reports them, preserving at least 1 task.
   After a mutation, refresh targets the scope currently on screen.
