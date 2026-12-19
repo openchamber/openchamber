@@ -42,7 +42,7 @@ import { useGuestSelectionActions } from './useGuestSelectionActions';
 import { resolveShadowSelectionRange } from './shadowSelection';
 import { registerActiveSelectionToolbar } from '@/lib/addSelectionToChat';
 import { frameRectInApp, onFrameSelection } from './frameSelection';
-import { answerRootOfSelection, ownsSelection, renderedDiffHost } from './selectionOwner';
+import { answerRootOfSelection, ownsSelection, rangeWithinOwner, renderedDiffHost } from './selectionOwner';
 import { captureChatQuoteAnchor, findChatQuoteRoots, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { useCommentAnchorRestore } from '@/hooks/useCommentAnchorRestore';
 import {
@@ -357,14 +357,16 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
 
-    const range = selection.getRangeAt(0);
-    if (answerSelection ? !container.contains(answerRootOfSelection(range)) : !ownsSelection(container, range)) {
+    const selected = selection.getRangeAt(0);
+    const owner = answerSelection ? answerRootOfSelection(selected) : ownsSelection(container, selected) ? container : null;
+    if (!owner || !container.contains(owner)) {
       if (!isDraggingRef.current) {
         hideMenu();
       }
       return;
     }
 
+    const range = rangeWithinOwner(owner, selected);
     const measuredRange = resolveShadowSelectionRange(range, text) ?? range;
     const rect = measuredRange.getBoundingClientRect();
 

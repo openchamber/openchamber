@@ -15,6 +15,26 @@ const messageIdOf = (node: Node): string | null => (
   elementOf(node)?.closest('[data-message-id]')?.getAttribute('data-message-id') ?? null
 );
 
+const MEDIA_SELECTOR = [
+  'img:not([aria-hidden="true"])', 'video', 'audio', 'iframe', 'hr',
+  '[data-oc-media-source]', '[data-oc-mermaid-source]', '[data-oc-svg-source]',
+].join(',');
+
+const addsNothingAfter = (container: HTMLElement, range: Range): boolean => {
+  const beyond = container.ownerDocument.createRange();
+  beyond.setStartAfter(container);
+  beyond.setEnd(range.endContainer, range.endOffset);
+  const takes = (node: Node): boolean => {
+    const isEnd = node === range.endContainer;
+    if (!isEnd && !beyond.intersectsNode(node)) return false;
+    if (node.nodeType === 3) return /\S/.test((node.textContent ?? '').slice(0, isEnd ? range.endOffset : undefined));
+    if (!isEnd && node instanceof Element && node.matches(MEDIA_SELECTOR)) return true;
+    for (let child = node.firstChild; child; child = child.nextSibling) if (takes(child)) return true;
+    return false;
+  };
+  return !takes(beyond.commonAncestorContainer);
+};
+
 export const ownsSelection = (container: HTMLElement, range: Range): boolean => {
   const start = elementOf(range.startContainer);
   if (container.matches(QUOTE_ROOT_SELECTOR) && container.contains(start) && start?.closest(QUOTE_ROOT_SELECTOR) !== container) return false;
@@ -22,10 +42,20 @@ export const ownsSelection = (container: HTMLElement, range: Range): boolean => 
   if (container.contains(renderedDiffHost(commonAncestor) ?? commonAncestor)) return true;
   if (!container.contains(start)) return false;
   const messageId = messageIdOf(container);
-  return messageId !== null && messageId === messageIdOf(range.endContainer);
+  if (messageId !== null && messageId === messageIdOf(range.endContainer)) return true;
+  return addsNothingAfter(container, range);
 };
 
 export const answerRootOfSelection = (range: Range): HTMLElement | null => {
   const root = elementOf(range.startContainer)?.closest(QUOTE_ROOT_SELECTOR);
   return root instanceof HTMLElement && root.hasAttribute('data-message-text-export-root') && ownsSelection(root, range) ? root : null;
+};
+
+export const rangeWithinOwner = (owner: HTMLElement, range: Range): Range => {
+  if (owner.contains(range.endContainer) || !addsNothingAfter(owner, range)) return range;
+  const within = range.cloneRange();
+  const footer = owner.querySelector('[data-message-footer]');
+  if (footer && !footer.contains(range.startContainer)) within.setEndBefore(footer);
+  else within.setEnd(owner, owner.childNodes.length);
+  return within;
 };
