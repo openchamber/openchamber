@@ -14,6 +14,7 @@ function HighlightFrame({ state }: { state: typeof chatQuoteHighlightLayerStates
   let hasMark = state.marked === true;
   const anchor = quoteAnchor(state.text, state.page ? { kind: "ui", partId: "page" } : undefined);
   const paint = signal(false);
+  const paintFocus = signal(false);
   const flash = signal(false);
   const body = signal(state.pending ? "" : state.text);
   const scope = signal("first");
@@ -41,7 +42,11 @@ function HighlightFrame({ state }: { state: typeof chatQuoteHighlightLayerStates
     reveal: (message, request) => reveal?.(message, request),
   };
   const surface: ChatQuoteHighlightSurface = {
-    syncMarks: (marks) => paint.set(marks.some((mark) => mark.anchor.text === body())),
+    syncMarks: (marks) => {
+      const matched = marks.find((mark) => mark.anchor.text === body());
+      paint.set(matched !== undefined);
+      paintFocus.set(matched?.focused ?? false);
+    },
     resolveQuote: (message, requested) => {
       probe(`${id}:resolve:${message}`)();
       if (!body()) return { kind: "waiting" };
@@ -77,7 +82,11 @@ function HighlightFrame({ state }: { state: typeof chatQuoteHighlightLayerStates
         onMouseEnter={() => hit("hover")}
         onMouseLeave={() => pointer?.leave()}
       >
-        <Text class={`text-[14px] leading-[20px] ${paint() || flash() ? "bg-oc-text-selection" : ""}`}>{body() || "…"}</Text>
+        <Text class="text-[14px] leading-6">
+          <Text class={paint() || flash() ? "bg-oc-text-selection" : undefined}>
+            {paintFocus() ? <Text class="bg-oc-text-selection">{body() || "…"}</Text> : body() || "…"}
+          </Text>
+        </Text>
       </View>
       {mounted() ? (
         <ChatQuoteHighlightLayer
@@ -94,7 +103,7 @@ function HighlightFrame({ state }: { state: typeof chatQuoteHighlightLayerStates
         />
       ) : null}
       {flash() ? <View testID={`${id}-flash`} /> : null}
-      {host.params.only ? (
+      {host.params.only && !host.params.state ? (
         <View class="flex-row flex-wrap gap-2">
           <View role="button" testID="reveal" onPress={() => store.reveal(MESSAGE_ID, anchor)}><Text>Reveal</Text></View>
           <View role="button" testID="supersede" onPress={() => store.reveal("replacement", quoteAnchor("Replacement"))}><Text>Replace reveal</Text></View>
