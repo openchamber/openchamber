@@ -43,7 +43,6 @@ export interface UpstreamEventSourcesOptions {
 }
 
 interface Source {
-  failures: number;
   everConnected: boolean;
   reader: Reader | null;
   controller: AbortController;
@@ -138,19 +137,16 @@ export function createUpstreamEventSources({ logTag, describe, request, eventPat
   const describeError = (error: UpstreamError) => `${error?.type ?? 'error'} ${'status' in error ? error.status : errorCodeOf(error.error) ?? ''}`.trim();
 
   const startStateReader = (key: string, signal: AbortSignal, hooks: UpstreamControlHooks) => {
-    const state = { failures: 0 };
     const reader = createUpstreamSseReader({
       signal,
       fetchImpl: fetchInside(key, hooks.path),
       stallTimeoutMs: stateStallTimeoutMs,
-      reconnectDelayMs: () => reconnectDelayAfter(state.failures),
+      reconnectDelayMs: reconnectDelayAfter,
       buildUrl: () => new URL(`http://upstream${hooks.path}`),
       onConnect() {
-        state.failures = 0;
         hooks.onConnect(key, () => !signal.aborted);
       },
       onDisconnect() {
-        state.failures += 1;
         hooks.onDisconnect?.(key);
       },
       onEvent({ payload }) { hooks.onEvent(key, payload); },
@@ -166,16 +162,15 @@ export function createUpstreamEventSources({ logTag, describe, request, eventPat
   const start = (key: string) => {
     if (sources.has(key)) return;
     const controller = new AbortController();
-    const source: Source = { failures: 0, everConnected: false, reader: null, controller, stateReaders: [] };
+    const source: Source = { everConnected: false, reader: null, controller, stateReaders: [] };
     let connection = 0;
     source.reader = createUpstreamSseReader({
       signal: controller.signal,
       fetchImpl: fetchInside(key, eventPath),
       stallTimeoutMs,
-      reconnectDelayMs: () => reconnectDelayAfter(source.failures),
+      reconnectDelayMs: reconnectDelayAfter,
       buildUrl: () => new URL(`http://upstream${eventPath}`),
       onConnect() {
-        source.failures = 0;
         const wasReady = source.everConnected;
         source.everConnected = true;
         onConnect(key, wasReady);
@@ -184,7 +179,6 @@ export function createUpstreamEventSources({ logTag, describe, request, eventPat
       },
       onDisconnect({ reason }) {
         connection += 1;
-        source.failures += 1;
         if (source.everConnected && reason !== 'stopped') onDisconnect(key);
       },
       onEvent({ payload }) { onEvent(key, payload); },
