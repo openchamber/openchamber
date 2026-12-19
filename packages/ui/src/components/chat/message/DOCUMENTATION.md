@@ -118,6 +118,28 @@ turn projection and scroll-follow policy.
   use the same rule. Rewind capability never gates the separate More actions
   keyboard trigger; Arrow Up and Arrow Down open that menu in every capability
   state, and disabled Revert controls stay out of focus order.
+- Annotations belong to one occurrence in the open gallery. A layout change
+  keeps the marks, their undo history and any unfinished text. Closing or changing pictures with
+  marks requires a choice, even when the tools are collapsed. Failed exports
+  keep the marks and the pending action. The original file stays untouched.
+  Only leaving for another screen (a mobile deep link, `onNavigateAway` in
+  `usePreviewDismissLayer`) closes a marked picture without asking: the viewer
+  and its question would cover the screen the user asked for.
+- An export belongs to one opening of the gallery. A swap between the desktop
+  and phone layouts leaves it running; closing the gallery or changing the
+  picture aborts it before the file and its citation land.
+- Annotate shows only for a picture whose pixels can be read back
+  (`canExportPicture`). A picture from another site stays viewable.
+- A typed label is drawn on the picture while the user types, wrapped at the
+  picture's edge and shrunk when it is taller than the picture, because ink past
+  the edge is cut off in the export.
+- Capture the writable composer address before encoding. A later selection
+  change must never send the attachment or its inline citation to another
+  draft. Reserve bracketed names in the draft as well as existing attachments
+  because a matching link label would keep a deleted image chip in the send.
+  A pinned /btw draft owns the file while its parent column reads the citation.
+  Queue a switched-away main composer's citation by draft identity. Only the ink group
+  goes into the export. Selection handles and editor controls stay outside it.
 - Image preview measurements belong to their URL. An effect-based reset can
   race the load event of a cached image and leave the viewer incorrectly sized.
 - The picture viewer has two faces over one gallery session.
@@ -207,6 +229,45 @@ turn projection and scroll-follow policy.
   identity is used for navigation and gallery selection, never for fetching.
 
 ## Decisions
+
+### Why the annotation layer shares the picture transform
+
+The stage updates zoom and pan directly on the picture between React renders.
+Drawing in natural image coordinates inside that element keeps marks aligned
+through a pinch and lets export use the same geometry at full resolution.
+
+### Why labels are typed in the comment pill and not on the picture
+
+A field inside the picture shrinks and grows with its zoom, and on a phone the
+keyboard covers it. The pill is the one comments use
+(`components/comments/FloatingCommentPill.tsx`), sits beside the label at the
+screen's own size and shows the result on the picture as it is typed. Its glass
+is nearly opaque here: a light screenshot in a dark theme would show through and
+leave pale text on grey.
+
+### Why the tools sit in a bar under the picture and not beside the marks
+
+A control that follows the last mark covers the picture and moves after every
+stroke. The bar keeps its place, and the picture makes room for it.
+
+### Why presses in the editor leave focus where it was
+
+Space pans when the picture holds focus and presses a button when a button
+does. A pressed tool, and the question about unsaved marks when it closes, hand
+focus to the picture; Base UI alone would move it to the viewer's first button.
+After a tap the browser also sends a mouse press, which would blur the label
+field the tap just opened and close it, so the canvas holds that press back.
+
+### Why the ink colours are fixed and not theme tokens
+
+They are part of the exported picture, which must look the same for whoever
+opens it in another theme.
+
+### Why the SVG overlay uses a data URL for export
+
+The VS Code webview allows data images and blocks blob images. Serializing
+the rendered ink group also preserves text escaping and avoids a second
+implementation of the drawing tools.
 
 ### Why a steer's wait shows after a grace period and on the bubble
 

@@ -14,7 +14,7 @@ export const attachmentBasename = (value: string): string => {
 
 const citationKey = (filename: string): string => filename.trim().toLowerCase();
 
-const citedAttachmentKeys = (text: string): Set<string> => (
+export const citedAttachmentKeys = (text: string): Set<string> => (
   new Set(Array.from(text.matchAll(/\[([^\]\n]+)\]/g), (match) => citationKey(match[1])))
 );
 

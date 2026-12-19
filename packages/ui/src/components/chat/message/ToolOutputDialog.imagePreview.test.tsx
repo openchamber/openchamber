@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from 'bun:test';
 import React, { act } from 'react';
-import { createRoot } from 'react-dom/client';
 import { installDom } from '../engine/native/testing/dom';
 
 const dom = installDom();
+const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { default: ToolOutputDialog } = await import('./ToolOutputDialog');
 const { KeepAlive } = await import('@/components/ui/KeepAlive');
@@ -57,7 +57,7 @@ test('a small image keeps its natural size under a title row as wide as the card
         expect(frame.style.width).toBe('88px');
         expect(Number.parseFloat(column.style.width)).toBeGreaterThan(88);
         expect([...titleRow.querySelectorAll('button')].map((button) => button.getAttribute('aria-label'))).toEqual([
-            'Zoom out', 'Show the image at its actual size', 'Zoom in', 'Fit the image to the panel', 'Download image', 'Close image preview',
+            'Zoom out', 'Show the image at its actual size', 'Zoom in', 'Fit the image to the panel', 'Annotate', 'Download image', 'Close image preview',
         ]);
 
         const press = (target: Element, type: 'pointerdown' | 'pointerup') => target.dispatchEvent(
@@ -808,3 +808,292 @@ test('on a phone a change of the available frame without an orientation API norm
         host.remove();
     }
 });
+
+const { usePendingMachineCompose } = await import('../composer/pendingMachineCompose');
+const { ChatColumnSessionContext, ChatColumnActionsContext } = await import('../chatColumnSession');
+const { MobileCommentComposerContext } = await import('../composer/comment/MobileCommentComposerContext');
+const { createMobileCommentDraftController } = await import('../composer/comment/mobileCommentDraft');
+const { useAnnotationDelivery } = await import('./imageAnnotationDelivery');
+const { attachmentsCitedIn } = await import('@/lib/attachmentIdentity');
+const { getChatDraftIdentityKey, writeChatDraft, clearChatDraft } = await import('@/lib/chatDraftPersistence');
+const { useInputStore } = await import('@/sync/input-store');
+const { useI18nStore } = await import('@/lib/i18n');
+const { annotatedName, annotationSource, exportAnnotation, exportSize } = await import('./imageAnnotationExport');
+
+test('annotation export caps large pictures, escapes labels and honors cancellation', async () => {
+    const size = exportSize({ width: 48000, height: 100 });
+    expect(size.width).toBe(16384);
+    for (const image of [{ width: 3840, height: 2160 }, { width: 5120, height: 2880 }]) {
+        expect(exportSize(image)).toEqual(image);
+    }
+    const square = exportSize({ width: 9000, height: 9000 });
+    expect(square.width * square.height).toBeLessThanOrEqual(16_000_000);
+    expect(annotatedName('a.b-annotated-annotated.png', true)).toBe('a.b-annotated.jpg');
+    const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    group.textContent = '<script>';
+    const source = annotationSource(group, size, size);
+    expect(source.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
+    expect(decodeURIComponent(source)).toContain('&lt;script&gt;');
+    const controller = new AbortController();
+    controller.abort();
+    await expect(exportAnnotation(document.createElement('img'), group, 'shot', controller.signal)).rejects.toThrow();
+});
+
+class ImageFileReader {
+    result = badge;
+    onload?: () => void;
+    readAsDataURL() { this.onload?.(); }
+}
+
+test('a pinned /btw image lands in the side draft and its parent column receives the citation', async () => {
+    const store = useInputStore.getState();
+    const main = { runtimeKey: 'test', directory: '/project', sessionId: 'main' };
+    const side = { ...main, sessionId: 'btw:side' };
+    const controller = createMobileCommentDraftController();
+    controller.setScope({ ...main, sessionKey: side.sessionId });
+    const root = createRoot(document.createElement('div'));
+    const actions = { pinned: true, openSession() {}, openTimelineDialog() {}, focusInput() {} };
+    let capture: ReturnType<typeof useAnnotationDelivery>['capture'] | undefined;
+    function Delivery() {
+        capture = useAnnotationDelivery().capture;
+        return null;
+    }
+    const reader = Object.getOwnPropertyDescriptor(globalThis, 'FileReader');
+    Object.defineProperty(globalThis, 'FileReader', { configurable: true, value: ImageFileReader });
+    try {
+        store.selectAttachmentDraft(main);
+        await act(async () => {
+            root.render(<ChatColumnSessionContext.Provider value={{ sessionId: 'parent', directory: main.directory }}>
+                <ChatColumnActionsContext.Provider value={actions}>
+                    <MobileCommentComposerContext.Provider value={controller}><Delivery /></MobileCommentComposerContext.Provider>
+                </ChatColumnActionsContext.Provider>
+            </ChatColumnSessionContext.Provider>);
+        });
+        const deliver = capture?.();
+        if (!deliver) throw new Error('No pinned composer');
+        await deliver(new File(['png'], 'side-annotated.png', { type: 'image/png' }), new AbortController().signal);
+        expect(store.getAttachedFiles(side).map(file => file.filename)).toEqual(['side-annotated.png']);
+        expect(store.getAttachedFiles(main)).toEqual([]);
+        expect(store.consumePendingInputText('parent')).toEqual({ text: '[side-annotated.png]', mode: 'append-inline' });
+        expect(usePendingMachineCompose.getState().consume(getChatDraftIdentityKey(side))).toBeUndefined();
+    } finally {
+        await act(async () => { root.unmount(); });
+        usePendingMachineCompose.getState().consume(getChatDraftIdentityKey(side));
+        useInputStore.setState(store);
+        if (reader) Object.defineProperty(globalThis, 'FileReader', reader);
+        else Reflect.deleteProperty(globalThis, 'FileReader');
+    }
+});
+
+for (const phone of [false, true]) {
+    test(`annotating on ${phone ? 'phone' : 'desktop'} keeps history, keyboard input and pending gallery changes inside the viewer`, async () => {
+        const width = phone ? 390 : 1280;
+        dom.window.happyDOM.setViewport({ width, height: 844 });
+        const measure = HTMLElement.prototype.getBoundingClientRect;
+        HTMLElement.prototype.getBoundingClientRect = function () {
+            if (this.hasAttribute('data-image-frame')) return new DOMRect(0, 0, 390, 844);
+            return this.hasAttribute('data-image-area') ? new DOMRect(0, 0, width, 844) : measure.call(this);
+        };
+        const host = document.body.appendChild(document.createElement('div'));
+        const root = createRoot(host);
+        const item = { url: badge, filename: 'one.png' };
+        const popup = { open: true, title: item.filename, content: '', image: { ...item, gallery: [item, { ...item, filename: 'two.png' }], index: 0 } };
+        const changes: boolean[] = [];
+        const find = (selector: string) => {
+            const element = document.querySelector(selector);
+            if (!element) throw new Error('Missing ' + selector);
+            return element;
+        };
+        const click = (selector: string) => act(async () => {
+            find(selector).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        });
+        const key = (value: string, composing = false) => act(async () => {
+            (document.querySelector('textarea') ?? find('[data-image-viewer]')).dispatchEvent(
+                new KeyboardEvent('keydown', { bubbles: true, key: value, isComposing: composing, cancelable: true }),
+            );
+        });
+        const draw = (selector = '[data-image-annotations]') => act(async () => {
+            const target = find(selector);
+            for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+                const pos = type === 'pointerdown' || selector === '[data-mark]' ? 30 : 90;
+                target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 2, pointerType: 'mouse', button: 0, clientX: pos, clientY: pos }));
+            }
+        });
+        const show = (mobile: boolean) => act(async () => {
+            dom.window.happyDOM.setViewport({ width: mobile ? 390 : 1280, height: 844 });
+            root.render(<I18nProvider><ToolOutputDialog popup={popup} isMobile={mobile} onOpenChange={open => changes.push(open)} /></I18nProvider>);
+        });
+        try {
+            await show(phone);
+            const img = find('[data-image-frame] img:not([aria-hidden="true"])');
+            Object.defineProperties(img, { naturalWidth: { value: 320 }, naturalHeight: { value: 240 } });
+            await act(async () => { img.dispatchEvent(new Event('load')); });
+            await click('[data-image-annotator-toggle]');
+            const typeText = async (value: string) => {
+                await key('t');
+                await draw();
+                const field = document.querySelector('textarea');
+                if (!field) throw new Error('Missing text editor');
+                await act(async () => {
+                    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')?.set?.call(field, value);
+                    field.dispatchEvent(new Event('input', { bubbles: true }));
+                });
+            };
+            if (phone) {
+                await click('[aria-label="Color and thickness"]');
+                expect(document.querySelectorAll('button[aria-label="Red"]')).toHaveLength(1);
+                expect(document.querySelectorAll('button[aria-label^="#"]')).toHaveLength(0);
+                await key('Escape');
+            }
+            const checkLabel = async (direction: 'ltr' | 'rtl') => {
+                await key('v');
+                const label = find('[data-mark] text');
+                const hit = find('[stroke="transparent"] [data-mark] rect');
+                const left = Number(hit.getAttribute('x'));
+                expect(label.getAttribute('direction')).toBe(direction);
+                expect(Number(find('tspan').getAttribute('x'))).toBe(direction === 'rtl' ? left + Number(hit.getAttribute('width')) : left);
+            };
+            await typeText('   ');
+            await click('[aria-label="Close image preview"]');
+            expect(changes.splice(0)).toEqual([false]);
+            await typeText('cancel this');
+            await key('Escape');
+            expect(document.querySelectorAll('[data-mark]')).toHaveLength(0);
+            if (!phone) {
+                await typeText('123 مرحبا!');
+                await show(true);
+                expect(find('[data-image-viewer]').getAttribute('data-image-viewer')).toBe('phone');
+                expect(document.querySelector('textarea')?.value).toBe('123 مرحبا!');
+                await key('Enter');
+                expect(find('tspan').textContent).toBe('123 مرحبا!');
+                await checkLabel('rtl');
+                await show(false);
+                const remounted = find('[data-image-frame] img');
+                Object.defineProperties(remounted, { naturalWidth: { value: 320 }, naturalHeight: { value: 240 } });
+                await act(async () => { remounted.dispatchEvent(new Event('load')); });
+                await click('[aria-label="Undo"]');
+            }
+            const mixed = phone ? 'مرحبا Hello!' : 'Hello مرحبا!';
+            await typeText(mixed);
+            await click('[data-image-annotator-toggle]');
+            expect(document.querySelectorAll('textarea')).toHaveLength(0);
+            expect(find('tspan').textContent).toBe(mixed);
+            await click('[data-image-annotator-toggle]');
+            await checkLabel(phone ? 'rtl' : 'ltr');
+            await click('[aria-label="Undo"]');
+            await key('r');
+            await draw();
+            expect(find('[data-mark] rect').getAttribute('width')).toBe('60');
+            await key('v');
+            expect(find('[data-mark] rect').getAttribute('fill')).toBe('none');
+            expect(find('[stroke="transparent"] [data-mark]').getAttribute('stroke-width')).toBe('16');
+            await draw('[data-mark]');
+            expect(find('[data-grip]').getAttribute('r')).toBe('16');
+            expect(find('[aria-label="Redo"] svg').hasAttribute('data-directional')).toBe(true);
+            expect(document.querySelectorAll('[data-grip]').length).toBe(4);
+            await key('Delete');
+            expect(Boolean(document.querySelector('[data-mark]'))).toBe(false);
+            await click('[aria-label="Undo"]');
+            expect(find('[data-mark]')).toBeTruthy();
+            await click('[aria-label="Redo"]');
+            expect(Boolean(document.querySelector('[data-mark]'))).toBe(false);
+            await click('[aria-label="Undo"]');
+            await key('t');
+            await draw();
+            await key('Escape', true);
+            await key('Enter', true);
+            await key('ArrowRight', true);
+            expect(find('textarea')).toBeTruthy();
+            await key('Escape');
+            expect(Boolean(document.querySelector('textarea'))).toBe(false);
+            await key('Escape');
+            expect(document.body.textContent).toContain('Keep editing');
+            await key('Escape');
+            expect(changes).toEqual([]);
+            await click('[data-image-annotator-toggle]');
+            if (!phone) {
+                await act(async () => { useI18nStore.setState({ locale: 'ar' }); });
+                await key('ArrowLeft');
+            } else {
+                await click('[data-image-strip] button:last-child');
+            }
+            const discard = [...document.querySelectorAll('button')].find(button => button.textContent === 'Discard');
+            if (!discard) throw new Error('Missing discard action');
+            await act(async () => { discard.click(); });
+            expect(find('[data-image-title-row]').textContent).toContain('two.png');
+            expect(Boolean(document.querySelector('[data-mark]'))).toBe(false);
+            await click('[data-image-annotator-toggle]');
+            const second = find('[data-image-frame] img:not([aria-hidden="true"])');
+            if (second !== img) {
+                Object.defineProperties(second, { naturalWidth: { value: 320 }, naturalHeight: { value: 240 } });
+            }
+            await act(async () => { second.dispatchEvent(new Event('load')); });
+            await key('p');
+            await draw();
+            expect(find('[data-mark] path').getAttribute('d')).toContain('L90 90');
+            const target = { runtimeKey: 'test', directory: '/project', sessionId: 'first' };
+            const other = { ...target, sessionId: 'second' };
+            const store = useInputStore.getState();
+            const oldLink = '[two-annotated.png](/old.png)';
+            const queue = usePendingMachineCompose.getState();
+            const keyOfTarget = getChatDraftIdentityKey(target);
+            const canvas = dom.window.HTMLCanvasElement.prototype;
+            const overrides = [
+                [canvas, 'getContext', () => ({ drawImage() {}, measureText: () => ({ width: 80 }) })],
+                [canvas, 'toBlob', (done: BlobCallback) => done(new Blob(['png'], { type: 'image/png' }))],
+                [globalThis, 'Image', class {
+                    async decode() {
+                        if (phone) {
+                            store.selectAttachmentDraft(other);
+                            store.setComposerAddress({ attachments: other, inline: null });
+                        }
+                    }
+                }],
+                [globalThis, 'FileReader', ImageFileReader],
+            ] as const;
+            const restore = overrides.map(([object, name, value]) => {
+                const previous = Object.getOwnPropertyDescriptor(object, name);
+                Object.defineProperty(object, name, { configurable: true, value });
+                return () => previous ? Object.defineProperty(object, name, previous) : Reflect.deleteProperty(object, name);
+            });
+            try {
+                store.selectAttachmentDraft(target);
+                store.setComposerAddress({ attachments: target, inline: null });
+                if (phone) {
+                    writeChatDraft(target, oldLink, []);
+                    await typeText('send on close');
+                    await click('[aria-label="Close image preview"]');
+                    expect(find('tspan').textContent).toBe('send on close');
+                }
+                const add = [...document.querySelectorAll('button')].find(button => button.textContent === 'Add to chat' && (!phone || button.closest('[role="dialog"]')?.textContent?.includes('Discard')));
+                if (!add) throw new Error('Missing attachment button');
+                await act(async () => { add.click(); });
+                expect(store.getAttachedFiles(target).map(file => file.filename)).toEqual([phone ? 'two-annotated-2.png' : 'two-annotated.png']);
+                expect(store.getAttachedFiles(other)).toEqual([]);
+                expect(changes).toEqual([false]);
+                if (phone) {
+                    expect(useInputStore.getState().pendingInputText).toBeNull();
+                    expect(queue.consume(keyOfTarget)).toEqual({ text: '[two-annotated-2.png]', mode: 'append' });
+                    expect(attachmentsCitedIn(oldLink, store.getAttachedFiles(target))).toEqual([]);
+                    expect(queue.consume(getChatDraftIdentityKey(other))).toBeUndefined();
+                } else {
+                    expect(store.consumePendingInputText()).toEqual({ text: '[two-annotated.png]', mode: 'append-inline' });
+                    await act(async () => { add.click(); });
+                    expect(useInputStore.getState().attachedFiles.map(file => file.filename)).toEqual(['two-annotated.png', 'two-annotated-2.png']);
+                    expect(store.consumePendingInputText()).toEqual({ text: '[two-annotated-2.png]', mode: 'append-inline' });
+                    expect(queue.consume(keyOfTarget)).toBeUndefined();
+                }
+            } finally {
+                if (phone) clearChatDraft(target);
+                queue.consume(keyOfTarget);
+                useInputStore.setState(store);
+                restore.forEach(reset => reset());
+            }
+        } finally {
+            await act(async () => { root.unmount(); });
+            useI18nStore.setState({ locale: 'en' });
+            host.remove();
+            HTMLElement.prototype.getBoundingClientRect = measure;
+        }
+    });
+}

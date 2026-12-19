@@ -95,6 +95,8 @@ React wheel events from a tab's portalled context menu bubble through the strip 
 
 `Tooltip` is the base, for anything that is not a plain button, such as a whole row or a label. `ButtonTooltip` (`action-toolbar.tsx`) is one button that sits alone, disabled or not: its span takes the hover a disabled button refuses, and a menu trigger goes inside it. `HoverTooltip` (`row-tooltip.tsx`) is a button repeated in a list that mounts and unmounts rows, such as the transcript: it mounts a root only while hovered, adds no DOM, and needs no provider. `DeferredTooltip` (`row-tooltip.tsx`) is the action buttons of a list row that must keep `Tooltip`'s full behaviour: the provider's delay and group, hover into the label, long press on touch. `DelegatedTooltip` (`row-tooltip.tsx`) is the buttons of a list that keeps its rows mounted: controls carry `data-row-tooltip`, and one tooltip listens on the list. A `Tooltip` per row in either list would keep thousands of roots for a label that shows at most once.
 
+`TooltipContent` sits above every dialog and menu layer (the picture viewer is at 70, its popover at 120): a tooltip below the surface its button is on never shows.
+
 `HoverTooltip` and `DelegatedTooltip` run their own delay, 300 ms as in the app's `TooltipProvider`, because a tooltip with no trigger of its own never reads the provider.
 
 ### Why a deferred tooltip links a real trigger to a button already on screen
