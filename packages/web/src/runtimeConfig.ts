@@ -1,4 +1,4 @@
-import { getRuntimeExtraHeadersSync, refreshLocalRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken, setRuntimeBearerToken, setRuntimeExtraHeaders } from '@openchamber/ui/lib/runtime-auth';
+import { getRuntimeExtraHeadersSync, refreshLocalRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken, setRuntimeAuthEndpoint, setRuntimeBearerToken, setRuntimeExtraHeaders } from '@openchamber/ui/lib/runtime-auth';
 import { installRuntimeFetchBridge } from '@openchamber/ui/lib/runtime-fetch';
 import { getRuntimeKey, initializeRuntimeEndpoint, subscribeRuntimeEndpointChanged } from '@openchamber/ui/lib/runtime-switch';
 import { warmDesktopHostStatuses } from '@openchamber/ui/lib/desktopHostStatus';
@@ -98,8 +98,12 @@ export const createConfiguredWebAPIs = () => {
   };
   reportWindowRuntimeKey(getRuntimeKey(), Boolean(relayHostId));
   subscribeRuntimeEndpointChanged((detail) => reportWindowRuntimeKey(detail.runtimeKey, detail.privateRelay));
-  setRuntimeBearerToken(clientToken || null);
-  setRuntimeExtraHeaders(runtimeHeaders || null);
+  if (window.__OPENCHAMBER_WINDOW_RUNTIME__) {
+    setRuntimeAuthEndpoint({ apiBaseUrl, clientToken, requestHeaders: runtimeHeaders, runtimeChanged: false });
+  } else {
+    setRuntimeBearerToken(clientToken || null);
+    setRuntimeExtraHeaders(runtimeHeaders || null);
+  }
 
 
   opencodeClient.reconnectToRuntimeBaseUrl();

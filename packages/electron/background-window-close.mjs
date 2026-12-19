@@ -97,6 +97,24 @@ export function resolveClosingRuntime(window, context) {
   return fallback;
 }
 
+const sameAddress = (left, right) => left?.replace(/\/+$/, '') === right?.replace(/\/+$/, '');
+
+export function bootRuntimeForWindow(window, context) {
+  const created = window?.__ocRuntimeConfig;
+  const host = window?.__ocEffectiveRuntime ? resolveHostEntryForRuntimeKey(window.__ocRuntimeKey, context) : null;
+  if (!host) return created;
+  const relayHostId = host.relay ? host.id : '';
+  const apiBaseUrl = host.relay ? '' : host.apiUrl || host.url;
+  const stayed = relayHostId ? relayHostId === created?.relayHostId : !created?.relayHostId && sameAddress(apiBaseUrl, created?.apiBaseUrl);
+  if (stayed) return created;
+  return { apiBaseUrl, clientToken: host.clientToken || '', requestHeaders: host.requestHeaders || {}, relayHostId, explicitRuntime: true, runtimeKey: window.__ocRuntimeKey };
+}
+
+export function bootAddressForWindow(window, context, { apiBaseUrl }) {
+  const runtime = bootRuntimeForWindow(window, context);
+  return runtime?.relayHostId ? null : runtime?.apiBaseUrl || apiBaseUrl;
+}
+
 export function targetForWindowReopen(previous, context) {
   const { url, runtime } = previous;
   const host = resolveHostEntryForRuntimeKey(runtime?.runtimeKey, context);

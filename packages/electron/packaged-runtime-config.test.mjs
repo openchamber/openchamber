@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, windowCredentials } from './packaged-runtime-config.mjs';
+import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, readPackagedWindowRuntimeConfig, windowCredentials } from './packaged-runtime-config.mjs';
 
 const HTML = '<html><head><script type="module" src="/assets/main.js"></script></head><body><div id="initial-loading"></div><script>late()</script></body></html>';
 
@@ -110,6 +110,19 @@ describe('runtime config frame check', () => {
   it('refuses a frame that is already gone', () => {
     const gone = { get parent() { throw new Error('Render frame was disposed'); } };
     assert.equal(isRuntimeConfigFrame(gone), false);
+  });
+});
+
+describe('runtime config of a paired host', () => {
+  it('never pairs its credentials with the server the app started on', () => {
+    const frame = { parent: null, origin: 'openchamber-ui://app' };
+    const paired = { apiBaseUrl: '', clientToken: 'paired-token', relayHostId: 'paired' };
+    const read = (sidecarUrl) => readPackagedWindowRuntimeConfig(
+      frame, null, { apiBaseUrl: 'https://remote.example', sidecarUrl, startupResolved: true }, () => false, paired,
+    );
+    assert.equal(read('http://127.0.0.1:3000').apiBaseUrl, 'http://127.0.0.1:3000');
+    assert.equal(read('').apiBaseUrl, 'openchamber-ui://app');
+    assert.equal(read('').clientToken, 'paired-token');
   });
 });
 

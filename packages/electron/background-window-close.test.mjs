@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createBackgroundWindowClose, resolveClosingRuntime, targetForWindowReopen } from './background-window-close.mjs';
+import { bootAddressForWindow, bootRuntimeForWindow, createBackgroundWindowClose, resolveClosingRuntime, targetForWindowReopen, updateWindowRuntime } from './background-window-close.mjs';
 import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
 
 test('closing flushes the renderer once and keeps the app alive before destroying the window', async () => {
@@ -104,4 +104,34 @@ test('the direct notification stream is reused and becomes ready only after regi
   } finally {
     notifications.stop();
   }
+});
+
+test('a reload boots a window on the server it was switched to', () => {
+  const context = {
+    hosts: [
+      { id: 'a', url: 'https://remote.example', clientToken: 'token-a', requestHeaders: { 'X-Team': 'a' } },
+      { id: 'paired', url: 'https://paired.example', relay: { serverId: 'srv' } },
+    ],
+    localUrl: 'http://127.0.0.1:3000',
+    localClientToken: 'token-local',
+  };
+  const created = { apiBaseUrl: 'http://127.0.0.1:3000/', clientToken: 'token-local', requestHeaders: {} };
+  const window = { __ocRuntimeConfig: created, isDestroyed: () => false, once() {}, webContents: { session: {} } };
+  const switchTo = (runtimeKey, privateRelay = false) => {
+    updateWindowRuntime(window, { runtimeKey, privateRelay }, () => context, { start() {}, release() {} });
+    return bootRuntimeForWindow(window, context);
+  };
+
+  expect(bootRuntimeForWindow(window, context)).toBe(created);
+  expect(switchTo('local')).toBe(created);
+  expect(switchTo('host:a')).toEqual({
+    apiBaseUrl: 'https://remote.example', clientToken: 'token-a', requestHeaders: { 'X-Team': 'a' },
+    relayHostId: '', explicitRuntime: true, runtimeKey: 'host:a',
+  });
+  // A paired host has no address of its own here: the renderer picks the direct route or the relay.
+  expect(switchTo('host:paired', true)).toMatchObject({ apiBaseUrl: '', relayHostId: 'paired', runtimeKey: 'host:paired' });
+  expect(bootAddressForWindow(window, context, { apiBaseUrl: 'http://127.0.0.1:3000' })).toBeNull();
+  expect(switchTo('local')).toBe(created);
+  expect(bootAddressForWindow(window, context, { apiBaseUrl: '' })).toBe(created.apiBaseUrl);
+  expect(switchTo('host:removed')).toBe(created);
 });

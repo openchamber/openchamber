@@ -3,6 +3,7 @@ import { installRuntimeEndpointReset } from './runtimeEndpointReset';
 import { opencodeClient } from '@/lib/opencode/client';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { useUIStore } from '@/stores/useUIStore';
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -53,6 +54,7 @@ describe('installRuntimeEndpointReset', () => {
 
       useConfigStore.setState({ isInitialized: true, isConnected: true });
       useUIStore.setState({ customProviderLogos: { acme: { mime: 'image/png', updatedAt: 1 } } });
+      useSnippetsStore.setState({ snippets: [{ name: 'deploy', content: '', aliases: [], filePath: '/deploy.md', source: 'global' }] });
       switchRuntimeEndpoint({ apiBaseUrl: 'http://127.0.0.1:4100', runtimeKey: 'local' });
 
       expect(new URL(opencodeClient.getBaseUrl()).origin).toBe('http://127.0.0.1:4100');
@@ -60,6 +62,7 @@ describe('installRuntimeEndpointReset', () => {
       expect(useConfigStore.getState().isConnected).toBe(false);
       // Uploaded logos live on the previous server; one that never stored any omits the key.
       expect(useUIStore.getState().customProviderLogos).toEqual({});
+      expect(useSnippetsStore.getState().snippets).toEqual([]);
     } finally {
       uninstall();
     }
