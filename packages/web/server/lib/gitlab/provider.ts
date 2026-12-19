@@ -1,4 +1,4 @@
-import { exchangeGitLabDeviceCode, refreshGitLabAccessToken, resolveGitLabClientId, probeGitLabAuth, startGitLabDeviceFlow } from './device-flow.js';
+import { confirmGitLabInstance, exchangeGitLabDeviceCode, refreshGitLabAccessToken, resolveGitLabClientId, probeGitLabAuth, startGitLabDeviceFlow } from './device-flow.js';
 import { getGlabToken, getGlabTokenResult } from './glab-credential.js';
 import { classifyGitLabFailure } from './network.js';
 import { createGitLabClient, createGitLabDownloader } from './client.js';
@@ -590,9 +590,7 @@ export function createProvider(options: GitLabProviderOptions) {
             accounts, cli: { available: false, disabled: instance.cliDisabled, active: instance.cliActive },
           };
         }
-        const clientId = await getClientId(origin);
-        const capability = await probeGitLabAuth({ origin, clientId, fetch: fetchImpl, timeoutMs, glabAvailable: false });
-        if (!capability.confirmed) return { provider: 'gitlab', instance: origin, status: 'unsupported', connected: false, reason: 'no-supported-auth-method', accounts };
+        if (!await confirmGitLabInstance({ origin, fetch: fetchImpl, timeoutMs })) return { provider: 'gitlab', instance: origin, status: 'unsupported', connected: false, reason: 'no-supported-auth-method', accounts };
         return {
           provider: 'gitlab', instance: origin, status: 'disconnected', connected: false,
           accounts, cli: { available: false, disabled: instance.cliDisabled, active: false },

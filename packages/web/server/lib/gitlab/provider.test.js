@@ -14,7 +14,7 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
 });
 
-async function setup() {
+async function setup(options = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-gitlab-'));
   directories.push(directory);
   const authStore = createSourceControlAuthStore({ filePath: path.join(directory, 'source-control-auth.json') });
@@ -35,9 +35,31 @@ async function setup() {
     authStore,
     events: { connected: vi.fn(), invalidated: vi.fn(), removed: vi.fn() },
     resolveProjects,
+    ...options,
   });
   return { impl, store: authStore.section('gitlab'), resolved };
 }
+
+describe('GitLab status without an account', () => {
+  const execFile = vi.fn(async () => { throw Object.assign(new Error('spawn glab ENOENT'), { code: 'ENOENT' }); });
+
+  it('confirms gitlab.com without creating a device code', async () => {
+    const fetch = vi.fn(async (url) => (url === 'https://gitlab.com/api/v4/version'
+      ? Response.json({ message: '401 Unauthorized' }, { status: 401, headers: { 'X-GitLab-Meta': '{"version":"1"}' } })
+      : Response.json({ device_code: 'device', user_code: 'CODE', verification_uri: 'https://gitlab.com/oauth/device', expires_in: 300, interval: 5 })));
+    const { impl } = await setup({ fetch, execFile });
+
+    await expect(impl.auth.status({ instance: 'https://gitlab.com' })).resolves.toMatchObject({ status: 'disconnected', connected: false });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://gitlab.com/api/v4/version']);
+  });
+
+  it('reports a host that does not answer as GitLab as unsupported', async () => {
+    const fetch = vi.fn(async () => Response.json({ application: 'other' }));
+    const { impl } = await setup({ fetch, execFile });
+
+    await expect(impl.auth.status({ instance: 'https://example.com' })).resolves.toMatchObject({ status: 'unsupported', connected: false });
+  });
+});
 
 describe('GitLab instance SSH address', () => {
   it('stores the instance\'s separate SSH address and claims SSH endpoints there', async () => {
