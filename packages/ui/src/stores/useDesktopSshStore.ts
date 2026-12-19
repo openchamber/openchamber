@@ -8,6 +8,7 @@ import {
   desktopSshInstancesSet,
   desktopSshStatus,
   listenDesktopSshStatus,
+  SSH_CONNECT_CANCELLED_ERROR,
   type DesktopSshImportCandidate,
   type DesktopSshInstance,
   type DesktopSshInstanceStatus,
@@ -163,7 +164,8 @@ export const useDesktopSshStore = create<DesktopSshState>((set, get) => ({
       await desktopSshConnect(id);
       await get().refreshStatuses();
     } catch (error) {
-      set({ error: error instanceof Error ? error.message : String(error) });
+      const message = error instanceof Error ? error.message : String(error);
+      if (message !== SSH_CONNECT_CANCELLED_ERROR) set({ error: message });
       throw error;
     }
   },
