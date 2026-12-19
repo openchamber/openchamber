@@ -1090,7 +1090,7 @@ Rows that name something the app can already show are buttons:
 | Subagents heading button | the Subagents panel (`openSubagentsPanel`) |
 | Goal (row) | the composer's own `SessionGoalDialog` |
 | Goal (pause/resume) | `setSessionGoalStatus(sessionId, directory, status)` |
-| MCP switch | turns the server on or off in its config file (`useMcpStore.setEnabled`); switching on a `needs_auth` server signs in instead |
+| MCP switch | turns the server on or off in its config file (`useMcpStore.setEnabled`), or only in the running OpenCode while the MCP page's `mcpSwitchRuntimeOnly` checkbox is on; switching on a `needs_auth` server signs in instead |
 | MCP status | the state doubles as the button: "Sign in" starts the server's OAuth sign-in under the row, "Failed" reconnects |
 | Pinned (pin icon) | unpins the message |
 | Pinned (text) | jumps the transcript to that message |

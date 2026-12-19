@@ -519,6 +519,9 @@
     "showToolFileIcons": {
       "scope": "profile"
     },
+    "mcpSwitchRuntimeOnly": {
+      "scope": "profile"
+    },
     "codeBlockLineWrap": {
       "scope": "profile"
     },

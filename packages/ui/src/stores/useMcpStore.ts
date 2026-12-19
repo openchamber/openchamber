@@ -4,6 +4,7 @@ import type { McpServerStatus } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
+import { readMcpSwitchRuntimeOnly } from '@/stores/useMcpSwitchModeStore';
 
 type McpStatusMap = Record<string, McpServerStatus>;
 type McpRuntimeDiagnostic = {
@@ -265,6 +266,11 @@ export const useMcpStore = create<McpStore>()(
 
     setEnabled: async (name, enabled, directory) => {
       const normalized = resolveDirectory(directory);
+      if (readMcpSwitchRuntimeOnly()) {
+        if (enabled) await get().connect(name, normalized);
+        else await get().disconnect(name, normalized);
+        return;
+      }
       const configStore = useMcpConfigStore.getState();
       const generation = mcpGeneration;
       const loaded = await configStore.loadMcpConfigs({ force: true, directory: normalized });
