@@ -196,6 +196,17 @@ fill and the pane colour as separate gradients darkened the middle of the
 fade on a selected row. The lane paints the composed colour solid and a mask
 fades it in as a whole.
 
+### Why Reveal in Finder asks the server and not the app's own computer
+
+Revealing opens the file manager on the machine that runs the server, so
+`hooks/useFileReveal.ts` offers it only when that is also the computer the app
+runs on: not a browser client, not a `/nodes/…` or `/spaces/…` location, and in
+the desktop app neither an SSH-forwarded runtime nor a connection to another
+machine. The server also reports whether it has a file manager (`GET
+`/api/fs/reveal`), as the project list already asks it: a server without one
+would answer with an error, so the item stays hidden and its label names the
+manager the server reports rather than the one the app's own system would use.
+
 ## Opening and closing a folder
 
 All three trees open and close folders with the sessions sidebar's motion
