@@ -1896,6 +1896,28 @@ describe('fs reveal', () => {
     expect(Object.values(options.env)).toContain(target);
   });
 
+  it('reports a Windows folder launch that exits with a failure', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const child = new EventEmitter();
+    const handler = registerReveal({
+      fsPromises: {
+        access: vi.fn(async () => undefined),
+        stat: vi.fn(async () => ({ isDirectory: () => true })),
+      },
+      spawn: vi.fn(() => {
+        queueMicrotask(() => child.emit('exit', 1));
+        return child;
+      }),
+      platform: 'win32',
+    });
+
+    const res = await callReveal(handler, { path: '/repo' });
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: 'Explorer launch failed with code 1' });
+    error.mockRestore();
+  });
+
   it('returns a controlled error when the launcher throws synchronously', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const spawnError = Object.assign(new Error('not found'), { code: 'ENOENT' });
