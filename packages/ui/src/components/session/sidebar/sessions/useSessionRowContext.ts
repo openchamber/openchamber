@@ -36,11 +36,11 @@ export function useSessionRowContext({
   const session = node.session;
   const projectLabelFromStore = useProjectsStore(
     React.useCallback((state) => {
-      if (secondaryMeta?.projectLabel || !projectId) return null;
-      const project = state.projects.find((entry) => entry.id === projectId);
+      if (secondaryMeta?.projectLabel || !sessionProjectId) return null;
+      const project = state.projects.find((entry) => entry.id === sessionProjectId);
       if (!project) return null;
       return project.label?.trim() || formatDirectoryName(normalizePath(project.path) ?? project.path, null) || project.path;
-    }, [projectId, secondaryMeta?.projectLabel]),
+    }, [sessionProjectId, secondaryMeta?.projectLabel]),
   );
   const timelineProject = useProjectsStore(
     React.useCallback((state) => {
