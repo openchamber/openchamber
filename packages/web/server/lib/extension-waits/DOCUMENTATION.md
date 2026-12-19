@@ -208,7 +208,7 @@ passed.`), not quoted as an extension's words.
 
 | Route | Purpose |
 |---|---|
-| `GET /api/extension-waits` | `{ revision, waits[] }`: `waitId`, `sessionID`, `directory`, `source`, `extension` (its name when the wait started), `title`, `label`, `args`, `startedAt`, `status` (`waiting`, or `waking` once it fired or ended and its message is on the way) |
+| `GET /api/extension-waits` | `{ revision, waits[] }`: `waitId`, `sessionID`, `directory`, `source`, `extension` (its name when the wait started), `title`, `label`, `args`, `startedAt`, `status` (`waiting`, or `waking` once it fired or ended and its message is on the way), and for a script `runCount` and `lastRunAt` once a check read them |
 | `DELETE /api/extension-waits/sessions/:sessionID` | The user's stop, of the wait at `?waitId=` or of every one: what it stops does not wake the session |
 
 The revision starts from the clock at load, so it keeps rising across a
@@ -218,7 +218,8 @@ applied. Every change a client can see (a start, a stop, a wait's label
 changing, a wait turning `waking`, a wake delivered) bumps the revision and
 broadcasts `openchamber:extension-waits.updated` `{ revision, sessionID, waits[] }` on
 the control stream, `waits` being the session's whole list. Saving a wake's
-message id or a new `state` is not such a change. The UI projection is
+message id or a new `state` is not such a change, a script's run history included: it
+reaches clients with the next snapshot or change. The UI projection is
 `packages/ui/src/sync/extension-waits.ts`.
 
 ## Runtime parity
@@ -324,6 +325,16 @@ permission auto-accept never sees that request. A run that throws ends the
 wait with its error, because the next run fails the same way and the agent
 can fix the script. The text a script returns reaches the agent escaped
 (`&lt;` for `<`), and unchanged in the wake's metadata.
+
+### Why a script wait's public row carries the automation's run history
+
+A script that keeps returning nothing and one whose automation OpenCode
+stopped running both read `waiting`. Each check therefore keeps the
+automation's `runCount` and `lastRunAt` in the wait's state, and
+`script-history.ts` puts them on the public row. A field OpenCode leaves out
+or answers in another shape keeps its last reading. They are readings without
+a verdict: the reader decides when a run is overdue. Only a script's row has
+them, because an extension's `state` is its own and may use the same names.
 
 ### Why the timer is a source of this runtime and not an extension or a runtime of its own
 

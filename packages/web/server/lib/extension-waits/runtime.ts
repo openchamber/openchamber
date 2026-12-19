@@ -21,10 +21,12 @@ import { groupExtensionChecks, type WaitProvider } from './extension-check-group
 import { EXTENSION_WAIT_SOURCE, buildWakeMessage, subjectOf } from './wake-message.js';
 import { createStopWaits } from './stop-notices.js';
 import { createWaitFile, parse, parseJson, sessionIdSchema } from './wait-file.js';
-import { BUILT_IN_EXTENSION, createBuiltInWaits, isBuiltIn, isScript } from './builtin-waits.js';
+import { createBuiltInWaits, isBuiltIn, isScript } from './builtin-waits.js';
+import { sourceOf, toPublicWait } from './public-wait.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import type { ScriptAutomationRequest } from './script-wait.js';
 import type { PreparedWait } from './builtin-waits.js';
+import type { PublicWait } from './public-wait.js';
 import type { GuestWaitParam, WaitContribution } from '@openchamber/sdk';
 import type { GuestRecord } from '../guests/contracts.js';
 import type { proxyGuestServiceRequest } from '../guests/service.js';
@@ -72,19 +74,6 @@ type WaitServiceBody = { v: number; requestId: string } & (
   | { waits: Pick<Wait, 'id' | 'type' | 'args' | 'state'>[] }
 );
 type OpenCodeRequestHeaders = { Accept: string; 'Content-Type'?: string };
-
-export interface PublicWait {
-  waitId: string;
-  sessionID: string;
-  directory: string | null;
-  source: string;
-  extension: string;
-  title: string;
-  label: string | null;
-  args: WaitArgs;
-  startedAt: number;
-  status: 'waking' | 'waiting';
-}
 
 export interface PublicWaitSource {
   source: string;
@@ -169,21 +158,6 @@ export const isWaitProvider = (guest: GuestRecord | null | undefined): guest is 
     && granted.includes('wake')
     && isGuestApproved({ requested: requestedGuestCapabilities(guest), granted });
 };
-
-const sourceOf = (wait: Wait) => (isBuiltIn(wait) ? wait.type : `${wait.guestId}/${wait.type}`);
-
-const toPublicWait = (wait: Wait): PublicWait => ({
-  waitId: wait.id,
-  sessionID: wait.sessionID,
-  directory: wait.directory,
-  source: sourceOf(wait),
-  extension: wait.extensionName ?? wait.guestId ?? BUILT_IN_EXTENSION,
-  title: wait.title,
-  label: wait.label,
-  args: { ...wait.args },
-  startedAt: wait.startedAt,
-  status: wait.wake ? 'waking' : 'waiting',
-});
 
 const toPublicSource = (guest: WaitProvider, wait: WaitContribution): PublicWaitSource => ({
   source: `${guest.id}/${wait.id}`,

@@ -1245,6 +1245,37 @@ return args.trigger`;
       await removed();
     });
 
+    it('keeps the run history of the automation on the public row while it waits', async () => {
+      const { runtime, openCode, advance } = await createRuntime({ catalog: [] });
+      const answer = await startScript(runtime, { code: CODE, minutes: 1 });
+      expect(answer.waiting).not.toHaveProperty('runCount');
+      const checked = async (fields) => {
+        openCode.state.automations.set('aut_1', { id: 'aut_1', status: 'active', ...fields });
+        await advance(MINUTE);
+        const [row] = runtime.snapshot().waits;
+        expect((await runtime.listWaits(SESSION)).waiting).toEqual([row]);
+        return row;
+      };
+      expect(await checked({ runCount: 3, lastRunAt: 1_700_000_000_000 })).toMatchObject({ source: 'script', status: 'waiting', runCount: 3, lastRunAt: 1_700_000_000_000 });
+      // A field OpenCode leaves out or garbles keeps its last reading.
+      expect(await checked({ runCount: 4 })).toMatchObject({ runCount: 4, lastRunAt: 1_700_000_000_000 });
+      expect(await checked({ runCount: 'many', lastRunAt: 1_700_000_060_000 })).toMatchObject({ runCount: 4, lastRunAt: 1_700_000_060_000 });
+      expect(await checked({})).toMatchObject({ runCount: 4, lastRunAt: 1_700_000_060_000 });
+      await runtime.stopWaits(SESSION);
+      expect(await until(() => openCode.state.automations.size === 0)).toBe(true);
+    });
+
+    it('keeps an extension\'s own state private, even under the same field names', async () => {
+      const service = createService({ start: () => ({ ok: true, state: { runCount: 7, lastRunAt: 1_700_000_000_000 } }) });
+      const { runtime } = await createRuntime({ service });
+      await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+      for (const [row] of [runtime.snapshot().waits, (await runtime.listWaits(SESSION)).waiting]) {
+        expect(row).toMatchObject({ source: 'wait-kit/timer' });
+        expect(row).not.toHaveProperty('runCount');
+        expect(row).not.toHaveProperty('lastRunAt');
+      }
+    });
+
     it('keeps what the script returned, and escapes it inside the message', async () => {
       const { runtime, openCode, advance, removed } = await createRuntime({ catalog: [] });
       await startScript(runtime, { code: CODE, minutes: 1 });

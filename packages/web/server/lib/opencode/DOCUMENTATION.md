@@ -41,6 +41,25 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 
 ## Decisions
 
+### Why the external plugin's bridge file is written before the skills are collected
+
+After a restart the bridge file names the previous OpenChamber, and the
+external plugin registers nothing until the file names a running one. So the
+first sync runs when the HTTP listener binds, before a startup tunnel, and
+another runs whenever the lifecycle changes between a managed and an external
+OpenCode, which covers the shared service. A sync before the listener has no
+callback port to publish. Each sync writes the address, token and tool flags
+first, and the bridge counts as active from that write, because the plugin
+registers its tools from it. The collected skills and commands follow in a
+second write; if it fails, the first stays valid. Until then the file carries
+what this runtime last wrote, kept in memory: skills read back from the file
+could belong to an earlier process with the same pid.
+
+The plugin logs why it is dormant, at setup and when it loses a live
+connection (`external-plugin-connection.ts`), since missing tools otherwise
+leave no trace. In a managed OpenCode it is dormant on purpose and logs
+nothing.
+
 ### Plugin imports keep local config fields
 
 `importSyncPluginEntry` compares the ref and writes only the global plugin
