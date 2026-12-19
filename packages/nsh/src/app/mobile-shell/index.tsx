@@ -3,6 +3,7 @@ import { Data } from "openchamber-native";
 
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { useRoutingSync } from "@/hooks/useRoutingSync";
+import { useTerminalSessionKeepalive } from "@/hooks/useTerminalSessionKeepalive";
 import { useDraftRemoteTarget } from "@/lib/locations/useDraftRemoteTarget";
 import { panelContentDirectory } from "@/lib/spaces/space-creation-requests";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -53,6 +54,7 @@ const draftMetadataJson = (): string | null => {
 
 export function MobileShell(props: MobileShellProps) {
   bridgePackagesUi();
+  useHook(useTerminalSessionKeepalive);
   bootLikeReact();
   installPluginPaneHost();
   followFilesystemHome();

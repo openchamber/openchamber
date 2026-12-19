@@ -75,7 +75,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
     return () => clearTimeout(timer);
   });
   bridgePackagesUi();
-  if (!panelPage) useHook(useTerminalSessionKeepalive);
+  useHook(useTerminalSessionKeepalive);
   installPluginPaneHost();
   followFilesystemHome();
   bootLikeReact();

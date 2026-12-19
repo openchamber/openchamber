@@ -49,7 +49,8 @@ test("a new tab becomes active and asks the hub for a session at the viewport's 
   const app = await open("./terminal-app.tsx", { platform: "ios" });
   await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
 
-  await app.press("id:terminal-tabs-new");
+  await app.press("id:terminal-tabs-sheet");
+  await app.press("id:terminal-tabs-sheet-create");
   await app.waitUntil(() => calls(app).some((entry) => entry.startsWith("create:/repo:")));
   await app.waitUntil(() => called(app, "connect:pty-new:/repo"));
 });
@@ -58,7 +59,8 @@ test("closing the only tab closes its hub session and tells the shell", async ()
   const app = await open("./terminal-app.tsx", { platform: "macos" });
   await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
 
-  await app.press("role:button[Close tab]");
+  await app.hover("id:terminal-tabs >> text:Build shell");
+  await app.press("id:terminal-tabs >> role:button[Close tab]");
   await app.waitUntil(() => called(app, "close:pty-1"));
   await app.waitUntil(() => called(app, "last-tab-closed"));
 });
@@ -83,4 +85,21 @@ test("the close-tab shortcut closes the active terminal tab, as React's close-ta
   await app.press("id:close-tab-shortcut");
   await app.waitUntil(() => called(app, "close:pty-1"));
   await app.waitUntil(() => called(app, "last-tab-closed"));
+});
+
+test("a shell the server could not start says why and is asked for once", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "macos", host: { params: { offline: "1" } } });
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+  await app.press("role:button[New terminal tab]");
+  await app.waitFor("id:terminal-error");
+  expect(app.texts()).toContain("Failed to fetch");
+  await app.wait(500);
+  expect(calls(app).filter((entry) => entry.startsWith("create:"))).toHaveLength(1);
+  expect(app.shows("id:terminal-error")).toBe(true);
+});
+
+test("a session list that could not be read is read again", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "macos", host: { params: { listFails: "1" } } });
+  await app.waitUntil(() => called(app, "list"));
+  await app.waitUntil(() => calls(app).filter((entry) => entry === "list").length === 2);
 });

@@ -39,7 +39,9 @@ An action can run while the terminal is closed. The runner reconciles its direct
 
 The shell mounts one shared setup trust dialog for both drafts and open sessions, so a request can still be answered when the composer changes. The mobile shell mounts its own sheet. A selected SSH forward is read through the NSH desktop bridge, which is present only in the native desktop window.
 
-The web test build can create and force-stop action terminals over HTTP. Its WASM runtime cannot open a native paired WebSocket, so the terminal pane and the runner cannot read terminal output there. An explicit preview URL can still be opened; auto-discovery from terminal output needs the native stream.
+`TerminalView` (`src/ui/terminal-view.tsx`) builds its screen again only when its mode changes, and keeps one viewport per tab. A viewport built anew fits again and a fit asks for a session, so rebuilding on every model change repeated a failed create without end and hid its error.
+
+The web build reads terminal output as the desktop app does: `Routes.terminalSocket` opens the page's own WebSocket to the connected server, so the terminal pane, the runner and preview discovery all follow the live stream there.
 
 The row holding the chat and context panel excludes the sidebar and rail. Its `onLayout` publishes `chatAreaWidth` for the work status card and gives `renderContextPanel` a live width accessor for panel sizing. Measuring the row keeps the width current when the window or sidebar changes size.
 

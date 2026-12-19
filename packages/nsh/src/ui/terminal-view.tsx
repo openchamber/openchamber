@@ -1,4 +1,4 @@
-import { Clipboard, effect, keymap, platform, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { Clipboard, computed, effect, keymap, platform, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
 import { PROJECT_ACTION_ICONS } from "@/lib/projectActions";
@@ -439,79 +439,81 @@ export function TerminalView(props: TerminalViewProps) {
     );
   };
 
-  const viewports = () => {
-    if (!opened()) return null;
+  const viewportTabs = () => {
+    if (!opened()) return [];
     const current = model();
     const ids = current.enableTabs ? tabs().map((tab) => tab.id) : activeTabId() ? [activeTabId() ?? ""] : [];
-    return ids.map((tabId) => {
-      const active = tabId === activeTabId();
-      const setup = props.viewport?.(tabId);
-      return (
-        <View testID={partID(`viewport-${tabId}`)} class={`h-full w-full ${active ? "" : "hidden"}`}>
-          {setup ? <TerminalViewport
-            {...setup}
-            ref={(next: TerminalController | null) => {
-              if (next) controllers.set(tabId, next);
-              else controllers.delete(tabId);
-            }}
-            sessionKey={`${current.directory ?? ""}::${tabId}`}
-            onInput={sendInput}
-            onResize={(cols: number, rows: number) => props.actions?.resize(cols, rows)}
-            onProvisionalSize={(cols: number, rows: number) => props.actions?.provisionalSize(cols, rows)}
-            enableTouchScroll={device().touchInput}
-            autoFocus={isVisible() && active}
-            isVisible={isVisible() && active}
-          /> : null}
-        </View>
-      );
-    });
+    return ids.map((id) => ({ id, sessionKey: `${current.directory ?? ""}::${id}` }));
   };
 
-  return () => {
-    const current = model();
-    if (!current.hasActiveContext) {
-      return (
-        <View testID={props.testID} class="h-full items-center justify-center p-4">
-          <Text testID={partID("select-session")} class="text-center text-[14px] leading-[20px] text-muted-foreground">
-            {t("terminalView.empty.selectSession")}
-          </Text>
+  const viewport = (tabId: string, sessionKey: string) => {
+    const active = () => tabId === activeTabId();
+    const setup = untracked(() => props.viewport?.(tabId));
+    return (
+      <View testID={partID(`viewport-${tabId}`)} class={`h-full w-full ${active() ? "" : "hidden"}`}>
+        {setup ? <TerminalViewport
+          {...setup}
+          ref={(next: TerminalController | null) => {
+            if (next) controllers.set(tabId, next);
+            else controllers.delete(tabId);
+          }}
+          sessionKey={sessionKey}
+          onInput={sendInput}
+          onResize={(cols: number, rows: number) => props.actions?.resize(cols, rows)}
+          onProvisionalSize={(cols: number, rows: number) => props.actions?.provisionalSize(cols, rows)}
+          enableTouchScroll={device().touchInput}
+          autoFocus={isVisible() && active()}
+          isVisible={isVisible() && active()}
+        /> : null}
+      </View>
+    );
+  };
+
+  const noContext = () => {
+    return (
+      <View testID={props.testID} class="h-full items-center justify-center p-4">
+        <Text testID={partID("select-session")} class="text-center text-[14px] leading-[20px] text-muted-foreground">
+          {t("terminalView.empty.selectSession")}
+        </Text>
+      </View>
+    );
+  };
+
+  const noDirectory = () => {
+    return (
+      <View testID={props.testID} class="h-full flex-col items-center justify-center gap-2 p-4">
+        <Text class="text-center text-[14px] leading-[20px] text-muted-foreground">{t("terminalView.empty.noWorkingDirectoryForSession")}</Text>
+        <View
+          testID={partID("retry")}
+          role="button"
+          focusable
+          accessibilityLabel={t("terminalView.actions.retry")}
+          onPress={() => props.actions?.restart()}
+          class="rounded-lg bg-primary px-3 py-1.5 hover:bg-primary/90"
+        >
+          <Text class="text-[12px] leading-[16px] font-medium text-primary-foreground">{t("terminalView.actions.retry")}</Text>
         </View>
-      );
-    }
-    if (!current.directory && current.spacePreparing) return <SpacePreparing />;
-    if (!current.directory) {
-      return (
-        <View testID={props.testID} class="h-full flex-col items-center justify-center gap-2 p-4">
-          <Text class="text-center text-[14px] leading-[20px] text-muted-foreground">{t("terminalView.empty.noWorkingDirectoryForSession")}</Text>
-          <View
-            testID={partID("retry")}
-            role="button"
-            focusable
-            accessibilityLabel={t("terminalView.actions.retry")}
-            onPress={() => props.actions?.restart()}
-            class="rounded-lg bg-primary px-3 py-1.5 hover:bg-primary/90"
-          >
-            <Text class="text-[12px] leading-[16px] font-medium text-primary-foreground">{t("terminalView.actions.retry")}</Text>
-          </View>
-        </View>
-      );
-    }
-    const touch = device().isTouchTerminal;
-    const renaming = renamingTabId() ? tabs().find((tab) => tab.id === renamingTabId()) : undefined;
+      </View>
+    );
+  };
+
+  const screen = () => {
+    const touch = () => device().isTouchTerminal;
+    const renaming = () => renamingTabId() ? tabs().find((tab) => tab.id === renamingTabId()) : undefined;
     return (
       <View testID={props.testID} class="h-full flex-col overflow-hidden bg-surface-background">
         <TerminalTabRenameDialog
           testID={partID("rename")}
           bottomSheet={phoneSheet()}
-          currentLabel={renaming?.label ?? null}
+          currentLabel={renaming()?.label ?? null}
           onRename={(label: string) => {
             const id = untracked(renamingTabId);
             if (id) props.actions?.renameTab(id, label);
           }}
           onClose={() => renamingTabId.set(null)}
         />
-        {current.enableTabs && current.tabs ? tabsHeader() : null}
-        {!touch && showQuickKeys() ? (
+        {model().enableTabs && model().tabs ? tabsHeader() : null}
+        {!touch() && showQuickKeys() ? (
           <View testID={partID("quick-keys")} class="shrink-0 bg-surface-background pb-1 ps-4 pe-2.5 pt-1">
             <View class="flex-row flex-wrap items-center gap-1" style={{ direction: "ltr" }}>
               {quickKeys()}
@@ -520,8 +522,13 @@ export function TerminalView(props: TerminalViewProps) {
         ) : null}
         <View testID={partID("surface")} class="relative flex-1 overflow-hidden bg-surface-background"
           style={{ direction: "ltr", backgroundColor: props.viewportBackground }}>
-          <View class="h-full w-full ps-4 pe-1.5 pt-3 pb-4">{viewports()}</View>
-          {current.reconnectPending && terminalSessionId() !== null && current.unreachable ? (
+          <View class="h-full w-full ps-4 pe-1.5 pt-3 pb-4">
+            <Each of={viewportTabs()} key={(tab) => tab.sessionKey}>{(tab) => {
+              const { id, sessionKey } = untracked(tab);
+              return viewport(id, sessionKey);
+            }}</Each>
+          </View>
+          {model().reconnectPending && terminalSessionId() !== null && model().unreachable ? (
             <View testID={partID("unreachable")} class="absolute inset-0 items-center justify-center bg-surface-background px-6"
               style={{ backgroundColor: props.viewportBackground }}>
               <View class="max-w-sm items-center">
@@ -533,24 +540,24 @@ export function TerminalView(props: TerminalViewProps) {
                   variant="outline"
                   size="sm"
                   class="mt-4"
-                  disabled={current.retryingConnection}
+                  disabled={model().retryingConnection}
                   onPress={() => props.actions?.retryConnection()}
                   label={t("terminalView.actions.tryAgain")}
                 />
               </View>
             </View>
           ) : null}
-          {!current.reconnectPending && current.connectionError ? (
+          {!model().reconnectPending && model().connectionError ? (
             <View testID={partID("error")} class="absolute inset-x-0 bottom-0 flex-row items-center justify-between gap-2 bg-status-error-background px-3 py-2">
-              <Text class="text-[12px] leading-[16px] text-status-error-text">{current.connectionError}</Text>
-              {current.fatalError && touch ? (
+              <Text class="text-[12px] leading-[16px] text-status-error-text">{model().connectionError}</Text>
+              {model().fatalError && touch() ? (
                 <Tooltip content={t("terminalView.actions.hardRestartTitle")} side="top">
                   <Button
                     testID={partID("hard-restart")}
                     size="sm"
                     variant="secondary"
                     class="h-6 px-2 py-0"
-                    disabled={current.restarting}
+                    disabled={model().restarting}
                     onPress={() => props.actions?.hardRestart()}
                     label={t("terminalView.actions.hardRestart")}
                   />
@@ -559,7 +566,7 @@ export function TerminalView(props: TerminalViewProps) {
             </View>
           ) : null}
         </View>
-        {touch && showQuickKeys() ? (
+        {touch() && showQuickKeys() ? (
           <View testID={partID("quick-keys")} class="shrink-0 border-t border-edge-muted bg-surface-background pt-1.5 pb-1.5">
             <Scroll testID={partID("quick-keys-scroll")} horizontal scrollbar={false} style={{ direction: "ltr" }}>
               <View class="flex-row items-center gap-1.5 px-2">
@@ -570,5 +577,20 @@ export function TerminalView(props: TerminalViewProps) {
         ) : null}
       </View>
     );
+  };
+
+  const mode = computed(() => {
+    const current = model();
+    if (!current.hasActiveContext) return "no-context";
+    if (current.directory) return "screen";
+    return current.spacePreparing ? "preparing" : "no-directory";
+  });
+  return () => {
+    switch (mode()) {
+      case "no-context": return untracked(noContext);
+      case "preparing": return <SpacePreparing />;
+      case "no-directory": return untracked(noDirectory);
+      case "screen": return untracked(screen);
+    }
   };
 }

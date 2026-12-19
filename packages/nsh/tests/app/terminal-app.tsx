@@ -29,6 +29,7 @@ let streamHandlers: TerminalHandlers | null = null;
 const terminal: TerminalAPI = {
   async createSession(options: CreateTerminalOptions) {
     record(`create:${options.cwd}:${options.cols}x${options.rows}`);
+    if (host.params.offline) throw new Error("Failed to fetch");
     return { sessionId: "pty-new", cols: options.cols ?? 80, rows: options.rows ?? 24 };
   },
   connect(sessionId, handlers, connectDirectory) {
@@ -55,11 +56,16 @@ const terminal: TerminalAPI = {
   },
 };
 
+let listFailed = false;
 const revision = signal({ revision: 0 });
 const serverSessions = {
   revision,
   list: async () => {
     record("list");
+    if (host.params.listFails && !listFailed) {
+      listFailed = true;
+      throw new Error("the server is restarting");
+    }
     return JSON.stringify({ sessions: [{ sessionId: "pty-1", cwd: DIRECTORY, status: "running", createdAt: 1 }] });
   },
 };
