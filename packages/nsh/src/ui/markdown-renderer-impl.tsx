@@ -125,14 +125,6 @@ const PROSE = {
   reasoning: "text-[12.5px] leading-[20px]",
 } satisfies Record<MarkdownVariant, string>;
 
-// React's mobile.css raises the markdown body to 1rem/1.625 on a phone (typography-markdown on the
-// leading-relaxed wrapper); the list marker follows the row's own colour (li::marker: currentColor).
-const PROSE_PHONE = {
-  assistant: "text-[16px] leading-[26px]",
-  tool: "text-[12.5px] leading-[20px]",
-  reasoning: "text-[12.5px] leading-[20px]",
-} satisfies Record<MarkdownVariant, string>;
-
 const PROSE_COLOR = {
   assistant: "text-markdown-prose",
   tool: "text-markdown-prose",
@@ -142,7 +134,7 @@ const PROSE_COLOR = {
 const EMPHASIS_COLOR = {
   assistant: { strong: "text-markdown-bold", emphasis: "text-markdown-italic", strikethrough: "text-markdown-strikethrough", link: "text-markdown-link hover:text-markdown-link-hover", quote: "text-markdown-blockquote" },
   tool: { strong: "text-markdown-bold", emphasis: "text-markdown-italic", strikethrough: "text-markdown-strikethrough", link: "text-markdown-link hover:text-markdown-link-hover", quote: "text-markdown-blockquote" },
-  reasoning: { strong: "text-surface-muted-foreground", emphasis: "text-surface-muted-foreground", strikethrough: "text-surface-muted-foreground", link: "hover:text-surface-foreground", quote: "" },
+  reasoning: { strong: "text-surface-muted-foreground", emphasis: "text-surface-muted-foreground", strikethrough: "text-surface-muted-foreground", link: "text-surface-muted-foreground hover:text-surface-foreground", quote: "" },
 } satisfies Record<MarkdownVariant, Record<"strong" | "emphasis" | "strikethrough" | "link" | "quote", string>>;
 
 // React's mobile.css raises --text-code to 0.875rem on a phone, and a code block's line height follows it.
@@ -153,10 +145,11 @@ function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?
   const codeType = phone ? CODE_BLOCK_TYPE.phone : CODE_BLOCK_TYPE.desktop;
   const color = EMPHASIS_COLOR[variant];
   const heading = variant === "reasoning" ? `${HEADING} text-surface-muted-foreground` : HEADING;
-  const prose = phone ? PROSE_PHONE[variant] : PROSE[variant];
+  const prose = phone && variant === "assistant" ? "text-[16px] leading-[26px]" : PROSE[variant];
+  const inlineCodeType = variant === "tool" ? "text-[12.5px] leading-[15.625px]" : "text-[12px] leading-[15px]";
   return {
-    root: cx("min-w-0 w-full gap-[10.4px]", prose),
-    paragraph: cx(PROSE_COLOR[variant], tight && "mb-0"),
+    root: cx("min-w-0 w-full gap-[10.4px]", prose, PROSE_COLOR[variant]),
+    paragraph: tight ? "mb-0" : undefined,
     heading1: cx(heading, "text-[20px] leading-[26px] tracking-normal"),
     heading2: cx(heading, "text-[18px] leading-[23.4px] tracking-normal"),
     heading3: cx(heading, "text-[16px] leading-[20.8px] tracking-normal"),
@@ -173,15 +166,17 @@ function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?
     taskMarker: "-ms-[1.5px] size-[13px] rounded-[2px] border-foreground/19 bg-foreground/[0.04] dark:bg-foreground/15",
     taskMarkerChecked: "bg-foreground/10 dark:bg-foreground/45",
     taskCheckmark: "border-black/75",
-    blockquote: cx(BLOCK_SPACING, "border-s-2 border-markdown-blockquote-border ps-[12.8px]", color.quote),
-    alertNote: "border-status-info text-foreground",
-    alertTip: "border-status-success text-foreground",
-    alertImportant: "border-status-info text-foreground",
-    alertWarning: "border-status-warning text-foreground",
-    alertCaution: "border-status-error text-foreground",
-    code: "rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] py-[1.6px] font-mono text-[12px] leading-[15px] text-markdown-inline-code",
+    blockquote: cx("first:mt-[10.4px] border-s-2 border-markdown-blockquote-border ps-[12.8px]", color.quote),
+    alert: cx("flex-col gap-[10.4px] rounded-none border-0 border-s-2 bg-transparent ps-[12.8px] pe-0 py-0", variant !== "reasoning" && "text-foreground"),
+    alertIcon: "my-[3.5px]",
+    alertNote: "border-status-info",
+    alertTip: "border-status-success",
+    alertImportant: "border-status-info",
+    alertWarning: "border-status-warning",
+    alertCaution: "border-status-error",
+    code: cx("rounded-[6px] bg-markdown-inline-code-chip px-[5.6px] py-[1.6px] font-mono text-markdown-inline-code", inlineCodeType),
     // React's MarkdownInlineCode on a confirmed file (`data-openchamber-file-link`): a link, no chip.
-    codeLink: "font-mono text-[12px] leading-[15px] text-markdown-link underline hover:text-markdown-link-hover",
+    codeLink: cx("font-mono text-markdown-link underline hover:text-markdown-link-hover", inlineCodeType),
     codeBlock: "rounded-[16px] border border-border/80 bg-surface-elevated",
     codeBlockHeader: "h-8 border-b border-border/70 ps-3 pe-1.5",
     codeBlockAction: "rounded-[5px]",
@@ -189,10 +184,10 @@ function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?
     codeBlockCode: cx("font-mono px-3 py-2.5 text-foreground", codeType),
     codeBlockLineNumbers: "w-11 border-e border-border/70",
     codeBlockLineNumber: cx("font-mono mt-2.5 pe-3 text-markdown-code-line-number", codeType),
-    strong: cx("font-semibold", color.strong),
+    strong: cx(variant === "reasoning" ? "font-normal" : "font-semibold", color.strong),
     emphasis: cx("italic", color.emphasis),
     strikethrough: cx("line-through", color.strikethrough),
-    link: linkClassName ?? color.link,
+    link: cx("no-underline", linkClassName ?? color.link),
     table: BLOCK_SPACING,
     tableCell: cx(PROSE_COLOR[variant], "px-3 py-2"),
     tableHeaderCell: "px-3 py-2 font-semibold text-foreground",
@@ -613,14 +608,14 @@ export function MarkdownContent(props: MarkdownContentProps) {
   const renderCustom = (node: TextViewCustomNode, media: MediaDocument): JSX.Element => {
     if (node.name === IMAGE_ROW) {
       const images = Array.isArray(node.data) ? (node.data as TextViewImage[]) : [];
-      return <MarkdownImageRow media={media} images={images} class={markdownClasses(variant()).paragraph ?? ""} />;
+      return <MarkdownImageRow media={media} images={images} class={cx(PROSE_COLOR[variant()], markdownClasses(variant()).paragraph)} />;
     }
     if (node.name === BARE_VIDEO) {
       const src = node.attributes?.src ?? "";
       // The player has no text: inside a text, its copy text keeps the URL in a selection copied
       // across it, as React's `data-oc-media-source` does (none for a URL carrying a token).
       return (
-        <Text class={markdownClasses(variant()).paragraph ?? ""}>
+        <Text class={cx(PROSE_COLOR[variant()], markdownClasses(variant()).paragraph)}>
           <View copyText={markdownMediaCopySource(src)}>
             <MarkdownMedia media={media} image={{ src }} linked={false} video />
           </View>
