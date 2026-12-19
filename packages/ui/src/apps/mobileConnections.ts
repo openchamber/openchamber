@@ -675,8 +675,8 @@ const probeConnectionCandidates = async (
   const directList = candidates.filter((c): c is Extract<MobileTransportCandidate, { kind: 'direct' }> => c.kind === 'direct');
 
   const probeDirectChain = async (): Promise<ProbeResult> => {
-    const directProbes = directList.map((candidate) => {
-      const url = normalizeConnectionUrl(candidate.url) || candidate.url;
+    const urls = new Set(directList.map(({ url }) => normalizeConnectionUrl(url) || url));
+    const directProbes = Array.from(urls, (url) => {
       const headers = mobileHeadersForUrl(url, options.requestHeaders);
       const redirect: RequestRedirect | undefined = expectedServerId || token || Object.keys(headers).length ? 'error' : undefined;
       const health = directHealth(url, headers, redirect, requestOptions);
@@ -1245,31 +1245,31 @@ const refreshActiveConnectionCandidates = async (): Promise<CandidateRefreshResu
       return 'skipped';
     }
     const reported = Array.isArray(payload.candidates) ? payload.candidates : [];
-    const lanUrls: string[] = [];
+    const directUrls = new Set<string>();
     for (const entry of reported) {
       if (!entry || typeof entry !== 'object') continue;
       const record = entry as Record<string, unknown>;
       if (record.type !== 'lan' || typeof record.url !== 'string') continue;
       try {
         const url = normalizeConnectionUrl(record.url);
-        if (url && !lanUrls.includes(url)) lanUrls.push(url);
+        if (url) directUrls.add(url);
       } catch {
         // invalid URL → drop
       }
     }
-    if (lanUrls.length === 0) {
+    const lanCount = directUrls.size;
+    if (lanCount === 0) {
       logConnect('candidates:refresh-skip', { reason: 'no-lan-reported' });
       return 'skipped';
     }
-    const preservedHttps = directCandidates(active).filter((candidate) => candidate.url.startsWith('https://'));
-    const next: MobileTransportCandidate[] = [
-      ...lanUrls.map((url): MobileTransportCandidate => ({ kind: 'direct', url })),
-      ...preservedHttps,
-      { kind: 'relay', relay },
-    ];
+    for (const { url } of directCandidates(active)) {
+      if (url.startsWith('https://')) directUrls.add(getConnectionStorageKey(url));
+    }
+    const next = Array.from(directUrls, (url): MobileTransportCandidate => ({ kind: 'direct', url }));
+    next.push({ kind: 'relay', relay });
     const unchanged = JSON.stringify(active.candidates.map(serializeCandidate)) === JSON.stringify(next.map(serializeCandidate));
     if (unchanged) return 'unchanged';
-    logConnect('candidates:refreshed', { lanCount: lanUrls.length });
+    logConnect('candidates:refreshed', { lanCount });
     await upsertMobileConnection({ id: active.id, label: active.label, candidates: next });
     return 'updated';
   } finally {
