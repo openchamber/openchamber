@@ -311,7 +311,12 @@ constructor retains its existing `Object.assign` behavior.
   agent's context; the agent reads the file inside its own command, so the
   card says the agent's commands can read it. `createSecretFiles().sweep()`
   deletes files 24 hours after they were written, on server start and
-  hourly. Answers `403` while `agentSecretToolEnabled` is `false`.
+  hourly. Answers `403` while `agentSecretToolEnabled` is `false`. The
+  `secret/*` routes refuse a hub (`isHubRequest`); a hub's window answers a
+  machine's card through `../machine-work/secret-answer.ts`, which seals the
+  answer to this machine and calls the same `answer`, `fields` and
+  `forgetSaved` here. `fields` names only run and forget cards, so that route
+  asks `isWaiting` to tell a waiting `secret.request` from a settled call.
 - `secret-run.js` runs `secret.run` (and `secret.forget`) for the same tool,
   through `createSecretRequests`, so one answer route and one wait registry
   serve both kinds of card. The call names a `program`, its `args`, a `reason`

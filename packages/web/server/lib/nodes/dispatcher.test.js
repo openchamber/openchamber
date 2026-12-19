@@ -268,6 +268,8 @@ describe('policy', () => {
     ['PUT', '/api/openchamber/node/satellite/projects', { projects: [] }],
     ['PUT', '/api/openchamber/node/satellite/files', { files: [] }],
     ['POST', '/api/openchamber/node/projects/files', { files: [] }],
+    ['POST', '/api/openchamber/node/secret/answer', { sessionId: 'ses_1', callId: 'call_1', sealed: 'x' }],
+    ['GET', '/api/openchamber/node/secret/fields'],
     ['POST', '/api/openchamber/control', { action: 'session.create', input: { remoteOwner: { sessionId: 'ses_parent' } } }],
     ['POST', '/api/OpenChamber/Control/', { action: 'session.create', input: { requireSlot: false } }],
   ])('reserves %s %s for the internal port', async (method, pathname, payload) => {

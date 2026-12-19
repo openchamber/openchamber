@@ -1222,7 +1222,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     resolveSessionDirectory,
     answerPage,
     answerSecret: secretRequests.answer,
-    secretFields: secretRequests.fields,
+    secretFields: secretRequests.fields, isSecretWaiting: secretRequests.isWaiting,
     forgetSavedSecret: secretRequests.forgetSaved,
     releaseAnswerWaits,
     stopSession,
