@@ -2,6 +2,7 @@ import { collectWrappedTerminalLinkLine, extractTerminalLinks } from './terminal
 import { canvasFontFamilies, isMonospaceFamily } from './fonts';
 import { observeTerminalViewport } from './hiddenBitmap';
 import { CapturedTerminalKeys, isTerminalAltGraphText } from './keyboardOwnership';
+import { sendTerminalKeyTap } from './keyTap';
 import {
   GhosttyTerminalCore,
   type GhosttyScrollbar,
@@ -1233,6 +1234,7 @@ export class GhosttyTerminalSurface {
   }
 
   private resetInput(): void {
+    this.primedCopySelection = '';
     this.input.value = this.restingInputValue;
     const end = this.restingInputValue.length;
     if (end > 0) this.input.setSelectionRange(end, end);
@@ -1318,26 +1320,24 @@ export class GhosttyTerminalSurface {
     if (this.restingInputValue.length > 0 && inputEvent.inputType === 'deleteContentBackward') {
       this.clearCompositionInputSuppression();
       this.resetInput();
-      this.sendBackspace();
+      sendTerminalKeyTap(this.core, this.options, 'Backspace');
       return;
     }
-    const data = this.typedInput() || inputEvent.data || '';
+    const fieldOnly = this.restingInputValue.length > 0 && this.primedCopySelection.length === 0;
+    const data = this.typedInput() || (fieldOnly ? '' : inputEvent.data) || '';
     if (data === this.compositionInputToSuppress && isTerminalCompositionCommitInput(inputEvent)) {
       this.clearCompositionInputSuppression();
       this.resetInput();
       return;
     }
     this.clearCompositionInputSuppression();
-    if (data.length > 0) this.options.onData(data);
+    if (this.restingInputValue.length > 0 && inputEvent.inputType === 'insertLineBreak' && data === '\n') {
+      sendTerminalKeyTap(this.core, this.options, 'Enter');
+    } else if (data.length > 0) {
+      this.options.onData(data);
+    }
     this.resetInput();
   };
-
-  private sendBackspace(): void {
-    const key = new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace' });
-    const data = this.core.encodeKey(key, navigator.platform)
-      + this.core.encodeKey(key, navigator.platform, 'release');
-    if (data.length > 0) this.options.onData(data);
-  }
 
   private clearCompositionInputSuppression(): void {
     if (this.compositionSuppressionTimer !== null) {
