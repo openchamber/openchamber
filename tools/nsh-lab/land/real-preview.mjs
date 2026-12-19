@@ -16,16 +16,24 @@ const page = new URL(pageAddress), server = new URL(serverAddress)
 const ownHosts = new Set([`127.0.0.1:${listenPort}`, `localhost:${listenPort}`])
 const toServer = (path) => /^\/(api|auth|health)(\/|$)/.test(path)
 const HELD = [
-  // Settings, providers, keys and account of the installed app. `/api/config/reload` also restarts OpenCode.
-  /^\/api\/(config|behavior|environment|magic-prompts|provider|integration|credential|auth|global\/config)(\/|$)/,
-  /^\/api\/(openchamber-account|quota\/credentials|linear\/auth|tracker\/[^/]+\/auth)(\/|$)/,
+  // Settings, providers, keys, extensions and account of the installed app. `/api/config/reload` also restarts OpenCode.
+  "config", "behavior", "environment", "magic-prompts", "provider", "integration", "credential", "auth", "global/config",
+  "voice/keys", "session-warming/(mode|duration)", "quota", "linear/(auth|mapping)", "tracker/[^/]+/(auth|mapping|preferences)",
+  "openchamber-account", "openchamber/spaces/(switch|machine|idle-stop)", "openchamber/directory",
+  "guests(/upload|/updates|/[^/]+/(enabled|settings|token|oauth|capabilities|update|opencode-plugin|sync-removal|service/sockets))",
   // A second device or another way in.
-  /^\/api\/(client-auth|passkeys|push(?!\/visibility$))(\/|$)/, /^\/auth\/(?!url-token$)/,
-  /^\/api\/openchamber\/(relay|tunnel|nodes?)(\/|$)/,
+  "client-auth", "passkeys", "push(?!/visibility$)", "openchamber/(relay|tunnel|nodes?)",
   // Restarts and updates.
-  /^\/api\/(system\/(dev-)?shutdown|openchamber\/update-install|opencode\/(install-v2|upgrade))(\/|$)/, /\/dispose$/,
-]
-const isHeld = (path) => HELD.some((pattern) => pattern.test(path))
+  "system/(dev-)?shutdown", "openchamber/update-install", "opencode/(install-v2|upgrade)", ".*/dispose",
+].map((path) => new RegExp(`^/api/${path}(/|$)`, "i"))
+// Installing an extension and removing one have no path of their own.
+HELD.push(/^\/api\/guests(\/(?!mentions$)[^/]+)?$/i, /^\/auth\/(?!url-token$)/i)
+/** The server ignores letter case and doubled slashes in a path, so this does too; an unreadable path is held. */
+const isHeld = (path) => {
+  try { path = decodeURIComponent(path) } catch { return true }
+  path = path.replace(/\/{2,}/g, "/").replace(/(.)\/$/, "$1")
+  return HELD.some((pattern) => pattern.test(path))
+}
 const pathOf = (url) => new URL(url, "http://preview").pathname
 const sameOrigin = (req) => !req.headers.origin || (URL.canParse(req.headers.origin) && ownHosts.has(new URL(req.headers.origin).host))
 
