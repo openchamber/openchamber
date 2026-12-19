@@ -23,6 +23,15 @@ export function holdNextPrompt(): () => void {
   return refuse;
 }
 
+let heldRevert: Promise<void> | undefined;
+
+/** Keeps the next staged revert waiting until the returned function lets it through. */
+export function holdNextRevert(): () => void {
+  let release = () => {};
+  heldRevert = new Promise((resolve) => { release = resolve; });
+  return () => release();
+}
+
 /** A prompt that fails with this text reached the server: only the answer was lost. */
 export const ANSWER_LOST = "Failed to fetch: answer lost";
 /** A prompt that fails with this text never left: the connection to the server was down. */
@@ -47,7 +56,7 @@ export function installComposerSync(directory: string, items: SessionRow[] = [])
   bridgeSessionActions(bridgeSync({ sessions, live, directory: () => directory, load: async () => undefined }));
   useConfigStore.setState({ isConnected: true, hasEverConnected: true, connectionPhase: "connected" });
   // What the test's server holds: the messages it took, even when its answer got lost.
-  const taken = new Set<string>();
+  const taken = new Map<string, string>();
   const picked = new Map<"agent" | "model" | "variant", string | null>();
   const session = {
     switchModel: async ({ model }: { model: { providerID: string; id: string; variant?: string | null } }) => {
@@ -57,30 +66,39 @@ export function installComposerSync(directory: string, items: SessionRow[] = [])
     synthetic: async ({ sessionID, text, metadata }: { sessionID: string; text: string; metadata?: Metadata }) => {
       await opencodeClient.addSessionNote({ runtimeKey: "", sessionId: sessionID, text, metadata: metadata ?? {} });
     },
-    revert: { commit: async ({ sessionID }: { sessionID: string }) => probe(`commit-revert:${sessionID}`)() },
+    interrupt: async ({ sessionID, resume }: { sessionID: string; resume?: boolean }) => {
+      probe(`interrupt:${sessionID}:${resume === true ? "resume" : "stop"}`)();
+      return { interrupted: true };
+    },
+    revert: { stage: async ({ sessionID, messageID }: { sessionID: string; messageID: string }) => {
+      probe(`stage-revert:${sessionID}`)();
+      await heldRevert;
+      return { messageID };
+    }, commit: async ({ sessionID }: { sessionID: string }) => probe(`commit-revert:${sessionID}`)() },
     shell: async ({ sessionID, command }: { sessionID: string; command: string }) => probe(`shell:${sessionID}:${command}`)(),
     prompt: async (prompt: Prompt) => {
       const id = prompt.id ?? "";
       const holding = held;
       held = undefined;
       await holding;
+      if (prompt.delivery) probe(`delivery:${prompt.delivery}:${prompt.text}`)();
       for (const file of prompt.files ?? []) probe(`file:${file.name}:${file.uri.slice(0, 40)}`)();
       try {
         await Data.prompt(prompt.sessionID, prompt.text, [], picked.get("agent") ?? null, picked.get("model") ?? null, picked.get("variant") ?? null);
       } catch (error) {
-        if (String(error).includes(ANSWER_LOST)) taken.add(id);
+        if (String(error).includes(ANSWER_LOST)) taken.set(id, prompt.text);
         if (String(error).includes(NOT_DELIVERED)) {
           validateRuntimeResponse(new Response("", { status: 503, headers: { "x-openchamber-error": "opencode-unreachable" } }));
         }
         throw error;
       }
-      taken.add(id);
+      taken.set(id, prompt.text);
     },
   };
   const message = {
     list: async ({ sessionID }: { sessionID: string }) => {
       probe(`confirm:${sessionID}`)();
-      return { data: [...taken].map((id) => ({ id, type: "user", text: "", time: { created: 1 } })), cursor: {} };
+      return { data: [...taken].map(([id, text]) => ({ id, type: "user", text, time: { created: 1 } })), cursor: {} };
     },
   };
   const agent = { list: async () => ({ data: [] }) };

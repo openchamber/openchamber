@@ -1,4 +1,4 @@
-import { PanResponder, signal, Text, View } from "nsh";
+import { computed, PanResponder, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { agentLabel } from "@/lib/agentLabel";
 import { getQueuedMessagePreview } from "@/lib/messages/queuedMessagePreview";
@@ -154,16 +154,12 @@ export function QueuedMessagesStrip(props: QueuedMessagesStripProps) {
     if (props.target) props.removeFromQueue?.(props.target, message.id);
   };
 
-  const finish = (id: string, commit: boolean) => {
-    const moved = drag();
-    drag.set(null);
-    const target = props.target;
-    if (!commit || !moved || moved.id !== id || !target) return;
+  const overId = ({ id, offset }: Drag): string => {
     const source = boxes.get(id);
-    if (!source) return;
-    const center = source.y + source.height / 2 + moved.offset;
+    if (!source) return id;
+    const center = source.y + source.height / 2 + offset;
     let closest = id;
-    let distance = Math.abs(moved.offset);
+    let distance = Math.abs(offset);
     for (const message of queuedMessages()) {
       const box = boxes.get(message.id);
       if (!box) continue;
@@ -173,6 +169,29 @@ export function QueuedMessagesStrip(props: QueuedMessagesStripProps) {
         closest = message.id;
       }
     }
+    return closest;
+  };
+
+  const shift = computed(() => {
+    const moved = drag();
+    if (!moved) return null;
+    const ids = queuedMessages().map((message) => message.id);
+    return { ids, from: ids.indexOf(moved.id), to: ids.indexOf(overId(moved)), height: boxes.get(moved.id)?.height ?? 0 };
+  });
+  const shiftOf = (id: string): number => {
+    const moved = shift();
+    if (!moved) return 0;
+    const at = moved.ids.indexOf(id);
+    if (at > moved.from && at <= moved.to) return -moved.height;
+    return at < moved.from && at >= moved.to ? moved.height : 0;
+  };
+
+  const finish = (id: string, commit: boolean) => {
+    const moved = drag();
+    drag.set(null);
+    const target = props.target;
+    if (!commit || !moved || moved.id !== id || !target) return;
+    const closest = overId(moved);
     if (closest !== id) props.reorderQueue?.(target, id, closest, moved.pending);
   };
 
@@ -197,8 +216,8 @@ export function QueuedMessagesStrip(props: QueuedMessagesStripProps) {
       <View
         testID={rowID()}
         onLayout={({ bounds }) => boxes.set(id(), { y: bounds.origin.y, height: bounds.size.height })}
-        class={cx(ROW_CLASS, moving() !== undefined && "relative z-10 opacity-60")}
-        style={{ transform: moving() === undefined ? undefined : [{ translateY: moving() ?? 0 }] }}
+        class={cx(ROW_CLASS, moving() !== undefined ? "relative z-10 opacity-60" : drag() && "transition-transform duration-200")}
+        style={{ transform: drag() ? [{ translateY: moving() ?? shiftOf(id()) }] : undefined }}
       >
         <QueuedMessageRow
           testID={rowID()}

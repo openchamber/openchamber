@@ -1,6 +1,6 @@
 import type { PromptAttachment } from "openchamber-native";
 
-import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client";
+import { opencodeClient, type SkillMentions, type SyntheticContextInput } from "@/lib/opencode/client";
 import { filesForModel } from "@/sync/model-attachment-paths";
 import { optimisticSend } from "@/sync/session-actions";
 
@@ -17,6 +17,9 @@ export type PromptSend = {
   model: string | null;
   variant: string | null;
   context?: SyntheticContextInput[];
+  delivery?: "steer";
+  agentMention?: string;
+  skills?: SkillMentions;
   onContextAdmitted?: (id: string) => void;
   onMessageMinted?: (messageId: string) => void;
   onLeaving?: () => void | Promise<void>;
@@ -35,6 +38,7 @@ export async function sendPrompt(input: PromptSend): Promise<void> {
     files,
     context: input.context,
     markBusy: false,
+    steer: input.delivery === "steer",
     onOptimisticInsert: input.onMessageMinted,
     send: async (messageId, context, commitRevert) => {
       await opencodeClient.sendMessage({
@@ -47,6 +51,9 @@ export async function sendPrompt(input: PromptSend): Promise<void> {
         agent: input.agent ?? undefined,
         text: input.text,
         files,
+        agentMentions: input.agentMention ? [{ name: input.agentMention }] : undefined,
+        skills: input.skills,
+        delivery: input.delivery,
         context,
         commitRevert,
         onContextAdmitted: input.onContextAdmitted,

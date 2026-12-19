@@ -24,13 +24,13 @@ const LOADING: ModelControlsReadiness = { isReady: false, isLoaded: false, isUna
 const READY: ModelControlsReadiness = { isReady: true, isLoaded: true, isUnavailable: false };
 const UNAVAILABLE: ModelControlsReadiness = { isReady: false, isLoaded: true, isUnavailable: true };
 
-type StorePicks = { agent: string | null; model: string | null; variant: string | null };
+export type StorePicks = { agent: string | null; model: string | null; variant: string | null };
 
 type Config = ReturnType<typeof useConfigStore.getState>;
 const SESSION_DEFAULTS: StorePicks = { agent: null, model: null, variant: null };
 
 /** The model, effort and agent the config store holds, as React's ModelControls shows them. */
-function storePicks(state = useConfigStore.getState()): StorePicks {
+export function storePicks(state = useConfigStore.getState()): StorePicks {
   const selection = state.currentVariantSelection;
   const variant = selection.override === null ? undefined : selection.override ?? state.currentVariant;
   return {

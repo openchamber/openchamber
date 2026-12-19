@@ -117,7 +117,7 @@ describe("a comment in the live composer", () => {
     expect(probeCount(app, "note:ses_1:comment")).toBe(2);
   });
 
-  test("returning during a send keeps Send disabled and preserves the next message", async () => {
+  test("a message sent while the one before it is still leaving goes out after it", async () => {
     const prompts: Prompt[] = [];
     const app = await openComposer((prompt) => {
       prompts.push(prompt);
@@ -135,16 +135,13 @@ describe("a comment in the live composer", () => {
     await app.press("id:toggle-composer");
     await app.waitFor(INPUT);
     await app.type(INPUT, "Second message");
-    expect(app.enabled(SEND)).toBe(false);
-    await app.keyboard.press("enter");
-    expect(prompts).toEqual([]);
-    expect(app.value(INPUT)).toBe("Second message");
-    await app.press("id:finish-live-note");
     await app.waitUntil(() => app.enabled(SEND));
-    expect(prompts).toEqual([{ session: "ses_1", text: "First message" }]);
-    await app.press(SEND);
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.value(INPUT) === "");
+    expect(prompts).toEqual([]);
+    await app.press("id:finish-live-note");
     await app.waitUntil(() => prompts.length === 2);
-    expect(prompts[1]).toEqual({ session: "ses_1", text: "Second message" });
+    expect(prompts).toEqual([{ session: "ses_1", text: "First message" }, { session: "ses_1", text: "Second message" }]);
   });
 
   test("added while a send is out, it stays for the next one", async () => {
@@ -160,10 +157,9 @@ describe("a comment in the live composer", () => {
     await app.waitUntil(() => probeCount(app, "live-note-pending") === 1);
     await app.press("id:add-comment");
     await app.waitUntil(() => app.texts().includes("drafts 1"));
-    expect(app.enabled(SEND)).toBe(false);
     expect(prompts).toEqual([]);
     await app.press("id:finish-live-note");
-    await app.waitUntil(() => app.enabled(SEND));
+    await app.waitUntil(() => prompts.length === 1);
     expect(prompts).toEqual([{ session: "ses_1", text: "" }]);
     expect(app.texts()).toContain("drafts 1");
     expect(probeCount(app, "note:ses_1:comment")).toBe(1);

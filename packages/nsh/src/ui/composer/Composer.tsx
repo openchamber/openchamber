@@ -153,7 +153,7 @@ export type ComposerProps = {
   interceptSend?: () => boolean;
   missingAttachments?: readonly string[];
   onOpenAttachment?: (attachment: Attachment) => void;
-  onSend?: (message: ComposerMessage) => boolean | void;
+  onSend?: (message: ComposerMessage, how: { direct: boolean }) => boolean | void;
   onDraftChange?: (text: string, entries: string[]) => void;
   onLargePasteOfferChange?: (offer: { id: number; kind: "text"; resolve: (action: "inline" | "attach", chosen: boolean, text?: string) => void } | null) => void;
   onAttachmentsChange?: (attachments: Attachment[]) => void;
@@ -703,17 +703,17 @@ export function Composer(props: ComposerProps) {
     });
   });
 
-  const send = () =>
+  const send = (direct = false) =>
     edit(() => {
-      sendNow();
+      sendNow(direct);
       return "done";
     });
 
-  const sendNow = () => {
+  const sendNow = (direct: boolean) => {
     if (props.interceptSend?.() || !untracked(canSend)) return;
     chipPointer.hide();
     const message = { text: untracked(draft), confirmedMentions: mentionEntries(), attachments: untracked(cited) };
-    if (props.onSend?.(message) === false) return;
+    if (props.onSend?.(message, { direct }) === false) return;
     history.sent(message);
     restoreMentions();
     attachmentDraftGeneration += 1;
@@ -853,7 +853,7 @@ export function Composer(props: ComposerProps) {
 
   effect(() => {
     if (!activeFocus()) return;
-    return keymap.bind("mod+enter", () => send(), { when: "always" });
+    return keymap.bind("mod+enter", () => send(true), { when: "always" });
   });
 
   effect(() => {
@@ -876,7 +876,7 @@ export function Composer(props: ComposerProps) {
     canSend,
     hasContent: () => draft().trim().length > 0 || cited().length > 0,
     length: () => draft().length,
-    send,
+    send: () => send(),
     pickFiles,
     insertText: insertAtCaret,
     setNotice: (text) => notice.set(text),
@@ -887,7 +887,7 @@ export function Composer(props: ComposerProps) {
     focus: () => input?.focus(),
     blur: () => input?.blur(),
     collapseFullscreen: () => { if (untracked(expanded)) setExpanded(false, false); },
-    send,
+    send: () => send(),
     pickFiles,
     redirectKey: (event) => {
       const { control, alt, platform: command } = event.modifiers;
@@ -1161,7 +1161,7 @@ export function Composer(props: ComposerProps) {
             role="button"
             accessibilityLabel="Send message"
             disabled={!canSend()}
-            onPress={send}
+            onPress={() => send()}
             class={`ml-0.5 size-7 items-center justify-center rounded-full ${canSend() ? "bg-surface-foreground" : "bg-oc-action-disc-idle"}`}
           >
             <Icon name="arrow-up" class={canSend() ? TINT.background : TINT.muted} />

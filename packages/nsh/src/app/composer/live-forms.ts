@@ -11,7 +11,7 @@ import { useSelectionStore } from "@/sync/selection-store";
 import { t } from "../../lib/i18n";
 import { sessionOfNativeRow } from "../../ported/components/session/sidebar/nativeSidebarLists";
 import { isBtwSession } from "@/lib/sessionBtwMetadata";
-import { areRequestArraysReferentiallyEqual, collectScopedBlockingRequests, computeSubtreeIds } from "@/sync/scoped-blocking-requests";
+import { areRequestArraysReferentiallyEqual, collectScopedBlockingRequests, computeSendDismissableSubtreeIds, computeSubtreeIds } from "@/sync/scoped-blocking-requests";
 import { LOCATION_SCOPED_FORM_SESSION_ID as globalId } from "@/sync/location-scoped-forms";
 import { chatActionUnavailable } from "../connection/action-availability";
 import { sessions } from "../../sources/desktop-data";
@@ -43,7 +43,7 @@ async function prepareChild(id: string, directory: string, runtimeKey: string) {
   return settle;
 }
 
-export function liveForms(session: () => string | null, location: () => string, prepare: (id: string, directory: string) => Promise<() => void>): { dock: Dock; childPermissions: () => readonly PermissionRequest[]; refreshPermissions: () => void } {
+export function liveForms(session: () => string | null, location: () => string, prepare: (id: string, directory: string) => Promise<() => void>): { dock: Dock; childPermissions: () => readonly PermissionRequest[]; refreshPermissions: () => void; sendDismissable: () => ReadonlySet<string>; ownForms: () => readonly FormRequest[] } {
   const scope = computed(() => ({ id: session(), directory: location(), key: getRuntimeKey(), current: captureRuntimeInstance() }));
   const snapshot = signal<{ owner: ReturnType<typeof scope>; forms: readonly FormRequest[] } | null>(null);
   const tree = computed(() => sessions().items.map(row => sessionOfNativeRow(row, location())).filter(row => !isBtwSession(row)));
@@ -203,5 +203,9 @@ export function liveForms(session: () => string | null, location: () => string, 
       });
     },
   };
-  return { dock, childPermissions, refreshPermissions: () => refreshPermissions() };
+  return {
+    dock, childPermissions, refreshPermissions: () => refreshPermissions(),
+    sendDismissable: () => computeSendDismissableSubtreeIds(tree(), scope().id ?? ""),
+    ownForms: () => groupedForms()[scope().id ?? ""] ?? [],
+  };
 }

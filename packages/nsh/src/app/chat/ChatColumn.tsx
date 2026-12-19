@@ -29,7 +29,7 @@ import {
   UNREAD_REPLY_TOP_GAP,
 } from "../../chat/open-position";
 import { createMessageContexts } from "../../chat/message-contexts";
-import { sendingSessions } from "../../chat/pending-prompts";
+import { isPromptMoving } from "../composer/stop-take-back";
 import { isLinkIdentifier, subscribeMessageFocus } from "../../chat/message-focus";
 import { useProjectContextStore } from "../../chat/project-context";
 import { TAIL_RESERVE, Transcript, type TranscriptView } from "../../chat/Transcript";
@@ -762,7 +762,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     onFloatingPanelClearance: panelClearance.set,
     revertRow: () => {
       const staged = transcript.revert();
-      if (!staged || !props.sessionId || sendingSessions().has(props.sessionId) || !data.messageActions?.restore) return null;
+      if (!staged || !props.sessionId || isPromptMoving(props.sessionId) || !data.messageActions?.restore) return null;
       return <RevertedMessagesStrip
         sessionId={props.sessionId}
         revertMessageID={staged.messageId}

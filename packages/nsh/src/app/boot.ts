@@ -4,6 +4,7 @@ import { startAppearanceAutoSave } from "@/lib/appearanceAutoSave";
 import { startModelPrefsAutoSave } from "@/lib/modelPrefsAutoSave";
 import { initializeAppearancePreferences } from "@/lib/persistence";
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch";
+import { subscribeMessageQueueSync } from "@/sync/message-queue-sync";
 import { subscribeSessionDraftsSync } from "@/sync/session-drafts-sync";
 import { startTypographyWatcher } from "@/lib/typographyWatcher";
 import { getFallbackProjectDirectory } from "@/stores/config/projectDefaults";
@@ -63,6 +64,7 @@ export function bootLikeReact(): void {
   // React keeps the saved session drafts in a store fed by this subscription (sync-context); without it
   // NSH knows no drafts at all, so the sidebar cannot list them and the composer shows no "N drafts" chip.
   let stopSessionDrafts = subscribeSessionDraftsSync(getRuntimeKey());
+  let stopMessageQueue = subscribeMessageQueueSync(getRuntimeKey());
   subscribeRuntimeEndpointChanged(() => {
     void initializeWithRetries();
     const policy = useEnterprisePolicyStore.getState();
@@ -70,6 +72,8 @@ export function bootLikeReact(): void {
     void policy.load();
     stopSessionDrafts();
     stopSessionDrafts = subscribeSessionDraftsSync(getRuntimeKey());
+    stopMessageQueue();
+    stopMessageQueue = subscribeMessageQueueSync(getRuntimeKey());
   });
   void initializeAppearancePreferences()
     .then(() => {

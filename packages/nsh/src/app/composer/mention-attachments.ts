@@ -9,6 +9,8 @@ import { isReadOnSendMentionFilename, prepareAttachmentFiles } from "@/sync/atta
 import { t } from "../../lib/i18n";
 import type { ComposerMessage } from "../../ui/composer/Composer";
 
+export class MentionReadError extends Error {}
+
 export async function prepareMentionAttachments(
   message: ComposerMessage,
   directory: string,
@@ -55,7 +57,7 @@ export async function prepareMentionAttachments(
       }
     } catch {
       assertRuntime();
-      throw new Error(t("chat.chatInput.toast.attachNamedFailed", { name: filename }));
+      throw new MentionReadError(t("chat.chatInput.toast.attachNamedFailed", { name: filename }));
     }
   }
   return files;

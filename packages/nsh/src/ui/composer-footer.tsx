@@ -8,7 +8,7 @@ import type { PermissionModesLock } from "@/stores/usePermissionHookStore";
 import type { PermissionMode } from "@/stores/utils/permissionAutoAccept";
 
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
-import { ComposerActionButtons } from "./composer-action-buttons";
+import { ComposerActionButtons, type ComposerActionButtonsProps } from "./composer-action-buttons";
 import { ComposerAttachmentControls } from "./composer-attachment-controls";
 import type { ComposerTrackerPicker } from "./composer-attachment-controls";
 import { ComposerDictation } from "./composer-dictation";
@@ -87,6 +87,7 @@ export type ComposerFooterProps = {
   goalProps?: Partial<SessionGoalButtonProps>;
   /** The Send button's label and tooltip when the host says why it cannot send (ComposerActionButtons' sendLabel). */
   sendLabel?: string;
+  followUpBehavior?: ComposerActionButtonsProps["followUpBehavior"];
   testID?: string;
 };
 
@@ -182,6 +183,7 @@ export function ComposerFooter(props: ComposerFooterProps) {
       onAbort={props.onAbort}
       escapeStops={props.escapeStops ?? false}
       sendLabel={props.sendLabel}
+      followUpBehavior={props.followUpBehavior}
     />
   );
 

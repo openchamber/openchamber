@@ -376,6 +376,7 @@ function ComposerForm(props: ComposerFormProps) {
                         onDictationContentHeightChange={footer().onDictationContentHeightChange}
                         onDictationActiveChange={footer().onDictationActiveChange}
                         escapeStops={footer().escapeStops}
+                        followUpBehavior={footer().followUpBehavior}
                         modelSessionId={footer().modelSessionId}
                         btwSelection={footer().btwSelection}
                         btwModelSelectorOpen={footer().btwModelSelectorOpen}

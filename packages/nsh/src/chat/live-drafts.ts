@@ -156,6 +156,15 @@ export function createLiveDrafts() {
     isSending(session: string): boolean {
       return sending().has(session);
     },
+    sentAlongside(session: string) {
+      const token = ++nextToken;
+      const owner = `${session}\n${token}`;
+      drafts.delete(session);
+      persist(session);
+      clearError(session);
+      sending.set(new Map(untracked(sending)).set(owner, { token, scope: owner, owner }));
+      return { token, owner };
+    },
     sent(session: string, owner = session): number | null {
       const pending = untracked(sending);
       if (pending.has(owner) || pending.has(session)) return null;
@@ -177,10 +186,10 @@ export function createLiveDrafts() {
       settled(owner, token);
       return draft;
     },
-    recover(identity: ChatDraftIdentity, text: string, confirmedMentions: Iterable<string>): void {
+    recover(identity: ChatDraftIdentity, text: string, confirmedMentions: Iterable<string>, attachments: Attachment[] = []): void {
       const identityKey = getChatDraftIdentityKey(identity);
       const open = [...identities].find(([, bound]) => getChatDraftIdentityKey(bound) === identityKey)?.[0];
-      const incoming = { text, confirmedMentions: [...confirmedMentions], attachments: [] };
+      const incoming = { text, confirmedMentions: [...confirmedMentions], attachments };
       if (open !== undefined) {
         drafts.set(open, merge(drafts.get(open) ?? empty(), incoming));
         persist(open);

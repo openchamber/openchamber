@@ -1,6 +1,7 @@
 import { readLinkedReferences, useLinkedReferenceDrafts } from "@/components/chat/composer/linkedReferenceDrafts";
-import { composerReferenceKey, withComposerReferences, type ComposerReference } from "@/components/chat/composer/composerReferences";
+import { composerReferenceKey, toContextReference, withComposerReferences, type ComposerReference } from "@/components/chat/composer/composerReferences";
 import { referencesLinkedIn } from "@/components/chat/composer/referenceLinks";
+import { buildComposerContext } from "@/components/chat/composer/submit/buildOutgoingMessage";
 import { openedPageAgentText } from "@/components/chat/sharePages/received/pageText";
 import { fetchReceivedPage } from "@/lib/received-pages/api";
 import { createChatDraftIdentity, type ChatDraftIdentity } from "@/lib/chatDraftPersistence";
@@ -21,28 +22,16 @@ export type ComposerContext = {
 
 export type ContextItem = SyntheticContextInput & { id: string };
 
-function referencePart(reference: ComposerReference): ContextPart[] {
-  if (reference.kind === "shared-page") {
-    const { kind, receivedId, host, title, opened, contextText } = reference;
-    return [createContextPart({ kind, receivedId, host, title: title ?? "", opened }, contextText)];
-  }
-  if (reference.kind !== "guest") return [];
-  return [createContextPart({
-    kind: reference.thread === "pull" ? "guest-pr" : "guest-issue",
-    providerId: reference.providerId,
-    id: reference.id,
-    title: reference.title,
-    url: reference.url,
-    data: reference.data,
-  }, reference.contextText)];
-}
+const referenceParts = (references: readonly ComposerReference[]): ContextPart[] => buildComposerContext({
+  inlineComments: [], synthetic: [], references: references.map(toContextReference),
+}).flatMap((part) => part.kind === "context" ? [{ text: part.text, metadata: part.metadata }] : []);
 
 export function takeComposerContext(target: InlineCommentDraftTarget | null, referenceTarget?: ChatDraftIdentity | null, text = ""): ComposerContext {
   const runtimeKey = getRuntimeKey();
   const drafts = target ? useInlineCommentDraftStore.getState().consumeDrafts(target) : [];
   const references = readLinkedReferences(referenceTarget ?? null);
-  const linkedGuests = new Set(referencesLinkedIn(text, references.filter((reference) => reference.kind === "guest")).map(composerReferenceKey));
-  const attached = references.filter((reference) => reference.kind === "shared-page" || linkedGuests.has(composerReferenceKey(reference)));
+  const linked = new Set(referencesLinkedIn(text, references.filter((reference) => reference.kind !== "shared-page")).map(composerReferenceKey));
+  const attached = references.filter((reference) => reference.kind === "shared-page" || linked.has(composerReferenceKey(reference)));
   if (attached.length) {
     const sent = new Set(attached);
     useLinkedReferenceDrafts.getState().set(references.filter((reference) => !sent.has(reference)), referenceTarget ?? null);
@@ -54,7 +43,7 @@ export function takeComposerContext(target: InlineCommentDraftTarget | null, ref
   return {
     parts: [
       ...drafts.map((draft) => createContextPart(contextPayloadFromDraft(draft))),
-      ...attached.flatMap(referencePart),
+      ...referenceParts(attached),
     ],
     runtimeKey,
     idOf,

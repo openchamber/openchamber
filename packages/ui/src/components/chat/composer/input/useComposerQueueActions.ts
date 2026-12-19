@@ -25,19 +25,19 @@ import { useSelectionStore } from '@/sync/selection-store';
 import { isSessionModelChosen } from '@/sync/session-selection';
 import { prepareUserMessageResume } from '@/sync/user-message-resume';
 import { attachedFilesForModel, AttachmentPathSaveError } from '@/sync/model-attachment-paths';
-import { useInputStore, type SyntheticContextPart } from '@/sync/input-store';
+import { useInputStore } from '@/sync/input-store';
 import { withContextIds } from '@/sync/synthetic-context-part';
 import { useInlineCommentDraftStore, type InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { parseAgentMentions } from '@/lib/messages/agentMentions';
-import { CONTEXT_METADATA_KEY, draftFromContextPayload } from '@/lib/messages/contextParts';
+import type { draftFromContextPayload } from '@/lib/messages/contextParts';
 import { toast } from '@/components/ui';
 import { collectRunningActions, planRunningActionsNote } from '../../lib/runningActionsNote';
 import { toContextReference, withComposerReferences, type ComposerReference } from '../../composer/composerReferences';
 import { referencesLinkedIn, withoutSharedPageLinks, withReferencesFromText } from '../../composer/referenceLinks';
-import { type SessionReference } from '../../composer/sessionReferences';
+import { readQueuedContext } from '../../composer/queuedContext';
 import { routeGuestSlashCommand } from '../../composer/submit/guestCommands';
 import { opencodeClient } from '@/lib/opencode/client';
 import { withMissingCitations } from '@/lib/attachmentIdentity';
@@ -289,100 +289,10 @@ export function useComposerQueueActions({
             }
             if (owner.inlineDraftTarget) drafts.restoreWrittenDraft({ ...owner.inlineDraftTarget, runtimeKey: owner.runtimeKey }, draft);
         };
-        const synthetic: SyntheticContextPart[] = [];
-        const restored: Exclude<ComposerReference, { kind: 'shared-page' }>[] = [];
-        const sharedPages: ComposerReference[] = [];
-        const mentions: SessionReference[] = [];
-        for (const part of context) {
-            if (part.kind === 'synthetic') {
-                synthetic.push({ text: part.text, synthetic: true, ...(part.id && { id: part.id }) });
-                continue;
-            }
-            if (part.kind !== 'context') continue;
-            const payload = part.metadata[CONTEXT_METADATA_KEY];
-            if (payload.kind === 'shared-page') {
-                sharedPages.push({
-                    kind: 'shared-page',
-                    shareKey: payload.receivedId ?? payload.host,
-                    receivedId: payload.receivedId,
-                    host: payload.host,
-                    title: payload.title || null,
-                    opened: payload.opened,
-                    contextText: part.text,
-                });
-            } else if (payload.kind === 'repository-issue') {
-                restored.push({
-                    kind: 'repository-issue',
-                    ...(payload.provider ? { provider: payload.provider } : {}),
-                    number: payload.number,
-                    title: payload.title,
-                    url: payload.url,
-                    contextText: part.text,
-                });
-            } else if (payload.kind === 'repository-discussion') {
-                restored.push({
-                    kind: 'repository-discussion',
-                    provider: payload.provider,
-                    number: payload.number,
-                    title: payload.title,
-                    url: payload.url,
-                    contextText: part.text,
-                });
-            } else if (payload.kind === 'change-request') {
-                const reference: Extract<ComposerReference, { kind: 'change-request' }> = {
-                    kind: 'change-request',
-                    provider: payload.provider ?? 'github',
-                    number: payload.number,
-                    title: payload.title,
-                    url: payload.url,
-                    head: '',
-                    base: '',
-                    includeDiff: false,
-                    contextText: part.text,
-                };
-                if (payload.sourceLinks) reference.sourceLinks = payload.sourceLinks;
-                restored.push(reference);
-            } else if (payload.kind === 'tracker-item') {
-                const reference: Extract<ComposerReference, { kind: 'tracker-item' }> = {
-                    kind: 'tracker-item',
-                    provider: payload.provider,
-                    identifier: payload.identifier,
-                    title: payload.title,
-                    url: payload.url,
-                    contextText: part.text,
-                };
-                if (payload.instance) reference.instance = payload.instance;
-                restored.push(reference);
-            } else if (payload.kind === 'session') {
-                mentions.push({ kind: 'session', sessionId: payload.sessionId, title: payload.title, contextText: part.text });
-            } else if (payload.kind === 'session-message') {
-                mentions.push({
-                    kind: 'session-message',
-                    sessionId: payload.sessionId,
-                    messageId: payload.messageId,
-                    sessionTitle: payload.sessionTitle,
-                    excerpt: payload.excerpt,
-                    contextText: part.text,
-                });
-            } else if (payload.kind === 'guest-issue' || payload.kind === 'guest-pr') {
-                restored.push({
-                    kind: 'guest',
-                    providerId: payload.providerId,
-                    id: payload.id,
-                    title: payload.title,
-                    url: payload.url,
-                    contextText: part.text,
-                    thread: payload.kind === 'guest-pr' ? 'pull' : 'issue',
-                    data: payload.data,
-                });
-            } else {
-                const draft = draftFromContextPayload(payload);
-                if (draft) restoreComment(draft);
-            }
-        }
-        const chips: ComposerReference[] = [...restored, ...sharedPages];
-        if (chips.length > 0) {
-            updateReferences((current) => withComposerReferences(current, chips));
+        const { synthetic, references, mentions, comments } = readQueuedContext(context);
+        comments.forEach(restoreComment);
+        if (references.length > 0) {
+            updateReferences((current) => withComposerReferences(current, references));
         }
         rememberSessionMentions(mentions);
         holdForDraft(chatDraftIdentity, { goal: null, synthetic });

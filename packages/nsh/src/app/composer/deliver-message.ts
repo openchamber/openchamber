@@ -1,8 +1,16 @@
 import type { PromptAttachment } from "openchamber-native";
 
+import { queuedContextToParts } from "@/components/chat/composer/submit/buildOutgoingMessage";
+import type { SyntheticContextInput } from "@/lib/opencode/client";
+import { buildSkillMentionInstruction } from "@/lib/skillMentionInstruction";
+import type { QueuedMessage } from "@/stores/messageQueueStore";
+import type { SyntheticContextPart } from "@/sync/input-store";
+
 import { contextItems, type ComposerContext } from "./composer-context";
+import { readOutgoingText } from "./outgoing-text";
 import { sendPrompt } from "./prompt-send";
-import { readSlashCommand, sendSlashCommand } from "./slash-command-send";
+import { promptFile } from "./queued-files";
+import { readSlashRoute, sendSlashCommand } from "./slash-command-send";
 import type { TrackedSend } from "./unconfirmed-sends";
 
 export async function deliverMessage(send: {
@@ -12,20 +20,39 @@ export async function deliverMessage(send: {
   sessionId: string;
   directory: string | null;
   text: string;
+  confirmedMentions?: readonly string[];
   files: PromptAttachment[];
+  queued?: readonly QueuedMessage[];
   picks: { agent: string | null; model: string | null; variant: string | null };
-  synthetic: readonly string[] | null;
+  synthetic: readonly Pick<SyntheticContextPart, "id" | "text">[];
+  delivery?: "steer";
   unconfirmed: TrackedSend | null;
-}): Promise<void> {
-  const { context, isCurrent, assertRuntime, sessionId, directory, text, files, picks, synthetic, unconfirmed } = send;
-  const command = await readSlashCommand(text, directory);
+}): Promise<"command" | "prompt"> {
+  const { context, isCurrent, assertRuntime, sessionId, directory, picks, synthetic, unconfirmed, delivery, queued = [] } = send;
+  const typed = await readOutgoingText(send.text, send.confirmedMentions ?? [], directory);
   assertRuntime();
-  const items = [...await contextItems(context), ...(synthetic ?? []).map((note) => ({ text: note }))];
+  const text = [...queued.map((item) => item.text), typed.text].filter((part) => part.trim()).join("\n\n");
+  const slash = await readSlashRoute(text, directory);
   assertRuntime();
+  const skill = slash?.kind === "skill" ? slash : null;
+  const names = [...new Set([...(skill ? [skill.name] : []), ...queued.flatMap((item) => item.skills ?? []), ...typed.skills])];
+  const skills = names.length > 0 ? { names, instructionFor: buildSkillMentionInstruction } : undefined;
+  const items: SyntheticContextInput[] = [
+    ...queued.flatMap((item) => queuedContextToParts(item.context ?? [])).map(({ id, text: note, metadata }) => ({ id, text: note, metadata })),
+    ...await contextItems(context),
+    ...synthetic.map(({ id, text: note }) => ({ id, text: note })),
+  ];
+  assertRuntime();
+  const files = [...queued.flatMap((item) => (item.attachments ?? []).map(promptFile)), ...send.files];
   const route = {
     runtimeKey: context.runtimeKey, isCurrent, sessionId, directory, files, agent: picks.agent, model: picks.model, variant: picks.variant,
-    context: items, onContextAdmitted: context.delivered, onLeaving: unconfirmed?.progress.requestLeaving,
+    context: items, delivery, skills, onContextAdmitted: context.delivered, onLeaving: unconfirmed?.progress.requestLeaving,
   };
-  if (command) await sendSlashCommand({ ...route, command });
-  else await sendPrompt({ ...route, text, onMessageMinted: unconfirmed?.progress.messageMinted });
+  if (slash?.kind === "command") {
+    await sendSlashCommand({ ...route, command: slash.command });
+    return "command";
+  }
+  const agentMention = queued.find((item) => item.agentMention)?.agentMention ?? typed.agentMention;
+  await sendPrompt({ ...route, text: skill?.text ?? text, agentMention, onMessageMinted: unconfirmed?.progress.messageMinted });
+  return "prompt";
 }
