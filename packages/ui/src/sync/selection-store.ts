@@ -24,7 +24,7 @@ const draftSelectionSchema = z.object({
   variant: z.string().nullable().optional(),
   inheritedVariant: z.string().nullable().optional(),
 })
-export type DraftSelection = z.infer<typeof draftSelectionSchema>
+type DraftSelection = z.infer<typeof draftSelectionSchema>
 const persistedSelectionSchema = z.object({
   draftSelections: z.array(z.tuple([z.string(), draftSelectionSchema])).optional().catch(undefined),
   sessionModelSelections: z.array(z.tuple([z.string(), modelSelectionSchema])).optional().catch(undefined),
