@@ -1,7 +1,7 @@
 import React from 'react';
 import { QuotaProviderLogo } from '@/components/usage/QuotaProviderLogo';
 import { formatQuotaResetLabel, formatQuotaResetRelative, formatQuotaWindowValueLabel } from '@/lib/quota';
-import { useI18n } from '@/lib/i18n';
+import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useQuotaStore } from '@/stores/useQuotaStore';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
@@ -52,6 +52,9 @@ export const UsageProviderCards: React.FC<{
               {group.accountLabel}
             </span>
           ) : null}
+          {group.staleSince !== null ? (
+            <span className="shrink-0 typography-micro text-[var(--status-warning)]">{t('chat.workStatus.usageAccounts.stale')}</span>
+          ) : null}
           {group.status && group.rows.length === 0 ? (
             <span className="shrink-0 truncate typography-micro text-muted-foreground">{group.status}</span>
           ) : null}
@@ -97,6 +100,11 @@ export const UsageProviderCards: React.FC<{
           </div>
         ) : null}
 
+        {group.staleSince !== null ? (
+          <div className="mt-1.5 typography-micro text-muted-foreground">
+            {t('chat.workStatus.usageAccounts.sampledAt', { time: new Date(group.staleSince).toLocaleString(getCurrentIntlLocale()) })}
+          </div>
+        ) : null}
         {group.status && group.rows.length > 0 ? (
           <div className="mt-1.5 typography-micro text-muted-foreground">{group.status}</div>
         ) : null}

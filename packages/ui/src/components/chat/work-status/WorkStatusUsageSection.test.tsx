@@ -545,6 +545,55 @@ test('Reconnect on a local account opens Providers on this computer, not the mac
   }
 });
 
+test('a refused Claude login is named over its old numbers, dated, and opens the login that was refused', async () => {
+  const { root, container, close } = mountUsage();
+  const WorkStatusUsageSection = await loadUsageSection();
+  const { UsageProviderCards } = await import('@/components/usage/UsageProviderCards');
+  const { useUsageProviderGroups } = await import('@/components/usage/usageGroups');
+  const PhoneUsage = () => <UsageProviderCards groups={useUsageProviderGroups(null)} displayMode="usage" timeFormatPreference="auto" />;
+  const previousUI = useUIStore.getState();
+  const previousQuota = useQuotaStore.getState();
+  const load = spyOn(useQuotaStore.getState(), 'ensureLoadedForRuntime').mockImplementation(async () => {});
+  const network = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ account: 'x', limitResets: [] }));
+  // The kept numbers came from the Claude Code login, so their source must not decide where Reconnect leads.
+  const refused = (loginExpired: ProviderResult['loginExpired']) => seedScope({
+    loadedRuntimeKey: 'test',
+    results: [{ ...usageAnswer('claude', 'Claude'), accountSource: 'claude-code', loginExpired }, usageAnswer('codex', 'Codex')],
+    refreshErrors: { claude: 'Claude session expired.', codex: 'Request timed out' },
+  });
+  const reconnect = async () => {
+    useUIStore.setState({ isSettingsDialogOpen: false, settingsProvidersOpenRequested: null });
+    const row = container.querySelector<HTMLButtonElement>('button[aria-label^="Login expired."]');
+    if (!row) throw new Error(`Missing reconnect row: ${container.textContent}`);
+    await act(async () => row.click());
+    expect(useUIStore.getState().isSettingsDialogOpen).toBe(true);
+    return useUIStore.getState().settingsProvidersOpenRequested;
+  };
+  try {
+    useUIStore.setState({ workStatusExpandedSections: { usage: true } });
+    useQuotaStore.setState({ savedDropdownProviderIds: ['claude', 'codex'], displayMode: 'usage' });
+    refused('claude-code');
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection directory={null} />)));
+    expect(rowsUnder(container, 'Claude')).toEqual(['Login expired. Reconnect in Providers', '5-Hour42%']);
+    expect(rowsUnder(container, 'Codex')).toEqual(['5-Hour42%']);
+    expect(container.textContent?.match(/Stale/g)).toEqual(['Stale']);
+    expect(await reconnect()).toBe('claude-agent');
+    await act(async () => refused('opencode'));
+    expect(await reconnect()).toBeNull();
+
+    await act(async () => root.render(await withWebRuntime(<PhoneUsage />)));
+    expect(container.textContent?.match(/Stale/g)).toEqual(['Stale']);
+    expect(container.textContent?.match(/Last successful read: /g)).toHaveLength(1);
+    expect(container.textContent).toContain(new Date(123).toLocaleString('en-US'));
+  } finally {
+    await close();
+    load.mockRestore();
+    network.mockRestore();
+    useUIStore.setState(previousUI);
+    useQuotaStore.setState(previousQuota);
+  }
+});
+
 test('the account view is offered only with several readable logins, and keeps the compact reading of a provider it cannot read per login', async () => {
   const { dom, root, container, close } = mountUsage();
   const WorkStatusUsageSection = await loadUsageSection();

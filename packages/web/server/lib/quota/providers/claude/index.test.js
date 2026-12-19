@@ -5,7 +5,8 @@ const context = vi.fn();
 const connected = vi.fn();
 
 vi.mock('../../../opencode/auth.js', () => ({ readOpenCodeCredentials: async () => ({}) }));
-vi.mock('./auth.js', () => ({
+vi.mock('./auth.js', async (importOriginal) => ({
+  ...await importOriginal(),
   findClaudeCredential: () => credential(),
   isClaudeConnected: () => connected(),
   readClaudeCredentialContext: () => context(),
@@ -289,27 +290,95 @@ describe('Claude quota provider', () => {
     expect(afterSwitch.ok).toBe(true);
   });
 
-  it('reports an expired credential without asking Anthropic', async () => {
+  it('keeps the last numbers, with their read time, when the access token expires and the login can renew it', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(PAYLOAD));
+    vi.stubGlobal('fetch', fetchMock);
+    const read = await fetchQuota();
+    credential.mockReturnValue({ ...CREDENTIAL, expiresAt: Date.now() - 1_000 });
+
+    const result = await fetchQuota();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ ok: false, configured: true, fetchedAt: read.fetchedAt, error: 'Claude access token expired. Send a Claude message to renew it.' });
+    expect(result.usage.windows['5h'].usedPercent).toBe(5);
+    expect(result.loginExpired).toBeUndefined();
+  });
+
+  it('dates numbers kept through a rate limit by the read they came from, also once the token expires', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(jsonResponse(PAYLOAD)).mockResolvedValue(errorResponse(429)));
+    const readAt = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(readAt);
+    try {
+      await fetchQuota();
+      clock.mockReturnValue(readAt + 60_000);
+      expect(await fetchQuota()).toMatchObject({ ok: true, fetchedAt: readAt });
+      clock.mockReturnValue(readAt + 120_000);
+      expect(await fetchQuota()).toMatchObject({ ok: true, fetchedAt: readAt });
+      credential.mockReturnValue({ ...CREDENTIAL, expiresAt: readAt + 90_000 });
+      expect(await fetchQuota()).toMatchObject({ ok: false, fetchedAt: readAt, usage: { windows: { '5h': { usedPercent: 5 } } } });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('says a renewable expired token needs a Claude message when nothing was read yet', async () => {
+    const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     credential.mockReturnValue({ ...CREDENTIAL, expiresAt: Date.now() - 1_000 });
 
     const result = await fetchQuota();
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(result.ok).toBe(false);
-    expect(result.configured).toBe(true);
+    expect(result).toMatchObject({ ok: false, configured: true, usage: null, error: 'Claude access token expired. Send a Claude message to renew it.' });
+    expect(result.loginExpired).toBeUndefined();
+  });
+
+  it('reports the login as expired when nothing can renew the token', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    credential.mockReturnValue({ ...CREDENTIAL, refreshToken: null, expiresAt: Date.now() - 1_000 });
+
+    const result = await fetchQuota();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: false, configured: true, loginExpired: 'claude-code', accountSource: 'claude-code' });
     expect(result.error).toContain('Claude Code');
   });
 
-  it('explains an expired session instead of reporting a bare 401', async () => {
+  it('reports the login as expired when Anthropic refuses the token', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse(401)));
 
     const result = await fetchQuota();
 
-    expect(result.ok).toBe(false);
-    expect(result.configured).toBe(true);
+    expect(result).toMatchObject({ ok: false, configured: true, loginExpired: 'claude-code' });
     expect(result.error).toContain('Claude Code');
+  });
+
+  it('names the OpenCode Anthropic login when that is the one refused', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse(401)));
+    credential.mockReturnValue({ ...CREDENTIAL, source: 'opencode-auth' });
+
+    expect(await fetchQuota()).toMatchObject({ ok: false, configured: true, loginExpired: 'opencode' });
+  });
+
+  it('does not offer the default sign-in for a login in an explicit Claude home', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse(401)));
+    context.mockReturnValue({ configDir: '/work/claude-home', error: null });
+
+    const result = await fetchQuota();
+
+    expect(result).toMatchObject({ ok: false, configured: true });
+    expect(result.loginExpired).toBeUndefined();
+  });
+
+  it('leaves an environment token refused by Anthropic a plain failure, since Providers cannot replace it', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse(401)));
+    credential.mockReturnValue({ ...CREDENTIAL, refreshToken: null, expiresAt: null, source: 'env' });
+
+    const result = await fetchQuota();
+
+    expect(result).toMatchObject({ ok: false, configured: true });
+    expect(result.loginExpired).toBeUndefined();
   });
 
   it('tells a token without usage access apart from an expired session', async () => {

@@ -24,6 +24,8 @@ const group = (
   providerName: providerId,
   providers,
   status: null,
+  staleSince: null,
+  loginExpired: null,
   rows: rows.map((row) => ({
     key: row.key,
     label: row.label,

@@ -8,7 +8,7 @@ import type { ProviderUsage, QuotaResult } from '../../utils/contracts.js';
 import { readOpenCodeCredentials } from '../../../opencode/auth.js';
 import { activeCooldown, clearCooldowns, startCooldown } from '../../utils/cooldown.js';
 import type { LegacyAuthFile } from '../../../opencode/auth.js';
-import { findClaudeCredential, isClaudeConnected, readClaudeCredentialContext } from './auth.js';
+import { CLAUDE_ACCESS_EXPIRED_ERROR, CLAUDE_HOME_UNREADABLE_ERROR, CLAUDE_SESSION_EXPIRED_ERROR, claudeAccessState, claudeAccountSource, claudeLoginExpiry, findClaudeCredential, isClaudeConnected, readClaudeCredentialContext } from './auth.js';
 import type { ClaudeCredential, ClaudeCredentialContext } from './auth.js';
 import { toClaudeUsage } from './transforms.js';
 
@@ -20,26 +20,21 @@ const OAUTH_BETA_HEADER = 'oauth-2025-04-20';
 export const CLAUDE_COOLDOWN = { fallbackMs: 5 * 60 * 1000, maxMs: 60 * 60 * 1000 };
 const RATE_LIMITED_ERROR = 'Rate limited. Retrying soon.';
 const REQUEST_TIMEOUT_MS = 15_000;
-const SESSION_EXPIRED_ERROR = 'Claude session expired. Open Claude Code to sign in again.';
 const USAGE_DENIED_ERROR = 'Anthropic does not let this Claude token read usage. A token from `claude setup-token` cannot; a Claude Code sign-in (`/login`) can.';
 const ACCOUNT_CHANGED_ERROR = 'Claude usage account changed. Refresh usage again.';
 
-let cachedUsage: { fingerprint: string; usage: ProviderUsage; planLabel: string | null } | null = null;
+let cachedUsage: { fingerprint: string; usage: ProviderUsage; planLabel: string | null; fetchedAt: number } | null = null;
 type PendingFetch = { context: ClaudeCredentialContext; promise: Promise<QuotaResult> };
 let pendingFetch: PendingFetch | null = null;
 
 const fingerprintOf = (credential: ClaudeCredential) =>
   createHash('sha256').update(`${credential.accessToken}\0${credential.refreshToken ?? ''}`).digest('hex');
 
-const accountOf = ({ accountLabel, source }: ClaudeCredential) => ({
-  accountLabel: accountLabel ?? null,
-  accountSource: source === 'keychain' || source === 'credentials-file' ? 'claude-code' as const
-    : source === 'env' ? 'claude-env' as const : undefined,
-});
+const accountOf = (credential: ClaudeCredential) => ({ accountLabel: credential.accountLabel ?? null, ...claudeAccountSource(credential) });
 
 const cachedResultFor = (fingerprint: string, credential: ClaudeCredential) => {
   if (!cachedUsage || cachedUsage.fingerprint !== fingerprint) return null;
-  return buildResult({
+  const result = buildResult({
     providerId,
     providerName,
     ok: true,
@@ -48,10 +43,22 @@ const cachedResultFor = (fingerprint: string, credential: ClaudeCredential) => {
     planLabel: credential.planLabel ?? cachedUsage.planLabel,
     ...accountOf(credential),
   });
+  return { ...result, fetchedAt: cachedUsage.fetchedAt };
 };
 
 const failure = (error: string, { configured = true } = {}) =>
   buildResult({ providerId, providerName, ok: false, configured, error });
+
+const loginExpired = (credential: ClaudeCredential, context: ClaudeCredentialContext) => ({ ...failure(CLAUDE_SESSION_EXPIRED_ERROR), ...claudeLoginExpiry(credential, context) });
+
+const accessExpired = (fingerprint: string, credential: ClaudeCredential) => {
+  const kept = cachedUsage?.fingerprint === fingerprint ? cachedUsage : null;
+  const result = buildResult({
+    providerId, providerName, ok: false, configured: true, error: CLAUDE_ACCESS_EXPIRED_ERROR,
+    usage: kept?.usage ?? null, planLabel: credential.planLabel ?? kept?.planLabel, ...accountOf(credential),
+  });
+  return kept ? { ...result, fetchedAt: kept.fetchedAt } : result;
+};
 
 export const isConfigured = (auth: LegacyAuthFile) => {
   if (!isClaudeConnected(auth)) return false;
@@ -105,17 +112,16 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
   if (context.error) return failure(context.error);
   const credential = findClaudeCredential(auth, context);
   if (!credential) {
-    if (context.configDir) return failure('Claude usage is unavailable for CLAUDE_CONFIG_DIR. Sign in to Claude Code using that directory.');
+    if (context.configDir) return failure(CLAUDE_HOME_UNREADABLE_ERROR);
     return failure('Not configured', { configured: false });
   }
   if (!isCurrent()) return failure(ACCOUNT_CHANGED_ERROR);
 
   const fingerprint = fingerprintOf(credential);
 
-  const expiresAt = credential.expiresAt;
-  if (expiresAt !== null && Number.isFinite(expiresAt) && expiresAt > 0 && expiresAt <= Date.now()) {
-    return failure(SESSION_EXPIRED_ERROR);
-  }
+  const access = claudeAccessState(credential);
+  if (access === 'renewable') return accessExpired(fingerprint, credential);
+  if (access === 'login-expired') return loginExpired(credential, context);
 
   if (activeCooldown(providerId, credential.accessToken)) {
     return cachedResultFor(fingerprint, credential)
@@ -139,7 +145,7 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
   }
 
   if (response.status === 401) {
-    return failure(SESSION_EXPIRED_ERROR);
+    return loginExpired(credential, context);
   }
 
   if (response.status === 403) {
@@ -161,7 +167,7 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
 
   const { windows, models } = toClaudeUsage(payload);
   const usage = Object.keys(models).length > 0 ? { windows, models } : { windows };
-  cachedUsage = { fingerprint, usage, planLabel: credential.planLabel };
+  cachedUsage = { fingerprint, usage, planLabel: credential.planLabel, fetchedAt: Date.now() };
 
   return buildResult({
     providerId,
