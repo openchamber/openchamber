@@ -1,12 +1,11 @@
-import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { expect, test } from 'bun:test';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { text } from 'node:stream/consumers';
-import test from 'node:test';
 
 import { spawnServiceProcess } from './desktop.mjs';
 import { wrapInOwnScope } from './oom-scope.mjs';
@@ -40,41 +39,43 @@ const fakeSystemdRun = (mode = 'works') => {
 
 const unitOf = (pid) => path.basename(fs.readFileSync(`/proc/${pid}/cgroup`, 'utf8').trim().split('::')[1] ?? '');
 
-test('wraps the server in a scope with OOMPolicy=continue', { skip: process.platform === 'win32' }, () => {
+const unlessWindows = test.skipIf(process.platform === 'win32');
+
+unlessWindows('wraps the server in a scope with OOMPolicy=continue', () => {
   const fake = fakeSystemdRun();
   try {
     const launch = { command: '/opt/OpenChamber/openchamber', args: ['--title=OpenChamber Server', '/opt/OpenChamber/service.mjs'], env: fake.env };
     const wrapped = wrapInOwnScope(launch, 'linux');
 
-    assert.equal(wrapped.command, 'systemd-run');
-    assert.ok(['--user', '--scope', '--property=OOMPolicy=continue'].every((arg) => wrapped.args.includes(arg)));
-    assert.deepEqual(wrapped.args.slice(wrapped.args.indexOf('--') + 1), [launch.command, ...launch.args]);
-    assert.equal(fake.calls().length, 1);
+    expect(wrapped.command).toBe('systemd-run');
+    expect(wrapped.args).toEqual(expect.arrayContaining(['--user', '--scope', '--property=OOMPolicy=continue']));
+    expect(wrapped.args.slice(wrapped.args.indexOf('--') + 1)).toEqual([launch.command, ...launch.args]);
+    expect(fake.calls()).toHaveLength(1);
   } finally {
     fake.cleanup();
   }
 });
 
-test('starts the server directly when no scope can be created', { skip: process.platform === 'win32' }, () => {
+unlessWindows('starts the server directly when no scope can be created', () => {
   for (const mode of ['fails', 'missing']) {
     const fake = fakeSystemdRun(mode);
     try {
       const launch = { command: '/opt/OpenChamber/openchamber', args: ['/opt/OpenChamber/service.mjs'], env: fake.env };
-      assert.deepEqual(wrapInOwnScope(launch, 'linux'), { command: launch.command, args: launch.args }, mode);
+      expect(wrapInOwnScope(launch, 'linux')).toEqual({ command: launch.command, args: launch.args });
     } finally {
       fake.cleanup();
     }
   }
 });
 
-test('looks for systemd again at the next start after it was unavailable', { skip: process.platform === 'win32' }, () => {
+unlessWindows('looks for systemd again at the next start after it was unavailable', () => {
   const fake = fakeSystemdRun();
   try {
     const launch = { command: '/opt/OpenChamber/openchamber', args: ['/opt/OpenChamber/service.mjs'], env: fake.env };
     const unavailable = { ...launch, env: { ...fake.env, FAKE_SYSTEMD_RUN_FAILS: '1' } };
 
-    assert.deepEqual(wrapInOwnScope(unavailable, 'linux'), { command: launch.command, args: launch.args });
-    assert.equal(wrapInOwnScope(launch, 'linux').command, 'systemd-run');
+    expect(wrapInOwnScope(unavailable, 'linux')).toEqual({ command: launch.command, args: launch.args });
+    expect(wrapInOwnScope(launch, 'linux').command).toBe('systemd-run');
   } finally {
     fake.cleanup();
   }
@@ -85,9 +86,9 @@ test('leaves macOS and Windows alone', () => {
   try {
     const launch = { command: 'OpenChamber', args: ['service.mjs'], env: fake.env };
     for (const platform of ['darwin', 'win32']) {
-      assert.deepEqual(wrapInOwnScope(launch, platform), { command: launch.command, args: launch.args });
+      expect(wrapInOwnScope(launch, platform)).toEqual({ command: launch.command, args: launch.args });
     }
-    assert.deepEqual(fake.calls(), []);
+    expect(fake.calls()).toEqual([]);
   } finally {
     fake.cleanup();
   }
@@ -96,7 +97,7 @@ test('leaves macOS and Windows alone', () => {
 const hasUserManager = process.platform === 'linux'
   && spawnSync('systemd-run', SCOPE_PROBE, { stdio: 'ignore', timeout: 5_000 }).status === 0;
 
-test('starts the real server process in a scope of its own with OOMPolicy=continue', { skip: !hasUserManager }, async () => {
+test.skipIf(!hasUserManager)('starts the real server process in a scope of its own with OOMPolicy=continue', { timeout: 30_000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-oom-scope-'));
   const entryPath = path.join(dir, 'entry.mjs');
   const reports = net.createServer().listen(0, '127.0.0.1');
@@ -107,7 +108,8 @@ test('starts the real server process in a scope of its own with OOMPolicy=contin
     'setTimeout(() => process.exit(0), 30_000);',
     '',
   ].join('\n'));
-  const child = spawnServiceProcess({ execPath: process.execPath, entryPath, env: process.env, logsDir: dir });
+  const nodePath = execFileSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).trim();
+  const child = spawnServiceProcess({ execPath: nodePath, entryPath, env: process.env, logsDir: dir });
   child.ref();
   const exited = once(child, 'exit');
   try {
@@ -116,13 +118,13 @@ test('starts the real server process in a scope of its own with OOMPolicy=contin
       exited.then(() => { throw new Error('the server exited before it reported its pid'); }),
     ]);
     // The pid main holds is the server's, which the quit path relies on to stop its process group.
-    assert.equal(Number(await text(report)), child.pid);
+    expect(Number(await text(report))).toBe(child.pid);
 
     const unit = unitOf(child.pid);
-    assert.match(unit, /\.scope$/);
-    assert.notEqual(unit, unitOf(process.pid));
+    expect(unit).toMatch(/\.scope$/);
+    expect(unit).not.toBe(unitOf(process.pid));
     const policy = spawnSync('systemctl', ['--user', 'show', unit, '--property=OOMPolicy', '--value'], { encoding: 'utf8' });
-    assert.equal(policy.stdout.trim(), 'continue');
+    expect(policy.stdout.trim()).toBe('continue');
   } finally {
     child.kill('SIGTERM');
     await exited;
