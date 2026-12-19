@@ -262,9 +262,9 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
         ) : null}
       </div>
       {expanded ? (
-        <div id={listId}>
+        <ScrollableOverlay id={listId} outerClassName="max-h-[min(12rem,25dvh)]" disableHorizontal preventOverscroll>
           {rows}
-        </div>
+        </ScrollableOverlay>
       ) : null}
     </div>
   );
