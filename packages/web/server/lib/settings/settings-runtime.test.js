@@ -65,6 +65,22 @@ const createRuntime = async ({
 };
 
 describe('settings runtime', () => {
+  it('reads the persisted locale from preferences when the legacy settings mirror omits it', async () => {
+    const { runtime, settingsFilePath, tempRoot, cleanup } = await createRuntime({
+      mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
+    });
+    try {
+      const preferences = path.join(tempRoot, 'preferences.json');
+      await fsPromises.writeFile(settingsFilePath, '{}');
+      await fsPromises.writeFile(preferences, JSON.stringify({
+        version: 1, fields: { locale: { value: 'zh-CN', updatedAt: 42 } },
+      }));
+      expect((await runtime.readSettingsFromDiskMigrated()).locale).toBe('zh-CN');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it.each([[true, 'pasted-images'], [false, 'none']])(
     'migrates an attachment preference stored only in preferences.json (%s)',
     async (legacy, mode) => {

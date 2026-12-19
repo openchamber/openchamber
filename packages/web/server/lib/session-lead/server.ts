@@ -16,8 +16,10 @@ import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import type { IndexedSession } from '../session-index/index.js';
 import { createSessionLeadRuntime } from './runtime.js';
 import { createLeadJournal, replySchema } from './journal.js';
-import { createLeadOverview, type OverviewSources } from './overview.js';
+import { createLeadOverview, type OverviewLocale, type OverviewSources } from './overview.js';
+import type { generateSmallModelText } from '../small-model/index.js';
 import { createStrategy } from './strategy.js';
+import { DEFAULT_LANGUAGE, resolveLanguage, type Language } from '../walkthrough/languages.js';
 import { createLeadTeam, type TeamSources } from './team.js';
 import type { TranslatedEvent } from '../event-stream/translate-v2.js';
 import type { DispatchResultMessage } from '../dispatch-results/message.js';
@@ -53,6 +55,8 @@ interface SessionLeadServerOptions extends OverviewSources, TeamSources, Pick<Se
   executeControl: ReturnType<typeof createOpenChamberControlService>['execute'];
   readWorkflowSettings: () => Promise<WorkflowApprovalSettings | null>;
   readInstanceSettings: () => Promise<{ leadsAutoCompact?: unknown }>;
+  readOverviewLocale?: () => Promise<OverviewLocale | undefined>;
+  generateOverview?: typeof generateSmallModelText;
   createError: LeadActionDependencies['createError'];
   registerResult: Parameters<typeof LeadHandoverFactory>[0]['registerResult'];
 }
@@ -71,6 +75,8 @@ export const createSessionLeadServer = ({
   runInArchiveQueue,
   readWorkflowSettings,
   readInstanceSettings,
+  readOverviewLocale,
+  generateOverview,
   createError,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
@@ -78,6 +84,7 @@ export const createSessionLeadServer = ({
   quiet,
   registerResult,
 }: SessionLeadServerOptions) => {
+  if (!readOverviewLocale) console.warn('[session-lead] Overview locale reader is not configured; using English');
   const briefs = createLeadBriefStore({ dataDir });
   const openCode = (directory: string) => createOpenCodeClient({ baseUrl: String(buildOpenCodeUrl('/', '')).replace(/\/$/, ''), headers: getOpenCodeAuthHeaders(), directory });
   const journal = createLeadJournal(dataDir, createError);
@@ -87,14 +94,30 @@ export const createSessionLeadServer = ({
   const directions = createDirections({ journal, entries, complete, listPools, createError });
   const roster = createRoster(journal, overviewChanged, { member: directions.member, activity: directions.activity, reset: directions.reset });
   const eligible = (id: string) => indexed(id)?.leadDirectory != null;
-  const overview = createLeadOverview({
+  const overviewLanguage = async (locale?: OverviewLocale): Promise<Language> => {
+    let value = locale;
+    if (value === undefined) {
+      try {
+        value = await readOverviewLocale?.();
+      } catch {
+        console.warn('[session-lead] Could not read the saved Overview locale; using English');
+        return DEFAULT_LANGUAGE;
+      }
+    }
+    const resolved = resolveLanguage(value);
+    if (resolved.fallback) console.warn('[session-lead] Unrecognized Overview locale; using English');
+    return resolved.language;
+  };
+  const overviewOptions: Parameters<typeof createLeadOverview>[0] = {
     journal, listPools, readWatch, eligible, readDirections: directions.read,
     identity: (id) => {
       const entry = indexed(id);
       return entry ? JSON.stringify([entry.created, entry.leadDirectory]) : undefined;
     },
     clock: (id): { active: boolean; activeMs: number } => strategy.clock(id),
-  });
+  };
+  if (generateOverview) overviewOptions.generate = generateOverview;
+  const overview = createLeadOverview(overviewOptions);
   const strategy = createStrategy({
     consult: reviews.run, activity: (owner): ReturnType<typeof team.activity> => team.activity(owner),
     checkpointMembers: roster.flush,
@@ -244,14 +267,14 @@ export const createSessionLeadServer = ({
     }
   };
 
-  const projection = (id: string, digest?: LeadDigest, before?: number, compact = false, directionId?: string) => {
+  const projection = (id: string, digest?: LeadDigest, before?: number, compact = false, directionId?: string, language: Language = DEFAULT_LANGUAGE) => {
     if (!complete() || !roster.hasSnapshot()) waitingForIndex.add(id);
     if (directionId) {
       const pools = overview.poolInput(id).pools;
       const detail = directions.project(id, digest, pools, 0, roster.live(id), roster.known, team.continuing, team.background, { compact: false, directionId });
       return { direction: detail.directions[0] ?? null };
     }
-    const snapshot = overview.overview(id, before, digest);
+    const snapshot = overview.overview(id, before, digest, language);
     return {
       ...snapshot, strategy: strategy.state(id),
       ...directions.project(id, digest, snapshot.pools, snapshot.activeMs, roster.live(id), roster.known, team.continuing, team.background, { compact }),
@@ -261,15 +284,19 @@ export const createSessionLeadServer = ({
     directions, changedOverview: overviewChanged,
     changedBrief: sessionId => broadcast?.({ type: 'openchamber:lead-brief-changed', properties: { sessionId } }),
     answerAdmitted,
-    journal, overview: projection, readPool,
-    refreshOverview: async (id, directory, digest, compact) => {
-      await overview.ensureSummary(id, directory, digest);
-      return projection(id, digest, undefined, compact);
+    journal, readPool,
+    overview: async (id, digest, before, compact, directionId, locale) => projection(id, digest, before, compact, directionId,
+      directionId ? DEFAULT_LANGUAGE : await overviewLanguage(locale)),
+    refreshOverview: async (id, directory, digest, compact, locale) => {
+      const language = await overviewLanguage(locale);
+      await overview.ensureSummary(id, directory, digest, language);
+      return projection(id, digest, undefined, compact, undefined, language);
     },
-    strategy: async (id, directory, enabled, digest, compact) => {
+    strategy: async (id, directory, enabled, digest, compact, locale) => {
+      const language = await overviewLanguage(locale);
       strategy.toggle(id, enabled);
       if (!enabled) await syncKnowledge(id, directory);
-      return projection(id, digest, undefined, compact);
+      return projection(id, digest, undefined, compact, undefined, language);
     },
     getSession: async (sessionId) => {
       const directory = await resolveSessionDirectory(sessionId) ?? '';

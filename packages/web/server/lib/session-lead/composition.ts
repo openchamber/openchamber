@@ -22,7 +22,7 @@ type Context = Pick<Knowledge, 'hasProjectActions' | 'isManagedOpenCode' | 'read
   | 'projectContextRuntime' | 'agentMemoryRuntime' | 'resolveProjectId' | 'isAgentMemoryEnabled' | 'isWorkflowToolEnabled'
   | 'hasMachinesForAgents' | 'openCodeSessionClient'>;
 interface Options extends Pick<Lead, 'dataDir' | 'readArchiveOverlay' | 'runInArchiveQueue' | 'readWorkflowSettings'
-  | 'readInstanceSettings' | 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'registerResult' | 'resolveSessionDirectory'
+  | 'readInstanceSettings' | 'readOverviewLocale' | 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'registerResult' | 'resolveSessionDirectory'
   | 'executeControl' | 'listPools' | 'readPool' | 'readWatch' | 'pendingRequests' | 'executing' | 'hide'> {
   context: Context;
   index: () => Index;

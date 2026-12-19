@@ -1,5 +1,6 @@
 import React from 'react';
 import { z } from 'zod';
+import { useI18n, type Locale } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useLeadOverviewSync, useSelectedDirection } from '@/hooks/useLeadOverview';
 import { retainSummary, summaryDeadline } from './leadPresentation';
@@ -59,7 +60,7 @@ const overviewSchema = records.extend({
 });
 type Overview = z.infer<typeof overviewSchema>;
 
-async function read<T>(schema: z.ZodType<T>, sessionId: string, directory: string, action: 'lead.overview' | 'lead.refreshOverview' | 'lead.strategy', signal: AbortSignal, input?: { before: number } | { enabled: boolean } | { directionId: string }) {
+async function read<T>(schema: z.ZodType<T>, sessionId: string, directory: string, action: 'lead.overview' | 'lead.refreshOverview' | 'lead.strategy', signal: AbortSignal, input?: { before: number } | { directionId: string } | { locale: Locale; enabled?: boolean }) {
   const response = await runtimeFetch('/api/openchamber/control', {
     method: 'POST', signal, directory, headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ action, input: { sessionId, compact: true, ...input } }),
@@ -68,8 +69,8 @@ async function read<T>(schema: z.ZodType<T>, sessionId: string, directory: strin
   return schema.parse(await response.json());
 }
 
-async function readOverview(sessionId: string, directory: string, action: 'lead.overview' | 'lead.refreshOverview' | 'lead.strategy', signal: AbortSignal, input?: { enabled: boolean }) {
-  const data = await read(overviewSchema, sessionId, directory, action, signal, input);
+async function readOverview(sessionId: string, directory: string, action: 'lead.overview' | 'lead.refreshOverview' | 'lead.strategy', signal: AbortSignal, locale: Locale, input?: { enabled: boolean }) {
+  const data = await read(overviewSchema, sessionId, directory, action, signal, { locale, ...input });
   if (data.sessionId !== sessionId) throw new Error('Unexpected lead');
   return data;
 }
@@ -87,6 +88,7 @@ export function useDirection(sessionId: string, directory: string, id: string | 
 }
 
 export function useOverview({ sessionId, directory, digestAt, sent, agents }: Props) {
+  const { locale } = useI18n();
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [data, setData] = React.useState<Overview>();
   const [busy, setBusy] = React.useState<'read' | 'refresh' | 'strategy' | 'older' | null>('read');
@@ -117,7 +119,7 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
         setData((previous) => previous && ({ ...previous, decisions: [...previous.decisions, ...page.decisions], nextBefore: page.nextBefore }));
         return;
       }
-      const page = await readOverview(sessionId, directory, strategy ? 'lead.strategy' : 'lead.overview', signal, input);
+      const page = await readOverview(sessionId, directory, strategy ? 'lead.strategy' : 'lead.overview', signal, locale, input);
       if (signal.aborted) return;
       const publish = (response: Overview) => setData((previous) => {
         const next = retainSummary(previous, response);
@@ -137,7 +139,7 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
       setBusy('refresh');
       if (!refresh.current) {
         const controller = new AbortController();
-        const result = readOverview(sessionId, directory, 'lead.refreshOverview', controller.signal).finally(() => {
+        const result = readOverview(sessionId, directory, 'lead.refreshOverview', controller.signal, locale).finally(() => {
           if (refresh.current?.controller === controller) refresh.current = null;
         });
         refresh.current = { controller, result };
@@ -161,7 +163,7 @@ export function useOverview({ sessionId, directory, digestAt, sent, agents }: Pr
     } finally {
       if (!signal.aborted && !refreshing) setBusy(null);
     }
-  }, [sessionId, directory, agents]);
+  }, [sessionId, directory, agents, locale]);
   const run = React.useCallback(async (input?: { enabled: boolean } | { before: number }) => {
     if (input) {
       const task = execute(input);
