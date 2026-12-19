@@ -153,7 +153,7 @@ export function ReasoningTimelineBlock(props: ReasoningTimelineBlockProps) {
           </View>
           <View class={cx("min-w-0 flex-1 flex-row items-center gap-1 text-tools-description", REASONING_DESCRIPTION_CLASS)}>
             {!props.isStreaming && !isExpanded() && summary() ? (
-              <Text testID={part("summary")} class={cx("min-w-0 truncate whitespace-nowrap", REASONING_DESCRIPTION_CLASS)} tooltip={rowTooltip(summary())}>
+              <Text testID={part("summary")} class={cx("min-w-0 shrink truncate whitespace-nowrap rtl:shrink-0", REASONING_DESCRIPTION_CLASS)} tooltip={rowTooltip(summary())}>
                 {summary()}
               </Text>
             ) : (
