@@ -1,4 +1,4 @@
-import { resolveOutboundProxyEnv } from '../outbound-proxy.js';
+import { BRACKETED_IPV6_LOOPBACK, resolveOutboundProxyEnv } from '../outbound-proxy.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
 
 export type ManagedOpenCodeProxy =
@@ -42,7 +42,15 @@ export const managedOpenCodeProxyEnv = (env: NodeJS.ProcessEnv, runtime: Managed
   return { env: vars, proxy: { state: 'unsupported-node', nodeVersion: runtime.nodeVersion ?? null } };
 };
 
-type SpawnLaunch = (ManagedOpenCodeRuntime & { env?: ProcessEnvironment }) | null | undefined;
+const NODE_IPV6_LOOPBACK_PRELOAD = `--import=data:text/javascript,${encodeURIComponent(`
+const key = Symbol.for('undici.globalDispatcher.1');
+const Agent = globalThis[key]?.constructor;
+if (Agent?.name === 'EnvHttpProxyAgent') globalThis[key] = new Agent({ noProxy: process.env.NO_PROXY + ',${BRACKETED_IPV6_LOOPBACK}' });
+`.trim())}`;
+
+const NODE_WRAPPERS_WITHOUT_OWN_DISPATCHER = new Set(['node-shebang', 'node-launcher']);
+
+type SpawnLaunch = (ManagedOpenCodeRuntime & { args?: string[]; env?: ProcessEnvironment }) | null | undefined;
 
 export const managedOpenCodeSpawnEnv = (processEnv: ProcessEnvironment | undefined, launch: SpawnLaunch) => {
   const base: ProcessEnvironment = { ...processEnv, ...launch?.env };
@@ -50,7 +58,8 @@ export const managedOpenCodeSpawnEnv = (processEnv: ProcessEnvironment | undefin
   if (proxy.state === 'unsupported-node') {
     console.warn(`[OpenCode] HTTP_PROXY/HTTPS_PROXY is set, but OpenCode runs on Node ${proxy.nodeVersion ?? '(unknown version)'}, which cannot send requests through a proxy (Node 22.21+ or 24.5+ can). Model calls, web fetches and remote MCP servers will go direct.`);
   }
-  return { env: { ...base, ...env }, proxy };
+  const preload = env.NODE_USE_ENV_PROXY && env.NO_PROXY !== '*' && NODE_WRAPPERS_WITHOUT_OWN_DISPATCHER.has(launch?.wrapperType ?? '');
+  return { env: { ...base, ...env }, args: [...(preload ? [NODE_IPV6_LOOPBACK_PRELOAD] : []), ...(launch?.args ?? [])], proxy };
 };
 
 export const MANAGED_PROXY_KEYS = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy', 'NODE_USE_ENV_PROXY'];
