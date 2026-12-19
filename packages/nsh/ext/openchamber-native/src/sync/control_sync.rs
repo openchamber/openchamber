@@ -45,6 +45,8 @@ fn followed(kind: &str) -> bool {
             | "openchamber:session-archived"
             | "openchamber:session-metadata"
             | "openchamber:worktree-changed"
+            | "openchamber:page-waiting"
+            | "openchamber:page-settled"
     )
 }
 
@@ -68,6 +70,7 @@ struct Dirty {
     sessions: BTreeSet<String>,
     worktrees: BTreeSet<String>,
     metadata: HashMap<String, String>,
+    pages: Vec<ControlEvent>,
 }
 
 impl Dirty {
@@ -98,6 +101,7 @@ impl Dirty {
                     self.worktrees.extend(directories.iter().filter_map(|path| path.as_str().map(str::to_owned)));
                 }
             }
+            "openchamber:page-waiting" | "openchamber:page-settled" => self.pages.push(event),
             _ => {}
         }
     }
@@ -110,6 +114,7 @@ impl Dirty {
             workspace::invalidate_themes();
         }
         workspace::apply_session_metadata(&self.metadata);
+        workspace::tell_waiting_pages(&self.pages);
         let (sessions, git) = workspace::loaded_directories();
         let selected = with_store(|store| store.project.clone());
         let all_sessions = self.ready || self.sessions_without_directory;

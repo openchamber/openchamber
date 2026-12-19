@@ -1,12 +1,14 @@
 import { translateUi } from "../../lib/i18n/ui-translate";
-import { cleanup, computed, effect, signal, untracked } from "nsh";
+import { cleanup, computed, effect, openUrl, signal, untracked } from "nsh";
 import { dropFormDraft, formDraftScope, loadFormDraft, saveFormDraft } from "@/components/chat/formDrafts";
 import { opencodeClient } from "@/lib/opencode/client";
 import { GLOBAL_EVENT_DIRECTORY, syncEventSessionID } from "@/lib/opencode/events";
 import type { FormRequest, Part, PermissionRequest } from "@/lib/opencode/model";
+import { readWebSearchConsent } from "@/lib/opencode/websearch";
 import { createEventPipeline } from "@/sync/event-pipeline";
 import { agentUnavailableFrom, connectionLostMessage, isFormRequestNotFoundError } from "@/sync/form-request-error";
 import { applyRecoverableQuestionEvents, DEFERRED_ANSWER_LEAD_IN, deferredAnswerMetadata, deriveRecoveredQuestions, noteLocalFormCancelled, noteLocalFormReplied, noteQuestionFormSnapshot, readLiveForms, resetRecoverableQuestions, submitRecoveredAnswer, useRecoverableQuestionsStore } from "@/sync/recoverable-questions";
+import { revealWaitingPage, watchRequestReveal } from "@/sync/request-reveal";
 import { useSelectionStore } from "@/sync/selection-store";
 import { t } from "../../lib/i18n";
 import { sessionOfNativeRow } from "../../ported/components/session/sidebar/nativeSidebarLists";
@@ -43,7 +45,7 @@ async function prepareChild(id: string, directory: string, runtimeKey: string) {
   return settle;
 }
 
-export function liveForms(session: () => string | null, location: () => string, prepare: (id: string, directory: string) => Promise<() => void>): { dock: Dock; childPermissions: () => readonly PermissionRequest[]; refreshPermissions: () => void; sendDismissable: () => ReadonlySet<string>; ownForms: () => readonly FormRequest[] } {
+export function liveForms(session: () => string | null, location: () => string, prepare: () => ((id: string, directory: string) => Promise<() => void>) | null, panel: Pick<FormDockProps, "mode" | "onClearanceChange">): { dock: Dock; childPermissions: () => readonly PermissionRequest[]; refreshPermissions: () => void; sendDismissable: () => ReadonlySet<string>; ownForms: () => readonly FormRequest[] } {
   const scope = computed(() => ({ id: session(), directory: location(), key: getRuntimeKey(), current: captureRuntimeInstance() }));
   const snapshot = signal<{ owner: ReturnType<typeof scope>; forms: readonly FormRequest[] } | null>(null);
   const tree = computed(() => sessions().items.map(row => sessionOfNativeRow(row, location())).filter(row => !isBtwSession(row)));
@@ -155,7 +157,7 @@ export function liveForms(session: () => string | null, location: () => string, 
     const remove = () => snapshot.update(value => value?.owner === owner ? { owner, forms: value.forms.filter(form => form.id !== formId) } : value);
     try {
       const sent = !answer || id === globalId ? undefined : id === owner.id
-        ? await prepare(id, owner.directory)
+        ? await (prepare()?.(id, owner.directory) ?? prepareChild(id, owner.directory, owner.key))
         : await prepareChild(id, owner.directory, owner.key);
       if (!valid()) throw new Error("This form is no longer active");
       if (answer) await opencodeClient.replyToForm(id, formId, answer, owner.directory);
@@ -173,6 +175,12 @@ export function liveForms(session: () => string | null, location: () => string, 
   const dock: Dock = {
     isFromSubagent: id => id !== globalId && id !== session(),
     drafts, testID: "composer-live-form",
+    get mode() { return panel.mode; },
+    onClearanceChange: panel.onClearanceChange,
+    subscribeReveal: watchRequestReveal,
+    revealWaitingPage,
+    consentOf: readWebSearchConsent,
+    openLink: (url) => void openUrl(url).catch(() => undefined),
     get forms() { return forms(); }, get recovered() { return recovered(); },
     get runtimeKey() { return scope().key; }, get offline() { return chatActionUnavailable(); },
     replyToForm: settle, cancelForm: (id, formId) => settle(id, formId),

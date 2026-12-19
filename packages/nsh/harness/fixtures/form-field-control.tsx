@@ -25,7 +25,8 @@ function State(props: { state: FormFieldControlState }) {
         showErrors={state.showErrors ?? false}
         isResponding={state.isResponding ?? false}
         updateValue={update}
-        onTextKeyDown={(event) => probe(`${state.id}:onTextKeyDown:${event.key}`)()}
+        enterSends
+        onTextEnter={(shortcut) => probe(`${state.id}:onTextEnter:${shortcut ? "shortcut" : "plain"}`)()}
       />
     </View>
   );

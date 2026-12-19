@@ -151,11 +151,19 @@ pub(super) fn event(kind: &str, data: &Value) {
         return;
     }
     let Some(session) = data["sessionID"].as_str() else { return };
+    let answered = (kind == "permission.replied").then(|| data["requestID"].as_str()).flatten();
     for slot in [Slot::Open, Slot::Side] {
         if followed(slot).is_some_and(|(followed, _, _)| followed == session) {
+            if let Some(id) = answered {
+                asks(slot).update(|s| s.items.retain(|a| a.id != id));
+            }
             refresh(slot, false);
         }
     }
+}
+
+fn gone(result: &Result<(), String>) -> bool {
+    result.as_ref().is_err_and(|error| error.ends_with("http status: 404"))
 }
 
 pub(super) async fn respond(session: String, id: String, reply: String) -> Result<(), String> {
@@ -163,7 +171,7 @@ pub(super) async fn respond(session: String, id: String, reply: String) -> Resul
         return Err("The server is offline".into());
     }
     let slot = slot_of(&session).ok_or("Session is not open")?;
-    let (_, server, directory) = followed(slot).ok_or("Session is not open")?;
+    let (_, server, _) = followed(slot).ok_or("Session is not open")?;
     let signal = asks(slot);
     let available = signal.with_untracked(|state| state.items.iter().any(|ask|
         ask.id == id && ask.session == session && !ask.responding && match reply.as_str() {
@@ -179,10 +187,10 @@ pub(super) async fn respond(session: String, id: String, reply: String) -> Resul
     });
     let request = encode(&id);
     let owner = encode(&session);
-    let route = format!("/api/session/{owner}/permission/{request}/reply?location%5Bdirectory%5D={}", encode(&directory));
+    let route = format!("/api/session/{owner}/permission/{request}/reply");
     let result = super::hub_write(server, "POST", route, Some(serde_json::json!({ "decision": reply }))).await.map(|_| ());
     if followed(slot).is_some_and(|(followed, _, _)| followed == session) {
-        if result.is_ok() {
+        if result.is_ok() || gone(&result) {
             advance(slot);
             signal.update(|s| s.items.retain(|a| a.id != id));
             refresh(slot, false);
@@ -199,7 +207,14 @@ pub(super) async fn respond(session: String, id: String, reply: String) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use super::{PermissionAsk, WireAsk};
+    use super::{PermissionAsk, WireAsk, gone};
+
+    #[test]
+    fn only_a_missing_request_is_gone() {
+        assert!(gone(&Err("POST /api/session/s/permission/p/reply: Permission not found: http status: 404".into())));
+        assert!(!gone(&Err("POST /api/session/s/permission/p/reply: http status: 500".into())));
+        assert!(!gone(&Ok(())));
+    }
 
     #[test]
     fn a_listed_request_keeps_what_the_card_shows() {

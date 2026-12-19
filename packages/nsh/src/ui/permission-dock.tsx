@@ -4,8 +4,10 @@ import type { PermissionReply, PermissionRequest } from "@/types/permission";
 import { canSavePermission, describeSavePatterns, isShellAction, permissionSummaryMetadataSchema, summarizePermission } from "@/components/chat/permissionSummary";
 import { shortcutRegistry } from "@/lib/shortcuts";
 import { t } from "../lib/i18n";
+import { memo } from "../state/bind";
 import { cx } from "./class-names";
 import { ComposerFloatingPanel } from "./composer-floating-panel";
+import type { FloatingPanelClearance } from "./composer-floating-panel";
 import { Icon } from "./icon";
 import { PermissionActions, PermissionRequestContent, type PermissionShortcutHints } from "./permission-card";
 import { getPermissionToolPresentation } from "./permission-tool-presentation";
@@ -23,6 +25,7 @@ export type PermissionDockProps = {
   shortcutHints?: (permission: PermissionRequest) => PermissionShortcutHints | undefined;
   isFromSubagent?: (sessionID: string) => boolean;
   availableMaxHeight?: number;
+  onClearanceChange?: (clearance: FloatingPanelClearance | null) => void;
   testID?: string;
 };
 
@@ -67,12 +70,17 @@ export function PermissionDock(props: PermissionDockProps) {
     void respond(permission, reply);
     return true;
   };
+  const answersKeys = memo(() => Boolean(props.shortcutHints) && !props.hidden && !props.offline && Boolean(current()));
+  const savesKeys = memo(() => answersKeys() && canSavePermission(current()?.save));
   effect(() => {
-    if (!props.shortcutHints || props.hidden || !current()) return;
+    if (!answersKeys()) return;
     const once = shortcutRegistry.register("permission_allow_once", () => handleShortcut("once"));
-    const always = shortcutRegistry.register("permission_allow_always", () => handleShortcut("always"));
     const deny = shortcutRegistry.register("permission_deny", () => handleShortcut("reject"));
-    return () => { once(); always(); deny(); };
+    return () => { once(); deny(); };
+  });
+  effect(() => {
+    if (!savesKeys()) return;
+    return shortcutRegistry.register("permission_allow_always", () => handleShortcut("always"));
   });
 
   const bodyMaxHeight = () => {
@@ -90,6 +98,7 @@ export function PermissionDock(props: PermissionDockProps) {
             role="dialog"
             ariaLabel={title()}
             compact={collapsed()}
+            onClearanceChange={props.onClearanceChange}
             header={(
               <>
                 <View

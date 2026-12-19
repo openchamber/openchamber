@@ -5,8 +5,10 @@ import { findCurrentRowIndex } from "@/apps/mobileSidebar/mobileCurrentRow";
 import { openMobileSession, renameMobileSession, runMobileSubtreeAction, selectMobileSession, toggleMobileSessionPin, toggleMobileSessionWork } from "@/apps/mobileSidebar/mobileSessionActions";
 import { MOBILE_TREE_GEOMETRY } from "@/apps/mobileSidebar/mobileSidebarGeometry";
 import { getSessionDirectory } from "@/apps/mobileSessionFields";
+import { usePendingRequests } from "@/apps/usePendingRequests";
 import { collectSessionWorkInWork } from "@/components/session/sidebar/works/sidebarWorks";
 import { isChatDirectoryPath } from "@/lib/chatDirectories";
+import { normalizePath } from "@/lib/pathNormalization";
 import { isSessionPinned } from "@/lib/sessionPins";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useSessionPinnedStore } from "@/stores/useSessionPinnedStore";
@@ -16,6 +18,7 @@ import { useHasSessionTurnDuration } from "@/sync/session-turn-duration";
 import { useMobileSidebarRowsStore } from "@/apps/mobileSidebar/mobileSidebarState";
 import { isPinnedZoneRowKey, type SessionSidebarRow } from "@/components/session/sidebar/sessionSidebarRowModel";
 import { requestPinTo } from "@/components/session/sidebar/sections/sectionActions";
+import { selectBlockingBadgeSessions } from "@/components/session/sidebar/sessions/sessionNodeItemUtils";
 import { useProjectLeads } from "@/components/session/sidebar/sessions/useProjectLeads";
 import { useWorkRowGuestMarks } from "@/components/session/sidebar/sessions/useRowGuestMarks";
 import { useZoneProjectNames } from "@/components/session/sidebar/sessions/useZoneProjectNames";
@@ -26,6 +29,7 @@ import { useWorktreeWork } from "@/components/session/sidebar/works/useWorktreeW
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { handSessionToLead, setSessionLead } from "@/sync/session-lead";
+import { findBlockingRequestTarget, openBlockingRequestTarget, type BlockingRequestKind } from "@/sync/session-request-hooks";
 import { takeOverSession } from "@/sync/session-take-over";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -86,10 +90,19 @@ function MobileSessionRowHost(props: { row: RowOf<"session">; geometry: typeof M
   const hasTurnDuration = useHook(() => useHasSessionTurnDuration(props.row.node.session.id, turnActivity() !== null));
   const unread = useHook(() => useSessionUnread(props.row.node.session.id));
   const markedUnread = useHook(() => useSessionMarkedUnread(props.row.node.session.id));
+  const showSubagentSessions = select(useSessionDisplayStore, (state) => state.showSubagentSessions);
+  const badgeDirectory = () => directory() || normalizePath(props.row.groupDirectory);
+  const pendingRequests = useHook(() => usePendingRequests(props.row.node, props.row.expanded === true, showSubagentSessions(), badgeDirectory()));
+  const openPendingRequest = (kind: BlockingRequestKind) => {
+    const { node, projectId, expanded } = props.row;
+    const target = findBlockingRequestTarget(selectBlockingBadgeSessions(node, expanded === true, badgeDirectory(), showSubagentSessions()), kind);
+    if (target) openBlockingRequestTarget(target, (sessionId, targetDirectory) => openMobileSession(sessionId, targetDirectory, projectId, () => props.close?.()));
+  };
   return <MobileSessionRow row={props.row} geometry={props.geometry} toggleParent={props.toggleParent} close={props.close}
     sessionActions={SESSION_ACTIONS} leadActions={LEAD_ACTIONS} projectLeads={projectLeads()} rowStore={ROW_STORE} swipe={rowSwipe(props.row.key)}
     pinned={pinned()} pinnedInWork={pinnedInWork()} sessionsInWork={sessionsInWork()} isChatDirectory={isChatDirectoryPath(directory())}
-    unread={unread()} markedUnread={markedUnread()} turnActivity={turnActivity()} hasTurnDuration={hasTurnDuration()} />;
+    unread={unread()} markedUnread={markedUnread()} turnActivity={turnActivity()} hasTurnDuration={hasTurnDuration()}
+    pendingRequests={pendingRequests()} openPendingRequest={openPendingRequest} />;
 }
 
 type WorktreeDeleteRequest = NonNullable<Parameters<typeof MobileWorktreeRow>[0]["requestWorktreeDelete"]>;

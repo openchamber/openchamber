@@ -63,6 +63,8 @@ export function firesInTextField(keystroke: string): boolean {
   return true;
 }
 
+const ANSWERS_A_CARD: ReadonlySet<ShortcutActionId> = new Set<ShortcutActionId>(["permission_allow_once", "permission_allow_always", "permission_deny"]);
+
 // The handler's event: no DOM target in NSH, and nothing to prevent.
 const shortcutEvent = (keystroke: string) => ({
   key: keystroke.split("+").pop() ?? "",
@@ -191,7 +193,8 @@ export function installShortcutBridge(): () => void {
       { when: "auto", bindings: {} },
     ];
     for (const [keystroke, handler] of Object.entries(bindings)) {
-      groups[firesInTextField(keystroke) ? 0 : 1].bindings[keystroke] = handler;
+      const answers = singles.get(keystroke)?.some((actionId) => ANSWERS_A_CARD.has(actionId)) === true;
+      groups[answers || firesInTextField(keystroke) ? 0 : 1].bindings[keystroke] = handler;
     }
     const stops: (() => void)[] = [];
     for (const { when, bindings: group } of groups) {

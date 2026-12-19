@@ -43,12 +43,12 @@ import icon_edit from "./edit.svg";
 ### packages/nsh/DOCUMENTATION.md
 
 ```md
-| form-field-control | `components/chat/FormFieldControl.tsx` | `src/ui/form-field-control.tsx` | Every field type: external link (`openUrl`), boolean row, number and integer inputs (decimal or number pad; `minimum`/`maximum` as the accessibility value range; text that is not a number passes `null`), single and multiple choice rows with the recommended badge and descriptions, Other with its answer field, and the plain answer field. The field takes `dominantTextDirection` of its texts. `AutoGrowTextarea` grows from 2 to 10 lines of 20 px from the input's `onContentSizeChange` and scrolls past the cap; React's wrapper `minHeight` reservation guards a DOM measuring pass NSH does not run. `onTextKeyDown` takes NSH's `KeyEvent`. Not ported: the `:` emoji picker of `useEmojiPicker` (a DOM textarea hook, not admitted; NSH has no emoji picker unit yet), `step`, and the browser's number spinner. |
+| form-field-control | `components/chat/FormFieldControl.tsx` | `src/ui/form-field-control.tsx` | Every field type: external link (`openUrl`), boolean row, number and integer inputs (decimal or number pad; `minimum`/`maximum` as the accessibility value range; text that is not a number passes `null`), single and multiple choice rows with the recommended badge and descriptions, Other with its answer field, and the plain answer field. The field takes `dominantTextDirection` of its texts. `AutoGrowTextarea` grows from 2 to 10 lines of 20 px from the input's `onContentSizeChange` and scrolls past the cap; React's wrapper `minHeight` reservation guards a DOM measuring pass NSH does not run. React's `onTextKeyDown` is `enterSends` and `onTextEnter(shortcut)`: a focused native input reports no key events, so plain Enter arrives as the input's submit and Ctrl/Cmd+Enter as a key binding held while the field has the focus. Not ported: the `:` emoji picker of `useEmojiPicker` (a DOM textarea hook, not admitted; NSH has no emoji picker unit yet), `step`, and the browser's number spinner. |
 ```
 
 ## Lifted props
 
-- none. `onTextKeyDown` keeps React's name and takes NSH's `KeyEvent` instead of a DOM keyboard event.
+- `onTextKeyDown` became `enterSends` and `onTextEnter(shortcut)`, and `onNumberShortcutEnter` carries Ctrl/Cmd+Enter from a number field.
 
 ## Needs from other units
 

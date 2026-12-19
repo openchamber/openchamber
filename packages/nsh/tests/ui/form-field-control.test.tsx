@@ -127,11 +127,14 @@ describe("FormFieldControl", () => {
     expect(app.accessibility("id:form-field-control-text-text")?.label).toBe("Your answer");
   });
 
-  test("keys in the answer field reach onTextKeyDown", async () => {
+  test("Enter in the answer field sends, with and without the shortcut, and Shift+Enter adds a line", async () => {
     const app = await openUnit("form-field-control");
     await app.press("id:form-field-control-text-text");
+    await app.keyboard.press("shift+enter");
+    expect(calls(app, "form-field-control-text:onTextEnter:")).toEqual([]);
     await app.keyboard.press("enter");
-    expect(calls(app, "form-field-control-text:onTextKeyDown:")).toEqual(["form-field-control-text:onTextKeyDown:Enter"]);
+    await app.keyboard.press("ctrl+enter");
+    expect(calls(app, "form-field-control-text:onTextEnter:")).toEqual(["form-field-control-text:onTextEnter:plain", "form-field-control-text:onTextEnter:shortcut"]);
   });
 
   test("a mostly right-to-left field lays out right to left", async () => {

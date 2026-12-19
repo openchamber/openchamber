@@ -4,6 +4,7 @@ import { initialFormValues, valueOf } from "@/components/chat/formCardState";
 import type { FormDraft } from "@/components/chat/formDrafts";
 
 import { showLocale } from "../../src/lib/i18n";
+import { Toaster } from "../../src/ui/sonner";
 import { FormDock } from "../../src/ui/form-dock";
 import type { FormDockDrafts } from "../../src/ui/form-dock";
 import { FORM_DIRECTORY, FORM_SESSION, formDockStateOf, formConsent, formRecovered } from "../../src/ui/form-dock.states";
@@ -55,6 +56,7 @@ export function FormDockFixture() {
           forms.update((list) => list.filter((form) => form.id !== formID));
         }}
         cancelForm={async (sessionID, formID) => {
+          if (host.params.cancel === "fails") throw new Error("refused");
           await Storage.setItem("cancel", JSON.stringify({ sessionID, formID }));
           forms.update((list) => list.filter((form) => form.id !== formID));
         }}
@@ -64,6 +66,7 @@ export function FormDockFixture() {
         }}
       />
       </View>
+      <If when={host.params.cancel === "fails"}><Toaster /></If>
     </View>
   );
 }

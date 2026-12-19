@@ -7,7 +7,7 @@ use opencode_kit::model;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
-use crate::routes::Query;
+use crate::routes::{ControlEvent, Query};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::routes::Client;
 
@@ -1041,6 +1041,9 @@ impl SessionEvents {
         if file_event(ty) {
             self.files.push(SessionEventNotice { kind: ty.to_owned(), data: without_output(data).to_string(), parent_id: None });
         }
+        if asks_the_user(ty) {
+            self.notices.push(notice(ty, data));
+        }
         if !ty.starts_with("session.") {
             return;
         }
@@ -1048,11 +1051,7 @@ impl SessionEvents {
             self.changes.push(event);
         }
         if shared_session_event(ty) {
-            self.notices.push(SessionEventNotice {
-                kind: ty.to_owned(),
-                data: data.to_string(),
-                parent_id: data["sessionID"].as_str().and_then(known_parent),
-            });
+            self.notices.push(notice(ty, data));
         }
     }
 
@@ -1086,15 +1085,35 @@ impl SessionEvents {
                 }
             });
         }
-        if self.notices.is_empty() {
-            return;
-        }
-        EVENT_LISTENERS.with_borrow(|(_, listeners)| {
-            for (_, listener) in listeners {
-                listener.post(self.notices.clone());
-            }
-        });
+        tell(&self.notices);
     }
+}
+
+fn tell(notices: &[SessionEventNotice]) {
+    if notices.is_empty() {
+        return;
+    }
+    EVENT_LISTENERS.with_borrow(|(_, listeners)| {
+        for (_, listener) in listeners {
+            listener.post(notices.to_vec());
+        }
+    });
+}
+
+fn notice(ty: &str, data: &Value) -> SessionEventNotice {
+    SessionEventNotice {
+        kind: ty.to_owned(),
+        data: data.to_string(),
+        parent_id: super::form_session(data).and_then(known_parent),
+    }
+}
+
+pub(super) fn tell_waiting_pages(events: &[ControlEvent]) {
+    tell(&events.iter().map(|event| notice(&event.kind, &event.properties)).collect::<Vec<_>>());
+}
+
+fn asks_the_user(ty: &str) -> bool {
+    matches!(ty, "permission.asked" | "permission.replied" | "form.created" | "form.replied" | "form.cancelled")
 }
 
 /// The selected project's own list, which holds only active roots.
@@ -1187,6 +1206,17 @@ pub(super) fn loaded_directories() -> (BTreeSet<String>, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requests_to_the_user_reach_the_shared_stores() {
+        let mut events = SessionEvents::default();
+        for kind in ["permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled", "form.updated", "message.updated"] {
+            events.take(kind, &serde_json::json!({ "sessionID": "ses_a" }));
+        }
+        let kinds: Vec<_> = events.notices.iter().map(|notice| notice.kind.as_str()).collect();
+        assert_eq!(kinds, ["permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled"]);
+        assert!(events.changes.is_empty());
+    }
 
     #[test]
     fn an_archive_event_before_the_first_page_is_published_retries_the_read() {

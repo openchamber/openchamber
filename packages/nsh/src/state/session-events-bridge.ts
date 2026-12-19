@@ -5,7 +5,7 @@ import type { SessionEventNotice, SessionsByDirectory } from "openchamber-native
 import { opencodeClient } from "@/lib/opencode/client";
 import type { SyncEvent } from "@/lib/opencode/events";
 import { upstreamKeyOf } from "@/lib/locations/directoryKey";
-import { getRuntimeKey } from "@/lib/runtime-switch";
+import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { shouldConsumeBulkArchiveEcho } from "@/sync/bulk-archive-echo";
 import {
@@ -14,14 +14,19 @@ import {
   setSessionParentResolver,
   watchGlobalSessionStatusWrites,
 } from "@/sync/global-session-status";
-import { requestHostTurnStarts, seedGlobalSessionStatusFromHost } from "@/sync/host-session-status-seed";
+import { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests } from "@/sync/global-blocking-requests";
+import { requestHostTurnStarts, reseedGlobalSessionStatusFromHost, seedGlobalSessionStatusFromHost } from "@/sync/host-session-status-seed";
 import { hasPromptInFlight } from "@/sync/prompts-in-flight";
 import { setHostTurnStartRequester } from "@/sync/session-activity-timing";
 import { applySessionEventsToGlobalSessions } from "@/sync/session-event-router";
+import { applyControlStreamOnlyEvent, isControlStreamOnlyEvent } from "@/sync/sync-control-events";
 import { syncEventSessionID } from "@/lib/opencode/events";
 
 import { select } from "./bind";
+import { streamReconnects } from "./connection-bridge";
 import { noticeEvents } from "./session-event-notices";
+import { recoverRequestsAfterGap } from "./session-request-recovery";
+import { announceRequest } from "./session-request-toasts";
 
 const linkedParents = new Map<string, string>();
 
@@ -36,6 +41,10 @@ export function applySessionEventNotices(notices: readonly SessionEventNotice[])
   const runtimeKey = getRuntimeKey();
   for (const notice of notices) {
     for (const { directory, event } of noticeEvents(notice)) {
+      if (isControlStreamOnlyEvent(event)) {
+        applyControlStreamOnlyEvent(event);
+        continue;
+      }
       if (event.type === "message.updated" || shouldConsumeBulkArchiveEcho(event, runtimeKey)) continue;
       records.push(event);
       const sessionID = syncEventSessionID(event);
@@ -45,10 +54,14 @@ export function applySessionEventNotices(notices: readonly SessionEventNotice[])
       const own = statuses.get(owner);
       if (own) own.push(event);
       else statuses.set(owner, [event]);
+      announceRequest(owner, event);
     }
   }
   applySessionEventsToGlobalSessions(records);
-  for (const [directory, events] of statuses) applyGlobalSessionStatusEvents(directory, events);
+  for (const [directory, events] of statuses) {
+    applyGlobalSessionStatusEvents(directory, events);
+    applyGlobalBlockingRequestEvents(directory, events);
+  }
 }
 
 async function reconcileActiveSessions(listedDirectory: (sessionId: string) => string | null): Promise<void> {
@@ -78,6 +91,9 @@ export function bridgeSessionEvents(source: { sessions: Accessor<SessionsByDirec
   ));
   setHostTurnStartRequester(requestHostTurnStarts);
   Workspace.subscribeSessionEvents(applySessionEventNotices);
+  subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+    if (runtimeKey !== previousRuntimeKey) resetGlobalBlockingRequests();
+  });
 
   const listedDirectory = (sessionId: string): string | null => {
     for (const entry of untracked(source.sessions).entries) {
@@ -88,11 +104,18 @@ export function bridgeSessionEvents(source: { sessions: Accessor<SessionsByDirec
   };
   const connected = computed(source.connected);
   const loaded = select(useGlobalSessionsStore, (state) => state.hasLoaded);
+  let recoveredGaps = untracked(streamReconnects);
   effect(() => {
+    const gaps = streamReconnects();
     if (!connected() || !loaded()) return;
     untracked(() => {
       void reconcileActiveSessions(listedDirectory);
-      void seedGlobalSessionStatusFromHost().catch(() => undefined);
+      if (gaps === recoveredGaps) {
+        void seedGlobalSessionStatusFromHost().catch(() => undefined);
+        return;
+      }
+      recoveredGaps = gaps;
+      void recoverRequestsAfterGap(() => reseedGlobalSessionStatusFromHost());
     });
   });
 }

@@ -279,7 +279,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
         onFirstTranscriptFrame={() => chromeReady.set(true)}
         renderComposer={(input) => <ComposerHost sessionId={input.sessionId()} directory={input.directory() ?? ""} draft={false} btw
           sessionWorking={input.working} scrollToBottomOnSend={input.scrollToBottomOnSend}
-          onFloatingPanelClearance={input.onFloatingPanelClearance} revertRow={input.revertRow} />}
+          onFloatingPanelClearance={input.onFloatingPanelClearance} revertRow={input.revertRow} requests={input.requests} />}
       />
     ));
 

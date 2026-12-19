@@ -12,9 +12,11 @@ import { locale, t, translate } from "../lib/i18n";
 import { composerFooterClasses } from "./composer-footer.states";
 import { DictationStatusControls } from "./dictation-status-controls";
 import { FormDock } from "./form-dock";
+import type { FormDockProps } from "./form-dock";
 import { MessageSelectionBar } from "./message-selection-bar";
 import type { MessageSelectionBarProps } from "./message-selection-bar";
 import { PermissionDock } from "./permission-dock";
+import type { PermissionDockProps } from "./permission-dock";
 import { ReadOnlyPromptBanner } from "./read-only-prompt-banner";
 import ScrollToBottomButton from "./scroll-to-bottom-button";
 import { FolderGoneMoveButton } from "./session-folder-missing-row";
@@ -49,6 +51,8 @@ export type ComposerSlotProps = Omit<ComponentProps<typeof ReactComposerSlot>,
   waitingPageStatus?: { providerId: string | null; modelId: string | null } | null;
   /** The model writing the answer in flight, for the status row while the turn streams. */
   streamingModel?: { providerId: string; modelId: string } | null;
+  permissionDock?: Omit<PermissionDockProps, "sessionId" | "directory" | "hidden">;
+  formDock?: Omit<FormDockProps, "sessionId" | "directory" | "hidden">;
   selectionBar?: Pick<MessageSelectionBarProps, "selectedCount" | "onEnd" | "exportSelection" | "copyOnly">;
   testID?: string;
 };
@@ -130,8 +134,8 @@ function ReadOnlyComposer(props: ComposerSlotProps) {
 
   return (
     <>
-      <PermissionDock sessionId={props.currentSessionId} directory={props.directory} hidden={false} />
-      <FormDock sessionId={props.currentSessionId} directory={props.directory} hidden={props.permissionCount > 0} />
+      <PermissionDock {...props.permissionDock} sessionId={props.currentSessionId} directory={props.directory} hidden={false} />
+      <FormDock {...props.formDock} sessionId={props.currentSessionId} directory={props.directory} hidden={props.permissionCount > 0} />
       <ReadOnlyPromptBanner
         testID={props.testID ? `${props.testID}-read-only` : undefined}
         text={props.spaceArchiveName === null ? directoryText() : t("spaces.archive.readOnlyBanner", { name: props.spaceArchiveName })}

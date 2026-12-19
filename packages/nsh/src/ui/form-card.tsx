@@ -1,5 +1,4 @@
 import { Clipboard, effect, signal, Text, untracked, View } from "nsh";
-import type { KeyEvent } from "nsh";
 
 import { acknowledgeLinks, buildFormAnswer, initialFormValues, isFieldAnswered, missingRequiredKeys, valueOf, visibleFields } from "@/components/chat/formCardState";
 import type { FormValues } from "@/components/chat/formCardState";
@@ -16,7 +15,7 @@ import { FormFieldControl } from "./form-field-control";
 import { Icon } from "./icon";
 import { rowTooltip } from "./row-tooltip";
 import { toast } from "./toast";
-import { WebSearchConsentCard } from "./web-search-consent";
+import { consentFailure, WebSearchConsentCard } from "./web-search-consent";
 import type { WebSearchConsentProps } from "./web-search-consent";
 
 type Operation = "reply" | "cancel";
@@ -151,9 +150,8 @@ function GenericFormCard(props: FormCardProps) {
     }
   };
 
-  const handleKeyDown = (event: KeyEvent) => {
-    const { shift, control, platform, altGraph } = event.modifiers;
-    if (event.key === "Enter" && !shift && (!isMobile() || (!altGraph && (control || platform)))) void respond("reply");
+  const onTextEnter = (shortcut: boolean) => {
+    if (!isMobile() || shortcut) void respond("reply");
   };
   const copy = async (format: "markdown" | "json") => {
     const raw = format === "markdown" ? serializeFormAsMarkdown(props.form) : serializeFormAsJson(props.form);
@@ -162,47 +160,61 @@ function GenericFormCard(props: FormCardProps) {
     else toast.success(t(format === "markdown" ? "chat.questionCard.copiedMarkdown" : "chat.questionCard.copiedJson"));
   };
 
-  return () => {
-    if (answered() || fields().length === 0) return null;
-    const offline = Boolean(props.offline);
-    const busy = responding();
-    const markdownLabel = t("chat.questionCard.copyMarkdown");
-    const jsonLabel = t("chat.questionCard.copyJson");
-    return (
+  const offline = () => Boolean(props.offline);
+  const markdownLabel = () => t("chat.questionCard.copyMarkdown");
+  const jsonLabel = () => t("chat.questionCard.copyJson");
+  return (
+    <If when={!answered() && fields().length > 0}>
       <View class="group w-full pb-2 items-center">
         <View testID={props.testID} class="w-full max-w-[48rem] -mt-1 border border-edge-muted rounded-xl bg-muted/10">
           <View testID={part("header")} class="px-2 py-1.5 border-b border-edge-muted flex-row items-center gap-2">
             <Icon name="question" class="size-3.5 text-primary" />
             <Text class={`${META} font-medium text-foreground`}>{props.form.title?.trim() || t("chat.formCard.inputNeeded")}</Text>
-            {props.isFromSubagent ? <Text class={`${MICRO} text-muted-foreground px-1.5 py-0.5 rounded bg-foreground/5`}>{t("chat.formCard.fromSubagent")}</Text> : null}
+            <If when={props.isFromSubagent}><Text class={`${MICRO} text-muted-foreground px-1.5 py-0.5 rounded bg-foreground/5`}>{t("chat.formCard.fromSubagent")}</Text></If>
             <View class="ms-auto flex-row items-center gap-0.5">
-              <View testID={part("copy-markdown")} role="button" focusable accessibilityLabel={markdownLabel} tooltip={rowTooltip(<Text>{markdownLabel}</Text>)} class={ICON_BUTTON} onPress={() => void copy("markdown")}><Icon name="file-text" class="size-3" /></View>
-              <View testID={part("copy-json")} role="button" focusable accessibilityLabel={jsonLabel} tooltip={rowTooltip(<Text>{jsonLabel}</Text>)} class={ICON_BUTTON} onPress={() => void copy("json")}><Icon name="code" class="size-3" /></View>
+              <View testID={part("copy-markdown")} role="button" focusable accessibilityLabel={markdownLabel()} tooltip={rowTooltip(<Text>{markdownLabel()}</Text>)} class={ICON_BUTTON} onPress={() => void copy("markdown")}><Icon name="file-text" class="size-3" /></View>
+              <View testID={part("copy-json")} role="button" focusable accessibilityLabel={jsonLabel()} tooltip={rowTooltip(<Text>{jsonLabel()}</Text>)} class={ICON_BUTTON} onPress={() => void copy("json")}><Icon name="code" class="size-3" /></View>
             </View>
           </View>
-          {props.recovered ? <Text class={`${MICRO} bg-status-warning-background px-2 py-1.5 text-status-warning-text`}>{t(props.recovered.evidence === "deferred-on-send" ? "chat.formCard.deferredNotice" : "chat.formCard.recoveredNotice")}</Text> : null}
+          <If when={props.recovered}>
+            {(recovered) => <Text class={`${MICRO} bg-status-warning-background px-2 py-1.5 text-status-warning-text`}>{t(recovered().evidence === "deferred-on-send" ? "chat.formCard.deferredNotice" : "chat.formCard.recoveredNotice")}</Text>}
+          </If>
           <View class="px-2 py-2 gap-1">
-            {visible().map((field) => <FormFieldControl testID={part(field.key)} field={field} values={values()} missing={missing()} showErrors={showErrors()} isResponding={busy} updateValue={updateValue} onTextKeyDown={handleKeyDown} />)}
+            <Each of={visible()} key={(field) => field.key}>
+              {(field) => <FormFieldControl testID={part(field().key)} field={field()} values={values()} missing={missing()} showErrors={showErrors()} isResponding={responding()} updateValue={updateValue} enterSends={!isMobile()} onTextEnter={onTextEnter} />}
+            </Each>
           </View>
           <View testID={part("footer")} class="px-2 pb-1.5 pt-1 flex-row flex-wrap items-center gap-1.5 border-t border-edge-muted">
-            <View testID={part("submit")} role="button" focusable disabled={offline || busy || Boolean(props.inChat && !allAnswered())} class={`${FOOTER_ACTION} bg-status-success/10 text-status-success hover:bg-status-success/20`} onPress={() => void respond("reply")}>
+            <View testID={part("submit")} role="button" focusable disabled={offline() || responding() || Boolean(props.inChat && !allAnswered())} class={`${FOOTER_ACTION} bg-status-success/10 text-status-success hover:bg-status-success/20`} onPress={() => void respond("reply")}>
               <Icon name="check" class="size-3" /><Text>{t("chat.formCard.submit")}</Text>
             </View>
-            <View testID={part("cancel")} role="button" focusable disabled={busy || (offline && !props.recovered)} class={`${FOOTER_ACTION} bg-status-error/10 text-status-error hover:bg-status-error/20`} onPress={() => void respond("cancel")}>
+            <View testID={part("cancel")} role="button" focusable disabled={responding() || (offline() && !props.recovered)} class={`${FOOTER_ACTION} bg-status-error/10 text-status-error hover:bg-status-error/20`} onPress={() => void respond("cancel")}>
               <Icon name="close" class="size-3" /><Text>{t("chat.formCard.cancel")}</Text>
             </View>
-            {showErrors() && missing().length > 0 ? <Text class={`${MICRO} text-status-error`}>{t("chat.formCard.missingRequired")}</Text> : null}
-            {offline ? <Text class={`${META} text-muted-foreground`}>{t("connection.unavailable.reconnectToSubmit")}</Text> : null}
-            {busy ? <View class="ms-auto"><View class="animate-spin size-3 border border-primary border-t-transparent rounded-full" /></View> : null}
+            <If when={showErrors() && missing().length > 0}><Text class={`${MICRO} text-status-error`}>{t("chat.formCard.missingRequired")}</Text></If>
+            <If when={offline()}><Text class={`${META} text-muted-foreground`}>{t("connection.unavailable.reconnectToSubmit")}</Text></If>
+            <If when={responding()}><View class="ms-auto"><View class="animate-spin size-3 border border-primary border-t-transparent rounded-full" /></View></If>
           </View>
         </View>
       </View>
-    );
-  };
+    </If>
+  );
 }
 
 export function FormCard(props: FormCardProps) {
-  return () => props.consent ? (
-    <WebSearchConsentCard form={props.form} consent={props.consent} testID={props.testID} replyToForm={props.replyToForm} cancelForm={props.cancelForm} offline={props.offline} />
-  ) : <GenericFormCard {...props} />;
+  return (
+    <If when={props.consent} else={<GenericFormCard {...props} />}>
+      {(consent) => (
+        <WebSearchConsentCard
+          form={props.form}
+          consent={consent()}
+          testID={props.testID}
+          replyToForm={props.replyToForm}
+          cancelForm={props.cancelForm}
+          offline={props.offline}
+          failureText={(error, operation) => consentFailure(props.failureOf?.(error, operation, false), operation)}
+        />
+      )}
+    </If>
+  );
 }

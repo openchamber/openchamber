@@ -58,10 +58,8 @@ import { useContextStore } from "@/stores/contextStore";
 import { agentLabel } from "@/lib/agentLabel";
 
 import { createLiveDrafts } from "../../chat/live-drafts";
-import { livePermissionActions, pendingPermissions } from "../../chat/contracts/permission";
 import { BTW_BOUNDARY_INSTRUCTION } from "@/lib/btw";
 import { LiveBtwBody } from "../btw/LiveBtwBody";
-import { permissionRequestOf } from "../btw/btw-requests";
 import { btwActions } from "../btw/btw-actions";
 import { btwHoldsDock, btwPendingComposerKey, createBtwPanelState, forgetStartedFork, holdActiveBtwComposer, noteStartedFork } from "../btw/btw-state";
 import type { FloatingPanelClearance } from "../../ui/composer-floating-panel";
@@ -129,7 +127,9 @@ import { contextItems, moveComposerContext, takeComposerContext } from "./compos
 import { createComposerDictationTrigger } from "./dictation-trigger";
 import { createModelPickerHost } from "./model-picker-host";
 import { createParallelRun } from "./parallel-run";
-import { liveForms } from "./live-forms";
+import { createChatRequests } from "./chat-requests";
+import type { ChatRequests } from "./chat-requests";
+import { createPanelClearance } from "./panel-clearance";
 import { createMessageQueue } from "./message-queue";
 import { createFollowUpSend } from "./follow-up-send";
 import { takePendingParts, holdPendingParts } from "./held-parts";
@@ -170,6 +170,7 @@ export type ComposerHostProps = {
   btw?: boolean;
   /** How far the open floating panel (the history search or the btw panel) reaches above the composer, for the column's fade, tail and riders. */
   onFloatingPanelClearance?: (clearance: FloatingPanelClearance | null) => void;
+  requests?: ChatRequests;
   revertRow?: () => JSX.Element;
   testID?: string;
 };
@@ -266,16 +267,12 @@ export function ComposerHost(props: ComposerHostProps) {
     return useGuestCommands(reservedNames);
   });
   // The session's prompts and the input history, for ArrowUp and the history search (prompt-history.ts).
-  const openClearances = new Map<"history" | "btw", FloatingPanelClearance>();
-  const publishClearance = (panel: "history" | "btw", clearance: FloatingPanelClearance | null) => {
-    if (clearance) openClearances.set(panel, clearance);
-    else openClearances.delete(panel);
-    const open = [...openClearances.values()];
-    props.onFloatingPanelClearance?.(open.length === 0 ? null : {
-      clearance: Math.max(...open.map((item) => item.clearance)),
-      tailReserve: Math.max(...open.map((item) => item.tailReserve)),
-    });
-  };
+  const publishClearance = createPanelClearance((clearance) => props.onFloatingPanelClearance?.(clearance));
+  const requests = untracked(() => props.requests) ?? createChatRequests({
+    sessionId: () => props.draft ? null : props.sessionId,
+    directory: () => props.directory,
+    onClearanceChange: publishClearance,
+  });
 
   const row = () => (props.sessionId ? listed().items.find((item) => item.id === props.sessionId) : undefined);
   // React's session phase (useSessionActivity), which drives its Stop button (canAbort) and the
@@ -297,7 +294,7 @@ export function ComposerHost(props: ComposerHostProps) {
     return panel.pending ? btwPendingComposerKey(id) : panel.btwSessionId;
   };
   const btwActive = () => Boolean(btwComposerId()) && !btwPanel().collapsed;
-  const btwVisible = () => btwOn() && btwHoldsDock(btwPanel(), permissions().length > 0 || Boolean(formDock.forms?.length));
+  const btwVisible = () => btwOn() && btwHoldsDock(btwPanel(), requests.asking());
   const btwRow = () => {
     const id = btwPanel().btwSessionId;
     return id ? listed().items.find((item) => item.id === id) : undefined;
@@ -729,17 +726,12 @@ export function ComposerHost(props: ComposerHostProps) {
     sessionId: () => (props.draft || btwActive() ? null : props.sessionId),
   });
   const pageWaiting = useHook(() => useIsPageWaiting(props.sessionId ?? null));
-  const ownPermissions = () => pendingPermissions().items.some((ask) => ask.session === props.sessionId);
-  const held = () => ownPermissions() || ownForms().length > 0;
+  const held = requests.held;
   const working = () => busy() && !held();
-  const asking = () => permissions().length > 0 || (formDock.forms?.length ?? 0) > 0;
   const followUp = createFollowUpSend({
-    ...targets, drafts, choices, sessionKey, queue, working, pageWaiting, asking, directory: () => props.directory,
+    ...targets, drafts, choices, sessionKey, queue, working, pageWaiting, asking: requests.asking, directory: () => props.directory,
     key, isShell: () => composerMode() === "shell", isShown: (from) => mounted && key() === from,
-    waiting: () => {
-      const ids = sendDismissable();
-      return { permissions: permissions().filter((ask) => ids.has(ask.sessionID)), forms: (formDock.forms ?? []).filter((form) => ids.has(form.sessionID)) };
-    },
+    waiting: requests.waitingOnSend,
     recordHistory: promptHistory.record,
     reportSendFailure: sessionFolder.reportSendFailure,
     leaveShell: () => composerMode.set("normal"),
@@ -1498,19 +1490,13 @@ export function ComposerHost(props: ComposerHostProps) {
     onArmedChange: (armed: boolean) => useSessionGoalArmStore.getState().setArmed(armed),
   };
 
-  const { dock: formDock, childPermissions, refreshPermissions, sendDismissable, ownForms } = liveForms(() => props.draft ? null : props.sessionId, () => props.directory, async (id, directory) => {
+  cleanup(requests.prepareReplies(async (id, directory) => {
     const picks = choices.picks(id);
     const slash = picks.model?.indexOf("/") ?? -1;
     const model = picks.model && slash > 0 ? { providerID: picks.model.slice(0, slash), id: picks.model.slice(slash + 1), variant: picks.variant ?? undefined } : undefined;
     if (model || picks.agent) await opencodeClient.applySendSelection(id, { model, agent: picks.agent ?? undefined }, directory, getRuntimeKey());
     return () => choices.sent(id, picks.revision);
-  });
-
-  const permissions = computed(() => props.draft ? [] : [
-    ...pendingPermissions().items.filter(ask => ask.session === props.sessionId).map(permissionRequestOf),
-    ...childPermissions(),
-  ]);
-  const permissionActions = livePermissionActions();
+  }));
   const form = renderComposerForm({
     testID: "composer-form",
     get sessionId() {
@@ -1571,38 +1557,11 @@ export function ComposerHost(props: ComposerHostProps) {
       return btwVisible();
     },
     get hasPendingPermission() {
-      return permissions().length > 0;
+      return requests.permissions().length > 0;
     },
     get offline() { return chatActionUnavailable(); },
-    formDock,
-    permissionDock: {
-      get permissions() { return permissions(); },
-      isFromSubagent: id => id !== props.sessionId,
-      shortcutHints: (permission) => {
-        const shortcuts = permissionActions(permission.sessionID, permission.id)?.shortcuts;
-        return shortcuts ? {
-          permission_allow_once: shortcuts.once,
-          permission_allow_always: shortcuts.always,
-          permission_deny: shortcuts.reject,
-        } : undefined;
-      },
-      respond: async (permission, reply) => {
-        try {
-          if (!permissions().some(item => item.id === permission.id && item.sessionID === permission.sessionID)) return;
-          if (permission.sessionID !== props.sessionId) {
-            try { await opencodeClient.replyToPermission(permission.sessionID, permission.id, reply, { directory: props.directory }); }
-            finally { refreshPermissions(); }
-            return;
-          }
-          const action = permissionActions(permission.sessionID, permission.id);
-          if (!action || action.disabled) return;
-          await action.respond(reply);
-        } catch (error) {
-          console.error("[PermissionDock] Failed to respond to permission:", error);
-        }
-      },
-      testID: "composer-live-permission",
-    },
+    formDock: requests.formDock,
+    permissionDock: requests.permissionDock,
     onExitBtw: exitBtw,
     get btwPanel() {
       return btwOn() ? btwPanelProps : undefined;

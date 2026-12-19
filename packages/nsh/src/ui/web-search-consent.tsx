@@ -6,6 +6,7 @@ import type { WebSearchConsent, WebSearchConsentOption } from "@/lib/opencode/we
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { ComposerFloatingPanel } from "./composer-floating-panel";
+import type { FloatingPanelClearance } from "./composer-floating-panel";
 import { Icon } from "./icon";
 import { toast } from "./toast";
 
@@ -24,7 +25,10 @@ export type WebSearchConsentProps = WebSearchConsentActions & {
   testID?: string;
 };
 
-export type WebSearchConsentDockProps = WebSearchConsentProps & { isFromSubagent?: boolean };
+export type WebSearchConsentDockProps = WebSearchConsentProps & {
+  isFromSubagent?: boolean;
+  onClearanceChange?: (clearance: FloatingPanelClearance | null) => void;
+};
 
 type ChoiceValue = "allow" | "choose" | "disable";
 
@@ -45,6 +49,14 @@ const CHOICE_VARIANTS = {
 const META = "text-[12.5px] leading-[18px]";
 
 const MICRO = "text-[12px] leading-[17px]";
+
+export const consentFailure = (
+  failure: { kind: "missing" } | { kind: "toast"; title: string; description?: string } | null | undefined,
+  kind: "reply" | "cancel",
+): ConsentFailure => {
+  if (failure?.kind === "missing") return null;
+  return failure ? { title: failure.title, description: failure.description } : defaultFailure(kind);
+};
 
 const defaultFailure = (kind: "reply" | "cancel"): ConsentFailure => ({
   title: t(kind === "reply" ? "chat.formCard.submitFailed" : "chat.formCard.cancelFailed"),
@@ -118,6 +130,7 @@ export function WebSearchConsentDock(props: WebSearchConsentDockProps) {
       testID={props.testID}
       role="dialog"
       ariaLabel={consentTitle(props.consent)}
+      onClearanceChange={props.onClearanceChange}
       header={(
         <>
           <Icon name="global" class="size-3.5 shrink-0 text-primary" />

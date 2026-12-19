@@ -68,6 +68,23 @@ describe("FormDock", () => {
     expect(JSON.parse(app.storage()["draft-b"]).values.note.text).toBe("Answer for B");
   });
 
+  test("typing keeps the field focused through every key and a refresh of the form", async () => {
+    const app = await open("dock-disabled");
+    await app.press("id:dock-disabled-note-text");
+    for (const key of ["a", "b"]) await app.keyboard.press(key);
+    await app.keyboard.press("ctrl+e");
+    for (const key of ["c", "d"]) await app.keyboard.press(key);
+    await app.waitUntil(() => app.storage()["draft-a"]?.includes("abcd") === true);
+  });
+
+  test("a failed dismissal says it can be tried again", async () => {
+    const app = await openUnit("form-dock", {}, { state: "dock-disabled", cancel: "fails" });
+    await app.press("id:dock-disabled-dismiss");
+    await app.waitUntil(() => app.texts().includes(t("chat.formCard.cancelFailed")));
+    expect(app.texts()).toContain(t("chat.formCard.tryAgain"));
+    expect(app.count("id:dock-disabled")).toBe(1);
+  });
+
   test("reading collapses automatically; a user collapse survives reading", async () => {
     const app = await open("dock-open");
     await app.keyboard.press("ctrl+r");

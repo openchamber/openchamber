@@ -535,6 +535,16 @@ if (!installed && platform.os === "web") {
     inputModality();
     untracked(mediaChanged);
   });
+  Object.defineProperty(document, "hasFocus", { value: () => untracked(focused), configurable: true });
+  let webFocused = untracked(focused);
+  effect(() => {
+    const next = focused();
+    untracked(() => {
+      if (next === webFocused) return;
+      webFocused = next;
+      fire(globalThis, next ? "focus" : "blur");
+    });
+  });
 }
 
 if (installed) {

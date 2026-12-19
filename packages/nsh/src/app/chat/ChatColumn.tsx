@@ -3,7 +3,6 @@ import type { Accessor, JSX, ViewRef } from "nsh";
 
 import { resolveChatPromptReadOnly } from "@/components/chat/chatPromptReadOnly";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
-import { isSearchableQuery, MIN_QUERY_TERM_LENGTH, searchMessages, type MessageSearchHit } from "@/lib/messageSearch";
 import { EMPTY_DIGEST_DRAFT, isDecided, keepDigestItems, sendsOnLastChoice } from "@/components/chat/column/leadDigestDraft";
 import { MULTIRUN_EXECUTION_FORK_PROMPT_META_TEXT } from "@/lib/messages/executionMeta";
 import { suggestPlanTitleFromText } from "@/lib/messages/messageText";
@@ -29,6 +28,7 @@ import {
   UNREAD_REPLY_TOP_GAP,
 } from "../../chat/open-position";
 import { createMessageContexts } from "../../chat/message-contexts";
+import type { ChatRequests } from "../composer/chat-requests";
 import { isPromptMoving } from "../composer/stop-take-back";
 import { isLinkIdentifier, subscribeMessageFocus } from "../../chat/message-focus";
 import { useProjectContextStore } from "../../chat/project-context";
@@ -57,8 +57,6 @@ import { activeThemeBackdrop } from "../../state/theme-backdrop";
 import { ChatSearchBar, type ChatSearchBarProps } from "../../ui/chat-search-bar";
 import { ForkSessionDialog } from "../../ui/fork-session-dialog";
 import type { ForkSessionExecution } from "../../ui/fork-session-dialog";
-import { Button } from "../../ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../ui/dialog/dialog";
 import { RevertedMessagesStrip } from "../../ui/reverted-messages-strip";
 import { TranscriptRowActions } from "../../ui/assistant-turn-action-buttons";
 import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
@@ -79,6 +77,9 @@ import type { ChatData } from "./chat-data";
 import { createEntryPosition } from "./entry-position";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createSessionLoadState, keepSavedHistory } from "./saved-history";
+import { createColumnRequests } from "./column-requests";
+import { RevertDialog } from "./revert-dialog";
+import { loadSearchHits } from "./search-hits";
 import { createWorkStatusCard } from "./work-status-card";
 import { phoneSurface } from "../../host/phone-surface";
 
@@ -91,6 +92,7 @@ export type ChatComposerInput = {
   send: (message: TranscriptMessage) => Promise<void>;
   /** The open floating panel over the composer (the history search or the btw panel) and how far it reaches above it, or null when none shows. */
   onFloatingPanelClearance: (clearance: FloatingPanelClearance | null) => void;
+  requests: ChatRequests;
   revertRow: () => JSX.Element;
 };
 
@@ -110,33 +112,7 @@ const noop = () => undefined;
 type ActionRow = Extract<Row, { kind: "user" | "footer" }>;
 const hasActionText = (row: ActionRow) => row.kind === "user" ? row.partIds.length > 0 : row.hasText;
 
-type SearchResults = NonNullable<ChatSearchBarProps["searchResults"]>;
 type SearchScrollNode = NonNullable<ChatSearchBarProps["scrollNode"]>;
-const SEARCH_PAGE_SIZE = 200;
-const SEARCH_MAX_PAGES = 5;
-
-// React's toHighlightTerms (components/chat/search/chatSearchHighlight.ts); that module is not admitted.
-const toHighlightTerms = (query: string): string[] => query
-  .trim()
-  .split(/\s+/)
-  .filter((term) => Array.from(term).length >= MIN_QUERY_TERM_LENGTH)
-  .map((term) => term.toLowerCase());
-
-// React's ChatSearchBar: the too-short guard, then loadAllHits (up to 5 pages of 200, oldest first).
-const loadSearchHits: SearchResults = async ({ query, sessionId, signal }): Promise<Awaited<ReturnType<SearchResults>>> => {
-  if (!isSearchableQuery(query)) return { status: "too-short" };
-  const hits: MessageSearchHit[] = [];
-  let before: string | null = null;
-  for (let page = 0; page < SEARCH_MAX_PAGES; page += 1) {
-    const result = await searchMessages({ query, sessionId, order: "asc", limit: SEARCH_PAGE_SIZE, before, signal });
-    if (result.status === "unavailable") return { status: "unavailable" };
-    if (result.status === "query-too-short") return { status: "too-short" };
-    hits.push(...result.hits);
-    if (!result.next) break;
-    before = result.next;
-  }
-  return { status: "ready", hits, terms: toHighlightTerms(query) };
-};
 
 const digestRules = { empty: EMPTY_DIGEST_DRAFT, isDecided, keepDigestItems, sendsOnLastChoice };
 
@@ -342,6 +318,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         onTogglePromptSelection={toggleSelection}
         selectionOf={selectionOf}
         selectionMenu
+        footer={column.footer}
       />
     );
   };
@@ -457,7 +434,19 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   });
   const composerInset = signal(0);
   // React's floating panel clearance: the end fade, the list's tail and the riders make room for it.
-  const panelClearance = signal<FloatingPanelClearance | null>(null);
+  const column = createColumnRequests({
+    atEnd,
+    sessionId: () => props.sessionId,
+    directory: () => props.directory,
+    transcriptShown: () => !showsPlaceholder() && !expandedInput(),
+    show: (block) => {
+      entry.takeViewport();
+      view?.showBlock(block);
+    },
+    toEnd: goTo("toEnd"),
+    testID: part("waiting"),
+  });
+  const { requests, clearance: panelClearance } = column;
   const statusOverlay = useHook(() => useStatusOverlayHeight());
 
   const stopSession = async (sessionId: string) => {
@@ -759,7 +748,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       const sessionId = props.sessionId;
       return sessionId ? transcript.send(sessionId, message) : Promise.reject(new Error("No session is open"));
     },
-    onFloatingPanelClearance: panelClearance.set,
+    onFloatingPanelClearance: column.onComposerClearance,
+    requests,
     revertRow: () => {
       const staged = transcript.revert();
       if (!staged || !props.sessionId || isPromptMoving(props.sessionId) || !data.messageActions?.restore) return null;
@@ -875,7 +865,9 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               currentSessionId={props.sessionId}
               directory={props.directory ?? undefined}
               isMobile={platform.idiom === "phone"}
-              permissionCount={0}
+              permissionCount={requests.permissions().length}
+              permissionDock={requests.permissionDock}
+              formDock={requests.formDock}
               spaceArchiveName={null}
               sessionStatusType={working() ? "busy" : "idle"}
               active={active()}
@@ -883,25 +875,19 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               onAbortOperation={stopSession}
               scrollToBottomOnSend={goTo("sent")}
             />
-            {/* React's one app-level host reads useSnippetsStore.quickCreate: the # picker's
-                "Add new snippet" and a message's "Save as snippet" both request it there. Keeping a
-                local request here made this host ignore the picker's, so the dialog never showed. */}
             <SnippetQuickCreateDialog
               snippets={snippets()}
               loadSnippets={snapshot(useSnippetsStore).loadSnippets}
               createSnippet={snapshot(useSnippetsStore).createSnippet}
             />
-            {() => revertDialog() ? (
-              <Dialog open onOpenChange={(open) => { if (!open && !reverting()) revertDialog.set(null); }}>
-                <DialogContent testID={part("revert-dialog")}>
-                  <DialogHeader><DialogTitle>{t("chat.messageBody.actions.revertAria")}</DialogTitle></DialogHeader>
-                  <View class="flex-row justify-end gap-2">
-                    <Button variant="ghost" disabled={reverting()} label={t("dialog.common.actions.cancel")} onPress={() => revertDialog.set(null)} />
-                    <Button testID={part("confirm-revert")} variant="destructive" disabled={reverting()} label={t("chat.revertPopover.revert")} onPress={() => void confirmRevert()} />
-                  </View>
-                </DialogContent>
-              </Dialog>
-            ) : null}
+            <RevertDialog
+              testID={part("revert-dialog")}
+              confirmTestID={part("confirm-revert")}
+              open={revertDialog() !== null}
+              reverting={reverting()}
+              onClose={() => revertDialog.set(null)}
+              onConfirm={() => void confirmRevert()}
+            />
             {() => {
               const dialog = answerFork();
               return dialog ? (

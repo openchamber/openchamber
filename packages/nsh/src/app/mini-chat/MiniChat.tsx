@@ -17,7 +17,7 @@ export type MiniChatProps = {
 
 const defaultComposer = (input: ChatComposerInput) => (
   <ComposerHost sessionId={input.sessionId()} directory={input.directory() ?? ""} draft={false}
-    scrollToBottomOnSend={input.scrollToBottomOnSend} onFloatingPanelClearance={input.onFloatingPanelClearance} revertRow={input.revertRow} />
+    scrollToBottomOnSend={input.scrollToBottomOnSend} onFloatingPanelClearance={input.onFloatingPanelClearance} revertRow={input.revertRow} requests={input.requests} />
 );
 
 export function MiniChat(props: MiniChatProps) {

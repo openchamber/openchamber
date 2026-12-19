@@ -133,6 +133,17 @@ the bounded fallback releases the load for an empty or hidden sidebar.
   running sessions again (`buildActiveListReconcileEvents`, and the snapshot
   in `sync-bridge.ts`). opencode-kit patch `0004-session-record-timing` keeps the server's time on
   the record events, since the stores drop an event older than their record.
+- Permission requests and forms travel the same way (`permission.*`, `form.*`), and so do the waiting
+  pages of the control stream (`openchamber:page-waiting`, `openchamber:page-settled`). They fill
+  `useGlobalBlockingRequestsStore`, which the rows' waiting badges read on the desktop and the phone;
+  the host snapshot fills it after a connection. A badge opens the session that asks, which may be a
+  folded child, and reveals the request. `src/state/session-request-toasts.ts` shows React's toast
+  for a request of a session that is not on screen and takes it away once the request is answered.
+  The snapshot only adds requests, so after a lost stream `src/state/session-request-recovery.ts` reads
+  the live lists of the directories that have any: one answered meanwhile loses its badge, a new one
+  gets a badge and, as in React, no toast. On the web `src/host/window.ts` answers `document.hasFocus()`
+  from the page's real focus, because the app runs in a blank frame that never has it and every request
+  would count as off screen.
 - `group-status.ts` says what an empty group shows: loading, a failure with
   Try again, or nothing, with the rules of React's `useSidebarGroupStatus`
   over the shared list's load and the native reads. A failed native read is

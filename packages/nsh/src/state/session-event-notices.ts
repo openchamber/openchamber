@@ -23,6 +23,7 @@ export function noticeEvents(notice: SessionEventNotice): Array<{ directory: str
     created: eventCreated ?? Date.now(),
     location: eventLocation,
     data,
+    properties: data,
   }, undefined);
   return classified.kind === "events" ? classified.events : [];
 }

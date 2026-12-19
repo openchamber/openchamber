@@ -7,6 +7,7 @@ import type { DeleteSessionConfirmState } from "@/components/session/sidebar/she
 import type { SessionNode } from "@/components/session/sidebar/types";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useUIStore } from "@/stores/useUIStore";
+import type { BlockingRequestKind } from "@/sync/session-request-hooks";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../lib/i18n";
@@ -35,7 +36,9 @@ export type SessionTreeItemProps = Omit<ReactProps, "startSessionWorktreeMenuLoa
   testID?: string;
 };
 
-export type SessionRowBindings = Partial<Pick<SessionNodeItemProps, "actionLayout" | "liveNode" | "liveState" | "menuSupport" | "place" | "rowContext" | "updatedLabel" | "compactUpdatedLabel" | "work" | "isPinnedSession" | "turnDuration">>;
+export type SessionRowBindings = Partial<Pick<SessionNodeItemProps, "actionLayout" | "liveNode" | "liveState" | "menuSupport" | "place" | "rowContext" | "updatedLabel" | "compactUpdatedLabel" | "work" | "isPinnedSession" | "turnDuration">> & {
+  openBlockingRequest?: (kind: BlockingRequestKind, openSession: (sessionId: string, directory: string) => void) => void;
+};
 
 const EMPTY_EDITING = new Set<string>();
 
@@ -120,6 +123,7 @@ export function SessionTreeItem(props: SessionTreeItemProps) {
         editingId={props.editingId} editingRowKey={props.editingRowKey} setEditingId={props.setEditingId} setEditingRowKey={props.setEditingRowKey}
         editTitle={props.editTitle} setEditTitle={props.setEditTitle} handleSaveEdit={saveEdit} handleCancelEdit={cancelEdit}
         toggleParent={props.toggleParent} handleSessionSelect={selectSession}
+        onOpenBlockingRequest={(kind: BlockingRequestKind) => bindings?.openBlockingRequest?.(kind, selectSession)}
         handleSessionDoubleClick={(sessionId: string, title: string) => { props.setEditingId(sessionId); props.setEditingRowKey(rowKey()); props.setEditTitle(title); }}
         openSidebarMenuKey={props.openSidebarMenuKey} setOpenSidebarMenuKey={props.setOpenSidebarMenuKey}
         startSessionWorktreeMenuLoad={props.startSessionWorktreeMenuLoad}

@@ -45,6 +45,8 @@ const SCROLLED_OFF_TOP = 1;
 const PAGE_NOTE_GAP = 12;
 const NO_CONTEXTS: readonly PromptContext[] = [];
 const NO_EXPANDED_TABLES: string[] = [];
+const BLOCK_REVEAL_FRAMES = 12;
+const BLOCK_TOP_GAP = 48;
 
 export type TranscriptView = {
   endPosition: () => Promise<ListPosition | null>;
@@ -56,6 +58,7 @@ export type TranscriptView = {
   anchor: () => RowAnchor | null;
   atEnd: () => boolean;
   toEnd: () => void;
+  showBlock: (block: ViewRef) => void;
   sent: () => void;
   resetPosition: () => void;
 };
@@ -189,6 +192,7 @@ export function Transcript(props: {
     pinned: props.pinEnd,
   });
   cleanup(follow.dispose);
+  cleanup(() => { list = undefined; });
   const viewport = signal<ListRef | null>(null);
   effect(() => {
     store.busy();
@@ -343,6 +347,20 @@ export function Transcript(props: {
     follow.release();
     viewport.scrollToIndex({ index, viewPosition: 1, viewOffset: visibleBottom - bottom, animated: false });
   };
+  const alignBlock = async (block: ViewRef) => {
+    const ticket = ++noteReveal;
+    for (let frames = 0; frames < BLOCK_REVEAL_FRAMES; frames += 1) {
+      await new Promise(requestAnimationFrame);
+      if (ticket !== noteReveal) return;
+      const [box, end] = await Promise.all([block.measure(), readEnd(null)]);
+      const view = await list?.measure();
+      if (ticket !== noteReveal || !box || !end || !view) return;
+      const above = view.pagePosition.y + BLOCK_TOP_GAP - box.pagePosition.y;
+      if (above <= 1) continue;
+      follow.release();
+      list?.scrollToOffset({ offset: Math.max(0, end.scroll - above), animated: false });
+    }
+  };
   const takeViewport = () => {
     stopHold();
     noteReveal += 1;
@@ -377,6 +395,11 @@ export function Transcript(props: {
     toEnd: () => {
       takeViewport();
       follow.toEnd();
+    },
+    showBlock: (block) => {
+      takeViewport();
+      follow.toEnd();
+      void alignBlock(block).catch(() => undefined);
     },
     sent: () => {
       takeViewport();

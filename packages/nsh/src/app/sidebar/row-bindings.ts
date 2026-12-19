@@ -1,6 +1,7 @@
 import type { Accessor } from "nsh";
 
 import { sessionExpansionKey } from "@/components/session/sidebar/sessionSidebarRowModel";
+import { selectBlockingBadgeSessions } from "@/components/session/sidebar/sessions/sessionNodeItemUtils";
 import { useSessionRowContext } from "@/components/session/sidebar/sessions/useSessionRowContext";
 import { useSessionRowLiveState } from "@/components/session/sidebar/sessions/useSessionRowLiveState";
 import { useSessionRowPlace } from "@/components/session/sidebar/sessions/useSessionRowPlace";
@@ -8,6 +9,7 @@ import { useSessionRowWork } from "@/components/session/sidebar/sessions/useSess
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useSessionActivityStartedAt } from "@/sync/session-activity-timing";
+import { findBlockingRequestTarget, openBlockingRequestTarget } from "@/sync/session-request-hooks";
 import { useHasSessionTurnDuration, useSessionFinishedTurnDurationMs } from "@/sync/session-turn-duration";
 
 import { useHook } from "../../state/hooks/use-hook";
@@ -92,6 +94,14 @@ export function sidebarRowBindings(nativeActivity: NativeTurnActivity): (row: Se
       get liveState() { return hooked().liveState; },
       get work() { return hooked().work; },
       get turnDuration() { return hooked().turnDuration; },
+      openBlockingRequest: (kind, openSession) => {
+        const isExpanded = row.expandedParents.has(sessionExpansionKey(row.renderContext ?? "project", row.archivedBucket ?? false, row.node.session.id));
+        const badgeSessions = row.renderExtras?.blockingBadgeSessionScopes
+          ?.flatMap(({ directory, sessionIDs }) => sessionIDs.map((sessionID) => ({ sessionID, directory })))
+          ?? selectBlockingBadgeSessions(row.node, isExpanded, hooked().place.sessionDirectory, useSessionDisplayStore.getState().showSubagentSessions);
+        const target = findBlockingRequestTarget(badgeSessions, kind);
+        if (target) openBlockingRequestTarget(target, openSession);
+      },
     };
   };
 }

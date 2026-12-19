@@ -22,10 +22,18 @@ export type PermissionActionsState = {
 
 const asks = await Data.permissions();
 
-export function livePermissionActions() {
+export function livePermissionShortcuts() {
   const overrides = select(useUIStore, (state) => state.shortcutOverrides);
   const shortcut = (action: string) => formatShortcutOnPlatform(getEffectiveShortcutCombo(action, overrides()), "",
     platform.os === "macos" ? "macos" : platform.os === "windows" ? "windows" : "other");
+  return (action: string, save: readonly string[]) => ({
+    once: shortcut("permission_allow_once"), reject: shortcut("permission_deny"),
+    always: describeSavePatterns(action, [...save]).length ? "" : shortcut("permission_allow_always"),
+  } satisfies Record<PermissionReply, string>);
+}
+
+export function livePermissionActions() {
+  const shortcutsOf = livePermissionShortcuts();
   return (session: string, id: string): PermissionActionsState | null => {
     const ask = asks().items.find((item) => item.session === session && item.id === id);
     if (!ask) return null;
@@ -41,10 +49,7 @@ export function livePermissionActions() {
       responding: ask.responding,
       offlineLabel: offline ? t("connection.unavailable.reconnectToSubmit") : null,
       always,
-      shortcuts: {
-        once: shortcut("permission_allow_once"), reject: shortcut("permission_deny"),
-        always: patterns.length ? "" : shortcut("permission_allow_always"),
-      },
+      shortcuts: shortcutsOf(ask.action, ask.save),
       respond: (reply) => Data.respondPermission(session, id, reply),
     };
   };

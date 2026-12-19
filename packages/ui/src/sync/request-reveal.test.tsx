@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 
-import { revealRequest, useRequestReveal } from './request-reveal';
+import { revealRequest, useRequestReveal, watchRequestReveal } from './request-reveal';
 
 describe('revealing a request from its toast', () => {
   let root: Root;
@@ -66,4 +66,18 @@ describe('revealing a request from its toast', () => {
     await render(<Dock name="permissions" ids={['perm-b']} />);
     expect(revealed).toEqual([['permissions', 'perm-b']]);
   });
+});
+
+test('a watcher takes the request it holds once, asked before or after it starts watching', () => {
+  const taken: string[] = [];
+  revealRequest('perm-early');
+  const stopOther = watchRequestReveal(['perm-other'], (id) => taken.push(`other ${id}`));
+  const stop = watchRequestReveal(['perm-early', 'perm-late'], (id) => taken.push(id));
+  expect(taken).toEqual(['perm-early']);
+  revealRequest('perm-late');
+  expect(taken).toEqual(['perm-early', 'perm-late']);
+  stop();
+  revealRequest('perm-early');
+  expect(taken).toHaveLength(2);
+  stopOther();
 });
