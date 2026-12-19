@@ -15,7 +15,7 @@ import {
   readDirectoryPermissionSnapshot,
   type DirectoryRecoverySource,
 } from "./directory-recovery-snapshots"
-import { detachedChildren, heldDetachedRequests } from "./detached-child"
+import { detachedChildDirectory, detachedChildren, heldDetachedRequests } from "./detached-child"
 import { noteQuestionFormSnapshot } from "./recoverable-questions"
 import { readDirectoryWindowChildren } from "./session-lineage-loader"
 import { hasKnownCost } from "@/components/chat/work-status/subagentCost"
@@ -211,6 +211,6 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
     console.error(`[bootstrap] environment initialization failed for ${directory}`, errors[0].reason)
     return "failed"
   }
-  commit({ status: "complete", requestCoverage: new Set(store.getState().session.map((session) => session.id)) })
+  commit({ status: "complete", requestCoverage: new Set(store.getState().session.filter((session) => !detachedChildDirectory(session.id, directory)).map((session) => session.id)) })
   return "complete"
 }
