@@ -366,6 +366,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': '對 {file} 的評論',
   'chat.message.context.chatQuote': '引用自先前的訊息',
   'chat.message.context.showQuoteSource': '在原始訊息中顯示',
+  'chat.message.context.jumpToUserMessage': '跳到使用者訊息',
   'chat.message.context.fileQuote': '來自 {file} 的選取內容',
   'chat.chatInput.chatQuoteContextRemove': '移除聊天引用',
   'chat.chatInput.contextPreview.edit': '編輯留言',

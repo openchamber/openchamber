@@ -366,6 +366,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': '{file} へのコメント',
   'chat.message.context.chatQuote': '以前のメッセージからの引用',
   'chat.message.context.showQuoteSource': '元のメッセージで表示',
+  'chat.message.context.jumpToUserMessage': 'ユーザーメッセージへ移動',
   'chat.message.context.fileQuote': '{file} からの選択',
   'chat.chatInput.chatQuoteContextRemove': 'チャット引用を削除',
   'chat.chatInput.contextPreview.edit': 'コメントを編集',

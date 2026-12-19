@@ -28,6 +28,13 @@ type FrameReport = ReturnType<typeof readHtmlRenderFrameMessage>;
 
 const BODY = '<p>Use <strong>bold</strong> text here.</p><p>fix it now</p><p>then fix it later</p>';
 
+const styleValue = (element: HappyElement | null | undefined, property: string): string | null => {
+    const style = element?.getAttribute('style');
+    if (!style) return null;
+    const match = new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+)`).exec(style);
+    return match?.[1]?.trim() ?? null;
+};
+
 const settle = () => new Promise((resolve) => setTimeout(resolve, 260));
 
 // Timers the page script schedules run only when the test moves the clock.
@@ -150,8 +157,8 @@ describe('the page bootstrap', () => {
         const stream = page.win.document.body.textContent ?? '';
         const start = stream.indexOf('then fix it') + 'then '.length;
         const marks = [
-            { id: 'a', anchor: { text: 'fix it', prefix: stream.slice(Math.max(0, start - 32), start), suffix: stream.slice(start + 6, start + 38), start }, focused: false },
-            { id: 'b', anchor: { text: 'not on the page', prefix: '', suffix: '', start: 0 }, focused: true },
+            { id: 'a', anchor: { text: 'fix it', prefix: stream.slice(Math.max(0, start - 32), start), suffix: stream.slice(start + 6, start + 38), start }, focused: false, number: 1, readOnly: false },
+            { id: 'b', anchor: { text: 'not on the page', prefix: '', suffix: '', start: 0 }, focused: true, readOnly: true },
         ];
 
         page.send(htmlRenderMarksMessage(marks));
@@ -169,6 +176,484 @@ describe('the page bootstrap', () => {
 
         page.send(htmlRenderMarksMessage([]));
         expect(page.highlights.get('oc-chat-quote')).toBeUndefined();
+        expect(page.win.document.querySelector('[data-oc-quote-capsules]')).toBeNull();
+    });
+
+    test('renders numbered draft capsules while history marks stay underline-only and invalid marks filter out', () => {
+        const page = mountPage(undefined, '<p>Use bold text here.</p><p>fix it now</p>');
+        const win = page.win;
+        Object.defineProperty(win.document.documentElement, 'clientWidth', { configurable: true, value: 400 });
+        const rects = new Map([
+            ['bold text', { left: 50, top: 40, width: 70, height: 20 }],
+            ['fix it now', { left: 30, top: 100, width: 90, height: 20 }],
+        ]);
+        Object.defineProperty(win.Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rects.get(this.toString());
+                return rect ? [new win.DOMRect(rect.left, rect.top, rect.width, rect.height)] : [];
+            },
+        });
+        Object.defineProperty(win.Range.prototype, 'getBoundingClientRect', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rects.get(this.toString());
+                return rect ? new win.DOMRect(rect.left, rect.top, rect.width, rect.height) : new win.DOMRect(0, 0, 0, 0);
+            },
+        });
+        const stream = win.document.body.textContent ?? '';
+        const anchorFor = (text: string) => {
+            const start = stream.indexOf(text);
+            return { text, prefix: stream.slice(Math.max(0, start - 32), start), suffix: stream.slice(start + text.length, start + text.length + 32), start };
+        };
+        const draft = { id: 'draft-a', anchor: anchorFor('bold text'), focused: false, number: 1, readOnly: false };
+        const sent = { id: 'sent-b', anchor: anchorFor('fix it now'), focused: false, readOnly: true };
+        const unresolved = { id: 'missing', anchor: { text: 'not here', prefix: '', suffix: '', start: 0 }, focused: false, readOnly: true };
+        const fractional = { id: 'fractional', anchor: anchorFor('bold text'), focused: false, number: 1.5, readOnly: true };
+        const draftWithoutNumber = { id: 'draft-no-number', anchor: anchorFor('bold text'), focused: false, readOnly: false };
+
+        expect(htmlRenderMarksMessage([draft]).marks[0]).toEqual({
+            id: 'draft-a', anchor: draft.anchor, focused: false, number: 1, readOnly: false,
+        });
+        expect(htmlRenderMarksMessage([sent]).marks[0]).toEqual({
+            id: 'sent-b', anchor: sent.anchor, focused: false, readOnly: true,
+        });
+        expect('number' in htmlRenderMarksMessage([sent]).marks[0]!).toBe(false);
+
+        page.send(htmlRenderMarksMessage([draft, sent, unresolved, fractional, draftWithoutNumber]));
+        page.send({
+            type: 'openchamber:html-render:marks',
+            marks: [
+                draft,
+                sent,
+                { id: 'bad-readonly', anchor: anchorFor('bold text'), focused: false, number: 4, readOnly: 'yes' },
+            ],
+        });
+
+        const overlay = win.document.querySelector('[data-oc-quote-capsules]');
+        expect(overlay?.className).toBe('oc-chat-quote-capsules');
+        const capsules = overlay?.querySelectorAll('.oc-chat-quote-capsule') ?? [];
+        expect(capsules).toHaveLength(1);
+        const draftCapsule = overlay?.querySelector('[data-oc-quote-capsule="draft-a"]');
+        expect(overlay?.querySelector('[data-oc-quote-capsule="sent-b"]')).toBeNull();
+        expect(styleValue(draftCapsule, 'left')).toBe('50px');
+        expect(styleValue(draftCapsule, 'top')).toBe('18px');
+        expect(styleValue(draftCapsule, 'width')).toBe('18px');
+        expect(draftCapsule?.textContent).toBe('1');
+        expect(draftCapsule?.querySelector('svg')).toBeNull();
+        expect(overlay?.querySelector('[data-oc-quote-capsule="missing"]')).toBeNull();
+        expect(overlay?.querySelector('[data-oc-quote-capsule="fractional"]')).toBeNull();
+        expect(overlay?.querySelector('[data-oc-quote-capsule="draft-no-number"]')).toBeNull();
+        expect(overlay?.querySelector('[data-oc-quote-capsule="bad-readonly"]')).toBeNull();
+        expect(page.highlights.get('oc-chat-quote')).toHaveLength(2);
+
+        const beforeCapsuleClick = page.reports.length;
+        draftCapsule?.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+        expect(page.reports.slice(beforeCapsuleClick).filter((report) => report?.kind === 'mark-click')).toEqual([
+            { kind: 'mark-click', id: 'draft-a', rect: { top: 40, left: 50, width: 70, height: 20 } },
+        ]);
+
+        const beforeHighlightClick = page.reports.length;
+        win.document.querySelector('p')?.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, clientX: 60, clientY: 50 }));
+        expect(page.reports.slice(beforeHighlightClick).filter((report) => report?.kind === 'mark-click')).toEqual([
+            { kind: 'mark-click', id: 'draft-a', rect: { top: 40, left: 50, width: 70, height: 20 } },
+        ]);
+
+        const beforeHistoryClick = page.reports.length;
+        win.document.querySelector('p')?.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, clientX: 60, clientY: 110 }));
+        expect(page.reports.slice(beforeHistoryClick).filter((report) => report?.kind === 'mark-click')).toEqual([
+            { kind: 'mark-click', id: 'sent-b', rect: { top: 100, left: 30, width: 90, height: 20 } },
+        ]);
+
+        page.send(htmlRenderMarksMessage([sent]));
+        expect(win.document.querySelector('[data-oc-quote-capsules]')).toBeNull();
+        expect(win.document.querySelectorAll('.oc-chat-quote-capsule')).toHaveLength(0);
+        expect(page.highlights.get('oc-chat-quote')).toHaveLength(1);
+
+        page.send(htmlRenderMarksMessage([]));
+        expect(win.document.querySelector('[data-oc-quote-capsules]')).toBeNull();
+        expect(win.document.querySelectorAll('.oc-chat-quote-capsule')).toHaveLength(0);
+        expect(page.highlights.get('oc-chat-quote')).toBeUndefined();
+    });
+
+    test('offsets page capsules that share a start point and clamps them to the page width', () => {
+        const page = mountPage(undefined, '<p>fix it now</p>');
+        const win = page.win;
+        Object.defineProperty(win, 'innerWidth', { configurable: true, value: 200 });
+        Object.defineProperty(win.document.documentElement, 'clientWidth', { configurable: true, value: 200 });
+        Object.defineProperty(win.Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                return this.toString() === 'fix it now'
+                    ? [new win.DOMRect(190, 50, 10, 20)]
+                    : [];
+            },
+        });
+        Object.defineProperty(win.Range.prototype, 'getBoundingClientRect', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                return this.toString() === 'fix it now'
+                    ? new win.DOMRect(190, 50, 10, 20)
+                    : new win.DOMRect(0, 0, 0, 0);
+            },
+        });
+        const stream = win.document.body.textContent ?? '';
+        const start = stream.indexOf('fix it now');
+        const anchor = { text: 'fix it now', prefix: stream.slice(Math.max(0, start - 32), start), suffix: stream.slice(start + 10, start + 42), start };
+        page.send(htmlRenderMarksMessage([
+            { id: 'one', anchor, focused: false, number: 1, readOnly: false },
+            { id: 'two', anchor, focused: false, number: 2, readOnly: false },
+        ]));
+        const first = win.document.querySelector('[data-oc-quote-capsule="one"]');
+        const second = win.document.querySelector('[data-oc-quote-capsule="two"]');
+        expect(styleValue(first, 'left')).toBe('160px');
+        expect(styleValue(second, 'left')).toBe('182px');
+        expect(styleValue(first, 'width')).toBe('18px');
+        expect(styleValue(second, 'width')).toBe('18px');
+    });
+
+    test('places page capsules off text line boxes on later lines and offsets duplicates safely', () => {
+        const page = mountPage(undefined, '<p>first line fills width</p><p>before fix it now after</p>');
+        const win = page.win;
+        Object.defineProperty(win, 'innerWidth', { configurable: true, value: 500 });
+        Object.defineProperty(win.document.documentElement, 'clientWidth', { configurable: true, value: 500 });
+        const firstLine = { left: 26, top: 40, width: 268, height: 20 };
+        const secondLine = { left: 26, top: 80, width: 268, height: 20 };
+        const selection = { left: 40, top: 80, width: 56, height: 20 };
+        const rectFor = (text: string) => {
+            if (text === 'first line fills width') return firstLine;
+            if (text === 'before fix it now after' || text === 'fix it now') return text === 'fix it now' ? selection : secondLine;
+            return null;
+        };
+        Object.defineProperty(win.Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rectFor(this.toString());
+                return rect ? [new win.DOMRect(rect.left, rect.top, rect.width, rect.height)] : [];
+            },
+        });
+        Object.defineProperty(win.Range.prototype, 'getBoundingClientRect', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rectFor(this.toString());
+                return rect ? new win.DOMRect(rect.left, rect.top, rect.width, rect.height) : new win.DOMRect(0, 0, 0, 0);
+            },
+        });
+        const stream = win.document.body.textContent ?? '';
+        const start = stream.indexOf('fix it now');
+        const anchor = { text: 'fix it now', prefix: stream.slice(Math.max(0, start - 32), start), suffix: stream.slice(start + 10, start + 42), start };
+        page.send(htmlRenderMarksMessage([
+            { id: 'first', anchor, focused: false, number: 1, readOnly: false },
+            { id: 'second', anchor, focused: false, number: 2, readOnly: false },
+        ]));
+        const first = win.document.querySelector('[data-oc-quote-capsule="first"]');
+        const second = win.document.querySelector('[data-oc-quote-capsule="second"]');
+        expect(styleValue(first, 'left')).toBe('40px');
+        expect(styleValue(first, 'top')).toBe('104px');
+        expect(styleValue(second, 'left')).toBe('62px');
+        expect(styleValue(second, 'top')).toBe('104px');
+        expect(parseFloat(styleValue(first, 'left') ?? '0')).toBeLessThan(400);
+        expect(parseFloat(styleValue(second, 'left') ?? '0')).toBeLessThan(400);
+        const capsuleRect = (element: HappyElement | null, width: number) => ({
+            left: parseFloat(styleValue(element, 'left') ?? '0'),
+            top: parseFloat(styleValue(element, 'top') ?? '0'),
+            width,
+            height: 18,
+        });
+        for (const capsule of [capsuleRect(first, 18), capsuleRect(second, 18)]) {
+            for (const line of [firstLine, secondLine]) {
+                expect(
+                    capsule.left < line.left + line.width
+                    && capsule.left + capsule.width > line.left
+                    && capsule.top < line.top + line.height
+                    && capsule.top + capsule.height > line.top,
+                ).toBe(false);
+            }
+        }
+    });
+
+    test('uses each mark range start element direction in mixed-direction pages', () => {
+        const page = mountPage(undefined, '<p style="direction:ltr">before left quote after</p><p style="direction:rtl">before right quote after</p>');
+        const win = page.win;
+        win.document.body.style.direction = 'rtl';
+        Object.defineProperty(win, 'innerWidth', { configurable: true, value: 420 });
+        Object.defineProperty(win.document.documentElement, 'clientWidth', { configurable: true, value: 420 });
+        const rects = new Map<string, { left: number; top: number; width: number; height: number }>([
+            ['before left quote after', { left: 30, top: 40, width: 300, height: 20 }],
+            ['before right quote after', { left: 30, top: 90, width: 300, height: 20 }],
+            ['left quote', { left: 60, top: 40, width: 60, height: 20 }],
+            ['right quote', { left: 250, top: 90, width: 60, height: 20 }],
+        ]);
+        Object.defineProperty(win.Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rects.get(this.toString());
+                return rect ? [new win.DOMRect(rect.left, rect.top, rect.width, rect.height)] : [];
+            },
+        });
+        Object.defineProperty(win.Range.prototype, 'getBoundingClientRect', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rects.get(this.toString());
+                return rect ? new win.DOMRect(rect.left, rect.top, rect.width, rect.height) : new win.DOMRect(0, 0, 0, 0);
+            },
+        });
+        const stream = win.document.body.textContent ?? '';
+        const anchorFor = (text: string) => {
+            const start = stream.indexOf(text);
+            return { text, prefix: stream.slice(Math.max(0, start - 32), start), suffix: stream.slice(start + text.length, start + text.length + 32), start };
+        };
+        page.send(htmlRenderMarksMessage([
+            { id: 'ltr', anchor: anchorFor('left quote'), focused: false, number: 1, readOnly: false },
+            { id: 'rtl', anchor: anchorFor('right quote'), focused: false, number: 2, readOnly: false },
+        ]));
+        expect(styleValue(win.document.querySelector('[data-oc-quote-capsule="ltr"]'), 'left')).toBe('60px');
+        expect(styleValue(win.document.querySelector('[data-oc-quote-capsule="ltr"]'), 'top')).toBe('18px');
+        expect(styleValue(win.document.querySelector('[data-oc-quote-capsule="rtl"]'), 'left')).toBe('292px');
+        expect(styleValue(win.document.querySelector('[data-oc-quote-capsule="rtl"]'), 'top')).toBe('68px');
+    });
+
+    test('recomputes capsules on resize and layout attributes and after body replacement', async () => {
+        const page = mountPage(undefined, '<p>before fix it now after</p>');
+        const win = page.win;
+        let rect = { left: 40, top: 40, width: 60, height: 20 };
+        const rectFor = (text: string) => {
+            if (text === 'fix it now') return rect;
+            if (text === 'before fix it now after') return { left: 26, top: rect.top, width: 260, height: 20 };
+            return null;
+        };
+        Object.defineProperty(win, 'innerWidth', { configurable: true, value: 340 });
+        Object.defineProperty(win.document.documentElement, 'clientWidth', { configurable: true, value: 340 });
+        Object.defineProperty(win.Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const found = rectFor(this.toString());
+                return found ? [new win.DOMRect(found.left, found.top, found.width, found.height)] : [];
+            },
+        });
+        Object.defineProperty(win.Range.prototype, 'getBoundingClientRect', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const found = rectFor(this.toString());
+                return found ? new win.DOMRect(found.left, found.top, found.width, found.height) : new win.DOMRect(0, 0, 0, 0);
+            },
+        });
+        const stream = win.document.body.textContent ?? '';
+        const start = stream.indexOf('fix it now');
+        const anchor = { text: 'fix it now', prefix: stream.slice(Math.max(0, start - 32), start), suffix: stream.slice(start + 10, start + 42), start };
+        page.send(htmlRenderMarksMessage([{ id: 'mark', anchor, focused: false, number: 1, readOnly: false }]));
+        expect(styleValue(win.document.querySelector('[data-oc-quote-capsule="mark"]'), 'top')).toBe('18px');
+
+        rect = { left: 40, top: 100, width: 60, height: 20 };
+        win.dispatchEvent(new win.Event('resize'));
+        await settle();
+        expect(styleValue(win.document.querySelector('[data-oc-quote-capsule="mark"]'), 'top')).toBe('78px');
+
+        rect = { left: 40, top: 140, width: 60, height: 20 };
+        win.document.querySelector('p')?.setAttribute('class', 'expanded');
+        await settle();
+        expect(styleValue(win.document.querySelector('[data-oc-quote-capsule="mark"]'), 'top')).toBe('118px');
+
+        const newBody = win.document.createElement('body');
+        newBody.innerHTML = '<p>before fix it now after</p>';
+        win.document.documentElement.replaceChild(newBody, win.document.body);
+        await settle();
+        expect(win.document.querySelectorAll('[data-oc-quote-capsules]')).toHaveLength(1);
+        expect(styleValue(win.document.querySelector('[data-oc-quote-capsule="mark"]'), 'top')).toBe('118px');
+    });
+
+    test('keeps separate page marks from overlapping when their candidates share a fallback area', () => {
+        const page = mountPage(undefined, '<p>first line fills width</p><p>before alpha beta after</p><p>third line fills width</p>');
+        const win = page.win;
+        Object.defineProperty(win, 'innerWidth', { configurable: true, value: 140 });
+        Object.defineProperty(win.document.documentElement, 'clientWidth', { configurable: true, value: 140 });
+        const rects = new Map<string, { left: number; top: number; width: number; height: number }>([
+            ['first line fills width', { left: 26, top: 40, width: 100, height: 20 }],
+            ['before alpha beta after', { left: 26, top: 64, width: 100, height: 20 }],
+            ['third line fills width', { left: 26, top: 88, width: 100, height: 20 }],
+            ['alpha', { left: 26, top: 64, width: 30, height: 20 }],
+            ['beta', { left: 30, top: 64, width: 30, height: 20 }],
+        ]);
+        Object.defineProperty(win.Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rects.get(this.toString());
+                return rect ? [new win.DOMRect(rect.left, rect.top, rect.width, rect.height)] : [];
+            },
+        });
+        Object.defineProperty(win.Range.prototype, 'getBoundingClientRect', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rects.get(this.toString());
+                return rect ? new win.DOMRect(rect.left, rect.top, rect.width, rect.height) : new win.DOMRect(0, 0, 0, 0);
+            },
+        });
+        const stream = win.document.body.textContent ?? '';
+        const anchorFor = (text: string) => {
+            const start = stream.indexOf(text);
+            return { text, prefix: stream.slice(Math.max(0, start - 32), start), suffix: stream.slice(start + text.length, start + text.length + 32), start };
+        };
+        page.send(htmlRenderMarksMessage([
+            { id: 'one', anchor: anchorFor('alpha'), focused: false, number: 1, readOnly: false },
+            { id: 'two', anchor: anchorFor('beta'), focused: false, number: 2, readOnly: false },
+        ]));
+        const first = win.document.querySelector('[data-oc-quote-capsule="one"]');
+        const second = win.document.querySelector('[data-oc-quote-capsule="two"]');
+        expect(first).not.toBeNull();
+        expect(second).not.toBeNull();
+        const placed = [first, second].map((element) => ({
+            left: parseFloat(styleValue(element, 'left') ?? '0'),
+            top: parseFloat(styleValue(element, 'top') ?? '0'),
+            width: parseFloat(styleValue(element, 'width') ?? '0'),
+            height: 18,
+        }));
+        const [a, b] = placed;
+        expect(a!.left < b!.left + b!.width && a!.left + a!.width > b!.left
+            && a!.top < b!.top + b!.height && a!.top + a!.height > b!.top).toBe(false);
+        expect(placed.every((rect) => rect.left >= 0 && rect.left + rect.width <= 140 && rect.top >= 0)).toBe(true);
+    });
+
+    test('keeps page capsules inside the page when the first line starts near the top', () => {
+        const page = mountPage(undefined, '<p>before quoted text after</p>');
+        const win = page.win;
+        Object.defineProperty(win, 'innerWidth', { configurable: true, value: 120 });
+        Object.defineProperty(win.document.documentElement, 'clientWidth', { configurable: true, value: 120 });
+        const rects = new Map<string, { left: number; top: number; width: number; height: number }>([
+            ['before quoted text after', { left: 10, top: 10, width: 108, height: 20 }],
+            ['quoted text', { left: 40, top: 10, width: 50, height: 20 }],
+        ]);
+        Object.defineProperty(win.Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rects.get(this.toString());
+                return rect ? [new win.DOMRect(rect.left, rect.top, rect.width, rect.height)] : [];
+            },
+        });
+        Object.defineProperty(win.Range.prototype, 'getBoundingClientRect', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rects.get(this.toString());
+                return rect ? new win.DOMRect(rect.left, rect.top, rect.width, rect.height) : new win.DOMRect(0, 0, 0, 0);
+            },
+        });
+        const stream = win.document.body.textContent ?? '';
+        const start = stream.indexOf('quoted text');
+        const anchor = { text: 'quoted text', prefix: stream.slice(Math.max(0, start - 32), start), suffix: stream.slice(start + 11, start + 43), start };
+        page.send(htmlRenderMarksMessage([{ id: 'top-mark', anchor, focused: false, number: 1, readOnly: false }]));
+        const capsule = win.document.querySelector('[data-oc-quote-capsule="top-mark"]');
+        expect(capsule).not.toBeNull();
+        expect(styleValue(capsule, 'left')).toBe('40px');
+        expect(styleValue(capsule, 'top')).toBe('34px');
+        expect(parseFloat(styleValue(capsule, 'top') ?? '-1')).toBeGreaterThanOrEqual(0);
+    });
+
+    test('keeps a page capsule in bounds when full-width lines fill the content', () => {
+        const lineCount = 37;
+        const body = Array.from({ length: lineCount }, (_, index) => (
+            `<p>${index === 18 ? 'before fix it now after' : `line ${index}`}</p>`
+        )).join('');
+        const page = mountPage(undefined, body);
+        const win = page.win;
+        Object.defineProperty(win, 'innerWidth', { configurable: true, value: 300 });
+        Object.defineProperty(win.document.documentElement, 'clientWidth', { configurable: true, value: 300 });
+        Object.defineProperty(win.document.documentElement, 'scrollHeight', { configurable: true, value: 800 });
+        Object.defineProperty(win.document.documentElement, 'clientHeight', { configurable: true, value: 300 });
+        const rectFor = (text: string) => {
+            if (text === 'fix it now') return { left: 40, top: 396, width: 60, height: 20 };
+            if (text === 'before fix it now after') return { left: 0, top: 396, width: 300, height: 18 };
+            const match = /^line (\d+)$/.exec(text);
+            return match ? { left: 0, top: Number(match[1]) * 22, width: 300, height: 18 } : null;
+        };
+        Object.defineProperty(win.Range.prototype, 'getClientRects', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rectFor(this.toString());
+                return rect ? [new win.DOMRect(rect.left, rect.top, rect.width, rect.height)] : [];
+            },
+        });
+        Object.defineProperty(win.Range.prototype, 'getBoundingClientRect', {
+            configurable: true,
+            value: function(this: HappyRange) {
+                const rect = rectFor(this.toString());
+                return rect ? new win.DOMRect(rect.left, rect.top, rect.width, rect.height) : new win.DOMRect(0, 0, 0, 0);
+            },
+        });
+        const stream = win.document.body.textContent ?? '';
+        const start = stream.indexOf('fix it now');
+        const anchor = { text: 'fix it now', prefix: stream.slice(Math.max(0, start - 32), start), suffix: stream.slice(start + 10, start + 42), start };
+        page.send(htmlRenderMarksMessage([{ id: 'dense', anchor, focused: false, number: 1, readOnly: false }]));
+        const capsule = win.document.querySelector('[data-oc-quote-capsule="dense"]');
+        expect(capsule).not.toBeNull();
+        const left = parseFloat(styleValue(capsule, 'left') ?? '-1');
+        const top = parseFloat(styleValue(capsule, 'top') ?? '-1');
+        expect(left).toBeGreaterThanOrEqual(0);
+        expect(left + 18).toBeLessThanOrEqual(300);
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(top + 18).toBeLessThanOrEqual(800);
+    });
+
+    test('a visible number changes neither what a selection captures nor where its quote is found', async () => {
+        const page = mountPage(undefined, '<p>intro words</p><p>same end</p><p>same end</p>');
+        const { win } = page;
+        Object.defineProperty(win.Range.prototype, 'getClientRects', { value: () => [new win.DOMRect(20, 60, 80, 20)] });
+        page.send(htmlRenderMarksMessage([
+            { id: 'draft', anchor: { text: 'intro', prefix: '', suffix: '', start: 0 }, focused: false, number: 12, readOnly: false },
+        ]));
+        expect(win.document.querySelector('[data-oc-quote-capsule="draft"]')?.textContent).toBe('12');
+
+        const second = win.document.querySelectorAll('p')[2].firstChild!;
+        const range = win.document.createRange();
+        range.setStart(second, 0);
+        range.setEnd(second, 'same end'.length);
+        win.getSelection()?.addRange(range);
+        win.document.dispatchEvent(new win.MouseEvent('mouseup', { bubbles: true }));
+        await settle();
+        const report = page.reports.filter((item) => item?.kind === 'selection').at(-1);
+        if (report?.kind !== 'selection' || !report.anchor) throw new Error('no captured quote');
+        const { anchor } = report;
+        expect(anchor).toEqual({ text: 'same end', prefix: 'intro wordssame end', suffix: '', start: 19 });
+
+        const expectSecond = (found: HappyRange[] | undefined) => {
+            expect(found).toHaveLength(1);
+            expect(found?.[0].startContainer === second).toBe(true);
+        };
+        page.send(htmlRenderRevealMessage(anchor));
+        expectSecond(page.highlights.get('oc-chat-quote-flash'));
+
+        page.send(htmlRenderMarksMessage([{ id: 'sent', anchor, focused: false, readOnly: true }]));
+        expect(win.document.querySelector('[data-oc-quote-capsules]')).toBeNull();
+        expectSecond(page.highlights.get('oc-chat-quote'));
+        page.send(htmlRenderRevealMessage(anchor));
+        expectSecond(page.highlights.get('oc-chat-quote-flash'));
+    });
+
+    test('an update far from the quote measures only the quoted line', async () => {
+        const body = Array.from({ length: 400 }, (_, index) => `<p>paragraph ${index}</p>`).join('');
+        const page = mountPage(undefined, body);
+        const { win } = page;
+        win.document.querySelectorAll('p').forEach((paragraph, index) => {
+            paragraph.getBoundingClientRect = () => new win.DOMRect(0, index * 40, 300, 20);
+        });
+        const measured: string[] = [];
+        Object.defineProperty(win.Range.prototype, 'getClientRects', {
+            value: function (this: HappyRange) {
+                const text = this.toString();
+                measured.push(text);
+                return [new win.DOMRect(0, Number(text.split(' ')[1]) * 40, 300, 20)];
+            },
+        });
+        page.send(htmlRenderMarksMessage([
+            { id: 'draft', anchor: { text: 'paragraph 3', prefix: 'paragraph 2', suffix: 'paragraph 4', start: 33 }, focused: false, number: 1, readOnly: false },
+        ]));
+        expect(win.document.querySelector('[data-oc-quote-capsule="draft"]')).not.toBeNull();
+        expect(measured).not.toContain('paragraph 200');
+        await settle();
+
+        measured.length = 0;
+        win.document.querySelectorAll('p')[390].setAttribute('class', 'live');
+        await settle();
+        expect(measured.length).toBeGreaterThan(0);
+        expect([...new Set(measured)]).toEqual(['paragraph 3']);
     });
 
     test('flashes a quote the host asks to reveal', () => {

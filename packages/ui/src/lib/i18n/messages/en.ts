@@ -365,6 +365,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': 'Comment on {file}',
   'chat.message.context.chatQuote': 'Quoted from an earlier message',
   'chat.message.context.showQuoteSource': 'Show in the original message',
+  'chat.message.context.jumpToUserMessage': 'Jump to the user message',
   'chat.message.context.fileQuote': 'Selection from {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Remove chat quotes',
   'chat.chatInput.contextPreview.edit': 'Edit comment',

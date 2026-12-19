@@ -366,6 +366,7 @@ export const dict: LocaleDictionary = {
   'chat.message.context.codeCommentFile': 'Commentaire sur {file}',
   'chat.message.context.chatQuote': 'Citation d’un message précédent',
   'chat.message.context.showQuoteSource': 'Afficher dans le message original',
+  'chat.message.context.jumpToUserMessage': 'Aller au message utilisateur',
   'chat.message.context.fileQuote': 'Sélection de {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Supprimer les citations du chat',
   'chat.chatInput.contextPreview.edit': 'Modifier le commentaire',

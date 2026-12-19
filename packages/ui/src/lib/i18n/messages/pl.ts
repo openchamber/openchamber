@@ -366,6 +366,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': 'Komentarz do {file}',
   'chat.message.context.chatQuote': 'Cytat z wcześniejszej wiadomości',
   'chat.message.context.showQuoteSource': 'Pokaż w oryginalnej wiadomości',
+  'chat.message.context.jumpToUserMessage': 'Przejdź do wiadomości użytkownika',
   'chat.message.context.fileQuote': 'Zaznaczenie z {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Usuń cytaty z czatu',
   'chat.chatInput.contextPreview.edit': 'Edytuj komentarz',
