@@ -53,7 +53,7 @@ export const createOnceDelivery = ({ store, dueMsOf, maxAttempts = MAX_ATTEMPTS,
 
   const consume = async (projectID: string, task: ScheduledTask) => {
     try {
-      const consumed = await store.upsertScheduledTask(projectID, { ...task, enabled: false, state: { ...task.state, nextRunAt: undefined } });
+      const consumed = await store.upsertScheduledTask(projectID, { ...task, enabled: false, state: { ...task.state, nextRunAt: undefined } }, { consumedOnce: true });
       remember(projectID, consumed.task);
       return consumed.task || task;
     } catch (consumeError) {

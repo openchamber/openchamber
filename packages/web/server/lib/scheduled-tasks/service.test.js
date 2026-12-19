@@ -765,3 +765,23 @@ describe('scheduled-task model check', () => {
     expect(readModelCatalog).toHaveBeenCalledWith('/worktree');
   });
 });
+
+describe('scheduled-task access for a paired machine', () => {
+  it('allows a task enabled here and refuses a loop task that another machine owns', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'oc-peer-access-'));
+    try {
+      const store = createProjectConfigRuntime({ fsPromises: await import('fs/promises'), path, projectsDirPath: root });
+      const foreign = { ...loopTask, loopFile: undefined, runsOn: 'device_a' };
+      await writeFile(store.resolveProjectConfigPath('project-test'), JSON.stringify({ scheduledTasks: [
+        { ...foreign, id: 'enabled-here' }, { ...foreign, id: 'paused', enabled: false }, { ...loopTask, id: 'adopted', runsOn: 'device_a' },
+      ] }), 'utf8');
+      const { service } = createService({ projectConfigRuntime: store });
+      const access = (id) => service.assertPeerAccess('project-test', id, undefined, async () => true);
+      await expect(access('enabled-here')).resolves.toBeUndefined();
+      await expect(access('paused')).rejects.toMatchObject({ statusCode: 409 });
+      await expect(access('adopted')).rejects.toMatchObject({ statusCode: 409 });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
