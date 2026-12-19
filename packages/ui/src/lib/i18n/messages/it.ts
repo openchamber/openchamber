@@ -3750,6 +3750,8 @@ export const dict = {
   'walkthrough.export.menuAria': "Esporta walkthrough",
   'walkthrough.blocked.noModel.title': "Nessun modello piccolo disponibile",
   'walkthrough.blocked.noModel.description': "Accedi a un provider di modelli per generare una revisione.",
+  'walkthrough.blocked.trustRequired.title': "Cartella non attendibile",
+  'walkthrough.blocked.trustRequired.description': "OpenChamber non può leggere i modelli in {directory} finché non ne approvi la configurazione. Approva la cartella e riprova.",
   'walkthrough.blocked.emptyDiff.title': "Niente da esaminare",
   'walkthrough.blocked.emptyDiff.description': "Non ci sono ancora modifiche in questo ambito.",
   'walkthrough.blocked.contextTooSmall.title': "Questo diff è troppo grande per il modello corrente",

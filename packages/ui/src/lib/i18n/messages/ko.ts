@@ -1682,6 +1682,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': '워크스루 내보내기',
   'walkthrough.blocked.noModel.title': '사용할 수 있는 스몰 모델이 없습니다',
   'walkthrough.blocked.noModel.description': '리뷰를 생성하려면 모델 제공자에 로그인하세요.',
+  'walkthrough.blocked.trustRequired.title': '폴더 신뢰 필요',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber는 {directory} 의 구성을 신뢰할 때까지 모델을 읽을 수 없습니다. 폴더를 신뢰한 후 다시 확인하세요.',
   'walkthrough.blocked.emptyDiff.title': '리뷰할 내용이 없습니다',
   'walkthrough.blocked.emptyDiff.description': '이 범위에는 아직 변경 사항이 없습니다.',
   'walkthrough.blocked.contextTooSmall.title': '이 diff는 현재 모델에 너무 큽니다',

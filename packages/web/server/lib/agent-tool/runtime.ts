@@ -29,7 +29,7 @@ import {
 } from '../openchamber-control/actions.js';
 import { WORKFLOW_PARAMETER_PROPERTIES } from './workflow-guide.js';
 import { toolNamespaces, cardTool } from './card-tools.js';
-import { FETCH_WHEN_SERVER_ANSWERS, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
+import { FETCH_WHEN_SERVER_ANSWERS, MODEL_REQUEST_HOOKS, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
 import { SCHEDULE_ONLY_PARAMETER_NAMES, SCHEDULE_PARAMETER_NAMES, SCHEDULE_PARAMETER_OVERRIDES, SCHEDULE_FIELD_PROPERTIES } from './schedule-parameters.js';
 import {
   isAgentPrompt,
@@ -702,7 +702,7 @@ ${entries.join('')}    })${includeRender || includeSecret ? `
       followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
         .catch((error) => console.warn("[openchamber-agent-tool] stopped following the user's prompts:", error?.message ?? error))
     }` : ''}${includeKnowledge ? `
-    for (const name of ["context", "compaction", "generate"]) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}
+    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}
   },
 }
 `;

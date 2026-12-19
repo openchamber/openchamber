@@ -15,6 +15,7 @@ interface ErrorPayload {
   error?: unknown;
   code?: unknown;
   model?: unknown;
+  directory?: unknown;
   requiredChars?: unknown;
   availableChars?: unknown;
 }
@@ -34,6 +35,7 @@ const throwFromResponse = async (response: Response, fallback: string): Promise<
   throw new WalkthroughError(typeof payload?.error === 'string' ? payload.error : fallback, {
     code: typeof payload?.code === 'string' ? (payload.code as WalkthroughError['code']) : undefined,
     model: (payload?.model as WalkthroughResult['model']) ?? undefined,
+    directory: typeof payload?.directory === 'string' ? payload.directory : undefined,
     requiredChars: typeof payload?.requiredChars === 'number' ? payload.requiredChars : undefined,
     availableChars: typeof payload?.availableChars === 'number' ? payload.availableChars : undefined,
   });

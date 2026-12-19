@@ -37,6 +37,18 @@ preferences are inputs to these owners.
   session during the wait never sends that session's unfinished draft. The
   first draft keeps its text; nothing is sent until the user presses Enter
   again (#8013).
+- A draft has one send or queue write in preparation at a time. A second Enter
+  or Send in it is ignored from before the pending-input, attachment and
+  held-file waits until the draft is taken (#8939). Waits resume through
+  `submitComposerRef` or `queueComposerRef` inside the same preparation. A send
+  that becomes a queue write, or a queued command that becomes a send, ends its
+  preparation right before the handoff, or the other side would ignore it. Another draft prepares and sends on its own, and so
+  does each queued row's Send. Command work that runs after the draft was
+  taken holds nothing.
+- A preset that arrives while its draft is being prepared, from a starter or a
+  ready Start and Send, goes into the composer text. The waiting send takes it
+  along if it has not read the draft yet; otherwise it stays for the user.
+  Repeating the preset already in preparation does nothing.
 - Abort prompt ownership follows the session being left. Abort acknowledgement
   and shortcut reach belong to controls; file-drop eligibility belongs to drop.
 
@@ -265,6 +277,15 @@ A send admits each hidden part with its own request before the prompt, so a fail
 Their identity lasts for the composer lifetime while the closure updates with
 the latest render. Calling one during render can observe the previous closure;
 event-time draft reads use the live text store or editor.
+
+### Why the submit guard is per draft and not per composer
+
+The composer stays mounted when the user opens another session, so one lock for
+the whole composer swallowed an explicit Send in B while A waited for a file.
+The guard is a ref because a second Enter can arrive before a render, and
+`pendingFirstSend` covers only a new session's first message. A preset does not
+wait for its turn: it already carries the draft's text, so sending it after the
+first send would deliver that text twice.
 
 ### Why hooks and render helpers share the composer instance
 

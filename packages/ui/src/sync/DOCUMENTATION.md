@@ -1366,7 +1366,19 @@ children would read as their deletion and clear their tabs, folders and drafts.
   listed child of a collapsed row (its chevron; children that fail the row's
   filter are not inserted). The open session's ancestors and subtree, and every
   live (busy or blocking) session with its ancestors, are held too. Records
-  loaded for this demand are evicted once nothing above needs them. Whether a
+  loaded for this demand are evicted once nothing above needs them. A directory
+  bootstrap holds the window while it reads its active and open children back,
+  with the same count the whole-set holds below take (`session-children-hold.ts`).
+  Its children are usually not live yet when it reads them, and
+  without the hold a sidebar build in between whose rows do not show their
+  parent (a later page of its list, In work turned off) evicts them, so
+  the bootstrap fails with "Active child record unavailable" on every load. The
+  hold ends without an eviction pass of its own, so the children usually stay
+  until the status commit (or a stream event) makes them live; a pass that lands
+  first only costs a second read once they are, and a pass the hold made wait
+  runs at the next trigger (a sidebar build, a change of the open session, of
+  the busy sessions or of pending requests).
+  Whether a
   collapsed row already shows a child is read from the held records, the same
   way for the load and for the eviction: when the load judged by the map and
   the eviction by the record, a held record whose archived state disagreed with
@@ -1743,7 +1755,7 @@ OpenCode keeps `time.viewed` monotone, so marking a session unread cannot lower 
 
 ### Viewed sessions and surface attention
 
-A turn that ends in the selected session counts as seen only while the user can see this surface; otherwise the session stays unread. `viewed-sessions.ts` watches the sessions on screen (the selected one and those shown in side panels) and marks one seen when its record turns unread while it is viewed. `lib/surfaceAttention.ts` owns that answer. Web, desktop, and mobile use document focus; on web and desktop, `App.tsx` also marks the selected session viewed when the window regains focus. A VS Code webview document's focus does not track what the user sees: it loses focus whenever the code editor takes it while the chat stays on screen, and it can keep focus while VS Code is in the background. There the extension host reports window focus and webview visibility (`viewerStateChanged`); once a report arrives it replaces document focus, and `VSCodeApp` marks the selected session viewed whenever a report says the webview is seen again. `session-unread.ts` also keeps, for the visit in progress, the watermark from before it (`readVisitBaseline`); the chat list ends the visit when attention leaves or the session closes.
+A turn that ends in the selected session counts as seen only while the user can see this surface; otherwise the session stays unread. `viewed-sessions.ts` watches the sessions on screen (the selected one and those shown in side panels) and marks one seen when its record turns unread while it is viewed. `lib/surfaceAttention.ts` owns that answer. Web, desktop, and mobile use document focus; on web and desktop, `App.tsx` also marks the selected session viewed when the window regains focus. A VS Code webview document's focus does not track what the user sees: it loses focus whenever the code editor takes it while the chat stays on screen, and it can keep focus while VS Code is in the background. There the extension host reports window focus and webview visibility (`viewerStateChanged`); once a report arrives it replaces document focus, and `VSCodeApp` marks the selected session viewed whenever a report says the webview is seen again. `session-unread.ts` also keeps, for the visit in progress, the watermark from before it (`readVisitBaseline`); for an unviewed fork (`session.fork` set and no `time.viewed`), it falls back to `time.created` instead of `0` so copied history does not read as unread. The chat list ends the visit when attention leaves or the session closes.
 
 Opening a new-session draft clears the main chat's view before publishing the draft. The window can stay focused while the previous session is out of sight, so focus alone cannot mark its reply read or suppress its request toasts. Side panels keep their own view registrations.
 

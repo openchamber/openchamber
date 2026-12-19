@@ -650,7 +650,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             usesSubtaskTemplate ? defaults.subtask : defaults[event],
           );
 
-          const variables = await buildTemplateVariables(payload, sessionId, source);
+          const variables = await buildTemplateVariables(payload, sessionId, source, completionTemplate);
           sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
 
           let lastMessage = extractLastMessageText(payload);
@@ -741,7 +741,11 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         let errorText = '';
 
         try {
-          const variables = await buildTemplateVariables(payload, sessionId, source);
+          const errorTemplate = withTemplateDefaults(
+            templateOf(jsonField(settings.notificationTemplates, 'error')),
+            defaultNotificationTemplates(localeOf(settings.locale)).error,
+          );
+          const variables = await buildTemplateVariables(payload, sessionId, source, errorTemplate);
           sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
           let lastMessage = extractLastMessageText(payload);
           if (!lastMessage) {
@@ -754,10 +758,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           });
           errorText = variables.last_message;
 
-          const errorTemplate = withTemplateDefaults(
-            templateOf(jsonField(settings.notificationTemplates, 'error')),
-            defaultNotificationTemplates(localeOf(settings.locale)).error,
-          );
           const resolvedTitle = resolveNotificationTemplate(errorTemplate.title, variables);
           const resolvedBody = resolveNotificationTemplate(errorTemplate.message, variables);
           if (resolvedTitle) title = resolvedTitle;
@@ -845,15 +845,14 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         let sessionName = '';
 
         try {
-          const variables = await buildTemplateVariables(payload, formSessionId, source);
-          sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
-          variables.last_message = questionText || header || '';
-
           const templates = settings.notificationTemplates;
           const questionTemplate = withTemplateDefaults(
             templateOf(jsonField(templates, 'question')),
             defaultNotificationTemplates(localeOf(settings.locale)).question,
           );
+          const variables = await buildTemplateVariables(payload, formSessionId, source, questionTemplate);
+          sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
+          variables.last_message = questionText || header || '';
 
           const resolvedTitle = resolveNotificationTemplate(questionTemplate.title, variables);
           const resolvedBody = resolveNotificationTemplate(questionTemplate.message, variables);
@@ -967,16 +966,15 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         let sessionName = '';
 
         try {
-          const variables = await buildTemplateVariables(payload, sessionId, source);
-          sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
-          variables.last_message = fallbackMessage;
-
           const templates = settings.notificationTemplates;
           const questionDefaults = defaultNotificationTemplates(localeOf(settings.locale)).question;
           const questionTemplate = withTemplateDefaults(
             templateOf(jsonField(templates, 'question')),
             { ...questionDefaults, title: texts.permissionTitle },
           );
+          const variables = await buildTemplateVariables(payload, sessionId, source, questionTemplate);
+          sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
+          variables.last_message = fallbackMessage;
 
           const resolvedTitle = resolveNotificationTemplate(questionTemplate.title, variables);
           const resolvedBody = resolveNotificationTemplate(questionTemplate.message, variables);

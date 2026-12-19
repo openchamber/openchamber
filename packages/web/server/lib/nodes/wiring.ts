@@ -72,6 +72,7 @@ import { createNodeRegistry } from './registry.js';
 import { createMachineWork, MACHINE_ACTIONS } from './machine-work.js';
 import { createOutboxReader } from './outbox-reader.js';
 import { nodeKeyOf } from './paths.js';
+import { machineProjectName } from './project-name.js';
 import { projectDelegatedEvent, projectDelegatedParent } from './projection.js';
 import { createResultDelivery } from './result-delivery.js';
 import type { WorkflowAgentResults } from './result-delivery.js';
@@ -154,6 +155,7 @@ interface ActiveMachines {
   hostPageLimit: (limit: number) => number;
   mergeSessionList: <Payload>(payload: Payload, limit?: number, machineId?: string) => Promise<Payload | unknown[] | MergedSessionList>;
   remoteFetch: (remoteKey: string) => ReturnType<ReturnType<typeof createSpaceFetch>> | null;
+  projectNameOf: (remoteKey: string, directory: string) => Promise<string>;
   gatePush: ReturnType<typeof createTurnPushGate>;
   machineWork: MachineWork;
   hubCallerOf: (req: IncomingMessage) => Promise<HubCaller | null>;
@@ -167,6 +169,7 @@ export const machineAwareHostLimit = (limit: number) => active?.hostPageLimit(li
 
 export const mergeMachineSessions = <Payload,>(payload: Payload, limit?: number, machineId?: string) => (active ? active.mergeSessionList(payload, limit, machineId) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
+export const nameMachineProject = (remoteKey: string, directory: string) => active?.projectNameOf(remoteKey, directory) ?? machineProjectName([], async () => [], directory);
 export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind, replyId: string | null) => (active ? active.gatePush(sessionId, remoteKey, stamp, kind, replyId) : pushNow);
 export const identifyHubCaller = (req: IncomingMessage) => active?.hubCallerOf(req) ?? Promise.resolve(null);
 export const machineOutbox = () => active?.outbox ?? null;
@@ -631,6 +634,10 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     remoteFetch: (remoteKey) => {
       const nodeId = nodeIdOfUpstreamKey(remoteKey);
       return nodeId ? nodeFetch(nodeId) : null;
+    },
+    projectNameOf: async (remoteKey, directory) => {
+      const nodeId = nodeIdOfUpstreamKey(remoteKey);
+      return machineProjectName(nodeId ? host.liveOf(nodeId).projects ?? [] : [], hubProjects.read, directory);
     },
     gatePush,
     machineWork: { route: (action, input, contextDirectory, options, here) => machineWorkRouter.route(action, input, { contextSessionId: options.contextSessionId ?? null, contextDirectory: z.string().min(1).safeParse(contextDirectory).data ?? null }, here), reserveSlot },

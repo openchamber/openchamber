@@ -53,8 +53,11 @@ OpenCode access.
 - Reasoning shown inside an answer is its own hit and never part of the
   answer's matches, also when it is drawn as plain text with collapsible
   thinking off. Hoisted step text is a copy and never a row of its step.
-- A match inside a box with its own scroll scrolls that box first; a match a
-  collapsed prompt clips brings the prompt into view.
+- A match inside a box with its own scroll scrolls that box first. Vertically
+  the match is centred; sideways (a wide table, unwrapped code) the box moves
+  only when the match is not fully visible, so a column the reader already
+  sees stays in place. A match a collapsed prompt clips brings the prompt into
+  view.
 - Presses that arrive while the chat is still moving to a match wait and apply
   one at a time as each lands. An input of the reader (wheel, also inside an
   embedded page, touch, any press or key outside the search bar) ends the

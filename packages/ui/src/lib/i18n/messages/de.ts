@@ -3756,6 +3756,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'Walkthrough exportieren',
   'walkthrough.blocked.noModel.title': 'Kein Modell ausgewählt',
   'walkthrough.blocked.noModel.description': 'Wählen Sie zuerst ein Modell aus.',
+  'walkthrough.blocked.trustRequired.title': 'Vertrauen in den Ordner erforderlich',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber kann in {directory} keine Modelle lesen, solange Sie dessen Konfiguration nicht vertrauen. Vertrauen Sie dem Ordner, und prüfen Sie dann erneut.',
   'walkthrough.blocked.emptyDiff.title': 'Kein Diff vorhanden',
   'walkthrough.blocked.emptyDiff.description': 'Es gibt keine Änderungen, die zusammengefasst werden können.',
   'walkthrough.blocked.contextTooSmall.title': 'Kontext zu klein',

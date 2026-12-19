@@ -1,6 +1,7 @@
 import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { toolNamespaces } from './card-tools.js';
+import { MODEL_REQUEST_HOOKS } from '../opencode/model-request-hooks.js';
 import {
   AGENT_TOOL_DYNAMIC_HELPERS,
   OPENCODE_TOOLS_REPLACED_BY_CONTROL,
@@ -89,10 +90,7 @@ ${allEntries.image}      }`,
     `      if (enabled.workflow) {\n${allEntries.workflow}      }`,
   ];
 
-  const hooksSetup = `    for (const name of ["context", "compaction", "generate"]) await ctx.session.hook(name, (draft) => {
-      if (resolveConnection()?.tools.knowledge) notePlanSaves(draft)
-    })
-    await ctx.session.hook("context", async (draft) => {
+  const hooksSetup = `    const gateControlTools = async (draft) => {
       const gated = ${JSON.stringify([WORKFLOW_ANSWER_TOOL, REPORT_TOOL])}.filter((name) => draft.tools && Object.hasOwn(draft.tools, name))
       if (gated.length === 0) return
       const session = await ctx.session.get({ sessionID: draft.sessionID }).catch(() => null)
@@ -102,7 +100,13 @@ ${allEntries.image}      }`,
         const allowed = Array.isArray(permissions) && permissions.some((rule) => rule?.action === name && rule?.effect === "allow")
         if (!allowed || (subagent && name === ${JSON.stringify(REPORT_TOOL)})) delete draft.tools[name]
       }
-    })
+    }
+    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) {
+      await ctx.session.hook(name, (draft) => {
+        if (resolveConnection()?.tools.knowledge) notePlanSaves(draft)
+      })
+      await ctx.session.hook(name, gateControlTools)
+    }
     await ctx.session.hook("prompt", (event) => {
       if (!resolveConnection()) return
       if (isAgentPrompt(event.metadata)) return

@@ -1678,6 +1678,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': 'ウォークスルーを書き出す',
   'walkthrough.blocked.noModel.title': '利用できるスモールモデルがありません',
   'walkthrough.blocked.noModel.description': 'レビューを生成するにはモデルプロバイダーにサインインしてください。',
+  'walkthrough.blocked.trustRequired.title': 'フォルダの信頼が必要です',
+  'walkthrough.blocked.trustRequired.description': '{directory} の設定を信頼するまで、OpenChamber はモデルを読み取れません。フォルダを信頼してから再確認してください。',
   'walkthrough.blocked.emptyDiff.title': 'レビュー対象がありません',
   'walkthrough.blocked.emptyDiff.description': 'この範囲にはまだ変更がありません。',
   'walkthrough.blocked.contextTooSmall.title': 'この差分は現在のモデルには大きすぎます',

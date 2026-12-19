@@ -41,6 +41,7 @@ let dom: ReturnType<typeof installHookTestDom>;
 let root: Root;
 
 const sendHandlers: ComposerSendHandlers = {
+    preparationsRef: { current: new Map() },
     handleSubmitRef: { current: async () => {} },
     handleQueueMessageRef: { current: async () => {} },
 };
@@ -50,7 +51,10 @@ const sendHandlers: ComposerSendHandlers = {
 const waitForPendingAttachments = async (): Promise<boolean> => {
     fileReadWaits += 1;
     if (!fileReadsPending) return false;
-    await new Promise<void>((resolve) => { releaseFileReads = resolve; });
+    await new Promise<void>((resolve) => {
+        const releaseEarlier = releaseFileReads;
+        releaseFileReads = () => { releaseEarlier(); resolve(); };
+    });
     fileReadsPending = false;
     return true;
 };
@@ -130,6 +134,8 @@ beforeEach(() => {
     root = createRoot(dom.container);
     queued.length = 0;
     queuedContext.length = 0;
+    sendHandlers.preparationsRef.current.clear();
+    sendHandlers.handleSubmitRef.current = async () => {};
     composerMessage = '';
     takenForEdit = null;
     takeForEdit = Promise.resolve();
@@ -139,6 +145,7 @@ beforeEach(() => {
     useInputStore.getState().setPendingSyntheticParts(null);
     useHeldQueuedSendStore.setState({ held: {} });
     fileReadsPending = false;
+    releaseFileReads = () => {};
     fileReadWaits = 0;
     render(sessionA);
 });
@@ -165,6 +172,40 @@ describe('queueing while picked files are still read', () => {
         void queueActions.handleQueueMessage();
         await finishFileReads();
         expect(queued).toEqual([{ sessionId: 'ses_a', content: 'question in A' }]);
+    });
+
+    test('a second Enter while the files are read queues the message once', async () => {
+        fileReadsPending = true;
+        void queueActions.handleQueueMessage();
+        void queueActions.handleQueueMessage();
+        await finishFileReads();
+        expect(queued).toEqual([{ sessionId: 'ses_a', content: 'question in A' }]);
+
+        render({ ...sessionA, text: 'next question' });
+        await queueActions.handleQueueMessage();
+        expect(queued.map(({ content }) => content)).toEqual(['question in A', 'next question']);
+    });
+
+    test('another session queues its message while the first still reads files', async () => {
+        fileReadsPending = true;
+        await act(async () => { void queueActions.handleQueueMessage(); });
+        fileReadsPending = false;
+        render(sessionB);
+        await act(async () => { await queueActions.handleQueueMessage(); });
+        await finishFileReads();
+        expect(queued).toEqual([{ sessionId: 'ses_b', content: 'unsent draft in B' }]);
+    });
+
+    test('a command picked up by the queue is handed to Send with its draft free', async () => {
+        const handed: Array<string | null | undefined> = [];
+        sendHandlers.handleSubmitRef.current = async (options) => {
+            const draft = options?.startedInDraft;
+            if (!sendHandlers.preparationsRef.current.has(draft ?? null)) handed.push(draft);
+        };
+        render({ ...sessionA, text: '/undo' });
+        await queueActions.handleQueueMessage();
+        expect(handed).toEqual([getChatDraftIdentityKey(sessionA.identity)]);
+        expect(queued).toEqual([]);
     });
 
     test('queues nothing when another session is opened before the files are read', async () => {

@@ -317,3 +317,56 @@ describe('a collapsed parent in the sidebar', () => {
     expect(held(STALE_ID)?.title).toBe('renamed');
   });
 });
+
+describe('a directory bootstrap that reads its active children back', () => {
+  let restores: Array<() => void>;
+  let initialGlobalState: ReturnType<typeof useGlobalSessionsStore.getState>;
+  // The parent sits on a sidebar page that is not shown, so no row asks for its children.
+  const request = { expanded: [], collapsed: [], listed: () => true, filterKey: 'all' };
+
+  beforeEach(async () => {
+    const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: memoryStorage() });
+    initialGlobalState = useGlobalSessionsStore.getState();
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://sync.test', runtimeKey: `bootstrap-window-${Math.random()}` });
+    const realFetch = globalThis.fetch.bind(globalThis);
+    const spies = [
+      spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        if (!String(input instanceof Request ? input.url : input).includes('/session-index/children')) return realFetch(input, init);
+        return new Response(JSON.stringify({ children: { [CHILD_ID]: { parentID: PARENT_ID, kind: 'operator-child', archived: false } } }), { headers: { 'content-type': 'application/json' } });
+      }),
+      spyOn(opencodeClient, 'supportsSessionWindow').mockResolvedValue(true),
+      spyOn(opencodeClient, 'listSessionsPage').mockResolvedValue({ sessions: [], cursor: {} }),
+      spyOn(opencodeClient, 'getSessionUnscoped').mockImplementation(async (id) => {
+        if (id !== CHILD_ID) throw new Error(`unexpected read of ${id}`);
+        return session(CHILD_ID, 40, PARENT_ID);
+      }),
+    ];
+    restores = [
+      // The sidebar publishes its demand on every build, and a store change rebuilds it.
+      useGlobalSessionsStore.subscribe(() => { requestSidebarChildren(request); noteChange(); }),
+      subscribeChildLinks(noteChange),
+      ...spies.map((spy) => () => spy.mockRestore()),
+      () => {
+        if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+        else Reflect.deleteProperty(globalThis, 'localStorage');
+      },
+    ];
+    await learnChildSessionsWindow();
+  });
+
+  afterEach(() => {
+    watchers.clear();
+    useGlobalSessionsStore.setState(initialGlobalState, true);
+    restores.forEach((restore) => restore());
+  });
+
+  test('an active child whose parent no sidebar row shows is returned', async () => {
+    useGlobalSessionsStore.getState().applySnapshot([session(PARENT_ID, 2)], [], 'ready');
+    await until(() => getIndexedParentId(CHILD_ID) === PARENT_ID);
+
+    const children = await readDirectoryWindowChildren('/project', [CHILD_ID]);
+
+    expect(children?.map((child) => child.id)).toEqual([CHILD_ID, PARENT_ID]);
+  });
+});

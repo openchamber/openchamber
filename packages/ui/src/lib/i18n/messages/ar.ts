@@ -1564,6 +1564,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': 'تصدير جولة الشرح',
   'walkthrough.blocked.noModel.title': 'لا يتوفر نموذج صغير',
   'walkthrough.blocked.noModel.description': 'سجّل الدخول إلى موفر نماذج لإنشاء مراجعة.',
+  'walkthrough.blocked.trustRequired.title': 'يلزم الوثوق بالمجلد',
+  'walkthrough.blocked.trustRequired.description': 'لا يستطيع OpenChamber قراءة النماذج في {directory} حتى تثق في إعداداته. ثق بالمجلد ثم تحقق مرة أخرى.',
   'walkthrough.blocked.emptyDiff.title': 'لا شيء للمراجعة',
   'walkthrough.blocked.emptyDiff.description': 'لا توجد تغييرات في هذا النطاق بعد.',
   'walkthrough.blocked.contextTooSmall.title': 'هذه الفروقات كبيرة جدًا على النموذج الحالي',

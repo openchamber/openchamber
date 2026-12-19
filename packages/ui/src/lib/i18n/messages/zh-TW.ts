@@ -1701,6 +1701,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': '匯出導讀',
   'walkthrough.blocked.noModel.title': '沒有可用的小模型',
   'walkthrough.blocked.noModel.description': '請先登入模型供應商再產生審閱。',
+  'walkthrough.blocked.trustRequired.title': '需要信任資料夾',
+  'walkthrough.blocked.trustRequired.description': '在您信任其設定之前，OpenChamber 無法讀取 {directory} 中的模型。請信任該資料夾，然後重新檢查。',
   'walkthrough.blocked.emptyDiff.title': '沒有可審閱的內容',
   'walkthrough.blocked.emptyDiff.description': '此範圍目前沒有變更。',
   'walkthrough.blocked.contextTooSmall.title': '目前模型無法容納這份差異',

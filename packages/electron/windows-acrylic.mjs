@@ -46,8 +46,8 @@ export function attachWindowsAcrylic(win, { BaseWindow, isLocalSender, log }, en
       backing.setContentBounds(card);
       glass.showInactive();
       backing.showInactive();
-      backing.moveAbove(glass.getMediaSourceId());
-      win.moveAbove(backing.getMediaSourceId());
+      backing.moveTop();
+      win.moveTop();
       win.setBackgroundMaterial('none');
       win.setBackgroundColor('#00000000');
     } catch (error) {

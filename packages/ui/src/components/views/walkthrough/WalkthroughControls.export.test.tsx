@@ -26,5 +26,5 @@ const exportOffered = (blocked: Parameters<typeof WalkthroughExportMenu>[0]['rev
 test('export is offered only while the panel shows the walkthrough', () => {
   expect(exportOffered(undefined)).toBe(true);
   // A failed regeneration keeps the previous result in the store, but the panel shows the blocker.
-  expect(exportOffered({ reason: 'context-too-small', model: undefined, requiredChars: 10, availableChars: 5 })).toBe(false);
+  expect(exportOffered({ reason: 'context-too-small', model: undefined, directory: undefined, requiredChars: 10, availableChars: 5 })).toBe(false);
 });

@@ -291,6 +291,12 @@ present it as selected, and generation maps the same code to HTTP 401. The UI
 disables Generate and keeps the picker on authenticated providers only — it does
 not surface a raw auth error or a special login blocker for this case.
 
+A folder trust refusal during model resolution is its own readiness
+(`reason: 'trust-required'`, with the refused directory) rather than `no-model`:
+the catalog answer never arrived, and the panel can offer the trust prompt for
+that folder instead of telling the user to sign in. A folder that loses trust
+after readiness refuses generation with the same code and directory (HTTP 403).
+
 ## Output language
 
 A walkthrough its reader cannot read is worth nothing, so the prose language is
