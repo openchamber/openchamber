@@ -676,6 +676,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': '세션이 유휴 상태가 될 때까지 메시지 대기열에서 기다립니다. 기본값을 사용하면 대상 세션의 선택을 유지합니다.',
   'sessions.scheduledTasks.editor.targetLoadFailed': '이 프로젝트의 세션을 불러오지 못했습니다.',
   'sessions.scheduledTasks.editor.targetRetry': '다시 시도',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': '채팅의 모델과 에이전트를 불러오지 못했습니다.',
+  'sessions.scheduledTasks.editor.projectRemoved': '이 프로젝트가 제거되어 모델과 에이전트를 불러올 수 없습니다.',
   'sessions.scheduledTasks.editor.targetRequired': '대상 세션을 선택하세요.',
   'sessions.scheduledTasks.editor.target.search': '세션 검색',
   'sessions.scheduledTasks.editor.target.empty': '이 프로젝트에 세션이 없습니다.',

@@ -853,6 +853,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': 'Czeka w kolejce wiadomości, aż sesja będzie bezczynna. Wartości domyślne zachowują wybór sesji docelowej.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Nie udało się wczytać sesji tego projektu.',
   'sessions.scheduledTasks.editor.targetRetry': 'Spróbuj ponownie',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'Nie udało się wczytać modeli i agentów dla Czatów.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'Ten projekt został usunięty, więc nie można wczytać jego modeli i agentów.',
   'sessions.scheduledTasks.editor.targetRequired': 'Wybierz sesję docelową.',
   'sessions.scheduledTasks.editor.target.search': 'Szukaj sesji',
   'sessions.scheduledTasks.editor.target.empty': 'Ten projekt nie ma sesji.',

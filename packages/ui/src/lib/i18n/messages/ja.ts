@@ -676,6 +676,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': 'セッションがアイドルになるまでメッセージキューで待機します。デフォルトを使用すると対象セッションの選択を維持します。',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'このプロジェクトのセッションを読み込めませんでした。',
   'sessions.scheduledTasks.editor.targetRetry': '再試行',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'チャットのモデルとエージェントを読み込めませんでした。',
+  'sessions.scheduledTasks.editor.projectRemoved': 'このプロジェクトは削除されたため、モデルとエージェントを読み込めません。',
   'sessions.scheduledTasks.editor.targetRequired': '対象セッションを選択してください。',
   'sessions.scheduledTasks.editor.target.search': 'セッションを検索',
   'sessions.scheduledTasks.editor.target.empty': 'このプロジェクトにはセッションがありません。',

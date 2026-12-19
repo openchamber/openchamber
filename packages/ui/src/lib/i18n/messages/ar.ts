@@ -559,6 +559,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': 'ينتظر في قائمة انتظار الرسائل حتى تصبح الجلسة خاملة. خيار استخدام الإعدادات الافتراضية يبقي على اختيارات الجلسة المستهدفة.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'تعذّر تحميل جلسات هذا المشروع.',
   'sessions.scheduledTasks.editor.targetRetry': 'حاول مرة أخرى',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'تعذّر تحميل النماذج والوكلاء الخاصة بالمحادثات.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'تمت إزالة هذا المشروع، لذا لا يمكن تحميل نماذجه ووكلائه.',
   'sessions.scheduledTasks.editor.targetRequired': 'اختر الجلسة المستهدفة.',
   'sessions.scheduledTasks.editor.target.search': 'البحث في الجلسات',
   'sessions.scheduledTasks.editor.target.empty': 'لا توجد جلسات في هذا المشروع.',

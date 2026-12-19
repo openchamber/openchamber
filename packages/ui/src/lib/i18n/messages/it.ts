@@ -628,6 +628,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': "Attende nella coda dei messaggi finché la sessione non è inattiva. «Usa valori predefiniti» mantiene la sessione di destinazione selezionata.",
   'sessions.scheduledTasks.editor.targetLoadFailed': "Impossibile caricare le sessioni di questo progetto.",
   'sessions.scheduledTasks.editor.targetRetry': "Riprova",
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'Impossibile caricare i modelli e gli agenti delle Chat.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'Questo progetto è stato rimosso, quindi i suoi modelli e agenti non possono essere caricati.',
   'sessions.scheduledTasks.editor.targetRequired': "Seleziona una sessione di destinazione.",
   'sessions.scheduledTasks.editor.target.search': "Cerca sessioni",
   'sessions.scheduledTasks.editor.target.empty': "Nessuna sessione in questo progetto.",

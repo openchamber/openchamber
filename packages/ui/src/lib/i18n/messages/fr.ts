@@ -514,6 +514,8 @@ export const dict: LocaleDictionary = {
   'sessions.scheduledTasks.editor.targetHint': 'Attend dans la file de messages que la session soit inactive. Les valeurs par défaut conservent la sélection de la session cible.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Impossible de charger les sessions de ce projet.',
   'sessions.scheduledTasks.editor.targetRetry': 'Réessayer',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'Impossible de charger les modèles et agents des Discussions.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'Ce projet a été supprimé, ses modèles et agents ne peuvent donc pas être chargés.',
   'sessions.scheduledTasks.editor.targetRequired': 'Sélectionnez une session cible.',
   'sessions.scheduledTasks.editor.target.search': 'Rechercher des sessions',
   'sessions.scheduledTasks.editor.target.empty': 'Ce projet n\'a aucune session.',

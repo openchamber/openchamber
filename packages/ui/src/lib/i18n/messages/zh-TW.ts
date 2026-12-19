@@ -701,6 +701,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': '在訊息佇列中等待會話閒置。使用預設值會保留目標會話的選擇。',
   'sessions.scheduledTasks.editor.targetLoadFailed': '無法載入此專案的會話。',
   'sessions.scheduledTasks.editor.targetRetry': '重試',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': '無法載入聊天的模型與 Agent。',
+  'sessions.scheduledTasks.editor.projectRemoved': '此專案已移除，無法載入其模型與 Agent。',
   'sessions.scheduledTasks.editor.targetRequired': '請選擇目標會話。',
   'sessions.scheduledTasks.editor.target.search': '搜尋會話',
   'sessions.scheduledTasks.editor.target.empty': '此專案沒有會話。',

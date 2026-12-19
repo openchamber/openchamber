@@ -805,8 +805,12 @@ empty.
 
 A session started from outside the composer (the Plan/Todo send dialog, and a
 new worktree session it creates) starts on the defaults of the directory it
-runs in. `resolveDirectoryDefaultSelection(directory)` runs the same cascade on
-that directory's catalogs, project defaults and OpenCode config, fetching the
+runs in. A new scheduled task does too, with `toPin`: the answer then
+skips Auto and leaves out an agent the directory's loaded list does not have,
+because the task stores both by name. The editor's rules are in
+`components/session/DOCUMENTATION.md`.
+`resolveDirectoryDefaultSelection(directory)` runs the same cascade on that
+directory's catalogs, project defaults and OpenCode config, fetching the
 config when nothing has synced it yet, and writes nothing to the current
 selection. The dialog opens on its project's defaults; a new worktree session
 re-resolves what the user did not pick for its own folder after the worktree

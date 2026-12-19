@@ -558,6 +558,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'ממתינה בתור ההודעות עד שההפעלה פנויה. האפשרות „השתמש בברירות מחדל” שומרת את הבחירות של הפעלת היעד.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'לא ניתן לטעון את ההפעלות של הפרויקט הזה.',
   'sessions.scheduledTasks.editor.targetRetry': 'נסה שוב',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': "לא ניתן לטעון את המודלים והסוכנים של צ'אטים.",
+  'sessions.scheduledTasks.editor.projectRemoved': 'הפרויקט הזה הוסר, ולכן לא ניתן לטעון את המודלים והסוכנים שלו.',
   'sessions.scheduledTasks.editor.targetRequired': 'יש לבחור הפעלת יעד.',
   'sessions.scheduledTasks.editor.target.search': 'חיפוש הפעלות',
   'sessions.scheduledTasks.editor.target.empty': 'אין הפעלות בפרויקט הזה.',

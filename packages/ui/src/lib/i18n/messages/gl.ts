@@ -687,6 +687,8 @@ export const dict: LocaleDictionary = {
   "sessions.scheduledTasks.editor.targetHint": "Agarda na cola de mensaxes ata que a sesión estea inactiva. Os valores predeterminados conservan a selección da sesión de destino.",
   "sessions.scheduledTasks.editor.targetLoadFailed": "Non se puideron cargar as sesións deste proxecto.",
   "sessions.scheduledTasks.editor.targetRetry": "Tentar de novo",
+  "sessions.scheduledTasks.editor.chatsCatalogFailed": "Non se puideron cargar os modelos e axentes de Chats.",
+  "sessions.scheduledTasks.editor.projectRemoved": "Este proxecto eliminouse, así que non se poden cargar os seus modelos nin axentes.",
   "sessions.scheduledTasks.editor.targetRequired": "Selecciona unha sesión de destino.",
   "sessions.scheduledTasks.editor.target.search": "Buscar sesións",
   "sessions.scheduledTasks.editor.target.empty": "Este proxecto non ten sesións.",

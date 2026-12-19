@@ -675,6 +675,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'Waits in the message queue until the session is idle. Use defaults keeps the target session selection.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Couldn\'t load this project\'s sessions.',
   'sessions.scheduledTasks.editor.targetRetry': 'Try again',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': "Couldn't load the models and agents for Chats.",
+  'sessions.scheduledTasks.editor.projectRemoved': "This project was removed, so its models and agents can't be loaded.",
   'sessions.scheduledTasks.editor.targetRequired': 'Select a target session.',
   'sessions.scheduledTasks.editor.target.search': 'Search sessions',
   'sessions.scheduledTasks.editor.target.empty': 'No sessions in this project.',

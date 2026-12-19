@@ -685,6 +685,8 @@ export const dict: Record<I18nKey, string> = {
   "sessions.scheduledTasks.editor.targetHint": "Espera na fila de mensagens até a sessão ficar ociosa. Os padrões mantêm a seleção da sessão de destino.",
   "sessions.scheduledTasks.editor.targetLoadFailed": "Não foi possível carregar as sessões deste projeto.",
   "sessions.scheduledTasks.editor.targetRetry": "Tentar novamente",
+  "sessions.scheduledTasks.editor.chatsCatalogFailed": "Não foi possível carregar os modelos e agentes de Conversas.",
+  "sessions.scheduledTasks.editor.projectRemoved": "Este projeto foi removido, então não é possível carregar seus modelos e agentes.",
   "sessions.scheduledTasks.editor.targetRequired": "Selecione uma sessão de destino.",
   "sessions.scheduledTasks.editor.target.search": "Buscar sessões",
   "sessions.scheduledTasks.editor.target.empty": "Este projeto não tem sessões.",
