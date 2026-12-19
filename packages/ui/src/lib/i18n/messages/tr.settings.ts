@@ -2194,6 +2194,7 @@ export const settingsDict = {
   'settings.notifications.page.events.questionLabel': 'Agent Soruları',
   'settings.notifications.page.template.title': 'Bildirim Şablonları',
   'settings.notifications.page.template.variablesLabel': 'Değişkenler:',
+  'settings.notifications.page.template.machineNameInfo': '{machine_name}, oturumun çalıştığı makinenin kenar çubuğunda görünen adıdır. Bu bilgisayardaki oturumlarda boş kalır.',
   'settings.notifications.page.template.event.completion': 'tamamlama',
   'settings.notifications.page.template.event.subtask': 'Alt Agent Tamamlama',
   'settings.notifications.page.template.event.error': 'hata',

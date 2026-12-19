@@ -883,6 +883,7 @@ export const settingsDict = {
   'settings.notifications.page.template.field.title': 'Tytuł',
   'settings.notifications.page.template.title': 'Szablony powiadomień',
   'settings.notifications.page.template.variablesLabel': 'Zmienne:',
+  'settings.notifications.page.template.machineNameInfo': '{machine_name} to nazwa maszyny, na której działa sesja, taka jak na pasku bocznym. Dla sesji na tym komputerze pozostaje pusta.',
   'settings.notifications.page.testNotification.body': 'To jest powiadomienie testowe z OpenChamber.',
   'settings.notifications.page.testNotification.title': 'Powiadomienie testowe',
   'settings.notifications.page.toast.backgroundDisabled': 'Powiadomienia w tle zostały wyłączone',

@@ -2278,6 +2278,7 @@ export const settingsDict = {
   'settings.notifications.page.events.questionLabel': 'Agentenfragen',
   'settings.notifications.page.template.title': 'Benachrichtigungsvorlagen',
   'settings.notifications.page.template.variablesLabel': 'Variablen:',
+  'settings.notifications.page.template.machineNameInfo': '{machine_name} ist der Name der Maschine, auf der eine Sitzung läuft, wie ihn die Seitenleiste zeigt. Bei Sitzungen auf diesem Computer bleibt es leer.',
   'settings.notifications.page.template.event.completion': 'Abschluss',
   'settings.notifications.page.template.event.subtask': 'Teilaufgabe abgeschlossen',
   'settings.notifications.page.template.event.error': 'Fehler',

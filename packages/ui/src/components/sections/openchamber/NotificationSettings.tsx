@@ -12,6 +12,7 @@ import { getClientPlatform } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
 import { JevAccessNote } from '@/components/sections/classification/JevAccessNote';
 import { useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
+import { useMachinesAllowed } from '@/components/session/sidebar/list/useMachineProjects';
 import { useExtensionNotificationSettings } from './useExtensionNotificationSettings';
 import {
   SettingsSection,
@@ -83,6 +84,7 @@ export const NotificationSettings: React.FC = () => {
   const notifyOnWaitingOnYou = useUIStore(state => state.notifyOnWaitingOnYou);
   const setNotifyOnWaitingOnYou = useUIStore(state => state.setNotifyOnWaitingOnYou);
   const jevBlocked = useJevBlockedByEnterprise();
+  const showsMachineName = useMachinesAllowed();
   const notifyOnPullRequests = useUIStore(state => state.notifyOnPullRequests);
   const setNotifyOnPullRequests = useUIStore(state => state.setNotifyOnPullRequests);
   const notifyOnError = useUIStore(state => state.notifyOnError);
@@ -679,10 +681,12 @@ export const NotificationSettings: React.FC = () => {
         {nativeNotificationsEnabled && canShowNotifications && !isNativeApp && (
         <SettingsSection
           title={t('settings.notifications.page.template.title')}
+          info={showsMachineName ? t('settings.notifications.page.template.machineNameInfo') : undefined}
           description={(
             <>
               {t('settings.notifications.page.template.variablesLabel')}{' '}
               <code className="text-[var(--syntax-variable)]">{'{project_name}'}</code>{' '}
+              {showsMachineName ? <><code className="text-[var(--syntax-variable)]">{'{machine_name}'}</code>{' '}</> : null}
               <code className="text-[var(--syntax-variable)]">{'{worktree}'}</code>{' '}
               <code className="text-[var(--syntax-variable)]">{'{branch}'}</code>{' '}
               <code className="text-[var(--syntax-variable)]">{'{session_name}'}</code>{' '}

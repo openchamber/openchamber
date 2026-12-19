@@ -2311,6 +2311,7 @@ export const settingsDict = {
   "settings.notifications.page.events.questionLabel": "Питання агента",
   "settings.notifications.page.template.title": "Шаблони сповіщень",
   "settings.notifications.page.template.variablesLabel": "Змінні:",
+  "settings.notifications.page.template.machineNameInfo": "{machine_name} — назва машини, на якій працює сесія, як її показує бічна панель. Для сесій на цьому комп'ютері вона порожня.",
   "settings.notifications.page.template.event.completion": "завершення",
   "settings.notifications.page.template.event.subtask": "Завершення субагента",
   "settings.notifications.page.template.event.error": "помилка",

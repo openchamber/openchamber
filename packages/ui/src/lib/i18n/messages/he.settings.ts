@@ -2332,6 +2332,7 @@ export const settingsDict = {
   'settings.notifications.page.events.questionLabel': 'שאלות של הסוכן',
   'settings.notifications.page.template.title': 'תבניות התראה',
   'settings.notifications.page.template.variablesLabel': 'משתנים:',
+  'settings.notifications.page.template.machineNameInfo': '{machine_name} הוא שם המחשב שבו פועלת ההפעלה, כפי שהוא מופיע בסרגל הצד. בהפעלות במחשב הזה הוא נשאר ריק.',
   'settings.notifications.page.template.event.completion': 'סיום',
   'settings.notifications.page.template.event.subtask': 'סיום עבודת סוכן המשנה',
   'settings.notifications.page.template.event.error': 'שגיאה',

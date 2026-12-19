@@ -2332,6 +2332,7 @@ export const settingsDict = {
   'settings.notifications.page.events.questionLabel': 'أسئلة الوكيل',
   'settings.notifications.page.template.title': 'قوالب الإشعارات',
   'settings.notifications.page.template.variablesLabel': 'المتغيرات:',
+  'settings.notifications.page.template.machineNameInfo': '{machine_name} هو اسم الجهاز الذي تعمل عليه الجلسة، كما يظهر في الشريط الجانبي. ويبقى فارغًا للجلسات على هذا الكمبيوتر.',
   'settings.notifications.page.template.event.completion': 'الاكتمال',
   'settings.notifications.page.template.event.subtask': 'اكتمال الوكيل الفرعي',
   'settings.notifications.page.template.event.error': 'الخطأ',
