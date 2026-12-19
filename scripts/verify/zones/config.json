@@ -169,7 +169,7 @@
     {
       "id": "pick",
       "name": "A model picked in the chat",
-      "what": "A model picked in the composer's picker stays when Tab switches the agent, belongs to the session it was picked in, and does not leak into a new session.",
+      "what": "A model picked in the composer's picker stays when Tab switches the agent, belongs to the session or unsent draft it was picked in, and does not leak into a new session.",
       "reach": "Pick a model in the composer footer, then press Tab, or open New session.",
       "proof": "After Tab the footer still names the picked model and the answer comes from it on the new agent; a new session's draft names the default model, and the first session still names its pick.",
       "scenarios": [
@@ -213,6 +213,45 @@
             {"do": "see", "on": "composer.model", "text": "Fixture stream, seeding speed"},
             {"do": "click", "on": "sidebar.row", "session": "a"},
             {"do": "url", "contains": "{a}"},
+            {"do": "see", "on": "composer.model", "text": "Fixture code, seeding speed"}
+          ]
+        },
+        {
+          "id": "draft-return",
+          "kind": "path",
+          "title": "An unsent draft keeps its picked model after a visit to a session on another model and after a reload",
+          "steps": [
+            {"do": "session.create", "as": "a", "title": "Config other model"},
+            {"do": "open", "session": "a"},
+            {"do": "click", "on": "composer.model"},
+            {"do": "click", "on": "picker.search"},
+            {"do": "type", "text": "unicode, seeding"},
+            {"do": "click", "on": "picker.option", "text": "Fixture unicode, seeding speed"},
+            {"do": "see", "on": "composer.model", "text": "Fixture unicode, seeding speed"},
+            {"do": "click", "on": "sidebar.newSession"},
+            {"do": "see", "on": "composer.centered"},
+            {"do": "click", "on": "composer.projectPicker", "text": "Choose project"},
+            {"do": "click", "on": "composer.projectOption", "text": "relay-desk"},
+            {"do": "see", "on": "composer.projectPicker", "text": "relay-desk"},
+            {"do": "click", "on": "composer.model"},
+            {"do": "click", "on": "picker.search"},
+            {"do": "type", "text": "code, seeding"},
+            {"do": "click", "on": "picker.option", "text": "Fixture code, seeding speed"},
+            {"do": "see", "on": "composer.model", "text": "Fixture code, seeding speed"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "Draft with its own model"},
+            {"do": "see", "on": "sidebar.draftRow", "text": "Draft with its own model"},
+            {"do": "click", "on": "sidebar.row", "session": "a"},
+            {"do": "see", "on": "composer.model", "text": "Fixture unicode, seeding speed"},
+            {"do": "click", "on": "sidebar.draftRow", "text": "Draft with its own model"},
+            {"do": "editor", "equals": "Draft with its own model"},
+            {"do": "see", "on": "composer.model", "text": "Fixture code, seeding speed"},
+            {"do": "steady", "on": "composer.model", "text": "Fixture code, seeding speed", "count": 1, "ms": 1500},
+            {"do": "screenshot", "name": "returned"},
+            {"do": "reload"},
+            {"do": "click", "on": "sidebar.row", "session": "a"},
+            {"do": "see", "on": "composer.model", "text": "Fixture unicode, seeding speed"},
+            {"do": "click", "on": "sidebar.draftRow", "text": "Draft with its own model"},
             {"do": "see", "on": "composer.model", "text": "Fixture code, seeding speed"}
           ]
         }

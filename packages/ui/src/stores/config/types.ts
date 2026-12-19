@@ -48,6 +48,10 @@ export type CurrentVariantSelection = {
     inherited: string | null | undefined;
 };
 
+export type PickedSelection = Pick<ConfigStore,
+    'currentProviderId' | 'currentModelId' | 'currentVariant' | 'currentVariantSelection'
+    | 'currentAgentName' | 'selectionSource' | 'agentSelectionSource'>;
+
 export type SetAgentOptions = {
     keepModel?: boolean;
     pick?: boolean;
@@ -193,6 +197,7 @@ export interface ConfigStore {
     getDefaultVariantForModel: (providerId: string, modelId: string, directory?: string | null) => string | undefined;
     setAgent: (agentName: string | undefined, options?: SetAgentOptions) => void;
     applyDefaultModelAgentSelection: (options?: { projectDefaultAgent?: string; projectDefaultModel?: string; projectDefaultVariant?: string }) => void;
+    restoreSelection: (selection: PickedSelection) => void;
     resolveDirectoryDefaultSelection: (directory: string, options?: { toPin?: boolean }) => Promise<DirectoryDefaultSelection | null>;
     dropStaleAutoSelection: () => void;
     applyOpenCodeConfigDefaults: (directory?: string | null, source?: string, config?: Config) => void;

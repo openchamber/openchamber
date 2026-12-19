@@ -38,6 +38,7 @@ const withoutAuto = (model: string | undefined): string | undefined => {
 export const createDefaultSelection: ConfigSlice<
     | 'dropStaleAutoSelection'
     | 'applyDefaultModelAgentSelection'
+    | 'restoreSelection'
     | 'resolveDirectoryDefaultSelection'
     | 'applyOpenCodeConfigDefaults'
 > = (set, get) => ({
@@ -171,6 +172,17 @@ export const createDefaultSelection: ConfigSlice<
             return nextState;
         });
     },
+
+    restoreSelection: (selection) => set((state) => ({
+        ...selection,
+        directoryScoped: {
+            ...state.directoryScoped,
+            [state.activeDirectoryKey]: {
+                ...(state.directoryScoped[state.activeDirectoryKey] ?? createEmptyDirectoryScopedConfig(state.providers, state.agents)),
+                ...selection,
+            },
+        },
+    })),
 
     resolveDirectoryDefaultSelection: async (directory, { toPin = false } = {}) => {
         const runtimeContext = captureConfigRuntimeContext();
