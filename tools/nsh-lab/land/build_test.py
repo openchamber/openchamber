@@ -85,6 +85,14 @@ class Builds(unittest.TestCase):
         self.assertEqual([(out / "app.tsx").read_text() for out in outs], ["app 0", "app 1", "app 2"])
         self.assertEqual(self.compiled.read_text(), "package two\n")
 
+    def test_other_rust_dependencies_compile_again(self):
+        self.build(self.source("a"), "check")
+        source = self.source("b")
+        (source / "packages/nsh/nsh-rust.lock").write_text("new")
+        code, text = self.build(source, "check")
+        self.assertEqual(code, 0, text)
+        self.assertIn("nobody built this Rust yet", text)
+
     def test_nothing_of_another_build_stays(self):
         other = self.source("other", rust="two")
         (other / "packages/nsh/src/theirs.tsx").write_text("theirs")
@@ -167,6 +175,22 @@ class Builds(unittest.TestCase):
         first.communicate(timeout=20)
         text = second.communicate(timeout=20)[0]
         self.assertEqual(second.returncode, 0, text)
+
+    def test_a_small_build_passes_the_line_of_big_ones(self):
+        big = [self.start(self.source(f"big{number}", app="slow"), "--out", str(self.root / "out"), "package") for number in range(3)]
+        for process in big:
+            while "Building after" not in process.stdout.readline():
+                self.assertIsNone(process.poll())
+        fourth = self.start(self.source("fourth"), "--out", str(self.root / "fourth-out"), "package")
+        code, text = self.build(self.source("small"), "check")
+        self.assertEqual(code, 0, text)
+        self.assertIsNone(fourth.poll())
+        big[0].terminate()
+        text = fourth.communicate(timeout=20)[0]
+        self.assertEqual(fourth.returncode, 0, text)
+        for process in big:
+            process.terminate()
+            process.communicate(timeout=20)
 
     def test_a_killed_type_check_fails_the_build(self):
         (self.root / "land/bin/bun").write_text(BUN.replace("echo start", "kill -9 $$; echo start"))

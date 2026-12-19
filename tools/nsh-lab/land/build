@@ -35,7 +35,7 @@ SLOTS = LAND.parent / "nsh-slots"
 # Cargo keeps this path in what it compiles, so it stays the same for every build. Each one mounts its own.
 MOUNT = SLOTS / "1"
 LAYERS, KEYS, RUNS, REQUESTS, BASE = (SLOTS / name for name in ("layers", "keys", "runs", "requests", "base"))
-PLACES, MOST_PLACES = 3, 20
+PLACES, COMPILE_PLACES, MOST_PLACES = 8, 3, 20
 # The stands on the worker take most of its memory, and a build takes 6 GiB while it links the web runtime.
 # Past the limit Linux stops a build instead of the whole machine. No MemoryHigh: it slows builds to a halt.
 FREE_MEMORY_GIB = 9
@@ -50,7 +50,7 @@ def rust_key(source):
     """What the compiled part of the app depends on."""
     digest = hashlib.sha256()
     package = source / "packages/nsh"
-    files = [package / "nsh.json", package / "scripts/nsh"]
+    files = [package / "nsh.json", package / "scripts/nsh", package / "nsh-rust.lock"]
     for folder in ("ext", "patches"):
         files += sorted(path for path in (package / folder).rglob("*") if "target" not in path.parts and path.name != "Cargo.lock")
     for path in files:
@@ -121,9 +121,10 @@ def free_memory():
 
 
 @contextlib.contextmanager
-def take_place():
+def take_place(queue_name, place_name, limit):
+    """Waits in line until fewer than limit() builds hold a place of this name."""
     # The kernel wakes the waiters of this lock in the order they came; the first in line looks for a place.
-    with (SLOTS / "queue.lock").open("a") as queue:
+    with (SLOTS / queue_name).open("a") as queue:
         try:
             fcntl.flock(queue, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -133,14 +134,14 @@ def take_place():
         while not place:
             held = []
             for number in range(MOST_PLACES):
-                lock = (SLOTS / f"place-{number}").open("a")
+                lock = (SLOTS / f"{place_name}-{number}").open("a")
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     held.append(lock)
                 except BlockingIOError:
                     lock.close()
             running = MOST_PLACES - len(held)
-            if running == 0 or (running < places() and free_memory() >= FREE_MEMORY_GIB):
+            if running == 0 or (running < limit() and free_memory() >= FREE_MEMORY_GIB):
                 place = held.pop()
             for lock in held:
                 lock.close()
@@ -150,6 +151,20 @@ def take_place():
         yield
     finally:
         place.close()
+
+
+@contextlib.contextmanager
+def place_to_build(key, steps):
+    """A build that compiles or links takes up to 6 GiB, so few of them run at once. The others only run tests or
+    checks and need little; waiting behind the big ones took them ten minutes for one minute of work."""
+    # Used just now, so it is not cleaned up while this waits.
+    with contextlib.suppress(FileNotFoundError):
+        os.utime(KEYS / key)
+    kinds = {kind(step) for step in steps}
+    compiles = "package" in kinds or kinds - {"types"} - set(read_key(key)["steps"])
+    big = take_place("compile-queue.lock", "compile", lambda: COMPILE_PLACES) if compiles else contextlib.nullcontext()
+    with big, take_place("queue.lock", "place", places):
+        yield
 
 
 @contextlib.contextmanager
@@ -219,7 +234,7 @@ def prepare_folders():
 def build(source, out, steps, new_base):
     key = rust_key(source)
     started = time.time()
-    with only_one_compiles(key, steps), take_place():
+    with only_one_compiles(key, steps), place_to_build(key, steps):
         with locked(SLOTS / "index.lock"):
             known = {"layers": [], "steps": []} if new_base else read_key(key)
             if known["layers"]:
