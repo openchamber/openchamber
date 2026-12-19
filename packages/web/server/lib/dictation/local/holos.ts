@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
-import { pcm16ToWav } from '../audio.js';
+import { speechWav } from './speech-controls.js';
 import { resolveEngineThreads } from './engine-threads.js';
+import { multilingualProgram } from './multilingual-tts.js';
 
 const program = String.raw`
 import sys, base64, json, re, textwrap
@@ -35,7 +36,7 @@ def accent(match):
                     return word[:i] + "\u0301" + word[i:]
     return word
 
-def speak(text, speaker, speed):
+def speak(text, speaker):
     text = re.sub("[0-9]", lambda m: " "+digits[int(m[0])]+" ", text)
     text = re.sub("[^а-яА-ЯіІїЇєЄґҐьЬ’'\u0301.,!?;: -]", " ", text)
     audio = []
@@ -43,7 +44,7 @@ def speak(text, speaker, speed):
         if not re.search("[а-яієїґ]", part, re.I):
             continue
         phones = ipa(re.sub(r"[а-яієїґ’'\u0301]+", accent, part, flags=re.I))
-        samples = model.generate(phones, voice=names[speaker], speed=speed)
+        samples = model.generate(phones, voice=names[speaker])
         audio.append((np.clip(samples, -1, 1)*32767).astype("<i2").tobytes())
     return b"".join(audio)
 
@@ -54,8 +55,9 @@ for line in sys.stdin.buffer:
         print("", flush=True)
 `;
 
-export function createHolosEngine(dir: string, python: string, backend: 'mlx' | 'onnx') {
-  const child = spawn(path.join(dir, python), ['-I', '-S', '-B', '-c', program, backend, String(resolveEngineThreads())], {
+export function createSpeechEngine(dir: string, python: string, backend: 'mlx' | 'onnx' | 'supertonic' | 'qwenMlx' | 'qwenOnnx') {
+  const script = backend === 'mlx' || backend === 'onnx' ? program : multilingualProgram;
+  const child = spawn(path.join(dir, python), ['-I', '-S', '-B', '-c', script, backend, String(resolveEngineThreads())], {
     cwd: dir, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
   });
   const lines = createInterface({ input: child.stdout });
@@ -70,7 +72,7 @@ export function createHolosEngine(dir: string, python: string, backend: 'mlx' | 
     lines.close();
     for (const job of pending.splice(0)) {
       clearTimeout(job.timer);
-      job.reject(new Error('HolosTTS stopped before returning audio'));
+      job.reject(new Error('Speech engine stopped before returning audio'));
     }
   }
   child.once('error', close);
@@ -81,22 +83,24 @@ export function createHolosEngine(dir: string, python: string, backend: 'mlx' | 
     if (!job) return;
     clearTimeout(job.timer);
     const pcm = Buffer.from(line, 'base64');
-    if (pcm.length) job.resolve(pcm16ToWav(pcm, 24000));
-    else job.reject(new Error('HolosTTS could not synthesize this text'));
+    if (pcm.length) job.resolve(pcm);
+    else job.reject(new Error('Speech engine could not synthesize this text'));
     if (!pending.length) idle = setTimeout(close, 300000);
   });
   return {
     close,
     get closed() { return closed; },
-    synthesize(text: string, speaker = 0, speed = 1) {
-      return new Promise<Buffer>((resolve, reject) => {
-        if (text.length > 4000) return reject(new Error('HolosTTS accepts up to 4000 characters per request'));
-        if (closed || pending.length >= 8) return reject(new Error('HolosTTS is unavailable or busy'));
+    async synthesize(text: string, speaker = 0, speed = 1, pitch = 1, multilingual?: { voice: string; language: string }) {
+      const pcm = await new Promise<Buffer>((resolve, reject) => {
+        if (text.length > 4000) return reject(new Error('Speech engine accepts up to 4000 characters per request'));
+        if (closed || pending.length >= 8) return reject(new Error('Speech engine is unavailable or busy'));
         clearTimeout(idle);
         pending.push({ resolve, reject, timer: setTimeout(close, 120000) });
-        const voice = Number.isInteger(speaker) && speaker >= 0 && speaker < 3 ? speaker : 0;
-        child.stdin.write(JSON.stringify([text, voice, Math.min(2, Math.max(0.5, speed))]) + '\n');
+        const request = multilingual ? [text, multilingual.voice, multilingual.language]
+          : [text, Number.isInteger(speaker) && speaker >= 0 && speaker < 3 ? speaker : 0];
+        child.stdin.write(JSON.stringify(request) + '\n');
       });
+      return speechWav(pcm, backend === 'supertonic' ? 44100 : 24000, speed, pitch);
     },
   };
 }

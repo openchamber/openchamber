@@ -82,7 +82,7 @@ const installMinimalDom = () => {
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
     querySelector: () => (sidebar
-      ? { getBoundingClientRect: () => ({ width: sidebar?.drawn ?? 0 }), style: { width: `${sidebar.set}px` } }
+      ? { getBoundingClientRect: () => ({ width: sidebar?.drawn ?? 0 }), dataset: { targetWidth: String(sidebar.set) }, style: { width: `${sidebar.drawn}px` } }
       : null),
   };
   const container = {

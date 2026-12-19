@@ -65,4 +65,21 @@ describe('fetchSelectionInputs', () => {
     const inputs = await read(client);
     expect(inputs.config).toEqual({ defaultAgent: 'build', defaultModel: null });
   });
+
+  it('propagates a folder trust refusal from plugin.list instead of reporting plugins not ready', async () => {
+    const refusal = Object.assign(
+      new Error('OpenCode is paused for /repo/untrusted: its configuration runs plugins or commands the user has not trusted. Ask the user to open the folder in OpenChamber and trust it.'),
+      { statusCode: 403, code: 'opencode_trust_required', directory: '/repo/untrusted' },
+    );
+    const wrapped = Object.assign(new Error('HTTP 403'), { cause: refusal });
+    const client = {
+      plugin: { list: async () => Promise.reject(wrapped) },
+      model: { list: vi.fn(async () => ({ data: [] })) },
+      agent: { list: vi.fn(async () => ({ data: [] })) },
+      config: { get: vi.fn(async () => []) },
+    };
+    await expect(read(client)).rejects.toBe(refusal);
+    expect(client.model.list).not.toHaveBeenCalled();
+    expect(client.agent.list).not.toHaveBeenCalled();
+  });
 });

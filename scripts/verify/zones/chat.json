@@ -656,10 +656,11 @@
             {"do": "open", "session": "s"},
             {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "Knowledge"},
-            {"do": "see", "on": "chat.toolRow", "text": "knowledge.save"},
+            {"do": "see", "on": "chat.toolRow", "text": "Saved to project knowledge"},
             {"do": "click", "on": "chat.toolRow", "text": "Knowledge"},
             {"do": "see", "on": "chat.toolAction", "text": "Open in Project knowledge"},
             {"do": "click", "on": "chat.toolAction", "text": "Show the raw answer"},
+            {"do": "see", "on": "chat.message", "text": "knowledge.save"},
             {"do": "gone", "on": "chat.toolAction", "text": "Open in Project knowledge"},
             {"do": "see", "on": "chat.toolAction", "text": "Show the summary"},
             {"do": "click", "on": "chat.toolAction", "text": "Show the summary"},
@@ -692,9 +693,9 @@
             {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "Listed worktrees ×2"},
             {"do": "click", "on": "chat.toolRow", "text": "Listed worktrees ×2"},
-            {"do": "see", "on": "chat.message", "text": "const second = await tools.opencode.worktree_list()"},
-            {"do": "see", "on": "chat.message", "text": "Tool calls"},
-            {"do": "see", "on": "chat.toolCall", "text": "opencode.worktree_list", "count": 2}
+            {"do": "see", "on": "chat.toolCall", "text": "Listed worktrees", "count": 2},
+            {"do": "click", "on": "chat.toolAction", "text": "Script code"},
+            {"do": "see", "on": "chat.message", "text": "const second = await tools.opencode.worktree_list()"}
           ]
         },
         {
@@ -707,7 +708,7 @@
             {"do": "open", "session": "s"},
             {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "Script"},
-            {"do": "see", "on": "chat.message", "text": "Output was truncated — "},
+            {"do": "see", "on": "chat.message", "text": "Output was truncated"},
             {"do": "see", "on": "chat.message", "text": "/tool-output/", "pathText": true}
           ]
         },

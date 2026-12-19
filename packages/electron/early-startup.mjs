@@ -3,7 +3,7 @@ import { app, BrowserWindow, nativeTheme, protocol, screen } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createShellEnvironmentLoader } from './shell-environment.mjs';
@@ -11,6 +11,7 @@ import { savedWindowBoundsAreNormal } from './window-state.mjs';
 import { isSplashColor } from './remote-page-policy.mjs';
 import { shouldUseLinuxTransparency } from './linux-window-transparency.mjs';
 import { supportsAcrylic } from './windows-acrylic.mjs';
+import { macTrafficLightPosition, macosMajorVersion } from './macos-titlebar.mjs';
 import { clearAppImageArgv0FromProcessEnv } from '@openchamber/web/server/lib/inherited-env.js';
 import { WINDOWS_REGISTRY_PATH_KEYS, expandWindowsEnvReferences, parseWindowsRegistryPath, windowsRegistryPathQuery } from '@openchamber/web/server/lib/opencode/windows-registry-path.js';
 import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
@@ -180,30 +181,6 @@ const clampWindowBoundsToVisibleWorkArea = (bounds, displayBounds = bounds) => {
   } catch {
     return { x, y, width, height };
   }
-};
-
-let cachedMacosMajorVersion = null;
-
-export const macosMajorVersion = () => {
-  if (process.platform !== 'darwin') return 0;
-  if (cachedMacosMajorVersion !== null) return cachedMacosMajorVersion;
-  const raw = typeof process.getSystemVersion === 'function'
-    ? process.getSystemVersion()
-    : (spawnSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8' }).stdout || '').trim();
-  const [majorRaw, minorRaw] = raw.split('.');
-  const major = Number.parseInt(majorRaw || '0', 10);
-  const minor = Number.parseInt(minorRaw || '0', 10);
-  cachedMacosMajorVersion = major === 10 ? minor : major;
-  return cachedMacosMajorVersion;
-};
-
-let cachedMacTrafficLightPosition = null;
-
-export const macTrafficLightPosition = () => {
-  if (!cachedMacTrafficLightPosition) {
-    cachedMacTrafficLightPosition = Object.freeze(macosMajorVersion() >= 26 ? { x: 14, y: 13 } : { x: 16, y: 17 });
-  }
-  return cachedMacTrafficLightPosition;
 };
 
 const SPLASH_DEFAULTS = { bgLight: '#FFFCF0', fgLight: '#100F0F', bgDark: '#151313', fgDark: '#CECDC3' };

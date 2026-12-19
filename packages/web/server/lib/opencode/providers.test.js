@@ -430,6 +430,38 @@ describe('custom provider config persistence', () => {
     });
   });
 
+  test('renaming a model key carries its hidden fields and leaves a sibling on the same provider model alone', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const sibling = { modelID: 'chat', name: 'Fast', limit: { context: 32000, input: 28000 } };
+    const provider = { name: 'Campus LLM', env: ['CAMPUS_KEY'], settings: { baseURL: 'https://llm.example.edu/v1' } };
+    const high = {
+      modelID: 'chat', name: 'High', settings: { effort: 'high' }, releaseDate: '2026-01-01',
+      limit: { context: 16000, output: 4000, input: 12000 },
+    };
+    writeJson(configPath, { providers: { campus: { ...provider, models: { high, fast: sibling } } } });
+    const save = (models) => {
+      upsertProviderConfig('campus', { ...provider, models }, projectDir, 'project');
+      return readJson(configPath).providers.campus.models;
+    };
+    const fast = { modelID: 'chat', name: 'Fast', limit: { context: 32000 } };
+    const renamed = { ...high, limit: { output: 8000, input: 12000 } };
+
+    const rename = {
+      deep: { modelID: 'chat', name: 'High', renamedFrom: 'high', limit: { context: null, output: 8000 } },
+      fast,
+    };
+    expect(save(rename)).toEqual({ deep: renamed, fast: sibling });
+    // The same save again, as after a failed key write: the old key is already gone.
+    expect(save(rename)).toEqual({ deep: renamed, fast: sibling });
+
+    // A new model that takes the key the renamed one left inherits nothing from it.
+    expect(save({
+      deeper: { modelID: 'chat', name: 'High', renamedFrom: 'deep' },
+      deep: { modelID: 'deep', name: 'New' },
+      fast,
+    })).toEqual({ deeper: renamed, deep: { modelID: 'deep', name: 'New' }, fast: sibling });
+  });
+
   test('renaming a provider keeps canonical and model compatibility', () => {
     const configPath = path.join(projectDir, '.opencode', 'opencode.json');
     writeJson(configPath, {

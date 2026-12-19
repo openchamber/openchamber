@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'crypto';
 import os from 'os';
 import path from 'path';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
@@ -474,6 +475,8 @@ ${prompt}
   let userLoop;
   let service;
   let projectConfigRuntime;
+  let scheduledTasksRuntime;
+  let listProjects;
   const savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 
   beforeEach(async () => {
@@ -496,8 +499,8 @@ ${prompt}
       projectsDirPath: path.join(tempRoot, 'config'),
       createTaskID: () => 'task-fixed-id',
     });
-    const listProjects = async () => [{ id: 'proj', path: repoPath }];
-    const scheduledTasksRuntime = createScheduledTasksRuntime({
+    listProjects = async () => [{ id: 'proj', path: repoPath }];
+    scheduledTasksRuntime = createScheduledTasksRuntime({
       buildOpenCodeUrl: () => 'http://localhost',
       getOpenCodeAuthHeaders: () => ({}),
       waitForOpenCodeReady: async () => {},
@@ -577,6 +580,92 @@ ${prompt}
     await expect(service.setEnabled('proj', 'loop:user:my-loop', false)).resolves.toMatchObject({ enabled: false });
     expect((await stored('loop:user:my-loop')).enabled).toBe(false);
     expect(await readFile(userLoop, 'utf8')).toContain('enabled: false');
+  });
+
+  describe('a loop account sync brought from another device', () => {
+    let synced;
+    let marker;
+    let syncedID;
+
+    beforeEach(async () => {
+      synced = path.join(process.env.HOME, '.agents', 'loops', 'synced.md');
+      marker = path.join(process.env.HOME, '.agents', 'loops', '.account-sync', 'synced.md');
+      syncedID = `loop:account:${createHash('sha256').update('synced.md').digest('hex')}`;
+      await mkdir(path.dirname(marker), { recursive: true });
+    });
+
+    const serviceWith = (overrides) => createScheduledTaskService({
+      readSettingsFromDiskMigrated: async () => ({ projects: await listProjects() }),
+      sanitizeProjects: (projects) => projects,
+      projectConfigRuntime,
+      scheduledTasksRuntime,
+      ...overrides,
+    });
+    /** Another server on this home may take the loop file's lock once it is a minute old, and write while the model check waits. */
+    const replacedDuringModelCheck = (write) => serviceWith({
+      readModelCatalog: async () => {
+        await write();
+        return [{ providerID: 'openai', id: 'gpt-5' }];
+      },
+    });
+
+    it('is approved by an enable on this machine', async () => {
+      await writeFile(synced, loopFileContent('synced-loop', true), 'utf8');
+      await writeFile(marker, 'hold', 'utf8');
+
+      await expect(service.setEnabled('proj', syncedID, true)).resolves.toMatchObject({ enabled: true });
+      expect(await readFile(marker, 'utf8')).toBe('approved');
+    });
+
+    it('is refused to a paired hub when sync replaces it after the first check and before the file lock', async () => {
+      await writeFile(synced, loopFileContent('synced-loop', false), 'utf8');
+      await writeFile(marker, 'approved', 'utf8');
+      const replacement = loopFileContent('synced-loop', true, 'Run a different shell check.');
+      let syncs = 0;
+      const racing = serviceWith({
+        scheduledTasksRuntime: {
+          ...scheduledTasksRuntime,
+          syncProject: async (id) => {
+            const tasks = await scheduledTasksRuntime.syncProject(id);
+            syncs += 1;
+            // The second read is the last one before the lock; account sync lands right after it, as its loop store writes.
+            if (syncs === 2) {
+              await writeFile(marker, 'hold', 'utf8');
+              await writeFile(synced, replacement, 'utf8');
+            }
+            return tasks;
+          },
+        },
+      });
+
+      await expect(racing.setEnabled('proj', syncedID, true, { fromHub: true })).rejects.toMatchObject({ statusCode: 409, code: 'approve_on_machine' });
+      expect(await readFile(marker, 'utf8')).toBe('hold');
+      expect(await readFile(synced, 'utf8')).toBe(replacement);
+    });
+
+    it('is refused to a paired hub when another server replaces it while the model check waits', async () => {
+      await writeFile(synced, loopFileContent('synced-loop', false), 'utf8');
+      await writeFile(marker, 'approved', 'utf8');
+      const replacement = loopFileContent('synced-loop', true, 'Run a different shell check.');
+      const racing = replacedDuringModelCheck(async () => {
+        await writeFile(marker, 'hold', 'utf8');
+        await writeFile(synced, replacement, 'utf8');
+      });
+
+      await expect(racing.setEnabled('proj', syncedID, true, { fromHub: true })).rejects.toMatchObject({ statusCode: 409, code: 'approve_on_machine' });
+      expect(await readFile(marker, 'utf8')).toBe('hold');
+      expect(await readFile(synced, 'utf8')).toBe(replacement);
+    });
+
+    it('stays off when it changes after its model was checked', async () => {
+      await writeFile(synced, loopFileContent('synced-loop', false), 'utf8');
+      await writeFile(marker, 'approved', 'utf8');
+      const replacement = loopFileContent('synced-loop', false, 'Run a different shell check.');
+      const racing = replacedDuringModelCheck(() => writeFile(synced, replacement, 'utf8'));
+
+      await expect(racing.setEnabled('proj', syncedID, true)).rejects.toMatchObject({ statusCode: 409 });
+      expect(await readFile(synced, 'utf8')).toBe(replacement);
+    });
   });
 });
 
@@ -763,5 +852,25 @@ describe('scheduled-task model check', () => {
     });
     expect(validateTarget).toHaveBeenCalledOnce();
     expect(readModelCatalog).toHaveBeenCalledWith('/worktree');
+  });
+});
+
+describe('scheduled-task access for a paired machine', () => {
+  it('allows a task enabled here and refuses a loop task that another machine owns', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'oc-peer-access-'));
+    try {
+      const store = createProjectConfigRuntime({ fsPromises: await import('fs/promises'), path, projectsDirPath: root });
+      const foreign = { ...loopTask, loopFile: undefined, runsOn: 'device_a' };
+      await writeFile(store.resolveProjectConfigPath('project-test'), JSON.stringify({ scheduledTasks: [
+        { ...foreign, id: 'enabled-here' }, { ...foreign, id: 'paused', enabled: false }, { ...loopTask, id: 'adopted', runsOn: 'device_a' },
+      ] }), 'utf8');
+      const { service } = createService({ projectConfigRuntime: store });
+      const access = (id) => service.assertPeerAccess('project-test', id, undefined, async () => true);
+      await expect(access('enabled-here')).resolves.toBeUndefined();
+      await expect(access('paused')).rejects.toMatchObject({ statusCode: 409 });
+      await expect(access('adopted')).rejects.toMatchObject({ statusCode: 409 });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

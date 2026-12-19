@@ -663,6 +663,42 @@ for (const { step, held, action, ...outcome } of lateSteps) test(`an answer to $
   }
 }, 30_000);
 
+test('a branch created after a server switch sends no checkout and shows no result', async () => {
+  const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { toast } = await import('@/components/ui');
+  const answer = deferred<void>();
+  const { container, unmount } = await mountWorkingChanges([{ path: 'src/file-0.ts', index: ' ', working_dir: 'M' }], async () => Response.json({ success: true }));
+  const requests: string[] = [];
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    requests.push(`${init?.method ?? 'GET'} ${pathname}`);
+    if (pathname === '/api/git/branches' && init?.method === 'POST') return answer.promise.then(() => Response.json({ success: true, branch: 'topic' }));
+    return pathname === '/api/git/checkout' ? Response.json({ success: true, branch: 'topic' }) : serve(input, init);
+  }, serve);
+  const shown = [spyOn(toast, 'success').mockImplementation(() => 'toast'), spyOn(toast, 'error').mockImplementation(() => 'toast')];
+  const name = () => document.querySelector<HTMLInputElement>('input[placeholder="New branch name"]');
+  try {
+    await act(async () => { [...container.querySelectorAll<HTMLElement>('button')].find((button) => button.textContent?.trim() === 'feature')?.click(); });
+    await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) => row.textContent?.trim() === 'Create new branch...')?.click(); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(name(), 'topic');
+      name()?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { document.querySelector<HTMLElement>('button[aria-label="Create"]')?.click(); });
+    expect(requests).toContain('POST /api/git/branches');
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:other', clientToken: null }); });
+    const sent = requests.length;
+    await act(async () => { answer.resolve(); });
+    expect({ requests: requests.slice(sent).filter((request) => request.includes(' /api/git/')), toasts: shown.flatMap((spy) => spy.mock.calls) }).toEqual({ requests: [], toasts: [] });
+  } finally {
+    shown.forEach((spy) => spy.mockRestore());
+    answer.resolve();
+    await act(async () => { switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null }); });
+    await unmount();
+  }
+}, 30_000);
+
 // Both files show under Staged and under Changes. The row leaves the conflict
 // check to the server's live index: the status shown here can predate a staged
 // resolution, so it never asks for the staged version to go.

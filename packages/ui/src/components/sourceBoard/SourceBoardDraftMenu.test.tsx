@@ -78,12 +78,16 @@ const setUp = async (overrides: Partial<SourceControlCapabilities> = {}, descrip
   useSourceControlProviderRegistry.setState({ ordered, byId: new Map(ordered.map((entry) => [entry.id, entry])), status: 'ready', holdsList: true });
   const sent: Array<{ kind: 'ready' | 'draft'; input: ReadyChangeRequestInput | DraftChangeRequestInput }> = [];
   const states: SetIssueStateInput[] = [];
+  const capabilityOptions: Array<{ noDeviceGrant?: boolean } | undefined> = [];
   const base = createWebAPIs();
   const apis = (): RuntimeAPIs => ({
     ...base,
     sourceControl: {
       ...base.sourceControl,
-      capabilities: async () => capabilities(overrides),
+      capabilities: async (_identity, _directory, options) => {
+        capabilityOptions.push(options);
+        return capabilities(overrides);
+      },
       changeRequestReady: async (input) => {
         sent.push({ kind: 'ready', input });
         return { status: 'succeeded', replayed: false, result: { ready: true }, actor: { provider: input.provider, instance: input.instance, providerAccountId: 'github.com#7' }, target: { repositoryId: input.repositoryId, bindingRevision: input.bindingRevision, primaryRemote: input.primaryRemote, project: { id: '1', owner: 'acme', name: 'app' } } };
@@ -98,7 +102,7 @@ const setUp = async (overrides: Partial<SourceControlCapabilities> = {}, descrip
       },
     },
   });
-  return { apis, sent, states };
+  return { apis, sent, states, capabilityOptions };
 };
 
 const render = async (apis: RuntimeAPIs, node: React.ReactNode) => {
@@ -134,7 +138,9 @@ const clickItem = async (label: string) => {
 
 describe('the state menu of a change request', () => {
   test('offers ready for review on a draft, and sends it', async () => {
-    const { sent } = await openMenu(pull(true));
+    const { sent, capabilityOptions } = await openMenu(pull(true));
+    expect(capabilityOptions.length).not.toBe(0);
+    expect(capabilityOptions.every((options) => options?.noDeviceGrant === true)).toBe(true);
     expect(menuItems()).toContain('Ready for review');
     expect(menuItems()).not.toContain('Convert to draft');
     await clickItem('Ready for review');

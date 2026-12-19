@@ -186,7 +186,7 @@ import { createMemoryProjectResolver } from './lib/agent-memory/project-resoluti
 import { createSpacesHost } from './lib/spaces/host.js';
 import { assertSessionMoveWriteAllowed, createOpenCodeMoveAccess, guardMoveWriteUrl, machineWorkExtension } from './lib/machine-work/extension.js';
 import { createMachineAccess } from './lib/machine-work/machine-access.js';
-import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, hasMachinesForAgents, identifyHubCaller, machineAwareHostLimit, machineOutbox, machineWork, mergeMachineSessions, openMachineFetch, readServerLabel, refusesClientKindByPolicy, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
+import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, hasMachinesForAgents, identifyHubCaller, machineAwareHostLimit, machineOutbox, machineWork, mergeMachineSessions, nameMachineProject, openMachineFetch, readServerLabel, refusesClientKindByPolicy, setWorkflowAgentResultHandler, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
 import { machineAgentPort } from './lib/nodes/workflow-agents.js';
 import { refuseNodeDirectory } from './lib/nodes/paths.js';
 import { createSpaceArchive } from './lib/spaces/space-archive.js';
@@ -1050,7 +1050,7 @@ const notificationTriggerRuntime = createNotificationTriggerRuntime({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   readSessionMetadata: readStoredSessionMetadata,
-  getSpacesHost: () => spacesHost, openRemoteFetch: openMachineFetch, gateTurnPush: gateMachinePush, subscribeRemoteTurnEnds: subscribeMachineTurnEnds,
+  getSpacesHost: () => spacesHost, openRemoteFetch: openMachineFetch, nameRemoteProject: nameMachineProject, gateTurnPush: gateMachinePush, subscribeRemoteTurnEnds: subscribeMachineTurnEnds,
   isInAutoReview: (sessionId, turnEndedAt) => autoReviewRuntime.speaksFor(sessionId, turnEndedAt),
   deliverToExtensionChannels: (delivery) => extensionNotificationChannels.deliver(delivery),
 });
@@ -1287,7 +1287,7 @@ const extensionWaitsRuntime = createExtensionWaitsRuntime({
   buildOpenCodeUrl, getOpenCodeAuthHeaders,
   dataDir: OPENCHAMBER_DATA_DIR,
   broadcastUiEvent: broadcastOpenChamberUiEvent,
-  isSessionArchived: (sessionID) => !isWorkflowTriggerOwner(sessionID) && openChamberSessionService.sessionArchive.isArchived(sessionID),
+  readArchiveState: async (sessionID) => (isWorkflowTriggerOwner(sessionID) ? 'active' : openChamberSessionService.sessionArchive.archiveState(sessionID)),
   routeWake: (...wake) => workflowRuntime.triggers.receiveWake(...wake),
   onComplete: (owner) => workflowRuntime.triggers.receiveCompletion(owner),
   insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
@@ -1999,7 +1999,7 @@ const openChamberSessionService = createOpenChamberSessionService({
   broadcastGlobalUiEvent: broadcastOpenChamberUiEvent,
   resolveAutoSelection: (input) => routingRuntime.resolveAutoSelection(input),
   isAutoReady: async () => (await routingRuntime.describe()).autoReady,
-  readProjectSetup: (projectID) => projectConfigRuntime.readProjectSetup(projectID),
+  readProjectSetup: (projectID) => projectConfigRuntime.readProjectSetup(projectID), isOpenCodeDirectoryTrusted: (directory) => openCodeTrust.isTrusted(directory),
 });
 const browserClientEvents = createBrowserClientEvents({ clients: uiOpenChamberEventClients, writeEvent: writeSseEvent });
 const browserControlBroker = createBrowserControlBroker({

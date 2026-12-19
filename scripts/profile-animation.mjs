@@ -24,6 +24,7 @@ import { createServer } from "node:http"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { CdpClient, createPageTarget, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "./perf/cdp.mjs"
 import { metricMap, round } from "./perf/metrics.mjs"
@@ -175,6 +176,7 @@ const main = async () => {
     return
   }
 
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const chrome = resolveChrome(options.chrome)
   const { server, port: fixturePort } = await startFixtureServer()
   const debuggingPort = await reservePort()

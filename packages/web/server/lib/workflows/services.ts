@@ -84,6 +84,15 @@ export const createWorkflowServices = ({ dataDir, fsPromises, path, agentSession
   });
 
   const events: TriggerEvents = {
+    stopRestored: async (owners) => {
+      await Promise.all([prWatch.load(), extensionWaits.load()]);
+      for (const { sessionID } of prWatch.snapshot().watches) {
+        if (owners.has(sessionID)) await prWatch.unwatch(sessionID);
+      }
+      for (const { sessionID } of extensionWaits.snapshot().waits) {
+        if (owners.has(sessionID)) await extensionWaits.stopWaits(sessionID, undefined, { notify: false });
+      }
+    },
     has: async (owner, source) => {
       if (source === PR_EVENT) return (await prWatch.listWaits(owner)).length > 0;
       await extensionWaits.load();

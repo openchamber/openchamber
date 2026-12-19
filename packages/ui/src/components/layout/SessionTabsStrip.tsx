@@ -5,6 +5,7 @@ import { scrollTabsWithWheel } from '@/components/ui/tab-strip-wheel';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo, getEffectiveShortcutPrefix, UNASSIGNED_SHORTCUT } from '@/lib/shortcuts';
 import { collectSessionAndAncestorIds, useSessionTurnActivity } from '@/sync/global-session-status';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
+import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import {
   DndContext,
@@ -64,6 +65,25 @@ export type SessionTabMenuArgs = {
   select: () => void;
   closeOtherTabs: () => void;
   components: SessionMenuSlots;
+};
+
+const SessionTabTitle: React.FC<{ waiting: boolean; className: string; children: React.ReactNode }> = ({ waiting, className, children }) => (
+  <div className={cn(className, useWaitingBlink(waiting))}>{children}</div>
+);
+
+const PendingRequestMark: React.FC<{ kind: 'permission' | 'form' }> = ({ kind }) => {
+  const { t } = useI18n();
+  const blink = useWaitingBlink(true);
+  return (
+    <span
+      className={cn('ms-1.5 inline-flex shrink-0 items-center text-status-warning', blink)}
+      aria-label={t(kind === 'permission'
+        ? 'sessions.sidebar.session.status.permissionRequired'
+        : 'sessions.sidebar.session.status.questionPending')}
+    >
+      <Icon name={kind === 'permission' ? 'shield' : 'question'} className="size-3" />
+    </span>
+  );
 };
 
 const SessionTabItem: React.FC<{
@@ -204,29 +224,24 @@ const SessionTabItem: React.FC<{
                     {leadAvatar ? (
                       <LeadAvatarIcon sessionId={tab.id} avatar={leadAvatar} className="me-1 size-3 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
                     ) : null}
-                    <div className={cn(
-                      'min-w-0 flex-1 overflow-hidden whitespace-nowrap',
-                      !suppressControls && 'session-tab-title',
-                      isPreview && !suppressControls && 'italic',
-                    )}
+                    <SessionTabTitle
+                      waiting={pendingRequest !== null && !suppressControls}
+                      className={cn(
+                        'min-w-0 flex-1 overflow-hidden whitespace-nowrap',
+                        !suppressControls && 'session-tab-title',
+                        isPreview && !suppressControls && 'italic',
+                      )}
                     >
                       {isActive ? children : (
                         <div className="flex min-w-0 flex-col justify-center">
                           <span dir="auto" className="block max-w-full oc-ui-start-align text-[0.8125rem] font-medium leading-4">{title}</span>
                         </div>
                       )}
-                    </div>
+                    </SessionTabTitle>
                     {isAiRenaming ? (
                       <Icon name="loader-4" className="ms-1.5 size-3 shrink-0 animate-spin text-primary" aria-label={t('sessions.aiRename.generating')} />
                     ) : pendingRequest ? (
-                      <span
-                        className="ms-1.5 inline-flex shrink-0 items-center text-status-warning"
-                        aria-label={t(pendingRequest === 'permission'
-                          ? 'sessions.sidebar.session.status.permissionRequired'
-                          : 'sessions.sidebar.session.status.questionPending')}
-                      >
-                        <Icon name={pendingRequest === 'permission' ? 'shield' : 'question'} className="size-3" />
-                      </span>
+                      <PendingRequestMark kind={pendingRequest} />
                     ) : showDot ? (
                       <SessionActivityIndicator state={turnActivity ?? (isFailed ? 'failed' : 'unread')} className="ms-1.5 shrink-0" />
                     ) : null}

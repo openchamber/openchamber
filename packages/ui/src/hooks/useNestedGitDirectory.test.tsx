@@ -170,6 +170,23 @@ test('a root repository offers its nested repositories and keeps its selection (
     expect(useGitStore.getState().nestedRepoSelection.has(root)).toBe(false);
     expect(useGitStore.getState().staleClearedSelections.get(root)?.has(app)).toBe(true);
     expect(current().unreadable).toBeNull();
+
+    // The rail reads every checkout together. A batch of failed probes must
+    // not cause a selection and a recovery render per checkout (#8674).
+    const failed = Array.from({ length: 64 }, (_, index) => `${root}/repo-${index}`);
+    await update(() => {
+      const directories = new Map(useGitStore.getState().directories);
+      const unreadable = directories.get(app);
+      const missing = directories.get(root);
+      if (!unreadable || !missing) throw new Error('Missing probe results');
+      failed.forEach((path, index) => directories.set(path, index % 2 ? unreadable : missing));
+      useGitStore.setState({ directories, nestedReposByRoot: new Map([[root, found(failed)]]) });
+    });
+    expect(current().gitDirectory).toBe(root);
+    expect(current().repositoryOptions).toEqual(failed);
+    await update(() => seedDirectory(failed[63], false));
+    expect(current().gitDirectory).toBe(failed[63]);
+
     await update(() => {
       const directories = new Map(useGitStore.getState().directories);
       const rootState = directories.get(root);

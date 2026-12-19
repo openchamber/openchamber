@@ -11,6 +11,7 @@ export interface DictationStartOptions {
     opencode?: { model: string; prompt?: string };
     language?: string;
     localModel?: string;
+    localVocabulary?: string;
     correct?: boolean;
     openaiCompatible?: {
         baseUrl?: string;

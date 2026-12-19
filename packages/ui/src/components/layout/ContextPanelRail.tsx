@@ -95,6 +95,7 @@ import { useContextPanelDetach } from './useContextPanelDetach';
 import { isContextWindow } from '@/lib/contextWindow/role';
 import { returnPanelToOwner } from '@/lib/contextWindow/panel';
 import { ContextRailTooltipDetails } from './ContextRailUsage';
+import { preloadContextSurface } from './contextSurfaceLoaders';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { startZoneDragGesture, type ZoneDragGesture } from './zoneDrag';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
@@ -168,6 +169,7 @@ const ContextPanelRailItem = React.memo<RailItemProps>(({
             type="button"
             {...attributes}
             {...listeners}
+            onPointerEnter={() => preloadContextSurface(surface.mode)}
             onClick={() => onSelect(surface)}
             aria-label={badgeAriaLabel ?? label}
             aria-pressed={isActive}

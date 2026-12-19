@@ -4,14 +4,16 @@ import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
 import type { ToolPart as ToolPartData } from '@/lib/opencode/model';
-import { SyncProvider, useChildStoreManager } from '@/sync/sync-context';
+import { SyncProvider, useChildStoreManager, useSessionMessageRecords } from '@/sync/sync-context';
 import { I18nProvider } from '@/lib/i18n';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import { useGuestsStore } from '@/lib/guests/store';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { opencodeClient } from '@/lib/opencode/client';
-import { subagentCancellationNote } from '@/lib/opencode/subagent-run';
+import { ascendingId } from '@/lib/opencode/ids';
+import { projectSubagentHistory, subagentCancellationNote } from '@/lib/opencode/subagent-run';
+import { SubagentHistoryContext } from './toolRow/subagentChildSession';
 
 const { default: ToolPart } = await import('./ToolPart');
 
@@ -100,6 +102,12 @@ const withHarness = async (
   const previousDirectory = useDirectoryStore.getState().currentDirectory;
   let manager: ReturnType<typeof useChildStoreManager> | undefined;
   const CaptureManager = () => { manager = useChildStoreManager(); return null; };
+  const Row = () => {
+    const records = useSessionMessageRecords(toolPart.sessionID, '/workspace');
+    return <SubagentHistoryContext.Provider value={projectSubagentHistory(records, () => undefined).reports}>
+      <ToolPart part={toolPart} isExpanded={isExpanded} isMobile={false} onToggle={() => {}} />
+    </SubagentHistoryContext.Provider>;
+  };
   try {
     useDirectoryStore.setState({ currentDirectory: '/workspace' });
     useGuestsStore.setState({ status: 'ready', guests: [], runtimeKey: 'test' });
@@ -109,7 +117,7 @@ const withHarness = async (
           <CaptureManager />
           <I18nProvider>
             <ThemeSystemContext.Provider value={themeContext}>
-              <ToolPart part={toolPart} isExpanded={isExpanded} isMobile={false} onToggle={() => {}} />
+              <Row />
             </ThemeSystemContext.Provider>
           </I18nProvider>
         </SyncProvider>,
@@ -245,6 +253,35 @@ test('a subagent the user stopped reads as stopped, not failed, and offers no st
   });
 });
 
+test('only the follow-up the user stopped reads as stopped, not a later one that failed', async () => {
+  const stoppedAt = Date.now();
+  const clock = spyOn(Date, 'now');
+  clock.mockReturnValue(stoppedAt);
+  const noteID = ascendingId('msg');
+  clock.mockRestore();
+  const followUp = (start: number, end: number): ToolPartData => ({
+    ...parent,
+    state: {
+      status: 'error', input: { description: 'Look again', agent: 'explore', sessionID: 'child' },
+      error: 'Provider failed', metadata: { sessionID: 'child' }, time: { start, end },
+    },
+  });
+  const note = subagentCancellationNote({ childSessionID: 'child', description: 'Look again' });
+  for (const { part, stopped } of [
+    { part: followUp(stoppedAt - 50, stoppedAt + 10), stopped: true },
+    { part: followUp(stoppedAt + 20, stoppedAt + 40), stopped: false },
+  ]) {
+    await withHarness(part, true, async (store, container) => {
+      // Delivered after both calls ended: only the ID still says when the user pressed Stop.
+      await act(async () => store.setState({
+        message: { parent: [{ id: noteID, sessionID: 'parent', role: 'synthetic', time: { created: stoppedAt + 60 }, ...note }] },
+      }));
+      expect(container.textContent?.includes('stopped')).toBe(stopped);
+      expect(container.textContent?.includes('Provider failed')).toBe(!stopped);
+    });
+  }
+});
+
 test('a background subagent drops the background label once its report arrives', async () => {
   const backgrounded: ToolPartData = {
     ...parent,
@@ -254,15 +291,19 @@ test('a background subagent drops the background label once its report arrives',
       output: 'The subagent is working in the background.', metadata: { status: 'running', sessionID: 'bg-child' }, time: { start: 100, end: 110 },
     },
   };
-  await withHarness(backgrounded, false, async (store, container) => {
+  const launch = { id: backgrounded.messageID, role: 'assistant' as const, sessionID: 'parent', time: { created: 100 }, agent: 'build', providerID: 'test', modelID: 'test' };
+  await withHarness(backgrounded, true, async (store, container) => {
     await act(async () => store.setState({
-      message: { parent: [{
-        id: 'report', sessionID: 'parent', role: 'synthetic', time: { created: 900 },
+      part: { [launch.id]: [backgrounded] },
+      message: { parent: [launch, {
+        id: 'report', sessionID: 'parent', role: 'synthetic', time: { created: 2_100 },
         text: '<subagent sessionID="bg-child" state="completed" description="Look around">\nDone.\n</subagent>',
         description: 'Look around', metadata: { source: 'subagent', childID: 'bg-child', agent: 'explore', state: 'completed' },
       }] },
     }));
     expect(container.textContent).toContain('Look around');
+    expect(container.textContent).toContain('Done.');
+    expect(container.textContent).toContain('2.0s');
     expect(container.textContent).not.toContain('in background');
     expect(container.querySelector('button[aria-label="Stop subagent"]')).toBeNull();
   });

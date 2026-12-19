@@ -85,6 +85,10 @@ and what made it fragile per framework.
   proxies for that exact hostname. Listeners still bind `127.0.0.1`, and only
   that API host keeps the bundled connection-limit exemption. Address bars and
   saved tabs retain the original URL; cookies and storage use the new origin.
+- Overlapping opens of one target share one listener. The open that finishes
+  binding second closes the listener it bound and returns the registered port,
+  so the registry knows every listener the module holds and a close reaches all
+  of them. `packages/electron/relay-dev-tunnel.mjs` follows the same rule.
 - A connection that cannot be established fails the socket rather than holding
   it open; a stalled connect is bounded by an explicit timeout, and so is the
   WebSocket handshake. While it is pending the local socket is paused and its

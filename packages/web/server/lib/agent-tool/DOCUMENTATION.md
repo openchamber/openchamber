@@ -237,10 +237,10 @@ the user can want independently:
   session created with `ownWork` or handed to a lead allows it
   (`OPERATOR_CHILD_RULES`), so no other session carries its declaration.
   A subagent of such a session copies that allow rule with its parent's
-  permissions until the lead runtime strips it, so the plugin's `context`
-  hook (`REPORT_SUBAGENT_HOOK`, and the bridge's gate for an external
-  OpenCode) also removes the tool from any session with a `parentID`: a
-  subagent reports to the session that started it.
+  permissions until the lead runtime strips it, so each plugin's `context`,
+  `compaction` and `generate` hooks (`REPORT_SUBAGENT_HOOK`, and the bridge's
+  gate for an external OpenCode) also remove the tool from any session with a
+  `parentID`: a subagent reports to the session that started it.
   Direct, never behind Code Mode: the session's standing note names it, and
   one call at the end of every turn should not take a script to write. The
   callback takes the session OpenCode reported, never a payload field, so one
@@ -713,8 +713,9 @@ own rules. The managed rules deny the workflow answer tool and the report tool
 globally, while a workflow agent's session allows the first and a session
 another agent runs allows the second. A tool left visible to every session
 costs its schema on every request and gets called where the server refuses it.
-An external OpenCode has no managed config, so the bridge plugin's `context`
-hook removes both from a request unless the session's rules allow them
+An external OpenCode has no managed config, so the bridge plugin's `context`,
+`compaction` and `generate` hooks remove both from a request unless the
+session's rules allow them
 (`external-plugin-fragment.ts`). Both plugins also remove the report tool from
 a session with a `parentID`, because OpenCode copies a parent's rules into a
 subagent and the allow rule would otherwise reach it.

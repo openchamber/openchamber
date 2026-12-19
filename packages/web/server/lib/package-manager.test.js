@@ -862,13 +862,39 @@ describe('detectPackageManagerDetails', () => {
     vi.stubEnv('OPENCHAMBER_PACKAGE_MANAGER', 'npm');
     spawnSync.mockImplementation(() => ({ status: 0, stdout: '/usr/local/lib/node_modules', stderr: '' }));
     vi.resetModules();
-    const { detectPackageManager } = await import('./package-manager.js');
+    const { detectPackageManager, detectPackageManagerDetails } = await import('./package-manager.js');
     expect(detectPackageManager()).toBe('npm');
     expect(spawnSync).toHaveBeenCalled();
     spawnSync.mockClear();
 
     // Every update check asks again, and a synchronous spawn stops the server until it exits.
     expect(detectPackageManager()).toBe('npm');
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(detectPackageManagerDetails()).toMatchObject({ packageManager: 'npm' });
+    expect(spawnSync).not.toHaveBeenCalled();
+  });
+
+  it('answers a repeated details detection without running a package manager', async () => {
+    vi.stubEnv('OPENCHAMBER_RUNTIME', '');
+    vi.stubEnv('OPENCHAMBER_PACKAGE_MANAGER', 'npm');
+    spawnSync.mockImplementation(() => ({ status: 0, stdout: '/usr/local/lib/node_modules', stderr: '' }));
+    vi.resetModules();
+    const { detectPackageManagerDetails, detectPackageManager, isUnmanagedInstall } = await import('./package-manager.js');
+
+    const first = detectPackageManagerDetails();
+    expect(first.packageManager).toBe('npm');
+    expect(spawnSync).toHaveBeenCalled();
+    spawnSync.mockClear();
+
+    // Installing an update asks for details after the update check has already detected
+    // the package manager. The check itself asks only for the name.
+    first.packageManager = 'pnpm';
+    const repeated = detectPackageManagerDetails();
+    expect(repeated).not.toBe(first);
+    expect(repeated.packageManager).toBe('npm');
+    expect(spawnSync).not.toHaveBeenCalled();
+    expect(detectPackageManager()).toBe('npm');
+    expect(isUnmanagedInstall()).toBe(false);
     expect(spawnSync).not.toHaveBeenCalled();
   });
 });

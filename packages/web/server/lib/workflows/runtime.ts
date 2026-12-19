@@ -5,6 +5,7 @@ import { createMessageId } from '../dispatch-results/runtime.js';
 import { parseNodeKey } from '../nodes/paths.js';
 import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { normalizeFolderPath } from '../openchamber-control/session-folders.js';
 import { hasErrorCode, hasErrorMessage, hasErrorStatus, isAnswerWrapper } from './contracts.js';
 import { agentDirectory, agentTurnRequestId } from './agent-call.js';
 import { createAgentRunner } from './engine/agent-runner.js';
@@ -372,7 +373,7 @@ export const createWorkflowRuntime = ({
     settleRun,
     deliverReport,
     stopParked,
-    parseBody: (script) => parse(script).body,
+    parseBody: (script) => parseWorkflowScript(script, false),
     now,
     pid,
     readProcessStart,
@@ -566,9 +567,9 @@ export const createWorkflowRuntime = ({
   };
 
   const listByDirectory = async ({ directories }: { directories: string[] }) => {
-    const wanted = new Set(directories);
+    const wanted = new Set(directories.map(normalizeFolderPath));
     const runs = await store.list();
-    return runs.filter((run) => wanted.has(run.directory)).map(summarizeRun);
+    return runs.filter((run) => wanted.has(normalizeFolderPath(run.directory))).map(summarizeRun);
   };
 
   const startSaved = async ({ directory, scriptDirectory, sessionId, name, args }: { directory: string; scriptDirectory?: string | undefined; sessionId?: string | null | undefined; name: string; args?: unknown }) => {

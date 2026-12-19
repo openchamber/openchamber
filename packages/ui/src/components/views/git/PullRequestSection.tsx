@@ -363,7 +363,7 @@ export const PullRequestSection: React.FC<{
     let cancelled = false;
     const key = getSourceControlAuthKey(readContext);
     setCapabilityState({ key, status: 'loading', capabilities: null });
-    void sourceControl.capabilities(readContext, readContext.directory)
+    void sourceControl.capabilities(readContext, readContext.directory, { noDeviceGrant: true })
       .then((capabilities) => {
         if (!cancelled) setCapabilityState({ key, status: 'ready', capabilities });
       })

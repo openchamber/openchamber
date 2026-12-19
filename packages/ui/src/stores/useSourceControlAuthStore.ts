@@ -2,7 +2,7 @@ import React from 'react';
 import { create } from 'zustand';
 import type { SourceControlAPI, SourceControlAuthStatus, SourceControlIdentity, SourceControlReadContext } from '@/lib/api/types';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { accountUsableByIdentity } from '@/lib/source-control/identity';
+import { accountUsableByIdentity, isTransientSourceControlAuthStatus } from '@/lib/source-control/identity';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 
@@ -33,8 +33,7 @@ export const getSourceControlReadContextAuthState = (
 ): SourceControlReadContextAuthState => ({
   authChecked: entry?.hasChecked ?? false,
   connected: entry?.hasChecked === true
-    && entry.status?.status !== 'unreachable'
-    && entry.status?.status !== 'temporarily-unavailable'
+    && !isTransientSourceControlAuthStatus(entry.status)
     && entry.status?.accounts?.some((account) => account.id === context.accountId && account.status === 'valid') === true,
 });
 
@@ -49,7 +48,7 @@ type SourceControlAuthStore = {
     sourceControl: Pick<SourceControlAPI, 'authStatus'>,
     identities: Array<SourceControlIdentity | null | undefined>,
   ) => Promise<void>;
-  setStatus: (identity: SourceControlIdentity, status: SourceControlAuthStatus | null) => void;
+  setStatus: (identity: SourceControlIdentity, status: SourceControlAuthStatus | null, activatedAccountId?: string) => void;
   refreshStatus: (
     sourceControl: Pick<SourceControlAPI, 'authStatus'>,
     identity: ScopedIdentity,
@@ -82,6 +81,22 @@ const sameIdentities = (held: readonly SourceControlIdentity[], next: readonly S
       && (identity.instanceAliases ?? []).join('\n') === (other.instanceAliases ?? []).join('\n');
   })
 );
+
+const keepLastKnownAccounts = (
+  status: SourceControlAuthStatus,
+  held: SourceControlAuthStatus | null | undefined,
+  activatedAccountId?: string,
+): SourceControlAuthStatus => {
+  if (status.connected || !isTransientSourceControlAuthStatus(status)) return status;
+  const accounts = status.accounts?.length ? status.accounts : held?.accounts;
+  return {
+    ...status,
+    accounts: activatedAccountId && accounts?.some(({ id }) => id === activatedAccountId)
+      ? accounts.map((account) => ({ ...account, current: account.id === activatedAccountId }))
+      : accounts,
+    cli: status.cli ?? held?.cli,
+  };
+};
 
 const createEntry = (): SourceControlAuthEntry => ({ status: null, isLoading: false, hasChecked: false });
 
@@ -143,7 +158,7 @@ export const useSourceControlAuthStore = create<SourceControlAuthStore>((set, ge
     }
     await Promise.all(targets.map((identity) => get().refreshStatus(sourceControl, identity, { force: true })));
   },
-  setStatus: (identity, status) => {
+  setStatus: (identity, status, activatedAccountId) => {
     const key = getSourceControlAuthKey(identity);
     bumpVersion(key);
     inFlight.delete(key);
@@ -152,7 +167,11 @@ export const useSourceControlAuthStore = create<SourceControlAuthStore>((set, ge
     set((state) => ({
       entries: {
         ...state.entries,
-        [key]: { ...(state.entries[key] ?? createEntry()), status, isLoading: false, hasChecked: true },
+        [key]: {
+          status: status && keepLastKnownAccounts(status, state.entries[key]?.status, activatedAccountId),
+          isLoading: false,
+          hasChecked: true,
+        },
       },
     }));
   },
@@ -176,7 +195,7 @@ export const useSourceControlAuthStore = create<SourceControlAuthStore>((set, ge
       return pending;
     }
     if (pending && (!options?.force || inFlightForced.has(key))) return pending;
-    if (!pending && current?.hasChecked && current.status?.status !== 'unreachable' && !options?.force) return current.status;
+    if (!pending && current?.hasChecked && !isTransientSourceControlAuthStatus(current.status) && !options?.force) return current.status;
 
     const requestGeneration = generation;
     const requestVersion = bumpVersion(key);
@@ -187,10 +206,11 @@ export const useSourceControlAuthStore = create<SourceControlAuthStore>((set, ge
     const superseded = () => inFlight.get(key) ?? (requestGeneration === generation ? get().entries[key]?.status ?? null : null);
     const request = (async () => {
       try {
-        const status = nodeIdOfLocation(identity.directory)
+        const answered = nodeIdOfLocation(identity.directory)
           ? await sourceControl.authStatus(identity, identity.directory)
           : await sourceControl.authStatus(identity);
         if (!isCurrent()) return superseded();
+        const status = keepLastKnownAccounts(answered, get().entries[key]?.status);
         set((state) => ({
           entries: {
             ...state.entries,
@@ -201,14 +221,10 @@ export const useSourceControlAuthStore = create<SourceControlAuthStore>((set, ge
       } catch (error) {
         if (!isCurrent()) return superseded();
         const message = error instanceof Error ? error.message : String(error);
-        const status: SourceControlAuthStatus = {
-          ...identity,
-          status: 'unreachable',
-          connected: false,
-          accounts: get().entries[key]?.status?.accounts,
-          cli: get().entries[key]?.status?.cli,
-          message,
-        };
+        const status = keepLastKnownAccounts(
+          { ...identity, status: 'unreachable', connected: false, message },
+          get().entries[key]?.status,
+        );
         set((state) => ({
           entries: {
             ...state.entries,

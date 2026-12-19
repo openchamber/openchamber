@@ -616,6 +616,35 @@ describe('TextSelectionMenu render subscriptions', () => {
     containerRef.current = null;
   });
 
+  test('quotes the selected line of a rendered diff when only a composed range reaches into it', async () => {
+    const host = document.createElement('div');
+    host.innerHTML = '<div data-streamdown="code-block"><div data-streamdown="code-block-body" data-language="diff"><diffs-container></diffs-container></div></div>';
+    const diff = host.querySelector('diffs-container');
+    const shadow = diff?.attachShadow({ mode: 'open' });
+    if (!diff?.parentElement || !shadow) throw new Error('Expected a diff host');
+    shadow.innerHTML = '<div>  selected line</div><div>next line</div>';
+    document.body.appendChild(host);
+    containerRef.current = host;
+    await render();
+
+    const selected = document.createRange();
+    selected.selectNodeContents(shadow.childNodes[0]);
+    const collapsed = document.createRange();
+    collapsed.setStart(diff.parentElement, 0);
+    collapsed.collapse(true);
+    const selection = {
+      rangeCount: 1, isCollapsed: true, toString: () => '  selected line', getRangeAt: () => collapsed,
+      getComposedRanges: () => [selected], removeAllRanges: () => undefined,
+    };
+    Object.assign(window, { getSelection: () => selection });
+    Object.assign(document, { getSelection: () => selection });
+    await act(async () => { document.dispatchEvent(new window.Event('selectionchange')); });
+
+    await act(async () => { expect(invokeActiveSelectionAddToChat()).toBe(true); });
+    expect(useInputStore.getState().pendingInputText).toContain('```diff\n  selected line\n```');
+    containerRef.current = null;
+  });
+
   test('the mobile toolbar offers no Quote, and Comment opens with the selected passage', async () => {
     const isMobileBefore = useUIStore.getState().isMobile;
     const host = document.createElement('div');

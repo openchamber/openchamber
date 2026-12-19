@@ -272,6 +272,7 @@ describe('when to link', () => {
     expect(entries[GUIDANCE]).toBe(`${SESSION_LINK_GUIDANCE}\n\n${WAIT_GUIDANCE}\n\n${DISPATCH_GUIDANCE}\n\n${WAKE_REPLY_GUIDANCE}`);
     expect(entries[GUIDANCE]).toContain('Background subagents and ownWork results wake you.');
     expect(entries[GUIDANCE]).toContain('Use wait.start only for pending work that will not wake you itself.');
+    expect(entries[GUIDANCE]).toContain('A background subagent or an ownWork session that reports back wakes you itself, so end your turn at dispatch and wait for that report instead of arming a timer for it.');
     expect(entries[PINNED]).toBe('');
     expect(entries[MEMORY]).toBe('');
   });
@@ -303,6 +304,25 @@ describe('when to link', () => {
       expect((await entriesFor(runtime, NO_PINS, directory))[NAMING]).not.toContain(WORK_NAME_GUIDANCE);
     }
     expect((await entriesFor(createRuntime({ isSessionLinkingAvailable: async () => true, isWorkNamingAvailable: async () => { throw new Error('unavailable'); } })))[NAMING]).not.toContain(WORK_NAME_GUIDANCE);
+  });
+
+  test('a woken session reports the update and what waits on the user, without a claim about earlier replies', async () => {
+    const guidanceOf = async (metadata) => {
+      const instructionEntries = createEntriesStub();
+      await createRuntime({
+        ...createMetadataStub({ ses_a: metadata }), instructionEntries, isSessionLinkingAvailable: async () => true,
+      }).sync('ses_a', DIRECTORY);
+      return instructionEntries.held.get(GUIDANCE);
+    };
+    const guidance = await guidanceOf({});
+    expect(guidance).toMatch(/wake, say in your final reply what changed since your last one/);
+    expect(guidance).toMatch(/repeat outstanding questions, decisions and user steps/);
+    expect(guidance).toContain('Do not recap earlier findings.');
+    expect(guidance).not.toMatch(/repl(y|ies)\b[^.]*\b(fold|folded|collapsed?|visible|open|above)\b/i);
+
+    const leadGuidance = await guidanceOf({ openchamber: { lead: { at: 1 } } });
+    expect(leadGuidance).toContain(WAIT_GUIDANCE);
+    expect(leadGuidance).not.toContain(WAKE_REPLY_GUIDANCE);
   });
 
   test('is left out without the tool, or when the check fails', async () => {
@@ -904,6 +924,7 @@ describe('lead', () => {
     const leadGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: { brief: null } })).join('\n');
     const plainGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: null })).join('\n');
     expect(leadGuidance).toContain(WAIT_GUIDANCE);
+    expect(leadGuidance).toContain('ownWork session that reports back wakes you itself');
     expect(plainGuidance).toContain(WAIT_GUIDANCE);
     for (const general of [DISPATCH_GUIDANCE, WAKE_REPLY_GUIDANCE, WORKFLOW_GUIDANCE]) {
       expect(leadGuidance).not.toContain(general);

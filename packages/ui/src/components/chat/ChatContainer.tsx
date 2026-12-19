@@ -33,7 +33,7 @@ import { useChatColumnControls } from './column/useChatColumnControls';
 import { useChatSearch } from './column/useChatSearch';
 import { useColumnAutoReadAloud } from './column/useColumnAutoReadAloud';
 import { useConversationOwner } from '@/lib/voice/conversation';
-import { useConversationPreview, useConversationSession } from '@/hooks/useConversation';
+import { useConversationSpeech, useConversationSession } from '@/hooks/useConversation';
 import { ConversationProvider } from '@/components/dictation/ConversationProvider';
 import { useColumnHistory } from './column/useColumnHistory';
 import { useSeekLeadConversation } from '@/hooks/useLeadView';
@@ -115,13 +115,15 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     });
 
     const workspace = React.useContext(MobileWorkspaceContext);
-    const conversation = useConversationOwner(s => pinned ? null : s.owner);
+    const owner = useConversationOwner(s => pinned ? null : s.owner);
+    const conversation = owner?.target.sessionId === currentSessionId ? owner : null;
     const visible = (React.useSyncExternalStore(subscribeVisibility, documentVisible) && active && !workspace) || Boolean(conversation);
     const {
         streamingMessageId,
         activeStreamingPhase,
         hasRenderableSessionSnapshot,
         projection,
+        published,
         allMessages,
         sessionMessages,
         sessionMessageLoadState,
@@ -144,11 +146,12 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         readOnly,
     });
     const blocked = sessionPermissions.length > 0 || sessionForms.length > 0 || promptReadOnly;
-    useConversationPreview(conversation, streamingMessageId, effectiveSessionDirectory);
-    useConversationSession(conversation, currentSessionId, sessionIsWorking, blocked);
+    useConversationSession(conversation, currentSessionId, sessionIsWorking, promptReadOnly);
+    useConversationSpeech(conversation, sessionMessages, hasRenderableSessionSnapshot && sessionMessageLoadState.status === 'ready',
+        projection !== null, streamingMessageId, effectiveSessionDirectory, published);
     useColumnAutoReadAloud({
         conversation,
-        pinned,
+        pinned: pinned || Boolean(owner && !conversation),
         currentSessionKey,
         ready: hasRenderableSessionSnapshot && sessionMessageLoadState.status === 'ready',
         sessionIsWorking,
@@ -234,6 +237,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     });
     const { chatRootRef, chatSearch, messageSearchEnabled, closeChatSearch } = useChatSearch({ active, currentSessionId });
     const {
+        subagentHistory,
         timelineController,
         controllerLoadHistoryUntilMessage,
         resumeToLatestInstant,
@@ -245,8 +249,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         currentSessionKey,
         effectiveSessionDirectory,
         messageLoader,
-        sessionMessages,
-        conversation: projection !== null,
+        allMessages,
+        leadMessages: projection?.messages,
         historyMeta,
         sessionIsWorking,
         scrollRef,
@@ -375,6 +379,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             onTimelineDataChange={onTimelineDataChange}
             messageListRef={messageListRef}
             renderedMessages={timelineController.renderedMessages}
+            subagentHistory={subagentHistory}
             isLoadingOlder={timelineController.isLoadingOlder}
             sessionIsWorking={sessionIsWorking && !projection?.background}
             streamingMessageId={streamingMessageId}

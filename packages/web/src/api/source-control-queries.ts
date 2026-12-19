@@ -4,6 +4,13 @@ import { nodeIdOfLocation } from '@openchamber/ui/lib/locations/location';
 export const machineScopeQuery = (directory?: string): URLSearchParams | undefined =>
   directory && nodeIdOfLocation(directory) ? new URLSearchParams({ directory }) : undefined;
 
+export const capabilitiesQuery = (directory?: string, options?: { noDeviceGrant?: boolean }): URLSearchParams | undefined => {
+  if (!options?.noDeviceGrant) return machineScopeQuery(directory);
+  const query = machineScopeQuery(directory) ?? new URLSearchParams();
+  query.set('noDeviceGrant', '1');
+  return query;
+};
+
 export const boundReadQuery = (context: SourceControlReadContext): URLSearchParams => {
   const query = new URLSearchParams({
     directory: context.directory,

@@ -13,7 +13,12 @@ import {
     findDataToFileDiff,
     keepSameDiff,
     patchShowsLine,
+    toAbsolutePath,
 } from './diffData';
+
+test('Open in Editor finds a file whose name starts or ends with a space under that exact name', () => {
+    expect(['note ', ' lead'].map((name) => toAbsolutePath('/repo', name))).toEqual(['/repo/note ', '/repo/ lead']);
+});
 
 test('Find includes complete fetched context once per side and returns to patch scope without it', () => {
     const file = 'fixture.txt';

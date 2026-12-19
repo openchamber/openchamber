@@ -12,6 +12,7 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { getInlineStartSide, useI18n } from '@/lib/i18n';
 import { invokeDesktop, isElectronShell } from '@/lib/desktop';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
+import { useTrafficLightHeaderHeight } from '@/hooks/useTrafficLightHeaderHeight';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSessionMessages, useSessions } from '@/sync/sync-context';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -35,6 +36,8 @@ type MiniChatLayoutProps = {
 
 const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const { t, direction } = useI18n();
+  const headerRef = React.useRef<HTMLElement | null>(null);
+  useTrafficLightHeaderHeight(headerRef);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const draftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
   const draftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
@@ -135,6 +138,7 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
 
   return (
     <header
+      ref={headerRef}
       data-theme-part="header"
       className={cn(
         'relative flex items-center gap-3',

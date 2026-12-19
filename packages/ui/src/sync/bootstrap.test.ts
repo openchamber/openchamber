@@ -8,6 +8,8 @@ import { setSessionLineageLoaders } from "./session-lineage-loader"
 import { INITIAL_STATE, type State } from "./types"
 import { getBackgroundNetworkState, runBackgroundNetworkTask } from "../lib/background-network"
 import { resetRecoverableQuestions, useRecoverableQuestionsStore } from "./recoverable-questions"
+import { useGlobalSessionsStore } from "../stores/useGlobalSessionsStore"
+import { useProjectsStore } from "../stores/useProjectsStore"
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void
@@ -115,6 +117,23 @@ describe("bootstrapDirectory", () => {
     expect(await bootstrap.environment).toBe("complete")
     expect(input.store.getState().session).toBe(cached)
     expect(input.store.getState().requestCoverage).toEqual(new Set(["cached"]))
+  })
+
+  test("bootstrap coverage excludes detached children it did not list", async () => {
+    const previousEntities = useGlobalSessionsStore.getState().entityById
+    const previousProjects = useProjectsStore.getState().projects
+    const own = sessionRecord("own")
+    const detached = { ...sessionRecord("detached"), directory: "/lane", parentID: "own" }
+    useProjectsStore.setState({ projects: [{ id: "project-a", path: "/repo", addedAt: 1 }] })
+    useGlobalSessionsStore.setState({ entityById: new Map([["own", own], ["detached", detached]]) })
+    try {
+      const input = inputFor({ session: [own, detached] })
+      expect(await bootstrapDirectory(input).environment).toBe("complete")
+      expect(input.store.getState().requestCoverage).toEqual(new Set(["own"]))
+    } finally {
+      useGlobalSessionsStore.setState({ entityById: previousEntities })
+      useProjectsStore.setState({ projects: previousProjects })
+    }
   })
 
   test("a config failure cannot suppress status or pending-form recovery", async () => {

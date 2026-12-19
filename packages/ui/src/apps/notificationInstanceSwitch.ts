@@ -4,7 +4,7 @@ import { openExternalUrl } from '@/lib/url';
 import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
 import type { InstanceTarget } from './deepLinkNavigation';
-import { connectAccountMachineWithGrant, switchToSavedAccountInstance, switchToSavedInstance, type SavedInstanceSwitchOutcome } from './mobileConnections';
+import { connectAccountMachineWithGrant, findActiveConnection, pushServerIdOf, switchToSavedAccountInstance, switchToSavedInstance, type SavedInstanceSwitchOutcome } from './mobileConnections';
 
 const connectThroughAccount = async (instanceId: string): Promise<SavedInstanceSwitchOutcome> => {
   if (!useOpenChamberAccountStore.getState().status) await accountActions.load();
@@ -24,6 +24,19 @@ const connectThroughAccount = async (instanceId: string): Promise<SavedInstanceS
     return result === 'connected' ? 'switched' : 'unavailable';
   }
   return 'unavailable';
+};
+
+export const activeServerTarget = (): InstanceTarget | null => {
+  const active = findActiveConnection();
+  return active ? { serverId: pushServerIdOf(active) ?? undefined, instanceId: active.instanceId ?? undefined } : null;
+};
+
+export const activeServerIsNot = ({ serverId, instanceId }: InstanceTarget): boolean => {
+  const active = findActiveConnection();
+  if (!active || (instanceId && active.instanceId === instanceId)) return false;
+  const activeServerId = pushServerIdOf(active);
+  if (serverId && activeServerId) return activeServerId !== serverId;
+  return Boolean(instanceId && active.instanceId && active.instanceId !== instanceId);
 };
 
 export const switchToNotifiedInstance = async ({ serverId, instanceId }: InstanceTarget): Promise<SavedInstanceSwitchOutcome> => {

@@ -1896,6 +1896,28 @@ describe('fs reveal', () => {
     expect(Object.values(options.env)).toContain(target);
   });
 
+  it('reports a Windows folder launch that exits with a failure', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const child = new EventEmitter();
+    const handler = registerReveal({
+      fsPromises: {
+        access: vi.fn(async () => undefined),
+        stat: vi.fn(async () => ({ isDirectory: () => true })),
+      },
+      spawn: vi.fn(() => {
+        queueMicrotask(() => child.emit('exit', 1));
+        return child;
+      }),
+      platform: 'win32',
+    });
+
+    const res = await callReveal(handler, { path: '/repo' });
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: 'Explorer launch failed with code 1' });
+    error.mockRestore();
+  });
+
   it('returns a controlled error when the launcher throws synchronously', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const spawnError = Object.assign(new Error('not found'), { code: 'ENOENT' });
@@ -3202,7 +3224,7 @@ describe('fs stat directory error handling', () => {
       await mkdir(path.join(directory, 'fs'));
       await mkdir(path.join(directory, 'git'));
       await mkdir(path.join(directory, 'shared'));
-      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'file-response-headers', 'workspace-file-names', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-encoding', 'text-read', 'text-write', 'text-file-routes', 'git-directories', 'reveal-routes', 'reverted-folders', 'removal-routes'];
+      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'file-response-headers', 'workspace-file-names', 'relative-path-query', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-encoding', 'text-read', 'text-write', 'text-file-routes', 'git-directories', 'reveal-routes', 'reverted-folders', 'removal-routes'];
       const require = createRequire(import.meta.url);
       const compiler = path.join(path.dirname(require.resolve('typescript/package.json')), 'bin/tsc');
       execFileSync(process.execPath, [
@@ -3911,9 +3933,51 @@ describe('GET /api/fs/find-by-name', () => {
     expect((await ask('util.ts')).body.paths.sort()).toEqual([path.join(repo, 'lib/util.ts'), path.join(repo, 'src/util.ts')].sort());
     expect((await ask('README.md')).body).toEqual({ paths: [path.join(repo, 'README.md')] });
     expect((await ask('Missing.ts')).body).toEqual({ paths: [] });
-    for (const bad of ['src/util.ts', '*.ts', '', '..']) {
+    for (const bad of ['*.ts', '', '..', '/etc/passwd', '../outside/util.ts', 'src//util.ts', './util.ts', 'C:/util.ts', 'src/']) {
       expect((await ask(bad)).statusCode, bad).toBe(400);
     }
+  });
+
+  const lookup = async (name) => {
+    const { spawn } = await import('node:child_process');
+    const { app, getRoute } = createRouteRegistry();
+    registerFsRoutes(app, {
+      os: { homedir: () => '/home/user' },
+      path,
+      fsPromises: nativeFs,
+      spawn,
+      crypto: { randomUUID: () => 'job-0' },
+      normalizeDirectoryPath: (p) => p,
+      resolveProjectDirectory: async () => ({ directory: repo }),
+      buildAugmentedPath: () => '/usr/bin',
+      resolveGitBinaryForSpawn: () => 'git',
+      openchamberUserConfigRoot: '/home/user/.config',
+    });
+    const res = createMockResponse();
+    await getRoute('GET', '/api/fs/find-by-name')({ query: { name }, headers: {} }, res);
+    return res.body;
+  };
+
+  it('resolves a relative path suffix the way an agent writes it', async () => {
+    expect(await lookup('src/util.ts')).toEqual({ paths: [path.join(repo, 'src/util.ts')] });
+    expect(await lookup('chat/Renderer.tsx')).toEqual({ paths: [path.join(repo, 'src/chat/Renderer.tsx')] });
+  });
+
+  it('keeps a trailing space as part of the file name', async () => {
+    expect(await lookup('chat/Renderer.tsx ')).toEqual({ paths: [] });
+    await nativeFs.writeFile(path.join(repo, 'src', 'chat', 'Renderer.tsx '), 'x');
+    expect(await lookup('chat/Renderer.tsx ')).toEqual({ paths: [path.join(repo, 'src/chat/Renderer.tsx ')] });
+    expect(await lookup('chat/Renderer.tsx')).toEqual({ paths: [path.join(repo, 'src/chat/Renderer.tsx')] });
+  });
+
+  it('counts a conflicted file once, also toward the limit of 20 matches', async () => {
+    const blob = execFileSync('git', ['hash-object', '-w', 'README.md'], { cwd: repo }).toString().trim();
+    const names = Array.from({ length: 21 }, (_, index) => `many/${String(index).padStart(2, '0')}/same.ts`);
+    const stages = (file) => [1, 2, 3].map((stage) => `100644 ${blob} ${stage}\t${file}\n`).join('');
+    execFileSync('git', ['update-index', '--index-info'], { cwd: repo, input: [...names, 'merge/conflict.ts'].map(stages).join('') });
+
+    expect(await lookup('conflict.ts')).toEqual({ paths: [path.join(repo, 'merge/conflict.ts')] });
+    expect((await lookup('same.ts')).paths).toEqual(names.slice(0, 20).map((name) => path.join(repo, name)));
   });
 });
 

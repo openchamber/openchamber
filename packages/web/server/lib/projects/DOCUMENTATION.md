@@ -198,6 +198,7 @@ would lose an intervening append. A malformed registry fails without repair.
 
 - `project-id.js` — `createProjectIdFromPath` / `projectPathFromId`: the path-derived id (`path_<base64url>`) that names the file, and the checkout path back from it. The shared UI derives the same id (`packages/ui/src/lib/projectId.ts`); both sides must agree. `projectConfigFileStemOf`: the stem that names the file and the sibling folder for an id, see the file name invariant below.
 - `project-config.js` — `createProjectConfigRuntime`: raw read, atomic write, the cross-process file lock (Electron and a CLI `serve` can share one projects dir), scheduled-task normalization, and the project-setup read/update.
+- `scheduled-task-schedule.ts` — `normalizeSchedule`: validates a daily, weekly, one-time or cron schedule from disk or a request body and fills a missing timezone.
 - `task-text-limits.ts` — the scheduled-task name (80) and prompt (20,000) limits. `upsertScheduledTask` checks them before normalizing a task for storage. A longer value is refused with an error naming the limit and the submitted task is not stored. Reads of a stored task still cut to the limit, so one old long task cannot hide the others.
 - `project-setup.js` — sanitizers, the shared-file parser (`parseSharedProjectConfig`, `normalizePlansDir`), the merge (`mergeProjectSetup`), and the personal view for the setup keys. Mirrored in the VS Code extension host (`packages/vscode/src/project-setup.ts`), which owns the same file when the webview has no OpenChamber server; keep the two in sync.
 - `routes.js` — directory activation and setup routes. `/api/openchamber/directory` and `/api/projects` are on the JSON-body allowlist in `server-frame/core-routes.js`. Both register before the generic OpenCode proxy. Web, Electron, hosted mobile, and Capacitor use the server route. VS Code handles the directory route locally through `api:openchamber/directory` and keeps its existing manager-owned directory selection.
@@ -209,10 +210,28 @@ checkout file lock and uses the project-config atomic writer. It checks the
 current revision and keeps local run state, cleanup choices and session
 targets. Imported tasks start disabled. `runsOn` records the device that
 enabled the definition, and `syncEnabled` preserves that device's intent on
-other devices without changing their local `enabled` flag. Consuming a
-one-time occurrence changes local run state only. The task subscription
+other devices without changing their local `enabled` flag. The task subscription
 announces authored changes and imports after the write.
 
+- The store knows this device's sync id only while account sync runs. Before
+  that and after a sign-out it has none. `belongsHere` names the plain tasks
+  that are provably this device's: one enabled here, one marked `takenOver`,
+  one whose `runsOn` is an id this machine has used, and one with neither
+  `runsOn` nor `syncEnabled`, which only a local save leaves (an import always
+  sets `syncEnabled`). A paused task naming any other device is never claimed.
+- Once the id is known, `listSyncTasks`, which every export and import reads
+  through, writes it into the `runsOn` of those tasks under the project lock
+  before returning. The claim patches only `runsOn` and `syncEnabled` on the
+  stored record.
+- `takenOver` marks a task that came from sync and was enabled, or ran as a
+  one-time task, here while the id was unknown. `runsOn` keeps the other device
+  until the claim. Pausing the task by hand before the claim drops the marker
+  and leaves the task with that device. A delivered one-time task keeps it, so
+  the first sync shows the task paused and owned by the device that ran it.
+- A same-named loop never adopts a `takenOver` task; the loop gets its own row.
+  The marker stays after the claim and goes when another device takes the task.
+- `ownsScheduledTask` accepts a plain task enabled here whatever its `runsOn`
+  says. Sync never claims a loop row, so for one only `runsOn` counts.
 - Client saves preserve the current run state when either the saved or stored
   task says it is running. A stale toggle cannot erase an active run's owner
   or restore a completed run. Only server state writes can set `runningOwner`.
@@ -235,6 +254,14 @@ announces authored changes and imports after the write.
 - **The client never composes the path.** `packages/ui/src/lib/openchamberConfig.ts` speaks only HTTP; the same code serves web, desktop, VS Code, and the phone, including a phone on a remote instance.
 - **`OPENCHAMBER_DATA_DIR` moves this directory too.** Every OpenChamber folder hangs off the one root; a custom root gets `projects/`, `themes/`, and `speech-models/` copied in from `~/.config/openchamber` once at startup (copied, not moved: a second instance beside the default one must not strip it) (`lib/data-dir-migration.js`). A scratch server started with its own data dir therefore never touches the real project configs.
 - An explicit project directory retains its pre-realpath spelling alongside the canonical directory because file-tree requests can name paths under a symlinked project root. With no explicit directory, the UI's `lastDirectory` precedes the sidebar's active project because navigation can leave that project selection stale. A server with no projects whose `lastDirectory` is empty or gone (a deleted chat folder, a recreated container) resolves to `noProjectDirectory`, the chats root OpenCode also runs projectless chats in, when the caller passes `{ orNoProjectDirectory: true }`. Only the agent and command config reads opt in, so an agent's permissions load on such a server. Writes keep the 400: a project-scoped save there would land in the chats root and report success. Filesystem workspace resolution stays out too, because it treats a resolved directory as a project and would drop its projectless limits.
+
+### Why a takeover is marked and not inferred from `enabled`
+
+A save reconciles loops before sync exports it. An adopted task leaves the sync
+listing, and when another task keeps that listing incomplete the deletion is
+held back, so the other device never learns and both run the task. Looking at
+`enabled` and `runsOn` would protect the task only until the claim rewrites
+`runsOn`, which happens before the upload and can wait there while offline.
 
 ## TypeScript boundaries
 

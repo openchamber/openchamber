@@ -24,15 +24,23 @@ export function PopupOverlayScrollbar({ scroller, ...props }: AttachedOverlayScr
     const frame = frameRef.current;
     if (!scroller || !frame) return;
     const follow = () => {
-      frame.style.top = `${scroller.offsetTop}px`;
-      frame.style.left = `${scroller.offsetLeft}px`;
-      frame.style.width = `${scroller.offsetWidth}px`;
-      frame.style.height = `${scroller.offsetHeight}px`;
+      const top = `${scroller.offsetTop}px`;
+      const left = `${scroller.offsetLeft}px`;
+      const width = `${scroller.offsetWidth}px`;
+      const height = `${scroller.offsetHeight}px`;
+      if (frame.style.top !== top) frame.style.top = top;
+      if (frame.style.left !== left) frame.style.left = left;
+      if (frame.style.width !== width) frame.style.width = width;
+      if (frame.style.height !== height) frame.style.height = height;
     };
-    follow();
     const observer = globalThis.ResizeObserver ? new ResizeObserver(follow) : null;
-    observer?.observe(scroller);
-    if (scroller.offsetParent) observer?.observe(scroller.offsetParent);
+    if (observer) {
+      const offsetParent = scroller.offsetParent;
+      observer.observe(scroller);
+      if (offsetParent) observer.observe(offsetParent);
+    } else {
+      follow();
+    }
     return () => observer?.disconnect();
   }, [scroller]);
 

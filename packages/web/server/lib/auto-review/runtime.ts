@@ -305,7 +305,7 @@ export function createAutoReviewRuntime({
       loadPromise = readFile()
         .then((stored) => {
           for (const run of stored.runs) if (!runs.has(run.originalSessionID)) runs.set(run.originalSessionID, run);
-          revision = Math.max(revision, stored.revision);
+          revision = Math.max(revision, stored.revision, now());
         })
         .catch((error) => {
           loadPromise = null;

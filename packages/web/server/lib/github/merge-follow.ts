@@ -82,12 +82,19 @@ export function createMergeFollowRuntime({ dataDir, notify, resolveProjectDirect
     return result;
   };
   const loaded = (async () => {
-    let stored: unknown;
-    try { stored = JSON.parse(await fs.readFile(file, 'utf8')); }
+    let raw: string;
+    try { raw = await fs.readFile(file, 'utf8'); }
     catch (error) { if (errorField(error, 'code') === 'ENOENT') return; throw error; }
-    const parsed = z.object({ version: z.literal(1), entries: z.array(z.unknown()).max(200) }).safeParse(stored);
-    if (!parsed.success) throw new Error('Invalid GitHub merge follows file');
-    for (const value of parsed.data.entries) {
+    const schema = z.object({ version: z.literal(1), entries: z.array(z.unknown()).max(200) });
+    let stored;
+    try { stored = schema.safeParse(JSON.parse(raw)).data; } catch { stored = undefined; }
+    if (!stored) {
+      const backup = `${file}.corrupt-${now()}`;
+      await fs.rename(file, backup);
+      console.warn(`[merge-follow] moved unreadable file to ${backup}`);
+      return;
+    }
+    for (const value of stored.entries) {
       const parsedEntry = entrySchema.safeParse(value);
       if (!parsedEntry.success) continue;
       const item = isTrackedItemInput(parsedEntry.data.item) ? parseTrackedItem(parsedEntry.data.item) : null;

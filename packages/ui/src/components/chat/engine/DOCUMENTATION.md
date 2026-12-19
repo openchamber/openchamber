@@ -235,8 +235,10 @@ Three ways to put React into the transcript, chosen by what the piece is:
      `data-message-text-export-root`) that holds the start of the ordered
      range and owns the range (`answerRootOfSelection`), so a backward drag
      across two slices of one answer stays with that answer, and prompts and
-     page cards (their own quote roots) are not taken. Read aloud uses the
-     selected message. An open quote comment re-resolves its range from the
+     page cards (their own quote roots) are not taken. A selection that ends
+     past the answer body without taking text or media there, as a triple
+     click does, belongs to it too; its quote is cut back to the answer, before
+     the footer (`rangeWithinOwner`). Read aloud uses the selected message. An open quote comment re-resolves its range from the
      anchor when the answer body is drawn again (`useCommentAnchorRestore`).
      A turn whose rows hold a selection or an editor keeps them through the
      row build (`isTurnHeld` in `timeline/useSupersededTurns.ts`). No

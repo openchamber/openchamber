@@ -1,11 +1,16 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createSourceControlAuthStore } from './auth-storage.js';
 import { registerProviderRoutes } from './provider-routes.js';
 import { registerSourceControlRoutes } from './routes.js';
 import { createProviderDescriptors } from './provider-descriptors.js';
 import { createSourceControlProviders } from './provider-registry.js';
 import { gitlabDescriptor } from '../gitlab/descriptor.js';
+import * as gitlabProvider from '../gitlab/provider.js';
 
 /**
  * A provider that turns capabilities off still answers every route the shell
@@ -47,6 +52,10 @@ const appWith = () => {
     descriptors: createProviderDescriptors([acme]),
     loaders: { acme: async () => ({ createProvider: () => impl }) },
   });
+  return { ...appFor(providers), impl };
+};
+
+const appFor = (providers) => {
   const proxy = vi.fn((_req, res) => res.status(599).end());
   const app = express();
   app.use(express.json());
@@ -58,7 +67,7 @@ const appWith = () => {
   });
   // Stands in for the OpenCode proxy registered after every OpenChamber route.
   app.use('/api', proxy);
-  return { app, impl, proxy };
+  return { app, proxy };
 };
 
 describe('provider route capabilities', () => {
@@ -95,7 +104,30 @@ describe('provider route capabilities', () => {
       mergeMethods: [],
       issues: true,
     });
-    expect(impl.auth.capabilities).toHaveBeenCalledWith({ instance });
+    expect(impl.auth.capabilities).toHaveBeenCalledWith({ instance, noDeviceGrant: false });
+    await request(app).get('/api/source-control/acme/capabilities').query({ instance, noDeviceGrant: '1' }).expect(200);
+    expect(impl.auth.capabilities).toHaveBeenLastCalledWith({ instance, noDeviceGrant: true });
+  });
+
+  it('answers GitLab capabilities without a device grant while the device endpoint is rate limited', async () => {
+    const origin = 'https://gitlab.example.com';
+    const fetch = vi.fn(async (url) => (String(url) === `${origin}/api/v4/version`
+      ? Response.json({ version: '17.9.1' })
+      : Response.json({ error: 'slow_down' }, { status: 429 })));
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-capabilities-'));
+    onTestFinished(() => fs.rm(directory, { recursive: true, force: true }));
+    const { app } = appFor(createSourceControlProviders({
+      authStore: createSourceControlAuthStore({ filePath: path.join(directory, 'source-control-auth.json') }),
+      readSettings: async () => ({ gitlabClientId: 'client' }),
+      fetch,
+      hostServices: { gitlab: { execFile: vi.fn(async () => { throw Object.assign(new Error('glab not found'), { code: 'ENOENT' }); }) } },
+      descriptors: createProviderDescriptors([gitlabDescriptor]),
+      loaders: { gitlab: async () => gitlabProvider },
+    }));
+    const response = await request(app).get('/api/source-control/gitlab/capabilities').query({ instance: origin, noDeviceGrant: '1' });
+    expect(response.status).toBe(200);
+    expect(response.body.authenticationMethods.device).toEqual({ available: false, reason: 'not-checked' });
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${origin}/api/v4/version`]);
   });
 
   it('answers 404 for an unknown provider or path instead of reaching the proxy', async () => {

@@ -30,6 +30,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { ACCESSIBILITY_CATEGORY, accessibilityInWindow, accessibilityState, describeAccessibility, FORCE_ACCESSIBILITY_ARGS } from "./perf/accessibility.mjs"
 import { CdpClient, createPageTarget, evaluateValue, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "./perf/cdp.mjs"
@@ -364,6 +365,10 @@ function installToggleProbe(targets, isOpenOf) {
         .filter((entry) => entry.name === current.inputType && entry.startTime >= current.t0 - 1)
         .sort((left, right) => right.duration - left.duration)[0]
       const { transition } = current
+      const resizeSpanMs = current.resize.firstAt !== null && current.resize.lastAt !== null
+        ? Math.round((current.resize.lastAt - current.resize.firstAt) * 10) / 10
+        : null
+      const jsAnimated = current.declaredMs === 0 && current.resize.changes >= 3 && resizeSpanMs !== null && resizeSpanMs >= 50
       return {
         t0: current.t0, inputAt: current.inputAt, inputType: current.inputType, nextFrameAt: current.nextFrameAt, endAt,
         frames: current.frames,
@@ -373,11 +378,11 @@ function installToggleProbe(targets, isOpenOf) {
         reducedMotion: current.reducedMotion, visibility: current.visibility, focused: current.focused, timedOut: current.timedOut,
         transition: {
           declaredMs: current.declaredMs, property: current.transitionProperty, duration: current.transitionDuration,
-          ran: transition.runAt !== null, ended: transition.ended,
+          ran: transition.runAt !== null || jsAnimated, ended: transition.ended ?? (jsAnimated ? "spring" : null),
           runAt: since(transition.runAt), startAt: since(transition.startAt), endAt: since(transition.endAt),
           observedMs: transition.endAt !== null && (transition.startAt ?? transition.runAt) !== null
             ? Math.round((transition.endAt - (transition.startAt ?? transition.runAt)) * 10) / 10
-            : null,
+            : (jsAnimated ? resizeSpanMs : null),
         },
         resize: { changes: current.resize.changes, firstAt: since(current.resize.firstAt), lastAt: since(current.resize.lastAt) },
         loafSupported: current.loafSupported,
@@ -459,6 +464,7 @@ const fmt = (value, unit = "ms") => (value === null || value === undefined ? "-"
 
 const main = async () => {
   const options = parseArgs(process.argv.slice(2))
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const output = resolve(options.output ?? join("artifacts", `toggle-profile-${new Date().toISOString().replace(/[:.]/g, "-")}`))
   await mkdir(output, { recursive: true })
   const port = await reservePort()
@@ -703,7 +709,7 @@ const main = async () => {
           if (raw.openBefore !== !expectOpen || raw.openAfter !== expectOpen) failures.push(`expected to ${expectOpen ? "open" : "close"}: open ${raw.openBefore} -> ${raw.openAfter}, width ${before} -> ${after}`)
           if (before === after) failures.push(`the width did not change (${before})`)
           if (raw.inputAt === null) failures.push("the page never received the input")
-          if (!raw.reducedMotion && !(raw.transition.declaredMs > 0)) failures.push(`no width transition declared (transition-property ${raw.transition.property}, duration ${raw.transition.duration})`)
+          if (!raw.reducedMotion && !(raw.transition.declaredMs > 0) && !raw.transition.ran) failures.push(`no width transition declared or observed (transition-property ${raw.transition.property}, duration ${raw.transition.duration}, resize changes ${raw.resize.changes})`)
           if (raw.transition.declaredMs > 0 && !raw.transition.ran) failures.push(`a ${raw.transition.declaredMs} ms width transition is declared but never ran`)
           if (frames.frames < 2) failures.push(`${frames.frames} animation frames in the window: the renderer was not producing frames`)
           if (refreshMs === null || refreshMs > 50) failures.push(`refresh interval ${refreshMs ?? "unknown"} ms before the input: the renderer was throttled`)

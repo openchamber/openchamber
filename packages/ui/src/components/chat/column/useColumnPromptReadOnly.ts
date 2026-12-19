@@ -29,7 +29,7 @@ export const usePromptSession = (sessionId: string | null, directory: string | u
     return live ?? listed;
 };
 
-export const useColumnPromptReadOnly = ({
+export const useSessionPromptReadOnly = ({
     currentSessionId,
     effectiveSessionDirectory,
     readOnly,
@@ -56,8 +56,12 @@ export const useColumnPromptReadOnly = ({
         readOnly,
         !ownDirectory || selectedNestedFolder || (isSessionDirectoryAdmitted(ownDirectory, projects, worktrees) && !folderGone),
     );
-    const messageSelectionActive = useMessageSelecting(currentSessionId);
-    useEndMessageSelectionOnLeave(currentSessionId);
+    return { spaceArchive, promptReadOnly };
+};
 
-    return { spaceArchive, promptReadOnly, messageSelectionActive };
+export const useColumnPromptReadOnly = (options: Parameters<typeof useSessionPromptReadOnly>[0]) => {
+    const access = useSessionPromptReadOnly(options);
+    const messageSelectionActive = useMessageSelecting(options.currentSessionId);
+    useEndMessageSelectionOnLeave(options.currentSessionId);
+    return { ...access, messageSelectionActive };
 };

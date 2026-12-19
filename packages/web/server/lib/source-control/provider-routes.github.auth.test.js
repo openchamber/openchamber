@@ -879,6 +879,43 @@ describe('GitHub account routes', () => {
     expect(await auth.getGitHubAuthByAccountId(stored.accountId)).toBeNull();
   });
 
+  it('keeps a saved enterprise account and its selection through failed status reads', async () => {
+    const instance = 'github.example.com';
+    const save = (id, login) => auth.setGitHubAuthForHost(instance, { accessToken: `pat-${login}`, user: { id, login }, source: 'pat' });
+    const first = await save(11, 'first-user');
+    const second = await save(12, 'second-user');
+    const stored = async () => (await auth.getGitHubAuthAccountsForHost(instance)).map(({ id, current, status }) => ({ id, current, status }));
+    const secondSelected = [
+      { id: first.accountId, current: false, status: 'valid' },
+      { id: second.accountId, current: true, status: 'valid' },
+    ];
+    let answer = () => { throw new TypeError('fetch failed'); };
+    vi.stubGlobal('fetch', vi.fn(async () => answer()));
+    const status = async () => (await request(makeApp()).get(`/api/source-control/github/auth/status?instance=${instance}`).expect(200)).body;
+
+    expect(await status()).toMatchObject({ status: 'temporarily-unavailable', connected: false });
+    expect(await stored()).toEqual(secondSelected);
+
+    // The host answered, so this is settled: disconnected, with the account rows kept.
+    answer = () => Response.json({ message: 'Resource not accessible by personal access token' }, { status: 403 });
+    const refused = await status();
+    expect(refused).toMatchObject({ status: 'disconnected', connected: false });
+    expect(refused.accounts.map(({ id }) => id)).toEqual([first.accountId, second.accountId]);
+    expect(await stored()).toEqual(secondSelected);
+
+    answer = () => { throw new TypeError('fetch failed'); };
+    const activated = await request(makeApp()).post(`/api/source-control/github/auth/activate?instance=${instance}`)
+      .send({ accountId: first.accountId }).expect(200);
+    expect(activated.body).toMatchObject({ provider: 'github', instance, status: 'temporarily-unavailable', connected: false });
+    expect(await stored()).toEqual([
+      { id: first.accountId, current: true, status: 'valid' },
+      { id: second.accountId, current: false, status: 'valid' },
+    ]);
+
+    answer = () => Response.json({ id: 11, login: 'first-user', email: 'first@example.com' });
+    expect(await status()).toMatchObject({ status: 'connected', user: { username: 'first-user' } });
+  });
+
   it('keeps the exact account valid after a network failure', async () => {
     const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 7, login: 'first' } });
     const onAccountInvalidated = vi.fn();
@@ -1457,7 +1494,11 @@ describe('gh CLI account consent', () => {
       expect(await auth.isGhCliActiveForHost('github.example.com')).toBe(true);
       await restoreGh();
 
-      await request(makeApp()).get('/api/source-control/github/auth/status?instance=github.example.com').expect(200);
+      // gh answers with a token but the host itself is unreachable: the read
+      // has not learned the account is disconnected, so it reports
+      // temporarily-unavailable instead of a disconnected body (issue 9005).
+      const unreachableHost = await request(makeApp()).get('/api/source-control/github/auth/status?instance=github.example.com').expect(200);
+      expect(unreachableHost.body).toMatchObject({ status: 'temporarily-unavailable', connected: false });
       expect(await auth.isGhCliActiveForHost('github.example.com')).toBe(true);
 
       answer = 'rejected';

@@ -30,6 +30,7 @@ The hub side of other machines: the registry of machines this server knows, the 
 - `events.ts`: the event and control-stream connections of each machine.
 - `no-transit.ts`: the machine-side refusal of a hub that reaches past this server.
 - `push-rule.ts`: who sends a turn's push, and the `via` mark that decides it.
+- `project-name.ts`: the project a notification about a machine's session names (see *Push notifications*).
 - `turn-messages.ts`: the stage of the own event stream that stamps an execution's end with the user message it answered, the window that finds a command's message, and the pending hub admissions a turn's push decision waits for.
 - `answer-rewriter.ts`: the streaming rewrite of directory fields in a machine's answers.
 - `preview-listeners.ts`: the loopback listeners the hub binds for a browser on its own computer to open a machine's dev server.
@@ -122,7 +123,7 @@ check from the hub never counts as a use of the machine. A transcript read can j
 its 30-second deadline covers the probe and the response. Refused machines
 and machines requiring an update still reject the request.
 
-**In.** The routing fields and the declared path parameters (`QUERY_PATH_FIELDS`: `directory`, `location[directory]`, `path`, `cwd`, `root`, `file`, `worktree`, `target`) lose the key prefix. A value that is not a key stays as it is (a relative path, or a machine path the UI already had); a key of another machine, a malformed `/nodes/...` value or a `/spaces/...` value is 400 `directory_outside_node`. The directory header goes out URI-encoded with `x-opencode-directory-encoding: uri`. For the routes of `BODY_PATH_FIELDS` only (session create, fork and move, OpenChamber's session send, fork and markdown image grants, the queue's enqueue, terminal create, restart and force-kill (`cwd`), every `/api/fs` and `/api/git` route that names a path in its body (the status, project and worktree batches' `directories` included), and the prompt and command routes with no field at all), the hub reads the JSON body (at most 50 MiB, the limit the hub's own parser gives `/api/fs` and `/api/git`, so no route loses room by going to a machine; else 413 `body_too_large`; not JSON is 400 `invalid_body`), translates the listed fields by the same rule, an array of paths entry by entry, and sends the new body with its own `content-length`. A relative path is not a key and passes unchanged, so a field that holds a relative path on some routes is declared too. A field that is not listed, such as a file's `content` or a prompt's text, is never rewritten, and every other body streams untouched, so a file whose text holds its own key arrives byte for byte.
+**In.** The routing fields and the declared path parameters (`QUERY_PATH_FIELDS`: `directory`, `location[directory]`, `path`, `cwd`, `root`, `file`, `worktree`, `target`) lose the key prefix. A value that is not a key stays as it is (a relative path, or a machine path the UI already had); a key of another machine, a malformed `/nodes/...` value or a `/spaces/...` value is 400 `directory_outside_node`. The directory header goes out URI-encoded with `x-opencode-directory-encoding: uri`. For the routes of `BODY_PATH_FIELDS` only (session create, fork and move, OpenChamber's session send, fork and markdown image grants, the queue's enqueue, terminal create, restart and force-kill (`cwd`), every `/api/fs` and `/api/git` route that names a path in its body (the status, project and worktree batches' `directories` included), walkthrough `generate` and `cancel` (`directory`), and the prompt and command routes with no field at all), the hub reads the JSON body (at most 50 MiB, the limit the hub's own parser gives `/api/fs` and `/api/git`, so no route loses room by going to a machine; else 413 `body_too_large`; not JSON is 400 `invalid_body`), translates the listed fields by the same rule, an array of paths entry by entry, and sends the new body with its own `content-length`. A relative path is not a key and passes unchanged, so a field that holds a relative path on some routes is declared too. A field that is not listed, such as a file's `content` or a prompt's text, is never rewritten, and every other body streams untouched, so a file whose text holds its own key arrives byte for byte.
 
 **Out.** The JSON answers of the session family (list, get, create, fork, update, children; at most 8 MiB; a bare record, `{ data: record }` or `{ data: [...] }`) pass through `adaptSessionRecord`: `location.directory` and `location.project.directory` become keys, and `location.project.id` becomes the id the UI's `createProjectIdFromPath` gives the project key. A few answers name directories the client matches against the keys it sent; they stream through `answer-rewriter.ts`, which rewrites only the string values at declared JSON paths, line by line for NDJSON, with no size cap and nothing held back (an NDJSON answer line by line with the same field rewriter, reset at every line break, so no line is held or re-serialized whole; a line that is not one complete JSON value by the grammar, checked as it streams (a missing value, a missing comma, a bad number or literal, trailing text, an unknown escape, a short `\u` escape or a raw control character in any string, not only unbalanced brackets), or whose directory is longer than 64 Ki characters, passes as it came, and when its directory was read it is followed by an error line for that directory, `{ directory, error, code: 'node_answer_unreadable' }`, so the client settles that folder; one warning per answer): the queue (`session.directory`, `sessions[].directory`, so a take answer that carries the taken items' attachments is never refused after the machine removed them), `/api/git/status/batch` (each NDJSON line's `directory`), and `/api/git/projects` and `/api/git/project-worktrees` (`projects[].directory`, `projects[].root`, `projects[].worktrees[].path`), and `/api/dev-servers` (`servers[].directory`, the folder each listening process runs in, which the browser panel matches against the project keys), and `/api/git/integrate/*` (`repoRoot`, `state.repoRoot`, `state.tempWorktreePath`, `sessionsDirectory`, and `[].state.*` of the conflict list: Continue and Abort send that state back, and the UI routes them by its `repoRoot`, so a machine path left in it would run git on the hub). Nothing else in an answer is rewritten. A machine path becomes a key only through `nodeKeyOf`: a POSIX path is appended to `/nodes/<id>`, a Windows drive path gets one slash before the drive, and the way back drops it.
 
@@ -282,6 +283,8 @@ One push per turn, sent by the side that carried the turn's prompt, and one deci
 
 So a turn gets one push, late by up to 30 seconds when the hub is away or did not push, and two only if the hub's acknowledgement is lost after its push went out.
 
+The hub's notification about a machine's session, the desktop and in-app notice from the raw event as well as the push, names the project the session's header and the merged sidebar show for it (`project-name.ts`; the split-by-computer sidebar files it under the machine checkout's own name instead): the hub project whose repository identity matches the machine checkout that holds the session's directory (the deepest checkout, else the deepest worktree when exactly one checkout lists it), preferring the one at the same path in the repository as `hubProjectDirectory` does (`atSamePathInRepository`), else that checkout's name on the machine, else the folder name. Paths compare with forward slashes and an uppercase drive letter, as the sidebar's `normalizePath` does. It reads the machine's project list the hub already keeps, never the hub's open project. The hub's own projects are read only for a checkout with a repository identity, and for at most `HUB_PROJECTS_WAIT_MS` (1 second): that read runs Git in every hub project once its one-minute cache expires, and a stalled one would otherwise hold the notice and run the hub's push past its 20-second deadline. Past the wait the checkout's own name is used, and the read finishes into the cache for the next notice.
+
 ## Satellites
 
 A machine can keep a hub project ready. The project menu's **Use on a machine…** dialog shares its ignored-file review with the one-time copy. `PUT /api/openchamber/nodes/<id>/satellite { directory, files }` binds the selected checkout by repository identity (`../projects/repository-identity.ts`). `DELETE …/satellite?identity=` stops keeping that project. The hub sends the entire desired list after a change and on reconnect. Removal stays in the registry and the Machines page until the machine confirms the list.
@@ -336,6 +339,16 @@ The route also handles explicit-target reads and session actions by holder.
 It requires `node.agent-tools.v1`, plus `node.quota.v1` for usage. A browser request
 through the machine dispatcher cannot use it.
 
+Turning a task on (`schedule.toggle` or `schedule.update` with `disabled: false`) also
+needs `node.schedule-approval.v1`, which a machine advertises once it refuses a hub's
+enable of a loop that only someone at that machine may approve
+(`../scheduled-tasks/DOCUMENTATION.md`, *Paired hub*). Before each such request the hub
+reads the machine's own `/api/openchamber/node/status`; an answer whose `serverId` is not
+the paired machine's, or that lacks the capability, gets 409 `needs_update` telling the
+agent to update OpenChamber there or turn the task on in that machine's Scheduled tasks,
+and nothing is sent. Turning a task off, and every other scheduler action, works on every
+machine.
+
 Known residuals of delegation, each needing two faults or a narrow race:
 - A hub stopped between acknowledging a final result and closing its delegation leaves the delegation open until it is listed or archived.
 - A child deleted on the machine whose 404 the hub sees before it drains the final result: the delegation closes, and the result waits on the machine until the next drain of that machine.
@@ -348,6 +361,17 @@ Known residuals of delegation, each needing two faults or a narrow race:
 ### Why new machines start with agents off
 
 Adding a machine is the person's decision to use it; letting this computer's agents start sessions and workflow agents there (with that machine's shell) is a separate one, and a security review asked why the first implied the second. So agents' reach is its own switch per machine, off for a machine added from now on. Machines already in the registry read as on, because their owners' workflows already rely on them; flipping them off on upgrade would break those runs without anyone having asked. The machine's own `agentsOff` (`../node-self/`) is the other side's refusal of a whole hub and stays as it is. When no machine allows agents, the agent tools' static descriptions name no other machine and the session guidance explains none (`../session-knowledge/DOCUMENTATION.md`, *Other machines*), so an agent does not learn the machines exist.
+
+### Why a machine without `node.schedule-approval.v1` takes no enable from a hub
+
+A machine from before the capability enables whatever a hub asks, and enabling a loop
+that account sync brought from another device writes that machine's approval, so the
+loop's shell check runs there without anyone at it approving. Reading the machine's
+task list and allowing plain tasks was rejected: a loop that took over an older task
+keeps that task's ID and can arrive between the read and the enable. So the hub refuses
+every enable there, plain tasks included, until the machine updates. The capability is
+read fresh from the machine because the hub's cached status can predate a downgrade, and
+the `serverId` must match so another server on the same address cannot vouch for it.
 
 ### Why file delivery seals to the machine's relay key
 

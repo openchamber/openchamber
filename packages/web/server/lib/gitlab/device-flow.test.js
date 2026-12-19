@@ -50,6 +50,19 @@ describe('GitLab device flow', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('creates no device grant when asked not to, and still reports a host that is down', async () => {
+    const origin = 'https://gitlab.example.com';
+    const fetch = vi.fn().mockResolvedValue(json({ version: '17.9.1' }));
+    await expect(probeGitLabAuth({ origin, clientId: 'client', fetch, noDeviceGrant: true })).resolves.toMatchObject({
+      confirmed: true, device: { available: false, reason: 'not-checked' }, pat: { available: true },
+    });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${origin}/api/v4/version`]);
+    await expect(probeGitLabAuth({ origin, clientId: 'client', fetch: vi.fn().mockResolvedValue(json({ message: 'busy' }, 503)), noDeviceGrant: true }))
+      .rejects.toMatchObject({ kind: 'temporarily-unavailable', status: 503 });
+    await expect(probeGitLabAuth({ origin, clientId: 'client', fetch: vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED')), noDeviceGrant: true }))
+      .rejects.toMatchObject({ kind: 'unreachable' });
+  });
+
   it.each([429, 503])('reports a %s version response as temporarily unavailable, not as a non-GitLab host', async (status) => {
     const fetch = vi.fn(async () => json({ message: 'busy' }, status));
     await expect(probeGitLabAuth({ origin: 'https://gitlab.example.com', clientId: 'client', fetch }))

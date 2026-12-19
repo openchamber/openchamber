@@ -99,6 +99,7 @@ import {
   refreshRemoteRef,
   inspectContributorCheckoutActions,
   getConflictDetails,
+  getIntegrateConflictDetails,
   continueMerge,
   abortRebase,
   continueRebase,
@@ -614,15 +615,48 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
     expect(staged(repo)).toHaveLength(count);
   });
 
-  it.runIf(path.sep === '/')('fails without committing another staged file whose status name lost its trailing space', async () => {
+  it.runIf(path.sep === '/')('lists names that start or end with a space as their own rows, on the side Git gives them', async () => {
+    const repo = await repoWith({ note: 'committed\n', 'note ': 'committed\n', ' lead': 'committed\n', 'old ': 'renamed\n' });
+    for (const name of ['note', 'note ', ' lead']) write(repo, name, 'edited\n');
+    runGit(repo, ['mv', 'old ', 'new ']);
+    expect((await getStatus(repo)).files).toEqual([
+      { path: ' lead', index: ' ', working_dir: 'M' },
+      { path: 'new ', index: 'R', working_dir: ' ', previousPath: 'old ' },
+      { path: 'note', index: ' ', working_dir: 'M' },
+      { path: 'note ', index: ' ', working_dir: 'M' },
+    ]);
+  });
+
+  it.runIf(path.sep === '/')('commits only the selected file and keeps another staged file whose name ends with a space staged', async () => {
     const repo = await repoWith({});
-    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
     write(repo, PLAIN, 'new plain\n');
     write(repo, 'notes ', 'notes\n');
     runGit(repo, ['add', '--', PLAIN, 'notes ']);
-    await expect(commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [] })).rejects.toThrow(/did not match/);
-    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
-    expect(staged(repo)).toEqual(['notes ', PLAIN].sort());
+    await commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [] });
+    expect([committed(repo), staged(repo)]).toEqual([[PLAIN], ['notes ']]);
+  });
+
+  const conflictingOnSpacedName = async () => {
+    const repo = await repoWith({ 'note ': 'base\n' });
+    runGit(repo, ['switch', '--quiet', '-c', 'other']);
+    write(repo, 'note ', 'other\n');
+    runGit(repo, ['commit', '--quiet', '-am', 'Edit on other']);
+    runGit(repo, ['switch', '--quiet', 'main']);
+    write(repo, 'note ', 'main\n');
+    runGit(repo, ['commit', '--quiet', '-am', 'Edit on main']);
+    return repo;
+  };
+
+  it.runIf(path.sep === '/')('reports a merge conflict on a name that ends with a space by that name', async () => {
+    const repo = await conflictingOnSpacedName();
+    expect(await merge(repo, { branch: 'other' })).toEqual({ success: false, conflict: true, conflictFiles: ['note '] });
+    expect((await getConflictDetails(repo)).unmergedFiles).toEqual(['note ']);
+  });
+
+  it.runIf(path.sep === '/')('reports an integrate cherry-pick conflict on a name that ends with a space by that name', async () => {
+    const repo = await conflictingOnSpacedName();
+    expect(() => runGit(repo, ['cherry-pick', 'other'])).toThrow();
+    expect((await getIntegrateConflictDetails(repo)).unmergedFiles).toEqual(['note ']);
   });
 
   it.runIf(path.sep === '/')('fails without committing another staged file whose name is not UTF-8', async () => {
@@ -639,16 +673,15 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
     expect(staged(repo)).toHaveLength(71);
   });
 
-  it.runIf(path.sep === '/')('fails without committing a deletion when a staged rename has a newline in its name', async () => {
+  it.runIf(path.sep === '/')('commits only the selected file and keeps a staged rename with a newline in its name staged', async () => {
     const repo = await repoWith({ old: 'renamed\n' });
-    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
     runGit(repo, ['mv', 'old', 'new\nname']);
     // More other staged paths than the server narrows by pathspec.
     for (let index = 0; index < 70; index += 1) write(repo, `other-${index}`, 'other\n');
     runGit(repo, ['add', '--', '.']);
     write(repo, PLAIN, 'new plain\n');
-    await expect(commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [PLAIN] })).rejects.toThrow();
-    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    await commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [PLAIN] });
+    expect(committed(repo)).toEqual([PLAIN]);
     expect(runGit(repo, ['ls-files', '-z', '--', 'old', 'new\nname'])).toBe('new\nname\0');
   });
 
@@ -703,7 +736,7 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
     expect(staged(repo)).toEqual(['dir\\file.ts']);
   });
 
-  it.runIf(path.sep === '/')('stages and unstages only the named file beside one that lacks its trailing space, and never commits that one', async () => {
+  it.runIf(path.sep === '/')('stages, unstages and commits only the named file beside one that lacks its trailing space', async () => {
     const repo = await repoWith({});
     write(repo, 'note', 'plain\n');
     write(repo, 'note ', 'spaced\n');
@@ -715,8 +748,8 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
     expect(staged(repo)).toEqual(['note']);
 
     await stageFiles(repo, ['note ']);
-    await expect(commit(repo, 'Add the spaced note', { files: ['note '] })).rejects.toThrow('No selected files are available to commit');
-    expect(staged(repo)).toEqual(['note', 'note ']);
+    await commit(repo, 'Add the spaced note', { files: ['note '] });
+    expect([committed(repo), staged(repo)]).toEqual([['note '], ['note']]);
   });
 });
 
@@ -9857,6 +9890,86 @@ describe.runIf(canRunGit())('getRangeFileVersions', () => {
     const versions = await getRangeFileVersions(repository, { base: 'main', head: 'feature', path: 'book.xlsx' });
     expect(versions.original).toBe(`data:application/octet-stream;base64,${before.toString('base64')}`);
     expect(versions.modified).toBe(`data:application/octet-stream;base64,${after.toString('base64')}`);
+    fs.rmSync(repository, { recursive: true, force: true });
+  });
+
+  describe('with the working tree', () => {
+    const before = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01]);
+    const after = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x02]);
+    const dataUrl = (bytes) => `data:application/octet-stream;base64,${bytes.toString('base64')}`;
+    let repository;
+    let outside;
+    const read = (filePath) => getRangeFileVersions(repository, { base: 'main', head: 'feature', path: filePath, includeWorkingTree: true });
+
+    beforeEach(() => {
+      repository = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-range-working-'));
+      outside = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-range-outside-'));
+      const run = (...args) => execFileSync('git', args, { cwd: repository });
+      run('init', '-q', '-b', 'main');
+      run('config', 'user.email', 't@t');
+      run('config', 'user.name', 't');
+      fs.mkdirSync(path.join(repository, 'images'));
+      fs.writeFileSync(path.join(repository, 'images', 'shot.png'), before);
+      run('add', '.');
+      run('commit', '-qm', 'base');
+      run('switch', '-qc', 'feature');
+      fs.writeFileSync(path.join(outside, 'shot.png'), after);
+    });
+
+    afterEach(() => {
+      fs.rmSync(repository, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    });
+
+    it('reads an edited image and a deleted one', async () => {
+      const file = path.join(repository, 'images', 'shot.png');
+      fs.writeFileSync(file, after);
+      expect(await read('images/shot.png')).toEqual({ original: dataUrl(before), modified: dataUrl(after) });
+      fs.rmSync(file);
+      expect(await read('images/shot.png')).toEqual({ original: dataUrl(before), modified: '' });
+    });
+
+    it('refuses a branch that is not checked out', async () => {
+      execFileSync('git', ['switch', '-q', 'main'], { cwd: repository });
+      await expect(read('images/shot.png')).rejects.toThrow(/checked-out branch/);
+    });
+
+    it('refuses a file over the size limit', async () => {
+      fs.truncateSync(path.join(repository, 'images', 'shot.png'), 50 * 1024 * 1024 + 1);
+      await expect(read('images/shot.png')).rejects.toMatchObject({ code: 'file-too-large' });
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses a symbolic link and a folder that leads outside the repository', async () => {
+      const file = path.join(repository, 'images', 'shot.png');
+      fs.rmSync(file);
+      fs.symlinkSync(path.join(outside, 'shot.png'), file);
+      await expect(read('images/shot.png')).rejects.toMatchObject({ code: 'symbolic-link' });
+      fs.rmSync(path.join(repository, 'images'), { recursive: true });
+      fs.symlinkSync(outside, path.join(repository, 'images'));
+      await expect(read('images/shot.png')).rejects.toMatchObject({ code: 'outside-repository' });
+    });
+  });
+
+  it('reads a changed image at a commit as two pictures', async () => {
+    const repository = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-commit-image-'));
+    const run = (...args) => execFileSync('git', args, { cwd: repository });
+    run('init', '-q', '-b', 'main');
+    run('config', 'user.email', 't@t');
+    run('config', 'user.name', 't');
+    const before = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01]);
+    const after = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x02]);
+    fs.writeFileSync(path.join(repository, 'shot.png'), before);
+    run('add', '.');
+    run('commit', '-qm', 'base');
+    fs.writeFileSync(path.join(repository, 'shot.png'), after);
+    run('commit', '-qam', 'change');
+    const hash = run('rev-parse', 'HEAD').toString().trim();
+    const diff = await getCommitFileDiff(repository, hash, 'shot.png', true);
+    expect(diff).toEqual({
+      original: `data:image/png;base64,${before.toString('base64')}`,
+      modified: `data:image/png;base64,${after.toString('base64')}`,
+      isBinary: false,
+    });
     fs.rmSync(repository, { recursive: true, force: true });
   });
 

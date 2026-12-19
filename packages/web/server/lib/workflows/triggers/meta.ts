@@ -4,7 +4,7 @@ import { computeNextRunAt } from '../../scheduled-tasks/next-run.js';
 import type { ScheduleInput } from '../../scheduled-tasks/next-run.js';
 import { WEBHOOK_PROVIDERS } from '../webhooks/providers.js';
 
-const MAX_TRIGGERS = 10;
+export const MAX_TRIGGERS = 10;
 const MAX_CONCURRENCY = 10;
 const MAX_ARGS = 20;
 const MAX_ARG_LENGTH = 2_000;

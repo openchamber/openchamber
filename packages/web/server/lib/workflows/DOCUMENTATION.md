@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A workflow is a JavaScript script an agent writes to fan a large task out to
+A workflow is a JavaScript or TypeScript script an agent writes to fan a large task out to
 many agents: a review per file, an audit across many routes, a migration of
 many files, research cross-checked across sources. OpenChamber runs the script
 here, in its own server, so the agent that asked stays free. The user approves
@@ -343,7 +343,18 @@ its triggers started.
   `../pr-watch` under a session id of its own, `wftrigger_<hash>`
   (`isWorkflowTriggerOwner`), hashed from the workflow, the trigger's index and
   the approved fingerprint, so a wait of an earlier version that outlives its
-  stop wakes no trigger and is dropped. Those runtimes hand a wake for such an id to
+  stop wakes no trigger and is dropped. At startup a changed or missing file
+  still has its approved fingerprint, so the server can reconstruct the old
+  owner IDs and stop their persisted waits in both stores. A read error
+  other than a missing file leaves those waits in place for the retry, and a
+  wake that arrives meanwhile is held until the file can be read. It is held
+  instead of refused because each refusal counts toward the wait's eight
+  delivery attempts, which run out before the five-minute retry. The same holds
+  for a workflow that is already running its triggers: a read error when a
+  fire is admitted keeps the triggers armed, gives the event's claim back and
+  holds the wake, and a queued event stays queued until the file is readable.
+  A schedule time that meets the error is recorded as failed and not repeated.
+  Those runtimes hand a wake for such an id to
   `routeWake` instead of posting it to a session; the trigger fires and starts
   the wait again a second later, since one wake ends a wait. When the
   service answers `complete`, the wait runtime tells the trigger only after
@@ -892,7 +903,26 @@ The worker source stays JavaScript inside its evaluated string. `WorkerMessage`
 describes only messages that source emits to its private parent port. Agent
 options and results remain unchecked, while prompts, phase titles and log lines
 follow the worker's existing checks and string conversions. Checks inside the
-embedded source remain necessary because workflow scripts are untyped.
+embedded source remain necessary because the interpreter erases types without checking them.
+
+### Why scripts try JavaScript first
+
+Saved workflows keep the same `.js` path, name and approval fingerprint. JavaScript
+parses first so a valid expression keeps its meaning even if TypeScript could read
+it as a type argument. When JavaScript parsing fails, the parser and worker both
+use erasable TypeScript. The submitted text stays intact for approval and reports.
+
+Before saving or proposing a run, the compiler checks free names against the
+interpreter built-ins, `args` and the globals of the workflow prelude. The check
+does not run the script. Previously admitted runs can still resume without this
+check. Error locations account for the replaced metadata and the worker wrapper
+so the agent and the Result panel see the same line from the submitted script.
+
+`Host.observe` logs elapsed milliseconds for `agent`, `ask`, `reply` and `nextJob`
+in the Script panel. The durable call saves its start time, so waiting for a
+person counts even across a restart. A suspend produces no timing until the call
+ends. Only the operation, call number and optional agent id or label go into
+the timing entry. Prompts, replies and answers stay out.
 
 ### Why the workflow client accepts an explicitly undefined variant
 

@@ -30,7 +30,6 @@ export const useTimelineReveal = ({
             return;
         }
         if (!root) return;
-        root.setAttribute('data-timeline-reveal', 'pending');
         let finished = false;
         let timer: number | null = null;
         let frame: number | null = null;
@@ -70,9 +69,16 @@ export const useTimelineReveal = ({
             if (finished) return;
             revealGate.close();
             if (revealGate.holds === 0) {
-                reveal();
+                finished = true;
+                const node = scrollRef.current;
+                if (node && !endPinningReleasedRef.current) {
+                    const end = node.scrollHeight - node.clientHeight;
+                    if (end - node.scrollTop > 1) node.scrollTop = end;
+                }
+                root.removeAttribute('data-timeline-reveal');
                 return;
             }
+            root.setAttribute('data-timeline-reveal', 'pending');
             revealGate.onEmpty = reveal;
             timer = window.setTimeout(reveal, revealGate.capMs);
         });

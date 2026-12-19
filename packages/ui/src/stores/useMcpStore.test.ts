@@ -4,6 +4,7 @@ import type { McpServerStatus } from '@/lib/opencode/model';
 import { useMcpStore } from './useMcpStore';
 import { useDirectoryStore } from './useDirectoryStore';
 import { useMcpConfigStore, type McpDraft } from './useMcpConfigStore';
+import { writeMcpSwitchRuntimeOnly } from './useMcpSwitchModeStore';
 
 const DIRECTORY = '/workspace/project';
 
@@ -319,5 +320,30 @@ describe('setEnabled', () => {
 
     expect(updates).toEqual([]);
     expect(disconnects).toBe(1);
+  });
+
+  describe('with the switch set to the running OpenCode only', () => {
+    beforeEach(() => { writeMcpSwitchRuntimeOnly(true); });
+    afterEach(() => { writeMcpSwitchRuntimeOnly(false); });
+
+    test('switching on a server its config turns off connects it and leaves the file alone', async () => {
+      withConfig({ disabled: true });
+      server = { status: 'disabled' };
+      await useMcpStore.getState().setEnabled('lab', true, DIRECTORY);
+
+      expect(updates).toEqual([]);
+      expect(connects).toBe(1);
+      expect(useMcpStore.getState().getStatusForDirectory(DIRECTORY).lab?.status.status).toBe('connected');
+    });
+
+    test('switching off a configured server disconnects it and leaves the file alone', async () => {
+      withConfig({});
+      server = { status: 'connected' };
+      await useMcpStore.getState().setEnabled('lab', false, DIRECTORY);
+
+      expect(updates).toEqual([]);
+      expect(disconnects).toBe(1);
+      expect(useMcpStore.getState().getStatusForDirectory(DIRECTORY).lab?.status.status).toBe('disabled');
+    });
   });
 });

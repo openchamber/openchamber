@@ -23,8 +23,16 @@ export function useChatTableOverflow(
     };
 
     tableWrapper.dataset.chatTable = 'true';
-    updateOverflow();
     scroller.addEventListener('scroll', updateOverflow, { passive: true });
+    if (!globalThis.ResizeObserver) {
+      updateOverflow();
+      return () => {
+        scroller.removeEventListener('scroll', updateOverflow);
+        delete tableWrapper.dataset.chatTable;
+        delete tableWrapper.dataset.tableOverflowStart;
+        delete tableWrapper.dataset.tableOverflowEnd;
+      };
+    }
     const observer = new ResizeObserver(updateOverflow);
     observer.observe(scroller);
     if (table.current) observer.observe(table.current);

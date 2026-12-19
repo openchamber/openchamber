@@ -14,6 +14,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
 import type { GitLogEntry } from '@/lib/api/types';
+import { captureGitActionRuntime, type InVisit } from './gitActionRuntime';
 
 export interface CommitConflictResult {
   conflict: boolean;
@@ -35,14 +36,14 @@ export function useCommitActions(options: {
   const [newBranchName, setNewBranchName] = React.useState('');
   const [busyHash, setBusyHash] = React.useState<string | null>(null);
 
-  const runAction = React.useCallback(async (hash: string, fn: () => Promise<void>) => {
+  const runAction = React.useCallback(async (directory: string, hash: string, fn: (inVisit: InVisit) => Promise<void>) => {
     setBusyHash(hash);
     try {
-      await fn();
+      await fn(captureGitActionRuntime(directory, git).inVisit);
     } finally {
       setBusyHash(null);
     }
-  }, []);
+  }, [git]);
 
   const handleCheckout = React.useCallback(async (entry: GitLogEntry) => {
     if (!directory || !git.checkoutCommit) return;
@@ -53,9 +54,9 @@ export function useCommitActions(options: {
       destructive: true,
     });
     if (!confirmed) return;
-    await runAction(entry.hash, async () => {
+    await runAction(directory, entry.hash, async (inVisit) => {
       try {
-        await git.checkoutCommit!(directory, entry.hash);
+        await inVisit(git.checkoutCommit!(directory, entry.hash));
         toast.success(t('gitView.history.actions.detachedHead'));
         onActionSuccess?.();
       } catch (err) {
@@ -72,9 +73,9 @@ export function useCommitActions(options: {
       action: t('gitView.history.actions.confirmButton'),
     });
     if (!confirmed) return;
-    await runAction(entry.hash, async () => {
+    await runAction(directory, entry.hash, async (inVisit) => {
       try {
-        const result = await git.cherryPick!(directory, entry.hash);
+        const result = await inVisit(git.cherryPick!(directory, entry.hash));
         if (result.conflict) {
           onConflict?.({ conflict: true, conflictFiles: result.conflictFiles, operation: 'cherry-pick' });
         } else {
@@ -95,9 +96,9 @@ export function useCommitActions(options: {
       action: t('gitView.history.actions.confirmButton'),
     });
     if (!confirmed) return;
-    await runAction(entry.hash, async () => {
+    await runAction(directory, entry.hash, async (inVisit) => {
       try {
-        const result = await git.revertCommit!(directory, entry.hash);
+        const result = await inVisit(git.revertCommit!(directory, entry.hash));
         if (result.conflict) {
           onConflict?.({ conflict: true, conflictFiles: result.conflictFiles, operation: 'revert' });
         } else {
@@ -126,9 +127,9 @@ export function useCommitActions(options: {
       destructive: mode === 'hard',
     });
     if (!confirmed) return;
-    await runAction(entry.hash, async () => {
+    await runAction(directory, entry.hash, async (inVisit) => {
       try {
-        await git.resetToCommit!(directory, entry.hash, mode, mode === 'hard');
+        await inVisit(git.resetToCommit!(directory, entry.hash, mode, mode === 'hard'));
         toast.success(t('gitView.history.actions.reset'));
         onActionSuccess?.();
       } catch (err) {
@@ -142,9 +143,9 @@ export function useCommitActions(options: {
     const trimmed = newBranchName.trim();
     if (!directory || !branchDialogHash || !trimmed || !git.createBranch) return;
     const hash = branchDialogHash;
-    await runAction(hash, async () => {
+    await runAction(directory, hash, async (inVisit) => {
       try {
-        await git.createBranch!(directory, trimmed, hash);
+        await inVisit(git.createBranch!(directory, trimmed, hash));
         toast.success(t('gitView.history.actions.createBranch'));
         setBranchDialogHash(null);
         setNewBranchName('');

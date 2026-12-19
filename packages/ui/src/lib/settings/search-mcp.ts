@@ -32,6 +32,13 @@ export const MCP_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['oauth', 'headers', 'timeout', 'code mode', 'codemode'],
   },
   {
+    id: 'mcp.switchRuntimeOnly',
+    page: 'mcp',
+    titleKey: 'settings.mcp.grid.switchRuntimeOnly',
+    descriptionKey: 'settings.mcp.grid.switchRuntimeOnlyInfo',
+    keywords: ['switch', 'toggle', 'temporary', 'runtime', 'session', 'config', 'disabled'],
+  },
+  {
     id: 'mcp.apps',
     page: 'mcp',
     titleKey: 'settings.mcp.grid.mcpApps',

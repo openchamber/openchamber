@@ -568,6 +568,7 @@ export const runBoundGitNetworkOperation = async ({
   runtimeKey = getRuntimeKey,
   targets,
   onOperation,
+  isCurrentVisit,
 }: {
   action: BoundGitNetworkAction;
   directory: string;
@@ -575,16 +576,21 @@ export const runBoundGitNetworkOperation = async ({
   remoteName: string;
   status: GitStatus;
   targets?: GitPublishTargets;
+  isCurrentVisit?: () => boolean;
 } & BoundGitNetworkDependencies): Promise<GitNetworkOperation> => {
   const capturedRuntime = runtimeKey();
+  const assertCurrent = () => {
+    requireCurrentRuntime(runtimeKey, capturedRuntime);
+    if (isCurrentVisit?.() === false) fail('stale-runtime');
+  };
   const bindingRead = await sourceControl.repositoryBinding(directory);
-  requireCurrentRuntime(runtimeKey, capturedRuntime);
+  assertCurrent();
 
   const request = buildBoundGitNetworkOperationRequest({ action, bindingRead, directory, fetchTarget, remoteName, status, targets });
-  const plan = await planOperation(git, request, runtimeKey, capturedRuntime, onOperation);
-  requireCurrentRuntime(runtimeKey, capturedRuntime);
+  const plan = await planOperation(git, request, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
+  assertCurrent();
 
-  const completion = await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation);
+  const completion = await executePlan(git, plan, runtimeKey, capturedRuntime, onOperation, isCurrentVisit);
   interpretGitNetworkTerminalOperation(completion, action);
   if (action === 'sync') announcePush(directory, capturedRuntime);
   return completion;

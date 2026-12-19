@@ -30,7 +30,7 @@ pub fn read_notices() -> impl Iterator<Item = Notice> {
 fn main() {
     let app_id = std::env::args().nth(1).unwrap_or_else(|| "OpenChamber".to_string());
     #[cfg(target_os = "linux")]
-    let result = linux::run(&app_id);
+    let result = linux::run(&app_id, std::env::args().any(|argument| argument == "--report-clicks"));
     #[cfg(windows)]
     let result = windows_toast::run(&app_id);
     #[cfg(not(any(target_os = "linux", windows)))]

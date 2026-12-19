@@ -3867,6 +3867,58 @@ describe('Kimi for Coding ratio-based usage payload (VS Code parity)', () => {
     assert.equal(result.usage?.windows.weekly?.usedPercent, 100);
     assert.equal(result.usage?.windows['Rate Limit (300m)']?.usedPercent, 0);
   });
+
+  describe('a counted 5h window next to the ratio', () => {
+    // `limits[]` and the zero ratio are the response reported in #8808.
+    const resetTime = '2026-12-15T21:36:22.494915Z';
+    const mixed = (usages: Record<string, { used_ratio: number; reset_time?: string }>, detail: Record<string, string | undefined> = {}) => ({
+      limits: [{
+        window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' },
+        detail: { limit: '100', used: '34', remaining: '66', resetTime, ...detail },
+      }],
+      usages,
+    });
+    const realNow = Date.now;
+
+    beforeEach(() => {
+      Date.now = () => Date.parse('2026-12-15T20:00:00Z');
+    });
+    afterEach(() => {
+      Date.now = realNow;
+    });
+
+    for (const reset_time of [undefined, '2026-12-15T21:36:22Z']) {
+      test(`replaces a zero ratio whose reset is ${reset_time ?? 'absent'}`, async () => {
+        const result = await run(mixed({ limit_5h: { used_ratio: 0, reset_time } }));
+        assert.equal(result.ok, true);
+        assert.deepEqual(Object.keys(result.usage?.windows ?? {}), ['5h']);
+        assert.equal(result.usage?.windows['5h']?.usedPercent, 34);
+        assert.equal(result.usage?.windows['5h']?.windowSeconds, 18000);
+        assert.equal(result.usage?.windows['5h']?.resetAt, Date.parse(resetTime));
+      });
+    }
+
+    const kept = [
+      { name: 'a positive ratio', ratio: { used_ratio: 0.2 }, detail: {}, expected: 20, resetAt: null },
+      { name: 'a genuine zero', ratio: { used_ratio: 0 }, detail: { used: '0', remaining: '100' }, expected: 0, resetAt: null },
+      { name: 'a zero ratio when the counted window has expired', ratio: { used_ratio: 0 }, detail: { resetTime: '2026-12-15T19:59:59Z' }, expected: 0, resetAt: null },
+      { name: 'a zero ratio when the counted window has no reset', ratio: { used_ratio: 0 }, detail: { resetTime: undefined }, expected: 0, resetAt: null },
+      { name: 'a zero ratio when the resets disagree', ratio: { used_ratio: 0, reset_time: '2026-12-16T00:30:00Z' }, detail: {}, expected: 0, resetAt: Date.parse('2026-12-16T00:30:00Z') },
+    ];
+    for (const { name, ratio, detail, expected, resetAt } of kept) {
+      test(`keeps ${name}`, async () => {
+        const result = await run(mixed({ limit_5h: ratio }, detail));
+        assert.deepEqual(Object.keys(result.usage?.windows ?? {}), ['5h']);
+        assert.equal(result.usage?.windows['5h']?.usedPercent, expected);
+        assert.equal(result.usage?.windows['5h']?.resetAt, resetAt);
+      });
+    }
+
+    test('does not add a 5h row when the ratio is missing', async () => {
+      const result = await run(mixed({ limit_month_total: { used_ratio: 0.25 } }));
+      assert.deepEqual(Object.keys(result.usage?.windows ?? {}), ['monthly']);
+    });
+  });
 });
 
 describe('NanoGPT quota provider (VS Code parity)', () => {

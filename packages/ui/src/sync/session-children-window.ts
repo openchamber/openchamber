@@ -23,6 +23,7 @@ import { setSessionLineageLoaders } from "./session-lineage-loader"
 import { ChildLinkMap } from "./session-child-links"
 import { readChildLinks } from "./session-child-index"
 import { createLoadRetry } from "./session-load-retry"
+import { acquireChildWindowHold, whileChildWindowHeld } from "./session-children-hold"
 import { collectDirectSubtree } from "./session-children-fallback"
 import { hasKnownCost } from "@/components/chat/work-status/subagentCost"
 
@@ -575,14 +576,8 @@ const loadHeldChildren = async (target: WindowState, accepts: (session: Session)
 const holdChildren = async (accepts: (session: Session) => boolean): Promise<(() => void) | null> => {
   if (!areChildSessionsWindowed()) return () => {}
   const target = current()
-  target.holds += 1
-  let released = false
-  const release = () => {
-    if (released) return
-    released = true
-    target.holds -= 1
-    releaseUnneededChildren(target)
-  }
+  const drop = acquireChildWindowHold(target)
+  const release = () => { if (drop()) releaseUnneededChildren(target) }
   for (let attempt = 0; attempt < GAP_RETRIES; attempt += 1) {
     const gap = target.gap
     if (await loadHeldChildren(target, accepts)) return release
@@ -775,5 +770,5 @@ setSessionParentResolver((sessionId) => useGlobalSessionsStore.getState().entity
 setSessionLineageLoaders({
   children: ensureChildrenLoaded,
   lineage: ensureLineageLoaded,
-  directoryChildren: readDirectoryWindowChildren,
+  directoryChildren: (directory, activeIds) => whileChildWindowHeld(current(), () => readDirectoryWindowChildren(directory, activeIds)),
 })

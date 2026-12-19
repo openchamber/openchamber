@@ -1,6 +1,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { languageVoiceRequest } from '@/lib/voice/languageVoices';
 import type { ReadingPlayback } from '@/lib/voice/readingAudioFocus';
 
 interface SayTTSStatusCache {
@@ -191,6 +192,7 @@ export function useSayTTS(options: UseSayTTSOptions = {}): UseSayTTSReturn {
           voice: options?.voice || 'Samantha',
           rate: options?.rate || 200,
           language: options?.language,
+          ...languageVoiceRequest('say', options?.language),
         }),
         signal: controller.signal,
       });

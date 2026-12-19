@@ -10,7 +10,6 @@ for (const [folder, names] of [
   ['behavior', ['BehaviorPage']],
   ['websearch', ['WebSearchPage']],
   ['commands', ['CommandsSidebar', 'CommandsPage']],
-  ['mcp', ['McpPage']],
   ['skills', ['SkillsSidebar', 'SkillsPage']],
   ['projects', ['ProjectsSidebar', 'ProjectsPage']],
   ['remote-instances', ['RemoteInstancesPage']],
@@ -31,6 +30,7 @@ for (const [folder, names] of [
 mock.module('@/components/sections/plugins', () => ({ PluginsPage: () => null }));
 
 import { I18nProvider } from '@/lib/i18n';
+import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
 import { useConfigStore } from '@/stores/useConfigStore';
 const { SettingsView } = await import('./SettingsView');
 
@@ -99,13 +99,13 @@ describe('SettingsView voice search availability', () => {
       const endpointResults = () => Array.from(host.querySelectorAll('button')).filter((button) => button.textContent?.includes('Endpoint path'));
       expect(endpointResults()).toHaveLength(2);
       await act(async () => { useConfigStore.setState({ showMessageTTSButtons: false }); });
-      expect(endpointResults()).toHaveLength(1);
+      expect(endpointResults()).toHaveLength(2);
       await act(async () => { useConfigStore.setState({ autoReadAloudEnabled: true }); });
       expect(endpointResults()).toHaveLength(2);
       await act(async () => { useConfigStore.setState({ voiceProvider: 'local' }); });
       expect(endpointResults()).toHaveLength(1);
       await act(async () => { useConfigStore.setState({ dictationEnabled: false }); });
-      expect(endpointResults()).toHaveLength(0);
+      expect(endpointResults()).toHaveLength(1);
       await act(async () => { useConfigStore.setState({ dictationEnabled: true }); });
       expect(endpointResults()).toHaveLength(1);
       await act(async () => { useConfigStore.setState({ sttProvider: 'local' }); });
@@ -120,7 +120,7 @@ describe('SettingsView voice search availability', () => {
     const { useMcpConfigStore } = await import('@/stores/useMcpConfigStore');
     const previous = useMcpConfigStore.getState();
     try {
-      await act(async () => root.render(<I18nProvider><SettingsView visiblePageSlugs={['mcp']} /></I18nProvider>));
+      await act(async () => root.render(<I18nProvider><ThemeSystemProvider><SettingsView visiblePageSlugs={['mcp']} /></ThemeSystemProvider></I18nProvider>));
       const input = host.querySelector<HTMLInputElement>('[data-settings-search]')!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(windowInstance.HTMLInputElement.prototype, 'value')!.set!.call(input, 'add server');
@@ -130,6 +130,40 @@ describe('SettingsView voice search availability', () => {
       if (!create) throw new Error('MCP create search result missing');
       await act(async () => create.click());
       expect(useMcpConfigStore.getState().mcpDraft?.protocol).toBe('auto');
+    } finally {
+      useMcpConfigStore.setState(previous);
+    }
+  });
+
+  test('the temporary MCP switches result leaves an open draft and lands on the checkbox', async () => {
+    const { useMcpConfigStore } = await import('@/stores/useMcpConfigStore');
+    const { MCP_DRAFT_OAUTH_UNSET } = await import('@/components/sections/mcp/mcpDraft');
+    const previous = useMcpConfigStore.getState();
+    try {
+      await act(async () => {
+        useMcpConfigStore.setState({
+          selectedMcpName: 'half-typed',
+          mcpDraft: {
+            name: 'half-typed', scope: 'user', type: 'local', command: [], url: '', environment: [], headers: [],
+            ...MCP_DRAFT_OAUTH_UNSET, oauthAuthServerMetadataUrl: '', protocol: 'auto',
+            timeoutStartup: '', timeoutCatalog: '', timeoutExecution: '', codemode: 'default', disabled: false,
+          },
+        });
+      });
+      await act(async () => root.render(<I18nProvider><ThemeSystemProvider><SettingsView visiblePageSlugs={['mcp']} /></ThemeSystemProvider></I18nProvider>));
+      const input = host.querySelector<HTMLInputElement>('[data-settings-search]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(windowInstance.HTMLInputElement.prototype, 'value')!.set!.call(input, 'switches in the chat temporary');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const result = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('Keep MCP switches in the chat temporary'));
+      if (!result) throw new Error('Temporary MCP switches search result missing');
+      await act(async () => result.click());
+
+      expect(useMcpConfigStore.getState().mcpDraft).toBeNull();
+      expect(useMcpConfigStore.getState().selectedMcpName).toBeNull();
+      const row = host.querySelector('[data-settings-item="mcp.switchRuntimeOnly"]');
+      expect(row?.textContent).toContain('everywhere in this OpenChamber');
     } finally {
       useMcpConfigStore.setState(previous);
     }

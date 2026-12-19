@@ -17,7 +17,7 @@ import { readWorktreeDirectorySetting } from '../opencode/config-files.js';
 import { readProjectStartCommand } from '../opencode/project-start-command.js';
 import { carryProjectFiles } from '../node-self/project-files.js';
 import { normalizeGitOutputPath, readUtf8Names } from './output-path.js';
-import { readStatusLayoutSeparately, runRepositoryProbe } from './status-layout.js';
+import { readPorcelainStatus, readStatusLayoutSeparately, runRepositoryProbe } from './status-layout.js';
 import { stripGitStartupWarnings } from './startup-warnings.js';
 import { DIRECTORY_UNREACHABLE, directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn, launchesFrom } from './git-launch.js';
@@ -36,6 +36,9 @@ import {
 import { overlayEnvironment } from '../environment/variables.js';
 import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from './repository-root.js';
 import { createRemoteRefRefresher } from './refresh-remote-ref.js';
+import { pinCheckedOutBranch } from './checked-out-branch.js';
+import { createRangeFileVersionsReader } from './range-file-versions.js';
+import { isInsideOrSameDirectory, toGitPath } from './repository-paths.js';
 import { resolveSshAuthSock } from './ssh-auth-sock.js';
 import { knownWorktreeBootstrapFailureCode, worktreeBootstrapFailureMessage } from './worktree-bootstrap-storage.js';
 import { createIntegration, normalizeIntegrateBranch } from './integrate.js';
@@ -610,13 +613,6 @@ const validateRepositoryFilePaths = (directoryPath: string, filePaths: string[])
       throw new Error(`Path is outside repository: ${filePath}`);
     }
   }
-};
-
-const toGitPath = (value: string) => (path.sep === '\\' ? value.replace(/\\/g, '/') : value);
-
-const isInsideOrSameDirectory = (root: string, target: string) => {
-  const relative = path.relative(root, target);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 };
 
 const toRepositoryRoot = (directoryPath: string, topLevel: string) => {
@@ -1535,7 +1531,7 @@ export async function getIntegrateConflictDetails<Path>(tmpDir: Path) {
   const target = normalizeIntegratePath(tmpDir, 'tempWorktreePath');
   const [status, unmerged, diff, meta, patch] = await Promise.all([
     runGitCommand(target, ['status', '--porcelain']),
-    runGitCommand(target, ['diff', '--name-only', '--diff-filter=U']),
+    runGitCommand(target, ['diff', '--name-only', '-z', '--diff-filter=U']),
     runGitCommand(target, ['diff', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/']),
     runGitCommand(target, ['show', '--no-patch', '--pretty=fuller', 'CHERRY_PICK_HEAD']),
     runGitCommand(target, ['show', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', 'CHERRY_PICK_HEAD']),
@@ -1543,7 +1539,7 @@ export async function getIntegrateConflictDetails<Path>(tmpDir: Path) {
 
   return {
     statusPorcelain: String(status.stdout || ''),
-    unmergedFiles: trimGitLines(unmerged.stdout),
+    unmergedFiles: String(unmerged.stdout || '').split('\0').filter(Boolean),
     diff: String(diff.stdout || diff.stderr || ''),
     currentPatchMeta: String(meta.stdout || meta.stderr || ''),
     currentPatch: String(patch.stdout || patch.stderr || ''),
@@ -2682,7 +2678,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
       : await createRepositoryGitContext(normalizedDirectory, gitOptions);
 
     const [status, { gitPaths, unborn }] = await Promise.all([
-      git.status(['-unormal']),
+      readPorcelainStatus(git, ['-unormal']),
       repository.statusLayout ?? readStatusLayoutSeparately(repoRoot, git, () => runGitCommand(repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'], { timeoutMs: GIT_PROBE_TIMEOUT_MS })),
     ]);
     status.files = await expandUntrackedDirectories(repoRoot, status.files);
@@ -2923,7 +2919,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
         working_dir: f.working_dir,
         previousPath: f.from || undefined,
       })),
-      isClean: status.isClean(),
+      isClean: status.files.length === 0,
       diffStats: lightMode ? undefined : diffStats,
       mergeInProgress,
       rebaseInProgress,
@@ -3110,23 +3106,11 @@ async function assertRangeRefsResolve(git: SimpleGit, repoRoot: string, refs: st
 
 async function runWorkingTreeRangeDiff(context: RepositoryGitContext, baseRef: string, headRef: string, args: string[], paths: string[] = []) {
   const { git, repoRoot } = context;
-  const readHead = async () => {
-    const commit = (await git.raw(['rev-parse', '--verify', 'HEAD'])).trim();
-    const ref = (await git.raw(['symbolic-ref', '--quiet', 'HEAD'])).trim();
-    return `${commit}\n${ref}`;
-  };
-  const startingHead = await readHead();
-  const [headCommit = '', currentRef] = startingHead.split('\n');
-  const requestedRef = (await git.raw(['rev-parse', '--verify', '--symbolic-full-name', '--end-of-options', headRef])).trim();
-  if (requestedRef !== currentRef) {
-    throw new Error('Working-tree comparisons require the checked-out branch. Refresh and try again.');
-  }
+  const { headCommit, assertUnchanged } = await pinCheckedOutBranch(git, headRef);
   const mergeBase = (await git.raw(['merge-base', baseRef, headCommit])).trim();
   const readDiff = async (comparisonGit: SimpleGit) => {
     const output = await comparisonGit.raw([...args, mergeBase, '--', ...paths]);
-    if (await readHead() !== startingHead) {
-      throw new Error('The checked-out branch changed during comparison. Refresh and try again.');
-    }
+    await assertUnchanged();
     return { output, mergeBase };
   };
   const untracked = await git.raw(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', ...paths]);
@@ -3192,47 +3176,7 @@ export async function getRangeDiff(directory: string, { base, head, path: filePa
   return diff;
 }
 
-export async function getRangeFileVersions(directory: string, { base, head, path: filePath, previousPath, includeWorkingTree = false }: RangeOptions = {}) {
-  const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);
-  const baseRef = String(base ?? '').trim();
-  const headRef = String(head ?? '').trim();
-  if (!baseRef || !headRef || !filePath) throw new Error('base, head and path are required');
-  await assertRangeRefsResolve(git, repoRoot, [baseRef, headRef]);
-  const headCommit = (await git.raw(['rev-parse', '--verify', '--end-of-options', `${headRef}^{commit}`])).trim();
-  const mergeBase = (await git.raw(['merge-base', baseRef, headCommit])).trim();
-  const absolutePath = path.resolve(directoryPath, filePath);
-  const candidates = new Set([path.resolve(repoRoot, filePath), absolutePath]);
-  const repoPaths = Array.from(candidates)
-    .filter((candidate) => isInsideOrSameDirectory(repoRoot, candidate))
-    .map((candidate) => toGitPath(path.relative(repoRoot, candidate)));
-  const readRevision = async (revision: string, repoPath: string) => {
-    try {
-      const { stdout } = await execFileAsync(getGitBinary(), ['show', `${revision}:${repoPath}`], {
-        cwd: repoRoot,
-        encoding: 'buffer',
-        windowsHide: true,
-        maxBuffer: 50 * 1024 * 1024,
-      });
-      return stdout.length > 0 ? `data:application/octet-stream;base64,${stdout.toString('base64')}` : '';
-    } catch {
-      return '';
-    }
-  };
-  for (const repoPath of repoPaths) {
-    const basePath = previousPath ? toGitPath(path.relative(repoRoot, path.resolve(path.dirname(path.join(repoRoot, repoPath)), path.relative(path.dirname(filePath), previousPath)))) : repoPath;
-    const original = await readRevision(mergeBase, basePath);
-    let modified = '';
-    if (includeWorkingTree) {
-      modified = await fsp.readFile(path.join(repoRoot, repoPath))
-        .then((bytes) => `data:application/octet-stream;base64,${bytes.toString('base64')}`)
-        .catch(() => '');
-    } else {
-      modified = await readRevision(headCommit, repoPath);
-    }
-    if (modified || (original && !previousPath)) return { original, modified };
-  }
-  return { original: '', modified: '' };
-}
+export const getRangeFileVersions = createRangeFileVersionsReader({ createRepositoryGitContext, assertRangeRefsResolve, getGitBinary });
 
 export function parseBranchCreationSource(reflogText: string) {
   const { source, rebased } = readBranchCreation(reflogText);
@@ -3916,7 +3860,7 @@ export async function commit(directory: string, message: string, options: { file
           }))))
           : null;
 
-        const status = await git.status();
+        const status = await readPorcelainStatus(git);
         const fileStatusByPath = new Map(status.files.map((file) => [file.path, file]));
         filesToCommit = expandDirectoryEntries(filesToCommit, status.files.map((file) => file.path));
 
@@ -4247,7 +4191,7 @@ export async function cherryPick(directory: string, hash: string) {
       errorMessage.includes('patch does not apply');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -4275,7 +4219,7 @@ export async function revertCommit(directory: string, hash: string) {
       errorMessage.includes('revert failed');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -6506,7 +6450,7 @@ export async function canonicalizeWorktreeState(directory: string) {
   }
 
   try {
-    const status = await git.status(['-unormal']);
+    const status = await readPorcelainStatus(git, ['-unormal']);
     if (status.current && (await git.raw(['rev-parse', '--verify', 'MERGE_HEAD']).then(() => true).catch(() => false))) {
       attentionReason = 'merge';
     } else {
@@ -6753,7 +6697,7 @@ export async function rebase(directory: string, options: { onto?: string } = {})
       if (stateDirectory) {
         await fsp.writeFile(path.join(stateDirectory, REBASE_PARENT_FILE), JSON.stringify(parentRecord)).catch(() => {});
       }
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -6800,7 +6744,7 @@ export async function merge(directory: string, options: { branch?: string } = {}
                        errorMessage.includes('automatic merge failed');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -6850,7 +6794,7 @@ async function continueRebaseSteps(git: SimpleGit, repoRoot: string) {
         await runGitCommandWithoutEditor(repoRoot, ['rebase', '--skip']);
         return { success: true, conflict: false };
       } catch {
-        const status = await git.status().catch(() => ({ conflicted: [] }));
+        const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
         if (status.conflicted && status.conflicted.length > 0) {
           return {
             success: false,
@@ -6868,7 +6812,7 @@ async function continueRebaseSteps(git: SimpleGit, repoRoot: string) {
                        errorMessage.includes('fix conflicts');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -6885,7 +6829,7 @@ export async function continueMerge(directory: string) {
   const { git } = await createRepositoryGitContext(directory);
 
   try {
-    const status = await git.status();
+    const status = await readPorcelainStatus(git);
     if (status.conflicted && status.conflicted.length > 0) {
       return {
         success: false,
@@ -6904,7 +6848,7 @@ export async function continueMerge(directory: string) {
                        errorMessage.includes('fix conflicts');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -6927,11 +6871,8 @@ export async function getConflictDetails(directory: string) {
   try {
     const statusPorcelain = await git.raw(['status', '--porcelain']).catch(() => '');
 
-    const unmergedFilesRaw = await git.raw(['diff', '--name-only', '--diff-filter=U']).catch(() => '');
-    const unmergedFiles = unmergedFilesRaw
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const unmergedFilesRaw = await git.raw(['diff', '--name-only', '-z', '--diff-filter=U']).catch(() => '');
+    const unmergedFiles = unmergedFilesRaw.split('\0').filter(Boolean);
 
     const diff = await git.raw(['diff', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/']).catch(() => '');
 
@@ -6972,7 +6913,7 @@ export async function getCommitFileDiff(directory: string, hash: string, filePat
     throw new Error('directory, hash, and path are required for getCommitFileDiff');
   }
 
-  const isDocument = isOfficeDocument(filePath);
+  const isDocument = isOfficeDocument(filePath) || (isBinary && isImageFile(filePath));
   if (isBinary && !isDocument) {
     return { original: '', modified: '', isBinary: true };
   }
@@ -6992,7 +6933,7 @@ export async function getCommitFileDiff(directory: string, hash: string, filePat
           windowsHide: true,
           maxBuffer: 50 * 1024 * 1024,
         });
-        return stdout.length > 0 ? `data:application/octet-stream;base64,${stdout.toString('base64')}` : '';
+        return stdout.length > 0 ? `data:${isImageFile(filePath) ? getImageMimeType(filePath) : 'application/octet-stream'};base64,${stdout.toString('base64')}` : '';
       } catch {
         return '';
       }

@@ -19,6 +19,12 @@ import { projectDelegatedEvent, projectDelegatedParent } from './projection.js';
 import { createAgentToolRuntime } from '../agent-tool/runtime.js';
 import { classifyNodeRoute } from './policy.js';
 import { AGENTS_OFF, NODE_AGENT_ROUTE } from './agent-actions.js';
+import { nodeKeyOf } from './paths.js';
+import { createOpenChamberControlService } from '../openchamber-control/service.js';
+import { registerOpenChamberControlRoutes } from '../openchamber-control/routes.js';
+import { createScheduledTaskService } from '../scheduled-tasks/service.js';
+import { createScheduledTasksRuntime } from '../scheduled-tasks/runtime.js';
+import { createProjectConfigRuntime } from '../projects/project-config.js';
 
 const ISLAND = { id: 'a1b2c3d4e5f6', name: 'island', auto: true, agents: true, routes: [{ kind: 'relay' }] };
 const DESK = { id: 'f6e5d4c3b2a1', name: 'desk', auto: true, agents: true };
@@ -124,6 +130,157 @@ describe('paired agent actions', () => {
     expect(sent).toEqual([{ path: NODE_AGENT_ROUTE, action: 'schedule.run', project: 'repo' }, { path: NODE_AGENT_ROUTE, action: 'usage.read', project: undefined }]);
     expect(classifyNodeRoute('POST', NODE_AGENT_ROUTE)?.code).toBe('hub_internal_only');
     expect(classifyNodeRoute('POST', '/api/projects/repo/scheduled-tasks')?.code).toBe('node_read_only_route');
+  });
+});
+
+describe('turning a scheduled task on from the hub', () => {
+  const SERVER_ID = 'island-server-id';
+  const MACHINE = { ...ISLAND, serverId: SERVER_ID, last: { version: '1', platform: 'linux', capabilities: ['node.agent-tools.v1', 'node.schedule-approval.v1'] } };
+  const savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(savedHome)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  const loopText = (name, enabled, prompt = `Run ${name}.`) => `---\nname: ${name}\nschedule: "0 9 * * *"\nenabled: ${enabled}\nmodel: openai/gpt-5\n---\n${prompt}\n`;
+
+  /**
+   * The machine's real control route, scheduler and loop files in a temporary home. `older` is a machine from
+   * before node.schedule-approval.v1: it does not advertise it and enables whatever a hub asks, as 2.10.0 does.
+   */
+  const createScheduleMachine = async ({ older = false, status = {} } = {}) => {
+    const root = await makeDirectory();
+    const home = path.join(root, 'home');
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    const repo = path.join(root, 'repo');
+    const loops = path.join(home, '.agents', 'loops');
+    await fs.mkdir(path.join(loops, '.account-sync'), { recursive: true });
+    await fs.mkdir(repo, { recursive: true });
+    let ids = 0;
+    const config = createProjectConfigRuntime({ fsPromises: fs, path, projectsDirPath: path.join(root, 'config'), createTaskID: () => `task-${++ids}` });
+    const listProjects = async () => [{ id: 'proj', path: repo }];
+    const scheduler = createScheduledTasksRuntime({ buildOpenCodeUrl: () => 'http://localhost', getOpenCodeAuthHeaders: () => ({}), waitForOpenCodeReady: async () => {}, projectConfigRuntime: config, listProjects });
+    const scheduled = createScheduledTaskService({ readSettingsFromDiskMigrated: async () => ({ projects: await listProjects() }), sanitizeProjects: (projects) => projects, projectConfigRuntime: config, scheduledTasksRuntime: scheduler });
+    const controlService = createOpenChamberControlService({
+      readSettingsFromDiskMigrated: async () => ({ projects: await listProjects() }),
+      sanitizeProjects: (projects) => projects,
+      buildOpenCodeUrl: () => 'http://localhost',
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => {},
+      createClient: () => ({}),
+      sessionService: {},
+      scheduledTaskService: older ? { ...scheduled, setEnabled: (projectID, taskID, enabled) => scheduled.setEnabled(projectID, taskID, enabled) } : scheduled,
+      isOpenCodeDirectoryTrusted: async () => true,
+    });
+    const app = express();
+    registerOpenChamberControlRoutes(app, { controlService, hubCallerOf: async () => ({ hub: 'hub-server-id-0123456789', hubLabel: 'Laptop' }) });
+    const capabilities = older ? ['node.agent-tools.v1'] : ['node.agent-tools.v1', 'node.schedule-approval.v1'];
+    const handle = async (req) => {
+      if (req.path === '/api/openchamber/node/status') return answer(200, { ...LIVE_STATUS, serverId: SERVER_ID, capabilities, ...status });
+      const res = await request(app).post(req.path).set('content-type', 'application/json').send(req.body.toString('utf8'));
+      return answer(res.status, res.body);
+    };
+    const marker = (file) => path.join(loops, '.account-sync', file);
+    const plainTask = async (name) => (await controlService.execute('schedule.create', { projectId: 'proj', name, prompt: `Run ${name}.`, daily: '09:00', model: 'openai/gpt-5', disabled: true })).task.id;
+    return {
+      handle,
+      projects: [],
+      directory: nodeKeyOf(ISLAND.id, repo),
+      task: async (id) => (await scheduled.list('proj')).find((task) => task.id === id),
+      plainTask,
+      /** A loop account sync brought from another device, held until someone here approves it. */
+      syncedLoop: async (file, name) => {
+        await fs.writeFile(path.join(loops, file), loopText(name, true), 'utf8');
+        await fs.writeFile(marker(file), 'hold', 'utf8');
+        return `loop:account:${crypto.createHash('sha256').update(file).digest('hex')}`;
+      },
+      /** A local loop that took over an older task by name, then was replaced by account sync: it keeps the task's ID. */
+      adoptedSyncedLoop: async (file, name) => {
+        const id = await plainTask(name);
+        await fs.writeFile(path.join(loops, file), loopText(name, false), 'utf8');
+        await scheduled.list('proj');
+        await fs.writeFile(path.join(loops, file), loopText(name, true, 'Run a synced check.'), 'utf8');
+        await fs.writeFile(marker(file), 'hold', 'utf8');
+        return id;
+      },
+      approval: (file) => fs.readFile(marker(file), 'utf8'),
+    };
+  };
+
+  const hubFor = (machine, liveCapabilities = MACHINE.last.capabilities) => createHub({ machines: { [ISLAND.id]: machine }, nodes: [MACHINE], liveStatus: () => ({ ...LIVE_STATUS, capabilities: liveCapabilities }) });
+  const enable = (hub, machine, taskId, action = 'schedule.toggle') => hub.work.route(action, { target: { kind: 'node', node: 'island' }, directory: machine.directory, taskId, disabled: false }, hub.context, hub.here);
+
+  it('leaves the approval of a synced loop to the machine, even when the loop kept an older task\'s ID', async () => {
+    const machine = await createScheduleMachine();
+    const hub = await hubFor(machine);
+    const synced = await machine.syncedLoop('synced.md', 'synced-loop');
+    const adopted = await machine.adoptedSyncedLoop('adopted.md', 'adopted-loop');
+    expect(adopted).not.toMatch(/^loop:/);
+    expect(await machine.task(adopted)).toMatchObject({ enabled: false, loopFile: expect.stringContaining('adopted.md') });
+
+    for (const taskId of [synced, adopted]) {
+      await expect(enable(hub, machine, taskId)).rejects.toMatchObject({ statusCode: 409, code: 'approve_on_machine' });
+    }
+    expect(await machine.approval('synced.md')).toBe('hold');
+    expect(await machine.approval('adopted.md')).toBe('hold');
+    expect(await machine.task(synced)).toMatchObject({ enabled: false });
+  });
+
+  it('turns a plain task on in an updated machine', async () => {
+    const machine = await createScheduleMachine();
+    const hub = await hubFor(machine);
+    const plain = await machine.plainTask('plain');
+
+    await expect(enable(hub, machine, plain)).resolves.toMatchObject({ enabled: true });
+    expect(await machine.task(plain)).toMatchObject({ enabled: true });
+  });
+
+  it('refuses every enable on a machine from before the capability, whatever the task, and changes nothing there', async () => {
+    const machine = await createScheduleMachine({ older: true });
+    const hub = await hubFor(machine, ['node.agent-tools.v1']);
+    const plain = await machine.plainTask('plain');
+    const adopted = await machine.adoptedSyncedLoop('adopted.md', 'adopted-loop');
+
+    for (const [taskId, action] of [[plain, 'schedule.toggle'], [plain, 'schedule.update'], [adopted, 'schedule.toggle']]) {
+      await expect(enable(hub, machine, taskId, action)).rejects.toMatchObject({ statusCode: 409, code: 'needs_update', message: expect.stringContaining('Update OpenChamber on island') });
+    }
+    expect(await machine.approval('adopted.md')).toBe('hold');
+    expect(await machine.task(plain)).toMatchObject({ enabled: false });
+    await expect(hub.work.route('schedule.toggle', { target: { kind: 'node', node: 'island' }, directory: machine.directory, taskId: plain, disabled: true }, hub.context, hub.here)).resolves.toMatchObject({ enabled: false });
+  });
+
+  it('refuses an agent\'s enable with a padded task ID on a machine that went back to an older version after it had the capability', async () => {
+    const machine = await createScheduleMachine({ older: true });
+    const hub = await hubFor(machine);
+    const synced = await machine.syncedLoop('synced.md', 'synced-loop');
+    const runtime = createAgentToolRuntime({
+      crypto, fsPromises: fs, path, instanceDir: await makeDirectory(), getActivePort: () => 3901,
+      executeAction: (action, input) => hub.work.route(action, input, hub.context, hub.here),
+    });
+    const app = express();
+    runtime.registerRoutes(app, express);
+    const token = runtime.createChildEnv().OPENCHAMBER_AGENT_TOOL_TOKEN;
+
+    const { body } = await request(app).post('/api/openchamber/agent-tool').set('authorization', `Bearer ${token}`)
+      .send({ tool: 'openchamber_schedule', sessionID: 'ses_caller', input: { action: 'toggle', target: { kind: 'node', node: 'island' }, directory: machine.directory, taskId: ` ${synced}`, disabled: false } }).expect(200);
+    expect(body).toMatchObject({ ok: false, error: { code: 'needs_update' } });
+    expect(await machine.approval('synced.md')).toBe('hold');
+  });
+
+  it.each([
+    ['no serverId', { serverId: undefined }],
+    ['another server\'s serverId', { serverId: 'someone-else' }],
+  ])('does not take the capability from a status answer with %s', async (_, status) => {
+    const machine = await createScheduleMachine({ older: true, status: { ...status, capabilities: ['node.agent-tools.v1', 'node.schedule-approval.v1'] } });
+    const hub = await hubFor(machine);
+    const synced = await machine.syncedLoop('synced.md', 'synced-loop');
+
+    await expect(enable(hub, machine, synced)).rejects.toMatchObject({ statusCode: 409, code: 'needs_update' });
+    expect(await machine.approval('synced.md')).toBe('hold');
   });
 });
 

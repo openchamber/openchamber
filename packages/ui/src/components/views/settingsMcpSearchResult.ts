@@ -3,7 +3,7 @@ import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 type UniqueName = (baseName: string, existingNames: Iterable<string>) => string;
 
 export function openMcpSearchResult(id: string, nextUniqueName: UniqueName): string {
-  if (id === 'mcp.apps') {
+  if (id === 'mcp.apps' || id === 'mcp.switchRuntimeOnly') {
     const store = useMcpConfigStore.getState();
     store.setMcpDraft(null);
     store.setSelectedMcp(null);

@@ -5,6 +5,7 @@ import { Worker } from 'node:worker_threads';
 import type { JsonValue } from '../shared/json-values.js';
 import type { WorkflowAnswerValue } from './contracts.js';
 import type { WorkflowAgent, WorkflowStep } from './store.js';
+import { locatedError } from './diagnostics.js';
 
 const WORKER_HEAP_MB = 256;
 const MAX_FAN_OUT = 4096;
@@ -42,6 +43,8 @@ export type WorkflowStepReport = Pick<WorkflowStep, 'key' | 'name' | 'phase' | '
 interface SandboxOptions {
   onNextJob?: ((index: number) => Promise<string | null>) | undefined;
   body: string;
+  source?: string;
+  typescript?: boolean;
   args?: unknown;
   runId: string;
   steps: Record<string, JsonValue>;
@@ -55,6 +58,7 @@ interface SandboxOptions {
   onSnapshotRejected?: (message: string) => void;
   onPhase?: (title: string) => void;
   onLog?: (message: string) => void;
+  onTiming?: (message: string) => void;
 }
 
 export type SandboxEnd = { kind: 'done'; value: unknown } | { kind: 'suspended'; state: Uint8Array };
@@ -72,6 +76,7 @@ type WorkerMessage =
   | { type: 'snapshot-rejected'; message: string }
   | { type: 'phase'; title: string }
   | { type: 'log'; message: string }
+  | { type: 'timing'; message: string }
   | { type: 'done'; value: unknown }
   | { type: 'suspended'; state: Uint8Array }
   | { type: 'suspend-failed'; message: string }
@@ -125,22 +130,35 @@ const toJson = (value) => {
 const describe = (error) => (error && typeof error.message === 'string' ? error.message : String(error));
 const post = (message) => parentPort.postMessage(message);
 
-const durable = (Host, op) => Host.durableFn({
-  start: () => ({ op }),
-  wait: (_data, call) => new Promise((resolve) => {
+const starts = new Map();
+const durable = (Host, op) => Host.observe(Host.durableFn({
+  start: () => ({ op, startedAt: Date.now() }),
+  wait: (data, call) => new Promise((resolve) => {
+    starts.set(call.key, data.startedAt ?? Date.now());
     pending.set(call.key, resolve);
     post({ type: 'call', callKey: call.key, op, payload: call.args[0] });
   }),
   cancel: () => {},
+}), {
+  after: (call) => {
+    const start = starts.get(call.key);
+    starts.delete(call.key);
+    if (start === undefined) return;
+    const options = op === 'agent' && call.args[0]?.options;
+    const name = options?.id || options?.label;
+    const label = typeof name === 'string' ? ' ' + name.slice(0, 120) : '';
+    post({ type: 'timing', message: op + '() #' + call.key.split(':').pop() + label + ': ' + Math.max(0, Date.now() - start) + ' ms' });
+  },
 });
 
-const start = async ({ url, code, runId, args, steps, snapshot }) => {
+const start = async ({ url, code, runId, args, steps, snapshot, typescript }) => {
   const { Host, Runtime, SnapshotError, toBytes } = await import(url);
   const { parking } = await import(new URL('./runtime/driver.js', url));
   parking.onPark = () => post({ type: 'runnable', value: false });
   const journal = new Map(Object.entries(steps || {}));
   const stepKey = ({ name, occurrence }) => 'step-' + hash(name) + '-' + occurrence;
   const runtime = Runtime.make({
+    typescript,
     translate: { functions: 'drop', promises: 'error' },
     globals: () => ({
       __wfAgent: durable(Host, 'agent'),
@@ -229,8 +247,8 @@ const stoppedError = () => Object.assign(new Error('The workflow was stopped'), 
 
 export const runWorkflowSandbox = ({
   onNextJob,
-  body, args, runId, steps, snapshot = null,
-  onAgent, onAsk, onReply, onRunnableChange = () => {}, onStep = () => {}, onStepReused = () => {}, onSnapshotRejected = () => {}, onPhase = () => {}, onLog = () => {},
+  body, source = body, typescript = false, args, runId, steps, snapshot = null,
+  onAgent, onAsk, onReply, onRunnableChange = () => {}, onStep = () => {}, onStepReused = () => {}, onSnapshotRejected = () => {}, onPhase = () => {}, onLog = () => {}, onTiming,
 }: SandboxOptions) => {
   const worker = new Worker(WORKER_SOURCE, {
     eval: true,
@@ -278,6 +296,7 @@ export const runWorkflowSandbox = ({
       case 'snapshot-rejected': onSnapshotRejected(message.message); return;
       case 'phase': onPhase(message.title); return;
       case 'log': onLog(message.message); return;
+      case 'timing': onTiming?.(message.message); return;
       case 'done': settle({ ok: true, value: { kind: 'done', value: message.value } }); return;
       case 'suspended': settle({ ok: true, value: { kind: 'suspended', state: new Uint8Array(message.state) } }); return;
       case 'suspend-failed': {
@@ -286,7 +305,7 @@ export const runWorkflowSandbox = ({
         answer?.(false);
         return;
       }
-      case 'error': settle({ ok: false, error: new Error(message.message) }); return;
+      case 'error': settle({ ok: false, error: new Error(locatedError(message.message, source, source.length - body.length, '\n')) }); return;
     }
   });
   worker.on('error', (error) => settle({ ok: false, error }));
@@ -296,6 +315,7 @@ export const runWorkflowSandbox = ({
     type: 'start',
     url: resolvePsychoscript(),
     code: workflowProgram(body),
+    typescript,
     runId,
     args,
     steps,

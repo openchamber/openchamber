@@ -206,7 +206,9 @@ for that one file as the provider has it: the base side at the PR's merge base, 
 head side at the PR head. This is how the comparison view expands collapsed
 context for a PR: its patch arrives at fixed context and its commits may not be
 on disk, so the working tree is never read. Files above 5 MB answer `413`
-(`code: 'file-too-large'`).
+(`code: 'file-too-large'`). With `binary=true` the sides are `data:` URLs, and
+`originalBlob` / `modifiedBlob` carry their Git blob ids (`null` for a side without
+one), which the client matches to the `index` line of the patch it shows.
 
 ## No truncation
 
@@ -290,6 +292,12 @@ with no usable login (OpenCode's catalog reports the model as not enabled).
 present it as selected, and generation maps the same code to HTTP 401. The UI
 disables Generate and keeps the picker on authenticated providers only — it does
 not surface a raw auth error or a special login blocker for this case.
+
+A folder trust refusal during model resolution is its own readiness
+(`reason: 'trust-required'`, with the refused directory) rather than `no-model`:
+the catalog answer never arrived, and the panel can offer the trust prompt for
+that folder instead of telling the user to sign in. A folder that loses trust
+after readiness refuses generation with the same code and directory (HTTP 403).
 
 ## Output language
 

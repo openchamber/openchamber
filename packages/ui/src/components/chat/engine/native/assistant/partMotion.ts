@@ -3,9 +3,8 @@ import { GROW_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heigh
 type View = { node: ChildNode; dispose(): void };
 
 type Region = {
-    readonly nodes: readonly HTMLElement[];
+    readonly nodes: HTMLElement[];
     readonly element: HTMLElement;
-    readonly wrapper: boolean;
     motion: HeightMotion | null;
 };
 
@@ -32,13 +31,12 @@ export const createPartMotions = <V extends View>() => {
     let shown = false;
     let arrived: HTMLElement[] = [];
     const regionOf = new Map<HTMLElement, Region>();
-    let wrapperCount = 0;
+    const regionByBox = new Map<HTMLElement, Region>();
     const allowed = (node: ChildNode): node is HTMLElement => shown && movable(node) && !prefersReducedMotion();
 
     const unwrap = (region: Region): void => {
         for (const node of region.nodes) regionOf.delete(node);
-        if (!region.wrapper) return;
-        wrapperCount -= 1;
+        regionByBox.delete(region.element);
         const parent = region.element.parentNode;
         if (parent) {
             const kept = region.nodes.filter((node) => node.parentNode === region.element);
@@ -53,29 +51,32 @@ export const createPartMotions = <V extends View>() => {
     };
 
     const grow = (run: readonly HTMLElement[]): void => {
-        const wrapper = run.length > 1;
-        let element: HTMLElement;
-        if (wrapper) {
-            const box = run[0].ownerDocument.createElement('div');
-            box.className = 'flow-root';
-            box.setAttribute('data-part-motion', '');
-            run[0].before(box);
-            box.append(...run);
-            element = box;
-            wrapperCount += 1;
-        } else {
-            element = run[0];
+        const first = run[0];
+        if (first.parentElement?.closest('[data-height-motion]')) return;
+        const previous = first.previousSibling;
+        const existing = previous instanceof HTMLElement ? regionByBox.get(previous) : undefined;
+        if (existing?.motion?.open) {
+            existing.element.append(...run);
+            existing.nodes.push(...run);
+            for (const node of run) regionOf.set(node, existing);
+            return;
         }
-        const region: Region = { nodes: run, element, wrapper, motion: null };
+        const box = first.ownerDocument.createElement('div');
+        box.className = 'flow-root';
+        box.setAttribute('data-part-motion', '');
+        first.before(box);
+        box.append(...run);
+        const region: Region = { nodes: [...run], element: box, motion: null };
         for (const node of run) regionOf.set(node, region);
+        regionByBox.set(box, region);
         region.motion = new HeightMotion({
-            element,
+            element: box,
             from: 0,
             open: true,
             durationS: GROW_DURATION_S,
             fold: false,
-            natural: () => element.scrollHeight,
-            viewport: () => element.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
+            natural: () => box.scrollHeight,
+            viewport: () => box.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
             onRest: () => {
                 region.motion = null;
                 unwrap(region);
@@ -88,13 +89,13 @@ export const createPartMotions = <V extends View>() => {
             if (allowed(node)) arrived.push(node);
         },
         arrange(nodes: readonly ChildNode[]): readonly ChildNode[] {
-            if (wrapperCount === 0) return nodes;
+            if (regionByBox.size === 0) return nodes;
             const arranged: ChildNode[] = [];
             let index = 0;
             while (index < nodes.length) {
                 const node = nodes[index];
                 const region = node instanceof HTMLElement ? regionOf.get(node) : undefined;
-                if (!region?.wrapper) {
+                if (!region) {
                     arranged.push(node);
                     index += 1;
                     continue;

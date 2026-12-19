@@ -5,6 +5,25 @@ DevTools Protocol plumbing. Read this before measuring OpenChamber performance
 or extending these scripts. The methodology rules they enforce come from
 `.agents/skills/performance-engineering/SKILL.md`.
 
+On macOS, launch automated Chrome through `launchChrome` or use
+`chromeAutomationArgs` for the manual recorder. A temporary `HOME` still lets
+Chrome ask macOS to store a key. Keep `--use-mock-keychain` and
+`--password-store=basic` on isolated automation profiles only. Never point
+`--profile-dir` at a personal profile or save real credentials in a run.
+
+On a local Mac outside CI, captures wait for a running `check:changed --fast`
+before preparing the workload. Fast checks wait through capture and cleanup.
+This includes the whole `profile:compare` run and its nested commands. Stop
+`profile:serve` when finished: it holds the same protection while serving.
+Help, comparison dry runs, iOS target listing and offline analysis can proceed.
+Arrange a quiet window separately for other competing work.
+
+On that Mac, `profile:serve` and `profile:compare` launch each owned server,
+fixture and comparison command under a detached monitor. It takes its own
+lock before starting the child. If the owner dies, the IPC channel closes
+and the monitor stops its process group and identified descendants before
+releasing the lock. An existing fixture reused by port stays with its owner.
+
 ## Commands
 
 | Command | Answers |
@@ -118,10 +137,9 @@ maintainer's own app and dev shell, on the same machine.
   run 4 to 6 times per variant, because scroll bugs are often intermittent.
   The in-app browser panel cannot wheel-scroll the inner chat scroller, and
   an occluded preview tab runs one frame per 500 ms, so its measurements lie.
-- **One heavy job at a time.** A UI type-check, a build, a dev stack and a
-  headless Chrome each take gigabytes; several at once have frozen the machine.
-  Run at most one type-check or build per round (parallel agents run only
-  single-file tests), and one live probe per round, at the end.
+- **Keep measurements quiet.** Run the round's builds and checks serially,
+  then one live probe at the end. Coordinate with other sessions before a
+  sensitive measurement so even small tests stay out of the sample.
 - **Stop exactly what you started.** Record each PID at launch and stop that
   process tree; a pattern kill (`pkill -f vite`, `pkill -f "cli.js serve"`)
   also hits the maintainer's dev shell, which runs the same scripts. Before a

@@ -1,4 +1,5 @@
 import React from 'react';
+import type { SubagentHistory } from '@/lib/opencode/subagent-run';
 import { SessionRecapNote } from '@/components/chat/SessionRecapSpacer';
 import type { Message, Part } from '@/lib/opencode/model';
 import { ChatColumnSessionContext, type ChatColumnSession } from '../chatColumnSession';
@@ -51,6 +52,7 @@ type ChatViewportProps = {
     onListMetricsChange: (metrics: { readonly headerSize: number; readonly footerSize: number }) => void;
     onTimelineDataChange: () => void;
     renderedMessages: SessionMessageRecord[];
+    subagentHistory: SubagentHistory;
     isLoadingOlder: boolean;
     sessionIsWorking: boolean;
     streamingMessageId: string | null;
@@ -94,6 +96,7 @@ export const ChatViewport = React.memo(({
     onListMetricsChange,
     onTimelineDataChange,
     renderedMessages,
+    subagentHistory,
     isLoadingOlder,
     sessionIsWorking,
     streamingMessageId,
@@ -194,17 +197,7 @@ export const ChatViewport = React.memo(({
     const timelineRootStyle = React.useMemo((): React.CSSProperties => ({
         display: showingTranscript ? undefined : 'none',
     }), [showingTranscript]);
-    const recentRetainedKeysRef = React.useRef<string[]>([]);
-    const warmRetained = Boolean(!desktop && transcriptVisible && currentSessionKey && recentRetainedKeysRef.current.includes(currentSessionKey));
-    if (transcriptVisible && currentSessionKey) {
-        const list = recentRetainedKeysRef.current;
-        const idx = list.indexOf(currentSessionKey);
-        if (idx >= 0) list.splice(idx, 1);
-        list.push(currentSessionKey);
-        const cap = retainedTimelines();
-        if (list.length > cap) list.splice(0, list.length - cap);
-    }
-    useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript: transcriptVisible, endPinningReleased, skipSettle: sessionIsWorking || warmRetained });
+    useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript: transcriptVisible, endPinningReleased, skipSettle: sessionIsWorking });
 
     const scrollContainerProps = React.useMemo(() => ({
         className: 'absolute inset-0 overflow-y-auto overflow-x-hidden z-0 chat-scroll overlay-scrollbar-target',
@@ -248,6 +241,7 @@ export const ChatViewport = React.memo(({
                                         ref={messageListRef}
                                         sessionKey={currentSessionId}
                                         messages={renderedMessages}
+                                        subagentHistory={subagentHistory}
                                         sessionIsWorking={sessionIsWorking}
                                         activeStreamingMessageId={streamingMessageId}
                                         activeStreamingPhase={activeStreamingPhase}
@@ -314,6 +308,7 @@ export const ChatViewport = React.memo(({
         && prev.scrollRef === next.scrollRef
         && prev.messageListRef === next.messageListRef
         && prev.renderedMessages === next.renderedMessages
+        && prev.subagentHistory === next.subagentHistory
         && prev.isLoadingOlder === next.isLoadingOlder
         && prev.sessionIsWorking === next.sessionIsWorking
         && prev.streamingMessageId === next.streamingMessageId

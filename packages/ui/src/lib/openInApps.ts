@@ -31,6 +31,7 @@ export const OPEN_IN_APPS: OpenInApp[] = [
   { id: 'rustrover', label: 'RustRover', appName: 'RustRover', icon: 'app-rustrover' },
   { id: 'kiro', label: 'Kiro', appName: 'Kiro', icon: 'app-kiro' },
   { id: 'antigravity', label: 'Antigravity', appName: 'Antigravity', icon: 'app-antigravity' },
+  { id: 'antigravity-ide', label: 'Antigravity IDE', appName: 'Antigravity IDE', icon: 'app-antigravity' },
   { id: 'trae', label: 'Trae', appName: 'Trae', icon: 'app-trae' },
 ];
 

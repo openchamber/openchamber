@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { sourceControlProviderDescriptors } from '../source-control/provider-descriptors.js';
 import type { Json, ProviderReadContext } from '../source-control/provider-contract.js';
 import type { WalkthroughSource } from './contracts.js';
@@ -46,6 +47,19 @@ interface PatchFields {
 
 const hasPatchFields = (value: Json): value is Json & PatchFields => value !== null;
 const isPatchText = (value: Json | undefined): value is string => typeof value === 'string';
+
+const DATA_URL = /^data:[^,]*;base64,/;
+
+const gitBlobId = (dataUrl: string) => {
+  const bytes = Buffer.from(dataUrl.replace(DATA_URL, ''), 'base64');
+  return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+};
+
+const blobIdOf = (value: Json | undefined) => (isPatchText(value) && DATA_URL.test(value) ? gitBlobId(value) : null);
+
+const isFileVersions = (value: Json): value is { [key: string]: Json } => (
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+);
 
 const withRevision = <T extends ChangeRequestReadInput>(input: T, revision: string | undefined) => (revision ? { ...input, revision } : input);
 
@@ -99,7 +113,9 @@ export async function getPullRequestFileContents(_directory: string, number: num
   revision,
   binary = false,
   readChangeRequestFile,
-}: PullRequestFileReadOptions) {
+}: PullRequestFileReadOptions): Promise<Json> {
   if (!(readChangeRequestFile instanceof Function)) throw unavailable();
-  return readChangeRequestFile(withRevision({ context: readContext, number, sourceRepo, path, previousPath, status, binary: binary || undefined }, revision));
+  const result = await readChangeRequestFile(withRevision({ context: readContext, number, sourceRepo, path, previousPath, status, binary: binary || undefined }, revision));
+  if (!binary || !isFileVersions(result)) return result;
+  return { ...result, originalBlob: blobIdOf(result.original), modifiedBlob: blobIdOf(result.modified) };
 }

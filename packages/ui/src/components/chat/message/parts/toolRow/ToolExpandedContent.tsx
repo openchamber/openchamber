@@ -29,6 +29,7 @@ import { executeOutputTruncation, soleNamedCall, isEditTool, isExecuteTool, isFi
 import { ScriptBody } from './ScriptBody';
 import { toolContentShellChars } from '@/lib/opencode/toolContentShells';
 import { askedQuestions } from '@/lib/opencode/questionInput';
+import { readBackgroundSubagentChildID } from '@/lib/opencode/subagent-run';
 import { parseWebSearchOutput, webSearchProviderOf } from '@/lib/opencode/websearch';
 import { OpenChamberToolOutput } from '../OpenChamberToolOutput';
 import { LeadToolOutput } from '../LeadToolOutput';
@@ -516,7 +517,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     };
 
     const hasVisibleOutput = outputString.trim().length > 0;
-    const shouldRenderResult = (state.status === 'completed' && 'output' in state)
+    const shouldRenderResult = (state.status === 'completed' && 'output' in state && (hasVisibleOutput || !readBackgroundSubagentChildID(part)))
         || (isShellTool(part.tool) && hasVisibleOutput);
     const guestReplacesResult = Boolean(presentation?.output && presentation.output !== 'auto' && hasStringOutput && outputString.trim());
     const resultDrawsReportedPatch = isFileChangeTool(part.tool)

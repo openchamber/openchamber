@@ -176,6 +176,22 @@ describe('dev tunnel end to end', () => {
     expect(second.reused).toBe(true);
   });
 
+  test('shares one listener between overlapping opens of the same target', async () => {
+    const client = createDevTunnelClient({ logger: { warn: () => {} } });
+    started.push(() => client.closeAll());
+    const open = () => client.open({ baseUrl: 'http://127.0.0.1:1', port: 5173 });
+    const opened = await Promise.all([open(), open()]);
+
+    expect(opened[1].localPort).toBe(opened[0].localPort);
+    expect(opened.filter((result) => !result.reused)).toHaveLength(1);
+    expect(client.list()).toHaveLength(1);
+    client.closeAll();
+    await expect(new Promise((resolve, reject) => {
+      const socket = net.connect({ host: '127.0.0.1', port: opened[0].localPort }, resolve);
+      socket.on('error', reject);
+    })).rejects.toThrow();
+  });
+
   test('a space\'s and a machine\'s tunnels name their root on the host, each a tunnel of its own', async () => {
     // The host forwards a tunnel that names `/spaces/<id>` into the space and one that names
     // `/nodes/<id>` to the machine; what matters here is that the client asks for exactly that,

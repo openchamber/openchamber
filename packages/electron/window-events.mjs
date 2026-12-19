@@ -1,12 +1,22 @@
 import path from 'node:path';
-import { attachMacVibrancy } from './mac-vibrancy.mjs';
+import { attachMacVibrancy, setMacWindowAppearance } from './mac-vibrancy.mjs';
 import { attachWindowsAcrylic, supportsAcrylic } from './windows-acrylic.mjs';
 
 const backdrops = new Map();
+const addonDirectory = (app) => app.isPackaged ? process.resourcesPath : path.join(import.meta.dirname, '.cache');
+
+export function setWindowTheme(window, source, { app, nativeTheme, log, platform = process.platform, setAppearance = setMacWindowAppearance }) {
+  if (platform !== 'darwin') {
+    nativeTheme.themeSource = source;
+    return;
+  }
+  if (window && !window.isDestroyed()) setAppearance(window, addonDirectory(app), source, log);
+  if (nativeTheme.themeSource !== 'system') nativeTheme.themeSource = 'system';
+}
 
 function attachWindowTransparency(window, desktop) {
   const { app, isLocalSender, log, readSettingsRoot, mutateSettingsRoot } = desktop;
-  const directory = app.isPackaged ? process.resourcesPath : path.join(import.meta.dirname, '.cache');
+  const directory = addonDirectory(app);
   const enabled = readSettingsRoot().desktopWindowTransparency !== false;
   const apply = supportsAcrylic()
     ? attachWindowsAcrylic(window, desktop, enabled)

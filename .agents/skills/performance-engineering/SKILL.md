@@ -342,7 +342,7 @@ bun run profile:compare -- --before HEAD --after HEAD --scenarios <name>        
 
 - Name one or two scenarios. The table of which change needs which is in `scripts/perf/DOCUMENTATION.md`, *Comparing Two Builds*. One scenario costs 10 to 20 minutes, the full set an hour.
 - Quote the bold primary row: its change, interval and word. `better`, `WORSE` and `same` are verdicts. A primary with no word has none: it never means "no change", so report it as undecided.
-- A change under about 10% on a streaming scenario comes back undecided on a laptop with other work running. Stop other agents first, or raise `--max-minutes`.
+- Other work can hide a change under about 10% in a streaming scenario. Coordinate a quiet measurement window with other sessions. If the result is still undecided, raise `--max-minutes` or report it as undecided.
 - Secondary rows without a word are descriptive. `exact` rows are counts and need no test.
 - Why it moved: `<output>/why/` holds one instrumented run per side for `profile:analyze`. Those timings are perturbed, so never quote them. Process CPU and wakes come only from the pairs.
 - `--dry-run` shows the plan. `timing.json` shows where the time went.

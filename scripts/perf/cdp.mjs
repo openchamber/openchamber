@@ -119,12 +119,7 @@ const ANTI_THROTTLING_ARGS = [
   "--disable-background-timer-throttling",
   "--disable-backgrounding-occluded-windows",
   "--disable-renderer-backgrounding",
-  // MacAppCodeSignClone: on macOS Chrome copies its 1.4 GB app bundle into
-  // $TMPDIR/../X/com.google.Chrome.code_sign_clone at every launch and removes
-  // the copy only on a clean quit. A killed or crashed profiling run leaves it
-  // behind, and a day of runs filled the disk. Chrome has one feature list, so
-  // every disabled feature goes into this one flag.
-  "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,MacAppCodeSignClone",
+  "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
 ]
 
 const TEMPORARY_PROFILE_PREFIX = "openchamber-perf-"
@@ -191,18 +186,37 @@ export const resolveProfileDir = (explicit, name) => {
   }
 }
 
-export const launchChrome = ({ chrome, profileDir, port, headless, extraArgs = [], wrap = (executable, args) => ({ executable, args }) }) => {
+export const chromeAutomationArgs = ({ profileDir, port, headless, extraArgs = [] }, os = platform()) => {
+  // A killed Chrome can leave a 1.4 GB copy of its app bundle in $TMPDIR.
+  // Chrome reads one feature list, including any features the probe adds.
+  const disabled = new Set(["MacAppCodeSignClone"])
   const args = [
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profileDir}`,
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-background-networking",
-    ...ANTI_THROTTLING_ARGS,
-    ...extraArgs,
-    "about:blank",
   ]
+  // A temporary HOME and profile still let Chrome prompt for the login keychain.
+  if (os === "darwin") args.push("--use-mock-keychain", "--password-store=basic")
+  for (const arg of extraArgs) {
+    const key = arg.split("=", 1)[0]
+    if (key === "--") throw new Error("Chrome extraArgs must not terminate switch parsing")
+    if (key === "--user-data-dir") continue
+    if (os === "darwin" && (key === "--use-mock-keychain" || key === "--password-store")) continue
+    if (key === "--disable-features") {
+      for (const feature of arg.slice(key.length + 1).split(",")) if (feature) disabled.add(feature)
+    } else {
+      args.push(arg)
+    }
+  }
+  args.push(`--disable-features=${[...disabled].join(",")}`, "about:blank")
   if (headless) args.unshift("--headless=new", "--disable-gpu")
+  return args
+}
+
+export const launchChrome = ({ chrome, profileDir, port, headless, extraArgs = [], wrap = (executable, args) => ({ executable, args }) }) => {
+  const args = chromeAutomationArgs({ profileDir, port, headless, extraArgs: [...ANTI_THROTTLING_ARGS, ...extraArgs] })
   // Chrome refuses to start as root with its sandbox on, which is how
   // containers and CI runners usually run it.
   if (process.getuid?.() === 0) args.unshift("--no-sandbox")

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCallableModelProviders } from '@/hooks/useCallableModelProviders';
 import { useI18n } from '@/lib/i18n';
+import { requestOpenCodeTrust } from '@/lib/opencodeTrust';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { updateDesktopSettings } from '@/lib/persistence';
 import type { WalkthroughBlockedState, WalkthroughModel } from '@/lib/walkthrough/types';
@@ -14,6 +15,7 @@ import { useWalkthroughBlockedText } from './useWalkthroughBlockedText';
 interface WalkthroughBlockerProps {
   reason: WalkthroughBlockedState;
   model?: WalkthroughModel;
+  directory?: string | undefined;
   requiredChars?: number;
   availableChars?: number;
   onRetry: () => void;
@@ -23,6 +25,7 @@ interface WalkthroughBlockerProps {
 export const WalkthroughBlocker = ({
   reason,
   model,
+  directory,
   requiredChars,
   availableChars,
   onRetry,
@@ -55,13 +58,18 @@ export const WalkthroughBlocker = ({
     [onModelSaved, saving, t]
   );
 
+  const handleTrustReview = useCallback(async () => {
+    if (!directory) return;
+    if (await requestOpenCodeTrust(directory, { deliberate: true })) onRetry();
+  }, [directory, onRetry]);
+
   const isStructuredOutputCapable = useCallback(
     (providerId: string, modelId: string) =>
       modelsMetadata.get(`${providerId}/${modelId}`)?.structured_output !== false,
     [modelsMetadata]
   );
 
-  const text = useWalkthroughBlockedText({ reason, model, requiredChars, availableChars });
+  const text = useWalkthroughBlockedText({ reason, model, directory, requiredChars, availableChars });
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
@@ -71,6 +79,12 @@ export const WalkthroughBlocker = ({
       />
       <h3 className="typography-ui-label font-semibold text-foreground">{text.title}</h3>
       <p className="typography-meta max-w-md text-muted-foreground">{text.description}</p>
+
+      {reason === 'trust-required' && directory && (
+        <Button type="button" variant="outline" size="sm" onClick={() => void handleTrustReview()}>
+          {t('chat.trustPaused.action')}
+        </Button>
+      )}
 
       {canChooseModel && (
         <div className="flex flex-col items-center gap-2 pt-2">

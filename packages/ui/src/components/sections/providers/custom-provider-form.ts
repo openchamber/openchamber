@@ -31,6 +31,9 @@ export type ModelVariantOverlay = Omit<ModelVariantConfig, 'id'>;
 export type ModelRow = {
   row: string;
   id: string;
+  savedID?: string;
+  providerModelID?: string;
+  savedLimit?: { context?: number; output?: number };
   name: string;
   contextWindow: string;
   maxOutputTokens: string;
@@ -124,10 +127,11 @@ export type StoredClientCertificate = { cert: string; key: string; passphrase?: 
 
 export type CustomProviderModelConfig = {
   modelID: string;
+  renamedFrom?: string;
   name: string;
   type?: string;
   variants?: ModelVariantConfig[];
-  limit?: { context?: number; output?: number };
+  limit?: { context?: number | null; output?: number | null };
   capabilities?: { tools?: boolean; input?: string[]; output?: string[] };
   cost?: ModelPrice | null;
 };
@@ -441,13 +445,14 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
 
   const models = modelEntries.length > 0
     ? modelEntries.map((model) => {
-        const id = typeof model?.modelID === 'string' && model.modelID
-          ? model.modelID
-          : (typeof model?.id === 'string' ? model.id : '');
+        const id = model.id ?? model.modelID ?? '';
         const savedVariants = readSavedVariants(model?.variants);
         return {
           row: nextRow(),
           id,
+          savedID: id || undefined,
+          providerModelID: model.modelID !== id ? model.modelID : undefined,
+          savedLimit: model.limit,
           name: typeof model?.name === 'string' ? model.name : id,
           contextWindow: model.limit?.context ? String(model.limit.context) : '',
           maxOutputTokens: model.limit?.output ? String(model.limit.output) : '',
@@ -604,8 +609,10 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
     knownProtocolOf(packageToSave) ? customVariantOverlay(input.form.protocol, id) : {};
   const modelConfig = Object.fromEntries(
     input.form.models.map((model) => {
-      const modelID = model.id.trim();
+      const key = model.id.trim();
+      const modelID = model.providerModelID || key;
       const entry: CustomProviderModelConfig = { modelID, name: model.name.trim() };
+      if (model.savedID && model.savedID !== key) entry.renamedFrom = model.savedID;
       if (model.type) entry.type = model.type;
       Object.assign(entry, modelNumberConfig(model));
       const capabilities: NonNullable<CustomProviderModelConfig['capabilities']> = {};
@@ -620,7 +627,7 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
           ...(model.savedVariants?.[id] ?? newVariantOverlay(id)),
         }));
       }
-      return [modelID, entry];
+      return [key, entry];
     }),
   );
 

@@ -43,4 +43,19 @@ describe('server-owned OpenCode dispatch responses', () => {
     expect(String(url)).toBe('http://opencode.test/api/session/ses_1');
     expect(JSON.parse(init.body)).toEqual({ metadata: { retained: {} } });
   });
+
+  it('surfaces a 403 opencode_trust_required response as a paused-directory error', async () => {
+    globalThis.fetch = vi.fn(async () => Response.json(
+      { code: 'opencode_trust_required', directory: '/repo/untrusted', error: 'OpenCode is paused' },
+      { status: 403 },
+    ));
+    const error = await client().plugin.list().catch((failure) => failure);
+    const refusal = error?.cause ?? error;
+    expect(refusal).toMatchObject({
+      statusCode: 403,
+      code: 'opencode_trust_required',
+      directory: '/repo/untrusted',
+      message: 'OpenCode is paused for /repo/untrusted: its configuration runs plugins or commands the user has not trusted. Ask the user to open the folder in OpenChamber and trust it.',
+    });
+  });
 });

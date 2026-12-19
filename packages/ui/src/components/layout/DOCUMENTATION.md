@@ -104,6 +104,12 @@ new-session draft decline it.
 - The running or unread mark sits at the tab's end and takes room only while
   shown. The project icon sits at the start; on hover or keyboard focus the
   close button takes its slot, so the tab reserves no room for a control.
+- While the session or one of its subagents waits for an answer or a
+  permission, the mark and the title text blink (`useWaitingBlink`), on the
+  active tab too. The tab's background, project icon, lead mark and close
+  button stay still, as does an open rename field. Reduced motion keeps the
+  mark and the title steady. The hook sits in the mark and the title, so a
+  tick does not re-render the sortable tab with its menu.
 - A lead session's tab carries the lead's face, the sidebar's lead mark in
   the lead's color (`LeadAvatarIcon`, see the sidebar's *Leads*), between the
   project icon and the title, so the working set shows which of its sessions
@@ -285,7 +291,13 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   field. VS Code begins editing after menu closure returns focus.
 - Native window-control clearances and height floors stay in physical pixels
   because interface font scaling must not place content under traffic lights.
-  RTL mirrors layout while native controls remain on their physical edge.
+  The headers themselves grow with the scale. Main, mini-chat and context panel
+  windows send the measured height to macOS Electron
+  (`useTrafficLightHeaderHeight`), which shifts the native traffic lights down
+  to stay centered on the titlebar controls. The main window's control row
+  reports only once the header has published `--oc-header-height`: before that
+  the row has the stylesheet's fallback height. RTL mirrors layout while native
+  controls remain on their physical edge.
 - The titlebar control cluster mounts once above the sidebar and header. Both
   reserve its measured footprint, including overflow through scrollWidth; its
   width is capped to the sidebar so larger interface text cannot cover the chat.
@@ -452,6 +464,10 @@ offset and each mounted row, retaining expanded JSON and keyboard focus outside
 the visible range. Keeping all the previews mounted made every panel transition
 restyle thousands of elements. A closed panel stops reading message updates
 and catches up when opened.
+
+### Why a critically damped spring for ContextPanel and not a 180 ms CSS ease-in-out transition
+
+`ContextPanel` drives its outer slot size on `panelFrameLoop` with a critically damped spring (`bounce: 0`, duration scaled by `sqrt(width / 480)` clamped to `0.13s–0.23s`), keeping the inner card at its open width and fading opacity only across the last 15% near closed (`panelOpacity`). Mid-flight retargeting preserves velocity, a transparent overlay blocks pointer events while closing without flipping inherited `inert`/`pointer-events` mid-flight, and `content-visibility: hidden` skips the closed card at rest. A 180 ms CSS `cubic-bezier(0.4, 0, 0.2, 1)` transition had a sluggish start, only ~10 frames across 640 px, an abrupt stop, and linearly faded the card across the whole travel.
 
 ### Why settled interactivity and not immediate inert toggles
 
