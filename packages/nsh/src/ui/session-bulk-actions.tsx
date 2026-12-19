@@ -1,4 +1,4 @@
-import { signal, untracked } from "nsh";
+import { computed, signal, untracked } from "nsh";
 
 import type { SessionSidebarRowModel } from "@/components/session/sidebar/sessionSidebarRowModel";
 
@@ -7,10 +7,21 @@ import type { BulkDeleteSessionsConfirmState } from "@/components/session/sideba
 import type { FinishWorktreeWorkOutcome } from "@/components/session/sidebar/works/workActions";
 import type { Session } from "@/lib/opencode/model";
 import type { SessionFolder } from "@/stores/useSessionFoldersStore";
+import { describeSessionActionError } from "@/components/session/sidebar/sessions/sessionActionError";
+import { collectSessionSubtreeIds } from "@/components/session/sidebar/sessions/sessionSubtreeActions";
+import { useMachineActionUnavailable } from "@/components/session/sidebar/works/useMachineActionUnavailable";
+import { toastFinishWorkOutcome } from "@/components/session/sidebar/works/useWorktreeWork";
+import { nodeIdOfLocation } from "@/lib/locations/location";
+import { useNodesStore } from "@/lib/locations/nodes-store";
+import { areChildSessionsWindowed } from "@/stores/childSessionsWindow";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useSessionMultiSelectStore } from "@/stores/useSessionMultiSelectStore";
 import { useUIStore } from "@/stores/useUIStore";
+import { ensureLineageLoaded } from "@/sync/session-children-window";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../lib/i18n";
+import { translateUi } from "../lib/i18n/ui-translate";
 import { useSidebarBulkActions } from "../ported/components/session/sidebar/folders/useSidebarBulkActions";
 import { useHook } from "../state/hooks/use-hook";
 import { select } from "../state/bind";
@@ -40,6 +51,10 @@ export type SidebarBulkActionsArgs = {
     getLifecycleById: () => ReadonlyMap<string, SessionRowLifecycle>;
     getWorks: () => readonly SessionRowOrderWork[];
   } | null;
+  readonly unavailable?: string | null;
+  expandDestructiveSelection?: (ids: string[], hardDelete: boolean) => Promise<string[] | null>;
+  describeFailure?: (error: Error) => string;
+  notifyFinishWorkOutcome?: (outcome: FinishWorktreeWorkOutcome, label: string) => void;
   getSelectAll?: (scope: string | null) => { ids: string[]; scopeKey: string | null } | null;
 };
 
@@ -96,6 +111,15 @@ const EMPTY_FOLDERS: Record<string, SessionFolder[]> = {};
 const EMPTY_SESSIONS: ReadonlyMap<string, Session> = new Map();
 const EMPTY_LIFECYCLE: ReadonlyMap<string, SessionRowLifecycle> = new Map();
 
+const withLoadedSessions = (listed: ReadonlyMap<string, SessionRowLifecycle>, ids: readonly string[]): ReadonlyMap<string, SessionRowLifecycle> => {
+  const { entityById } = useGlobalSessionsStore.getState();
+  const unlisted = ids.flatMap((id): [string, SessionRowLifecycle][] => {
+    const session = listed.has(id) ? undefined : entityById.get(id);
+    return session ? [[id, session]] : [];
+  });
+  return unlisted.length > 0 ? new Map([...listed, ...unlisted]) : listed;
+};
+
 const selectAllInScope = (
   model: SessionSidebarRowModel | undefined,
   scope: string | null,
@@ -122,7 +146,20 @@ export function SessionBulkActions(props: SessionBulkActionsProps) {
   const bulkDeleteConfirm = signal<BulkDeleteSessionsConfirmState>(null);
   const showDeletionDialog = select(useUIStore, (state) => state.showDeletionDialog);
   const sessionWorkEnabled = select(useUIStore, (state) => state.sessionWorkEnabled);
-  const lifecycle = props.rowModel ? mergeSessionRowLifecycle(props.rowModel.selectionEntries, props.rowModel.sessionById) : null;
+  const lifecycle = computed(() => props.rowModel ? mergeSessionRowLifecycle(props.rowModel.selectionEntries, props.rowModel.sessionById) : EMPTY_LIFECYCLE);
+  const unavailable = useHook(() => {
+    const selectedIds = useSessionMultiSelectStore((state) => state.selectedIds);
+    const sessions = props.rowModel?.sessionById;
+    const offline = useNodesStore((state) => {
+      for (const id of selectedIds) {
+        const directory = sessions?.get(id)?.directory;
+        const machine = nodeIdOfLocation(directory);
+        if (machine && state.nodes.get(machine)?.reach !== "online") return directory;
+      }
+      return null;
+    });
+    return useMachineActionUnavailable(offline);
+  });
 
   const args: SidebarBulkActionsArgs = {
     get isInlineEditing() {
@@ -148,9 +185,19 @@ export function SessionBulkActions(props: SessionBulkActionsProps) {
     },
     rowOrderRegistry: props.rowModel ? {
       getSessionsById: () => props.rowModel?.sessionById ?? EMPTY_SESSIONS,
-      getLifecycleById: () => lifecycle ?? EMPTY_LIFECYCLE,
+      getLifecycleById: () => withLoadedSessions(lifecycle(), bulkDeleteConfirm()?.sessionIds ?? []),
       getWorks: () => props.rowModel?.selectionWorks ?? [],
     } : null,
+    get unavailable() {
+      return unavailable();
+    },
+    expandDestructiveSelection: async (ids, hardDelete) => {
+      if (!areChildSessionsWindowed()) return ids;
+      if (!(await ensureLineageLoaded(ids))) return null;
+      return [...new Set(ids.flatMap((id) => [id, ...collectSessionSubtreeIds(id, [], hardDelete)]))];
+    },
+    describeFailure: (error) => describeSessionActionError(error, translateUi),
+    notifyFinishWorkOutcome: (outcome, label) => toastFinishWorkOutcome(outcome, label, translateUi),
     getSelectAll: (scope) => selectAllInScope(props.rowModel, scope),
     archiveSessions: (ids) => (props.sessionActions?.archiveSessions ?? useSessionUIStore.getState().archiveSessions)(ids),
     unarchiveSessions: (ids) => (props.sessionActions?.unarchiveSessions ?? useSessionUIStore.getState().unarchiveSessions)(ids),

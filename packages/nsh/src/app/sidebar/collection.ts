@@ -409,7 +409,10 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     const activityOf = turnActivity(nativeTurns());
     return (sessionId: string) => activityOf(sessionId) ?? null;
   });
-  const rowBindings = sidebarRowBindings(nativeActivity);
+  const rowBindings = sidebarRowBindings(nativeActivity, () => {
+    const { selectionEntries, selectionDescendantIds } = untracked(rowModel);
+    return { entries: selectionEntries, descendantIds: selectionDescendantIds };
+  });
 
   const projectDisplayMode = select(useSessionDisplayStore, (state) => state.projectDisplayMode);
   const savedSingleProjectId = select(useSessionDisplayStore, (state) => state.singleProjectId);

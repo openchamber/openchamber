@@ -1,4 +1,6 @@
-import { host, signal, Text, View } from "nsh";
+import "../../../../../../src/host/install";
+
+import { host, mount, signal, Text, View } from "nsh";
 
 import type { SessionRowOrderWork } from "@/components/session/sidebar/sessions/sessionRowOrder";
 import type { Session } from "@/lib/opencode/model";
@@ -36,7 +38,7 @@ function work(id: string, ids: string[]): SessionRowOrderWork {
   };
 }
 
-export default function BulkActionsFixture() {
+function BulkActionsFixture() {
   const scenario = host.params.scenario;
   const works = signal([work("whole", ["root", "btw", "finished"]), work("part", ["btw", "other"])]);
   const called = signal("");
@@ -88,3 +90,5 @@ export default function BulkActionsFixture() {
     </View>
   );
 }
+
+mount(BulkActionsFixture);

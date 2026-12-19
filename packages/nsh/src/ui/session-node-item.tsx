@@ -211,9 +211,12 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   const owner = () => operatorChildRemoteOwner(session().metadata)?.hubLabel;
   const activityTime = () => getSessionActivityTime(session()) || Date.now();
   const select = (event: PressEvent) => {
+    selectFromRow(event);
+    if (event.clickCount === 2) props.handleSessionDoubleClick(session().id, title());
+  };
+  const selectFromRow = (event: PressEvent) => {
     if (props.selectRow) props.selectRow(event);
     else props.handleSessionSelect(session().id, directory());
-    if (event.clickCount === 2) props.handleSessionDoubleClick(session().id, title());
   };
   const previewDisabled = () => props.isVSCode || menus.isSessionMenuOpen || dialogOpen() || tooltipBlockedByMenu(tooltipScope);
   effect(() => {
@@ -236,7 +239,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
         }} trigger={
           <View testID={testID()} style={{ paddingStart: props.rowPaddingStart ?? 6 + (props.depth ?? 0) * 12 + (twoLines() ? 4 : 0) }}
             onMouseEnter={() => hovered.set(true)} onMouseLeave={() => { hovered.set(false); previewOpen.set(false); }}
-            onFocusIn={() => focusWithin.set(true)} onFocusOut={() => focusWithin.set(false)}
+            onPress={selectFromRow} onFocusIn={() => focusWithin.set(true)} onFocusOut={() => focusWithin.set(false)}
             class={`group relative ${rowMargin} flex-row items-center rounded-md pe-2.5 ${twoLines() ? "py-1.5" : "gap-1.5 py-[5px]"} ${selected() ? "bg-oc-selected text-interactive-selection-foreground" : "hover:bg-interactive-hover/60"} ${props.isRowSelected ? "ring-1 ring-inset ring-border" : ""}`}>
             {!twoLines() ? leadSlot(true) ?? chevron() ?? placeSlot() ?? <View class="h-3.5 w-3.5 shrink-0" /> : null}
             <Tooltip disabled={previewDisabled()} open={touch ? undefined : previewOpen()}

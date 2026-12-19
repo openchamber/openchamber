@@ -199,7 +199,7 @@ export function useSidebarBulkActions(args: SidebarBulkActionsArgs) {
     if (!selectionModeEnabled) return;
     return keymap.bind("escape", () => {
       if (selectionKeysApply()) store().disable();
-    }, { when: "notEditing" });
+    }, { when: "notEditing", overFocused: true });
   }, [selectionModeEnabled, selectionKeysApply, store]);
   useKeybinds(selectionModeEnabled ? {
     sessions_bulk_delete: () => {

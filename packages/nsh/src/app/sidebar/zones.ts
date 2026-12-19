@@ -17,6 +17,7 @@ import { buildSidebarWorkFacts } from "@/components/session/sidebar/sections/wor
 import {
   buildFolderMembershipIndex, buildSessionRootIndex, buildSidebarWorkIndex, isFiledInFolder, isGroupWork, buildWorktreeArchiveAnchors, orderInWorkWorks, orderSidebarWorks, type SidebarWorkRef,
 } from "@/components/session/sidebar/works/sidebarWorks";
+import { useClosePinnedWork } from "@/components/session/sidebar/works/useClosePinnedWork";
 import { buildTimelineEntries } from "@/components/session/sidebar/list/timelineEntries";
 import { isPathWithinProject } from "@/components/session/sidebar/utils";
 import { getChatsRootFromDirectory } from "@/lib/chatDirectoryRoots";
@@ -140,6 +141,13 @@ export function sidebarZones(input: SidebarZonesInput) {
     const root = input.collection().sessionById.get(ref.rootSessionId);
     return Boolean(root && isSessionPinned(input.pinnedSessionIds(), root.directory, root.id));
   };
+  useHook(() => useClosePinnedWork({
+    orderedSessions: input.collection().orderedSessions,
+    pinnedSessionIds: input.pinnedSessionIds(),
+    sessionRootIndex: sessionRootIndex(),
+    workIndex: workIndex(),
+    isPinnedWork,
+  }));
 
   const storedDrafts = select(useSessionDraftsStore, (state) => (state.runtimeKey === getRuntimeKey() ? state.drafts : NO_DRAFTS));
   const openDraftDirectory = select(useSessionUIStore, (state) => (

@@ -223,6 +223,14 @@ the bounded fallback releases the load for an empty or hidden sidebar.
   moved clear of end badges, meta hidden while the menu is open), with its
   actions reserve and title mask.
 
+- A press anywhere on a session row goes through React's rules (`useSessionRowInteractions`, wired in
+  `row-bindings.ts`). In selection mode it marks the chat with its child chats, and Shift marks the range from
+  the last marked row. Outside it, Shift opens the chat in the side panel and Alt toggles read. The bulk bar
+  reads the current list when an action runs. Archive and Delete first load children the list has not fetched,
+  and the confirmation counts them.
+- Pinning a chat or worktree takes it out of In work when the settings keep the two apart: `zones.ts` runs
+  React's `useClosePinnedWork`, which also closes work left open by an older version.
+
 - The space between sections is React's `sectionSpacingAfter`, passed to `SessionSidebarRows` by the scroller and the phone list: without it every section heading sits flush under the row above. A session row inside that list has React's 1 pt margin (its `[&_[data-session-row-box]]:my-px`), read from `ListedSessionRow`, since NSH has no descendant selector; outside the list it keeps 2 pt.
 - Sticky headers use the native list's `stickyHeaderIndices`. Its cells are separate native views, so raising a view inside the Pages cell cannot put it above the Archive cell. The first visible row in the list's natural coordinates selects the one cell to pin. Keeping only that index stops the native list from pushing the header away before the next one reaches the top. An inert copy of the old header fades over the newly pinned cell for 150 ms, except under reduced motion.
 - Session previews keep the native tooltip delay. The row owns the desktop tooltip's open state, clears it on leave, and rejects late open requests once the row has lost hover and focus.

@@ -1,22 +1,28 @@
-import type { Accessor } from "nsh";
+import type { Accessor, PressEvent } from "nsh";
 
 import { sessionExpansionKey } from "@/components/session/sidebar/sessionSidebarRowModel";
+import { toggleSessionRead } from "@/components/session/sessionReadActions";
+import { openSessionInSidePanel } from "@/components/session/sessionSidePanel";
+import type { SessionRowOrderEntry } from "@/components/session/sidebar/sessions/sessionRowOrder";
 import { selectBlockingBadgeSessions } from "@/components/session/sidebar/sessions/sessionNodeItemUtils";
 import { useSessionRowContext } from "@/components/session/sidebar/sessions/useSessionRowContext";
 import { useSessionRowLiveState } from "@/components/session/sidebar/sessions/useSessionRowLiveState";
 import { useSessionRowPlace } from "@/components/session/sidebar/sessions/useSessionRowPlace";
 import { useSessionRowWork } from "@/components/session/sidebar/sessions/useSessionRowWork";
+import { useI18n } from "@/lib/i18n/useI18n";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useSessionActivityStartedAt } from "@/sync/session-activity-timing";
 import { findBlockingRequestTarget, openBlockingRequestTarget } from "@/sync/session-request-hooks";
 import { useHasSessionTurnDuration, useSessionFinishedTurnDurationMs } from "@/sync/session-turn-duration";
 
+import { useSessionRowInteractions } from "../../ported/components/session/sidebar/sessions/useSessionRowInteractions";
 import { useHook } from "../../state/hooks/use-hook";
 import type { SessionRowBindings, SessionTreeItemProps } from "../../ui/session-tree-item";
 
 type TreeItemFolders = Required<Pick<SessionTreeItemProps, "createFolder" | "expandParentFolder">>;
 type LiveState = ReturnType<typeof useSessionRowLiveState>;
+export type SidebarRowOrder = () => { entries: readonly SessionRowOrderEntry[]; descendantIds: readonly string[] };
 export type NativeTurnActivity = Accessor<(sessionId: string) => LiveState["turnActivity"]>;
 
 // React's SessionNodeItem reads a row's place, context, live state and work through its hooks; the NSH
@@ -28,9 +34,10 @@ export type NativeTurnActivity = Accessor<(sessionId: string) => LiveState["turn
 // running turn comes from the native rows' busy flag (with its parents as "subagent"), as the
 // session switcher reads it: the store's activity first, the native one when it has none. The
 // row then derives the rest of its live state from that activity with React's formulas.
-export function sidebarRowBindings(nativeActivity: NativeTurnActivity): (row: SessionTreeItemProps) => SessionRowBindings {
+export function sidebarRowBindings(nativeActivity: NativeTurnActivity, getRowOrder: SidebarRowOrder): (row: SessionTreeItemProps) => SessionRowBindings {
   return (row) => {
     const hooked = useHook(() => {
+      const { t } = useI18n();
       const node = row.node;
       const sessionId = node.session.id;
       const archivedBucket = row.archivedBucket ?? false;
@@ -86,7 +93,18 @@ export function sidebarRowBindings(nativeActivity: NativeTurnActivity): (row: Se
         sessionDirectory: place.sessionDirectory,
         isStreaming,
       });
-      return { place, rowContext, liveState, work, turnDuration: { startedAt, settledMs } };
+      const selection = useSessionRowInteractions({
+        node,
+        sessionDirectory: place.sessionDirectory,
+        sessionTitle: node.session.title || t("sessions.sidebar.session.untitled"),
+        sessionRowKey: row.rowKey ?? sessionExpansionKey(row.renderContext ?? "project", archivedBucket, sessionId),
+        selectionScopeKey: place.selectionScopeKey,
+        needsAttention: stored.needsAttention,
+        getRowOrder,
+        toggleSessionRead: (id, unread) => toggleSessionRead(id, unread, t),
+        openSessionInSidePanel,
+      });
+      return { place, rowContext, liveState, work, selection, turnDuration: { startedAt, settledMs } };
     });
     return {
       get place() { return hooked().place; },
@@ -94,6 +112,11 @@ export function sidebarRowBindings(nativeActivity: NativeTurnActivity): (row: Se
       get liveState() { return hooked().liveState; },
       get work() { return hooked().work; },
       get turnDuration() { return hooked().turnDuration; },
+      get selectionModeEnabled() { return hooked().selection.selectionModeEnabled; },
+      get isRowSelected() { return hooked().selection.isRowSelected; },
+      selectRow: ({ modifiers }: PressEvent, openSession) => hooked().selection.handleRowSelect(openSession, {
+        shiftKey: modifiers.shift, altKey: modifiers.alt, ctrlKey: modifiers.control,
+      }),
       openBlockingRequest: (kind, openSession) => {
         const isExpanded = row.expandedParents.has(sessionExpansionKey(row.renderContext ?? "project", row.archivedBucket ?? false, row.node.session.id));
         const badgeSessions = row.renderExtras?.blockingBadgeSessionScopes

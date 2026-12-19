@@ -1,4 +1,5 @@
 import { cleanup, computed, signal, untracked } from "nsh";
+import type { PressEvent } from "nsh";
 
 import type { Session } from "@/lib/opencode/model";
 import type { SessionTreeItemProps as ReactProps } from "@/components/session/sidebar/sessions/SessionTreeItem";
@@ -36,7 +37,8 @@ export type SessionTreeItemProps = Omit<ReactProps, "startSessionWorktreeMenuLoa
   testID?: string;
 };
 
-export type SessionRowBindings = Partial<Pick<SessionNodeItemProps, "actionLayout" | "liveNode" | "liveState" | "menuSupport" | "place" | "rowContext" | "updatedLabel" | "compactUpdatedLabel" | "work" | "isPinnedSession" | "turnDuration">> & {
+export type SessionRowBindings = Partial<Pick<SessionNodeItemProps, "actionLayout" | "liveNode" | "liveState" | "menuSupport" | "place" | "rowContext" | "updatedLabel" | "compactUpdatedLabel" | "work" | "isPinnedSession" | "turnDuration" | "selectionModeEnabled" | "isRowSelected">> & {
+  selectRow?: (event: PressEvent, openSession: (sessionId: string, directory: string | null) => void) => void;
   openBlockingRequest?: (kind: BlockingRequestKind, openSession: (sessionId: string, directory: string) => void) => void;
 };
 
@@ -123,6 +125,7 @@ export function SessionTreeItem(props: SessionTreeItemProps) {
         editingId={props.editingId} editingRowKey={props.editingRowKey} setEditingId={props.setEditingId} setEditingRowKey={props.setEditingRowKey}
         editTitle={props.editTitle} setEditTitle={props.setEditTitle} handleSaveEdit={saveEdit} handleCancelEdit={cancelEdit}
         toggleParent={props.toggleParent} handleSessionSelect={selectSession}
+        selectRow={bindings?.selectRow ? (event: PressEvent) => bindings.selectRow?.(event, selectSession) : undefined}
         onOpenBlockingRequest={(kind: BlockingRequestKind) => bindings?.openBlockingRequest?.(kind, selectSession)}
         handleSessionDoubleClick={(sessionId: string, title: string) => { props.setEditingId(sessionId); props.setEditingRowKey(rowKey()); props.setEditTitle(title); }}
         openSidebarMenuKey={props.openSidebarMenuKey} setOpenSidebarMenuKey={props.setOpenSidebarMenuKey}
