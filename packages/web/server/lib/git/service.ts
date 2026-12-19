@@ -36,6 +36,9 @@ import {
 import { overlayEnvironment } from '../environment/variables.js';
 import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from './repository-root.js';
 import { createRemoteRefRefresher } from './refresh-remote-ref.js';
+import { pinCheckedOutBranch } from './checked-out-branch.js';
+import { createRangeFileVersionsReader } from './range-file-versions.js';
+import { isInsideOrSameDirectory, toGitPath } from './repository-paths.js';
 import { resolveSshAuthSock } from './ssh-auth-sock.js';
 import { knownWorktreeBootstrapFailureCode, worktreeBootstrapFailureMessage } from './worktree-bootstrap-storage.js';
 import { createIntegration, normalizeIntegrateBranch } from './integrate.js';
@@ -610,13 +613,6 @@ const validateRepositoryFilePaths = (directoryPath: string, filePaths: string[])
       throw new Error(`Path is outside repository: ${filePath}`);
     }
   }
-};
-
-const toGitPath = (value: string) => (path.sep === '\\' ? value.replace(/\\/g, '/') : value);
-
-const isInsideOrSameDirectory = (root: string, target: string) => {
-  const relative = path.relative(root, target);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 };
 
 const toRepositoryRoot = (directoryPath: string, topLevel: string) => {
@@ -3110,23 +3106,11 @@ async function assertRangeRefsResolve(git: SimpleGit, repoRoot: string, refs: st
 
 async function runWorkingTreeRangeDiff(context: RepositoryGitContext, baseRef: string, headRef: string, args: string[], paths: string[] = []) {
   const { git, repoRoot } = context;
-  const readHead = async () => {
-    const commit = (await git.raw(['rev-parse', '--verify', 'HEAD'])).trim();
-    const ref = (await git.raw(['symbolic-ref', '--quiet', 'HEAD'])).trim();
-    return `${commit}\n${ref}`;
-  };
-  const startingHead = await readHead();
-  const [headCommit = '', currentRef] = startingHead.split('\n');
-  const requestedRef = (await git.raw(['rev-parse', '--verify', '--symbolic-full-name', '--end-of-options', headRef])).trim();
-  if (requestedRef !== currentRef) {
-    throw new Error('Working-tree comparisons require the checked-out branch. Refresh and try again.');
-  }
+  const { headCommit, assertUnchanged } = await pinCheckedOutBranch(git, headRef);
   const mergeBase = (await git.raw(['merge-base', baseRef, headCommit])).trim();
   const readDiff = async (comparisonGit: SimpleGit) => {
     const output = await comparisonGit.raw([...args, mergeBase, '--', ...paths]);
-    if (await readHead() !== startingHead) {
-      throw new Error('The checked-out branch changed during comparison. Refresh and try again.');
-    }
+    await assertUnchanged();
     return { output, mergeBase };
   };
   const untracked = await git.raw(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', ...paths]);
@@ -3192,47 +3176,7 @@ export async function getRangeDiff(directory: string, { base, head, path: filePa
   return diff;
 }
 
-export async function getRangeFileVersions(directory: string, { base, head, path: filePath, previousPath, includeWorkingTree = false }: RangeOptions = {}) {
-  const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);
-  const baseRef = String(base ?? '').trim();
-  const headRef = String(head ?? '').trim();
-  if (!baseRef || !headRef || !filePath) throw new Error('base, head and path are required');
-  await assertRangeRefsResolve(git, repoRoot, [baseRef, headRef]);
-  const headCommit = (await git.raw(['rev-parse', '--verify', '--end-of-options', `${headRef}^{commit}`])).trim();
-  const mergeBase = (await git.raw(['merge-base', baseRef, headCommit])).trim();
-  const absolutePath = path.resolve(directoryPath, filePath);
-  const candidates = new Set([path.resolve(repoRoot, filePath), absolutePath]);
-  const repoPaths = Array.from(candidates)
-    .filter((candidate) => isInsideOrSameDirectory(repoRoot, candidate))
-    .map((candidate) => toGitPath(path.relative(repoRoot, candidate)));
-  const readRevision = async (revision: string, repoPath: string) => {
-    try {
-      const { stdout } = await execFileAsync(getGitBinary(), ['show', `${revision}:${repoPath}`], {
-        cwd: repoRoot,
-        encoding: 'buffer',
-        windowsHide: true,
-        maxBuffer: 50 * 1024 * 1024,
-      });
-      return stdout.length > 0 ? `data:application/octet-stream;base64,${stdout.toString('base64')}` : '';
-    } catch {
-      return '';
-    }
-  };
-  for (const repoPath of repoPaths) {
-    const basePath = previousPath ? toGitPath(path.relative(repoRoot, path.resolve(path.dirname(path.join(repoRoot, repoPath)), path.relative(path.dirname(filePath), previousPath)))) : repoPath;
-    const original = await readRevision(mergeBase, basePath);
-    let modified = '';
-    if (includeWorkingTree) {
-      modified = await fsp.readFile(path.join(repoRoot, repoPath))
-        .then((bytes) => `data:application/octet-stream;base64,${bytes.toString('base64')}`)
-        .catch(() => '');
-    } else {
-      modified = await readRevision(headCommit, repoPath);
-    }
-    if (modified || (original && !previousPath)) return { original, modified };
-  }
-  return { original: '', modified: '' };
-}
+export const getRangeFileVersions = createRangeFileVersionsReader({ createRepositoryGitContext, assertRangeRefsResolve, getGitBinary });
 
 export function parseBranchCreationSource(reflogText: string) {
   const { source, rebased } = readBranchCreation(reflogText);
@@ -6969,7 +6913,7 @@ export async function getCommitFileDiff(directory: string, hash: string, filePat
     throw new Error('directory, hash, and path are required for getCommitFileDiff');
   }
 
-  const isDocument = isOfficeDocument(filePath);
+  const isDocument = isOfficeDocument(filePath) || (isBinary && isImageFile(filePath));
   if (isBinary && !isDocument) {
     return { original: '', modified: '', isBinary: true };
   }
@@ -6989,7 +6933,7 @@ export async function getCommitFileDiff(directory: string, hash: string, filePat
           windowsHide: true,
           maxBuffer: 50 * 1024 * 1024,
         });
-        return stdout.length > 0 ? `data:application/octet-stream;base64,${stdout.toString('base64')}` : '';
+        return stdout.length > 0 ? `data:${isImageFile(filePath) ? getImageMimeType(filePath) : 'application/octet-stream'};base64,${stdout.toString('base64')}` : '';
       } catch {
         return '';
       }
