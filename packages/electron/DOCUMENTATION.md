@@ -40,6 +40,16 @@ Neither window runs a renderer. Keep the chat, popovers and input together
 in the original window. Reset its transparent background after removing
 the material: Electron otherwise paints an opaque canvas over the blur.
 
+Raise the backing and then the window with `moveTop()`. Electron's
+`moveAbove(layer)` inserts the window after whatever sits directly above
+the layer, and a freshly shown layer can sit right under the last topmost
+window. When that window belongs to an elevated process, such as WireGuard's
+tray tooltip, Windows refuses the insert with access denied, Electron
+ignores the failure, and the transparent window stays under its own layers
+as a grey frame around a black rectangle. `HWND_TOP` names no neighbour.
+Windows ignored it for a background process in testing, and `settle` runs
+only while the window has focus, so its process is in the foreground.
+
 Use the ordinary material while moving or resizing, when unfocused, in
 fullscreen, on top, or without a reliable opaque chat rectangle. A theme
 can make the chat transparent, and a detached context window has no chat.
