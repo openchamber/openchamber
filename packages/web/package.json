@@ -59,7 +59,7 @@
     "@opencode/client": "2.6.4",
     "@opencode/pty": "0.6.1",
     "@opencode/schema": "2.6.4",
-    "@parcel/watcher": "2.5.1",
+    "@parcel/watcher": "2.6.0",
     "@simplewebauthn/server": "13.3.3",
     "@vscode/ripgrep": "^1.18.0",
     "bun-pty": "0.6.3",
