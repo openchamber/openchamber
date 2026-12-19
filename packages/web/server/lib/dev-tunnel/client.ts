@@ -242,6 +242,11 @@ export const createDevTunnelClient = ({
 
       const target = toWebSocketUrl(base, remotePort, upstream);
       const listener = await listenTunnel({ remotePort, dial: dialWebSocket(target, headers), logger, handshakeTimeoutMs, maxPendingBytes });
+      const concurrent = tunnels.get(key);
+      if (concurrent) {
+        listener.close();
+        return { localPort: concurrent.localPort, reused: true };
+      }
       tunnels.set(key, { ...listener, remotePort, baseUrl: base, upstream });
       return { localPort: listener.localPort, reused: false };
     },

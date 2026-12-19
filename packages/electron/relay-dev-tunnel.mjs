@@ -115,6 +115,11 @@ export const createRelayDevTunnelBridge = ({ createMessageChannel, logger = cons
       });
 
       const localPort = await listen(server);
+      const concurrent = tunnels.get(key);
+      if (concurrent) {
+        server.close();
+        return { localPort: concurrent.localPort, reused: true };
+      }
       server.on('error', (error) => logger.warn?.(`[dev-tunnel] relay listener failed: ${error?.message || error}`));
       const onDestroyed = () => closeTunnel(key);
       tunnels.set(key, { server, connections, localPort, upstream, webContents, onDestroyed });
