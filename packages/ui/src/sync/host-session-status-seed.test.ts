@@ -23,6 +23,9 @@ import {
 } from './host-session-status-seed';
 import { resetSessionOrdering } from './session-ordering';
 import { resetSessionActivityTiming, useSessionActivityTimingStore } from './session-activity-timing';
+import { applyPrWatches, resetPrWatchesForRuntimeSwitch } from './pr-watch';
+import { applyExtensionWaits, resetExtensionWaitsForRuntimeSwitch } from './extension-waits';
+import { applyBackgroundShellEvents, resetBackgroundShells } from './background-shells';
 import { applyGlobalBlockingRequestEvents, applyWaitingPageEvent, resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } from './global-blocking-requests';
 
 const NOW = 1_700_000_000_000;
@@ -111,6 +114,9 @@ describe('seedGlobalSessionStatusFromHost', () => {
 
   beforeEach(() => {
     resetGlobalBlockingRequests();
+    resetPrWatchesForRuntimeSwitch();
+    resetExtensionWaitsForRuntimeSwitch();
+    resetBackgroundShells();
     replaceGlobalSessionStatusById(new Map());
     resetSessionOrdering();
     resetSessionActivityTiming();
@@ -128,6 +134,9 @@ describe('seedGlobalSessionStatusFromHost', () => {
 
   afterEach(() => {
     resetGlobalBlockingRequests();
+    resetPrWatchesForRuntimeSwitch();
+    resetExtensionWaitsForRuntimeSwitch();
+    resetBackgroundShells();
     opencodeClient.getHostSessionStatusSnapshot = originalGetSnapshot;
     replaceGlobalSessionStatusById(new Map());
     useGlobalSessionsStore.getState().resetForRuntimeSwitch();
@@ -187,6 +196,60 @@ describe('seedGlobalSessionStatusFromHost', () => {
     } finally {
       setSessionParentResolver(() => undefined);
     }
+  });
+
+  test('a session waiting on a pull request skips the host\'s last turn start and counts a wake from its own', async () => {
+    applyPrWatches(1, 'settled-here', [{
+      sessionID: 'settled-here', directory: '/repo', url: 'https://example.test/pr/1', number: 1, title: 'PR', status: 'pending', startedAt: 1,
+    }]);
+    snapshot = {
+      serverTime: NOW,
+      sessions: { 'settled-here': { status: 'idle', lastUpdateAt: NOW, turnStartedAt: NOW - 20 * 60_000 } },
+    };
+
+    await seedGlobalSessionStatusFromHost();
+    expect(useSessionActivityTimingStore.getState().startedAt.has('settled-here')).toBe(false);
+
+    snapshot = {
+      serverTime: NOW,
+      sessions: { 'settled-here': { status: 'busy', lastUpdateAt: NOW, turnStartedAt: NOW - 5_000 } },
+    };
+    const before = Date.now();
+    await seedGlobalSessionStatusFromHost();
+    const wakeStart = useSessionActivityTimingStore.getState().startedAt.get('settled-here');
+    expect(wakeStart).toBeGreaterThanOrEqual(before - 5_000);
+    expect(wakeStart).toBeLessThanOrEqual(Date.now() - 5_000);
+  });
+
+  test('a session waiting on an extension does not count from the host\'s last turn start', async () => {
+    applyExtensionWaits(1, 'settled-here', [{
+      waitId: 'timer-1', sessionID: 'settled-here', directory: '/repo', source: 'timer', extension: 'OpenChamber',
+      title: 'Timer', label: null, args: { minutes: 30 }, startedAt: 1, status: 'waiting',
+    }]);
+    snapshot = {
+      serverTime: NOW,
+      sessions: { 'settled-here': { status: 'idle', lastUpdateAt: NOW, turnStartedAt: NOW - 20 * 60_000 } },
+    };
+
+    await seedGlobalSessionStatusFromHost();
+    expect(useSessionActivityTimingStore.getState().startedAt.has('settled-here')).toBe(false);
+  });
+
+  test('a passive wait does not stop a session held by a background command from counting the host\'s start', async () => {
+    applyBackgroundShellEvents('/repo', [{
+      type: 'shell.started',
+      properties: { shell: { id: 'sh_1', sessionID: 'settled-here', command: 'sleep 300', file: '/tmp/sh_1.out', startedAt: 1 } },
+    }]);
+    applyPrWatches(1, 'settled-here', [{
+      sessionID: 'settled-here', directory: '/repo', url: 'https://example.test/pr/1', number: 1, title: 'PR', status: 'pending', startedAt: 1,
+    }]);
+    snapshot = {
+      serverTime: NOW,
+      sessions: { 'settled-here': { status: 'idle', lastUpdateAt: NOW, turnStartedAt: NOW - 20 * 60_000 } },
+    };
+
+    await seedGlobalSessionStatusFromHost();
+    expect(useSessionActivityTimingStore.getState().startedAt.has('settled-here')).toBe(true);
   });
 
   test('a failed fetch and an absent entry leave existing activity untouched', async () => {
