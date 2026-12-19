@@ -39,6 +39,7 @@ const failingRevertSessionIds = new Set<string>()
 // Stages that reach the server and then reject, as when the response is lost.
 const lostStageResponseSessionIds = new Set<string>()
 let sessionReadErrorOnce: Error | null = null
+let conversationOnlyRewindSupport: boolean | "legacy" | 404 | undefined = true
 let stageRevertGate: Promise<void> | null = null
 const stageRevertGates = new Map<string, Promise<void>>()
 const restorePaths = new Map<string, string[]>()
@@ -503,6 +504,15 @@ mock.module("@/stores/useGlobalSessionsStore", () => ({
 
 mock.module("@/lib/runtime-fetch", () => ({
   runtimeFetch: async (path: string, init?: { body?: string; directory?: string }) => {
+    if (path === "/api/version" || path === "/api/openchamber/node/version" || /^\/api\/spaces\/[^/]+\/version$/.test(path)) {
+      if (conversationOnlyRewindSupport === undefined) return new Response(null, { status: 503 })
+      if (conversationOnlyRewindSupport === 404) return new Response(null, { status: 404 })
+      const capabilities = conversationOnlyRewindSupport === true ? ["api.session-revert-conversation-only.v1"] : []
+      const compatibility = conversationOnlyRewindSupport === "legacy"
+        ? { capabilities }
+        : { capabilities, pendingCapabilities: [] }
+      return Response.json({ compatibility })
+    }
     if (path === "/api/fs/reverted-folders/check-restore" && init?.directory) {
       const files = JSON.parse(String(init.body)).files
       return Response.json(await checkRevertRestorePaths(init.directory, files, { fsPromises, path: nodePath }))
@@ -549,6 +559,8 @@ mock.module("@/lib/runtime-fetch", () => ({
     })
   },
 }))
+
+const { serverCapabilities } = await import("@/lib/opencode/server-capabilities")
 
 mock.module("./global-session-status", () => ({
   useGlobalSessionStatusStore: {
@@ -3977,6 +3989,8 @@ describe("revertToMessage passes session directory", () => {
     failingRevertSessionIds.clear()
     lostStageResponseSessionIds.clear()
     sessionReadErrorOnce = null
+    conversationOnlyRewindSupport = true
+    serverCapabilities.invalidate()
     stageRevertGate = null
     stageRevertGates.clear()
     messageReadGate = null
@@ -4093,6 +4107,26 @@ describe("revertToMessage passes session directory", () => {
     expect(sent).toBe(true)
   })
 
+  for (const [support, message] of [
+    [false, "cannot guarantee a conversation-only rewind"],
+    [undefined, "Could not determine whether conversation-only rewind is available"],
+  ] as const) {
+    test(`${support === false ? "refuses" : "holds"} conversation-only rewind before mutation when server support is ${support === false ? "absent" : "unknown"}`, async () => {
+      const session = sessionFixture("conversation-capability")
+      const prompt: Message = { id: "prompt", sessionID: session.id, role: "user", time: { created: 2 } }
+      const store = createStore({}, { session: [session], message: { [session.id]: [prompt] } })
+      sessionRecords.set(session.id, session)
+      const { setActionRefs, revertToMessage } = await import("./session-actions")
+      setActionRefs(createChildStores([[session.directory, store]]), () => session.directory)
+      conversationOnlyRewindSupport = support
+      openchamberRouteRequests.length = 0
+
+      await expect(revertToMessage(session.id, prompt.id, { files: false })).rejects.toThrow(message)
+      expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/conversation-only"))).toEqual([])
+      expect(replyCalls.filter(({ method }) => method === "session.revert.stage")).toEqual([])
+    })
+  }
+
   for (const stagedIn of [null, "parent", "child", "grandchild"] as const) {
     test(stagedIn ? `keeps every session and file unchanged when ${stagedIn} has a staged file rewind` : "refuses an affected cascade without changing any session or workspace bytes", async () => {
       const directory = await fsPromises.mkdtemp(nodePath.join(os.tmpdir(), "conversation-rewind-"))
@@ -4165,6 +4199,74 @@ describe("revertToMessage passes session directory", () => {
     const requests = [{ messageID: first.id }, { messageID: second.id, expectedMessageID: first.id }, { messageID: second.id, clear: true }]
     expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/") || path.startsWith("/api/fs/reverted-folders")))
       .toEqual(requests.map((body) => ({ path: "/api/session/parent/revert/conversation-only", body })))
+  })
+
+  for (const [runtime, support, error] of [
+    ["stock", false, "cannot guarantee a conversation-only rewind"],
+    ["unknown", undefined, "Could not determine whether conversation-only rewind is available"],
+  ] as const) {
+    test(`a persisted conversation-only marker cannot bypass ${runtime} capability authority on restore`, async () => {
+      const marker = { messageID: "conversation-cut", partID: "openchamber:conversation-revert:v1" }
+      const session = { ...sessionFixture(`restore-${runtime}`), revert: marker }
+      const store = createStore({}, { session: [session] })
+      sessionRecords.set(session.id, session)
+      const { setActionRefs, clearStagedRevert } = await import("./session-actions")
+      setActionRefs(createChildStores([[session.directory, store]]), () => session.directory)
+      conversationOnlyRewindSupport = support
+      openchamberRouteRequests.length = 0
+
+      await expect(clearStagedRevert(session.id)).rejects.toThrow(error)
+      expect(sessionRecords.get(session.id)?.revert).toEqual(marker)
+      expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/conversation-only"))).toEqual([])
+    })
+  }
+
+  for (const [upstream, support, directory] of [
+    ["a v2.11.0 host", "legacy", "/repo"],
+    ["a v2.11.0 paired machine", "legacy", "/nodes/aaaaaaaaaaaa/repo"],
+    ["a v2.11.0 space", "legacy", "/spaces/a1b2c3d4e5f6/repo"],
+    ["VS Code with a capable upstream", true, "/repo"],
+  ] as const) {
+    test(`stages, redoes and restores a conversation-only cut without the file rewind path on ${upstream}`, async () => {
+      const session = { ...sessionFixture("conversation-cut"), directory }
+      const first: Message = { id: "first", sessionID: session.id, role: "user", time: { created: 10 } }
+      const second: Message = { ...first, id: "second", time: { created: 20 } }
+      const store = createStore({}, { session: [session], message: { [session.id]: [first, second] } })
+      sessionRecords.set(session.id, session)
+      const { setActionRefs, revertToMessage, clearStagedRevert } = await import("./session-actions")
+      setActionRefs(createChildStores([[directory, store]]), () => directory)
+      conversationOnlyRewindSupport = support
+      openchamberRouteRequests.length = 0
+
+      await revertToMessage(session.id, first.id, { files: false })
+      expect(sessionRecords.get(session.id)?.revert?.messageID).toBe(first.id)
+      await revertToMessage(session.id, second.id, { redoFrom: first.id })
+      expect(sessionRecords.get(session.id)?.revert?.messageID).toBe(second.id)
+      await clearStagedRevert(session.id)
+      expect(sessionRecords.get(session.id)?.revert).toBeUndefined()
+
+      const requests = [{ messageID: first.id }, { messageID: second.id, expectedMessageID: first.id }, { messageID: second.id, clear: true }]
+      expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/") || path.startsWith("/api/fs/reverted-folders")))
+        .toEqual(requests.map((body) => ({ path: `/api/session/${session.id}/revert/conversation-only`, body })))
+      expect(replyCalls.filter(({ method }) => method.startsWith("session.revert"))).toEqual([])
+    })
+  }
+
+  test("blocks redo and restore of an existing conversation-only cut when /api/version answers 404", async () => {
+    const marker = { messageID: "first", partID: "openchamber:conversation-revert:v1" }
+    const first: Message = { id: "first", sessionID: "restore-404", role: "user", time: { created: 10 } }
+    const second: Message = { id: "second", sessionID: "restore-404", role: "user", time: { created: 20 } }
+    const session = { ...sessionFixture("restore-404"), revert: marker }
+    const store = createStore({}, { session: [session], message: { [session.id]: [first, second] } })
+    sessionRecords.set(session.id, session)
+    const { setActionRefs, revertToMessage, clearStagedRevert } = await import("./session-actions")
+    setActionRefs(createChildStores([[session.directory, store]]), () => session.directory)
+    conversationOnlyRewindSupport = 404
+    openchamberRouteRequests.length = 0
+
+    await expect(revertToMessage(session.id, second.id, { redoFrom: first.id })).rejects.toThrow("cannot guarantee a conversation-only rewind")
+    await expect(clearStagedRevert(session.id)).rejects.toThrow("cannot guarantee a conversation-only rewind")
+    expect(openchamberRouteRequests.filter(({ path }) => path.includes("/revert/conversation-only"))).toEqual([])
   })
 
   test("waits before committing a revert for non-prompt input", async () => {

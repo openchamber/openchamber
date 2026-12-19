@@ -177,6 +177,42 @@ describe('core-routes', () => {
 
     await request(createApp()).get('/api/diagnostics/opencode-load').set('X-Forwarded-For', '127.0.0.1').expect(403);
   });
+
+  it('marks conversation-only rewind pending during startup/restart and advertises it only once OpenCode is ready', async () => {
+    let snapshot = { openCodeRunning: false, opencodeBinarySource: null, opencodeLaunchWrapperType: null };
+    let upstreamSupport = false;
+    const app = express();
+    registerServerStatusRoutes(app, {
+      process,
+      openchamberVersion: '1.2.3',
+      runtimeName: 'web',
+      getHealthSnapshot: () => snapshot,
+      readConversationRewindSupport: async () => upstreamSupport,
+      gracefulShutdown: vi.fn(),
+    });
+
+    const starting = await request(app).get('/api/version').expect(200);
+    expect(starting.body.compatibility.capabilities).toContain('api.runtime-url.v1');
+    expect(starting.body.compatibility.capabilities).not.toContain('api.session-revert-conversation-only.v1');
+    expect(starting.body.compatibility.pendingCapabilities).toEqual(['api.session-revert-conversation-only.v1']);
+
+    snapshot = { openCodeRunning: true, opencodeBinarySource: 'external', opencodeLaunchWrapperType: null };
+    const stock = await request(app).get('/api/version').expect(200);
+    expect(stock.body.compatibility.capabilities).not.toContain('api.session-revert-conversation-only.v1');
+    expect(stock.body.compatibility.pendingCapabilities).toEqual([]);
+
+    upstreamSupport = true;
+    const capable = await request(app).get('/api/version').expect(200);
+    expect(capable.body.compatibility.capabilities).toContain('api.session-revert-conversation-only.v1');
+
+    snapshot = { openCodeRunning: true, opencodeBinarySource: 'bundled', opencodeLaunchWrapperType: 'bundled-server' };
+    const extended = await request(app).get('/api/version').expect(200);
+    expect(extended.body.compatibility.capabilities).toContain('api.session-revert-conversation-only.v1');
+    expect(extended.body.compatibility.pendingCapabilities).toEqual([]);
+    const health = await request(app).get('/health').expect(200);
+    expect(health.body.compatibility.capabilities).toContain('api.session-revert-conversation-only.v1');
+    expect(health.body.compatibility.pendingCapabilities).toEqual([]);
+  });
   afterEach(() => {
     vi.useRealTimers();
   });

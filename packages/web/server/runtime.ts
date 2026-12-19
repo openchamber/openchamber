@@ -249,6 +249,7 @@ import { applyOutboundProxyFromEnv } from './lib/outbound-proxy.js';
 import { applyOutboundProxyAtStartup, applyOutboundProxySetting } from './lib/outbound-proxy-runtime.js';
 import { applySystemCertificates } from './lib/system-ca.js';
 import { readOpenCodeLoad } from './lib/diagnostics/opencode-load.js';
+import { createConversationRewindProbe } from './lib/opencode/conversation-rewind-probe.js';
 import type { Request, Response } from './lib/shared/http-contracts.js';
 import type { ForwardEventPayload, StreamSocket } from './lib/event-stream/contracts.js';
 import type { ScheduledTaskEventClient } from './lib/scheduled-tasks/routes.js';
@@ -2490,10 +2491,9 @@ async function main(options: WebUiServerOptions = {}) {
     gracefulShutdown,
     isHubCaller: async (req) => (await identifyHubCaller(req)) !== null,
     readOpenCodeLoad: () => readOpenCodeLoad({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
+    readConversationRewindSupport: createConversationRewindProbe(() => ({ baseUrl: buildOpenCodeUrl('/', ''), headers: getOpenCodeAuthHeaders() })),
     getHealthSnapshot: () => {
-      const launchSpec = resolvedOpencodeBinary && !useWslForOpencode && !isExternalOpenCode
-        ? resolveManagedOpenCodeLaunchSpec(resolvedOpencodeBinary)
-        : null;
+      const activeLaunch = openCodeLifecycleRuntime.getManagedOpenCodeLaunch();
       return {
         openCodePort,
         openCodeRunning: Boolean(openCodePort && isOpenCodeReady && !isRestartingOpenCode),
@@ -2510,9 +2510,9 @@ async function main(options: WebUiServerOptions = {}) {
         lastOpenCodeRestartDiagnostics,
         opencodeBinaryResolved: resolvedOpencodeBinary || null,
         opencodeBinarySource: isExternalOpenCode ? (openCodeLifecycleRuntime.isConnectedViaSharedService() ? 'shared-service' : 'external') : resolvedOpencodeBinarySource || null,
-        opencodeLaunchBinary: launchSpec?.binary || null,
-        opencodeLaunchArgs: launchSpec?.args || [],
-        opencodeLaunchWrapperType: launchSpec?.wrapperType || null,
+        opencodeLaunchBinary: activeLaunch?.binary || null,
+        opencodeLaunchArgs: activeLaunch?.args || [],
+        opencodeLaunchWrapperType: activeLaunch?.wrapperType || null,
         opencodeViaWsl: useWslForOpencode,
         opencodeWslBinary: resolvedWslBinary || null,
         opencodeWslPath: resolvedWslOpencodePath || null,

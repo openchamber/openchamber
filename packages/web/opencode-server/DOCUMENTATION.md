@@ -154,6 +154,12 @@ the expected conversation boundary on move or clear. This check runs inside
 the same transaction as the mutation; replay uses the recorded boundary.
 Stock routes retain their behavior. A stock or older bundled server rejects
 the distinct path. Bundling fails when a required rewrite stops matching.
+The OpenChamber server advertises
+`api.session-revert-conversation-only.v1` from `/api/version` while this
+bundled server is its ready managed or adopted process. For any other running
+upstream (external, shared service, managed CLI) it reads that server's
+`/openapi.json` and looks for this route, so a bundled server behind another
+OpenChamber or VS Code is recognized without a version check or a trial rewind.
 
 The route operates on one session. The client refuses a conversation rewind
 that would stage a subagent too, because the OpenCode bus cannot atomically

@@ -60,7 +60,7 @@ import { renewWatchedFiles } from "@/lib/watchedFiles"
 import { listGlobalSessionPages, splitGlobalSessionsByArchived, type GlobalSessionRecord } from "@/stores/globalSessions"
 import { SessionMessageLoader, getImperativeSessionMessageLoader, setImperativeSessionMessageLoader, type SessionMessageTarget } from "./session-message-loader"
 import { openCodeStartupSignal } from "./opencode-startup-gate"
-import { notifyStreamGap } from "./stream-gap"
+import { notifyStreamDisconnect, notifyStreamGap } from "./stream-gap"
 import { type OpenCodeClient, type CurrentDirectorySource, type SyncRuntime, type SyncSystem, SyncContext, SyncRuntimeContext } from "./sync-runtime-context"
 import { type EventRoutingIndex, createEventRoutingIndex, ingestDirectoryStateIntoRoutingIndex, resolveDirectoryFromRoutingIndex, setIndexedSessionDirectory } from "./event-routing-index"
 import { type DirectoryReadBackoff, recordWatchdogReadFailure, CHILD_SESSION_DISCOVERY_RETRY_MS, ACTIVE_SESSION_STATUS_POLL_INTERVAL_MS, ACTIVE_SESSION_STATUS_POLL_MAX_BACKOFF_MS, CHILD_SESSION_DISCOVERY_WAIT_MS, messageStreamStaleAfterMs, ACTIVE_SESSION_STATUS_POLL_HEALTHY_INTERVAL_MS, shouldTriggerStaleResync, ACTIVE_SESSION_WATCHDOG_INTERVAL_MS, ACTIVE_SESSION_FULL_RESYNC_COOLDOWN_MS } from "./sync-watchdog-policy"
@@ -607,9 +607,8 @@ export function SyncProvider(props: {
         resyncAfterStreamGap("stream-reconnect")
       },
       onDisconnect: (reason) => {
-        if (!pipelineHasConnectedRef.current) {
-          pipelineDisconnectedBeforeFirstConnectRef.current = true
-        }
+        if (!pipelineHasConnectedRef.current) pipelineDisconnectedBeforeFirstConnectRef.current = true
+        notifyStreamDisconnect(runtimeKey)
         const { hasEverConnected } = useConfigStore.getState()
         useConfigStore.setState({
           isConnected: false,

@@ -14,7 +14,7 @@ import { isUnechoedOptimistic } from '@/sync/optimistic';
 import { runPendingSteerAction, type PendingSteerAction } from '@/sync/pending-steer-actions';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { REWIND_MODES } from '../../../message/rewindModes';
+import { rewindModesFor } from '../../../message/rewindModes';
 import { formatTimestampForDisplay } from '../../../message/timeFormat';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { OverlayHandle } from '../islandHub';
@@ -88,12 +88,15 @@ export function createUserActions(shell: HTMLElement) {
         }
         return true;
     };
-    const rewindActions = (): UserAction[] => {
+    const rewind = (files: boolean) => {
         const { id, sessionID } = input.message.info;
-        return REWIND_MODES.map(({ label, files }) => ({
+        void useSessionUIStore.getState().revertToMessage(sessionID, id, { files }).catch(() => undefined);
+    };
+    const rewindActions = (): UserAction[] => {
+        return rewindModesFor(context.conversationOnlyRewind).map(({ label, files }) => ({
             id: label, label: context.i18n.t(label), icon: 'arrow-go-back', run: () => {
-                void useSessionUIStore.getState().revertToMessage(sessionID, id, { files }).catch(() => undefined);
-            },
+                rewind(files);
+            }, disabled: context.conversationOnlyRewind === undefined,
         }));
     };
     const close = (restoreFocus: boolean) => {
@@ -209,7 +212,12 @@ export function createUserActions(shell: HTMLElement) {
         }
     };
     const stopPointer = (event: PointerEvent) => event.stopPropagation();
-    const onRevert = (event: MouseEvent) => { event.stopPropagation(); open(revert, event.detail === 0 ? 'first' : undefined); };
+    const onRevert = (event: MouseEvent) => {
+        event.stopPropagation();
+        if (context.conversationOnlyRewind === undefined) return;
+        if (!context.conversationOnlyRewind) { rewind(true); return; }
+        open(revert, event.detail === 0 ? 'first' : undefined);
+    };
     const onCopy = (event: MouseEvent) => {
         event.stopPropagation();
         event.preventDefault();
@@ -227,9 +235,10 @@ export function createUserActions(shell: HTMLElement) {
         open(more, !sheet && event.detail === 0 ? 'first' : undefined);
     };
     const onMenuKey = (event: KeyboardEvent) => {
-        if (sheet || overlayAnchor === event.currentTarget || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
-        event.preventDefault();
         const anchor = event.currentTarget === revert ? revert : more;
+        if (sheet || (anchor === revert && !context.conversationOnlyRewind) || overlayAnchor === anchor
+            || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+        event.preventDefault();
         open(anchor, event.key === 'ArrowDown' ? 'first' : 'last');
     };
     const buttons = [revert, copy, more];
@@ -254,6 +263,7 @@ export function createUserActions(shell: HTMLElement) {
             sheet = isMobile || isTablet;
             if (wasSheet !== sheet || value.message.info.id !== prev?.message.info.id
                 || value.message.info.sessionID !== prev?.message.info.sessionID) close(false);
+            if (overlayAnchor === revert && !next.conversationOnlyRewind) close(false);
             const surface = next.user?.surface;
             const hasActions = surface !== 'peek' && (value.text || !value.historyLocked || canWithdraw() || guestActions().length);
             if (!hasActions) {
@@ -273,8 +283,9 @@ export function createUserActions(shell: HTMLElement) {
             syncClass(block, `group/user-actions flex items-start justify-end ${isMobile ? 'h-11 pt-0 in-data-[turn-sticky-header]:h-9' : 'h-8 pt-2'}`);
             syncClass(row, `${ROW_CLASS} ${sheet ? 'pointer-events-auto opacity-100' : HOVER_CLASS}`);
             syncAttribute(revert, 'aria-label', t('chat.messageBody.actions.revertAria'));
-            syncAttribute(revert, 'aria-haspopup', 'menu');
-            syncAttribute(revert, 'aria-expanded', String(overlayAnchor === revert));
+            syncAttribute(revert, 'disabled', next.conversationOnlyRewind === undefined ? '' : undefined);
+            syncAttribute(revert, 'aria-haspopup', next.conversationOnlyRewind ? 'menu' : undefined);
+            syncAttribute(revert, 'aria-expanded', next.conversationOnlyRewind ? String(overlayAnchor === revert) : undefined);
             syncAttribute(revert, 'data-row-tooltip', t('chat.messageBody.actions.revert'));
             syncAttribute(copy, 'aria-label', t('chat.messageBody.actions.copyMessageAria'));
             syncAttribute(copy, 'data-row-tooltip', t('chat.messageBody.actions.copyMessage'));
@@ -299,7 +310,8 @@ export function createUserActions(shell: HTMLElement) {
                 else if (value.message.info !== prev?.message.info || value.message.parts !== prev?.message.parts || value.text !== prev?.text
                     || value.historyLocked !== prev?.historyLocked || value.selectionKey !== prev?.selectionKey || value.createdAt !== prev?.createdAt
                     || (sheet && (value.pending !== prev?.pending || next.settings?.timeFormatPreference !== old?.settings?.timeFormatPreference))
-                    || t !== old?.i18n.t || surface !== old?.user?.surface || next.user?.guestActions !== old?.user?.guestActions) refreshMenu();
+                    || t !== old?.i18n.t || surface !== old?.user?.surface || next.user?.guestActions !== old?.user?.guestActions
+                    || next.conversationOnlyRewind !== old?.conversationOnlyRewind) refreshMenu();
             }
         },
         dispose() {

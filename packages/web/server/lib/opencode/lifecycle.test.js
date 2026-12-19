@@ -171,6 +171,7 @@ describe('OpenCode lifecycle', () => {
       expect(runtime.getManagedOpenCodeProcessEnv()).toMatchObject({ SHELL_ONLY: 'yes' });
       expect(runtime.getManagedOpenCodeLaunch()).toEqual({
         binary: binaries[1], args: [], cwd: spawnMock.mock.calls[1][2].cwd, env: spawnMock.mock.calls[1][2].env,
+        wrapperType: null,
       });
     } finally {
       await runtime.testState.openCodeProcess.close();

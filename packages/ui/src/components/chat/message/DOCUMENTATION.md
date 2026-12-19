@@ -111,6 +111,13 @@ turn projection and scroll-follow policy.
   clock skew cannot skip or restart the grace period.
   Delivery clears both in the same render. An ordinary Send keeps its usual
   bubble however long the inbox holds it: `pending` alone never changes it.
+- Rewind presentation follows the active server capability. While capability
+  discovery is unknown, rewind controls are disabled. A server without
+  conversation-only rewind gets one direct standard rewind; a capable server
+  gets the 2-mode menu. The prompt row, subagent notice row and Timeline dialog
+  use the same rule. Rewind capability never gates the separate More actions
+  keyboard trigger; Arrow Up and Arrow Down open that menu in every capability
+  state, and disabled Revert controls stay out of focus order.
 - Image preview measurements belong to their URL. An effect-based reset can
   race the load event of a cached image and leave the viewer incorrectly sized.
 - The picture viewer has two faces over one gallery session.

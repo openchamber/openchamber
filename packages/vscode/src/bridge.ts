@@ -6,6 +6,7 @@ import { handleFsBridgeMessage } from './bridge-fs-runtime';
 import { handleConfigBridgeMessage } from './bridge-config-runtime';
 import { withMcpWriteTrust } from './bridge-mcp-trust-runtime';
 import { handleExperimentalFlagBridgeMessage } from './bridge-experimental-flag-runtime';
+import { handleCapabilityBridgeMessage } from './bridge-capability-runtime';
 import { handleSystemBridgeMessage } from './bridge-system-runtime';
 import { handleProxyBridgeMessage } from './bridge-proxy-runtime';
 import { waitForWorktreeRemoval } from './gitService';
@@ -101,6 +102,10 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
     const experimentalFlagResponse = await handleExperimentalFlagBridgeMessage({ id, type, payload }, ctx);
     if (experimentalFlagResponse) {
       return experimentalFlagResponse;
+    }
+    const capabilityResponse = await handleCapabilityBridgeMessage({ id, type }, ctx);
+    if (capabilityResponse) {
+      return capabilityResponse;
     }
     const projectSetupResponse = await handleProjectSetupBridgeMessage({ id, type, payload }, projectSetupStore);
     if (projectSetupResponse) {

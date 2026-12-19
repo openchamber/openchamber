@@ -191,6 +191,27 @@ generic rendering.
   preserves the legacy `partID` field across restarts and stock CLI reads.
   The reserved `openchamber:conversation-revert:v1` value is distinct from
   legacy `prt_` IDs and identifies a conversation-only boundary.
+- `ServerCapabilities` reads `/api/version` for the host,
+  `/api/openchamber/node/version` for a paired machine, and
+  `/api/spaces/<id>/version` for an isolated space, keeping capability state
+  per runtime and upstream. Capabilities listed in `pendingCapabilities`
+  (such as while OpenCode is starting or restarting) and failed or malformed
+  reads remain unknown (`undefined`), so rewind actions stay disabled instead
+  of falling back to one-click file rewind. Capability requests abort after 15 s
+  (or on invalidation) so a stalled fetch or body read clears in-flight state
+  and becomes eligible for retry. Subscribers and retry timers are tracked per
+  scope key; transient failures and pending capabilities retry with bounded
+  exponential backoff and on window focus/visibility, and a scope's timer
+  cancels immediately when its last subscriber unmounts. Runtime reconnect, host
+  stream disconnect/gap, `server.connected`, server restart, and node or space
+  stream connect/disconnect/gap invalidate only the matching scope and advance
+  its observable revision; an older in-flight answer cannot restore invalidated
+  state. `api.session-revert-conversation-only.v1` enables the 2-mode rewind
+  menu; its confirmed absence keeps standard file-restoring rewind as the
+  direct action. A server that answers without `pendingCapabilities` predates
+  this contract (v2.11.0 and earlier) and has no read that tells whether its
+  OpenCode has the route, so both modes stay offered there. The dedicated route
+  answers the user's own choice: it rewinds, or refuses without changing anything.
 - Context records are admitted before their prompt or slash command. Visible
   context IDs precede the prompt ID. A staged revert commits before any context
   is admitted because committing deletes records beyond its boundary. The
