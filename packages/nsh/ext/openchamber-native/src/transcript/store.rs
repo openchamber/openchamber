@@ -197,7 +197,12 @@ pub enum Slot {
     Side,
 }
 
+/// Bumped when a part a view asked for too early arrives.
+#[derive(Clone, Default, PartialEq)]
+struct PartArrivals(u32);
+
 thread_local! {
+    static MISSED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static STORE: Rc<RefCell<Store>> = Rc::new(RefCell::new(Store::default()));
     static SIDE: Rc<RefCell<Store>> = Rc::new(RefCell::new(Store::default()));
 }
@@ -218,9 +223,10 @@ pub fn store_of(slot: Slot) -> Rc<RefCell<Store>> {
 /// The live values of `part_id`, once a store has the part: made the
 /// first time a view asks (views run with the reactive graph entered). A
 /// part view names only its part, so the open session's store answers
-/// first and the side session's after it.
+/// first and the side session's after it. A view that asks before the part is
+/// here asks again when it arrives: a sent prompt's row is drawn first.
 pub fn part_signals(part_id: &str) -> Option<PartSignals> {
-    [Slot::Main, Slot::Side].into_iter().find_map(|slot| {
+    let found = [Slot::Main, Slot::Side].into_iter().find_map(|slot| {
         let store = store_of(slot);
         let mut store = store.borrow_mut();
         let owner = store.owner();
@@ -234,7 +240,12 @@ pub fn part_signals(part_id: &str) -> Option<PartSignals> {
             }));
         }
         entry.signals
-    })
+    });
+    if found.is_none() && !part_id.is_empty() {
+        MISSED.with_borrow_mut(|missed| missed.insert(part_id.to_owned()));
+        global::<PartArrivals>().get();
+    }
+    found
 }
 
 /// A part's record, once a store has it (the open session's first).
@@ -411,6 +422,9 @@ impl Store {
             if !message.parts.contains(&part.id) {
                 message.parts.push(part.id.clone());
             }
+        }
+        if MISSED.with_borrow_mut(|missed| missed.remove(&part.id)) {
+            self.writes.push(Box::new(|| global::<PartArrivals>().update(|arrivals| arrivals.0 += 1)));
         }
         self.parts.insert(part.id.clone(), Entry { part, signals: None });
         true
@@ -723,6 +737,7 @@ impl Store {
 }
 
 /// Which part of the live transcript the data layer is mirroring.
+#[derive(Debug, PartialEq)]
 pub enum LiveUpdate {
     /// A changed suffix, as during streaming.
     Suffix,
@@ -1049,6 +1064,17 @@ mod tests {
         }
         assert_eq!(signals.text.get_untracked().as_ref(), "a\nb\nc");
         assert_eq!(signals.revision.get_untracked(), 0);
+    }
+
+    #[test]
+    fn a_view_that_asked_before_its_part_arrived_gets_the_text() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let signals = computed(|| part_signals("prt_early"));
+        assert!(signals.get_untracked().is_none());
+        let part = text_part("prt_early", "msg_1", "Hello");
+        apply(vec![Event::PartUpdated(part)]);
+        assert_eq!(signals.get_untracked().expect("the part").text.get_untracked().as_ref(), "Hello");
     }
 
     #[test]

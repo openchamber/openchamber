@@ -1248,6 +1248,8 @@ struct Drain {
     changed_from: Option<usize>,
     /// This replacement adds older history without adding a newly sent prompt.
     prepended: bool,
+    /// Events reached the first message: not a history read, though `changed_from` is 0.
+    streamed: bool,
     /// The same for the side session.
     side_changed_from: Option<usize>,
     /// The session list needs reading again.
@@ -1398,6 +1400,7 @@ impl Drain {
             }
             if with_store(|store| store.apply_revert(ty, data)) == Some(true) {
                 self.changed_from = Some(0);
+                self.streamed = false;
                 if ty == "session.revert.staged" {
                     refresh_open_revert(false);
                 } else if ty == "session.revert.committed" {
@@ -1419,6 +1422,7 @@ impl Drain {
                 if ty == "session.text.delta" {
                     self.deltas += 1;
                 }
+                self.streamed |= self.changed_from.is_none_or(|from| from > 0);
                 self.changed_from = Some(self.changed_from.map_or(at, |from| from.min(at)));
             }
             let (at, reread) = with_store(|store| {
@@ -1491,7 +1495,7 @@ impl Drain {
                 }
             }
         });
-        live::mirror(from, self.prepended);
+        live::mirror(from, self.prepended, std::mem::take(&mut self.streamed));
     }
 }
 
@@ -2284,6 +2288,22 @@ mod tests {
         assert!(store.side.as_ref().unwrap().discarded.contains("side_b"));
         assert!(!store.side.as_ref().unwrap().transcript.contains_id("side_b"));
         assert!(store.transcript.as_ref().unwrap().contains_id("main_prompt"));
+    }
+
+    #[test]
+    fn an_answer_streaming_into_an_empty_chat_is_not_a_history_read() {
+        let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
+        let mut registry = Registry::new();
+        registry.setup(|| {
+            STORE.with(|store| *store.borrow_mut() = Some(store_with_open("open")));
+            let mut drain = Drain::default();
+            drain.event("session.step.started", &json!({"sessionID": "open", "assistantMessageID": "msg_a"}));
+            assert_eq!((drain.changed_from, drain.streamed), (Some(0), true));
+            let mut read = Drain { changed_from: Some(0), ..Drain::default() };
+            read.event("session.step.started", &json!({"sessionID": "open", "assistantMessageID": "msg_b"}));
+            assert!(!read.streamed);
+        });
+        core.set_components(registry);
     }
 
     #[test]

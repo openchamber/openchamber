@@ -215,6 +215,21 @@ test("a session the server does not run is idle over an unanswered prompt, until
   store.dispose();
 });
 
+test("a new chat's first prompt stays while its answer streams in before the history is read", () => {
+  const { store, emit } = open([]);
+  add("m1");
+  syncInboxPrompts("s", [held("m1")]);
+  syncInboxPrompts("s", [held("m1", { delivered: true })]);
+  emit([{ kind: "message", message: working("a1") }]);
+  expect(prompts(store)).toEqual(["m1"]);
+  expect(store.assistantMessageIds("m1")).toEqual(["a1"]);
+  expect(pendingPromptText("m1:text:0")).toBe("Hello");
+  emit([{ kind: "replace", messages: [fromServer("m1"), working("a1")] }]);
+  expect(prompts(store)).toEqual(["m1"]);
+  expect(pendingPrompts()).toEqual([]);
+  store.dispose();
+});
+
 test("a prompt delivered unseen keeps its row until a history read settles it", () => {
   const { store, emit } = open([fromServer("m1")]);
   syncInboxPrompts("s", [held("m2"), held("m3")]);

@@ -54,7 +54,7 @@ pub(crate) fn side_snapshot() -> Result<Snapshot, String> {
 
 /// Mirrors the messages from `from` into the transcript store, and its busy
 /// state, after the engine applied a drain.
-pub(super) fn mirror(from: usize, prepended: bool) {
+pub(super) fn mirror(from: usize, prepended: bool, streamed: bool) {
     let mirrored = with_store(|store| {
         let transcript = store.transcript.as_ref()?;
         if !mirrors_live_session(Slot::Main, &transcript.session) { return None; }
@@ -63,11 +63,17 @@ pub(super) fn mirror(from: usize, prepended: bool) {
     })
     .flatten();
     if let Some((from, messages, busy, revert, revert_cut)) = mirrored {
-        let update = if prepended { LiveUpdate::Prepend }
-            else if from == 0 || message_count(Slot::Main) > messages.len() + from { LiveUpdate::Replace }
-            else { LiveUpdate::Suffix };
+        let update = update_of(from, prepended, streamed && revert.is_none(), message_count(Slot::Main) > messages.len() + from);
         apply_live(Slot::Main, messages, busy, update, revert, revert_cut);
     }
+}
+
+/// A replacement tells TSX the server's history was read. A new chat's first
+/// answer streams in at 0 before its prompt was read, and must not say so.
+fn update_of(from: usize, prepended: bool, streamed: bool, shrank: bool) -> LiveUpdate {
+    if prepended { LiveUpdate::Prepend }
+    else if shrank || (from == 0 && !streamed) { LiveUpdate::Replace }
+    else { LiveUpdate::Suffix }
 }
 
 /// [`mirror`] for the side session, into the side store.
@@ -346,9 +352,18 @@ fn tool_status(status: &KitStatus) -> ToolStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::{assistant_part, message, model, step_finish};
+    use super::{LiveUpdate, assistant_part, message, model, step_finish, update_of};
     use opencode_kit::model::{Message, Transcript, parse_wire_page, preview};
     use serde_json::{Value, json};
+
+    #[test]
+    fn only_a_read_or_a_shorter_history_replaces_what_is_shown() {
+        assert_eq!(update_of(0, false, true, false), LiveUpdate::Suffix);
+        assert_eq!(update_of(0, false, false, false), LiveUpdate::Replace);
+        assert_eq!(update_of(0, false, true, true), LiveUpdate::Replace);
+        assert_eq!(update_of(3, false, true, false), LiveUpdate::Suffix);
+        assert_eq!(update_of(0, true, false, false), LiveUpdate::Prepend);
+    }
 
     #[test]
     fn a_page_read_mid_reply_neither_repeats_nor_drops_streamed_text() {
