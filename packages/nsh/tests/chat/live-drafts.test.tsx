@@ -108,7 +108,7 @@ test("moving a draft does not revive a removed citation or attach it to another 
   drafts.edit("source", "Reworded", [image(1, "removed.png"), image(2, "also-removed.png")]);
   drafts.edit("destination", "Plain text [removed.png]", []);
   drafts.move("source", "destination");
-  expect(drafts.draft("destination")).toEqual({ text: "Plain text [removed.png]\n\nReworded", attachments: [] });
+  expect(drafts.draft("destination")).toEqual({ text: "Plain text [removed.png]\n\nReworded", confirmedMentions: [], attachments: [] });
 });
 
 test("moving to an empty draft keeps only the attachments the text still cites", () => {
@@ -149,4 +149,19 @@ test("a failed send renames each cited file once, even when a new name is anothe
   expect(restored?.attachments.map((file) => file.id)).toEqual([3, 1, 2]);
   expect(new Set(restored?.attachments.map((file) => file.filename)).size).toBe(3);
   expect(restored?.text).toBe(`later [report.png]\n\nsee [${first.filename}] and [${second.filename}]`);
+});
+
+test("a failed send keeps the picture names its document's text mentions and renames the newer file instead", () => {
+  const drafts = createLiveDrafts();
+  const sent = {
+    text: "read [plan.docx]",
+    attachments: [{ ...image(1, "plan.docx"), documentId: 7 }, { ...image(2, "plan-image-1.png"), documentId: 7 }],
+  };
+  const token = drafts.sent("a")!;
+  drafts.edit("a", "look [plan-image-1.png]", [image(3, "plan-image-1.png")]);
+  const restored = drafts.failed("a", sent, "down", token);
+  const renamed = restored?.attachments.find((file) => file.id === 3)?.filename;
+  expect(renamed).not.toBe("plan-image-1.png");
+  expect(restored?.attachments.map((file) => [file.id, file.filename])).toEqual([[3, renamed], [1, "plan.docx"], [2, "plan-image-1.png"]]);
+  expect(restored?.text).toBe(`look [${renamed}]\n\nread [plan.docx]`);
 });

@@ -785,7 +785,7 @@ pub fn read(text: &str, context: &LanguageContext) -> Reading {
                 end: m.end,
                 style: if agent { Style::MentionAgent } else { Style::MentionFile },
             });
-            if !picked && typing == Some(m.end) {
+            if typing == Some(m.end) {
                 continue;
             }
             let (kind, label_start) = if agent {
@@ -965,9 +965,10 @@ mod tests {
     }
 
     #[test]
-    fn a_picked_mention_can_be_adjacent_to_the_caret() {
+    fn a_mention_the_caret_types_at_stays_text() {
         let c = LanguageContext { mentions: vec!["a.ts".into()], typing_end: Some(5), ..Default::default() };
-        assert_eq!(read("@a.ts", &c).chips.len(), 1);
+        assert!(read("@a.ts", &c).chips.is_empty());
+        assert_eq!(read("@a.ts ", &LanguageContext { typing_end: Some(6), ..c }).chips.len(), 1);
         let c = LanguageContext { agents: vec!["build".into()], typing_end: Some(6), ..Default::default() };
         assert!(read("@build", &c).chips.is_empty());
     }

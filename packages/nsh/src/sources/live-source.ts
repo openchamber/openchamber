@@ -26,7 +26,7 @@ export async function promptAttachment(attachment: Attachment): Promise<PromptAt
   if (attachment.file) {
     return {
       filename: attachment.filename,
-      mime: attachment.mimeType,
+      mime: attachment.saveOnSend ? "application/octet-stream" : attachment.mimeType,
       size: attachment.size,
       bytes: await attachment.file.bytes(),
     };

@@ -9,6 +9,15 @@ export type Attachment = {
   file?: File;
   text?: string;
   restoredFile?: { url: string; filename: string };
+  documentId?: number;
+  saveOnSend?: boolean;
+  saveCopyOnSend?: boolean;
+};
+
+let nextAttachmentId = 1;
+export const allocateComposerAttachmentId = (): number => nextAttachmentId++;
+export const reserveAttachmentIds = (attachments: readonly Attachment[]) => {
+  for (const attachment of attachments) nextAttachmentId = Math.max(nextAttachmentId, attachment.id + 1);
 };
 
 export type IncomingFile = {
@@ -17,6 +26,9 @@ export type IncomingFile = {
   size: number;
   file?: File;
   text?: string;
+  documentId?: number;
+  saveOnSend?: boolean;
+  saveCopyOnSend?: boolean;
 };
 
 export function dataUrlOf(mime: string, bytes: Uint8Array): string {
@@ -123,7 +135,9 @@ export function citationsIn(text: string, pool: readonly Attachment[]): Attachme
   if (pool.length === 0 || text.indexOf("[") === -1) return [];
   const cited = new Set<string>();
   for (const match of text.matchAll(/\[([^\]\n]+)\]/g)) cited.add(citationKey(match[1]));
-  return pool.filter((attachment) => cited.has(citationKey(attachment.filename)));
+  const isCited = (attachment: Attachment) => cited.has(citationKey(attachment.filename));
+  const documents = new Set(pool.filter(isCited).map((attachment) => attachment.documentId));
+  return pool.filter((attachment) => isCited(attachment) || (attachment.documentId !== undefined && documents.has(attachment.documentId)));
 }
 
 const EXTENSION_TYPES = new Map(

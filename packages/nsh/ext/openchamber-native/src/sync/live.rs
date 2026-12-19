@@ -267,6 +267,7 @@ fn file_part(id: String, message_id: &str, attachment: &model::Attachment) -> Pa
             name: attachment.name.clone(),
             mime: attachment.mime.clone(),
             bytes: attachment.bytes.clone(),
+            url: attachment.media.clone().filter(|media| media.starts_with("file:")),
         }),
     }
 }

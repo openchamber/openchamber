@@ -94,7 +94,7 @@ let installed: (() => void) | null = null;
 const shortcutFocus = () => {
   const captured = capturedShortcutKeys();
   const keys = captured === undefined ? "" : captured === null ? "all" : [...captured].sort().join(",");
-  return `${shortcutCaptureFocused() ? "capture" : focusedField() ? "text" : "default"}:${keys}:${dialogOpen()}`;
+  return `${shortcutCaptureFocused() ? "capture" : focusedField()?.keepsEscape ? "editor" : focusedField() ? "text" : "default"}:${keys}:${dialogOpen()}`;
 };
 
 /** The bridge for the app window's lifetime: mount it once, off phones. */
@@ -119,6 +119,7 @@ export function installShortcutBridge(): () => void {
   let unbind: (() => void) | null = null;
   let disarm: (() => void) | null = null;
   let scheduled = false;
+  let stopped = false;
 
   const clearPrefix = () => {
     disarm?.();
@@ -157,6 +158,7 @@ export function installShortcutBridge(): () => void {
 
   const sync = () => {
     scheduled = false;
+    if (stopped) return;
     unbind?.();
     unbind = null;
     clearPrefix();
@@ -187,14 +189,17 @@ export function installShortcutBridge(): () => void {
         if (sequences && !shortcutRegistry.isSuspended()) arm(keystroke, sequences);
       };
     }
-    const passThrough = focusedField() !== null;
+    const field = focusedField();
+    const passThrough = field !== null;
+    if (field?.keepsEscape && !dialogOpen()) bindings.escape ??= () => undefined;
+    const consumed = (keystroke: string) => firesInTextField(keystroke) || (keystroke === "escape" && field?.keepsEscape === true);
     const groups: { when: "always" | "auto"; bindings: Record<string, () => void> }[] = [
       { when: "always", bindings: {} },
       { when: "auto", bindings: {} },
     ];
     for (const [keystroke, handler] of Object.entries(bindings)) {
       const answers = singles.get(keystroke)?.some((actionId) => ANSWERS_A_CARD.has(actionId)) === true;
-      groups[answers || firesInTextField(keystroke) ? 0 : 1].bindings[keystroke] = handler;
+      groups[answers || consumed(keystroke) ? 0 : 1].bindings[keystroke] = handler;
     }
     const stops: (() => void)[] = [];
     for (const { when, bindings: group } of groups) {
@@ -218,7 +223,7 @@ export function installShortcutBridge(): () => void {
 
   // Registrations come and go with components; rebind once per turn after them.
   const resync = () => {
-    if (scheduled) return;
+    if (scheduled || stopped) return;
     scheduled = true;
     queueMicrotask(sync);
   };
@@ -238,6 +243,7 @@ export function installShortcutBridge(): () => void {
   resyncInstalled = resync;
 
   installed = () => {
+    stopped = true;
     installed = null;
     resyncInstalled = null;
     unsubscribe();

@@ -111,18 +111,17 @@ describe("a message that fails to send", () => {
     const { app, sent } = await openComposer((_text, attempt) => { if (attempt === 1) throw new Error("Failed to fetch"); });
     await app.type(INPUT, "With a picture");
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    await app.waitFor("id:attachments");
+    await app.waitUntil(() => app.value(INPUT)?.includes("[shot.png]") === true);
     const typed = app.value(INPUT);
     await app.waitUntil(() => app.enabled(SEND));
     await app.press(SEND);
     await app.waitUntil(() => sent.length === 1);
     await app.waitUntil(() => app.value(INPUT) === typed);
-    await app.waitFor("id:attachments");
     await app.waitUntil(() => shows(app, t("chat.chatInput.toast.sendAttachmentsFailed")));
 
     await app.waitUntil(() => app.enabled(SEND));
     await app.press(SEND);
-    await app.waitUntil(() => sent.length === 2 && app.count("id:attachments") === 0);
+    await app.waitUntil(() => sent.length === 2 && app.value(INPUT) === "");
     expect(probeCalls(app).filter((call) => call.startsWith("file:")).map((call) => call.slice(0, "file:shot.png:data:image/png".length)))
       .toEqual(["file:shot.png:data:image/png", "file:shot.png:data:image/png"]);
   });

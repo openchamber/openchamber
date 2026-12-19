@@ -91,6 +91,8 @@ pub struct PartShell {
     pub target: Option<SharedString>,
     /// A file's media type.
     pub mime: Option<SharedString>,
+    /// The address of a file the server read from a path.
+    pub url: Option<SharedString>,
     /// A file's size in bytes.
     pub size: f64,
     /// Lines a tool's change added.
@@ -278,6 +280,7 @@ fn shell_of_part(part: &Part, user: bool) -> PartShell {
         status: tool.map(|tool| tool.status.name().into()),
         target: tool.and_then(|tool| tool.target()).or_else(|| part.name.clone()).map(Into::into),
         mime: file.map(|file| file.mime.clone().into()),
+        url: file.and_then(|file| file.url.clone()).map(Into::into),
         size: file.map_or(0.0, |file| file.bytes.len() as f64),
         additions,
         deletions,

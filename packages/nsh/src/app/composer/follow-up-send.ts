@@ -5,6 +5,7 @@ import type { FormRequest, PermissionRequest } from "@/lib/opencode/model";
 import type { ComposerMessage } from "../../ui/composer/Composer";
 import { dismissWaiting } from "./dismiss-waiting";
 import type { createMessageQueue } from "./message-queue";
+import { promptCommandOf } from "./prompt-commands";
 import { createSessionPrompt, type PromptOptions, type SessionPromptHost } from "./session-prompt";
 import { trackSend } from "./unconfirmed-sends";
 
@@ -66,6 +67,10 @@ export function createFollowUpSend(host: FollowUpHost) {
     prompt: (id: string, message: ComposerMessage, direct: boolean): boolean => untracked(() => {
       if (dismissing) return false;
       const how = { direct, shell: host.isShell() };
+      if (!how.shell && promptCommandOf(message.text, true)) {
+        send(id, message, {});
+        return true;
+      }
       if (followsAs(how) === "queue" || !host.asking()) return deliver(id, message, how, NOTHING_ASKED);
       dismissThenDeliver(id, message, how);
       return true;

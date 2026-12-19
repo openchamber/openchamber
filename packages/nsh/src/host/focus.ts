@@ -3,6 +3,7 @@ import { cleanup, effect, signal, untracked } from "nsh";
 export type FocusedField = {
   readonly kind: "input" | "textarea";
   blur(): void;
+  readonly keepsEscape?: boolean;
   readonly value?: string;
   readonly selectionStart?: number | null;
   readonly selectionEnd?: number | null;
@@ -14,6 +15,7 @@ type FieldReads = {
   value?: () => string;
   selection?: () => { start: number; end: number };
   node?: () => Blurrable | undefined;
+  keepsEscape?: boolean;
 };
 
 const focused = signal<FocusedField | null>(null);
@@ -76,7 +78,7 @@ export function clearFocusedIfHeldBy(field: FocusedField) {
 export function reportFocus(kind: FocusedField["kind"], reads: FieldReads = {}) {
   let own: Blurrable | undefined;
   const node = reads.node ?? (() => own);
-  const field: FocusedField = { kind, blur: () => node()?.blur() };
+  const field: FocusedField = { kind, blur: () => node()?.blur(), keepsEscape: reads.keepsEscape };
   if (reads.value) Object.defineProperty(field, "value", { get: reads.value, enumerable: true });
   if (reads.selection) {
     const selection = reads.selection;

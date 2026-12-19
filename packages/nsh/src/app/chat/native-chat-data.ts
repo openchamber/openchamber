@@ -68,7 +68,7 @@ function refreshRevertedFiles(directory: string) {
   fileTreeChanges.unknownChange(directory);
 }
 
-const revert: NonNullable<NonNullable<ChatData["messageActions"]>["revert"]> = (sessionId, messageId, directory, working, isCurrent) => {
+export const revertToPrompt = (sessionId: string, messageId: string, directory: string, working: boolean, isCurrent: () => boolean): Promise<{ filesUnchanged: boolean; text: string }> => {
   const currentRuntime = captureChatRuntime();
   const runtimeKey = getRuntimeKey();
   const assertRuntime = () => {
@@ -120,7 +120,7 @@ const revert: NonNullable<NonNullable<ChatData["messageActions"]>["revert"]> = (
     restoreContextPartsToInput(contextCarriersForMessage(messages, messageId), { directory, sessionKey: sessionId });
     refreshRevertedFiles(directory);
     const filesUnchanged = await revertLeftFilesUnchanged(sessionId, staged, directory).catch(() => !staged.snapshot);
-    return { filesUnchanged };
+    return { filesUnchanged, text: draft.text };
   });
 };
 
@@ -207,7 +207,7 @@ export function createNativeChatData(): ChatData {
         return parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n").trim();
       },
       setPin: setContextObligatoryMessage,
-      revert,
+      revert: revertToPrompt,
       restore,
       startFromAnswer: async (sessionId, answer, directory, execution, isCurrent) => {
         if (!isCurrent() || !answer.trim() || !execution.instructions.trim()) return null;

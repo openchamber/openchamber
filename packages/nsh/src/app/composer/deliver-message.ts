@@ -8,6 +8,7 @@ import type { SyntheticContextPart } from "@/sync/input-store";
 
 import { contextItems, type ComposerContext } from "./composer-context";
 import { readOutgoingText, type OutgoingAgents } from "./outgoing-text";
+import { promptCommandOf, renderPromptCommand } from "./prompt-commands";
 import { sendPrompt } from "./prompt-send";
 import { promptFile } from "./queued-files";
 import type { ModelPair, SendPicks } from "./send-parts";
@@ -36,8 +37,11 @@ export async function deliverMessage(send: {
   const { context, isCurrent, assertRuntime, sessionId, directory, picks, synthetic, unconfirmed, delivery, queued = [] } = send;
   const typed = await readOutgoingText(send.text, send.confirmedMentions ?? [], directory, send.agents);
   assertRuntime();
-  const text = [...queued.map((item) => item.text), typed.text].filter((part) => part.trim()).join("\n\n");
-  const slash = await readSlashRoute(text, directory);
+  const command = promptCommandOf(send.text, send.createdIn === undefined);
+  const rendered = command ? await renderPromptCommand(command, directory, send.createdIn === undefined ? sessionId : null) : null;
+  assertRuntime();
+  const text = [...queued.map((item) => item.text), rendered?.text ?? typed.text].filter((part) => part.trim()).join("\n\n");
+  const slash = rendered ? null : await readSlashRoute(text, directory);
   assertRuntime();
   const skill = slash?.kind === "skill" ? slash : null;
   const names = [...new Set([...(skill ? [skill.name] : []), ...queued.flatMap((item) => item.skills ?? []), ...typed.skills])];
@@ -46,6 +50,7 @@ export async function deliverMessage(send: {
     ...queued.flatMap((item) => queuedContextToParts(item.context ?? [])).map(({ id, text: note, metadata }) => ({ id, text: note, metadata })),
     ...await contextItems(context),
     ...synthetic.map(({ id, text: note }) => ({ id, text: note })),
+    ...(rendered?.instructions ?? []),
   ];
   assertRuntime();
   const files = [...queued.flatMap((item) => (item.attachments ?? []).map(promptFile)), ...send.files];

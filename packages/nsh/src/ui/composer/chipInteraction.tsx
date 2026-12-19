@@ -3,6 +3,7 @@ import type { Bounds } from "nsh";
 import type { DecorationHoverEvent, DecorationPressEvent } from "nsh/base";
 import type { Chip } from "openchamber-native";
 
+import { t } from "../../lib/i18n";
 import type { Attachment } from "./attachments";
 import { chipKey, chipLabel } from "./decorations";
 
@@ -17,11 +18,11 @@ function isMention(chip: Chip): boolean {
 function title(chip: Chip, text: string): string {
   const label = chipLabel(chip, text);
   if (chip.kind === "missing") {
-    return `${label}\nNot attached: the file was lost when the app reloaded. Attach it again or delete this chip.`;
+    return `${label}\n${t("chat.chatInput.attachment.unavailable")}`;
   }
   if (chip.kind === "attachment" || chip.kind === "session") return label;
   const named = text.slice(chip.start, chip.end);
-  return isMention(chip) ? `${named}\nDouble-click to edit as text` : named;
+  return isMention(chip) ? `${named}\n${t("chat.chatInput.mentionChip.editHint")}` : named;
 }
 
 export function chipInteraction(options: {

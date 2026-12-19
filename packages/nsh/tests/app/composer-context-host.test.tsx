@@ -14,6 +14,7 @@ type Selection = { agent: string | null; model: string | null; variant: string |
 type Registered = { id: string; directory: string };
 
 const probeCalls = (app: App): string[] => (app.storage()[PROBE_KEY] ?? "").split("\n").filter(Boolean);
+const cites = (app: App): boolean => (app.value(INPUT) ?? "").includes("[shot");
 const deliveryCalls = (app: App): string[] => probeCalls(app).filter((call) => /^(create|note):/.test(call));
 
 const openComposer = (answer: (prompt: Prompt) => void) =>
@@ -184,7 +185,7 @@ describe("a new-session draft with comments", () => {
     await app.waitFor(INPUT);
     await app.type(INPUT, "Send from the original project");
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    await app.waitFor("id:attachments");
+    await app.waitUntil(() => cites(app));
     await app.waitUntil(() => app.enabled(SEND));
     await app.press("id:hold-attachment");
     await app.press(SEND);
@@ -207,7 +208,7 @@ describe("a new-session draft with comments", () => {
     await app.waitFor(INPUT);
     await app.type(INPUT, "Keep this draft");
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    await app.waitFor("id:attachments");
+    await app.waitUntil(() => cites(app));
     await app.press("id:add-first");
     await app.waitFor("id:composer-context-rows");
     const text = app.value(INPUT);
@@ -217,7 +218,7 @@ describe("a new-session draft with comments", () => {
     await app.waitUntil(() => app.count(INPUT) === 0);
     await app.press("id:replace-draft");
     await app.waitFor(INPUT);
-    await app.waitFor("id:attachments");
+    await app.waitUntil(() => cites(app));
     await app.waitFor("id:composer-context-rows");
     expect(app.value(INPUT)).toBe(text);
     expect(app.texts()).toContain("draft-comments 1");
@@ -241,7 +242,7 @@ describe("a new-session draft with comments", () => {
     await app.waitUntil(() => app.texts().includes("folder /work/app"));
     await app.type(INPUT, "Saved destination");
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    await app.waitFor("id:attachments");
+    await app.waitUntil(() => cites(app));
     await app.press("id:add-second");
     await app.waitUntil(() => app.texts().includes("draft-comments 1"));
 
@@ -249,7 +250,7 @@ describe("a new-session draft with comments", () => {
     await app.waitUntil(() => app.texts().includes("folder /work/wt") && app.value(INPUT) === "");
     await app.type(INPUT, "Carry from project");
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    await app.waitFor("id:attachments");
+    await app.waitUntil(() => cites(app));
     await app.press("id:add-first");
     await app.waitUntil(() => app.texts().includes("draft-comments 1"));
     await app.press("id:start-worktree");
@@ -269,11 +270,9 @@ describe("a new-session draft with comments", () => {
     expect(merged).toContain("Carry from project");
     const citations = [...merged.matchAll(/\[([^\]]+)\]/g)].map((match) => match[1]);
     expect(new Set(citations).size).toBe(2);
-    for (const filename of citations) await app.waitFor(`id:attachment-${filename}`);
 
     await app.press("id:replace-draft");
     await app.waitUntil(() => app.texts().includes("folder /work/wt") && app.value(INPUT) === "");
-    expect(app.count("id:attachments")).toBe(0);
     expect(app.texts()).toContain("draft-comments 0");
     await app.press("id:open-other-draft");
     await app.waitUntil(() => app.value(INPUT) === merged && app.texts().includes("draft-comments 2"));

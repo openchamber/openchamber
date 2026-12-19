@@ -1,4 +1,4 @@
-import { Image, Overlay, Text, View } from "nsh";
+import { cleanup, Image, Overlay, signal, Text, View } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from "@/components/session/sidebar/sessions/sessionTreeGeometry";
@@ -51,7 +51,12 @@ const px = (value: string) => {
   return parts.reduce((sum, part) => sum + Number.parseFloat(part), 0);
 };
 
+const openRenames = signal(0);
+export const renamingSession = () => openRenames() > 0;
+
 export function SessionRowRename(props: SessionRowRenameProps) {
+  openRenames.update((count) => count + 1);
+  cleanup(() => openRenames.update((count) => count - 1));
   const rowMargin = ListedSessionRow() ? "my-px" : "my-0.5";
   let form: ViewRef | null = null;
   const pressedOutside = ({ pagePosition }: { pagePosition: Point }) => {

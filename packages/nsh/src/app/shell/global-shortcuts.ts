@@ -12,7 +12,7 @@
 //   composer says so (`app/btw/btw-state.ts`).
 // - cycle_theme drops React's requestAnimationFrame focus restore: NSH's theme switch
 //   (state/theme-bridge.ts) changes native colors and moves no focus.
-import { cleanup, keymap, untracked } from "nsh";
+import { cleanup, effect, keymap, untracked } from "nsh";
 import type { KeyEvent } from "nsh";
 import { useContext } from "react";
 
@@ -41,6 +41,8 @@ import { openOrToggleLeadDraft } from "@/sync/session-lead";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { useHook } from "../../state/hooks/use-hook";
+import { dialogOpen } from "../../ui/dialog/open-dialogs";
+import { menuOpen } from "../../ui/dropdown-menu/menu-window-dismiss";
 import { markOutsideComposerPick } from "../composer/composer-choices";
 import { requestSidebarSessionSearch } from "../sidebar/search-request";
 
@@ -312,18 +314,23 @@ export function GlobalShortcuts() {
     redirectKeyToComposer(typedKey(character, shift));
   };
   // A keystroke the keymap does not take leaves its character unbound rather than taking the window down.
-  const bindTyping = (combo: string, run: () => void) => {
+  const bindTyping = (into: (() => void)[], combo: string, run: () => void) => {
     try {
-      stops.push(keymap.bind(combo, run, { when: "notEditing", passThrough: true }));
+      into.push(keymap.bind(combo, run, { when: "notEditing", passThrough: true }));
     } catch {
       // not a keystroke the keymap takes
     }
   };
-  for (const key of TYPING_KEYS) {
-    bindTyping(key, typeIntoComposer(key, false));
-    const shifted = /[a-z]/.test(key) ? key.toUpperCase() : SHIFTED[key];
-    if (shifted && shifted !== key) bindTyping(`shift+${key}`, typeIntoComposer(shifted, true));
-  }
+  effect(() => {
+    if (menuOpen() || dialogOpen()) return;
+    const typing: (() => void)[] = [];
+    for (const key of TYPING_KEYS) {
+      bindTyping(typing, key, typeIntoComposer(key, false));
+      const shifted = /[a-z]/.test(key) ? key.toUpperCase() : SHIFTED[key];
+      if (shifted && shifted !== key) bindTyping(typing, `shift+${key}`, typeIntoComposer(shifted, true));
+    }
+    return () => typing.forEach((stop) => stop());
+  });
   cleanup(() => stops.forEach((stop) => stop()));
   return null;
 }

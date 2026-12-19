@@ -15,7 +15,6 @@ import { AttachmentPathSaveError, attachedFilesForModel } from "@/sync/model-att
 import { prepareUserMessageResume } from "@/sync/user-message-resume";
 
 import { t } from "../../lib/i18n";
-import { promptAttachment } from "../../sources/live-source";
 import { select } from "../../state/bind";
 import { getRuntimeKey } from "../../state/runtime-switch";
 import type { ComposerMessage } from "../../ui/composer/Composer";
@@ -26,6 +25,7 @@ import { contextItems, takeComposerContext } from "./composer-context";
 import { holdPendingParts, takePendingParts } from "./held-parts";
 import { MentionReadError, prepareMentionAttachments } from "./mention-attachments";
 import { readOutgoingText } from "./outgoing-text";
+import { promptFiles } from "./prompt-files";
 import { composerFiles, queuedFile } from "./queued-files";
 import { runtimeGuard, type ComposerTargets, type QueuedSend, type SessionPromptHost } from "./session-prompt";
 import { trackSend } from "./unconfirmed-sends";
@@ -111,7 +111,7 @@ export function createMessageQueue(host: MessageQueueHost) {
     const { isCurrent, assertRuntime } = runtimeGuard();
     const ahead = last;
     const add = async () => {
-      const files = (await Promise.all(message.attachments.map(promptAttachment))).map((file) => queuedFile(file, false));
+      const files = (await promptFiles(message.attachments, queue.directory, isCurrent)).map((file) => queuedFile(file, false));
       assertRuntime();
       const mentioned = await prepareMentionAttachments(message, queue.directory, agentNames, assertRuntime);
       files.push(...mentioned.map((file) => queuedFile(file, true)));

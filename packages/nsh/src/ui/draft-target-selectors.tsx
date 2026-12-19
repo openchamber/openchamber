@@ -1,5 +1,5 @@
 import { signal, Text, View, windowSize } from "nsh";
-import type { JSX, KeyEvent, ViewRef } from "nsh";
+import type { JSX, KeyEvent } from "nsh";
 
 import { normalizePath } from "@/components/chat/composer/attachments/filePaths";
 import type { DraftTargetProject } from "@/components/chat/composer/state/useDraftTarget";
@@ -90,7 +90,7 @@ export type DraftTargetProps = {
   onCreateQuickWorktree?: () => void;
   onAutoMachine?: () => void;
   shortcuts?: DraftTargetShortcuts;
-  getComposerInput?: () => ViewRef | null | undefined;
+  getComposerInput?: () => { focus: () => void } | null | undefined;
   testID?: string;
 };
 
@@ -113,6 +113,7 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
   const projectQuery = signal("");
   const projectSearchAtBottom = signal(false);
   let keyboardClose = false;
+  let projectFocusReturn = false;
   const finalFocus = () => keyboardClose ? props.getComposerInput?.() : true;
   const pickerKeyDown = (event: KeyEvent) => {
     if (openPicker() === null || event.key !== "Escape") return;
@@ -164,6 +165,7 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
     }
     if (!filteredProjects().some((project) => project.id === id)) return;
     props.onProjectChange(id);
+    projectFocusReturn = true;
     openPicker.set(null);
   };
 
@@ -229,7 +231,16 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
       ) : null}
       <MenuPopover
         open={openPicker() === "project"}
-        onOpenChange={({ open }) => openPicker.set(open ? "project" : null)}
+        onOpenChange={({ open, reason }) => {
+          if (open) projectFocusReturn = false;
+          else if (reason === "cancel") projectFocusReturn = true;
+          openPicker.set(open ? "project" : null);
+        }}
+        onClose={() => {
+          if (!projectFocusReturn) return;
+          projectFocusReturn = false;
+          props.getComposerInput?.()?.focus();
+        }}
         onPosition={({ placement }) => projectSearchAtBottom.set(placement === "top")}
         placement="bottom"
         align="start"
@@ -250,7 +261,10 @@ export function DraftTargetSelectors(props: DraftTargetProps) {
             query={projectQuery()}
             onQueryChange={(query) => projectQuery.set(query)}
             onSelect={selectProject}
-            onCancel={() => openPicker.set(null)}
+            onCancel={() => {
+              projectFocusReturn = true;
+              openPicker.set(null);
+            }}
             placeholder={t("chat.chatInput.draftPicker.searchProjects")}
             empty={t("chat.chatInput.draftPicker.noProjectsFound")}
             accessibilityLabel={t("chat.chatInput.draftPicker.searchProjects")}

@@ -113,6 +113,7 @@ pub struct FileData {
     pub name: String,
     pub mime: String,
     pub bytes: Arc<[u8]>,
+    pub url: Option<String>,
 }
 
 /// One part of a message.
@@ -313,7 +314,8 @@ pub fn part_from_json(part: &Value) -> Option<Part> {
             let mime = string(part, "mime").unwrap_or_default();
             let url = string(part, "url").or_else(|| part.get("source").and_then(|source| string(source, "url")));
             let bytes = url.as_deref().and_then(data_url_bytes).unwrap_or_default();
-            record.file = Some(FileData { name: record.name.clone().unwrap_or_default(), mime, bytes: bytes.into() });
+            let url = url.filter(|url| url.starts_with("file:"));
+            record.file = Some(FileData { name: record.name.clone().unwrap_or_default(), mime, bytes: bytes.into(), url });
         }
         PartKind::Agent => record.name = string(part, "name"),
     }

@@ -67,11 +67,13 @@ export async function saveFileDownload(
   }
 }
 
-export async function saveHtmlDocument(filename: string, html: string): Promise<void> {
+export const saveHtmlDocument = (filename: string, html: string): Promise<void> => saveBytes(filename, new TextEncoder().encode(html));
+
+export async function saveBytes(filename: string, bytes: Uint8Array): Promise<void> {
   const destination = await DesktopNative.beginDownload(filename);
   if (!destination) return;
   try {
-    await destination.append(new TextEncoder().encode(html));
+    await destination.append(bytes);
     await destination.sync();
     destination.commit();
   } finally {

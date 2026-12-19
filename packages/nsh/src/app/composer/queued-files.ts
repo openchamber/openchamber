@@ -7,8 +7,7 @@ import type { AttachedFile } from "@/stores/types/sessionTypes";
 import type { RestoredFile } from "./stop-take-back";
 import { withOriginalAttachment } from "@/stores/messageQueueAttachments";
 
-import type { Attachment } from "../../ui/composer/attachments";
-import { allocateComposerAttachmentId } from "../../ui/composer/Composer";
+import { allocateComposerAttachmentId, type Attachment } from "../../ui/composer/attachments";
 import { filePart } from "./send-parts";
 
 const urlOf = (file: AttachedFile) => (file.source === "server" && file.serverPath ? toServerFileUrl(file.serverPath) : file.dataUrl);

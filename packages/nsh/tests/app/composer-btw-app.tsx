@@ -6,6 +6,8 @@ import { useBtwStore } from "@/stores/useBtwStore";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
+import { opencodeClient } from "@/lib/opencode/client";
+import { usePermissionHookStore } from "@/stores/usePermissionHookStore";
 import { useInputStore } from "@/sync/input-store";
 import { createInputHistoryIdentity, createInputHistorySubmission, selectInputHistoryEntries, useInputHistoryStore } from "@/stores/useInputHistoryStore";
 
@@ -68,6 +70,12 @@ btwActions.destroy = async (ref) => {
   probe(`destroy:${ref.parentSessionId}:${ref.btwSessionId}`)();
   useBtwStore.getState().clearPanelState(ref.parentSessionId);
   return true;
+};
+
+usePermissionHookStore.setState({ refresh: async () => undefined });
+opencodeClient.getSession = async (id) => {
+  probe(`mode-of:${id}`)();
+  throw new Error("offline");
 };
 
 useInputHistoryStore.getState().applyScope("session");

@@ -29,7 +29,8 @@ import { memo, select, track } from "../../state/bind";
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
 import type { FloatingPanelClearance } from "../../ui/composer-floating-panel";
 import type { Attachment } from "../../ui/composer/attachments";
-import { allocateComposerAttachmentId, type ComposerApi } from "../../ui/composer/Composer";
+import { allocateComposerAttachmentId } from "../../ui/composer/attachments";
+import type { ComposerApi } from "../../ui/composer/Composer";
 import type { HistoryDraft, HistorySource } from "../../ui/composer/history";
 import { transcriptHistoryOf } from "./transcript-prompts";
 

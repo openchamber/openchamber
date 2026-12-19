@@ -29,7 +29,8 @@ import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { ArrowsMerge } from "./arrows-merge";
 import { Button } from "./button";
 import { cx } from "./class-names";
-import { DropdownMenu, DropdownMenuItem, DropdownMenuSearchInput } from "./dropdown-menu/dropdown-menu";
+import { DropdownMenu, DropdownMenuItem, DropdownMenuSearchInput, MainCollisionBoundary } from "./dropdown-menu/dropdown-menu";
+import { createPopupSide, onPopupClosed } from "./popup-side";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { icons } from "./icons";
@@ -44,6 +45,7 @@ import { createModelControlsFit } from "./model-controls.fit";
 import { formatCost, formatDate, formatKnowledge, formatTokens } from "./model-controls.format";
 import { ModelPickerCardBody, ModelPickerList } from "./model-picker-list";
 import type { ModelPickerKeyEvent, ModelPickerListProps } from "./model-picker-list";
+import { createOpenWhenReady } from "./open-when-ready";
 import { ProviderLogo } from "./provider-logo";
 import { Spinner } from "./spinner";
 import { ThinkingLevelMenu } from "./thinking-level-menu";
@@ -362,6 +364,11 @@ export function ModelControls(props: ModelControlsProps) {
     snapshot(useUIStore).setModelSelectorOpen(open);
   };
   const agentSelectorOpen = signal(false);
+  const owner = () => props.sessionId ?? null;
+  const changeModelMenu = createOpenWhenReady({ owner, ready: isReady, unavailable: isUnavailable, setOpen: setModelSelectorOpen });
+  const changeAgentMenu = createOpenWhenReady({ owner, ready: canSelectAgent, unavailable: () => agentsReady().isUnavailable, setOpen: (open) => agentSelectorOpen.set(open) });
+  const modelMenuPlace = createPopupSide(() => isReady() && isModelSelectorOpen(), MainCollisionBoundary(), "top");
+  const agentMenuPlace = createPopupSide(() => canSelectAgent() && agentSelectorOpen(), MainCollisionBoundary(), "top");
   const localMobilePanel = signal<MobileControlsPanel>(null);
   const usingExternalMobilePanel = () => props.mobilePanel !== undefined && props.onMobilePanelChange !== undefined;
   const activeMobilePanel = () => (usingExternalMobilePanel() ? props.mobilePanel ?? null : localMobilePanel());
@@ -386,20 +393,15 @@ export function ModelControls(props: ModelControlsProps) {
   effect(() => {
     if (activeMobilePanel() !== "model") mobileModelQuery.set("");
   });
-  let wasModelSelectorOpen = false;
-  effect(() => {
-    const open = isModelSelectorOpen();
-    if (!open) {
-      desktopModelQuery.set("");
-      pendingThinkingVariants.set(new Map());
-      adjustedThinkingModels.set(new Set());
-      if (wasModelSelectorOpen && !isCompact()) props.onFocusInput?.();
-    }
-    wasModelSelectorOpen = open;
+  onPopupClosed(isModelSelectorOpen, (wasOpen) => {
+    desktopModelQuery.set("");
+    pendingThinkingVariants.set(new Map());
+    adjustedThinkingModels.set(new Set());
+    if (wasOpen && !isCompact()) props.onFocusInput?.();
   });
-  effect(() => {
-    if (agentSelectorOpen()) return;
+  onPopupClosed(agentSelectorOpen, (wasOpen) => {
     agentSearchQuery.set("");
+    if (wasOpen && !selection() && !isCompact()) props.onFocusInput?.();
   });
 
   const { sizeVariant, measure: measureControls, fit } = createModelControlsFit(() => (isMobile() ? "mobile" : props.isVSCodeRuntime ? "vscode" : "default"));
@@ -494,7 +496,7 @@ export function ModelControls(props: ModelControlsProps) {
       state.setModel(modelId);
       if (options.applyVariant) state.setCurrentVariant(options.variant);
     }
-    if (options.applyVariant) props.onRememberVariant?.(providerId, modelId, options.variant ?? null);
+    if (options.applyVariant) rememberVariant(providerId, modelId, options.variant ?? null);
     const ui = snapshot(useUIStore);
     if (!selection() && !isAutoModel(providerId, modelId)) ui.addRecentModel(providerId, modelId);
     if (!selection()) ui.setLastSelectedModel(providerId, modelId, snapshot(useConfigStore).activeDirectoryKey);
@@ -503,6 +505,7 @@ export function ModelControls(props: ModelControlsProps) {
     if (isCompact()) closeMobilePanel();
     props.onFocusInput?.();
   };
+  const rememberVariant: NonNullable<ModelControlsProps["onRememberVariant"]> = (...pick) => { if (props.rememberVariantPicks !== false) props.onRememberVariant?.(...pick); };
   const selectVariant = (variant: string | undefined) => {
     if (!currentProviderId() || !currentModelId()) return;
     if (props.onSelectVariant) props.onSelectVariant(variant);
@@ -511,7 +514,7 @@ export function ModelControls(props: ModelControlsProps) {
       const agent = selection()?.agent;
       if (id && agent) useSelectionStore.getState().saveAgentModelVariantForSession(id, agent, currentProviderId(), currentModelId(), variant);
     } else snapshot(useConfigStore).setCurrentVariant(variant);
-    props.onRememberVariant?.(currentProviderId(), currentModelId(), variant ?? null);
+    rememberVariant(currentProviderId(), currentModelId(), variant ?? null);
   };
   const selectAgent = (agentName: string, options?: { closeModelSelector?: boolean }) => {
     if (selection() && !props.sessionId) return;
@@ -569,7 +572,7 @@ export function ModelControls(props: ModelControlsProps) {
     pendingThinkingVariants.set(new Map(pendingThinkingVariants()).set(key, next));
     adjustedThinkingModels.set(new Set(adjustedThinkingModels()).add(key));
     if (applyIfSelected && entry.providerID === currentProviderId() && entry.modelID === currentModelId()) selectVariant(next);
-    else props.onRememberVariant?.(entry.providerID, entry.modelID, next ?? null);
+    else rememberVariant(entry.providerID, entry.modelID, next ?? null);
     modelPickerRenderVersion.set(modelPickerRenderVersion() + 1);
     return true;
   };
@@ -774,12 +777,9 @@ export function ModelControls(props: ModelControlsProps) {
       <Tooltip delay={600} align="start" sideOffset={8} content={modelTooltip()} triggerClass="min-w-0 shrink">
         <DropdownMenu
           testID={part("model-menu")}
-          open={isReady() && isModelSelectorOpen()}
-          onOpenChange={(open) => {
-            if (open && !isReady()) return;
-            setModelSelectorOpen(open);
-          }}
-          side="top"
+          open={isReady() && isModelSelectorOpen() && modelMenuPlace.ready()}
+          onOpenChange={changeModelMenu}
+          side={modelMenuPlace.side()}
           align="end"
           alignOffset={-40}
           constrainToMain
@@ -788,6 +788,7 @@ export function ModelControls(props: ModelControlsProps) {
           contentClass="w-[424px] max-w-[calc(100vw-2rem)] flex-col p-0"
           trigger={
             <View
+              ref={modelMenuPlace.ref}
               testID={part("model-trigger")}
               role="button"
               accessibilityLabel={modelUnavailableText() ?? currentModelDisplayName()}
@@ -1015,7 +1016,7 @@ export function ModelControls(props: ModelControlsProps) {
     }
     const query = () => agentSearchQuery().trim();
     const sorted = () => {
-      const list = [...selectableAgents()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      const list = [...selectableAgents()].sort((a, b) => a.name.localeCompare(b.name));
       return rankByQuery(list, agentSearchQuery(), (agent) => [agent.name, agentLabel(agent, t), agent.displayName, agent.description]);
     };
     const favoriteRows = () => (query() ? [] : selectableAgents().filter(isFavoriteAgent));
@@ -1025,12 +1026,9 @@ export function ModelControls(props: ModelControlsProps) {
         <Tooltip delay={600} align="start" sideOffset={8} content={agentTooltip()}>
           <DropdownMenu
             testID={part("agent-menu")}
-            open={canSelectAgent() && agentSelectorOpen()}
-            onOpenChange={(open) => {
-              if (open && !canSelectAgent()) return;
-              agentSelectorOpen.set(open);
-            }}
-            side="top"
+            open={canSelectAgent() && agentSelectorOpen() && agentMenuPlace.ready()}
+            onOpenChange={changeAgentMenu}
+            side={agentMenuPlace.side()}
             align="end"
             alignOffset={-40}
             constrainToMain
@@ -1038,6 +1036,7 @@ export function ModelControls(props: ModelControlsProps) {
             contentClass="w-[280px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0"
             trigger={
               <View
+                ref={agentMenuPlace.ref}
                 testID={part("agent-trigger")}
                 role="button"
                 accessibilityLabel={agentUnavailableText() ?? agentDisplayName()}
@@ -1217,7 +1216,7 @@ export function ModelControls(props: ModelControlsProps) {
   const mobileAgentPanel = () => {
     if (!isCompact()) return null;
     const favorites = selectableAgents().filter(isFavoriteAgent);
-    const others = selectableAgents().filter((agent) => !isFavoriteAgent(agent)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const others = selectableAgents().filter((agent) => !isFavoriteAgent(agent)).sort((a, b) => a.name.localeCompare(b.name));
     const row = (agent: Agent) => (
       <MobileSheetRow
         testID={part(`agent-${agent.name}`)}

@@ -28,7 +28,7 @@ export type DraftMachinePickerProps = {
   onSelect: (machineId: string) => void;
   onAuto?: () => void;
   onKeyDown: (event: KeyEvent) => void;
-  finalFocus: () => ViewRef | boolean | null | undefined;
+  finalFocus: () => { focus: () => void } | boolean | null | undefined;
   popupSide?: "top" | "bottom";
   suspendGlobalShortcuts?: () => () => void;
   testID?: string;

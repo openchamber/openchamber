@@ -63,7 +63,7 @@ const assertRuntime = (runtimeKey: string) => {
   if (getRuntimeKey() !== runtimeKey) throw new Error("runtime changed");
 };
 
-const splitModel = (model: string | null): { providerId: string; modelId: string } | null => {
+export const splitModel = (model: string | null): { providerId: string; modelId: string } | null => {
   const at = model?.indexOf("/") ?? -1;
   return model && at > 0 ? { providerId: model.slice(0, at), modelId: model.slice(at + 1) } : null;
 };

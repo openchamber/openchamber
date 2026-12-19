@@ -52,12 +52,8 @@ export class DraftHistory {
     this.state = resetHistoryState(this.state, this.synced());
   }
 
-  /** Arrow keys step while the draft is empty, or still shows the entry they stepped to. */
-  canStep(draft: string): boolean {
-    const values = this.synced();
-    const { cursor, overlays } = this.state;
-    if (cursor === values.length) return draft.length === 0 && values.length > 0;
-    return draft === (overlays.get(cursor) ?? values[cursor])?.text;
+  hasEntries(): boolean {
+    return this.synced().length > 0;
   }
 
   step(direction: -1 | 1, draft: HistoryDraft): HistoryDraft | null {
@@ -74,14 +70,5 @@ export class DraftHistory {
     const next = jumpToEntry(this.state, values, index, draft, expected);
     this.state = next.state;
     return next.value;
-  }
-
-  /** An edit away from the entry shown ends the browsing; the next step starts from the newest. */
-  edited(value: string): void {
-    const values = this.synced();
-    const { cursor, overlays } = this.state;
-    if (cursor !== values.length && value !== (overlays.get(cursor) ?? values[cursor])?.text) {
-      this.state = resetHistoryState(this.state, values);
-    }
   }
 }

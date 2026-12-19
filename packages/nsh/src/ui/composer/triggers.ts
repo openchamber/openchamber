@@ -1,4 +1,6 @@
-export type TriggerKind = "command" | "skill" | "snippet" | "mention" | "emoji";
+import { resolveAutocompleteTrigger, type AutocompleteKind, type TriggerContext } from "@/components/chat/composer/language/triggers";
+
+export type TriggerKind = AutocompleteKind;
 
 export type Trigger = {
   kind: TriggerKind;
@@ -7,56 +9,79 @@ export type Trigger = {
   end: number;
 };
 
-const MAX_TOKEN = 256;
-
-const SIGILS = {
-  skill: ["$", "¥", "￥", "＄"],
-  snippet: ["#"],
-};
-
-const isSpace = (code: number) => code === 32 || code === 10 || code === 9 || code === 13 || code === 0xa0;
-
-function commandTrigger(value: string, cursor: number): Trigger | null {
-  if (value.charCodeAt(0) !== 47) return null;
-  let end = 1;
-  while (end < value.length && end <= MAX_TOKEN) {
-    const code = value.charCodeAt(end);
-    if (code === 32) return null;
-    if (code === 10) break;
-    end += 1;
-  }
-  if (end > MAX_TOKEN || cursor > end) return null;
-  return { kind: "command", query: value.slice(1, end), start: 0, end };
-}
-
-function inlineTrigger(value: string, cursor: number, sigils: readonly string[], kind: TriggerKind): Trigger | null {
-  const floor = Math.max(0, cursor - MAX_TOKEN);
-  for (let index = cursor - 1; index >= floor; index -= 1) {
-    const code = value.charCodeAt(index);
-    if (isSpace(code)) return null;
-    if (!sigils.includes(value[index])) continue;
-    if (index > 0 && !isSpace(value.charCodeAt(index - 1))) return null;
-    return { kind, query: value.slice(index + 1, cursor), start: index, end: cursor };
-  }
-  return null;
-}
-
-const EMOJI_NAME = /^[a-z0-9_+-]{2,}$/i;
-
-function emojiTrigger(value: string, cursor: number): Trigger | null {
-  const found = inlineTrigger(value, cursor, [":"], "emoji");
-  if (!found || !EMOJI_NAME.test(found.query)) return null;
-  return { ...found, query: found.query.toLowerCase() };
-}
-
-/** `snippetsEnabled` is React's snippet picker setting: off, "#" opens nothing and stays plain text. */
-export function resolveTrigger(value: string, cursor: number, snippetsEnabled = true): Trigger | null {
+export function resolveTrigger(value: string, cursor: number, context: Partial<TriggerContext> = {}): Trigger | null {
   if (cursor < 0 || cursor > value.length) return null;
-  return (
-    commandTrigger(value, cursor) ??
-    inlineTrigger(value, cursor, SIGILS.skill, "skill") ??
-    (snippetsEnabled ? inlineTrigger(value, cursor, SIGILS.snippet, "snippet") : null) ??
-    inlineTrigger(value, cursor, ["@"], "mention") ??
-    emojiTrigger(value, cursor)
-  );
+  const found = resolveAutocompleteTrigger(value, cursor, { inputMode: "normal", ...context });
+  if (!found) return null;
+  if (found.kind === "command") return { ...found, start: 0, end: found.query.length + 1 };
+  return { ...found, start: cursor - found.query.length - 1, end: cursor };
+}
+
+type Span = { start: number; end: number };
+
+export type TextChange = { from: number; to: number; inserted: number };
+
+export function textChange(before: string, after: string, caret = after.length): TextChange {
+  const tailLimit = Math.min(before.length, after.length, Math.max(0, after.length - caret));
+  let tail = 0;
+  while (tail < tailLimit && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+  let from = 0;
+  const headLimit = Math.min(before.length, after.length) - tail;
+  while (from < headLimit && before[from] === after[from]) from += 1;
+  while (tail < before.length - from && tail < after.length - from && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+  return { from, to: before.length - tail, inserted: after.length - tail - from };
+}
+
+export function createCompletedMentions() {
+  let spans: Span[] = [];
+  return {
+    clear() {
+      spans = [];
+    },
+    isCompleted: (start: number) => spans.some((span) => span.start <= start && start < span.end),
+    add(start: number, end: number) {
+      spans.push({ start, end });
+    },
+    change({ from, to, inserted }: TextChange) {
+      const shift = inserted - (to - from);
+      spans = spans.flatMap((span) => {
+        if (from <= span.end && to > span.start) return [];
+        return to <= span.start ? [{ start: span.start + shift, end: span.end + shift }] : [span];
+      });
+    },
+  };
+}
+
+export type PastedId = { sessionId: string; from: number; to: number };
+
+export function createPastedIds() {
+  let expected: string | null = null;
+  const ranges = new Set<PastedId>();
+  return {
+    expect(sessionId: string) {
+      expected = sessionId;
+    },
+    clear() {
+      expected = null;
+      ranges.clear();
+    },
+    change(value: string, { from, to, inserted }: TextChange): PastedId | null {
+      const shift = inserted - (to - from);
+      for (const range of ranges) {
+        if (to <= range.from) {
+          range.from += shift;
+          range.to += shift;
+        } else if (from < range.to) ranges.delete(range);
+      }
+      const sessionId = expected;
+      expected = null;
+      if (!sessionId) return null;
+      const offset = value.slice(from, from + inserted).indexOf(sessionId);
+      if (offset < 0) return null;
+      const landed = { sessionId, from: from + offset, to: from + offset + sessionId.length };
+      ranges.add(landed);
+      return landed;
+    },
+    settle: (range: PastedId) => ranges.delete(range),
+  };
 }

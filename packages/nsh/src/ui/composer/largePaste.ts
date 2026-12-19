@@ -12,11 +12,3 @@ export function isLargePaste(text: string): boolean {
   }
   return !blank && lines >= LARGE_PASTE_LINES;
 }
-
-/** How many leading characters two strings share: where a paste landed in an edited value. */
-export function commonPrefix(a: string, b: string): number {
-  const end = Math.min(a.length, b.length);
-  let index = 0;
-  while (index < end && a.charCodeAt(index) === b.charCodeAt(index)) index += 1;
-  return index;
-}

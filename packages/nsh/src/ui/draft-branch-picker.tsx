@@ -44,7 +44,7 @@ export interface DraftBranchPickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   triggerRef?: (node: ViewRef | null) => void;
-  getComposerInput?: () => ViewRef | null | undefined;
+  getComposerInput?: () => { focus: () => void } | null | undefined;
   selectedValue: string;
   selectedDirectory: string | null;
   selectedBranchLabel: string | null;
@@ -78,8 +78,8 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
     if (next) {
       returnFocus = false;
       props.onRefresh?.();
-    } else {
-      returnFocus = reason === "cancel";
+    } else if (reason === "cancel") {
+      returnFocus = true;
     }
     props.onOpenChange(next);
   };
@@ -88,99 +88,97 @@ export function DraftBranchPicker(props: DraftBranchPickerProps) {
     props.onOpenChange(false);
   };
 
-  return () => {
-    const label = props.selectedBranchLabel ?? t("chat.chatInput.branch");
-    return (
-      <View
-        class="shrink-0 flex-row"
-        tooltip={(
-          <TooltipContent showArrow side="top" sideOffset={8} class="max-w-72">
-            <View class="gap-1">
-              <TooltipLabelWithShortcut label={label} shortcut={props.shortcut} />
-              {props.hasUncommittedChanges ? <Text>{t("chat.draftDirtyNotice.tooltip")}</Text> : null}
-            </View>
-          </TooltipContent>
+  const label = () => props.selectedBranchLabel ?? t("chat.chatInput.branch");
+  return (
+    <View
+      class="shrink-0 flex-row"
+      tooltip={(
+        <TooltipContent showArrow side="top" sideOffset={8} class="max-w-72">
+          <View class="gap-1">
+            <TooltipLabelWithShortcut label={label()} shortcut={props.shortcut} />
+            {props.hasUncommittedChanges ? <Text>{t("chat.draftDirtyNotice.tooltip")}</Text> : null}
+          </View>
+        </TooltipContent>
+      )}
+    >
+      <MenuPopover
+        open={props.open}
+        onOpenChange={({ open, reason }) => change(open, reason)}
+        onClose={() => {
+          if (!returnFocus) return;
+          returnFocus = false;
+          (props.getComposerInput?.() ?? trigger)?.focus();
+        }}
+        onPosition={({ placement }) => searchAtBottom.set(placement === "top")}
+        placement="bottom"
+        align="start"
+        offset={4}
+        popupClass={`${DROPDOWN_MENU_POPUP_CLASS} w-72 p-0`}
+        trigger={(
+          <View
+            ref={(node: ViewRef) => {
+              trigger = node;
+              props.triggerRef?.(node);
+            }}
+            testID={props.testID}
+            role="button"
+            focusable
+            accessibilityLabel={label()}
+            accessibilityState={{ expanded: props.open }}
+            class={cx(dropdownTriggerVariants(), "h-7 shrink-0 overflow-hidden bg-transparent px-1.5 shadow-none")}
+          >
+            {props.selectedIsSpace || props.labelFolded ? (
+              <View
+                role={props.selectedIsSpace ? "image" : undefined}
+                accessibilityLabel={props.selectedIsSpace ? t("sessions.sidebar.group.space") : undefined}
+                class="flex-row"
+              >
+                <Icon
+                  name={props.selectedIsSpace ? "instance" : props.selectedIsWorktree ? "worktree" : "git-branch"}
+                  class="size-3.5 shrink-0 text-muted-foreground"
+                />
+              </View>
+            ) : null}
+            <Text class={cx("min-w-0 flex-1 truncate", props.labelClass)}>{label()}</Text>
+            {props.hasUncommittedChanges ? (
+              <View
+                testID={part("dirty")}
+                role="image"
+                accessibilityLabel={t("chat.draftDirtyNotice.label")}
+                class="size-1.5 shrink-0 rounded-full bg-status-warning"
+              />
+            ) : null}
+            <Icon name="arrow-down-s" class="size-4 shrink-0 opacity-50" />
+          </View>
         )}
       >
-        <MenuPopover
-          open={props.open}
-          onOpenChange={({ open, reason }) => change(open, reason)}
-          onClose={() => {
-            if (!returnFocus) return;
-            returnFocus = false;
-            (props.getComposerInput?.() ?? trigger)?.focus();
+        {props.open ? <BranchPickerPanel
+          testID={part("panel")}
+          searchAtBottom={searchAtBottom()}
+          selectedValue={props.selectedValue}
+          selectedDirectory={props.selectedDirectory}
+          selectedBranchLabel={props.selectedBranchLabel}
+          selectedBranchIsKnown={props.selectedBranchIsKnown}
+          projectRootBranchOption={props.projectRootBranchOption}
+          worktreeBranchOptions={props.worktreeBranchOptions}
+          spaceBranchOptions={props.spaceBranchOptions}
+          remote={props.remote}
+          isIntegrateCheckout={props.isIntegrateCheckout}
+          onPick={(value) => {
+            props.onSelect(value);
+            close(true);
           }}
-          onPosition={({ placement }) => searchAtBottom.set(placement === "top")}
-          placement="bottom"
-          align="start"
-          offset={4}
-          popupClass={`${DROPDOWN_MENU_POPUP_CLASS} w-72 p-0`}
-          trigger={(
-            <View
-              ref={(node: ViewRef) => {
-                trigger = node;
-                props.triggerRef?.(node);
-              }}
-              testID={props.testID}
-              role="button"
-              focusable
-              accessibilityLabel={label}
-              accessibilityState={{ expanded: props.open }}
-              class={cx(dropdownTriggerVariants(), "h-7 shrink-0 overflow-hidden bg-transparent px-1.5 shadow-none")}
-            >
-              {props.selectedIsSpace || props.labelFolded ? (
-                <View
-                  role={props.selectedIsSpace ? "image" : undefined}
-                  accessibilityLabel={props.selectedIsSpace ? t("sessions.sidebar.group.space") : undefined}
-                  class="flex-row"
-                >
-                  <Icon
-                    name={props.selectedIsSpace ? "instance" : props.selectedIsWorktree ? "worktree" : "git-branch"}
-                    class="size-3.5 shrink-0 text-muted-foreground"
-                  />
-                </View>
-              ) : null}
-              <Text class={cx("min-w-0 flex-1 truncate", props.labelClass)}>{label}</Text>
-              {props.hasUncommittedChanges ? (
-                <View
-                  testID={part("dirty")}
-                  role="image"
-                  accessibilityLabel={t("chat.draftDirtyNotice.label")}
-                  class="size-1.5 shrink-0 rounded-full bg-status-warning"
-                />
-              ) : null}
-              <Icon name="arrow-down-s" class="size-4 shrink-0 opacity-50" />
-            </View>
-          )}
-        >
-          {props.open ? <BranchPickerPanel
-            testID={part("panel")}
-            searchAtBottom={searchAtBottom()}
-            selectedValue={props.selectedValue}
-            selectedDirectory={props.selectedDirectory}
-            selectedBranchLabel={props.selectedBranchLabel}
-            selectedBranchIsKnown={props.selectedBranchIsKnown}
-            projectRootBranchOption={props.projectRootBranchOption}
-            worktreeBranchOptions={props.worktreeBranchOptions}
-            spaceBranchOptions={props.spaceBranchOptions}
-            remote={props.remote}
-            isIntegrateCheckout={props.isIntegrateCheckout}
-            onPick={(value) => {
-              props.onSelect(value);
-              close(true);
-            }}
-            onAction={(action) => {
-              close(false);
-              action();
-            }}
-            onCreateQuickWorktree={props.onCreateQuickWorktree}
-            onCreateCustomWorktree={props.onCreateCustomWorktree}
-            onCreateSpace={props.onCreateSpace}
-          /> : null}
-        </MenuPopover>
-      </View>
-    );
-  };
+          onAction={(action) => {
+            close(false);
+            action();
+          }}
+          onCreateQuickWorktree={props.onCreateQuickWorktree}
+          onCreateCustomWorktree={props.onCreateCustomWorktree}
+          onCreateSpace={props.onCreateSpace}
+        /> : null}
+      </MenuPopover>
+    </View>
+  );
 }
 
 type BranchPickerPanelProps = {

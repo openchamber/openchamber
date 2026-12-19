@@ -240,3 +240,17 @@ test("a prompt delivered unseen keeps its row until a history read settles it", 
   expect(pendingPrompts()).toEqual([]);
   store.dispose();
 });
+
+test("a mentioned file on its way keeps the address its card opens, an uploaded one has none", () => {
+  const { store } = open([]);
+  const file = (index: number, filename: string, url: string) => ({ id: `m9:file:${index}`, type: "file" as const, mime: "text/plain", filename, url, sessionID: "s", messageID: "m9" });
+  addPendingPrompt({
+    sessionID: "s",
+    message: { id: "m9", role: "user", sessionID: "s", time: { created: 5 } },
+    parts: [file(0, "retry.ts", "file:///p/src/api/retry.ts"), file(1, "notes.txt", "data:text/plain;base64,aGk=")],
+  });
+  const row = store.rows().find((item) => item.kind === "user");
+  expect(row?.kind === "user" ? row.files.map((item) => [item.target, item.url]) : []).toEqual([["retry.ts", "file:///p/src/api/retry.ts"], ["notes.txt", undefined]]);
+  dropPendingPrompt("m9");
+  store.dispose();
+});

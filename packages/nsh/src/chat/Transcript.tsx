@@ -539,6 +539,7 @@ export function Transcript(props: {
               {(r) => (
                 <UserRow
                   row={r}
+                  directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
                   contexts={() => props.contextsOf?.(r().messageId) ?? NO_CONTEXTS}
                   search={store.search}
                   onExpand={follow.expand}

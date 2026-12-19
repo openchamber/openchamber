@@ -13,7 +13,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 
-export type SnippetAutocompleteHandle = { handleKeyDown: (key: string) => void };
+export type SnippetAutocompleteHandle = { handleKeyDown: (key: string) => boolean };
 
 export type SnippetQuickCreateRequest = { name?: string; content: string; onSaved?: (name: string) => void };
 
@@ -33,6 +33,8 @@ export type SnippetAutocompleteProps = {
   testID?: string;
 };
 
+const NO_ROW = -1;
+
 type PickerAction = { id: string; label: string; icon: IconName; run: () => void };
 
 export const SNIPPET_ROW_HEIGHT = 32;
@@ -44,7 +46,8 @@ const part = (testID: string | undefined, name: string) => (testID ? `${testID}-
 const snippetPreview = (snippet: Snippet): string => (snippet.description || snippet.content).replace(/\s+/g, " ").trim().slice(0, 120);
 
 export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
-  const selectedIndex = signal(0);
+  const selectedIndex = signal(NO_ROW);
+  let arrowChose = false;
   let scroller: ScrollRef | undefined;
   let scrollY = 0;
   let viewport = 0;
@@ -88,13 +91,19 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
   };
 
   effect(() => {
-    selectedIndex.set(filteredSnippets().length ? actions().length : 0);
+    const first = filteredSnippets().length ? actions().length : NO_ROW;
+    arrowChose = false;
+    selectedIndex.set(first);
   });
+  const pointAt = (index: number) => {
+    arrowChose = false;
+    selectedIndex.set(index);
+  };
 
   effect(() => {
     const top = LIST_PADDING + selectedIndex() * SNIPPET_ROW_HEIGHT;
     const bottom = top + SNIPPET_ROW_HEIGHT;
-    if (!scroller || viewport === 0) return;
+    if (selectedIndex() === NO_ROW || !scroller || viewport === 0) return;
     if (top < scrollY) scroller.scrollTo({ y: top - LIST_PADDING, animated: false });
     else if (bottom > scrollY + viewport) scroller.scrollTo({ y: bottom + LIST_PADDING - viewport, animated: false });
   });
@@ -108,28 +117,35 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
     handleKeyDown: (key: string) => {
       if (key === "Escape") {
         props.onClose();
-        return;
+        return true;
       }
       const currentActions = actions();
       const currentSnippets = filteredSnippets();
       const itemCount = currentActions.length + currentSnippets.length;
+      const index = selectedIndex();
       if (key === "ArrowDown") {
-        selectedIndex.set((selectedIndex() + 1) % itemCount);
-        return;
+        arrowChose = true;
+        selectedIndex.set((index + 1) % itemCount);
+        return true;
       }
       if (key === "ArrowUp") {
-        selectedIndex.set((selectedIndex() - 1 + itemCount) % itemCount);
-        return;
+        arrowChose = true;
+        selectedIndex.set(index <= 0 ? itemCount - 1 : index - 1);
+        return true;
       }
-      if (key === "Enter" || key === "Tab") {
-        const index = selectedIndex();
-        if (index < currentActions.length) {
-          currentActions[index]?.run();
-          return;
-        }
-        const snippet = currentSnippets[index - currentActions.length];
-        if (snippet) chooseSnippet(snippet);
+      if (key !== "Enter" && key !== "Tab") return false;
+      const snippet = currentSnippets[index - currentActions.length];
+      if (snippet) {
+        chooseSnippet(snippet);
+        return true;
       }
+      const action = currentActions[index];
+      if (action && arrowChose) {
+        action.run();
+        return true;
+      }
+      props.onClose();
+      return false;
     },
   });
 
@@ -167,7 +183,7 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
                 focusable={false}
                 accessibilityState={{ selected: selectedIndex() === index }}
                 onPress={action.run}
-                onMouseEnter={() => selectedIndex.set(index)}
+                onMouseEnter={() => pointAt(index)}
                 class={cx("min-w-0 flex-row items-center gap-2 rounded-lg px-2 py-1.5", selectedIndex() === index ? "bg-interactive-selection" : null)}
               >
                 <Icon name={action.icon} class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -183,7 +199,7 @@ export function SnippetAutocomplete(props: SnippetAutocompleteProps) {
                   focusable={false}
                   accessibilityState={{ selected: itemIndex === selectedIndex() }}
                   onPress={() => chooseSnippet(snippet)}
-                  onMouseEnter={() => selectedIndex.set(itemIndex)}
+                  onMouseEnter={() => pointAt(itemIndex)}
                   class={cx("flex-row items-center gap-2 rounded-lg px-2 py-1.5", LABEL, itemIndex === selectedIndex() ? "bg-interactive-selection" : null)}
                 >
                   <Text class={cx(LABEL, "max-w-[60%] shrink-0 truncate font-semibold")}>{`#${snippet.name}`}</Text>

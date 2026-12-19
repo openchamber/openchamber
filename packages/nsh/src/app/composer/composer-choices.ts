@@ -6,12 +6,14 @@ import { shouldPreserveManualModelOverride } from "@/lib/messages/userModelChoic
 import { listModelVariantIds } from "@/lib/modelVariants";
 import { opencodeClient } from "@/lib/opencode/client";
 import { isAutoModel } from "@/lib/routing/autoModel";
-import { selectIsModelMissingFromCatalog, useConfigStore } from "@/stores/useConfigStore";
+import { isStaleAutoSelection, selectIsModelMissingFromCatalog, useConfigStore } from "@/stores/useConfigStore";
+import { selectAutoReady, useRoutingStore } from "@/stores/useRoutingStore";
 import { useSelectionStore } from "@/sync/selection-store";
 
 import { select } from "../../state/bind";
 import { captureRuntimeInstance } from "../../state/runtime-switch";
 import type { ModelControlsProps, ModelControlsReadiness } from "../../ui/model-controls";
+import { commitEffort, followModelEffort, variantsOf } from "./model-effort";
 
 /** What a prompt goes out with; `null` keeps the session's own. */
 export type ComposerPicks = { agent: string | null; model: string | null; variant: string | null };
@@ -136,6 +138,11 @@ export function createComposerChoices(
   const storeReady = select(useConfigStore, (state) => state.providersLoaded && state.agentsLoaded);
   const modelMissing = select(useConfigStore, (state) => selectIsModelMissingFromCatalog(state, undefined, state.currentProviderId, state.currentModelId));
   const storeAgents = select(useConfigStore, (state) => state.agents);
+  const storeProviders = select(useConfigStore, (state) => state.providers);
+  followModelEffort(() => {
+    const current = scope();
+    return current && !current.startsWith("draft:") ? current : null;
+  });
 
   effect(() => {
     const dir = directory();
@@ -198,49 +205,83 @@ export function createComposerChoices(
       } else if (!sessionId && config.selectionSource === "auto") {
         config.setModel(modelId);
       }
-      if (options.applyVariant) {
-        config.setCurrentVariant(options.variant);
-        if (sessionId && agentName) selections.saveAgentModelVariantForSession(sessionId, agentName, providerId, modelId, options.variant);
-      }
+      if (options.applyVariant) commitEffort(sessionId, providerId, modelId, options.variant ?? null, agentName);
       if (sessionId) selections.pickSessionModel(sessionId, providerId, modelId);
     },
     onSelectVariant: (variant) => {
       const sessionId = currentSessionId();
       markPick(sessionId);
-      const config = useConfigStore.getState();
-      config.setCurrentVariant(variant);
-      const agentName = config.currentAgentName;
-      if (sessionId && agentName && config.currentProviderId && config.currentModelId) {
-        useSelectionStore.getState().saveAgentModelVariantForSession(sessionId, agentName, config.currentProviderId, config.currentModelId, variant);
-      }
+      const { currentProviderId: providerId, currentModelId: modelId } = useConfigStore.getState();
+      if (!providerId || !modelId) return;
+      commitEffort(sessionId, providerId, modelId, variant ?? null);
+      if (sessionId) useSelectionStore.getState().pickSessionModel(sessionId, providerId, modelId);
     },
   } satisfies Pick<ModelControlsProps, "modelUnavailable" | "onSelectAgent" | "onSelectModel" | "onSelectVariant">);
 
+  const applyModel = (sessionId: string, providerId: string, modelId: string, agentName?: string | null): boolean => {
+    const config = useConfigStore.getState();
+    const known = isAutoModel(providerId, modelId)
+      ? selectAutoReady(useRoutingStore.getState())
+      : config.providers.some((provider) => provider.id === providerId && provider.models.some((model) => model.id === modelId));
+    if (!known) return false;
+    if (config.currentProviderId === providerId && config.currentModelId === modelId) return true;
+    config.setProvider(providerId);
+    config.setModel(modelId);
+    const selections = useSelectionStore.getState();
+    selections.saveSessionModelSelection(sessionId, providerId, modelId);
+    if (agentName) selections.saveAgentModelForSession(sessionId, agentName, providerId, modelId);
+    return true;
+  };
+  const showAgent = (agentName: string, keepModel = true) => {
+    const config = useConfigStore.getState();
+    if (config.currentAgentName !== agentName && config.agents.some((item) => item.name === agentName)) config.setAgent(agentName, { keepModel });
+  };
+
   // When the composer's session changes, its own recorded selection comes back into the footer, as
-  // React's ModelControls restores the session's saved agent and model on a session switch.
+  const autoReady = select(useRoutingStore, selectAutoReady);
   let restoredFor: string | null = null;
   effect(() => {
     const current = scope();
+    const choice = sessionRecord()?.model ?? latestReply()?.model;
+    storeProviders();
+    storeAgents();
+    autoReady();
     if (!storeReady() || current === restoredFor) return;
-    restoredFor = current;
-    if (!current || current.startsWith("draft:")) return;
+    if (!current || current.startsWith("draft:")) {
+      restoredFor = current;
+      return;
+    }
     untracked(() => {
       const selections = useSelectionStore.getState();
       const agentName = selections.getSessionAgentSelection(current);
       const saved = (agentName ? selections.getAgentModelForSession(current, agentName) : null) ?? selections.getSessionModelSelection(current);
+      if (agentName) showAgent(agentName, saved !== null);
+      if (saved && !isStaleAutoSelection(saved.providerId, saved.modelId)) {
+        if (applyModel(current, saved.providerId, saved.modelId, agentName)) restoredFor = current;
+        return;
+      }
+      if (agentName) {
+        restoredFor = current;
+        return;
+      }
+      if (choice || sessionRecord() === null) return;
+      restoredFor = current;
       const config = useConfigStore.getState();
-      if (agentName && config.currentAgentName !== agentName && config.agents.some((item) => item.name === agentName)) {
-        config.setAgent(agentName, { keepModel: true });
-      }
-      if (!saved || !config.providers.some((provider) => provider.id === saved.providerId)) return;
-      const after = useConfigStore.getState();
-      if (after.currentProviderId !== saved.providerId || after.currentModelId !== saved.modelId) {
-        after.setProvider(saved.providerId);
-        after.setModel(saved.modelId);
-      }
-      const variant = agentName ? selections.getAgentModelVariantForSession(current, agentName, saved.providerId, saved.modelId) : undefined;
-      if (variant !== undefined) useConfigStore.getState().setCurrentVariant(variant ?? undefined);
+      if (config.agents.some((item) => item.name === config.currentAgentName)) return;
+      const fallback = config.agents.find((item) => item.name === "build") ?? config.agents.find((item) => item.mode === "primary") ?? config.agents[0];
+      if (!fallback) return;
+      selections.saveSessionAgentSelection(current, fallback.name);
+      config.setAgent(fallback.name);
+      if (fallback.model?.providerID && fallback.model.id) applyModel(current, fallback.model.providerID, fallback.model.id, fallback.name);
     });
+  });
+
+  const savedAgent = select(useSelectionStore, (state) => state.getSessionAgentSelection(scope()));
+  effect(() => {
+    const agentName = savedAgent();
+    storeAgents();
+    if (!storeReady() || !agentName || scope().startsWith("draft:")) return;
+    untracked(() => showAgent(agentName, isAutoModel(useConfigStore.getState().currentProviderId, useConfigStore.getState().currentModelId)));
   });
 
   // The session record's agent and model come into the footer as React's ModelControls follows
@@ -261,6 +302,8 @@ export function createComposerChoices(
     const current = scope();
     const record = sessionRecord();
     const reply = latestReply();
+    storeProviders();
+    autoReady();
     if (!storeReady()) return;
     if (!current || current.startsWith("draft:")) {
       followedChoice = null;
@@ -291,7 +334,13 @@ export function createComposerChoices(
         selections.markSessionModelFollowed(current, recordKey);
       };
       const saved = selections.getSessionModelSelection(current);
-      if (saved && isAutoModel(saved.providerId, saved.modelId)) {
+      if (saved && isStaleAutoSelection(saved.providerId, saved.modelId)) {
+        config.dropStaleAutoSelection();
+      } else if (saved && isAutoModel(saved.providerId, saved.modelId)) {
+        if (!applyModel(current, saved.providerId, saved.modelId, candidate.agent ?? config.currentAgentName)) {
+          followedChoice = null;
+          return;
+        }
         follow();
         return;
       }
@@ -302,6 +351,11 @@ export function createComposerChoices(
         sessionModelPick: pick,
         candidate: { providerID: providerId, modelID: modelId },
       })) {
+        if (saved && applyModel(current, saved.providerId, saved.modelId, candidate.agent ?? config.currentAgentName)) {
+          const agentName = useConfigStore.getState().currentAgentName;
+          const picked = agentName ? selections.getAgentModelVariantForSession(current, agentName, saved.providerId, saved.modelId) : undefined;
+          commitEffort(current, saved.providerId, saved.modelId, picked === null || (picked && variantsOf(saved.providerId, saved.modelId).includes(picked)) ? picked : undefined, agentName);
+        }
         follow();
         return;
       }
@@ -315,14 +369,12 @@ export function createComposerChoices(
       const historical = candidate.variant && listModelVariantIds(model.variants).includes(candidate.variant) ? candidate.variant : undefined;
       const savedVariant = agentName ? selections.getAgentModelVariantForSession(current, agentName, providerId, modelId) : undefined;
       const variant = outranksSaved && historical ? historical : savedVariant !== undefined ? savedVariant : historical;
-      useConfigStore.getState().setCurrentVariant(variant ?? undefined);
+      commitEffort(current, providerId, modelId, variant, agentName);
       if (candidate.agent) selections.saveSessionAgentSelection(current, candidate.agent);
       selections.saveSessionModelSelection(current, providerId, modelId);
-      if (agentName) {
-        selections.saveAgentModelForSession(current, agentName, providerId, modelId);
-        selections.saveAgentModelVariantForSession(current, agentName, providerId, modelId, variant ?? null);
-      }
+      if (agentName) selections.saveAgentModelForSession(current, agentName, providerId, modelId);
       follow();
+      restoredFor = current;
     });
   });
 

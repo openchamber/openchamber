@@ -18,6 +18,7 @@ import { isShellTool, isSubagentTool, isWriteTool } from "@/lib/opencode/tools";
 import { getLanguageFromExtension } from "@/lib/toolHelpers";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { holdDialogOpen } from "./dialog/open-dialogs";
 import { ToolbarTooltipButton } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
 import { Dialog, DialogContent, DIALOG_BACKDROP, DialogTitle } from "./dialog/dialog";
@@ -119,6 +120,7 @@ const part = (testID: string | undefined, name: string) => (testID ? `${testID}-
 const mermaidLoadFailure = (key: I18nKey, params?: I18nParams): MermaidLoadFailure => new MermaidLoadFailure(key, params);
 
 function ImagePreviewDialog(props: PreviewProps & { downloadImage?: ToolOutputDialogProps["downloadImage"] }) {
+  effect(() => props.popup.open ? holdDialogOpen() : undefined);
   const gallery = (): GalleryItem[] => {
     const base = props.popup.image;
     if (!base) return [];
@@ -279,6 +281,7 @@ const normalizeFilePath = (rawPath: string): string | null => {
 };
 
 function MermaidPreviewDialog(props: PreviewProps & { runtimeFetch?: ToolOutputDialogProps["runtimeFetch"] }) {
+  effect(() => props.popup.open ? holdDialogOpen() : undefined);
   const source = signal(untracked(() => props.popup.mermaid?.source ?? ""));
   const status = signal<"idle" | "loading" | "ready" | "error">(untracked(() => (props.popup.mermaid?.source ? "ready" : "idle")));
   const errorMessage = signal("");

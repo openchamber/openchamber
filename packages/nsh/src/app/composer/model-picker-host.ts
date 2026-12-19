@@ -3,8 +3,10 @@ import { useContext } from "react";
 
 import { useConnectProviderAction } from "@/components/chat/useConnectProviderAction";
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
+import { isAgentMissingForDirectory } from "@/components/chat/agentAvailability";
 import { useAgentColors } from "@/hooks/useAgentColors";
 import { useModelLists } from "@/hooks/useModelLists";
+import { useOpenCodeReadiness } from "@/hooks/useOpenCodeReadiness";
 import { useProviderModelVisibility } from "@/hooks/useProviderModelVisibility";
 import { effortMemoryKey, rememberEffort, resolveEffortForModelSelection } from "@/lib/modelEfforts";
 import { listModelVariantIds } from "@/lib/modelVariants";
@@ -66,7 +68,9 @@ export function createModelPickerHost(
     const space = useSpaceModelPicker(target, providers, setPickerOpen);
     const agentColor = useAgentColors();
     const theme = useContext(ThemeSystemContext)?.currentTheme ?? null;
-    return { hiddenModels, lists, autoReady, connectProvider, space, agentColor, theme };
+    const models = useOpenCodeReadiness("models");
+    const agentsReadiness = useOpenCodeReadiness("agents");
+    return { models, agentsReadiness, hiddenModels, lists, autoReady, connectProvider, space, agentColor, theme };
   });
 
   const providers = select(useConfigStore, (state) => state.providers);
@@ -78,6 +82,7 @@ export function createModelPickerHost(
   const storeAgentName = select(useConfigStore, (state) => state.currentAgentName);
   const efforts = select(useUIStore, (state) => state.lastUsedEfforts);
   const overrides = select(useUIStore, (state) => state.shortcutOverrides);
+  const agentMissing = select(useConfigStore, (state) => isAgentMissingForDirectory(state, undefined, state.currentAgentName));
   const agents = computed(() => filterVisibleAgents(storeAgents()));
 
   const combo = (action: string) => getEffectiveShortcutCombo(action, overrides());
@@ -118,6 +123,21 @@ export function createModelPickerHost(
   return {
     testID: "composer-model",
     get agents() { return agents(); },
+    get modelsReadiness() { return data().models; },
+    get agentsReadiness() { return data().agentsReadiness; },
+    get agentUnavailable() { return agentMissing(); },
+    get variantOrigin(): ModelControlsProps["variantOrigin"] {
+      const selection = variantSelection();
+      const shown = selection.override === null ? undefined : selection.override ?? storeVariant();
+      if (!shown || selection.override !== undefined) return "chosen";
+      const own = agents().find((agent) => agent.name === storeAgentName())?.model;
+      const variants = listModelVariantIds(providers().find((provider) => provider.id === providerId())?.models.find((entry) => entry.id === modelId())?.variants ?? null);
+      const configured = [
+        own?.providerID === providerId() && own.id === modelId() ? own.variant : undefined,
+        useConfigStore.getState().getDefaultVariantForModel(providerId(), modelId()),
+      ].some((candidate) => candidate !== undefined && variants.includes(candidate));
+      return !configured && shown === efforts()[effortMemoryKey(providerId(), modelId())] ? "remembered" : "inherited";
+    },
     get favoriteModels() { return data().lists.favoriteModelsList; },
     get recentModels() { return data().lists.recentModelsList; },
     get hiddenModels() { return data().hiddenModels; },

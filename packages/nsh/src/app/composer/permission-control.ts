@@ -13,6 +13,7 @@ import { trace } from "../../testbuild/trace";
 import {
   displayedPermissionMode,
   linkedParentOf,
+  nextPermissionMode,
   permissionModeForNewSession,
   sessionPermissionModeOf,
   withSessionPermissionMode,
@@ -116,9 +117,10 @@ export function createPermissionControl(input: PermissionControlInput) {
 
   const cycle = () => {
     const btw = input.btw?.();
-    // React leaves a btw composer's mode to the panel's pendingPermissionMode, which NSH reads in
-    // mode() but has no writer for; writing the parent's metadata instead would be wrong.
-    if (btw && !btw.forkId) return;
+    if (btw && !btw.forkId) {
+      useBtwStore.getState().setPanelState(btw.parentId, { pendingPermissionMode: nextPermissionMode(mode(), safetyAvailable(), allowedModes()) });
+      return;
+    }
     cyclePermissionMode({
       permissionScopeSessionId: scopeSession(),
       newSessionDraftOpen: input.draft(),

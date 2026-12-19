@@ -44,7 +44,7 @@ const shellOf = (part: Part): PartShell | null => {
   if (part.type !== "text" && part.type !== "file") return null;
   const shell = { id: part.id, messageId: part.messageID, kind: part.type, additions: 0, deletions: 0, hasDiff: false, hasUiBlock: false, size: 0, live: false };
   if (part.type === "text") return { ...shell, preview: preview(part.text) };
-  return { ...shell, target: part.filename, mime: part.mime, size: part.inlineImage?.size ?? 0 };
+  return { ...shell, target: part.filename, mime: part.mime, size: part.inlineImage?.size ?? 0, url: part.url?.startsWith("file:") ? part.url : undefined };
 };
 
 export function addPendingPrompt(input: { sessionID: string; message: Message; parts: Part[] }): void {

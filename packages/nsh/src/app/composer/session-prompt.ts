@@ -10,7 +10,6 @@ import { prepareUserMessageResume } from "@/sync/user-message-resume";
 
 import type { createLiveDrafts } from "../../chat/live-drafts";
 import { t } from "../../lib/i18n";
-import { promptAttachment } from "../../sources/live-source";
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey } from "../../state/runtime-switch";
 import type { ComposerMessage } from "../../ui/composer/Composer";
 import { toast } from "../../ui/toast";
@@ -21,6 +20,7 @@ import { deliverMessage } from "./deliver-message";
 import { holdPendingParts, takePendingParts } from "./held-parts";
 import { prepareMentionAttachments } from "./mention-attachments";
 import { currentModel } from "./send-parts";
+import { promptFiles } from "./prompt-files";
 import { trackSend } from "./unconfirmed-sends";
 
 export type ComposerTargets = {
@@ -121,7 +121,7 @@ export function createSessionPrompt(host: SessionPromptHost) {
     let taken: QueuedMessage[] = [];
     let takeFailed = false;
     const send = async () => {
-      const files = await Promise.all(message.attachments.map(promptAttachment));
+      const files = await promptFiles(message.attachments, directory, isCurrent);
       assertRuntime();
       await waitForConnectionOrThrow();
       assertRuntime();

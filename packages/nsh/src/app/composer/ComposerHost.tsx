@@ -30,7 +30,6 @@ import { appendInlineText, appendWithLineBreaks, withLeadingSlashCommand } from 
 import { composerReferenceKey, withComposerReferences, type ComposerReference } from "@/components/chat/composer/composerReferences";
 import { readLinkedReferences, useDraftLinkedReferences, useLinkedReferenceDrafts } from "@/components/chat/composer/linkedReferenceDrafts";
 import { referencesLinkedIn, referenceTextLink } from "@/components/chat/composer/referenceLinks";
-import { setComposerFocusForwarder } from "@/components/chat/composer/editor/dom";
 import { reservedComposerCommandNames, routeGuestSlashCommand } from "@/components/chat/composer/submit/guestCommands";
 import { useComposerConfigDirectory } from "@/hooks/useComposerConfigDirectory";
 import { useGuestCommands } from "@/hooks/useGuestSurfaces";
@@ -41,7 +40,7 @@ import { runGuestCommand } from "@/lib/guests/run-command";
 import { useAuthSessionStore } from "@/lib/runtime-auth-expiry";
 import { selectCommandsForComposer, useCommandsStore } from "@/stores/useCommandsStore";
 
-import { setComposerKeyRedirect } from "./composer-key-redirect";
+import { bindComposerFocus } from "./composer-focus";
 import { useInlineCommentDraftStore, type InlineCommentDraft, type InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { useInputStore } from "@/sync/input-store";
@@ -50,6 +49,7 @@ import { stopPendingResends } from "@/lib/opencode/prompt-resend";
 import { descendingId } from "@/lib/opencode/ids";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { parseSlashCommand } from "@/components/chat/composer/submit/slashCommands";
+import { continuesSessionMention } from "@/components/chat/composer/input/composerMentionTokens";
 import { createComposerSubmitErrorMessage } from "@/components/chat/composer/input/createComposerSubmitErrorMessage";
 import { useBtwStore } from "@/stores/useBtwStore";
 import { useSessionGoalArmStore } from "@/stores/useSessionGoalArmStore";
@@ -69,7 +69,6 @@ import { t, template } from "../../lib/i18n";
 import { translateUi } from "../../lib/i18n/ui-translate";
 import { chatActionUnavailable } from "../connection/action-availability";
 import { sessions as listed } from "../../sources/desktop-data";
-import { promptAttachment } from "../../sources/live-source";
 import { select, snapshot } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { useRepositoryReferenceProvider } from "@/components/references/referenceSources";
@@ -77,6 +76,7 @@ import { useSessionActivity } from "@/hooks/useSessionActivity";
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey } from "../../state/runtime-switch";
 import { Composer } from "../../ui/composer/Composer";
 import type { ComposerApi, ComposerMessage } from "../../ui/composer/Composer";
+import type { PasteChoice } from "../../ui/composer/editor-files";
 import type { SessionEntry } from "../../ui/composer/suggestions";
 import { composerFooterClasses } from "../../ui/composer-footer.states";
 import { IconButton } from "../../ui/icon-button";
@@ -95,10 +95,14 @@ import { removeUnusedChatFolder, type PreparedChat } from "./prepared-chat";
 import { currentModel, pickedSelection } from "./send-parts";
 import { createBtwSelection, picksOfBtw } from "./btw-selection";
 import { createMissingAttachments } from "./missing-attachments";
-import { flushOnLeaving } from "./flush-on-leaving";
+import { followShownDraft } from "./shown-draft";
+import { readPrompt } from "./prompt-commands";
+import { createPhoneHeight } from "./phone-height";
+import { promptFiles } from "./prompt-files";
 import { reportSendFailure } from "./send-failure";
 import { createSessionFolder } from "./session-folder";
 import { recoverInterruptedSends, trackSend } from "./unconfirmed-sends";
+import { createDraftLanguage } from "./draft-language";
 import { SharedTrustConfirmDialog } from "../../ui/shared-trust-confirm-dialog";
 import { MobileAgentButton } from "../../ui/mobile-agent-button";
 import { MobileEffortButton } from "../../ui/mobile-effort-button";
@@ -121,6 +125,9 @@ import { createLatestReplyChoice } from "./latest-reply-choice";
 import { createComposerChoices, explicitDraftPicks, hydrateDraftDefaults, markOutsideComposerPick, pendingWorktreePicks } from "./composer-choices";
 import { createDraftTargetState } from "./draft-target-state";
 import { createComposerPromptHistory } from "./prompt-history";
+import { sessionCommandOf } from "./session-commands";
+import { createSessionCommandSend } from "./session-command-send";
+import { createAttachmentPreview, imageSaveMode } from "./attachment-preview";
 import { prepareMentionAttachments } from "./mention-attachments";
 import { removeReceivedPageReference } from "./received-page-context";
 import { contextItems, moveComposerContext, takeComposerContext } from "./composer-context";
@@ -356,6 +363,7 @@ export function ComposerHost(props: ComposerHostProps) {
     directory: targetDirectory,
     sessionId: () => props.sessionId,
     api,
+    guestCommands,
     runCommand: (command) => {
       const id = props.sessionId;
       if (command.name !== "btw" || !id || !btwOn()) return false;
@@ -365,6 +373,12 @@ export function ComposerHost(props: ComposerHostProps) {
   const sessionEntries = (): SessionEntry[] =>
     listed().items.filter((item) => item.archived == null && item.id !== props.sessionId).map((item) => ({ id: item.id, title: item.title }));
   const agentEntries = choices.agents;
+  const draftLanguage = createDraftLanguage({
+    directory: targetDirectory,
+    agentNames: () => agentEntries().map((agent) => agent.name),
+    mentionsEnabled: () => composerMode() === "normal" && !btwActive(),
+    api,
+  });
 
   const activeDefaultsDirectory = select(useConfigStore, (state) => state.activeDirectoryKey);
   const defaultsCatalogReady = select(useConfigStore, (state) =>
@@ -412,9 +426,9 @@ export function ComposerHost(props: ComposerHostProps) {
     return !id || isFirstSendPending(id);
   };
 
-  const show = (id: string) => {
+  const show = (id: string, selectText = false) => {
     if (key() !== id) return;
-    composer?.setDraft(drafts.draft(id));
+    composer?.setDraft(drafts.draft(id), selectText);
     // React's immediateBtwSubmitRef: `/btw <question>` sends the question once its composer shows it.
     const immediate = btwImmediate;
     btwImmediate = null;
@@ -432,40 +446,17 @@ export function ComposerHost(props: ComposerHostProps) {
     void useSessionUIStore.getState().prepareChatDraftDirectory().catch(noop);
   };
 
-  let shown: { id: string; draftId: number | null; runtimeKey: string; directory: string } | null = null;
-  effect(() => {
-    const id = key();
-    const draftId = props.draft ? defaultsDraftId() : null;
-    const chat = chatDraftId() !== null;
-    const runtimeKey = getRuntimeKey();
-    const directory = props.draft ? draftDirectory() : targetDirectory();
-    const session = composerSession();
-    const previous = shown;
-    shown = { id, draftId, runtimeKey, directory };
-    untracked(() => {
-      if (previous) drafts.flush(previous.id);
-      drafts.bind(id, createChatDraftIdentity(runtimeKey, directory, session));
-      if (previous?.id !== id || previous.directory !== directory) {
-        composerMode.set("normal");
-        if (id !== "") drafts.move("", id);
-        if (previous && draftId !== null && previous.draftId === draftId && previous.runtimeKey === runtimeKey) {
-          drafts.move(previous.id, id);
-          if (previous.directory && directory) {
-            moveComposerContext(
-              { directory: previous.directory, sessionKey: "draft" },
-              { directory, sessionKey: "draft" },
-              runtimeKey,
-            );
-          }
-        }
-        composer?.resetDraft();
-        show(id);
-      }
-      if (chat) prepareTypedChat(drafts.draft(id).text);
-    });
+  followShownDraft({
+    drafts, key, show, session: composerSession, btw: btwActive,
+    draftId: () => props.draft ? defaultsDraftId() : null,
+    directory: () => props.draft ? draftDirectory() : targetDirectory(),
+    composer: () => composer ?? null,
+    onOtherDraft: () => {
+      composerMode.set("normal");
+      composer?.dropWaitingSend();
+    },
+    onShown: () => prepareTypedChat(drafts.draft(key()).text),
   });
-  cleanup(drafts.onDelete((id) => { if (id === shown?.id) show(id); }));
-  flushOnLeaving(() => { if (shown) drafts.flush(shown.id); });
   const returned = computed(() => `${key()}\n${drafts.returned(key())}`);
   const missingAttachments = createMissingAttachments({ identity: draftIdentity, attached: () => drafts.draft(key()).attachments.map((file) => file.filename), returned });
   let seenReturns = "";
@@ -490,6 +481,17 @@ export function ComposerHost(props: ComposerHostProps) {
 
   let mounted = true;
   cleanup(() => { mounted = false; });
+
+  const sessionCommands = createSessionCommandSend({
+    drafts, key, sessionId: () => props.sessionId, directory: () => props.directory,
+    picks: (id) => choices.picks(id), working: () => busy(),
+    beforeRun: () => {
+      promptHistory.panel.onClose("blur");
+      if (IS_MOBILE) composer?.blur();
+    },
+    showDraft: (draftKey) => show(draftKey),
+    onRevertMoved: () => props.scrollToBottomOnSend?.(),
+  });
 
   const submitGuest = (message: ComposerMessage, route: GuestCommandRoute) => {
     if (guestSendHeld()) return false;
@@ -632,7 +634,7 @@ export function ComposerHost(props: ComposerHostProps) {
       return chatDirectory;
     };
     // Finish converting attachments before taking the folder away from the draft.
-    void Promise.all(message.attachments.map(promptAttachment))
+    void promptFiles(message.attachments, worktree, sameRuntime)
       .then(async (files) => {
         if (!shellSend) {
           const mentionDirectory = await worktree;
@@ -818,15 +820,16 @@ export function ComposerHost(props: ComposerHostProps) {
       const owns = () => useBtwStore.getState().byParent[parentId]?.pendingSend === sendToken;
       const pendingId = btwPendingComposerKey(parentId);
       const directory = props.directory;
-      void Promise.all(message.attachments.map(promptAttachment))
-        .then(async (files) => btwActions.start({
+      void promptFiles(message.attachments, directory, () => getRuntimeKey() === runtimeKey)
+        .then(async (files) => ({ files, prompt: await readPrompt(message.text, directory, null) }))
+        .then(async ({ files, prompt }) => btwActions.start({
           parentSessionId: parentId,
           runtimeKey,
-          question: message.text,
+          question: prompt.text,
           directory,
           files,
           picks,
-          context: await contextItems(context),
+          context: [...await contextItems(context), ...prompt.instructions],
           permissionMode: useBtwStore.getState().byParent[parentId]?.pendingPermissionMode,
         }))
         .then(({ session, boundaryMessageID }) => {
@@ -865,7 +868,7 @@ export function ComposerHost(props: ComposerHostProps) {
     const token = drafts.sent(sendKey);
     if (token === null) return false;
     const directory = btwDirectory();
-    void Promise.all(message.attachments.map(promptAttachment))
+    void promptFiles(message.attachments, directory, () => getRuntimeKey() === runtimeKey)
       .then((files) => {
         // React's send appends the message to the fork's input history before it sends, once it
         // checked the send's runtime: after a server switch neither the history nor the send happens.
@@ -873,13 +876,14 @@ export function ComposerHost(props: ComposerHostProps) {
         promptHistory.record(runtimeKey, forkId, directory, message.text, message.attachments);
         return files;
       })
-      .then(async (files) => btwActions.sendInto({
+      .then(async (files) => ({ files, prompt: await readPrompt(message.text, directory, forkId) }))
+      .then(async ({ files, prompt }) => btwActions.sendInto({
         runtimeKey,
         sessionId: forkId,
         directory,
-        notes: [{ text: BTW_BOUNDARY_INSTRUCTION }, ...await contextItems(context)],
+        notes: [{ text: BTW_BOUNDARY_INSTRUCTION }, ...await contextItems(context), ...prompt.instructions],
         onContextAdmitted: context.delivered,
-        text: message.text,
+        text: prompt.text,
         files,
         picks,
       }))
@@ -1011,6 +1015,7 @@ export function ComposerHost(props: ComposerHostProps) {
       exiting: false,
       presentationClassName: "",
       onOpenPicker: (picker: DraftPicker) => mobileDraftPicker.set(picker),
+      getComposerInput: () => composer,
     };
   };
 
@@ -1052,7 +1057,9 @@ export function ComposerHost(props: ComposerHostProps) {
     { sessionId: () => props.sessionId, focusInput: () => composer?.focus() },
     choices.controls(() => props.sessionId),
   );
+  const attachmentPreview = createAttachmentPreview({ attachments: () => composer?.attachments() ?? [], directory: () => props.directory, mobile: IS_MOBILE });
   const mobilePanel = signal<MobileControlsPanel>(null);
+  const phoneHeight = IS_MOBILE ? createPhoneHeight(() => composer?.editorHeight() ?? 0) : undefined;
   const tablet = useHook(() => useTabletLayout());
   const mobileShell = IS_MOBILE ? createMobileComposerShell({
     alwaysExpanded: () => tablet().enabled && !tablet().roomyForOnePanel,
@@ -1228,35 +1235,12 @@ export function ComposerHost(props: ComposerHostProps) {
 
   const hasContext = computed(() => inlineDrafts().length > 0 || linkedPages().length > 0);
 
-  // focusChatInput() (comments, the terminal's Attach selection) finds the main composer's editor
-  // through the DOM in React; NSH has none, so the composer registers its editor as the forwarder
-  // while it is mounted.
-  effect(() => {
-    const editor = api();
-    if (!editor) return;
-    setComposerFocusForwarder(focusEditor);
-  });
-  cleanup(() => setComposerFocusForwarder(null));
-
-  // React's input redirect types a printable key the shell captures into the composer on screen; the
-  // composer that is mounted registers it, and declines by itself when it is not visible or focused.
-  effect(() => {
-    const editor = api();
-    if (!editor) return;
-    setComposerKeyRedirect((event) => editor.redirectKey(event));
-    return () => setComposerKeyRedirect(null);
-  });
-
-  // React's useComposerSessionLifecycle puts the caret in the composer when a new-session draft opens
-  // (mod+n, the sidebar's +, a picker), and the draft composer here is a host of its own that mounts
-  // with the draft, so it takes that focus once its editor is ready. Without it the new draft left
-  // document.activeElement on the body and typing went nowhere.
-  let draftFocusTaken = false;
-  effect(() => {
-    const editor = api();
-    if (draftFocusTaken || !props.draft || !editor || !newDraft().open) return;
-    draftFocusTaken = true;
-    untracked(() => queueMicrotask(() => editor.focus()));
+  bindComposerFocus({
+    api,
+    mobile: IS_MOBILE,
+    chatOpen: () => !props.draft && Boolean(props.sessionId),
+    draftOpen: () => props.draft === true && newDraft().open,
+    focusEditor: () => focusEditor(),
   });
 
   // Stop, as React's: the action button turns into Stop while the shown session has a turn running,
@@ -1289,7 +1273,7 @@ export function ComposerHost(props: ComposerHostProps) {
       .finally(() => stopping.delete(sessionId));
   };
   const editorFocused = signal(false);
-  const largePasteOffer = signal<{ id: number; kind: "text"; resolve: (action: "inline" | "attach", chosen: boolean, text?: string) => void } | null>(null);
+  const largePasteOffer = signal<PasteChoice | null>(null);
   const composing = signal(false);
   const repositoryProvider = useHook(() => useRepositoryReferenceProvider(props.directory || null));
   const abortEscape = useHook(() => useComposerAbortEscape({
@@ -1365,13 +1349,19 @@ export function ComposerHost(props: ComposerHostProps) {
     <Composer
       bare
       mobile={IS_MOBILE}
+      heightLimit={phoneHeight?.limit}
       expanded={IS_MOBILE ? undefined : expandedComposer()}
       onExpandedChange={IS_MOBILE ? undefined : (next) => useUIStore.getState().setExpandedInput(next)}
       placeholder={!btwActive() && composerMode() === "shell" ? t("chat.chatInput.placeholder.shell") : btwActive() ? t("chat.btw.mainComposerPlaceholder") : props.placeholder ?? t(IS_MOBILE ? "chat.chatInput.placeholder.chatCompact" : "chat.chatInput.placeholder.chat")}
       agents={agentEntries()}
       sessions={sessionEntries()}
+      mentionsEnabled={!btwActive()}
+      mentionContinuesPastSpace={(query) => continuesSessionMention(query, props.sessionId)}
       commands={btwOn() ? BTW_COMMANDS() : NO_COMMANDS}
       autocomplete={completions.composerProps}
+      onText={draftLanguage.onText}
+      sessionLinkFor={draftLanguage.sessionLinkFor}
+      onEscape={btwActive() && props.sessionId ? exitBtw : undefined}
       onPickCommand={(name) => {
         const id = props.sessionId;
         if (name !== "btw" || !id || !btwOn()) return false;
@@ -1381,11 +1371,13 @@ export function ComposerHost(props: ComposerHostProps) {
       // React runs `/btw` before it asks whether the session can take a message, so a busy session
       // still opens its side question.
       sendsWhileDisabled={(text) => (btwOn() && parseSlashCommand(text)?.name === "btw")
-        || (!props.draft && Boolean(props.sessionId) && parseSlashCommand(text)?.name === "timeline")
+        || (!props.draft && Boolean(props.sessionId) && sessionCommandOf(text, btwActive() ? "normal" : composerMode(), IS_MOBILE) !== null)
         || (!guestSendHeld() && Boolean(guestRouteFor(text)))}
       interceptSend={() => (!starting() && parallelRun.submit()) || sendRest()}
       hasExternalContent={hasContext()}
       missingAttachments={missingAttachments()}
+      onOpenAttachment={(attachment) => attachmentPreview.openByName(attachment.filename)}
+      imageSaveMode={imageSaveMode}
       onLargePasteOfferChange={(offer) => largePasteOffer.set(offer)}
       inputMode={btwActive() ? "normal" : composerMode()}
       onInputModeChange={(mode) => {
@@ -1400,7 +1392,7 @@ export function ComposerHost(props: ComposerHostProps) {
         composer = ready;
         api.set(ready);
         ready.resetDraft();
-        show(key());
+        show(key(), !btwActive());
       }}
       onDraftChange={(text, entries) => {
         const id = key();
@@ -1414,11 +1406,8 @@ export function ComposerHost(props: ComposerHostProps) {
       onSend={(message, how) => {
         const id = props.sessionId;
         const command = !props.draft && id ? parseSlashCommand(message.text) : null;
-        if (command?.name === "timeline") {
-          drafts.edit(key(), "", []);
-          useUIStore.getState().setTimelineDialogOpen(true);
-          return true;
-        }
+        const sessionCommand = id ? sessionCommandOf(message.text, btwActive() ? "normal" : composerMode(), IS_MOBILE) : null;
+        if (sessionCommand && id) return sessionCommands.submit(id, message, sessionCommand);
         if (id && btwOn() && command?.name === "btw") {
           if (btwActive() && (btwPanel().creating || btwPanels()[id]?.pendingSend)) return false;
           return openBtw(id, command.argument, message.attachments, false);
@@ -1462,7 +1451,11 @@ export function ComposerHost(props: ComposerHostProps) {
     )),
   };
 
-  const pickFiles = () => void controls()?.pickFiles();
+  const picking = signal(false);
+  const pickFiles = () => {
+    picking.set(true);
+    void controls()?.pickFiles().finally(() => picking.set(false));
+  };
   const send = () => controls()?.send();
 
   const goalEnabled = select(useUIStore, (state) => state.sessionGoalEnabled);
@@ -1521,7 +1514,7 @@ export function ComposerHost(props: ComposerHostProps) {
     mobileShell,
     mobileModelControls: IS_MOBILE ? modelControlsProps : undefined,
     get mobileHolders() {
-      return { controlsPanelOpen: mobilePanel() !== null };
+      return { controlsPanelOpen: mobilePanel() !== null, attachMenuOpen: picking(), draftPickerOpen: mobileDraftPicker() !== null };
     },
     onExpandMobile: () => mobileShell?.expand(),
     radius: Number.parseFloat(classes.radius),
@@ -1588,7 +1581,7 @@ export function ComposerHost(props: ComposerHostProps) {
           drafts={inlineDrafts()}
           isMobile={IS_MOBILE}
           surfaceActive
-          onOpenAttachment={noop}
+          onOpenAttachment={attachmentPreview.openByName}
           updateDraft={(owner, draftId, updates) => useInlineCommentDraftStore.getState().updateDraft(owner, draftId, updates)}
           removeDraft={(owner, draftId) => useInlineCommentDraftStore.getState().removeDraft(owner, draftId)}
         />
@@ -1691,8 +1684,10 @@ export function ComposerHost(props: ComposerHostProps) {
   });
 
   return (
-    <View testID={props.testID ?? "composer-host"} class={desktopDraft() ? "w-full flex-1 justify-center" : expandedComposer() ? "flex w-full min-h-0 flex-1 flex-col" : "w-full"}>
+    <View testID={props.testID ?? "composer-host"} onLayout={phoneHeight?.onLayout} class={desktopDraft() ? "w-full flex-1 justify-center" : expandedComposer() ? "flex w-full min-h-0 flex-1 flex-col" : "w-full"}>
       {form}
+      {attachmentPreview.view}
+      {sessionCommands.view}
       {() => IS_MOBILE && props.draft ? <MobileDraftTargetSheets {...draftTargets()} openPicker={mobileDraftPicker()} onOpenPickerChange={mobileDraftPicker.set} /> : null}
     </View>
   );

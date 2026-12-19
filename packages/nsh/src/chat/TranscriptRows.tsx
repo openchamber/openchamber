@@ -1,13 +1,12 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
-import { PartImage, ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
+import { ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
 
 import { contextPartClipsWhenCollapsed, contextPartsPastCollapse } from "@/components/chat/message/partUtils";
 import { INLINE_TEXT_LINK_STYLE, USER_BUBBLE_TEXT_LINK_CLASS } from "@/components/chat/message/body/userBubbleLinkStyle";
 import { parseGeneratedJsonResult } from "@/components/chat/message/parts/generatedJsonResult";
 import { shownEffortLabel } from "@/components/chat/mobileControlsUtils";
 import { fileWithDiffCommentOrigin } from "@/lib/diffCommentOrigin";
-import { formatFileSize } from "@/lib/fileSize";
 import { directoryKeyOn, locationOf } from "@/lib/locations/location";
 import { toAbsoluteFilePath } from "@/lib/path-utils";
 import { openSessionLink } from "@/lib/router/openSessionFromRoute";
@@ -41,6 +40,7 @@ import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPat
 import UserContextPart from "../ui/parts-user-context-part";
 
 import type { TranscriptSelection } from "./live-selection";
+import { UserFile } from "./UserFile";
 import { SteerWaitOutline } from "../ui/steer-wait-outline";
 import type { RoundedBox } from "@/hooks/useRoundedBox";
 import type { LiveUiBlocks } from "./live-ui-block";
@@ -132,23 +132,6 @@ function Counts(props: { additions: () => number; deletions: () => number }) {
   );
 }
 
-function UserFile(props: { file: () => PartShell }) {
-  const name = () => props.file().target ?? "File";
-  const image = () => (props.file().mime ?? "").startsWith("image/");
-  const detail = () => {
-    const extension = name().includes(".") ? name().split(".").pop()?.toUpperCase() ?? "" : "";
-    return [extension, formatFileSize(props.file().size)].filter(Boolean).join(" · ");
-  };
-  return (
-    <View testID={`message-file-${name()}`} class={image() ? "items-start gap-1" : "h-16 w-36 justify-between rounded-lg bg-muted px-2 py-1"}>
-      <If when={image()} else={<View class="flex-1 justify-between"><Text class="text-[12.5px] leading-[17px] text-surface-foreground">{name()}</Text><Text class={`${META} text-muted-foreground`}>{detail()}</Text></View>}>
-        <PartImage partId={props.file().id} />
-        <Text class="max-w-[128px] text-[12.5px] leading-[17px] text-surface-foreground">{name()}</Text>
-      </If>
-    </View>
-  );
-}
-
 const userLineHeight = () => phoneSurface() ? 26 : 24;
 const MICRO = "text-[12px] leading-[17px]";
 const KEPT_NATURAL_HEIGHTS = 4000;
@@ -166,6 +149,7 @@ const rememberNaturalHeight = (messageId: string, height: number) => {
 
 export function UserRow(props: {
   row: () => Of<"user">;
+  directory?: () => string;
   contexts: () => readonly PromptContext[];
   search?: PartSearchStore;
   actions?: JSX.Element;
@@ -238,7 +222,7 @@ export function UserRow(props: {
       <If when={props.row().files.length > 0}>
         <View class="mb-2 flex-row flex-wrap justify-end gap-1.5">
           <Each of={props.row().files} key={(file) => file.id}>
-            {(file) => <UserFile file={file} />}
+            {(file) => <UserFile file={file} directory={props.directory} />}
           </Each>
         </View>
       </If>

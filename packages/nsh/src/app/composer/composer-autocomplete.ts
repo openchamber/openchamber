@@ -6,16 +6,22 @@ import { reservedComposerCommandNames } from "@/components/chat/composer/submit/
 import { rankSessionMentions } from "@/components/chat/sessionMentionResults";
 import { rankSkillAutocompleteItems } from "@/components/chat/skillAutocompleteItems";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
-import { opencodeClient } from "@/lib/opencode/client";
+import { useDirectoryShowHidden } from "@/lib/directoryShowHidden";
+import { useFilesViewShowGitignored } from "@/lib/filesViewShowGitignored";
+import type { GuestCommandEntry } from "@/lib/guests/commands";
+import { withoutSnippetToken } from "@/lib/snippetNames";
 import { useConfigStore } from "@/stores/useConfigStore";
+import { useFileSearchStore } from "@/stores/useFileSearchStore";
 import { useFilesViewTabsStore } from "@/stores/useFilesViewTabsStore";
 import { ensureGlobalSessionsLoaded, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { isCommandOfferedInComposer, selectCommandsForDirectory, useCommandsStore } from "@/stores/useCommandsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { selectAvailableSkillsForDirectory, selectSkillsLoadedForDirectory, useSkillsStore } from "@/stores/useSkillsStore";
+import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { select } from "../../state/bind";
+import { useHook } from "../../state/hooks/use-hook";
 import type { CommandAutocompleteHandle, CommandInfo } from "../../ui/command-autocomplete";
 import type { ComposerAutocompletePopupsProps } from "../../ui/composer-autocomplete-popups";
 import type { ComposerApi, ComposerAutocompleteState, ComposerProps } from "../../ui/composer/Composer";
@@ -35,7 +41,7 @@ const EMOJI_RESULT_LIMIT = 40;
 const EMOJI_TABLE = { loaded: true, failed: false };
 
 type Key = "ArrowUp" | "ArrowDown" | "Enter" | "Tab" | "Escape";
-type Handle = { handleKeyDown: (key: string) => void };
+type Handle = { handleKeyDown: (key: string) => boolean | void };
 type PopupOrigins = { frameTop: number; inputTop: number };
 
 /** React's useAutocompletePosition and placeCaretPopup, in the composer surface's box. */
@@ -66,6 +72,7 @@ export function createComposerAutocomplete(options: {
   directory: () => string;
   sessionId: () => string | null;
   api: () => ComposerApi | null;
+  guestCommands: () => readonly GuestCommandEntry[];
   runCommand?: (command: CommandInfo) => boolean;
 }) {
   const state = signal<ComposerAutocompleteState | null>(null);
@@ -97,9 +104,13 @@ export function createComposerAutocomplete(options: {
   const commandNames = computed(() => {
     const names = reservedComposerCommandNames(commands());
     if (mobile()) names.delete("handoff-review");
+    for (const entry of options.guestCommands()) names.add(entry.command.name);
     return [...names];
   });
   const skills = select(useSkillsStore, (store) => selectAvailableSkillsForDirectory(store, options.directory() || null));
+  const skillNames = computed(() => skills().map((skill) => skill.name.toLowerCase()));
+  const snippets = select(useSnippetsStore, (store) => store.snippets);
+  const snippetNames = computed(() => [...new Set(snippets().flatMap((snippet) => [snippet.name, ...(snippet.aliases ?? [])].map((name) => name.toLowerCase())))]);
   const skillsLoaded = select(useSkillsStore, (store) => selectSkillsLoadedForDirectory(store, options.directory() || null));
   const configAgents = select(useConfigStore, (config) => config.agents);
   const subagents = computed((): FileMentionAgent[] => configAgents()
@@ -108,8 +119,12 @@ export function createComposerAutocomplete(options: {
       return extended.hidden !== true && extended.options?.hidden !== true && Boolean(agent.mode) && agent.mode !== "primary";
     })
     .map((agent) => ({ name: agent.name, displayName: agent.displayName, description: agent.description, mode: agent.mode }))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)));
+    .sort((a, b) => a.name.localeCompare(b.name)));
   const kind = computed(() => state()?.kind ?? null);
+  const emojiResults = computed(() => {
+    const current = state();
+    return current?.kind === "emoji" ? Emoji.search(current.query, EMOJI_RESULT_LIMIT).map((match) => ({ emoji: match.emoji, names: [match.name], tags: [] })) : [];
+  });
   const query = computed(() => state()?.query ?? "");
   const sessionsLoaded = select(useGlobalSessionsStore, (store) => store.hasLoaded);
   const activeSessions = select(useGlobalSessionsStore, (store) => store.activeSessions);
@@ -134,6 +149,8 @@ export function createComposerAutocomplete(options: {
     const root = projectRoot();
     return root ? tabsByRoot()[root] ?? null : null;
   });
+  const showHidden = useHook(() => useDirectoryShowHidden());
+  const showGitignored = useHook(() => useFilesViewShowGitignored());
   const statFile = (filePath: string, statOptions: { directory: string }) =>
     getRegisteredRuntimeAPIs()?.files.statFile?.(filePath, statOptions) ?? Promise.resolve(null);
   const dropStaleRecentPath = (root: string, filePath: string) => useFilesViewTabsStore.getState().removeUnselectedOpenPath(root, filePath);
@@ -158,12 +175,15 @@ export function createComposerAutocomplete(options: {
 
   const composerProps: NonNullable<ComposerProps["autocomplete"]> = {
     commandNames,
+    skillNames,
+    snippetNames,
+    takesKeys: () => kind() !== "emoji" || emojiResults().length > 0,
     onChange: (next) => state.set(next),
     onKey: (key: Key) => {
       const open = untracked(kind);
       const handle = open ? handles[open] : null;
-      if (handle) handle.handleKeyDown(key);
-      else if (key === "Escape") close();
+      if (handle) return handle.handleKeyDown(key);
+      if (key === "Escape") close();
     },
   };
 
@@ -193,6 +213,11 @@ export function createComposerAutocomplete(options: {
       },
       onSkillSelect: (name) => complete(`$${name} `),
       onSnippetSelect: (_snippet, trigger) => complete(`#${trigger} `),
+      snippetDraftText: current?.kind === "snippet" ? withoutSnippetToken(options.api()?.text() ?? "", current.query) : undefined,
+      onSnippetDraftSaved: (name) => {
+        const api = untracked(options.api);
+        if (api) api.setText(withoutSnippetToken(api.text(), name));
+      },
       onFileSelect: (file) => {
         const path = file.relativePath?.trim() || file.path || file.name;
         complete(`@${path} `, { confirms: path });
@@ -205,6 +230,7 @@ export function createComposerAutocomplete(options: {
       onEmojiSelect: (emoji) => complete(`${emoji} `),
       onClose: close,
       commandProps: {
+        guestCommands: options.guestCommands(),
         commandsWithMetadata: commands().filter((command) => isCommandOfferedInComposer(command, goalModeEnabled())),
         refreshCommands: () => {
           const directory = untracked(options.directory);
@@ -218,10 +244,13 @@ export function createComposerAutocomplete(options: {
         projectTabs: projectTabs(),
         statFile,
         onStaleRecentPath: dropStaleRecentPath,
-        searchFiles: (directory, search, limit, searchOptions) => opencodeClient.searchFiles(search, { directory, limit, type: searchOptions.type }),
+        showHidden: showHidden(),
+        showGitignored: showGitignored(),
+        searchFiles: (directory, search, limit, searchOptions) => useFileSearchStore.getState().searchFiles(directory, search, limit, searchOptions),
+        invalidateDirectory: (directory) => useFileSearchStore.getState().invalidateDirectory(directory),
       },
       emojiProps: {
-        results: current?.kind === "emoji" ? Emoji.search(current.query, EMOJI_RESULT_LIMIT).map((match) => ({ emoji: match.emoji, names: [match.name], tags: [] })) : [],
+        results: emojiResults(),
         emojiTable: EMOJI_TABLE,
       },
       skillProps: {

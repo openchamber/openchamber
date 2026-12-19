@@ -32,7 +32,7 @@ describe("SnippetAutocomplete", () => {
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
   });
 
-  test("a new name in a draft offers to save the draft first, and Enter opens the dialog without writing", async () => {
+  test("a new name in a draft offers to save the draft first, and Enter on the row an arrow chose opens the dialog", async () => {
     const app = await openUnit("snippet-autocomplete");
     const texts = app.texts();
     expect(texts).toContain("Save draft as #ship-it");
@@ -40,6 +40,7 @@ describe("SnippetAutocomplete", () => {
     const save = app.layout("id:snippet-autocomplete-save-draft-action-save-draft");
     const create = app.layout("id:snippet-autocomplete-save-draft-action-create");
     expect((save?.y ?? 0) < (create?.y ?? 0)).toBe(true);
+    await app.press("id:snippet-autocomplete-save-draft-key-ArrowDown");
     await app.press("id:snippet-autocomplete-save-draft-key-Enter");
     expect(probeCount(app, "quick-create:snippet-autocomplete-save-draft:ship-it:Run the CI and push")).toBe(1);
     expect(probeCount(app, "draft-saved:snippet-autocomplete-save-draft:ship-it")).toBe(1);
@@ -60,6 +61,13 @@ describe("SnippetAutocomplete", () => {
     expect(app.count("id:snippet-autocomplete-create-action-create")).toBe(1);
     expect(app.count("id:snippet-autocomplete-create-action-save-draft")).toBe(0);
     expect(app.shows("id:snippet-autocomplete-create-empty")).toBe(true);
+  });
+
+  test("Enter closes a list without a match instead of creating a snippet", async () => {
+    const app = await openUnit("snippet-autocomplete");
+    await app.press("id:snippet-autocomplete-create-key-Enter");
+    expect(probeCount(app, "close:snippet-autocomplete-create")).toBe(1);
+    expect(app.texts().some((text) => text.startsWith("quick-create:snippet-autocomplete-create"))).toBe(false);
   });
 
   test("an invalid name offers only 'Add new snippet'", async () => {

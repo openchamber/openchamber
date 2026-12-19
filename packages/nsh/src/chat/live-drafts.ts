@@ -11,6 +11,27 @@ const empty = (): LiveDraft => ({ text: "", attachments: [] });
 const key = (name: string) => name.trim().toLowerCase();
 const isEmpty = (draft: LiveDraft) => draft.text.trim().length === 0 && draft.attachments.length === 0;
 
+function renameFiles(draft: LiveDraft, taken: ReadonlySet<string>, others: readonly Attachment[]): LiveDraft {
+  const used = [...draft.attachments, ...others].map((file) => file.filename);
+  const renamed = new Map<string, string>();
+  const attachments = draft.attachments.map((file) => {
+    if (!taken.has(key(file.filename))) return file;
+    const filename = assignFilenames([{ name: file.filename }], used)[0];
+    used.push(filename);
+    renamed.set(key(file.filename), filename);
+    return { ...file, filename };
+  });
+  return { ...draft, attachments, text: renameCitations(draft.text, renamed) };
+}
+
+// One pass, each citation by its own name: renaming one after another would rename a citation
+// again when an earlier rename produced a name that is itself renamed.
+const renameCitations = (text: string, renamed: ReadonlyMap<string, string>) =>
+  text.replace(/\[([^\]\n]+)\]/g, (citation, name: string) => {
+    const filename = renamed.get(key(name));
+    return filename === undefined ? citation : `[${filename}]`;
+  });
+
 /**
  * `kept` with `incoming` added: incoming attachments it lacks, renamed (and their citations in the
  * incoming text) where a name is taken, and the incoming text after its own with a blank line
@@ -21,6 +42,12 @@ function merge(kept: LiveDraft, incoming: LiveDraft): LiveDraft {
   const incomingFiles = citationsIn(incoming.text, incoming.attachments);
   if (isEmpty(kept)) return { ...incoming, attachments: incomingFiles };
   if (isEmpty(incoming)) return { ...kept, attachments: keptFiles };
+  const pictures = incomingFiles.filter((file, index) =>
+    file.documentId !== undefined && incomingFiles.findIndex((other) => other.documentId === file.documentId) !== index);
+  const namedInDocument = new Set(pictures.map((picture) => key(picture.filename)));
+  if (keptFiles.some((file) => namedInDocument.has(key(file.filename)) && !pictures.some((picture) => picture.id === file.id))) {
+    return merge(renameFiles({ ...kept, attachments: keptFiles }, namedInDocument, incomingFiles), incoming);
+  }
   const present = new Set(keptFiles.map((attachment) => attachment.id));
   const used = keptFiles.map((attachment) => attachment.filename);
   const additions: Attachment[] = [];
@@ -35,12 +62,7 @@ function merge(kept: LiveDraft, incoming: LiveDraft): LiveDraft {
     used.push(filename);
     additions.push({ ...attachment, filename });
   }
-  // One pass, each citation by its own name: renaming one after another would rename a citation
-  // again when an earlier rename produced a name that is itself renamed.
-  const incomingText = incoming.text.replace(/\[([^\]\n]+)\]/g, (citation, name: string) => {
-    const filename = renamed.get(key(name));
-    return filename === undefined ? citation : `[${filename}]`;
-  });
+  const incomingText = renameCitations(incoming.text, renamed);
   const text = kept.text.trim().length > 0 && kept.text !== incomingText
     ? [kept.text, incomingText].filter((part) => part.trim().length > 0).join("\n\n")
     : incomingText;
