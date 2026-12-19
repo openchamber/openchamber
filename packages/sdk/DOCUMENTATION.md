@@ -4,6 +4,8 @@ Public author pages live in `packages/docs/content/docs/sdk.mdx`, `sdk/host.mdx`
 
 ## Purpose
 
+`contributes.settings` declares the sections on an extension's own Settings page. `guestSettingsSectionsSchema` validates their fields at install and when reading the catalog. Field ids share the `GuestSettings` namespace with `integration.settings`. The wire stays `Record<string, string>` so existing frames and services can read both. The host resolves defaults and filters secrets before sending `ready.settings` or `onSettings`. Only `readSettings()` includes secret values. See [Extension settings](API.md#extension-settings).
+
 `packages/sdk` owns the guest contract. `@openchamber/sdk` is the guest-facing entry: types, limits, `connectHost`, and pure helpers, with no schema library, so a bundled panel stays a few kilobytes. `@openchamber/sdk/schemas` is the host-facing entry: the zod parse of an untrusted guest's manifest (`parseManifest`, `parseManifestJson`) and messages (`guestMessageSchema`, `hostMessageSchema`), plus the few schemas the host reads a catalog row with (`guestToolCardSchema`). Guest-only drawing lives under `@openchamber/sdk/ui`. Host and guest import from here. Do not copy these types into `packages/ui`.
 
 ## Entrypoints

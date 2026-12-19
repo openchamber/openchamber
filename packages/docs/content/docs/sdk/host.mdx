@@ -31,7 +31,7 @@ It is not a one-time mount callback. Mount your UI and register subscriptions on
 | `surface` | `panel` on the rail, `dialog` in the attach window, `page` full-screen, `status` in the Work Status panel, `file` as a file editor in Files, `block` in a UI block in the chat |
 | `item` | what this surface was opened for, or `null`: the attached item the user clicked (the same fields you passed to `attach`, including `data`), a message (`kind: "message"`), or a session (`kind: "session"`) from one of your declared actions. A link you claim with `contributes.links` gives `kind: "link"`, and the open button of one of your tool cards gives `kind: "tool"`. See [Actions](/sdk/#actions-commands-and-the-badge). |
 | `connection` | `{ connected, account }` for your integration |
-| `settings` | values of the fields you declared in `integration.settings` |
+| `settings` | Public fields from `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` or `desktop`; `coarse` or `fine`; the safe-area insets in px; the px the on-screen keyboard covers. Sent again when one changes, such as a rotation or the keyboard. Older hosts leave it out. See [On the phone](/sdk/#on-the-phone). |
 
 Access tokens never appear here or in a `request` result.
@@ -39,6 +39,8 @@ Access tokens never appear here or in a `request` result.
 `ready.session` and `onSession` also provide optional `context` and `tokens` readings. `context: { tokens, limit } | null` is the context window fill after the latest assistant step, with `limit: null` when the model window is unknown. It becomes `null` after compaction until the next measured reply. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` contains cumulative session usage. `prompt` includes uncached input plus cache reads and writes, and `cacheHitPercent` is `null` with no prompt tokens. Both readings are `null` before they can be measured; older hosts omit them. Changes are pushed through `onSession`.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings`, and `onItem` replay the latest value when you subscribe late, then keep firing as it changes.
+
+Declare `contributes.settings` to show options in Settings → Extensions without an integration. Each section has a `title` and `fields`. Each field has an `id`, a `label` and a `type`: `text`, `boolean` or `select` with fixed `options`. `onSettings` returns strings, including `"true"` and `"false"`. Only the service can read text marked `secret: true`.
 
 `theme.tokens` includes `primaryText`, `successText`, `warningText`, `errorText`, and `infoText`. These required fields contain host-computed text colors for neutral backgrounds and the UI kit's tinted controls, not solid fills. `applyHostReady` applies them on each snapshot. See [UI kit](/sdk/ui/) for the CSS variables.
 
@@ -386,7 +388,7 @@ To carry the agent's requests somewhere else, such as a chat app, add `answers: 
 
 `host.notify({ title, body?, tag?, showWhenFocused? })` calls `notifications.send` and needs `contributes.capabilities: ["notify"]`. The host prefixes notifications with your extension's name and uses its enabled delivery channels. The extension starts muted in Settings → Notifications. The call returns `{ delivered: false, reason: "extension-disabled" }` while muted or `{ delivered: true }` once accepted. Reusing a `tag` replaces your earlier alert. Each extension can send up to 5 notifications per minute.
 
-`emit` reaches your open frames through `host.onServiceEvent`, so a panel stops polling. Nothing replays, so a frame that opens later reads the current state first. `readSettings` gives the service the integration's settings, `secret` fields included, and `needsConfiguration` shows a message on the extension's card.
+`emit` reaches your open frames through `host.onServiceEvent`, so a panel stops polling. Nothing replays, so a frame that opens later reads the current state first. `readSettings` gives the service the extension and integration settings, `secret` fields included, and `needsConfiguration` shows a message on the extension's card.
 
 ## Running with nobody asking
 

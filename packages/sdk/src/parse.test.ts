@@ -20,6 +20,28 @@ const validBlock = {
 };
 
 describe('parseManifest', () => {
+  test('extension settings have one unambiguous key and a valid default per control', () => {
+    const parse = (fields: unknown[], integration?: unknown) => parseManifestJson(JSON.stringify({
+      ...validBlock, contributes: { ...validBlock.contributes, settings: [{ title: 'Board', fields }], integration },
+    }));
+    const text = { type: 'text', id: 'name', label: 'Name' };
+    const choice = { value: 'list', label: 'List' };
+    const select = { type: 'select', id: 'view', label: 'View', options: [choice], default: 'list' };
+    const fields = [text, select, { type: 'boolean', id: 'compact', label: 'Compact', default: true }];
+    expect(parse(fields)).toMatchObject({ ok: true, manifest: { contributes: { settings: [{ title: 'Board', fields }] } } });
+    for (const field of [
+      { ...text, id: '__proto__' }, { ...text, id: 'constructor' }, { ...text, id: 'prototype' },
+      { ...text, secret: true, default: 'visible' }, { ...text, html: '<input>' },
+      { ...select, default: 'missing' }, { ...select, options: [choice, choice] },
+      { ...select, secret: true }, { ...text, type: 'boolean', default: 'true' },
+    ]) expect(parse([field])).toMatchObject({ ok: false, code: 'invalid-settings' });
+    expect(parse([text, text])).toMatchObject({ ok: false, code: 'invalid-settings' });
+    expect(parse([text], {
+      name: 'Acme', description: 'Tasks', token: { apiOrigin: 'https://api.acme.example' },
+      settings: [{ id: 'name', label: 'Name', secret: true }],
+    })).toMatchObject({ ok: false, code: 'invalid-settings' });
+  });
+
   test('preserves background action mode without changing legacy actions', () => {
     const actions = [
       { id: 'toast', label: 'Toast', where: 'message', mode: 'background' },

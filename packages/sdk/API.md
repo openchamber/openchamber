@@ -72,7 +72,7 @@ Each returns an unsubscribe function. State subscriptions replay the last known 
 | `onSession(listener)`          | `SessionSnapshot        | null`                                                        |
 | `onSessionLifecycle(listener)` | `SessionLifecycleEvent` | `{ sessionId, phase }` — `started` / `completed` / `failure` |
 | `onConnection(listener)`       | `GuestConnection`       | `{ connected, account }`                                     |
-| `onSettings(listener)`         | `GuestSettings`         | Declared integration fields only (`Record<string, string>`)  |
+| `onSettings(listener)`         | `GuestSettings`         | Public extension and integration fields (`Record<string, string>`) |
 | `onOpenCodePluginOptions(listener)` | `GuestOpenCodePluginOptionsSnapshot` | Non-secret effective options and `secretsSet` for this extension's `contributes.opencodePlugin`. Pushed live when edited in Settings or by the service; replays the last push. Optional on `HostClient`, like the two calls below |
 | `getOpenCodePluginOptions()` | `Promise<GuestOpenCodePluginOptionsSnapshot>` | Reads the non-secret effective options and `secretsSet` for this extension's `contributes.opencodePlugin`. Requires `features.opencodePluginOptions` and the `opencodePlugin` grant |
 | `setOpenCodePluginOptions(options, update?)` | `Promise<GuestOpenCodePluginOptionsSnapshot>` | Updates this extension's OpenCode plugin options (`{ unset?, replace? }`) and triggers a hot-reload when OpenCode reads OpenChamber's managed config (`applied: true`). Accepts declared fields only. Secret fields are write-only: the answer names them in `secretsSet`, and `replace: true` keeps a stored secret unless `unset` lists it or the update sets it. Requires `features.opencodePluginOptions` and the `opencodePlugin` grant |
@@ -654,6 +654,30 @@ Used by the OpenChamber host and by tools that validate packages. Guests rarely 
 Extra keys are dropped, not forwarded.
 
 In `package.json`, declare the floor inside `openchamber`. In a bare manifest, declare it at the root. OpenChamber checks a valid floor before validating the manifest during install and when applying an update. Update discovery still validates the full manifest first, so an update whose manifest this host refuses is not offered. A host below the floor returns `host-too-old`. Hosts that validate the manifest first can report `invalid-manifest` if they encounter fields they do not support.
+
+#### Extension settings
+
+`contributes.settings` adds sections to the enabled, approved extension's page in Settings → Extensions. It needs no integration or new capability. OpenChamber draws the controls and saves choices immediately and text on blur.
+
+```json
+{
+  "settings": [{
+    "title": "Board",
+    "fields": [
+      { "id": "title", "type": "text", "label": "Board title", "default": "Tasks" },
+      { "id": "view", "type": "select", "label": "View", "options": [
+        { "value": "cards", "label": "Cards" }, { "value": "list", "label": "List" }
+      ], "default": "cards" },
+      { "id": "key", "type": "text", "label": "API key", "secret": true },
+      { "id": "compact", "type": "boolean", "label": "Compact cards", "default": false }
+    ]
+  }]
+}
+```
+
+Declare 1 to 8 sections, 1 to 32 fields each, 64 fields total. A field id matches `^[a-z][a-z0-9-]*$`, up to 64 characters, excluding `constructor` and `prototype`. Ids are unique across sections and `integration.settings`. Titles, labels and option values take 1 to 120 characters. A field can have a `description` of 1 to 500 characters. A select has 1 to 50 distinct values. Its default must match one of them.
+
+`onSettings` and the service's `readSettings()` return strings, including `"true"` and `"false"`. An unset field uses its typed `default` or is absent. Text takes up to 2,000 characters. A secret text field has no default. Leaving it blank keeps the stored value. Only the service can read it. The host stores it in `guest-auth.json` alongside integration credentials.
 
 #### Tool input previews
 

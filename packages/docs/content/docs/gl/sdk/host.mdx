@@ -31,7 +31,7 @@ Non é un callback de montaxe que se executa unha soa vez. Monta a túa UI e rex
 | `surface` | `panel` na barra lateral, `dialog` na xanela de anexar, `page` a pantalla completa, `status` no panel Estado do traballo, `file` como editor de ficheiros en Ficheiros, `block` nun bloque de UI no chat |
 | `item` | para que se abriu esta superficie, ou `null`: o elemento anexado no que premeu o usuario (os mesmos campos que pasaches a `attach`, incluído `data`), unha mensaxe (`kind: "message"`) ou unha sesión (`kind: "session"`) desde unha das accións que declaraches. Unha ligazón que reclames con `contributes.links` dá `kind: "link"`, e o botón de abrir dunha das túas tarxetas de ferramenta dá `kind: "tool"`. Consulta [Accións](/gl/sdk/#accións-comandos-e-a-insignia). |
 | `connection` | `{ connected, account }` para a túa integración |
-| `settings` | os valores dos campos que declaraches en `integration.settings` |
+| `settings` | Campos públicos de `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` ou `desktop`; `coarse` ou `fine`; as marxes da zona segura en px; os px que tapa o teclado en pantalla. Envíase de novo cando cambia algún, por exemplo ao rotar ou co teclado. Os hosts máis antigos omíteno. Consulta [No teléfono](/gl/sdk/#no-teléfono). |
 
 Os tokens de acceso nunca aparecen aquí nin no resultado dunha `request`.
@@ -39,6 +39,8 @@ Os tokens de acceso nunca aparecen aquí nin no resultado dunha `request`.
 `ready.session` e `onSession` tamén ofrecen as lecturas opcionais `context` e `tokens`. `context: { tokens, limit } | null` é o enchido da xanela de contexto despois do último paso do asistente, con `limit: null` cando non se coñece a xanela do modelo. Pasa a ser `null` despois dunha compactación ata a seguinte resposta medida. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` contén o consumo acumulado da sesión. `prompt` inclúe a entrada sen caché máis as lecturas e escrituras de caché, e `cacheHitPercent` é `null` cando non hai tokens de prompt. As dúas lecturas son `null` antes de que se poidan medir; os hosts máis antigos omítenas. Os cambios chegan a través de `onSession`.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` e `onItem` reproducen o último valor se te subscribes tarde e despois seguen disparándose cando cambia.
+
+Declara `contributes.settings` para mostrar opcións en Axustes → Extensións sen integración. Cada sección ten `title` e `fields`. Cada campo ten `id`, `label` e `type`: `text`, `boolean` ou `select` con `options` fixas. `onSettings` devolve cadeas. Só o servizo pode ler o texto con `secret: true`.
 
 `theme.tokens` inclúe `primaryText`, `successText`, `warningText`, `errorText` e `infoText`. Estes campos obrigatorios conteñen cores de texto calculadas polo host para fondos neutros e para os controis tinguidos do UI kit, non recheos sólidos. `applyHostReady` aplícaas en cada instantánea. Consulta [UI kit](/gl/sdk/ui/) para as variables CSS.
 
@@ -382,7 +384,7 @@ Para levar as peticións do axente a outro sitio, como unha app de chat, engade 
 
 `setInstructions` necesita `contributes.instructions` e engade ao que len os axentes, nun cartafol ou, con `null`, en todas partes.
 
-`emit` chega aos teus marcos abertos a través de `host.onServiceEvent`, así que un panel deixa de consultar periodicamente. Non se reproduce nada, polo que un marco que se abre máis tarde le primeiro o estado actual. `readSettings` dálle ao servizo os axustes da integración, incluídos os campos `secret`, e `needsConfiguration` mostra unha mensaxe na tarxeta da extensión.
+`emit` chega aos teus marcos abertos a través de `host.onServiceEvent`, así que un panel deixa de consultar periodicamente. Non se reproduce nada, polo que un marco que se abre máis tarde le primeiro o estado actual. `readSettings` dálle ao servizo os axustes da extensión e da integración, incluídos os campos `secret`, e `needsConfiguration` mostra unha mensaxe na tarxeta da extensión.
 
 ## Funcionar sen que ninguén o pida
 

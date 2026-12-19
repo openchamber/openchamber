@@ -289,7 +289,7 @@ export type {
   AttachMode,
   DeclaredGuestCapability,
   GuestAuthorization,
-  GuestCapability,
+  GuestCapability, GuestSettingField, GuestSettingsSection,
   IntegrationAuth,
   IntegrationContribution,
   IntegrationHost,

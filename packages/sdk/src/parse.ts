@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { OPENCHAMBER_SDK_MANIFEST_API_VERSIONS } from './api-version.ts';
 import { blocksSchema } from './block-contribution-schema.ts';
+import { checkSettingIds, guestSettingsSectionsSchema, integrationSettingSchema } from './settings-schemas.ts';
 import { sourceControlCapabilitiesSchema } from './source-control-capabilities.ts';
 import { GUEST_URL_SCHEMES_MAX, isApprovableOrigin, isAppUrlScheme, isHttpsOrigin } from './external-addresses.ts';
 import { OPENCHAMBER_ENGINE_PATTERN } from './host-version.ts';
@@ -121,29 +122,22 @@ const panelSchema = z.object({
   mobile: z.literal(true).optional(),
 });
 
-const integrationSettingSchema = z.object({
-  id: z.string().trim().regex(PANEL_ID),
-  label: z.string().trim().min(1),
-  secret: z.literal(true).optional(),
-});
+const integrationAccountSchema = z.object({
+  path: z.string().trim().refine(isSafeApiPath),
+  name: z.string().trim().regex(ACCOUNT_NAME),
+}).optional();
 
 const integrationOauthSchema = z.object({
   authorizeUrl: z.string().trim().refine(isHttpsUrl),
   tokenUrl: z.string().trim().refine(isHttpsUrl),
   apiOrigin: z.string().trim().refine(isHttpsOrigin),
   scopes: z.array(z.string().trim().min(1)).optional(),
-  account: z.object({
-    path: z.string().trim().refine(isSafeApiPath),
-    name: z.string().trim().regex(ACCOUNT_NAME),
-  }).optional(),
+  account: integrationAccountSchema,
 });
 
 const integrationTokenSchema = z.object({
   apiOrigin: z.string().trim().refine(isHttpsOrigin),
-  account: z.object({
-    path: z.string().trim().refine(isSafeApiPath),
-    name: z.string().trim().regex(ACCOUNT_NAME),
-  }).optional(),
+  account: integrationAccountSchema,
   scheme: z.enum(['raw', 'bearer', 'basic']).optional(),
   usernameLabel: z.string().trim().min(1).max(64).optional(),
 });
@@ -583,6 +577,7 @@ const contributesSchema = z.object({
   }).refine((section) => section.entry !== undefined || section.source !== undefined)]).optional(),
   capabilities: z.array(z.enum(DECLARED_GUEST_CAPABILITIES)).max(DECLARED_GUEST_CAPABILITIES.length).optional(),
   integration: integrationSchema.optional(),
+  settings: guestSettingsSectionsSchema.optional(),
   service: serviceSchema.optional(),
   filesystem: z.array(
     z.string().max(GUEST_FILESYSTEM_PATTERN_MAX).refine(isGuestFilesystemPattern),
@@ -655,6 +650,7 @@ export const openChamberManifestSchema = z.object({
     openchamber: z.string().trim().regex(OPENCHAMBER_ENGINE_PATTERN),
   }).strict().optional(),
   contributes: contributesSchema.superRefine((contributes, ctx) => {
+    checkSettingIds(contributes, ctx);
     for (const issue of toolRuleIssues(contributes)) ctx.addIssue({ code: 'custom', ...issue });
     const providesSourceControl = contributes.service?.provides?.includes('source-control') === true;
     if (providesSourceControl !== (contributes.sourceControl !== undefined)) {
@@ -1003,6 +999,9 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
     return fail('invalid-waits', issue.code === 'custom' && path === 'contributes.waits'
       ? issue.message
       : `${fieldPath(issue.path)} is invalid: contributes.waits lists 1 to ${GUEST_WAITS_MAX} entries with a unique kebab-case id, a title of 1 to ${GUEST_WAIT_TITLE_MAX} characters, a description of 1 to ${GUEST_WAIT_DESCRIPTION_MAX}, up to ${GUEST_WAIT_PARAMS_MAX} params of type ${GUEST_WAIT_PARAM_TYPES.map((type) => `"${type}"`).join(', ')}, an optional interval of ${WAIT_CHECK_INTERVAL_MIN} to ${WAIT_CHECK_INTERVAL_MAX} ms, and optional stop: true.`);
+  }
+  if (path.startsWith('contributes.settings')) {
+    return fail('invalid-settings', `${fieldPath(issue.path)}: ${issue.message}`);
   }
   if (path.startsWith('contributes.integration')) {
     return fail(

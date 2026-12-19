@@ -77,6 +77,14 @@ results can update the selection without asking the user to leave the page.
 Closing the page or switching to a different main surface still requires
 confirmation.
 
+### Why extension options use the account status store
+
+Extension pages and integration cards share `onSettings`. The status response carries the public values from both, even for an extension without an account. The extension detail page saves one field at a time in order per extension. Secret inputs start empty and use `secretsSet` for the saved placeholder. A save answers without the sign-in callback, so it updates only the settings part of the cached status.
+
+Requests always go to the active host. A host switch fails the edits still queued for the previous one and a toast names each, because sending them later would write to the next host.
+
+`useGuestSettings` passes a frame only values its current declaration allows. A file editor keeps its frame when the package reloads, so the hook also reads the status again for it, and a removed option is gone even when that read fails.
+
 ### Why the keyboard guard uses a private press channel
 
 The outer frame's activation stays fresh for seconds after a click, and a short press can end before the outer frame observes `:active`. The script inserted before any guest script sends timestamps of trusted pointer presses over a private port. The outer frame accepts only the first port from its inner frame and briefly waits for delayed press delivery, since Chromium can report the frame's focus before dispatching the pointer event. The press must still fall inside the time covered by the check. Pointer input goes directly to the guest, including the first click back into it.

@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { ExtensionFoldersSection, ExtensionInstallFolders } from './ExtensionFoldersField';
+import { ExtensionSettings } from './ExtensionSettings';
 import { ExtensionPluginOptionsSection } from './ExtensionPluginOptionsSection';
 import { ExtensionProviderPermissions } from './ExtensionProviderPermissions';
 import { useInstallFolders } from './useInstallFolders';
@@ -209,7 +210,6 @@ const extensionState = (guest: InstalledGuest) => {
   const enabled = guest.enabled !== false;
   const enterpriseBlocked = (guest.enterpriseBlocked?.length ?? 0) > 0;
   const needsApproval = !enterpriseBlocked && guestNeedsApproval(guest);
-  const builtIn = guest.source === 'bundled';
   const statusKey: I18nKey = enterpriseBlocked
     ? 'settings.extensions.status.enterpriseBlocked'
     : needsApproval
@@ -219,15 +219,12 @@ const extensionState = (guest: InstalledGuest) => {
         : 'settings.extensions.status.disabled';
   const statusTone: SettingsCardTone = enterpriseBlocked || needsApproval ? 'warning' : enabled ? 'success' : 'neutral';
   return {
-    enabled,
-    enterpriseBlocked,
-    needsApproval,
-    builtIn,
+    enabled, enterpriseBlocked, needsApproval, builtIn: guest.source === 'bundled',
+    active: enabled && !needsApproval && !enterpriseBlocked,
     canRemove: Boolean(guest.source && guest.source !== 'bundled'),
     sourceUrl: getGuestSourceUrl(guest),
     update: guest.source === 'git' ? guest.update : undefined,
-    statusKey,
-    statusTone,
+    statusKey, statusTone,
   };
 };
 
@@ -343,13 +340,13 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
   const hasPermissions = Boolean(permissions) || Boolean(guest.service);
   const opencodePlugins = useGuestsStore((store) => store.opencodePlugins);
   const [pluginAdded, setPluginAdded] = React.useState<string | null>(null);
-  React.useEffect(() => { setPluginAdded(null); }, [guest.id]);
-  const pluginNotice = openCodePluginNotice({ guest, plugins: opencodePlugins, active: state.enabled && !state.needsApproval && !state.enterpriseBlocked, added: pluginAdded });
+  const pluginNotice = openCodePluginNotice({ guest, plugins: opencodePlugins, active: state.active, added: pluginAdded });
   const hasNotices = state.enterpriseBlocked || state.needsApproval || Boolean(state.update) || pluginNotice !== null;
 
   return (
     <SettingsPageLayout
       title={guest.name}
+      showSaveStatus={Boolean(guest.settings)}
       titleLeading={(
         <>
           <SettingsBackButton label={t('settings.extensions.detail.back')} onClick={onBack} />
@@ -470,6 +467,9 @@ const ExtensionDetail: React.FC<ExtensionHandlers & { guest: InstalledGuest; onB
         ) : null}
       </SettingsSection>
 
+      {guest.settings && state.active ? (
+        <ExtensionSettings key={`settings:${guest.id}:${guest.revision ?? 0}`} guestId={guest.id} sections={guest.settings} disabled={busy} />
+      ) : null}
       <ExtensionFoldersSection guest={guest} busy={busy} />
       <ExtensionPluginOptionsSection key={`${guest.id}:${guest.revision ?? 0}`} guest={guest} disabled={busy || state.enterpriseBlocked} pluginDelivery={opencodePlugins?.delivery ?? null} />
       {hasPermissions ? (
@@ -1109,7 +1109,7 @@ export const ExtensionsPage: React.FC = () => {
   if (selectedGuest) {
     return (
       <>
-        <ExtensionDetail guest={selectedGuest} onBack={() => setSelectedId(null)} {...handlers} />
+        <ExtensionDetail key={`${runtimeKey}:${selectedGuest.id}`} guest={selectedGuest} onBack={() => setSelectedId(null)} {...handlers} />
         {dialogs}
       </>
     );

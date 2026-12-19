@@ -31,7 +31,7 @@ Bu, yalnızca bir kez çalışan bir bağlama callback'i değildir. Arayüzü ve
 | `surface` | şeritte `panel`, iliştirme penceresinde `dialog`, tam ekranda `page`, Çalışma durumu panelinde `status`, Dosyalar içinde dosya düzenleyici olarak `file`, sohbetteki UI bloğunda `block` |
 | `item` | bu yüzeyin ne için açıldığı veya `null`: kullanıcının tıkladığı iliştirilmiş öğe (`attach` çağrısına verdiğiniz alanların aynısı, `data` dahil), tanımladığınız eylemlerden birinden gelen bir mesaj (`kind: "message"`) veya oturum (`kind: "session"`). `contributes.links` ile sahiplendiğiniz bir bağlantı `kind: "link"`, araç kartlarınızdan birinin açma düğmesi ise `kind: "tool"` verir. Bkz. [Eylemler](/tr/sdk/#eylemler-komutlar-ve-rozet). |
 | `connection` | entegrasyonunuz için `{ connected, account }` |
-| `settings` | `integration.settings` içinde tanımladığınız alanların değerleri |
+| `settings` | Herkese açık alanlar: `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` veya `desktop`; `coarse` veya `fine`; px cinsinden güvenli alan boşlukları; ekran klavyesinin kapladığı px. Döndürme veya klavye gibi bir değişiklikte yeniden gönderilir. Eski sunucular bunu göndermez. Bkz. [Telefonda](/tr/sdk/#telefonda). |
 
 Erişim token'ları burada da, `request` sonucunda da asla görünmez.
@@ -39,6 +39,8 @@ Erişim token'ları burada da, `request` sonucunda da asla görünmez.
 `ready.session` ve `onSession` isteğe bağlı `context` ve `tokens` alanlarını da sağlar. `context: { tokens, limit } | null`, son asistan adımından sonra bağlam penceresinin doluluk oranını gösterir; model sınırı bilinmiyorsa `limit` değeri `null` olur. Sıkıştırmadan sonra yeni ölçüme kadar `context` değeri `null` kalır. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null`, oturumun birikimli token kullanımını içerir. `prompt` önbelleksiz girdiyi ve önbellek okuma/yazmalarını kapsar. Prompt tokenı yoksa `cacheHitPercent` değeri `null` olur. Ölçümden önce iki alan da `null` olur; eski host'lar bu alanları içermez. Değişiklikler `onSession` üzerinden bildirilir.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` ve `onItem` geç abone olduğunuzda en son değeri yeniden gönderir, sonra değiştikçe tetiklenmeye devam eder.
+
+Entegrasyon olmadan Ayarlar → Uzantılar altında seçenek göstermek için `contributes.settings` tanımlayın. Her bölümde `title` ve `fields`, her alanda `id`, `label` ve `type` bulunur. Türler `text`, `boolean` ve sabit `options` içeren `select` olabilir. `onSettings` dizeler döndürür. `secret: true` işaretli metni yalnızca hizmet okuyabilir.
 
 `theme.tokens`, `primaryText`, `successText`, `warningText`, `errorText` ve `infoText` alanlarını içerir. Bu zorunlu alanlar, host'un nötr arka planlar ve UI kit'in hafif renkli kontrolleri için hesapladığı metin renklerini taşır; düz renk dolguları için değildir. `applyHostReady` her durum güncellemesinde bunları uygular. CSS değişkenleri için [UI kit](/tr/sdk/ui/) sayfasına bakın.
 
@@ -382,7 +384,7 @@ Ajanın isteklerini başka bir yere, örneğin bir sohbet uygulamasına taşıma
 
 `setInstructions` için `contributes.instructions` gerekir; bu çağrı ajanların okuduklarına tek bir klasörde ya da `null` ile her yerde ekleme yapar.
 
-`emit`, `host.onServiceEvent` üzerinden açık frame'lerinize ulaşır, böylece panelin yoklama yapması gerekmez. Hiçbir şey yeniden gönderilmez, bu yüzden sonradan açılan bir frame önce güncel durumu okur. `readSettings`, servise `secret` alanları dahil entegrasyonun ayarlarını verir; `needsConfiguration` ise eklentinin kartında bir mesaj gösterir.
+`emit`, `host.onServiceEvent` üzerinden açık frame'lerinize ulaşır, böylece panelin yoklama yapması gerekmez. Hiçbir şey yeniden gönderilmez, bu yüzden sonradan açılan bir frame önce güncel durumu okur. `readSettings`, servise `secret` alanları dahil uzantı ve entegrasyon ayarlarını verir; `needsConfiguration` ise eklentinin kartında bir mesaj gösterir.
 
 ## Kimse istemeden çalışma
 

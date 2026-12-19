@@ -31,7 +31,7 @@ To nie jest jednorazowy callback montowania. Zamontuj UI i zarejestruj subskrypc
 | `surface` | `panel` na pasku bocznym, `dialog` w oknie dołączania, `page` na pełnym ekranie, `status` w panelu Stan pracy, `file` jako edytor plików w Files, `block` w bloku UI na czacie |
 | `item` | to, dla czego otwarto tę powierzchnię, albo `null`: dołączony element, który użytkownik kliknął (te same pola, które przekazałeś do `attach`, łącznie z `data`), wiadomość (`kind: "message"`) albo sesja (`kind: "session"`) z jednej z zadeklarowanych przez Ciebie akcji. Link, który przejmujesz przez `contributes.links`, daje `kind: "link"`, a przycisk otwierania jednej z Twoich kart narzędzi daje `kind: "tool"`. Zobacz [Akcje](/pl/sdk/#akcje-polecenia-i-odznaka). |
 | `connection` | `{ connected, account }` dla Twojej integracji |
-| `settings` | wartości pól zadeklarowanych w `integration.settings` |
+| `settings` | Pola publiczne z `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` lub `desktop`; `coarse` lub `fine`; marginesy bezpiecznego obszaru w px; px zasłonięte przez klawiaturę ekranową. Wysyłane ponownie, gdy coś się zmieni, na przykład przy obrocie lub klawiaturze. Starsze hosty go pomijają. Zobacz [Na telefonie](/pl/sdk/#na-telefonie). |
 
 Tokeny dostępu nigdy nie pojawiają się tutaj ani w wyniku `request`.
@@ -39,6 +39,8 @@ Tokeny dostępu nigdy nie pojawiają się tutaj ani w wyniku `request`.
 `ready.session` i `onSession` udostępniają też opcjonalne pola `context` i `tokens`. `context: { tokens, limit } | null` opisuje zajętość okna kontekstu po ostatnim kroku asystenta; `limit` ma wartość `null`, jeśli limit modelu jest nieznany. Po kompakcji `context` pozostaje `null` aż do następnego pomiaru. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` zawiera skumulowane zużycie tokenów sesji. `prompt` obejmuje wejście bez pamięci podręcznej oraz odczyty i zapisy z pamięci podręcznej. Bez tokenów promptu `cacheHitPercent` wynosi `null`. Przed pomiarem obie wartości są `null`; starsze hosty pomijają te pola. Zmiany trafiają przez `onSession`.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` i `onItem` odtwarzają ostatnią wartość, gdy subskrybujesz późno, a potem odpalają się dalej przy każdej zmianie.
+
+Zadeklaruj `contributes.settings`, aby wyświetlić opcje w Ustawienia → Rozszerzenia bez integracji. Każda sekcja ma `title` i `fields`. Każde pole ma `id`, `label` i `type`: `text`, `boolean` lub `select` ze stałymi `options`. `onSettings` zwraca ciągi znaków. Tylko usługa odczyta tekst z `secret: true`.
 
 `theme.tokens` zawiera `primaryText`, `successText`, `warningText`, `errorText` i `infoText`. Te wymagane pola zawierają kolory tekstu obliczone przez hosta dla neutralnych teł i delikatnie zabarwionych kontrolek zestawu UI, nie dla pełnych kolorowych wypełnień. `applyHostReady` stosuje je przy każdym nowym stanie. Zmienne CSS opisuje [zestaw UI](/pl/sdk/ui/).
 
@@ -382,7 +384,7 @@ Aby przenosić żądania agenta gdzie indziej, na przykład do komunikatora, dod
 
 `setInstructions` wymaga `contributes.instructions` i uzupełnia to, co czytają agenci, w jednym folderze albo, z `null`, wszędzie.
 
-`emit` dociera do Twoich otwartych ramek przez `host.onServiceEvent`, więc panel nie musi już odpytywać usługi. Nic nie jest wysyłane ponownie, dlatego ramka otwarta później najpierw odczytuje bieżący stan. `readSettings` daje usłudze ustawienia integracji razem z polami `secret`, a `needsConfiguration` pokazuje komunikat na karcie rozszerzenia.
+`emit` dociera do Twoich otwartych ramek przez `host.onServiceEvent`, więc panel nie musi już odpytywać usługi. Nic nie jest wysyłane ponownie, dlatego ramka otwarta później najpierw odczytuje bieżący stan. `readSettings` daje usłudze ustawienia rozszerzenia i integracji razem z polami `secret`, a `needsConfiguration` pokazuje komunikat na karcie rozszerzenia.
 
 ## Działanie bez niczyjej prośby
 

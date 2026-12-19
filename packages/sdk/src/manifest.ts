@@ -142,6 +142,14 @@ export type GuestToolCard = {
   link?: { label: string; url: string }; open?: { label: string; item: string };
 };
 
+export type GuestSettingField = { id: string; label: string; description?: string } & (
+  | { type: 'text'; secret?: true; default?: string }
+  | { type: 'boolean'; default?: boolean }
+  | { type: 'select'; options: { value: string; label: string }[]; default?: string }
+);
+
+export type GuestSettingsSection = { title: string; fields: GuestSettingField[] };
+
 export type IntegrationSettingField = {
   id: string;
   label: string;
@@ -569,6 +577,7 @@ export type OpenChamberContributes = {
   statusSection?: StatusSectionContribution;
   capabilities?: DeclaredGuestCapability[];
   integration?: IntegrationContribution;
+  settings?: GuestSettingsSection[];
   service?: ServiceContribution;
   filesystem?: string[];
   origins?: string[];

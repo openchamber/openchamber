@@ -26,6 +26,19 @@ const registryWith = ({ hostAccess = true, access } = {}) => {
 };
 
 describe('toGuestAuthResponse', () => {
+  test('changing a secret to a public field cannot publish its saved value', async () => {
+    const stored = { extensionSettings: {
+      key: { secret: true, value: 'hidden' },
+      view: { secret: false, value: 'removed-choice' },
+    } };
+    const status = await toGuestAuthResponse(undefined, stored, null, [{ title: 'Board', fields: [
+      { type: 'text', id: 'key', label: 'Name' },
+      { type: 'select', id: 'view', label: 'View', options: [{ label: 'List', value: 'list' }], default: 'list' },
+    ] }]);
+    expect(status.settings).toEqual({ view: 'list' });
+    expect(status.secretsSet).toEqual([]);
+  });
+
   test('leaves an oauth guest on the stored public slice', async () => {
     const published = await toGuestAuthResponse({
       name: 'GitLab',

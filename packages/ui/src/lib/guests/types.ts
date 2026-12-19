@@ -6,6 +6,7 @@ import type {
   GuestCapability,
   GuestCommandContribution,
   GuestLinkAction,
+  GuestSettingsSection,
   GuestSurfaceDock,
   GuestToolContribution,
   OpenCodePluginOptionField,
@@ -46,6 +47,7 @@ export type InstalledGuest = {
   statusDefaultExpanded?: boolean;
   statusRequiresProject?: boolean;
   integration?: PublicIntegration;
+  settings?: GuestSettingsSection[];
   filesystem?: string[];
   origins?: string[];
   urlSchemes?: string[];

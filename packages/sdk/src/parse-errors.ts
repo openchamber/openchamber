@@ -27,6 +27,7 @@ export type ParseManifestErrorCode =
   | 'invalid-waits'
   | 'invalid-capabilities'
   | 'invalid-integration'
+  | 'invalid-settings'
   | 'invalid-service'
   | 'invalid-filesystem'
   | 'invalid-origins'

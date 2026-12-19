@@ -31,7 +31,7 @@ Het is geen eenmalige callback voor het opbouwen van de interface. Bouw uw UI en
 | `surface` | `panel` in de balk, `dialog` in het bijlagevenster, `page` schermvullend, `status` in Werkstatus, `file` als editor in Bestanden, `block` in een UI-blok in de chat |
 | `item` | waarvoor de weergave werd geopend, of `null`: het aangeklikte gekoppelde item met dezelfde velden als bij `attach`, inclusief `data`, een bericht met `kind: "message"` of een sessie met `kind: "session"` uit een opgegeven actie. Een link die u met `contributes.links` claimt geeft `kind: "link"`, en de openknop van een van uw toolkaarten geeft `kind: "tool"`. Zie [Acties](/nl/sdk/#acties-opdrachten-en-de-badge). |
 | `connection` | `{ connected, account }` voor uw integratie |
-| `settings` | waarden van de velden uit `integration.settings` |
+| `settings` | Openbare velden uit `contributes.settings`, `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` of `desktop`; `coarse` of `fine`; de marges van de veilige zone in px; de px die het schermtoetsenbord bedekt. Wordt opnieuw gestuurd als er iets verandert, zoals bij draaien of het toetsenbord. Oudere hosts laten het weg. Zie [Op de telefoon](/nl/sdk/#op-de-telefoon). |
 
 Toegangstokens verschijnen hier nooit, ook niet in een `request`-resultaat.
@@ -39,6 +39,8 @@ Toegangstokens verschijnen hier nooit, ook niet in een `request`-resultaat.
 `ready.session` en `onSession` bieden ook de optionele velden `context` en `tokens`. `context: { tokens, limit } | null` geeft de vulling van het contextvenster na de laatste assistentstap aan; `limit` is `null` als de modellimiet onbekend is. Na compactie blijft `context` `null` tot een nieuwe meting. `tokens: { prompt, output, reasoning, cacheRead, cacheWrite, cacheHitPercent } | null` bevat de cumulatieve sessietotalen. `prompt` omvat ongecachete invoer en cachelees- en schrijfbewerkingen. `cacheHitPercent` is `null` zonder prompttokens. Beide waarden zijn `null` voordat ze bekend zijn; oudere hosts laten de velden weg. Wijzigingen komen binnen via `onSession`.
 
 `onDirectory`, `onSession`, `onSessionLifecycle`, `onConnection`, `onSettings` en `onItem` geven bij een late aanmelding eerst de recentste waarde door en blijven daarna wijzigingen melden.
+
+Met `contributes.settings` toont u opties onder Instellingen → Extensies zonder integratie. Elke sectie heeft `title` en `fields`. Elk veld heeft `id`, `label` en `type`: `text`, `boolean` of `select` met vaste `options`. `onSettings` geeft tekenreeksen terug. Alleen de service leest tekst met `secret: true`.
 
 `theme.tokens` bevat `primaryText`, `successText`, `warningText`, `errorText` en `infoText`. Deze verplichte velden bevatten door de host berekende tekstkleuren voor neutrale achtergronden en lichtgekleurde UI-kitonderdelen, niet voor volle kleurvlakken. `applyHostReady` past ze bij elke momentopname toe. Zie [UI-kit](/nl/sdk/ui/) voor de CSS-variabelen.
 
@@ -382,7 +384,7 @@ Om de verzoeken van de agent ergens anders heen te brengen, zoals een chat-app, 
 
 `setInstructions` heeft `contributes.instructions` nodig en vult aan wat agents lezen, in één map of, met `null`, overal.
 
-`emit` bereikt uw open frames via `host.onServiceEvent`, zodat een paneel niet meer hoeft te pollen. Niets wordt opnieuw verstuurd, dus een frame dat later opent, leest eerst de huidige status. `readSettings` geeft de service de instellingen van de integratie, inclusief `secret`-velden, en `needsConfiguration` toont een bericht op de kaart van de extensie.
+`emit` bereikt uw open frames via `host.onServiceEvent`, zodat een paneel niet meer hoeft te pollen. Niets wordt opnieuw verstuurd, dus een frame dat later opent, leest eerst de huidige status. `readSettings` geeft de service de instellingen van de extensie en de integratie, inclusief `secret`-velden, en `needsConfiguration` toont een bericht op de kaart van de extensie.
 
 ## Draaien zonder dat iemand erom vraagt
 

@@ -140,13 +140,14 @@ export const saveGuestAccessToken = async (
   }
 };
 
-export const saveGuestSettings = async (
+const writeSettings = async (
   guestId: string,
-  settings: GuestSettings,
+  method: 'PUT' | 'PATCH',
+  settings: GuestSettings | { id: string; value: string; secret: boolean },
 ): Promise<GuestOauthStatus | null> => {
   try {
     return await parseStatus(await runtimeFetch(`/api/guests/${guestId}/settings`, {
-      method: 'PUT',
+      method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(settings),
     }));
@@ -154,6 +155,11 @@ export const saveGuestSettings = async (
     return null;
   }
 };
+
+export const saveGuestSettings = (guestId: string, settings: GuestSettings) => writeSettings(guestId, 'PUT', settings);
+
+export const saveExtensionSetting = (guestId: string, id: string, value: string, secret: boolean) =>
+  writeSettings(guestId, 'PATCH', { id, value, secret });
 
 export const startGuestOauth = async (guestId: string): Promise<string | null> => {
   try {
