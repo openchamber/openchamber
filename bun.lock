@@ -334,7 +334,7 @@
         "heic2any": "^0.0.4",
         "html-to-image": "^1.11.13",
         "http-proxy-middleware": "^3.0.5",
-        "hyparquet": "1.33.0",
+        "hyparquet": "1.35.2",
         "hyparquet-compressors": "1.1.5",
         "katex": "^0.19.0",
         "motion": "^12.23.24",
@@ -511,11 +511,11 @@
     "electron",
   ],
   "patchedDependencies": {
-    "@tanstack/virtual-core@3.22.1": "bun-patches/@tanstack+virtual-core+3.22.1.patch",
     "@codemirror/view@6.44.3": "bun-patches/@codemirror%2Fview@6.44.3.patch",
     "happy-dom@21.0.4": "bun-patches/happy-dom@21.0.4.patch",
     "zod@4.6.7": "bun-patches/zod@4.6.7.patch",
     "streamdown@2.7.1": "bun-patches/streamdown@2.7.1.patch",
+    "@tanstack/virtual-core@3.22.1": "bun-patches/@tanstack+virtual-core+3.22.1.patch",
   },
   "overrides": {
     "@codemirror/autocomplete": "6.20.4",
@@ -2781,7 +2781,7 @@
 
     "https-proxy-agent": ["https-proxy-agent@7.0.6", "", { "dependencies": { "agent-base": "^7.1.2", "debug": "4" } }, "sha512-vK9P5/iUfdl95AI+JVyUuIcVtd4ofvtrOr3HNtM2yxC9bnMbEdp3x01OhQNnjb8IJYi38VlTE3mBXwcfvywuSw=="],
 
-    "hyparquet": ["hyparquet@1.33.0", "", {}, "sha512-8EKLe73vRIMEKVEOe5y+kIzFxo6AvbLvd5ukd7P+yv3RvG0+TZM4qO8imbqxU6zds5pV+OeWRTMwy95mhHUheg=="],
+    "hyparquet": ["hyparquet@1.35.2", "", {}, "sha512-ujMaGyAjBYrwtncVc51/E28vpKoSiAi2Cy6XT6XGb1Ghm2Dn/AIr/za4NOrLz2zMyudS61r9sPHdIbhqzsNr1A=="],
 
     "hyparquet-compressors": ["hyparquet-compressors@1.1.5", "", { "dependencies": { "fzstd": "0.1.1", "hysnappy": "1.1.1" } }, "sha512-l34Dsd9rRxt99WBhZxPagGi54TQgURA2VrMqqOmEByPAlEE1PciAUUZ1QiaSAS/PNDBJ50rcOfrHXGrTaq7MKw=="],
 
