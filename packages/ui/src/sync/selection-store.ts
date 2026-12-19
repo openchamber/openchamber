@@ -35,6 +35,7 @@ type SelectionState = {
   sessionPickedAgents: Map<string, string>
   sessionFollowedAgents: Map<string, string>
   sessionFollowedModels: Map<string, string>
+  sessionQueuedModels: Map<string, string>
   sessionFollowedAgentRevisions: Map<string, number>
   sessionFollowedModelRevisions: Map<string, number>
   sessionAgentModelSelections: Map<string, Map<string, ModelSelection>>
@@ -54,6 +55,7 @@ type SelectionState = {
   followSessionAgent: (sessionId: string, agent: string) => boolean
   isSessionModelSwitched: (sessionId: string, model: string) => boolean
   markSessionModelFollowed: (sessionId: string, model: string) => void
+  markSessionModelQueued: (sessionId: string, model: string) => void
   captureSessionSelectionSentSettlement: (sessionId: string, providerId: string, modelId: string, agent?: string, variant?: string | null, keep?: { model: boolean; agent: boolean }) => () => void
   saveAgentModelForSession: (sessionId: string, agentName: string, providerId: string, modelId: string) => void
   getAgentModelForSession: (sessionId: string, agentName: string) => { providerId: string; modelId: string } | null
@@ -75,6 +77,7 @@ export const useSelectionStore = create<SelectionState>()(
       sessionPickedAgents: new Map(),
       sessionFollowedAgents: new Map(),
       sessionFollowedModels: new Map(),
+      sessionQueuedModels: new Map(),
       sessionFollowedAgentRevisions: new Map(),
       sessionFollowedModelRevisions: new Map(),
       sessionAgentModelSelections: new Map(),
@@ -171,7 +174,7 @@ export const useSelectionStore = create<SelectionState>()(
 
       isSessionModelSwitched: (sessionId, model) => {
         const followed = get().sessionFollowedModels.get(sessionId)
-        return followed !== undefined && followed !== model
+        return followed !== undefined && followed !== model && get().sessionQueuedModels.get(sessionId) !== model
       },
 
       markSessionModelFollowed: (sessionId, model) => set((s) => {
@@ -181,8 +184,15 @@ export const useSelectionStore = create<SelectionState>()(
         followed.set(sessionId, model)
         const revisions = new Map(s.sessionFollowedModelRevisions)
         revisions.set(sessionId, ++followedRevision)
-        return { sessionFollowedModels: followed, sessionFollowedModelRevisions: revisions }
+        if (s.sessionQueuedModels.get(sessionId) !== model) return { sessionFollowedModels: followed, sessionFollowedModelRevisions: revisions }
+        const queued = new Map(s.sessionQueuedModels)
+        queued.delete(sessionId)
+        return { sessionFollowedModels: followed, sessionFollowedModelRevisions: revisions, sessionQueuedModels: queued }
       }),
+
+      markSessionModelQueued: (sessionId, model) => set((s) => ({
+        sessionQueuedModels: new Map(s.sessionQueuedModels).set(sessionId, model),
+      })),
 
       captureSessionSelectionSentSettlement: (sessionId, providerId, modelId, agent, variant, keep) => {
         const modelRevision = get().sessionFollowedModelRevisions.get(sessionId)
@@ -223,6 +233,7 @@ export const useSelectionStore = create<SelectionState>()(
           && !state.sessionPickedAgents.has(sessionId)
           && !state.sessionFollowedAgents.has(sessionId)
           && !state.sessionFollowedModels.has(sessionId)
+          && !state.sessionQueuedModels.has(sessionId)
           && !state.sessionAgentModelSelections.has(sessionId)) return state
         const sessionModelSelections = new Map(state.sessionModelSelections)
         const sessionPickedModels = new Map(state.sessionPickedModels)
@@ -230,6 +241,7 @@ export const useSelectionStore = create<SelectionState>()(
         const sessionPickedAgents = new Map(state.sessionPickedAgents)
         const sessionFollowedAgents = new Map(state.sessionFollowedAgents)
         const sessionFollowedModels = new Map(state.sessionFollowedModels)
+        const sessionQueuedModels = new Map(state.sessionQueuedModels)
         const sessionFollowedAgentRevisions = new Map(state.sessionFollowedAgentRevisions)
         const sessionFollowedModelRevisions = new Map(state.sessionFollowedModelRevisions)
         const sessionAgentModelSelections = new Map(state.sessionAgentModelSelections)
@@ -240,11 +252,12 @@ export const useSelectionStore = create<SelectionState>()(
         sessionPickedAgents.delete(sessionId)
         sessionFollowedAgents.delete(sessionId)
         sessionFollowedModels.delete(sessionId)
+        sessionQueuedModels.delete(sessionId)
         sessionFollowedAgentRevisions.delete(sessionId)
         sessionFollowedModelRevisions.delete(sessionId)
         sessionAgentModelSelections.delete(sessionId)
         agentModelVariantSelections.delete(variantKey)
-        return { sessionModelSelections, sessionPickedModels, sessionAgentSelections, sessionPickedAgents, sessionFollowedAgents, sessionFollowedModels, sessionFollowedAgentRevisions, sessionFollowedModelRevisions, sessionAgentModelSelections, agentModelVariantSelections }
+        return { sessionModelSelections, sessionPickedModels, sessionAgentSelections, sessionPickedAgents, sessionFollowedAgents, sessionFollowedModels, sessionQueuedModels, sessionFollowedAgentRevisions, sessionFollowedModelRevisions, sessionAgentModelSelections, agentModelVariantSelections }
       }),
 
       saveAgentModelVariantForSession: (sessionId, agentName, providerId, modelId, variant) => set((state) => {

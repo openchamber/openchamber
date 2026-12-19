@@ -25,6 +25,7 @@ const sessionB: Session = {
 };
 
 const queued: Array<{ sessionId: string; content: string }> = [];
+const queuedInputs: unknown[] = [];
 const queuedContext: unknown[] = [];
 let releaseFileReads: () => void = () => {};
 let fileReadsPending = false;
@@ -37,6 +38,7 @@ const shownDraft: React.RefObject<ChatDraftIdentity | null> = { current: null };
 const restoredDrafts: Array<{ sessionId: string | null | undefined; text: string }> = [];
 let mentionRead: Promise<void> = Promise.resolve();
 let queueWrite: Promise<void> = Promise.resolve();
+let queueFailure: Error | null = null;
 let dom: ReturnType<typeof installHookTestDom>;
 let root: Root;
 
@@ -92,7 +94,9 @@ function Probe({ session }: { session: Session }) {
             messageQueueTarget: session.target, queueActionScope: { current: null },
             addToQueue: async (target, message) => {
                 await queueWrite;
+                if (queueFailure) throw queueFailure;
                 queued.push({ sessionId: target.sessionId, content: message.content });
+                queuedInputs.push(message);
                 queuedContext.push(...(message.context ?? []));
             },
             popQueuedToInput: async () => {
@@ -104,7 +108,7 @@ function Probe({ session }: { session: Session }) {
             guestCommands: [], readSessionMentionsBeforeSend: async () => true, linkedReferences: [],
             availableSkills: [], referenceLinksIn: () => [], sessionMentionsIn: () => [], rememberSessionMentions: () => {},
         },
-        selection: { currentProviderId: '', currentModelId: '', mailboxTarget: null, currentAgentName: undefined, currentVariant: undefined },
+        selection: { currentProviderId: 'provider', currentModelId: 'model', mailboxTarget: null, currentAgentName: undefined, currentVariant: 'high' },
         mentionAttachments: {
             sanitizeAttachmentsForSend: (attachments) => [...(attachments ?? [])],
             prepareReadOnSendMentions: async () => {
@@ -133,6 +137,7 @@ beforeEach(() => {
     dom = installHookTestDom();
     root = createRoot(dom.container);
     queued.length = 0;
+    queuedInputs.length = 0;
     queuedContext.length = 0;
     sendHandlers.preparationsRef.current.clear();
     sendHandlers.handleSubmitRef.current = async () => {};
@@ -142,6 +147,7 @@ beforeEach(() => {
     restoredDrafts.length = 0;
     mentionRead = Promise.resolve();
     queueWrite = Promise.resolve();
+    queueFailure = null;
     useInputStore.getState().setPendingSyntheticParts(null);
     useHeldQueuedSendStore.setState({ held: {} });
     fileReadsPending = false;
@@ -157,6 +163,24 @@ afterEach(() => {
 });
 
 describe('queueing while picked files are still read', () => {
+    test('queues /compact without capturing a model the composer only displays', async () => {
+        await render({ ...sessionA, text: '/compact' });
+        await queueActions.handleQueueMessage();
+        expect(queuedInputs).toEqual([{
+            action: 'compact',
+            content: '/compact',
+            text: '',
+        }]);
+        expect(composerMessage).toBe('');
+    });
+
+    test('restores /compact when its durable queue write fails', async () => {
+        queueFailure = new Error('queue unavailable');
+        await render({ ...sessionA, text: '/compact' });
+        await queueActions.handleQueueMessage();
+        expect(restoredDrafts).toEqual([{ sessionId: 'ses_a', text: '/compact' }]);
+    });
+
     test('an outage neither waits for an attachment nor admits a queued message', async () => {
         useConnectionRecoveryStore.setState({ actionsUnavailable: true });
         await queueActions.handleQueueMessage();

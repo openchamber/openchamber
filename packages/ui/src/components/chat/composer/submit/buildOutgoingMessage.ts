@@ -33,8 +33,8 @@ export interface QueuedInput {
 }
 
 export const selectComposerQueue = (messages: readonly QueuedMessage[]): readonly QueuedMessage[] =>
-    messages.some((message) => message.scheduledTask)
-        ? messages.filter((message) => !message.scheduledTask)
+    messages.some((message) => message.scheduledTask || message.action)
+        ? messages.filter((message) => !message.scheduledTask && !message.action)
         : messages;
 
 export type ComposerContextReference =

@@ -1764,13 +1764,18 @@ command can leave the queue untouched and delivery can take only part of it.
   draft; a new chat has no folder yet and reads the global prompts. A failed
   read sends nothing and restores the input. Session actions are planned only when
   a session exists, so typing one into a new-session draft stays on the normal
-  send path. A local command is never queued as text: queueing runs it
-  instead. `/fork [text]` (`submit/forkCommand.ts`) forks after the last
+  send path. Queueing runs local commands immediately except `/compact`, which
+  becomes a typed queue action while the session is busy and Follow-up behavior
+  is Queue. It never becomes model text. `/fork [text]`
+  (`submit/forkCommand.ts`) forks after the last
   finished turn (a running turn and its completed steps are skipped and left
   running), opens the fork, and sends the text there; a failed fork restores
   the command, a failed send puts the text into the fork's composer. `/compact`
   switches the session to its main-chat model and reasoning effort selection
-  first when either differs from the session record, then compacts; a failed
+  first when either differs from the session record, then compacts. A queued
+  compaction captures only an explicit unsent model or agent pick, never the
+  model the composer merely displays. It applies a captured pick only after the
+  active turn settles; a failed queue write restores the command, and a failed
   switch compacts nothing and restores the command. An open BTW keeps its own
   model and effort separate: `/compact` still uses the main session's selection.
   An Auto pick leaves the

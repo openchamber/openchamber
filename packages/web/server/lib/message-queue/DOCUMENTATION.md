@@ -100,6 +100,8 @@ reads enforce these invariants without casts or non-null assertions.
 
 - `runtime.ts` — `createMessageQueueRuntime(...)` (state, persistence,
   dispatch loop, event handling).
+- `queued-compact.ts` — typed compact parsing, stable inbox-id persistence,
+  captured-model application and compact dispatch.
 - `routes.ts` — `registerMessageQueueRoutes(app, runtime)`, the HTTP boundary.
 - `enqueue-cancels.ts` — cancels by client key: the cancels that overtook their
   enqueue and the keys already delivered.
@@ -153,8 +155,10 @@ send never re-resolves mutable UI state:
     { kind: 'instruction', text },                       // derived from the text (skill instruction)
     { kind: 'synthetic', text, id? },                    // handed to the composer by another surface; id: a message id it already went out under
   ],
-  sendConfig: { providerID, modelID, agent?, variant?, keepSessionModel?, keepSessionAgent? },  // required
+  sendConfig?: { providerID, modelID, agent?, variant?, keepSessionModel?, keepSessionAgent? }, // required for messages and captured compact picks
   goal?: { objective?, tokenBudget },  // queued with "run as goal" armed
+  action?: 'compact', // typed action; carries no message payload
+  actionSelection?: 'captured', // sendConfig came from an explicit unsent pick
   syntheticIds?   // minted by the first delivery attempt, one per record admitted ahead of the message
   skillInstructions? // [{ id, names }], one per set of skill names admitted together; queue file only
 }
@@ -165,6 +169,34 @@ is queued so it belongs to this message and no other. `objective` is present
 only when the arming flow supplied its own (the plan flow); otherwise the
 delivered `text` is the objective. A goal needs message text. Snapshots keep
 `goal`, so the queue row can show it.
+
+A compact action carries `actionSelection: "captured"` with a concrete
+main-chat model and variant only for an explicit unsent pick. A model merely
+displayed from the session, and Auto, omit both fields. The dispatcher waits
+for idle, applies only a captured selection, then calls OpenCode's compact route with `delivery: "queue"`
+to preserve the next-boundary contract if another turn starts in the gap. It
+never resolves `/compact` as a slash command or prompt. Dispatch failure keeps
+the persisted action and its stable OpenCode inbox id, then uses the ordinary
+retry backoff; Remove cancels it before dispatch.
+
+The inbox id is saved before the first request, so an action that already has
+one may have been admitted, also by a server that stopped before the answer. A
+retry asks OpenCode first (`GET .../inbox`, then `GET .../message/:id`,
+in that order because a compaction that starts in between moves from the inbox
+to the history): a
+compaction found under that id settles the row with no model switch and no
+post, and arms the next item, because the idle event of that compaction may
+have passed already. When neither read has it, the retry posts under the same
+id. When a read fails, nothing is posted and the check backs off; the tenth
+failed attempt drops the action so later messages go out.
+
+### Why a compaction is looked up and not just posted again
+
+OpenCode answers a repeated prompt or synthetic id with the first record, but
+refuses a compaction id with `409` once that compaction left the inbox.
+Posting again would switch the session back to the captured model and then
+fail forever, holding every later message.
+Take and bulk Send leave actions in the queue.
 
 The server is a courier for `context`: it validates the shape (a kind it
 knows, a `metadata` object on `context` entries) and delivers each entry as a

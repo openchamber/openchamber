@@ -86,6 +86,22 @@ describe("message queue runtime ownership", () => {
 })
 
 describe("in-flight queued sends", () => {
+  test("manual take sends ordinary messages and leaves typed actions queued in order", async () => {
+    const target = createMessageQueueTarget("session-1", "/repo", "runtime-a")!
+    const store = useMessageQueueStore.getState()
+    await store.addToQueue(target, { content: "first" })
+    await store.addToQueue(target, { action: 'compact', content: '/compact', text: '' })
+    await store.addToQueue(target, { content: "second" })
+    const compact = store.getQueueForTarget(target)[1]
+
+    const taken = await store.takeForSend(target)
+
+    expect(taken.map((message) => message.content)).toEqual(["first", "second"])
+    expect(store.getQueueForTarget(target).map((message) => message.content)).toEqual(['/compact'])
+    expect(await store.takeForSend(target, compact.id)).toEqual([])
+    expect(store.getQueueForTarget(target).map((message) => message.content)).toEqual(['/compact'])
+  })
+
   test("hides a dispatched message from the sendable queue but keeps it visible", () => {
     const target = createMessageQueueTarget("session-1", "/repo", "runtime-a")!
     const store = useMessageQueueStore.getState()

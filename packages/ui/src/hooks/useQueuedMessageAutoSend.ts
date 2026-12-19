@@ -17,6 +17,8 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { createInputHistorySubmission } from '@/stores/useInputHistoryStore';
 import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
+import * as sessionActions from '@/sync/session-actions';
+import { isCompactionAdmitted } from '@/lib/opencode/queued-compaction';
 
 type SessionStatusType = 'idle' | 'busy' | 'retry';
 
@@ -93,10 +95,44 @@ export const buildQueuedAutoSendPayload = (queue: QueuedMessage[]) => {
     additionalParts: queuedContextToParts(queued.context ?? []),
     sendConfig: queued.sendConfig,
     goal: queued.goal ?? null,
+    action: queued.action,
+    actionId: queued.actionId,
+    actionSelection: queued.actionSelection,
   };
 };
 
 type QueuedAutoSendPayload = NonNullable<ReturnType<typeof buildQueuedAutoSendPayload>>;
+
+export const runQueuedAutoSendAction = (
+  target: MessageQueueTarget,
+  payload: QueuedAutoSendPayload,
+  requestLeaving: () => Promise<void>,
+  compact: typeof sessionActions.compactSession = sessionActions.compactSession,
+) => {
+  if (payload.action !== 'compact') return null;
+  if (target.runtimeKey !== getRuntimeKey()) throw new Error('Queued compaction belongs to another runtime');
+  if (payload.actionSelection === 'captured' && !(payload.sendConfig?.providerID && payload.sendConfig.modelID)) {
+    throw new Error('Queued compaction lost its captured model selection');
+  }
+  const selection = payload.sendConfig?.providerID && payload.sendConfig.modelID ? {
+    providerID: payload.sendConfig.providerID,
+    modelID: payload.sendConfig.modelID,
+    variant: payload.sendConfig.variant,
+  } : null;
+  if (!payload.actionId) throw new Error('Queued compaction has no stable inbox id');
+  return compact(target.sessionId, selection, target.directory, {
+    id: payload.actionId, mode: 'queue', selection: payload.actionSelection, requestLeaving,
+  });
+};
+
+const heldCompactionWasAdmitted = async (target: MessageQueueTarget, { action, actionId }: QueuedAutoSendPayload): Promise<boolean> => {
+  if (action !== 'compact' || !actionId || target.runtimeKey !== getRuntimeKey()) return false;
+  return isCompactionAdmitted(target.sessionId, actionId, target.directory).catch((error) => {
+    console.warn('[queue] could not check a queued compaction:', error);
+    return false;
+  });
+};
+
 type ResolvedQueuedSendConfig = {
   providerID: string;
   modelID: string;
@@ -294,7 +330,7 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
           const resolved = captured?.providerID && captured?.modelID
             ? captured
             : resolveSessionSendConfig(sessionId);
-          if (!resolved.providerID || !resolved.modelID) {
+          if (payload.action !== 'compact' && (!resolved.providerID || !resolved.modelID)) {
             retryScheduler.schedule(Date.now() + AUTO_SEND_RETRY_BASE_DELAY_MS);
             return;
           }
@@ -309,7 +345,10 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
             held.removeFromQueue(location, payload.queuedMessageId);
             continue;
           }
-          if (claim.kind === 'held') continue;
+          if (claim.kind === 'held') {
+            if (await heldCompactionWasAdmitted(target, payload)) held.removeFromQueue(held.locateQueuedMessage(target, payload.queuedMessageId), payload.queuedMessageId);
+            continue;
+          }
           if (claim.kind === 'attempting') {
             retryScheduler.schedule(Date.now() + AUTO_SEND_RETRY_BASE_DELAY_MS);
             return;
@@ -323,21 +362,27 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
           sendingId = payload.queuedMessageId;
           held.markSending(target, payload.queuedMessageId);
           let requestLeft = false;
+          const requestLeaving = async () => {
+            await claim.dispatched();
+            requestLeft = true;
+          };
           try {
-            await sendQueuedAutoSendPayload(target, payload, {
-              providerID: resolved.providerID,
-              modelID: resolved.modelID,
-              agent: resolved.agent,
-              variant: resolved.variant,
-              keepSessionModel: resolved !== captured || captured?.keepSessionModel === true,
-              keepSessionAgent: resolved !== captured || captured?.keepSessionAgent === true,
-            }, {
-              ...claim,
-              requestLeaving: async () => {
-                await claim.dispatched();
-                requestLeft = true;
-              },
-            });
+            if (payload.action === 'compact') {
+              await runQueuedAutoSendAction(target, payload, requestLeaving);
+            } else {
+              if (!resolved.providerID || !resolved.modelID) throw new Error('Queued message has no model selection');
+              await sendQueuedAutoSendPayload(target, payload, {
+                providerID: resolved.providerID,
+                modelID: resolved.modelID,
+                agent: resolved.agent,
+                variant: resolved.variant,
+                keepSessionModel: resolved !== captured || captured?.keepSessionModel === true,
+                keepSessionAgent: resolved !== captured || captured?.keepSessionAgent === true,
+              }, {
+                ...claim,
+                requestLeaving,
+              });
+            }
           } catch (error) {
             const status = getErrorStatus(error);
             const refused = (error instanceof Error && isDefiniteTransportFailure(error))

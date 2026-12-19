@@ -1418,8 +1418,8 @@ class OpencodeService {
     await call("session.revert.commit", () => this.clientFor(directory).session.revert.commit({ sessionID: sessionId }))
   }
 
-  async compactSession(sessionId: string, directory?: string | null): Promise<void> {
-    await call("session.compact", () => this.clientFor(directory).session.compact({ sessionID: sessionId }))
+  async compactSession(sessionId: string, directory?: string | null, options?: { id?: string; delivery?: 'steer' | 'queue' }): Promise<void> {
+    await call("session.compact", () => this.clientFor(directory).session.compact({ sessionID: sessionId, ...options }))
   }
 
   async forkSession(sessionId: string, options?: { before?: string; directory?: string | null }): Promise<Session> {
