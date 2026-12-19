@@ -5,7 +5,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { getMarkdownProcessingOptions } from '../markdown/streamdownPlugins';
 import { uiBlockKey } from './answer';
 import {
-  askingTitle, asksSomethingOf, NO_EXTENSION_BLOCKS, parseUiBlock,
+  askingTitle, asksSomethingOf, blockSummary, NO_EXTENSION_BLOCKS, parseUiBlock,
   type ExtensionBlocks, type UiBlockParse,
 } from './catalog';
 import { fenceReplyUiBlocks, mayHoldUiBlock, replyUiBlockProgram } from './taggedBlocks';
@@ -38,6 +38,31 @@ export function replyBlocksIn(text: string): ReplyBlockSource[] {
   };
   visit(transcriptTree(fenceReplyUiBlocks(text)));
   return blocks;
+}
+
+export function readableReplyText(text: string): string {
+  if (!mayHoldUiBlock(text)) return text;
+  const markdown = fenceReplyUiBlocks(text);
+  const summaries: string[] = [];
+  let prose = '';
+  let hasProse = false;
+  let cursor = 0;
+  const visit = (node: Nodes) => {
+    if (node.type === 'code' && (node.lang === 'openui-lang' || (!node.lang && mayHoldUiBlock(node.value)))) {
+      const parsed = parseUiBlock(replyUiBlockProgram(node.value, node.meta), true, true);
+      if (node.lang || parsed.kind === 'ready') {
+        prose += markdown.slice(cursor, node.position?.start.offset);
+        cursor = node.position?.end.offset ?? cursor;
+        if (parsed.kind === 'ready') summaries.push(blockSummary(parsed.root));
+        return;
+      }
+    }
+    if ('value' in node && node.value.trim()) hasProse = true;
+    if ('children' in node) for (const child of node.children) visit(child);
+  };
+  visit(transcriptTree(markdown));
+  if (cursor === 0) return text;
+  return hasProse ? (prose + markdown.slice(cursor)).trim() : summaries.filter(Boolean).join(' · ');
 }
 
 export type ReplyCatalog = { state: 'ready'; blocks: ExtensionBlocks } | { state: 'checking' | 'unknown' };

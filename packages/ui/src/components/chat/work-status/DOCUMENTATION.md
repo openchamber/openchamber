@@ -36,7 +36,8 @@ own data fetching and reconciliation; Work status owns its column width.
   cannot unlink an item.
 - Pinned-message selectors retain only pinned text. Selecting the entire parts
   map would redraw on every stream update and retain evicted transcript parts
-  through render closures.
+  through render closures. They return the text as written; its readable form is
+  made outside the selector, so a stream update never parses a pinned block again.
 - Repository readouts use the Git tab's selected nested repository while
   navigation stays keyed to the project root. Project ownership uses the shared
   worktree-aware resolver because worktrees can sit beside their project.

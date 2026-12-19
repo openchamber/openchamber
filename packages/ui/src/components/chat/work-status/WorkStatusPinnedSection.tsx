@@ -12,6 +12,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { WorkStatusRow, WorkStatusSection } from './WorkStatusPrimitives';
+import { readableReplyText } from '../uiBlocks/replyBlocks';
 import { useLeaveWorkStatus } from './leaveWorkStatus';
 import { useReportWorkStatusPresence } from './presenceContext';
 import type { State } from '@/sync/types';
@@ -27,8 +28,11 @@ const firstText = (parts: readonly Part[] | undefined, sessionID?: string, messa
       && (!sessionID || part.sessionID === sessionID)
       && (!messageID || part.messageID === messageID),
   )?.text;
-  if (!text) return null;
-  const plain = text
+  return text?.trim() ? text : null;
+};
+
+const rowText = (text: string): string | null => {
+  const plain = readableReplyText(text)
     .replace(/^\s*(`{3,}|~{3,})[^\n]*$/gm, '')
     .replace(/^\s*(>\s*)+/gm, '')
     .replace(/^\s*#{1,6}\s+/gm, '')
@@ -80,7 +84,10 @@ export const WorkStatusPinnedSection: React.FC<Props> = ({ sessionId, directory 
   }, [directory, fetchKey, sessionId, unresolvedKey]);
 
   const pinned = React.useMemo(
-    () => entries.map((entry, index) => ({ id: entry.id, text: loadedTexts[index] ?? fetchedTexts?.get(entry.id) ?? null })),
+    () => entries.map((entry, index) => {
+      const text = loadedTexts[index] ?? fetchedTexts?.get(entry.id);
+      return { id: entry.id, text: text ? rowText(text) : null };
+    }),
     [entries, fetchedTexts, loadedTexts],
   );
 

@@ -1,4 +1,4 @@
-import { askingTitle, blockQuestions, NO_EXTENSION_BLOCKS, parseUiBlock } from '../../uiBlocks/catalog';
+import { askedQuestion, NO_EXTENSION_BLOCKS, parseUiBlock } from '../../uiBlocks/catalog';
 import { judgeReplyBlock, type ReplyBlockSource, type ReplyBlockVerdict, type ReplyCatalog } from '../../uiBlocks/replyBlocks';
 import type { DecisionScan, ScanSnapshot, ScanStatus } from './scan';
 
@@ -43,7 +43,7 @@ const answerKey = (record: { messageId: string; block: string }): string => `${r
 const pageUiTitle = (ui: string, catalog: ReplyCatalog): string | null => {
   const blocks = catalog.state === 'ready' ? catalog.blocks : NO_EXTENSION_BLOCKS;
   const parsed = parseUiBlock(ui, true, true, blocks);
-  return parsed.kind === 'ready' ? askingTitle(parsed.root, blocks) ?? blockQuestions(parsed.root)[0] ?? null : null;
+  return parsed.kind === 'ready' ? askedQuestion(parsed.root, blocks) : null;
 };
 
 const hiddenIds = (scan: ScanSnapshot): ReadonlySet<string> => {

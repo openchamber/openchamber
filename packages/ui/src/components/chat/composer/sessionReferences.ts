@@ -4,6 +4,7 @@ import type { Message, Part, Session } from '@/lib/opencode/model';
 import { findBareSessionIds, findSessionLinks, sessionLinkKey, type SessionLinkTarget } from '@/lib/sessionLinks';
 import { ensureGlobalSessionsLoaded, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 
+import { readableReplyText } from '../uiBlocks/replyBlocks';
 import type { ComposerContextReference } from './submit/buildOutgoingMessage';
 
 export type SessionReference = Extract<ComposerContextReference, { kind: 'session' | 'session-message' }>;
@@ -35,7 +36,7 @@ export const sessionMessageReference = (
 ): SessionReference | null => {
     const text = messageText(message.parts);
     if (!text) return null;
-    const excerpt = text.replace(/\s+/g, ' ').trim();
+    const excerpt = (readableReplyText(text) || text).replace(/\s+/g, ' ').trim();
     return {
         kind: 'session-message',
         sessionId: session.id,

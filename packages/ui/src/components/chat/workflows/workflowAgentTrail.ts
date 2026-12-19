@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { describeTool, toolCallText } from '@/components/chat/work-status/subagentActivity';
+import { readableReplyText } from '@/components/chat/uiBlocks/replyBlocks';
 import type { Message, Part } from '@/lib/opencode/model';
 import { useDirectorySync } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
@@ -28,8 +29,8 @@ const readTrail = (messages: readonly Message[] | undefined, parts: State['part'
       if (part.type === 'tool' && calls.length < limit) {
         calls.push({ text: toolCallText(describeTool(part)), running: part.state.status === 'running' || part.state.status === 'pending' });
       } else if (withText && text === null && part.type === 'text' && part.text.trim()) {
-        const trimmed = part.text.trim();
-        text = trimmed.length > TEXT_EXCERPT ? `…${trimmed.slice(-TEXT_EXCERPT)}` : trimmed;
+        const trimmed = readableReplyText(part.text).trim();
+        if (trimmed) text = trimmed.length > TEXT_EXCERPT ? `…${trimmed.slice(-TEXT_EXCERPT)}` : trimmed;
       }
     }
   }

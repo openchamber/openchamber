@@ -30,6 +30,14 @@ describe('session references', () => {
     expect(sessionMessageReference({ id: 'ses_a', title: 't' }, { info: { id: 'msg_a', role: 'user' }, parts: [tool] })).toBeNull();
   });
 
+  test('a linked decision card shows its question on the chip and goes to the agent as written', () => {
+    const card = '```openui-lang\nroot = Stack([q])\nq = Card("Which rules win?", [Button("New")])\n```';
+    const reference = sessionMessageReference({ id: 'ses_a', title: 'Rules' }, { info: { id: 'msg_a', role: 'assistant' }, parts: [text(card)] });
+    if (reference?.kind !== 'session-message') throw new Error('expected a message reference');
+    expect(sessionMentionChip(reference).label).toBe('Which rules win?');
+    expect(reference.contextText.endsWith(card)).toBe(true);
+  });
+
   test('the text decides what goes: each mention once, in order, and what is not resolved yet', () => {
     const resolved = new Map([['ses_a:', sessionReference({ id: 'ses_a', title: 'A' })]]);
     const found = sessionReferencesInText(
