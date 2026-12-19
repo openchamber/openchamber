@@ -5,7 +5,7 @@ import { minDurationShineTextStates } from "../../src/ui/min-duration-shine-text
 
 export function MinDurationShineTextFixture() {
   return (
-    <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
+    <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-[16px] leading-6 text-foreground">
       {minDurationShineTextStates.map(({ id, width, direction, props }) => (
         <View testID={`${id}-frame`} style={{ width, direction }}>
           <MinDurationShineText testID={id} {...props} children={<Text>{props.children}</Text>} />
