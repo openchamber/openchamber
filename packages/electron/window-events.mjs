@@ -19,7 +19,7 @@ function attachWindowTransparency(window, desktop) {
   const directory = addonDirectory(app);
   const enabled = readSettingsRoot().desktopWindowTransparency !== false;
   const apply = supportsAcrylic()
-    ? attachWindowsAcrylic(window, desktop, enabled)
+    ? attachWindowsAcrylic(window, enabled)
     : attachMacVibrancy(window, directory, isLocalSender, log, enabled);
   const contents = window.webContents;
   backdrops.set(window, apply);
