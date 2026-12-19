@@ -218,6 +218,9 @@ ordinary feature requests continue to resolve the active runtime at call time.
 
 ### Why compaction checks runtime ownership after switching the model
 
+`compact-session.ts` owns manual and queued compaction model reconciliation;
+`session-actions.ts` re-exports its stable action entrypoint.
+
 Manual compaction captures the runtime instance before reconciling the composer's
 model pick. If that instance changes while the model switch is pending, the action
 rejects before compacting. The shared client resolves the active server at call

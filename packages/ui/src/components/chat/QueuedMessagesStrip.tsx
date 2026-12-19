@@ -98,7 +98,7 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
             {capturedAgentName && capturedAgentName !== composerAgentName ? (
                 <QueuedMessageAgentBadge agentName={capturedAgentName} />
             ) : null}
-            {!message.scheduledTask && onEdit && onSend ? (
+            {!message.scheduledTask && !message.action && onEdit && onSend ? (
                 <>
                     <Tooltip>
                         <TooltipTrigger asChild>

@@ -343,6 +343,20 @@ describe("server-owned message queue", () => {
     expect(entries()).toHaveLength(1);
   });
 
+  test("accepted compact action never enters input history", async () => {
+    const historyTarget = { runtimeKey: 'runtime-a', directory: '/repo', sessionId: 'history-compact' };
+    respond = () => json({ revision: 103, session: { ...session([]), sessionId: historyTarget.sessionId }, itemId: 'compact-item' });
+
+    await useMessageQueueStore.getState().addToQueue(historyTarget, {
+      action: 'compact', content: '/compact', text: '',
+    });
+
+    expect(selectInputHistoryEntries({ ...useInputHistoryStore.getState(), scope: 'session' }, historyTarget)).toEqual([]);
+    expect(calls[0]?.body.item).toEqual({
+      action: 'compact', content: '/compact', text: '', attachments: [], context: [],
+    });
+  });
+
   test("queue acceptance records the captured owner after the active runtime changes", async () => {
     const historyTarget = { runtimeKey: 'runtime-a', directory: '/original', sessionId: 'history-runtime-switch' };
     respond = () => {

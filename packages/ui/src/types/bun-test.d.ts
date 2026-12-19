@@ -52,6 +52,7 @@ declare module "bun:test" {
     mock: { calls: Parameters<T>[] };
     mockImplementation(fn: T): Spy<T>;
     mockImplementationOnce(fn: T): Spy<T>;
+    mockReturnValue(value: ReturnType<T>): Spy<T>;
     mockResolvedValue(value: Awaited<ReturnType<T>>): Spy<T>;
     mockResolvedValueOnce(value: Awaited<ReturnType<T>>): Spy<T>;
     mockRejectedValue(value: Error): Spy<T>;

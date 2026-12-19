@@ -15,6 +15,7 @@ type ClientCall = {
   method: "switchModel" | "compact"
   directory?: string | null
   model?: ModelSelection
+  options?: { id?: string; delivery?: 'steer' | 'queue' }
 }
 
 const sessionOn = (model: ModelRef): Session => ({
@@ -47,8 +48,8 @@ beforeEach(() => {
     calls.push({ method: "switchModel", model, directory })
     if (switchError) throw switchError
   })
-  spyOn(opencodeClient, "compactSession").mockImplementation(async (_id, directory) => {
-    calls.push({ method: "compact", directory })
+  spyOn(opencodeClient, "compactSession").mockImplementation(async (_id, directory, options) => {
+    calls.push({ method: "compact", directory, ...(options && { options }) })
   })
   // The server holds what the sync store holds.
   spyOn(opencodeClient, "getSession").mockImplementation(async (id) => {
@@ -217,4 +218,33 @@ describe("compactSession", () => {
 
     expect(calls).toEqual([{ method: "compact", directory: DIRECTORY }])
   })
+
+  test("passes a stable id and queue delivery for deferred compaction", async () => {
+    await compactSession(SESSION_ID, null, DIRECTORY, { id: 'msg_00000000compact', mode: 'queue' })
+
+    expect(calls).toEqual([{
+      method: "compact", directory: DIRECTORY,
+      options: { id: 'msg_00000000compact', delivery: 'queue' },
+    }])
+  })
+
+  for (const livePick of ['different', 'none'] as const) {
+    test(`a captured queued model overrides a ${livePick} live picker selection`, async () => {
+      if (livePick === 'different') useSelectionStore.getState().pickSessionModel(SESSION_ID, "provider", "model-c")
+      await compactSession(
+        SESSION_ID,
+        { providerID: "provider", modelID: "model-b", variant: "high" },
+        DIRECTORY,
+        { id: 'msg_00000000captured', mode: 'queue', selection: 'captured' },
+      )
+
+      expect(calls).toEqual([
+        { method: "switchModel", model: { providerID: "provider", id: "model-b", variant: "high" }, directory: DIRECTORY },
+        {
+          method: "compact", directory: DIRECTORY,
+          options: { id: 'msg_00000000captured', delivery: 'queue' },
+        },
+      ])
+    })
+  }
 })

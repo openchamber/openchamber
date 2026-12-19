@@ -43,11 +43,23 @@ const serverItemBaseSchema = z.object({
     sendConfig: serverSendConfigSchema,
     goal: serverGoalSchema.optional(),
 });
+const serverCompactCurrentItemSchema = serverItemBaseSchema.extend({
+    action: z.literal('compact'),
+    actionSelection: z.never().optional(),
+    sendConfig: serverSendConfigSchema.partial(),
+});
+const serverCompactCapturedItemSchema = serverItemBaseSchema.extend({
+    action: z.literal('compact'),
+    actionSelection: z.literal('captured'),
+    sendConfig: serverSendConfigSchema,
+});
 
 const scheduledTaskSchema = z.object({
     projectId: z.string().min(1), taskId: z.string().min(1),
 });
 const serverItemSchema = z.union([
+    serverCompactCapturedItemSchema,
+    serverCompactCurrentItemSchema,
     serverItemBaseSchema.extend({ scheduledTask: scheduledTaskSchema, sendConfig: serverSendConfigSchema.partial() }),
     serverItemBaseSchema,
 ]);

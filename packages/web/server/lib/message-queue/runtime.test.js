@@ -57,6 +57,13 @@ const createOpenCode = () => {
     commandsAfterActivation: null,
     // Sees each POST body before the fake answers, so a test can stage the next failure.
     onPost: null,
+    // Compactions by inbox id. As OpenCode, a repeated id is refused once the compaction left the inbox.
+    pendingCompactions: new Set(),
+    recordedCompactions: new Set(),
+    compactions: 0,
+    // Runs the next compaction and drops its response.
+    loseCompactResponse: false,
+    failCompactLookup: false,
   };
   // v2 wraps `/api/*` payloads in `{ location, data }`; a message page is
   // `{ data, cursor }` and lists newest first.
@@ -88,6 +95,23 @@ const createOpenCode = () => {
       state.sent.push({ path: pathname });
       state.revert = null;
       return new Response(null, { status: 204 });
+    }
+    if (pathname.endsWith('/inbox')) {
+      if (state.failCompactLookup) return new Response('boom', { status: 500 });
+      return Response.json({ data: [...state.pendingCompactions].map((id) => ({ id, type: 'compaction' })) });
+    }
+    if (pathname.includes('/message/')) {
+      const id = pathname.split('/').at(-1);
+      return state.recordedCompactions.has(id) ? Response.json({ data: { id, type: 'compaction' } }) : Response.json({ _tag: 'MessageNotFoundError' }, { status: 404 });
+    }
+    if (method === 'POST' && pathname.endsWith('/compact')) {
+      const body = JSON.parse(init.body);
+      state.sent.push({ path: pathname, body });
+      if (state.recordedCompactions.has(body.id)) return Response.json({ _tag: 'ConflictError', resource: body.id }, { status: 409 });
+      state.compactions += 1;
+      state.recordedCompactions.add(body.id);
+      if (state.loseCompactResponse) throw new TypeError('fetch failed');
+      return Response.json({ data: { id: body.id, type: 'compaction' } });
     }
     if (pathname.endsWith('/message')) return Response.json({ data: state.tail, cursor: {} });
     if (pathname === '/api/command') return wrapped(state.commands);
@@ -613,6 +637,134 @@ describe('scheduled task items', () => {
 });
 
 describe('queued model', () => {
+  it('keeps a queued compaction off the active turn and applies its captured model at the idle boundary', async () => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    openCode.state.active = { [SESSION]: { type: 'running' } };
+    await runtime.enqueue(SESSION, DIRECTORY, item({
+      action: 'compact', content: '/compact', text: '',
+      actionSelection: 'captured',
+      sendConfig: { providerID: 'openai', modelID: 'gpt-picked', variant: 'high' },
+    }));
+    await settle();
+    expect(openCode.state.switched).toEqual([]);
+    expect(openCode.state.sent).toEqual([]);
+
+    openCode.state.active = {};
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toEqual([]));
+    expect(openCode.state.switched).toEqual([{
+      path: `/api/session/${SESSION}/model`,
+      body: { model: { providerID: 'openai', id: 'gpt-picked', variant: 'high' } },
+    }]);
+    expect(openCode.state.sent).toEqual([{
+      path: `/api/session/${SESSION}/compact`, body: { id: expect.stringMatching(/^msg_/), delivery: 'queue' },
+    }]);
+  });
+
+  it('keeps the session model another client selected while a displayed-only compact waits', async () => {
+    const { runtime, openCode, emit } = createRuntime();
+    runtime.start();
+    openCode.state.active = { [SESSION]: { type: 'running' } };
+    await runtime.enqueue(SESSION, DIRECTORY, item({
+      action: 'compact', content: '/compact', text: '', sendConfig: undefined,
+    }));
+    // Another client changes the session from A to B while this action waits.
+    openCode.state.active = {};
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toEqual([]));
+
+    expect(openCode.state.switched).toEqual([]);
+    expect(openCode.state.sent).toEqual([{
+      path: `/api/session/${SESSION}/compact`,
+      body: { id: expect.stringMatching(/^msg_/), delivery: 'queue' },
+    }]);
+  });
+
+  it('restores a queued compaction after restart and retries with the same persisted action id', async () => {
+    const dataDir = makeDataDir();
+    const first = createRuntime({ dataDir });
+    first.openCode.state.active = { [SESSION]: { type: 'running' } };
+    await first.runtime.enqueue(SESSION, DIRECTORY, item({ action: 'compact', content: '/compact', text: '', sendConfig: undefined }));
+    await first.runtime.flush();
+    first.runtime.stop();
+
+    const compactBodies = [];
+    const second = createRuntime({ dataDir, retryDelayMs: () => 60_000 });
+    second.openCode.state.onPost = (pathname, body) => {
+      if (pathname.endsWith('/compact')) compactBodies.push(body);
+    };
+    second.openCode.state.failNext = /\/compact$/;
+    second.runtime.start();
+    second.connect();
+    await vi.waitFor(() => expect(compactBodies).toHaveLength(1));
+    expect(second.runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
+    expect(second.openCode.state.sent).toEqual([]);
+
+    second.connect();
+    await vi.waitFor(() => expect(compactBodies).toHaveLength(2));
+    await vi.waitFor(() => expect(second.runtime.sessionSnapshot(SESSION).items).toEqual([]));
+    expect(compactBodies[0].id).toMatch(/^msg_/);
+    expect(compactBodies[1]).toEqual(compactBodies[0]);
+    expect(second.openCode.state.sent).toEqual([{ path: `/api/session/${SESSION}/compact`, body: { id: expect.stringMatching(/^msg_/), delivery: 'queue' } }]);
+    expect(second.openCode.state.sent.every((entry) => !entry.path.endsWith('/prompt') && !entry.path.endsWith('/command'))).toBe(true);
+    second.runtime.stop();
+  });
+
+  const capturedCompact = () => item({
+    action: 'compact', actionSelection: 'captured', content: '/compact', text: '',
+    sendConfig: { providerID: 'openai', modelID: 'gpt-picked', variant: 'high' },
+  });
+
+  it('settles a compaction that ran while its response was lost, then sends the next message', async () => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 5 });
+    runtime.start();
+    openCode.state.loseCompactResponse = true;
+    await runtime.enqueue(SESSION, DIRECTORY, capturedCompact());
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toEqual([]));
+    expect(openCode.state.compactions).toBe(1);
+    expect(openCode.state.sent.map(({ path: sentPath }) => sentPath.split('/').at(-1))).toEqual(['compact', 'prompt']);
+    expect(openCode.state.switched.filter(({ body }) => body.model?.id === 'gpt-picked')).toHaveLength(1);
+    runtime.stop();
+  });
+
+  it.each(['recordedCompactions', 'pendingCompactions'])('settles a compaction admitted before a server restart (%s)', async (where) => {
+    const first = createRuntime({ retryDelayMs: () => 60_000 });
+    first.runtime.start();
+    first.openCode.state.loseCompactResponse = true;
+    await first.runtime.enqueue(SESSION, DIRECTORY, capturedCompact());
+    await first.runtime.enqueue(SESSION, DIRECTORY, item());
+    await vi.waitFor(() => expect(first.openCode.state.compactions).toBe(1));
+    first.runtime.stop();
+    await first.runtime.flush();
+
+    const second = createRuntime({ dataDir: first.dataDir });
+    second.openCode.state[where] = new Set([first.openCode.state.sent[0].body.id]);
+    second.runtime.start();
+    second.connect();
+    await vi.waitFor(() => expect(second.openCode.state.sent.map(({ path: sentPath }) => sentPath.split('/').at(-1))).toEqual(['prompt']));
+    await vi.waitFor(() => expect(second.runtime.sessionSnapshot(SESSION).items).toEqual([]));
+    expect(second.openCode.state.compactions).toBe(0);
+    expect(second.openCode.state.switched.some(({ body }) => body.model?.id === 'gpt-picked')).toBe(false);
+    second.runtime.stop();
+  });
+
+  it('never repeats a compaction it cannot look up, and stops holding later messages', async () => {
+    const { runtime, openCode } = createRuntime({ retryDelayMs: () => 5, scheduledMaxAttempts: 3 });
+    runtime.start();
+    openCode.state.loseCompactResponse = true;
+    openCode.state.failCompactLookup = true;
+    await runtime.enqueue(SESSION, DIRECTORY, capturedCompact());
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+
+    await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).items).toEqual([]));
+    expect(openCode.state.sent.map(({ path: sentPath }) => sentPath.split('/').at(-1))).toEqual(['compact', 'prompt']);
+    expect(openCode.state.switched.filter(({ body }) => body.model?.id === 'gpt-picked')).toHaveLength(1);
+    runtime.stop();
+  });
+
   it('[issue-7456] a model and agent the composer only showed leave the session on its own', async () => {
     const { runtime, openCode, emit, replayAfterSend } = createRuntime();
     runtime.start();

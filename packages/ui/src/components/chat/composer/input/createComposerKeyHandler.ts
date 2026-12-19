@@ -208,7 +208,7 @@ export function createComposerKeyHandler({
                 if (message.length && (selection?.start !== boundary || selection.end !== boundary)) return;
             }
             e.preventDefault();
-            const lastQueued = queuedMessages[queuedMessages.length - 1];
+            const lastQueued = [...queuedMessages].reverse().find((queued) => !queued.scheduledTask && !queued.action);
             if (older && inputMode === 'normal' && lastQueued && message.length === 0 && attachedFiles.length === 0) {
                 handleQueuedMessageEdit(lastQueued.id);
                 return;
