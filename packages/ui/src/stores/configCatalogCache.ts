@@ -14,7 +14,7 @@ const DATABASE = 'openchamber-config-catalog';
 const DATABASE_VERSION = 1;
 const STORE = 'catalogs';
 const SAVED_AT_INDEX = 'savedAt';
-export const CATALOG_CACHE_SCHEMA = 2;
+export const CATALOG_CACHE_SCHEMA = 3;
 export const CATALOG_CACHE_MAX_RECORDS = 24;
 
 const recordKey = (runtimeKey: string, directoryKey: string): string => `${runtimeKey}\n${directoryKey}`;
@@ -85,6 +85,7 @@ const storedAgentSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
   displayName: z.string(),
+  native: z.boolean().optional(),
   model: z.strictObject({ id: z.string(), providerID: z.string(), variant: z.string().optional() }).optional(),
   description: z.string().optional(),
   mode: z.enum(['subagent', 'primary', 'all']),
@@ -161,6 +162,7 @@ const toStoredAgent = (agent: Agent): StoredAgent => ({
   id: agent.id,
   name: agent.name,
   displayName: agent.displayName,
+  native: agent.native,
   model: agent.model && { id: agent.model.id, providerID: agent.model.providerID, variant: agent.model.variant },
   description: agent.description,
   mode: agent.mode,

@@ -273,7 +273,7 @@ export function fromAgentEntity<Entity>(entity: Entity) {
 
 export function isLegacyAgentFrontmatter<Frontmatter>(frontmatter: Frontmatter) {
   if (!isRecord(frontmatter)) return false;
-  return Object.keys(frontmatter).some((key) => key !== 'variant' && !AGENT_NATIVE_KEYS.has(key));
+  return Object.keys(frontmatter).some((key) => key !== 'name' && key !== 'variant' && !AGENT_NATIVE_KEYS.has(key));
 }
 export function toCommandEntity<Raw>(raw: Raw, body?: string): CommandEntity {
   const source = recordOrEmpty(raw);

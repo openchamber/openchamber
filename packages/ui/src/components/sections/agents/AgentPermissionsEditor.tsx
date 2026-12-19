@@ -39,6 +39,7 @@ import {
   type KeyState,
   type PermissionModel,
 } from './agentPermissionModel';
+import type { WriteAgent } from './useAgentOverride';
 
 
 const formatKeyLabel = (key: string): string =>
@@ -70,6 +71,7 @@ export interface PermissionsSaveHandle {
 
 interface AgentPermissionsEditorProps {
   agent: AgentWithExtras;
+  writeAgent: WriteAgent;
   registerSave: (handle: PermissionsSaveHandle, mounted: boolean) => void;
   takeKeptChange: () => PermissionModel | null;
   requestSave: () => void;
@@ -77,17 +79,18 @@ interface AgentPermissionsEditorProps {
 
 export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
   agent,
+  writeAgent,
   registerSave,
   takeKeptChange,
   requestSave,
 }) => {
   const { t } = useI18n();
-  const updateAgent = useAgentsStore((state) => state.updateAgent);
   const fetchAgentPermissions = useAgentsStore((state) => state.fetchAgentPermissions);
 
   const [globalRules, setGlobalRules] = React.useState<PermissionRule[]>([]);
   const [baseline, setBaseline] = React.useState<PermissionModel>(emptyModel);
   const [model, setModel] = React.useState<PermissionModel>(emptyModel);
+  const [readRevision, setReadRevision] = React.useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = React.useState(true);
   const [loadFailed, setLoadFailed] = React.useState(false);
   const [expandedKeys, setExpandedKeys] = React.useState<Record<string, boolean>>({});
@@ -121,6 +124,7 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
       const parsed = parseRules(envelope.agent);
       const kept = takeKeptChange();
       setGlobalRules(envelope.global);
+      setReadRevision(envelope.revision);
       setBaseline(cloneModel(parsed));
       setModel(kept ? cloneModel(kept) : parsed);
       setExpandedKeys({});
@@ -133,13 +137,14 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
 
   const save = React.useCallback(async (): Promise<AutosaveResult> => {
     if (modelsEqual(model, baseline)) return AUTOSAVE_UNCHANGED;
-    const result = await updateAgent(agentName, { permissions: serializeRules(model) }, settingsDirectory);
+    const result = await writeAgent({ permissions: serializeRules(model) }, readRevision);
+    if (result.conflict) setReloadToken((token) => token + 1);
+    if (result.ok || result.written) setBaseline(cloneModel(model));
     if (!result.ok) {
       return autosaveFailed(t('settings.agents.page.permissionsEditor.toast.saveFailed'));
     }
-    setBaseline(cloneModel(model));
     return AUTOSAVE_SAVED;
-  }, [agentName, baseline, model, settingsDirectory, t, updateAgent]);
+  }, [baseline, model, readRevision, t, writeAgent]);
 
   const saveHandle = React.useRef<PermissionsSaveHandle>({ save, change: null }).current;
   saveHandle.save = save;

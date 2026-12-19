@@ -1,6 +1,7 @@
 import path from 'path';
 import { isHubRequest } from '../upstreams/own-origin.js';
 import { machineMcpUpdate, publicMachineMcp } from './machine-mcp.js';
+import { takeAgentWriteGuard } from './agent-override.js';
 import { buildAppliedResponse } from './config-mutation-response.js';
 import { isString } from '../shared/object-guards.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
@@ -207,6 +208,7 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
   app.patch<JsonValue | undefined, { name: string }>('/api/config/agents/:name', async (req, res) => {
     try {
       const agentName = req.params.name;
+      const guard = takeAgentWriteGuard(req.body);
       const updates = req.body;
       const { directory, error } = await resolveOptionalProjectDirectory(req);
       if (error) {
@@ -217,7 +219,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
       console.log('[Server] Updates:', JSON.stringify(updates, null, 2));
       console.log('[Server] Working directory:', directory);
 
-      const updated = updateAgent(agentName, updates ?? null, directory);
+      const updated = updateAgent(agentName, updates ?? null, directory, guard);
+      if ('conflict' in updated) return res.status(409).json(updated);
 
       console.log(`[Server] Agent ${agentName} updated successfully`);
 
