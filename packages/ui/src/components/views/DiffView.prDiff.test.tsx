@@ -105,23 +105,25 @@ test('a changed image in the pull request diff shows both versions', async () =>
   }
 }, 30_000);
 
-test.each([
-  ['the versions read is refused', binaryPatch('shot.png'), () => Response.json({ error: 'provider refused' }, { status: 413 })],
-  ['a side is missing', binaryPatch('shot.png'), () => Response.json({ ...VERSIONS, modified: '', modifiedBlob: null })],
-  ['the head moved after the patch was read', binaryPatch('shot.png'), () => Response.json({ ...VERSIONS, modified: stored(ORIGINAL), modifiedBlob: blobId(ORIGINAL) })],
-  ['the patch names no blobs', binaryPatch('shot.png', 'old mode 100644\nnew mode 100755'), () => Response.json(VERSIONS)],
-  ['the server does not identify the versions', binaryPatch('shot.png'), () => Response.json({ original: VERSIONS.original, modified: VERSIONS.modified })],
-])('an image keeps the binary placeholder when %s', async (_case, patch, versions) => {
-  const { container, unmount } = await openPullRequestFiles(patch, versions);
-  try {
-    await settle(() => container.textContent?.includes('Content of this file cannot be viewed') ?? false);
-    expect(container.textContent).toContain('Content of this file cannot be viewed');
-    expect(container.textContent).not.toContain('provider refused');
-    expect(container.querySelectorAll('img')).toHaveLength(0);
-  } finally {
-    await unmount();
-  }
-}, 30_000);
+for (const { when, patch, versions } of [
+  { when: 'the versions read is refused', patch: binaryPatch('shot.png'), versions: () => Response.json({ error: 'provider refused' }, { status: 413 }) },
+  { when: 'a side is missing', patch: binaryPatch('shot.png'), versions: () => Response.json({ ...VERSIONS, modified: '', modifiedBlob: null }) },
+  { when: 'the head moved after the patch was read', patch: binaryPatch('shot.png'), versions: () => Response.json({ ...VERSIONS, modified: stored(ORIGINAL), modifiedBlob: blobId(ORIGINAL) }) },
+  { when: 'the patch names no blobs', patch: binaryPatch('shot.png', 'old mode 100644\nnew mode 100755'), versions: () => Response.json(VERSIONS) },
+  { when: 'the server does not identify the versions', patch: binaryPatch('shot.png'), versions: () => Response.json({ original: VERSIONS.original, modified: VERSIONS.modified }) },
+]) {
+  test(`an image keeps the binary placeholder when ${when}`, async () => {
+    const { container, unmount } = await openPullRequestFiles(patch, versions);
+    try {
+      await settle(() => container.textContent?.includes('Content of this file cannot be viewed') ?? false);
+      expect(container.textContent).toContain('Content of this file cannot be viewed');
+      expect(container.textContent).not.toContain('provider refused');
+      expect(container.querySelectorAll('img')).toHaveLength(0);
+    } finally {
+      await unmount();
+    }
+  }, 30_000);
+}
 
 test('an SVG whose versions read is refused shows its text patch', async () => {
   const { container, unmount } = await openPullRequestFiles(SVG_PATCH, () => Response.json({ error: 'provider refused' }, { status: 413 }));
