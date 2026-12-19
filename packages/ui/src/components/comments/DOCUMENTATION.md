@@ -78,6 +78,10 @@ to [review](../review/DOCUMENTATION.md).
   the text area.
 - A selection whose ends are both off screen still offers Comment, anchored
   at the top of the screen.
+- `FloatingCommentPill` is the floating field's shell (glass pill, corner close,
+  round submit button). The picture viewer types its labels in it too, so a
+  change to its look shows in both. On touch its close button reaches outward, so
+  a tap on the first letter places the caret and never cancels.
 - The open comment field is placed by its own measured size inside the
   window, so an anchor near an edge keeps the textarea and Attach on screen.
 

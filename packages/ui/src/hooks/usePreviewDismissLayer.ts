@@ -2,11 +2,11 @@ import React from 'react';
 
 import { registerBackLayer } from '@/lib/mobileBackLayers';
 
-export const usePreviewDismissLayer = (open: boolean, onOpenChange: (open: boolean) => void, stepBack?: () => boolean): void => {
-    const handlersRef = React.useRef({ onOpenChange, stepBack });
+export const usePreviewDismissLayer = (open: boolean, onOpenChange: (open: boolean) => void, stepBack?: () => boolean, onNavigateAway = onOpenChange): void => {
+    const handlersRef = React.useRef({ onOpenChange, stepBack, onNavigateAway });
     React.useLayoutEffect(() => {
-        handlersRef.current = { onOpenChange, stepBack };
-    }, [onOpenChange, stepBack]);
+        handlersRef.current = { onOpenChange, stepBack, onNavigateAway };
+    }, [onNavigateAway, onOpenChange, stepBack]);
 
     React.useEffect(() => {
         if (!open) {
@@ -19,7 +19,7 @@ export const usePreviewDismissLayer = (open: boolean, onOpenChange: (open: boole
             handlers.onOpenChange(false);
         };
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
+            if (event.key !== 'Escape' || event.isComposing) return;
             event.stopPropagation();
             if (event.repeat) {
                 event.preventDefault();
@@ -29,7 +29,7 @@ export const usePreviewDismissLayer = (open: boolean, onOpenChange: (open: boole
         };
 
         window.addEventListener('keydown', onKeyDown, { capture: true });
-        const unregister = registerBackLayer(back, () => handlersRef.current.onOpenChange(false));
+        const unregister = registerBackLayer(back, () => handlersRef.current.onNavigateAway(false));
         return () => {
             window.removeEventListener('keydown', onKeyDown, { capture: true });
             unregister();

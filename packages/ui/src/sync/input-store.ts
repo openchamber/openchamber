@@ -283,6 +283,7 @@ export type PendingDraftContent = {
 export type AddAttachedFileOptions = {
   shared?: boolean
   saveOnSend?: "reference" | "copy"
+  signal?: AbortSignal
 }
 
 export type PendingInputMode = "replace" | "append" | "append-inline" | "slash-command"
@@ -548,7 +549,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
 
   addAttachedFile: async (file, target, onAttached, options) => {
     const generation = attachmentReadGeneration
-    const isStale = () => !(options?.shared && target) && generation !== attachmentReadGeneration
+    const isStale = () => options?.signal?.aborted === true || (!(options?.shared && target) && generation !== attachmentReadGeneration)
     const referencePath = INTAKE_REDACTED_FILENAME.test(file.name) ? null : pathForDroppedFile(file)
     const land = (files: AttachedFile[]): boolean => {
       set((state) => appendAttachedFiles(state, files, target))
