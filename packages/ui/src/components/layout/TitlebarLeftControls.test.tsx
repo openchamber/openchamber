@@ -120,6 +120,75 @@ describe('TitlebarLeftControls', () => {
     expect(overlay!.style.maxWidth).toBe('');
   });
 
+  for (const platform of ['linux', 'win32', undefined]) test(`sends no header height to a ${platform ?? 'unidentified'} shell`, async () => {
+    const commands: string[] = [];
+    Object.assign(browser, {
+      __OPENCHAMBER_ELECTRON__: { runtime: 'electron' },
+      __OPENCHAMBER_PLATFORM__: platform,
+      __OPENCHAMBER_DESKTOP__: { invoke: async (command: string) => { commands.push(command); return null; } },
+    });
+    Object.defineProperty(browser.HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ height: 60, width: 100 }),
+    });
+    document.documentElement.style.setProperty('--oc-header-height', '60px');
+
+    await renderControls();
+    expect(commands).not.toContain('desktop_set_traffic_light_header_height');
+  });
+
+  test('publishes the measured header height to the desktop shell once per change', async () => {
+    let height = 56;
+    const observers = new Set<() => void>();
+    const resize = () => observers.forEach((notify) => notify());
+    const calls: Array<{ command: string; height?: number }> = [];
+    Object.assign(browser, {
+      __OPENCHAMBER_ELECTRON__: { runtime: 'electron' },
+      __OPENCHAMBER_PLATFORM__: 'darwin',
+      __OPENCHAMBER_DESKTOP__: {
+        invoke: (command: string, args?: { height?: number }) => {
+          if (command === 'desktop_set_traffic_light_header_height') {
+            calls.push({ command, height: args?.height });
+          }
+          return Promise.resolve(null);
+        },
+      },
+    });
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: class {
+        constructor(callback: () => void) { observers.add(callback); }
+        observe() {}
+        disconnect() {}
+      },
+      configurable: true,
+    });
+    Object.defineProperty(browser.HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: function (this: HTMLElement) {
+        const measuredHeight = this.hasAttribute('data-titlebar-left-controls') ? height : 0;
+        return { height: measuredHeight, width: 100, top: 0, left: 0, right: 100, bottom: measuredHeight, x: 0, y: 0, toJSON: () => ({}) };
+      },
+    });
+
+    await renderControls();
+    expect(calls).toEqual([]);
+
+    document.documentElement.style.setProperty('--oc-header-height', '40px');
+    height = 40;
+    await act(async () => resize());
+    expect(calls).toEqual([{ command: 'desktop_set_traffic_light_header_height', height: 40 }]);
+
+    await act(async () => resize());
+    expect(calls).toHaveLength(1);
+
+    height = 60;
+    await act(async () => resize());
+    expect(calls).toEqual([
+      { command: 'desktop_set_traffic_light_header_height', height: 40 },
+      { command: 'desktop_set_traffic_light_header_height', height: 60 },
+    ]);
+  });
+
   for (const open of [true, false]) test(`New session is the same icon button with the sidebar ${open ? 'open' : 'closed'}`, async () => {
     useUIStore.getState().setSidebarOpen(open);
     await renderControls();

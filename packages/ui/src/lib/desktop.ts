@@ -6,7 +6,7 @@ import { getRuntimeApiBaseUrl, getRuntimeKey, isSshForwardedRuntime } from '@/li
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import { isUpdateChannel, type UpdateChannel } from '@/lib/updateChannel';
-import { getElectronRuntime, isElectronShell } from '@/lib/desktopRuntime';
+import { getElectronPlatform, getElectronRuntime, isElectronShell } from '@/lib/desktopRuntime';
 
 export { isElectronShell } from '@/lib/desktopRuntime';
 
@@ -63,12 +63,6 @@ type DesktopBridgeGlobal = {
 export const getDesktopBridge = (): DesktopBridgeGlobal | null => {
   if (typeof window === 'undefined') return null;
   return (window as unknown as { __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal }).__OPENCHAMBER_DESKTOP__ ?? null;
-};
-
-const getElectronPlatform = (): string | null => {
-  if (typeof window === 'undefined') return null;
-  const platform = (window as unknown as { __OPENCHAMBER_PLATFORM__?: string }).__OPENCHAMBER_PLATFORM__;
-  return typeof platform === 'string' ? platform : null;
 };
 
 export const DEFAULT_DESKTOP_WINDOW_CONTROLS_POSITION: DesktopWindowControlsPosition = 'right';
@@ -142,11 +136,6 @@ export const invokeDesktop = async <T = unknown>(command: string, args?: Record<
   const bridge = getDesktopBridge();
   if (typeof bridge?.invoke !== 'function') return null;
   return bridge.invoke(command, args ?? {}) as Promise<T>;
-};
-
-export const clearDesktopSessionNotifications = (sessionId: string): void => {
-  if (getElectronPlatform() !== 'darwin' || !canUseElectronDesktopIPC()) return;
-  void invokeDesktop('desktop_clear_session_notifications', { sessionId }).catch(() => {});
 };
 
 export const getMiniChatRuntimeArgs = (): { apiBaseUrl: string; clientToken: string | null; runtimeKey: string } => ({

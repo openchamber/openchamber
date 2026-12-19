@@ -285,7 +285,13 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   field. VS Code begins editing after menu closure returns focus.
 - Native window-control clearances and height floors stay in physical pixels
   because interface font scaling must not place content under traffic lights.
-  RTL mirrors layout while native controls remain on their physical edge.
+  The headers themselves grow with the scale. Main, mini-chat and context panel
+  windows send the measured height to macOS Electron
+  (`useTrafficLightHeaderHeight`), which shifts the native traffic lights down
+  to stay centered on the titlebar controls. The main window's control row
+  reports only once the header has published `--oc-header-height`: before that
+  the row has the stylesheet's fallback height. RTL mirrors layout while native
+  controls remain on their physical edge.
 - The titlebar control cluster mounts once above the sidebar and header. Both
   reserve its measured footprint, including overflow through scrollWidth; its
   width is capped to the sidebar so larger interface text cannot cover the chat.

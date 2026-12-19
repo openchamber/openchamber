@@ -12,6 +12,7 @@ import { useSessionListSync } from '@/components/session/sidebar/list/useSession
 import { DiffWorkerProvider } from '@/contexts/DiffWorkerProvider';
 import { DiagnosticDialogAvailableContext } from '@/lib/diagnostics/dialog-availability';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
+import { useTrafficLightHeaderHeight } from '@/hooks/useTrafficLightHeaderHeight';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useContextWindowPanel } from '@/hooks/useContextWindowPanel';
@@ -36,6 +37,8 @@ const useFollowedLabel = (): string => {
 const ContextWindowHeader: React.FC = () => {
   const { direction } = useI18n();
   const label = useFollowedLabel();
+  const headerRef = React.useRef<HTMLElement | null>(null);
+  useTrafficLightHeaderHeight(headerRef);
   const macosMajor = globalThis.window?.__OPENCHAMBER_MACOS_MAJOR__ ?? 0;
   const hasMacTrafficLights = Number.isFinite(macosMajor) && macosMajor > 0;
   const { usesFramelessChrome, side } = useDesktopWindowControlsLayout();
@@ -44,6 +47,7 @@ const ContextWindowHeader: React.FC = () => {
   const macosHeight = hasMacTrafficLights ? (macosMajor >= 26 ? 'h-10 min-h-[40px]' : macosMajor <= 15 ? 'h-14' : 'h-12') : 'h-12';
   return (
     <header
+      ref={headerRef}
       data-theme-part="header"
       className={cn(
         'app-region-drag relative flex shrink-0 select-none items-center gap-3',
