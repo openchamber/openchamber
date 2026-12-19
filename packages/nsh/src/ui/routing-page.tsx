@@ -18,6 +18,8 @@ import { Input } from "./input/input";
 import { JevAccessNote } from "./jev-access-note";
 import { ModelSelector } from "./model-selector";
 import {
+  SETTINGS_DESCRIPTION_CLASS,
+  SETTINGS_HELPER_CLASS,
   SettingsCheckboxRow,
   SettingsFieldRow,
   SettingsSection,
@@ -29,8 +31,8 @@ import { Switch } from "./switch";
 import { Textarea } from "./textarea";
 
 const SAVE_DEBOUNCE_MS = 500;
-const DESCRIPTION = "text-[12.5px] leading-[18.75px] text-muted-foreground";
-const HELPER = "text-[12.5px] leading-[18px] text-muted-foreground";
+const DESCRIPTION = SETTINGS_DESCRIPTION_CLASS;
+const HELPER = SETTINGS_HELPER_CLASS;
 
 type Builtin = { id: string; name: string; description: string };
 
@@ -417,7 +419,7 @@ export function RoutingPage(props: RoutingPageProps) {
                       onSubmit={addCategory}
                       placeholder={t("settings.routing.categories.addPlaceholder")}
                       label={t("settings.routing.categories.addLabel")}
-                      class="h-8 min-w-0 rounded-md px-3 @xl:w-[226px]"
+                      class="h-8 min-w-0 flex-1 rounded-md px-3 @xl:w-[226px] @xl:flex-none pointer-coarse:min-h-9"
                     />
                     <Button
                       testID={part("add-category")}
