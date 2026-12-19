@@ -1,7 +1,8 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { DeferredTooltip } from '@/components/ui/row-tooltip';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useI18n } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
@@ -119,9 +120,8 @@ export function SessionRowActions({
           : cn('opacity-0', revealOnHoverClass),
     )}>
       <TooltipProvider delayDuration={400}>
-      {showWorkAction ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
+        {showWorkAction ? (
+          <DeferredTooltip label={workActionLabel}>
             <button
               type="button"
               className={cn(
@@ -137,28 +137,23 @@ export function SessionRowActions({
             >
               <Icon name={isInWork ? 'check' : 'eye'} className={isInWork ? checkIconSizeClass : actionIconSizeClass} />
             </button>
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={6}>
-            {workActionLabel}
-          </TooltipContent>
-        </Tooltip>
-      ) : null}
-      {showQuickArchiveAction ? (
-        <QuickSessionAction
-          archiveLabel={t('sessions.sidebar.bulkActions.archive')}
-          shortcut={isCurrentSession ? archiveShortcut : undefined}
-          deleteLabel={t('sessions.sidebar.bulkActions.delete')}
-          buttonSizeClass={actionButtonSizeClass}
-          iconSizeClass={actionIconSizeClass}
-          onPointerDown={handleRowActionPointerDown}
-          onMouseDown={handleRowActionMouseDown}
-          onArchive={handleQuickArchiveClick}
-          onDelete={handleQuickDeleteClick}
-        />
-      ) : null}
-      {showOpenInEditorAction ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
+          </DeferredTooltip>
+        ) : null}
+        {showQuickArchiveAction ? (
+          <QuickSessionAction
+            archiveLabel={t('sessions.sidebar.bulkActions.archive')}
+            shortcut={isCurrentSession ? archiveShortcut : undefined}
+            deleteLabel={t('sessions.sidebar.bulkActions.delete')}
+            buttonSizeClass={actionButtonSizeClass}
+            iconSizeClass={actionIconSizeClass}
+            onPointerDown={handleRowActionPointerDown}
+            onMouseDown={handleRowActionMouseDown}
+            onArchive={handleQuickArchiveClick}
+            onDelete={handleQuickDeleteClick}
+          />
+        ) : null}
+        {showOpenInEditorAction ? (
+          <DeferredTooltip label={t('sessions.sidebar.session.actions.openInEditor')}>
             <button
               type="button"
               className={cn(
@@ -173,35 +168,31 @@ export function SessionRowActions({
             >
               <Icon name="external-link" className={actionIconSizeClass} />
             </button>
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={6}>
-            {t('sessions.sidebar.session.actions.openInEditor')}
-          </TooltipContent>
-        </Tooltip>
-      ) : null}
-      <DropdownMenu open={isMenuOpen} onOpenChange={onMenuOpenChange} onOpenChangeComplete={onMenuOpenChangeComplete}>
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            className={cn(
-              'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              !alwaysShowActions
-                ? cn('pointer-fine:hidden', isSessionMenuOpen
-                    ? 'h-4 w-4 opacity-100'
-                    : cn('h-4 w-4 opacity-0', revealOnHoverClass))
-                : 'h-6 w-6 opacity-100',
-            )}
-            aria-label={t('sessions.sidebar.session.menu.label')}
-            onPointerDown={handleMenuTriggerPointerDown}
-            onMouseDown={handleMenuTriggerMouseDown}
-            onClick={handleMenuTriggerClick}
-            onKeyDown={(event) => event.stopPropagation()}
-          >
-             <Icon name="more-2" className={actionIconSizeClass} />
-          </button>
-        </DropdownMenuTrigger>
-        {menuContent}
-      </DropdownMenu>
+          </DeferredTooltip>
+        ) : null}
+        <DropdownMenu deferred open={isMenuOpen} onOpenChange={onMenuOpenChange} onOpenChangeComplete={onMenuOpenChangeComplete}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className={cn(
+                'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                !alwaysShowActions
+                  ? cn('pointer-fine:hidden', isSessionMenuOpen
+                      ? 'h-4 w-4 opacity-100'
+                      : cn('h-4 w-4 opacity-0', revealOnHoverClass))
+                  : 'h-6 w-6 opacity-100',
+              )}
+              aria-label={t('sessions.sidebar.session.menu.label')}
+              onPointerDown={handleMenuTriggerPointerDown}
+              onMouseDown={handleMenuTriggerMouseDown}
+              onClick={handleMenuTriggerClick}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+               <Icon name="more-2" className={actionIconSizeClass} />
+            </button>
+          </DropdownMenuTrigger>
+          {menuContent}
+        </DropdownMenu>
       </TooltipProvider>
     </div>
   );

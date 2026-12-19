@@ -15,7 +15,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { DeferredTooltip } from '@/components/ui/row-tooltip';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
@@ -294,26 +295,21 @@ function RunSidebarRowComponent({
           )}>
             <TooltipProvider delayDuration={400}>
               {sessionWorkEnabled ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      className={cn(actionButtonClass, inWork && 'text-status-success hover:text-status-success')}
-                      aria-label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-                      disabled={busy}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={(event) => { void toggleWork(event); }}
-                      onKeyDown={(event) => event.stopPropagation()}
-                    >
-                      <Icon name={inWork ? 'check' : 'eye'} className={alwaysShowActions ? 'h-4 w-4' : (inWork ? 'h-3 w-3' : 'h-2.5 w-2.5')} />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" sideOffset={6}>
-                    {inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-                  </TooltipContent>
-                </Tooltip>
+                <DeferredTooltip label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}>
+                  <button
+                    type="button"
+                    className={cn(actionButtonClass, inWork && 'text-status-success hover:text-status-success')}
+                    aria-label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
+                    disabled={busy}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => { void toggleWork(event); }}
+                    onKeyDown={(event) => event.stopPropagation()}
+                  >
+                    <Icon name={inWork ? 'check' : 'eye'} className={alwaysShowActions ? 'h-4 w-4' : (inWork ? 'h-3 w-3' : 'h-2.5 w-2.5')} />
+                  </button>
+                </DeferredTooltip>
               ) : null}
-              <DropdownMenu>
+              <DropdownMenu deferred>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
