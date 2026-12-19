@@ -61,7 +61,7 @@ import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
 import { useAuthSessionStore } from '@/lib/runtime-auth-expiry';
 import { trackUnconfirmedSend } from '@/lib/unconfirmedSends';
 import { filterMissingInlineAttachments } from '../../composer/attachments/inlineMentionAttachments';
-import { buildOutgoingMessage, expandCommentSnippets } from '../../composer/submit/buildOutgoingMessage';
+import { buildOutgoingMessage, expandCommentSnippets, expandOutgoingPartSnippets } from '../../composer/submit/buildOutgoingMessage';
 import { buildCommandVariables, canRunCommand, findMagicPromptCommand, planLocalSlashCommand } from '../../composer/submit/slashCommands';
 import { refuseSpaceModel, stoppedSpaceText } from './refuseSpaceModel';
 import { stoppedSpaceOfTarget } from '@/lib/spaces/space-model-access';
@@ -503,6 +503,7 @@ export function useComposerSubmission({
             }
             if (syntheticParts.length > 0) holdForDraft(owner, { goal: null, synthetic: syntheticParts });
         };
+        const restoreTakenMessages = () => restoreQueuedToDraft(queuedMessagesToSend, submitRuntimeKey);
         const restoreConsumedInput = () => {
             restoreConsumedContext();
             restoreComposerText();
@@ -515,7 +516,9 @@ export function useComposerSubmission({
             availableSkills.map((skill) => skill.name),
         );
 
-        const expandedDrafts = await expandCommentSnippets(drafts, useSnippetsStore.getState().expandText);
+        const expandSnippetText = async (text: string) => (isSubmitRuntime() ? useSnippetsStore.getState().expandText(text, magicPromptDirectory) : text);
+        const expandedDrafts = await expandCommentSnippets(drafts, expandSnippetText);
+        if (!isSubmitRuntime()) { restoreConsumedContext(); restoreTakenMessages(); return; }
 
         const sentComposerText = !queuedOnly && inputSnapshot.hasContent ? inputSnapshot.message : '';
         const linkedReferencesToSend = await withRegisteredSharedPages(withReferencesFromText(referencesLinkedIn(sentComposerText, connectedComposerReferences(linkedReferences)), referenceLinksIn(sentComposerText)));
@@ -627,13 +630,10 @@ export function useComposerSubmission({
             }
         }
 
+        const rollbackStaleSend = () => { restoreConsumedInput(); restoreTakenMessages(); unconfirmedSend?.settle(); };
         const expandOutgoingSnippets = async () => {
             try {
-                const expandText = useSnippetsStore.getState().expandText;
-                primaryText = await expandText(primaryText);
-                for (const part of additionalParts) {
-                    if (!part.synthetic) part.text = await expandText(part.text);
-                }
+                primaryText = await expandOutgoingPartSnippets(primaryText, additionalParts, expandSnippetText, isSubmitRuntime);
             } catch (error) {
                 console.warn('[ChatInput] Failed to expand snippets, sending original text:', error);
             }
@@ -642,11 +642,12 @@ export function useComposerSubmission({
         if (isBtwActive && btwPanel.pending && currentSessionId) {
             pendingBtwSend = await preparePendingBtwSend(currentSessionId, submitRuntimeKey, expandOutgoingSnippets);
             if (!pendingBtwSend) {
-                if (getRuntimeKey() !== submitRuntimeKey) restoreComposerText();
+                if (getRuntimeKey() !== submitRuntimeKey) rollbackStaleSend();
                 return;
             }
         } else {
             await expandOutgoingSnippets();
+            if (!isSubmitRuntime()) { rollbackStaleSend(); return; }
         }
         const ownsPendingBtwSend = () => Boolean(pendingBtwSend && currentSessionId
             && useBtwStore.getState().byParent[currentSessionId]?.pendingSend === pendingBtwSend);
@@ -713,7 +714,6 @@ export function useComposerSubmission({
             return;
         }
 
-        const restoreTakenMessages = () => restoreQueuedToDraft(queuedMessagesToSend, submitRuntimeKey);
         const sendPromise = sendMessage(
             primaryText,
             providerIdToSend,

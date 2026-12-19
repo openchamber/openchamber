@@ -8,7 +8,7 @@ import type { useComposerDraftText } from './useComposerDraftText';
 import type { useComposerColumn } from './useComposerColumn';
 import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import React from 'react';
-import { useSnippetsStore } from '@/stores/useSnippetsStore';
+import { selectSnippetsForDirectory, useSnippetsStore } from '@/stores/useSnippetsStore';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -195,7 +195,8 @@ export function useComposerLanguage({
         return names;
     }, [guestCommands, knownSlashNames]);
 
-    const availableSnippets = useSnippetsStore((s) => s.snippets);
+    const snippetDirectory = currentSessionDirectoryForSync ?? currentDirectory ?? null;
+    const availableSnippets = useSnippetsStore((s) => selectSnippetsForDirectory(s, snippetDirectory));
 
     const knownSnippetTriggers = React.useMemo(() => {
         const triggers = new Set<string>();

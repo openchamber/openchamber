@@ -109,7 +109,7 @@ export async function dispatchRunPrompt(input: {
   input.assertCurrent();
   const expandText = useSnippetsStore.getState().expandText;
   const knowledgeSync = syncSessionKnowledge(input.directory, input.sessionId, null, input.runtimeKey);
-  const text = await expandText(input.prompt).catch(() => input.prompt);
+  const text = await expandText(input.prompt, input.directory).catch(() => input.prompt);
   input.assertCurrent();
   if (input.goal) {
     const objective = await resolveGoalObjective(text, input.directory);

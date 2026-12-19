@@ -145,7 +145,10 @@ export function createUserActions(shell: HTMLElement) {
                 void copyText().then((ok) => { if (ok) toast.success(t('chat.messageBody.toast.copied')); });
             } });
             actions.push({ id: 'save-as-snippet', label: t('snippets.quickCreate.action'), icon: 'hashtag',
-                run: () => useSnippetsStore.getState().openQuickCreate({ content: text }) });
+                run: () => useSnippetsStore.getState().openQuickCreate({
+                    content: text,
+                    directory: useSessionUIStore.getState().getDirectoryForSession(sessionID) ?? context.directory ?? undefined,
+                }) });
             if (selectionKey) actions.push({ id: 'select-messages', label: t('chat.messageSelection.action'), icon: 'checkbox-multiple',
                 run: () => useMessageSelectionStore.getState().begin(sessionID, selectionKey) });
             if (createdAt && canPin()) {
