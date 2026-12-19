@@ -415,6 +415,8 @@ Restart=always
 RestartSec=5
 # A graceful shutdown on SIGTERM exits 143; a stop is not a failure.
 SuccessExitStatus=143
+# When the kernel kills a runaway process in this unit, the server and its sessions keep running.
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
