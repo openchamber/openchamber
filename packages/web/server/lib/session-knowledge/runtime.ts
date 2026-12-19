@@ -110,7 +110,7 @@ export const DISPATCH_GUIDANCE = 'Small tasks: subagent tool. New chat for user 
   + ' Find existing sessions by title via session.list. For a result from session.send or session.fork, pass returnResult: true with the prompt.'
   + ' Background subagents and ownWork results wake you. Keep immediate delivery unless noisy (watch.start childIds, mode batch/overview, minutes; watch.read for detail). Only for explicitly requested standing teams: pool.create with approved models, verify pool.result evidence.';
 
-export const WAKE_REPLY_GUIDANCE = 'After a background or session wake, repeat outstanding questions, decisions and user steps in your final reply: earlier replies fold.';
+export const WAKE_REPLY_GUIDANCE = 'After a background or session wake, say in your final reply what changed since your last one and repeat outstanding questions, decisions and user steps. Do not recap earlier findings.';
 
 export const directToolsGuidance = (names: string[]) =>
   `For ${names.join(', ')}, call directly when offered as a direct tool. Otherwise in execute use search({query: name, limit: 1}) with the exact tool name alone (no namespace or keywords), then await the call.`;

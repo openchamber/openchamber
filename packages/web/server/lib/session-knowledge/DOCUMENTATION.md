@@ -254,6 +254,14 @@ those again and again (#6608). The guidance also sends part of the
 agent's own task to its subagent tool, so a dispatch stays something the user
 asked for.
 
+### Why one wake instruction and not one per reply setting
+
+`WAKE_REPLY_GUIDANCE` asks for what changed and what still waits on the user,
+and says nothing about whether earlier replies are open or folded. Wording
+picked by `keepEarlierReplies` can be wrong: the chat applies the switch at
+once, while a background result wakes the agent on the entry written before
+the last send, and a failed settings read cannot tell what the user sees.
+
 ## Which branch the session works on
 
 `WORK_NAME_GUIDANCE` is included only while the managed tool is available and

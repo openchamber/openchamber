@@ -306,6 +306,25 @@ describe('when to link', () => {
     expect((await entriesFor(createRuntime({ isSessionLinkingAvailable: async () => true, isWorkNamingAvailable: async () => { throw new Error('unavailable'); } })))[NAMING]).not.toContain(WORK_NAME_GUIDANCE);
   });
 
+  test('a woken session reports the update and what waits on the user, without a claim about earlier replies', async () => {
+    const guidanceOf = async (metadata) => {
+      const instructionEntries = createEntriesStub();
+      await createRuntime({
+        ...createMetadataStub({ ses_a: metadata }), instructionEntries, isSessionLinkingAvailable: async () => true,
+      }).sync('ses_a', DIRECTORY);
+      return instructionEntries.held.get(GUIDANCE);
+    };
+    const guidance = await guidanceOf({});
+    expect(guidance).toMatch(/wake, say in your final reply what changed since your last one/);
+    expect(guidance).toMatch(/repeat outstanding questions, decisions and user steps/);
+    expect(guidance).toContain('Do not recap earlier findings.');
+    expect(guidance).not.toMatch(/repl(y|ies)\b[^.]*\b(fold|folded|collapsed?|visible|open|above)\b/i);
+
+    const leadGuidance = await guidanceOf({ openchamber: { lead: { at: 1 } } });
+    expect(leadGuidance).toContain(WAIT_GUIDANCE);
+    expect(leadGuidance).not.toContain(WAKE_REPLY_GUIDANCE);
+  });
+
   test('is left out without the tool, or when the check fails', async () => {
     for (const isSessionLinkingAvailable of [async () => false, async () => { throw new Error('settings unreadable'); }]) {
       const entries = await entriesFor(createRuntime({ isSessionLinkingAvailable }));
