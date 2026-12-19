@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { z } from 'zod';
 
-import { I18nProvider } from '@/lib/i18n';
+import { I18nProvider, useI18nStore } from '@/lib/i18n';
 import type { I18nKey } from '@/lib/i18n/store';
 import { buildSettingsSearchResults } from '@/lib/settings/search';
 import { useUIStore } from '@/stores/useUIStore';
@@ -71,6 +71,37 @@ describe('ChatSettings', () => {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor);
         else Reflect.deleteProperty(globalThis, name);
       }
+    }
+  });
+
+  test('message search groups index counts in the current language', async () => {
+    const { messageSearchEnabled } = useUIStore.getState();
+    const initialI18n = useI18nStore.getState();
+    const backfill = { state: 'running', done: 1200, total: 3610 };
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.endsWith('/api/openchamber/message-search/status')) return new Response(null, { status: 404 });
+      return Response.json({
+        state: 'on', sizeBytes: 129_000_000,
+        index: { backfill, sessions: backfill.done, messages: 60362 },
+      });
+    });
+    try {
+      useUIStore.setState({ messageSearchEnabled: true });
+      await act(async () => root.render(<I18nProvider><ChatSettings /></I18nProvider>));
+      expect(host.textContent).toContain('1,200 of 3,610. 129 MB');
+
+      backfill.state = 'done';
+      backfill.done = backfill.total;
+      await act(async () => root.render(<I18nProvider><ChatSettings key="done" /></I18nProvider>));
+      expect(host.textContent).toContain('3,610, messages: 60,362. 129 MB');
+      await act(async () => { await useI18nStore.getState().setLocale('de'); });
+      expect(host.textContent).toContain('3.610, Nachrichten: 60.362.');
+    } finally {
+      fetchSpy.mockRestore();
+      await act(async () => root.render(null));
+      useUIStore.setState({ messageSearchEnabled });
+      useI18nStore.setState(initialI18n);
     }
   });
 

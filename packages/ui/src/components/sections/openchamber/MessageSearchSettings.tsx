@@ -78,6 +78,7 @@ export const MessageSearchSettings: React.FC = () => {
   const status = view.kind === 'ready' ? view.status : null;
   const unsupported = status?.state === 'unsupported';
   const size = formatSize(status?.sizeBytes ?? 0);
+  const countFormat = new Intl.NumberFormat(getCurrentIntlLocale());
 
   let statusText: string;
   if (view.kind === 'loading') statusText = t('settings.openchamber.messageSearch.status.loading');
@@ -90,14 +91,14 @@ export const MessageSearchSettings: React.FC = () => {
   } else if (view.status.state === 'failed') statusText = t('settings.openchamber.messageSearch.status.failed');
   else if (view.status.state === 'on' && view.status.index?.backfill.state === 'running') {
     statusText = t('settings.openchamber.messageSearch.status.indexing', {
-      done: view.status.index.backfill.done,
-      total: view.status.index.backfill.total,
+      done: countFormat.format(view.status.index.backfill.done),
+      total: countFormat.format(view.status.index.backfill.total),
       size,
     });
   } else if (view.status.state === 'on' && view.status.index) {
     statusText = t('settings.openchamber.messageSearch.status.ready', {
-      sessions: view.status.index.sessions,
-      messages: view.status.index.messages,
+      sessions: countFormat.format(view.status.index.sessions),
+      messages: countFormat.format(view.status.index.messages),
       size,
     });
   } else {
