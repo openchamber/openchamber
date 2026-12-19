@@ -14,7 +14,7 @@ export function PlainTextLineDirectionFixture() {
           <View testID={id} style={{ width, direction }} selectable>
             {splitMarkedPlainTextLines(marked).map((line, index) => {
               const mark = line[0];
-              const lineDirection = mark instanceof LineDirectionMark ? mark.direction : direction;
+              const lineDirection = mark instanceof LineDirectionMark ? mark.direction : "ltr";
               const lineID = `${id}-line-${index}`;
               return (
                 <View testID={lineID} class="min-h-6">
