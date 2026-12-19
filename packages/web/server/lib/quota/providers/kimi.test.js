@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fetchQuota, isConfigured } from './kimi.js';
 
@@ -392,6 +392,58 @@ describe('Kimi for Coding quota provider', () => {
 
       expect(result.usage.windows['5h'].usedPercent).toBe(0);
       expect(Object.keys(result.usage.windows)).toEqual(['5h']);
+    });
+
+    describe('a counted 5h window next to the ratio', () => {
+      // `limits[]` and the zero ratio are the response reported in #8808.
+      const resetTime = '2026-12-15T21:36:22.494915Z';
+      const mixed = (usages, detail = {}) => ({
+        limits: [{
+          window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' },
+          detail: { limit: '100', used: '34', remaining: '66', resetTime, ...detail },
+        }],
+        usages,
+      });
+
+      beforeEach(() => {
+        vi.useFakeTimers({ now: Date.parse('2026-12-15T20:00:00Z'), toFake: ['Date'] });
+      });
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it.each([
+        ['has no reset', {}],
+        ['has the same reset in whole seconds', { reset_time: '2026-12-15T21:36:22Z' }],
+      ])('replaces a zero ratio that %s', async (_name, ratio) => {
+        const result = await run(mixed({ limit_5h: { used_ratio: 0, ...ratio } }));
+
+        expect(result.ok).toBe(true);
+        expect(Object.keys(result.usage.windows)).toEqual(['5h']);
+        expect(result.usage.windows['5h'].usedPercent).toBe(34);
+        expect(result.usage.windows['5h'].windowSeconds).toBe(18000);
+        expect(result.usage.windows['5h'].resetAt).toBe(Date.parse(resetTime));
+      });
+
+      it.each([
+        ['a positive ratio', { used_ratio: 0.2 }, {}, 20],
+        ['a genuine zero', { used_ratio: 0 }, { used: '0', remaining: '100' }, 0],
+        ['a zero ratio when the counted window has expired', { used_ratio: 0 }, { resetTime: '2026-12-15T19:59:59Z' }, 0],
+        ['a zero ratio when the counted window has no reset', { used_ratio: 0 }, { resetTime: undefined }, 0],
+        ['a zero ratio when the resets disagree', { used_ratio: 0, reset_time: '2026-12-16T00:30:00Z' }, {}, 0],
+      ])('keeps %s', async (_name, ratio, detail, expected) => {
+        const result = await run(mixed({ limit_5h: ratio }, detail));
+
+        expect(Object.keys(result.usage.windows)).toEqual(['5h']);
+        expect(result.usage.windows['5h'].usedPercent).toBe(expected);
+        expect(result.usage.windows['5h'].resetAt).toBe(ratio.reset_time ? Date.parse(ratio.reset_time) : null);
+      });
+
+      it('does not add a 5h row when the ratio is missing', async () => {
+        const result = await run(mixed({ limit_month_total: { used_ratio: 0.25 } }));
+
+        expect(Object.keys(result.usage.windows)).toEqual(['monthly']);
+      });
     });
   });
 
