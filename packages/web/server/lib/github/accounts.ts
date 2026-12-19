@@ -87,6 +87,7 @@ interface DeviceReplyFields {
 const hasDeviceReplyFields = (value: unknown): value is DeviceReplyFields => value != null;
 const hasFailureFields = (value: unknown): value is FailureFields => value != null;
 const statusOf = (cause: unknown) => hasFailureFields(cause) ? cause.status : undefined;
+const kindOf = (cause: unknown) => hasFailureFields(cause) ? cause.kind : undefined;
 const hasHostCapture = (value: RegExpExecArray): value is RegExpExecArray & { 1: string } => value[1] !== undefined;
 const requiredMatchHost = (value: RegExpExecArray) => {
   if (!hasHostCapture(value)) throw new TypeError('GitHub CLI account ID is missing a host');
@@ -337,7 +338,7 @@ export function createGitHubAccounts({ createOctokit, events, fetch: fetchImpl, 
     try {
       return await status({ instance });
     } catch (error) {
-      if (!hasFailureFields(error) || error.kind !== 'temporarily-unavailable' || !(error instanceof Error)) throw error;
+      if (kindOf(error) !== 'temporarily-unavailable' || !(error instanceof Error)) throw error;
       return { provider: 'github', instance, status: 'temporarily-unavailable', connected: false, accounts: [], message: error.message };
     }
   };
