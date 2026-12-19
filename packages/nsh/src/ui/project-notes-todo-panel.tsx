@@ -1,5 +1,5 @@
-import { effect, Scroll, signal, Text, untracked, View } from "nsh";
-import type { ScrollRef } from "nsh";
+import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import type { ScrollRef, ViewRef } from "nsh";
 
 import { sortTodosWithCompletedLast } from "@/components/session/project-context/todoList";
 import type { useProjectTodoSend } from "@/components/session/project-context/useProjectTodoSend";
@@ -14,6 +14,7 @@ import type { TodoSendExecution } from "@/components/session/todoSendExecution";
 import { Button } from "./button";
 import { ContextPanelHeaderSlotProvider, ContextPanelHeaderToolbar } from "./context-panel-header-slot";
 import { Icon } from "./icon";
+import { KnowledgeEntryRefs } from "./knowledge-card";
 import { KnowledgeBackButton } from "./knowledge-entry-view";
 import { KnowledgeSearchBar } from "./knowledge-search-bar";
 import { KnowledgeSplit } from "./knowledge-split";
@@ -22,6 +23,7 @@ import type { MemorySectionProps } from "./memory-section";
 import { splitNoteTitle } from "@/components/session/project-context/knowledgeFormat";
 import { NotesSection } from "./notes-section";
 import type { NotesSectionProps } from "./notes-section";
+import { isPlanPendingDelete, PlanActions } from "./plan-actions";
 import { planSendHost } from "./plan-send";
 import { SavedPlanView } from "./saved-plan-view";
 import { PlansSection } from "./plans-section";
@@ -31,6 +33,7 @@ import { toast } from "./toast";
 import { TodoSendDialog } from "./todo-send-dialog";
 import { TodosSection } from "./todos-section";
 import { Tooltip } from "./tooltip";
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch";
 import { t } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
 import { select } from "../state/bind";
@@ -55,7 +58,7 @@ export type ProjectNotesTodoPanelProps = {
   inPanelHeader?: boolean;
   contextEntry?: KnowledgeContext;
   noteActions?: Pick<NotesSectionProps, "createNote" | "saveNoteBody" | "deleteNote" | "getProjectError" | "pendingDeletes" | "scheduleDelete" | "openSessionLink">;
-  planActions?: Pick<PlansSectionProps, "createPlan" | "refreshPlans">;
+  planActions?: Pick<PlansSectionProps, "createPlan" | "refreshPlans" | "readPlanImport">;
   memoryActions?: Pick<MemorySectionProps, "memory" | "deleteEntry" | "saveEntry" | "undoDream" | "isPendingDelete" | "scheduleDelete" | "startMemoryTidy" | "startMemoryToDocs">;
   observe?: (project: ProjectRef) => () => void;
   saveTodos?: (project: ProjectRef, todos: ProjectTodoItem[], change?: ProjectTodoChange) => Promise<boolean>;
@@ -98,10 +101,10 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
   const planGeneration = signal(0);
   const contextId = () => createProjectIdFromPath(props.projectRef?.path.trim() ?? "");
   const memoryVisible = () => memoryEnabled() && !props.memoryDisabledByServer;
-  const activeTab = (): KnowledgeTab => {
+  const activeTab = computed((): KnowledgeTab => {
     const tab = storedTab();
     return TABS.find((id) => id === tab && (id !== "memory" || memoryVisible())) ?? "notes";
-  };
+  });
   const switchTab = (tab: KnowledgeTab) => useUIStore.getState().setProjectContextTab(tab);
   const entry = () => props.contextEntry ?? EMPTY;
   const memory = (scope: "global" | "project") => (scope === "global" ? props.globalMemory : props.projectMemory) ?? [];
@@ -117,6 +120,11 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
   const openIdIn = (section: KnowledgeTab) => {
     const current = openEntry();
     return current?.section === section && activeTab() === section ? current.id : null;
+  };
+  const entryRefs = new Map<string, ViewRef>();
+  const registerEntry = (id: string, ref: ViewRef | null) => {
+    if (ref) entryRefs.set(id, ref);
+    else entryRefs.delete(id);
   };
   const closeSearch = () => { searchOpen.set(false); query.set(""); };
   let scrollRef: ScrollRef | undefined;
@@ -156,7 +164,8 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
     if (point.section !== tab) return;
     queueMicrotask(() => {
       scrollRef?.scrollTo({ y: point.top, animated: false });
-      props.focusEntry?.(point);
+      if (props.focusEntry) props.focusEntry(point);
+      else entryRefs.get(point.id)?.focus();
     });
   });
   let followed = "";
@@ -222,85 +231,118 @@ export function ProjectNotesTodoPanel(props: ProjectNotesTodoPanelProps) {
     return interactive ? <Tooltip content={<View><Text>{tooltip}</Text>{unseen ? <Text class="text-muted-foreground">{unseenTitle}</Text> : null}</View>} side="bottom" sideOffset={6}>{tab}</Tooltip> : tab;
   };
 
-  return () => {
-    const projectRef = props.projectRef;
-    if (!projectRef) return <View testID={props.testID} class={`w-full min-w-0 p-3 ${props.class ?? ""}`}><Text class={`${META} text-muted-foreground`}>{t("rightSidebar.contextNotesTodo.empty.selectProject")}</Text></View>;
-    const tab = activeTab();
-    const visibleTabs = memoryVisible() ? TABS : TABS.filter((id) => id !== "memory");
-    const wide = !isMobile() && width() >= 1040;
-    const split = wide && tab !== "todos";
-    const entryOpen = openIdIn(tab) !== null;
-    const shown = entry();
-    const disabled = shown.loading && !shown.loaded;
-    const searchLabel = t("rightSidebar.contextNotesTodo.search.placeholderInProject", { project: props.projectLabel?.trim() || projectRef.path.split("/").filter(Boolean).at(-1) || projectRef.path });
-    const unseen = countHighlightedMemories(memory("global"), viewedAt()[memoryViewKey("global", null)] ?? 0)
-      + countHighlightedMemories(memory("project"), viewedAt()[memoryViewKey("project", projectRef.path)] ?? 0);
-    const labels = fullWidth() <= navWidth() ? "all" : activeOnlyWidth() <= navWidth() ? "active" : "none";
-    const toolbar = (
-      <View class="relative min-w-0 flex-1 flex-row items-center gap-1 pe-1">
-        <Scroll horizontal class="min-w-0 flex-1" accessibilityLabel={t("rightSidebar.contextNotesTodo.sections.label")} onLayout={({ bounds }) => navWidth.set(bounds.size.width)}>
-          <View class="flex-row items-center gap-1">{visibleTabs.map((id) => renderTab(id, tab === id ? labels !== "none" : !isMobile() && labels === "all", true, id === "memory" ? unseen : 0))}</View>
-        </Scroll>
-        <View accessibilityElementsHidden class="pointer-events-none absolute start-0 top-0 h-0 w-0 overflow-hidden opacity-0">
-          <View class="w-max flex-row items-center gap-1" onLayout={({ bounds }) => fullWidth.set(bounds.size.width)}>{visibleTabs.map((id) => renderTab(id, true, false, id === "memory" ? unseen : 0))}</View>
-          <View class="w-max flex-row items-center gap-1" onLayout={({ bounds }) => activeOnlyWidth.set(bounds.size.width)}>{visibleTabs.map((id) => renderTab(id, id === tab, false, id === "memory" ? unseen : 0))}</View>
-        </View>
-        <Tooltip side="bottom" sideOffset={6} content={searchOpen() ? t("chat.search.close") : searchLabel}>
-          <Button testID={part("search")} variant="ghost" size="sm" class={`size-7 shrink-0 p-0 ${searchOpen() ? "bg-interactive-selection text-interactive-selection-foreground" : ""}`}
-            accessibilityLabel={searchLabel} pressed={searchOpen()} onPress={() => {
-              if (untracked(searchOpen)) closeSearch();
-              else { searchOpen.set(true); searchFocus.set(untracked(searchFocus) + 1); }
-            }}><Icon name="search" class="size-3.5" /></Button>
-        </Tooltip>
+  const planMenus = PlanActions(moved);
+  const planItems = computed(() => {
+    const project = props.projectRef;
+    return new Map(project ? entry().plans.map((plan) => [plan.id, planMenus.actionsFor(project, plan)]) : []);
+  });
+  const pendingPlanIds = computed(() => {
+    const project = props.projectRef;
+    return new Set(project ? entry().plans.filter((plan) => isPlanPendingDelete(project, plan.id)).map((plan) => plan.id) : []);
+  });
+  const sortedTodos = computed(() => sortTodosWithCompletedLast(entry().todos));
+  const visibleTabs = computed(() => memoryVisible() ? TABS : TABS.filter((id) => id !== "memory"));
+  const wide = computed(() => !isMobile() && width() >= 1040);
+  const split = computed(() => wide() && activeTab() !== "todos");
+  const entryOpen = computed(() => openIdIn(activeTab()) !== null);
+  const openPlanId = computed(() => openIdIn("plans"));
+  const disabled = () => entry().loading && !entry().loaded;
+  const projectPath = () => props.projectRef?.path ?? "";
+  const searchLabel = () => t("rightSidebar.contextNotesTodo.search.placeholderInProject", { project: props.projectLabel?.trim() || projectPath().split("/").filter(Boolean).at(-1) || projectPath() });
+  const unseen = computed(() => countHighlightedMemories(memory("global"), viewedAt()[memoryViewKey("global", null)] ?? 0)
+    + countHighlightedMemories(memory("project"), viewedAt()[memoryViewKey("project", projectPath())] ?? 0));
+  const labels = computed(() => fullWidth() <= navWidth() ? "all" : activeOnlyWidth() <= navWidth() ? "active" : "none");
+  const unseenIn = (id: KnowledgeTab) => id === "memory" ? unseen() : 0;
+
+  const toolbar = () => (
+    <View class="relative min-w-0 flex-1 flex-row items-center gap-1 pe-1">
+      <Scroll horizontal class="min-w-0 flex-1" accessibilityLabel={t("rightSidebar.contextNotesTodo.sections.label")} onLayout={({ bounds }) => navWidth.set(bounds.size.width)}>
+        <View class="flex-row items-center gap-1">{visibleTabs().map((id) => renderTab(id, activeTab() === id ? labels() !== "none" : !isMobile() && labels() === "all", true, unseenIn(id)))}</View>
+      </Scroll>
+      <View accessibilityElementsHidden class="pointer-events-none absolute start-0 top-0 h-0 w-0 overflow-hidden opacity-0">
+        <View class="w-max flex-row items-center gap-1" onLayout={({ bounds }) => fullWidth.set(bounds.size.width)}>{visibleTabs().map((id) => renderTab(id, true, false, unseenIn(id)))}</View>
+        <View class="w-max flex-row items-center gap-1" onLayout={({ bounds }) => activeOnlyWidth.set(bounds.size.width)}>{visibleTabs().map((id) => renderTab(id, id === activeTab(), false, unseenIn(id)))}</View>
       </View>
-    );
-    const planId = openIdIn("plans");
-    const plansList = () => <PlansSection {...props.planActions} projectRef={projectRef} plans={shown.plans} query={query()} pinnedPlanIds={props.pinnedPlanIds ?? NO_PINS}
-      onTogglePinned={(id: string, pinned: boolean) => pin("plan", id, pinned)} selectedPlanId={split ? planId : null} onPlanMoved={moved} onOpenPlan={openPlan} />;
-    const plan = (id: string, withBack: boolean) => <ContextPanelHeaderSlotProvider value={null}>
-      <Each of={[planGeneration()]}>{() => <SavedPlanView visible={props.visible ?? true} leading={withBack ? <KnowledgeBackButton label={t("rightSidebar.contextNotesTodo.plans.actions.back")} onClick={back} /> : null}
-        savedProjectPlan={{ projectRef, planId: id }} {...planSendHost(projectRef, id)} onNavigatedToChat={back} onClose={back} />}</Each>
-    </ContextPanelHeaderSlotProvider>;
-    const content = () => {
-      switch (tab) {
-        case "notes":
-          return <NotesSection {...props.noteActions} splitTitle={splitNoteTitle} testID={part("notes")} projectRef={projectRef} notes={shown.notes} disabled={disabled} query={query()} pinnedNoteIds={props.pinnedNoteIds ?? NO_PINS}
-            onTogglePinned={(id: string, pinned: boolean) => pin("note", id, pinned)} openNoteId={openIdIn("notes")} onOpenNote={(id: string | null) => open("notes", id)} split={split} />;
-        case "todos":
-          return <View class={wide ? "mx-auto w-full max-w-[48rem]" : ""}>
-            <TodosSection projectPath={projectRef.path} todos={sortTodosWithCompletedLast(shown.todos)} plans={shown.plans} onOpenPlan={fromTodo} query={query()} disabled={disabled}
-              canCreateWorktree={props.canCreateWorktree ?? false} sendingTodoId={props.send?.sendingTodoId ?? null} onPersistTodos={persist}
-              onSendToCurrentSession={(todoText: string) => props.send?.sendToCurrentSession(todoText)} onSendToNewSession={(todoId: string, todoText: string) => props.send?.sendToNewSession(todoId, todoText)} onSendToNewWorktreeSession={(todoId: string, todoText: string) => props.send?.sendToNewWorktreeSession(todoId, todoText)} />
-          </View>;
-        case "memory":
-          return <MemorySection {...props.memoryActions} projectPath={projectRef.path} query={query()} openMemoryId={openIdIn("memory")} onOpenMemory={(id: string | null) => open("memory", id)} split={split} />;
-        case "plans":
-          return split ? <KnowledgeSplit list={plansList()} detail={planId ? plan(planId, false) : null} emptyLabel={t("rightSidebar.contextNotesTodo.plans.selectHint")} /> : planId ? plan(planId, true) : plansList();
-      }
-    };
-    return (
-      <View testID={props.testID} class={`h-full min-h-0 w-full min-w-0 flex-col ${props.class ?? ""}`} onLayout={({ bounds }) => width.set(bounds.size.width)}>
-        {props.inPanelHeader ? <ContextPanelHeaderToolbar>{toolbar}</ContextPanelHeaderToolbar> : <View class="shrink-0 flex-row px-3 pt-2">{toolbar}</View>}
-        <View class="relative min-h-0 min-w-0 flex-1">
-          {searchOpen() && (split || !entryOpen) ? <View class={`absolute top-2 z-20 ${split ? "start-3" : "end-3"}`}>
-            <KnowledgeSearchBar testID={part("search-field")} query={query()} onQueryChange={(value: string) => query.set(value)} placeholder={searchLabel}
-              nothingFound={query().trim().length > 0 && visibleTabs.every((id) => count(id) === 0)} focusRequest={searchFocus()} onClose={closeSearch} />
-          </View> : null}
-          {split || entryOpen ? (
-            <View class={`h-full min-h-0 min-w-0 overflow-hidden ${split ? "pe-[6px]" : "p-3 pe-[18px]"}`}>
-              {content()}
+      <Tooltip side="bottom" sideOffset={6} content={searchOpen() ? t("chat.search.close") : searchLabel()}>
+        <Button testID={part("search")} variant="ghost" size="sm" class={`size-7 shrink-0 p-0 ${searchOpen() ? "bg-interactive-selection text-interactive-selection-foreground" : ""}`}
+          accessibilityLabel={searchLabel()} pressed={searchOpen()} onPress={() => {
+            if (untracked(searchOpen)) closeSearch();
+            else { searchOpen.set(true); searchFocus.set(untracked(searchFocus) + 1); }
+          }}><Icon name="search" class="size-3.5" /></Button>
+      </Tooltip>
+    </View>
+  );
+  const plansList = (projectRef: ProjectRef) => <PlansSection {...props.planActions} testID={part("plans")} projectRef={projectRef} plans={entry().plans} query={query()} pinnedPlanIds={props.pinnedPlanIds ?? NO_PINS}
+    planActions={planItems()} movingPlanId={planMenus.movingPlanId()} pendingPlanIds={pendingPlanIds()} getProjectError={props.noteActions?.getProjectError}
+    onTogglePinned={(id: string, pinned: boolean) => pin("plan", id, pinned)} selectedPlanId={split() ? openPlanId() : null} onPlanMoved={moved} onOpenPlan={openPlan} />;
+  const openPlans = computed(() => {
+    const id = openPlanId();
+    return id ? [{ id, generation: planGeneration() }] : [];
+  });
+  const plan = (projectRef: ProjectRef, withBack: boolean) => <ContextPanelHeaderSlotProvider value={null}>
+    <Each of={openPlans()} key={({ id, generation }) => `${generation}:${id}`}>{(open) => {
+      const { id } = untracked(open);
+      return <SavedPlanView visible={props.visible ?? true} leading={withBack ? <KnowledgeBackButton label={t("rightSidebar.contextNotesTodo.plans.actions.back")} onClick={back} /> : null}
+        savedProjectPlan={{ projectRef, planId: id }} {...planSendHost(projectRef, id)} onNavigatedToChat={back} onClose={back} />;
+    }}</Each>
+  </ContextPanelHeaderSlotProvider>;
+  const content = (projectRef: ProjectRef) => {
+    switch (activeTab()) {
+      case "notes":
+        return <NotesSection {...props.noteActions} splitTitle={splitNoteTitle} testID={part("notes")} projectRef={projectRef} notes={entry().notes} disabled={disabled()} query={query()} pinnedNoteIds={props.pinnedNoteIds ?? NO_PINS}
+          onTogglePinned={(id: string, pinned: boolean) => pin("note", id, pinned)} openNoteId={openIdIn("notes")} onOpenNote={(id: string | null) => open("notes", id)} split={split()} />;
+      case "todos":
+        return <View class={wide() ? "mx-auto w-full max-w-[48rem]" : ""}>
+          <TodosSection testID={part("todos")} projectPath={projectRef.path} todos={sortedTodos()} plans={entry().plans} onOpenPlan={fromTodo} query={query()} disabled={disabled()}
+            canCreateWorktree={props.canCreateWorktree ?? false} sendingTodoId={props.send?.sendingTodoId ?? null} onPersistTodos={persist}
+            onSendToCurrentSession={(todoText: string) => props.send?.sendToCurrentSession(todoText)} onSendToNewSession={(todoId: string, todoText: string) => props.send?.sendToNewSession(todoId, todoText)} onSendToNewWorktreeSession={(todoId: string, todoText: string) => props.send?.sendToNewWorktreeSession(todoId, todoText)} />
+        </View>;
+      case "memory":
+        return <MemorySection {...props.memoryActions} testID={part("memory")} projectPath={projectRef.path} query={query()} openMemoryId={openIdIn("memory")} onOpenMemory={(id: string | null) => open("memory", id)} split={split()} />;
+      case "plans":
+        if (split()) return <KnowledgeSplit list={plansList(projectRef)} detail={openPlanId() ? plan(projectRef, false) : null} emptyLabel={t("rightSidebar.contextNotesTodo.plans.selectHint")} />;
+        return entryOpen() ? plan(projectRef, true) : plansList(projectRef);
+    }
+  };
+  const runtimeKey = signal(getRuntimeKey());
+  cleanup(subscribeRuntimeEndpointChanged(() => runtimeKey.set(getRuntimeKey())));
+  const shownProjects = computed(() => {
+    const runtime = runtimeKey();
+    return props.projectRef ? [{ project: props.projectRef, key: JSON.stringify([runtime, props.projectRef.path]) }] : [];
+  });
+  const hasProject = computed(() => shownProjects().length > 0);
+  const body = () => (
+    <Each of={shownProjects()} key={({ key }) => key}>{(shown) => (
+      <View class={split() || entryOpen() ? "h-full min-h-0 min-w-0" : "min-w-0"}>{content(untracked(shown).project)}</View>
+    )}</Each>
+  );
+
+  return () => hasProject() ? (
+    <View testID={props.testID} class={`h-full min-h-0 w-full min-w-0 flex-col ${props.class ?? ""}`} onLayout={({ bounds }) => width.set(bounds.size.width)}>
+      {props.inPanelHeader ? <ContextPanelHeaderToolbar>{toolbar()}</ContextPanelHeaderToolbar> : <View class="shrink-0 flex-row px-3 pt-2">{toolbar()}</View>}
+      <KnowledgeEntryRefs.Provider value={registerEntry}>
+      <View class="relative min-h-0 min-w-0 flex-1">
+        {searchOpen() && (split() || !entryOpen()) ? <View class={`absolute top-2 z-20 ${split() ? "start-3" : "end-3"}`}>
+          <KnowledgeSearchBar testID={part("search-field")} query={query()} onQueryChange={(value: string) => query.set(value)} placeholder={searchLabel()}
+            nothingFound={query().trim().length > 0 && visibleTabs().every((id) => count(id) === 0)} focusRequest={searchFocus()} onClose={closeSearch} />
+        </View> : null}
+          {split() || entryOpen() ? (
+            <View class={`h-full min-h-0 min-w-0 overflow-hidden ${split() ? "pe-[6px]" : "p-3 pe-[18px]"}`}>
+              {body()}
             </View>
           ) : (
             <ScrollableOverlay ref={(ref) => { scrollRef = ref; }} onScroll={({ offset }) => { scrollTop = offset.y; }}
               outerClass="h-full min-w-0" class="p-3" disableHorizontal>
-              {content()}
+              {body()}
             </ScrollableOverlay>
           )}
-        </View>
-        <TodoSendDialog open={props.send?.pendingSendTarget != null} onOpenChange={(open: boolean) => { if (!open) props.send?.closeDialog(); }}
-          target={props.send?.pendingSendTarget?.kind ?? "session"} projectDirectory={props.executionDirectory ?? projectRef.path}
-          submitting={props.send?.isSubmitting ?? false} onConfirm={(execution: TodoSendExecution) => props.send?.confirmSend(execution)} />
       </View>
-    );
-  };
+      </KnowledgeEntryRefs.Provider>
+      <TodoSendDialog open={props.send?.pendingSendTarget != null} onOpenChange={(open: boolean) => { if (!open) props.send?.closeDialog(); }}
+        target={props.send?.pendingSendTarget?.kind ?? "session"} projectDirectory={props.executionDirectory ?? projectPath()}
+        submitting={props.send?.isSubmitting ?? false} onConfirm={(execution: TodoSendExecution) => props.send?.confirmSend(execution)} />
+    </View>
+  ) : (
+    <View testID={props.testID} class={`w-full min-w-0 p-3 ${props.class ?? ""}`}><Text class={`${META} text-muted-foreground`}>{t("rightSidebar.contextNotesTodo.empty.selectProject")}</Text></View>
+  );
 }

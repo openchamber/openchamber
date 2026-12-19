@@ -1,12 +1,16 @@
-import { cleanup, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import type { InputRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
+import { AGENT_MEMORY_BODY_MAX_LENGTH, AGENT_MEMORY_TITLE_MAX_LENGTH } from "@/lib/agentMemoryApi";
 import type { AgentMemoryDream, AgentMemoryEntry, AgentMemoryScope } from "@/lib/agentMemoryApi";
 import { classifyMemory, memoryViewKey } from "@/lib/agentMemoryBadges";
 import type { MemoryBadge } from "@/lib/agentMemoryBadges";
 import { matchesRankQuery } from "@/lib/search/fuzzySearch";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { useEmojiPicker } from "../ported/components/emoji/useEmojiPicker";
 import { Button } from "./button";
+import { captureRuntimeInstance } from "../state/runtime-switch";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { KnowledgeMenu } from "./knowledge-actions";
@@ -20,6 +24,8 @@ import { currentIntlLocale, t } from "../lib/i18n";
 import { DateTimeFormat } from "../lib/i18n/intl";
 
 type MemoryOutcome = { ok: true } | { ok: false; reason?: string };
+
+type InputHolder = { current: InputRef | null };
 
 export type MemoryData = {
   global: readonly AgentMemoryEntry[];
@@ -41,7 +47,7 @@ export type MemorySectionProps = {
   split: boolean;
   memory?: MemoryData;
   deleteEntry?: (scope: AgentMemoryScope, memoryId: string, projectPath: string | null) => Promise<boolean>;
-  saveEntry?: (scope: AgentMemoryScope, memoryId: string, patch: { title?: string; body?: string }) => Promise<boolean>;
+  saveEntry?: (scope: AgentMemoryScope, projectPath: string | null, memoryId: string, patch: { title?: string; body?: string }) => Promise<boolean>;
   undoDream?: (scope: AgentMemoryScope, projectPath: string | null) => Promise<boolean>;
   isPendingDelete?: (scope: AgentMemoryScope, memoryId: string) => boolean;
   scheduleDelete?: (request: MemoryDeleteRequest) => void;
@@ -284,6 +290,9 @@ function MemoryView(props: {
     }
   });
 
+  const bodyRef: InputHolder = { current: null };
+  const emoji = useEmojiPicker(bodyRef, true, { value: () => untracked(bodyDraft) });
+
   const commit = () => {
     const title = titleDraft().trim();
     const body = bodyDraft().trim();
@@ -322,14 +331,23 @@ function MemoryView(props: {
           class="w-full shrink-0 bg-transparent text-[14px] font-semibold text-foreground"
         />
         <BaseInput
+          {...emoji.input}
+          ref={(ref) => { bodyRef.current = ref; }}
           testID={part(props.testID, "body")}
           multiline
           value={bodyDraft()}
-          onChange={({ value }) => bodyDraft.set(value.slice(0, props.bodyMaxLength))}
-          onBlur={commit}
+          onChange={(event) => {
+            bodyDraft.set(event.value.slice(0, props.bodyMaxLength));
+            emoji.input.onChange?.(event);
+          }}
+          onBlur={() => {
+            emoji.input.onBlur();
+            commit();
+          }}
           accessibilityLabel={t("rightSidebar.contextNotesTodo.memory.actions.editBody")}
           class="min-h-0 w-full flex-1 bg-transparent text-[13.5px] leading-[21.94px] text-foreground"
         />
+        {emoji.picker()}
       </View>
     </KnowledgeEntryView>
   );
@@ -339,6 +357,7 @@ export function MemorySection(props: MemorySectionProps) {
   const memory = () => props.memory ?? EMPTY_MEMORY;
   const scope = signal<AgentMemoryScope>("project");
   let scopePicked = false;
+  const runtimeIsCurrent = untracked(captureRuntimeInstance);
 
   effect(() => {
     if (scopePicked) return;
@@ -382,7 +401,8 @@ export function MemorySection(props: MemorySectionProps) {
   const remove = (memoryId: string) => {
     const memoryScope = scope();
     if (props.openMemoryId === memoryId) props.onOpenMemory(null);
-    const run = () => props.deleteEntry?.(memoryScope, memoryId, props.projectPath) ?? Promise.resolve(false);
+    const { deleteEntry, projectPath } = props;
+    const run = () => deleteEntry?.(memoryScope, memoryId, projectPath) ?? Promise.resolve(false);
     const onFailure = () => {
       const detail = memory().error;
       toast.error(t("rightSidebar.contextNotesTodo.memory.toast.deleteFailed"), detail ? { description: detail } : undefined);
@@ -404,8 +424,8 @@ export function MemorySection(props: MemorySectionProps) {
     });
   };
 
-  const save = async (memoryId: string, patch: { title?: string; body?: string }) => {
-    if (await props.saveEntry?.(scope(), memoryId, patch)) return;
+  const save = async (memoryScope: AgentMemoryScope, projectPath: string | null, memoryId: string, patch: { title?: string; body?: string }) => {
+    if (runtimeIsCurrent() && await props.saveEntry?.(memoryScope, projectPath, memoryId, patch)) return;
     const detail = memory().error;
     toast.error(t("rightSidebar.contextNotesTodo.memory.toast.saveFailed"), detail ? { description: detail } : undefined);
   };
@@ -438,24 +458,28 @@ export function MemorySection(props: MemorySectionProps) {
     },
   ];
 
-  const openView = () => {
+  const opened = computed(() => {
     const entry = openEntry();
-    if (!entry) return null;
+    return entry ? [entry] : [];
+  });
+  const isOpen = computed(() => opened().length > 0);
+  const openView = () => isOpen() ? <Each of={opened()} key={(entry) => entry.id}>{(entry) => {
+    const { id, memoryScope, projectPath } = untracked(() => ({ id: entry().id, memoryScope: scope(), projectPath: props.projectPath }));
     return (
       <MemoryView
         testID={part(props.testID, "view")}
-        entry={entry}
-        badge={classifyMemory(entry, baseline())}
+        entry={entry()}
+        badge={classifyMemory(entry(), baseline())}
         scopeLabel={scopeOptions().find((option) => option.id === scope())?.label ?? ""}
-        onSave={(patch) => void save(entry.id, patch)}
-        onDelete={() => remove(entry.id)}
+        onSave={(patch) => void save(memoryScope, projectPath, id, patch)}
+        onDelete={() => remove(id)}
         showBack={!props.split}
         onClose={() => props.onOpenMemory(null)}
-        titleMaxLength={props.titleMaxLength ?? Number.MAX_SAFE_INTEGER}
-        bodyMaxLength={props.bodyMaxLength ?? Number.MAX_SAFE_INTEGER}
+        titleMaxLength={props.titleMaxLength ?? AGENT_MEMORY_TITLE_MAX_LENGTH}
+        bodyMaxLength={props.bodyMaxLength ?? AGENT_MEMORY_BODY_MAX_LENGTH}
       />
     );
-  };
+  }}</Each> : null;
 
   const list = () => (
     <View testID={props.testID} class="flex-col gap-2">

@@ -205,19 +205,29 @@ export type RawMessagePreview = {
 type RawRow = {
   id: string;
   role: string;
-  partsLabel: string;
-  userSnippet: string;
-  time: string;
+  partsLabel: () => string;
+  userSnippet: () => string;
+  time: () => string;
   tokens: TokenBreakdown | null;
   json: () => string;
 };
 
-const sessionMessageRow = (message: SessionMessage, preview: RawMessagePreview | undefined): RawRow => ({
+const rowCache = new WeakMap<SessionMessage, { preview: RawMessagePreview | undefined; row: RawRow }>();
+
+const sessionMessageRow = (message: SessionMessage, preview: RawMessagePreview | undefined): RawRow => {
+  const cached = rowCache.get(message);
+  if (cached && cached.preview === preview) return cached.row;
+  const row = makeMessageRow(message, preview);
+  rowCache.set(message, { preview, row });
+  return row;
+};
+
+const makeMessageRow = (message: SessionMessage, preview: RawMessagePreview | undefined): RawRow => ({
   id: message.info.id,
   role: message.info.role,
-  partsLabel: preview?.partsLabel(message.parts) ?? "",
-  userSnippet: preview?.userSnippet(message.parts) ?? "",
-  time: preview?.previewTime(message.info.time?.created ?? null) ?? "",
+  partsLabel: () => preview?.partsLabel(message.parts) ?? "",
+  userSnippet: () => preview?.userSnippet(message.parts) ?? "",
+  time: () => preview?.previewTime(message.info.time?.created ?? null) ?? "",
   tokens: message.info.role === "assistant" ? extractTokenBreakdown(message) : null,
   json: () => JSON.stringify({ info: message.info, parts: message.parts }, null, 2),
 });
@@ -233,7 +243,7 @@ function RawMessageRow(props: {
   const role = () => props.row.role;
   const isAssistant = () => role() === "assistant";
   const isUser = () => role() === "user";
-  const partsLabel = () => props.row.partsLabel;
+  const partsLabel = () => props.row.partsLabel();
   const tokens = () => (isAssistant() ? props.row.tokens : null);
   const otherLabel = () => (partsLabel() ? `${role() || "unknown"}: ${partsLabel()}` : role() || "unknown");
   const json = () => (props.isExpanded ? props.row.json() : "");
@@ -251,7 +261,7 @@ function RawMessageRow(props: {
           {isUser() ? (
             <Text class="min-w-0 flex-1 truncate text-muted-foreground">
               <Text class={cx("text-foreground", UI_LABEL)}>user:</Text>
-              {` ${props.row.userSnippet}`}
+              {` ${props.row.userSnippet()}`}
             </Text>
           ) : (
             <>
@@ -263,7 +273,7 @@ function RawMessageRow(props: {
               ) : null}
             </>
           )}
-          <Text class="shrink-0 text-end text-muted-foreground">{props.row.time}</Text>
+          <Text class="shrink-0 text-end text-muted-foreground">{props.row.time()}</Text>
         </View>
       </View>
       {props.isExpanded ? (
@@ -364,8 +374,8 @@ export function ContextPanelContent(props: ContextPanelContentProps) {
     const info = contextMessage?.info;
     const providerModel = resolveProviderAndModel(
       providers(),
-      info?.role === "assistant" ? info.providerID : "",
-      info?.role === "assistant" ? info.modelID : "",
+      info?.role === "assistant" ? info.providerID : known ? "" : currentSession?.model?.providerID ?? "",
+      info?.role === "assistant" ? info.modelID : known ? "" : currentSession?.model?.id ?? "",
     );
     const contextLimit = providerModel.contextLimit;
     const usagePercent = isCompacted ? null : contextLimit && contextLimit > 0 ? Math.min(999, (tokenBreakdown.total / contextLimit) * 100) : 0;
@@ -520,16 +530,16 @@ export function ContextPanelContent(props: ContextPanelContentProps) {
             <View>
               <Text class={cx("text-muted-foreground", MICRO)}>{t("contextSidebar.section.rawMessages")}</Text>
               <View class="mt-2.5 gap-1">
-                {rawRows().map((row) => (
+                <Each of={rawRows()} key={(row) => row.id}>{(row) => (
                   <RawMessageRow
-                    testID={part(`raw-${row.id}`)}
-                    row={row}
-                    isExpanded={expanded()[row.id] === true}
-                    isCopied={copied() === row.id}
+                    testID={part(`raw-${row().id}`)}
+                    row={row()}
+                    isExpanded={expanded()[row().id] === true}
+                    isCopied={copied() === row().id}
                     onToggle={toggle}
-                    onCopy={(id, value) => void copy(id, value)}
+                    onCopy={(id: string, value: string) => void copy(id, value)}
                   />
-                ))}
+                )}</Each>
               </View>
             </View>
           </View>

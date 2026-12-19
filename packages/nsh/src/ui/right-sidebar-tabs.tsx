@@ -1,9 +1,10 @@
-import { View } from "nsh";
+import { Picker, View } from "nsh";
 
 import { startMemoryTidy, startMemoryToDocs } from "@/components/session/project-context/memoryTidy";
+import { useProjectTodoSend } from "@/components/session/project-context/useProjectTodoSend";
 import { useSessionKnowledgePins } from "@/components/session/project-context/useSessionKnowledgePins";
 
-import { resolveProjectContextId } from "@/lib/projectContextApi";
+import { parsePlanMarkdown, resolveProjectContextId } from "@/lib/projectContextApi";
 import type { ProjectRef } from "@/lib/projectContextApi";
 import { observeProjectContext } from "@/lib/projectContextSync";
 import { createProjectIdFromPath } from "@/lib/projectId";
@@ -17,10 +18,12 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { t } from "../lib/i18n";
 import { memo, select, track } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
+import { deleteMemoryEntry, saveMemoryEntry, undoMemoryDream } from "./memory-writes";
 import { NodePlanView } from "./node-plan-view";
 import { useInContextPanelHeader } from "./context-panel-header-slot";
 import { pendingKnowledgeDeletes, scheduleKnowledgeDelete } from "./pending-knowledge-deletes";
 import { ToasterScope } from "./toaster-scope";
+import type { PlansSectionProps } from "./plans-section";
 import { ProjectNotesTodoPanel } from "./project-notes-todo-panel";
 
 type ProjectPlan = { id: string; title: string; projectRef: ProjectRef };
@@ -39,6 +42,17 @@ export type ProjectContextPanelProps = {
 
 const CHAT_PROJECT = "openchamber:chats";
 
+const MAX_PLAN_IMPORT_BYTES = 10 * 1024 * 1024;
+
+const readPlanImport: NonNullable<PlansSectionProps["readPlanImport"]> = async ({ fallbackTitle, filters }) => {
+  const [picked] = await Picker.pickFiles({ filters: filters.filter(({ extensions }) => !extensions.includes("*")), maxSize: MAX_PLAN_IMPORT_BYTES });
+  if (!picked) return { kind: "cancelled" };
+  if (!picked.file) return { kind: "failed" };
+  const text = await picked.file.text();
+  if (!text.trim()) return { kind: "empty" };
+  return { kind: "plan", ...parsePlanMarkdown(text, picked.name.replace(/\.(md|markdown|txt)$/i, "").trim() || fallbackTitle) };
+};
+
 export function ProjectContextPanel(props: ProjectContextPanelProps) {
   const inPanelHeader = useInContextPanelHeader();
   const sessionId = select(useSessionUIStore, (state) => state.currentSessionId);
@@ -49,14 +63,13 @@ export function ProjectContextPanel(props: ProjectContextPanelProps) {
     if (project.id === CHAT_PROJECT) return t("sessions.sidebar.activity.chatsTitle");
     return props.projectLabel ?? (projects().find(({ id }) => id === project.id)?.label?.trim() || project.path);
   };
-  const plan = () => {
+  const plan = memo(() => {
     const current = props.plan;
     return current && sessionId() === current.sessionId && directory() === current.directory ? current : null;
-  };
+  });
   const store = () => useProjectContextStore.getState();
   const toasterId = ToasterScope();
   const scheduleDelete = (request: Parameters<typeof scheduleKnowledgeDelete>[0]) => scheduleKnowledgeDelete({ ...request, toasterId });
-  const memoryStore = () => useAgentMemoryStore.getState();
   const memoryData = memo(() => {
     const state = track(useAgentMemoryStore);
     const path = props.projectRef?.path ?? null;
@@ -68,7 +81,7 @@ export function ProjectContextPanel(props: ProjectContextPanelProps) {
       tidyReady: Boolean(path) && state.loaded && !state.loading && !state.globalFailed && !state.projectFailed
         && state.projectPath === path && state.global.length + state.project.length > 0,
       error: state.error,
-      dream: state.dream,
+      dream: { global: state.dream.global, project: state.projectPath === path ? state.dream.project : null },
     };
   });
   const contextEntry = memo(() => {
@@ -79,6 +92,13 @@ export function ProjectContextPanel(props: ProjectContextPanelProps) {
   const projectMemory = memo(() => selectProjectMemoryForPath(track(useAgentMemoryStore), props.projectRef?.path ?? null));
   const memoryDisabled = select(useAgentMemoryStore, (state) => state.disabled);
   const pins = useHook(() => useSessionKnowledgePins(props.projectRef ?? null));
+  const canCreateWorktree = () => Boolean(props.projectRef && props.projectRef.id !== CHAT_PROJECT && props.canCreateWorktree);
+  const executionDirectory = () => props.executionDirectory ?? props.projectRef?.path;
+  const send = useHook(() => useProjectTodoSend({
+    directory: executionDirectory(),
+    canCreateWorktree: canCreateWorktree(),
+    onActionComplete: props.onActionComplete,
+  }));
   const isPendingDelete = (section: "notes" | "plans" | "memory", id: string, scope?: "global" | "project") => {
     const project = props.projectRef;
     const key = section === "memory" ? `memory:${scope}:${id}` : project ? `${section === "notes" ? "note" : "plan"}:${createProjectIdFromPath(project.path)}:${id}` : "";
@@ -99,12 +119,13 @@ export function ProjectContextPanel(props: ProjectContextPanelProps) {
       return plan ? { ok: true as const, plan } : { ok: false as const, description: store().getEntry(project).error ?? undefined };
     },
     refreshPlans: (project: ProjectRef, options: { force: true }) => store().load(project, options),
+    readPlanImport,
   };
   const memoryActions = {
     get memory() { return memoryData(); },
-    deleteEntry: (scope: "global" | "project", memoryId: string, projectPath: string | null) => memoryStore().deleteEntry(scope, memoryId, projectPath),
-    saveEntry: (scope: "global" | "project", memoryId: string, patch: { title?: string; body?: string }) => memoryStore().saveEntry(scope, memoryId, patch),
-    undoDream: (scope: "global" | "project", projectPath: string | null) => memoryStore().undoDream(scope, projectPath),
+    deleteEntry: deleteMemoryEntry,
+    saveEntry: saveMemoryEntry,
+    undoDream: undoMemoryDream,
     isPendingDelete: (scope: "global" | "project", memoryId: string) => pendingKnowledgeDeletes().has(`memory:${scope}:${memoryId}`),
     scheduleDelete: (request: { scope: "global" | "project"; memoryId: string; message: string; undoLabel: string; run: () => Promise<boolean>; onFailure: () => void }) =>
       scheduleDelete({ key: `memory:${request.scope}:${request.memoryId}`, message: request.message, undoLabel: request.undoLabel, run: request.run, onFailure: request.onFailure }),
@@ -114,16 +135,16 @@ export function ProjectContextPanel(props: ProjectContextPanelProps) {
   const content = () => {
     const currentPlan = plan();
     if (currentPlan) return <NodePlanView plan={currentPlan} />;
-    const project = props.projectRef ?? null;
     return (
       <View class="h-full min-h-0 overflow-hidden bg-background">
         <ProjectNotesTodoPanel
-          projectRef={project}
-          executionDirectory={props.executionDirectory ?? project?.path}
+          projectRef={props.projectRef ?? null}
+          executionDirectory={executionDirectory()}
           visible={props.visible ?? true}
-          projectLabel={label(project)}
+          projectLabel={label(props.projectRef ?? null)}
           inPanelHeader={inPanelHeader}
-          canCreateWorktree={Boolean(project && project.id !== CHAT_PROJECT && props.canCreateWorktree)}
+          canCreateWorktree={canCreateWorktree()}
+          send={send()}
           onActionComplete={props.onActionComplete}
           onOpenPlan={props.onOpenPlan}
           contextEntry={contextEntry()}

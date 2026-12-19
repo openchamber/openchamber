@@ -1,5 +1,6 @@
 import { signal } from "nsh";
 
+import { captureRuntimeInstance } from "../state/runtime-switch";
 import { toast } from "./toast";
 
 const UNDO_WINDOW_MS = 5000;
@@ -33,11 +34,17 @@ export function scheduleKnowledgeDelete(request: {
   const { key, message, undoLabel, run, onFailure, undoWindowMs = UNDO_WINDOW_MS, toasterId } = request;
   if (pendingKeys.has(key)) return;
 
+  const runtimeIsCurrent = captureRuntimeInstance();
   let settled = false;
   const timer = setTimeout(() => {
     settled = true;
     const entry = pendingKeys.get(key);
     if (entry?.toastId) toast.dismiss(entry.toastId, entry.toasterId);
+    if (!runtimeIsCurrent()) {
+      pendingKeys.delete(key);
+      publish();
+      return;
+    }
     void run().catch(() => false).then((ok) => {
       pendingKeys.delete(key);
       publish();

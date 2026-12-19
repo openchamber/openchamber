@@ -1,9 +1,11 @@
-import { View } from "nsh";
-import type { JSX } from "nsh";
+import { context, View } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 
 import { cx } from "./class-names";
 import { KnowledgeRowContextMenu } from "./knowledge-actions";
 import type { KnowledgeMenuItem } from "./knowledge-actions";
+
+export const KnowledgeEntryRefs = context<((entryId: string, ref: ViewRef | null) => void) | null>(null);
 
 export type KnowledgeCardProps = {
   entryId: string;
@@ -20,8 +22,10 @@ export type KnowledgeCardProps = {
 
 export function KnowledgeCard(props: KnowledgeCardProps) {
   const selected = () => props.selected === true;
+  const registerEntry = KnowledgeEntryRefs();
   const card = () => (
     <View
+      ref={(ref) => registerEntry?.(props.entryId, ref)}
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}

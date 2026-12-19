@@ -8,6 +8,7 @@ import { matchesRankQuery } from "@/lib/search/fuzzySearch";
 import { phoneSurface } from "../host/phone-surface";
 import { currentIntlLocale, t } from "../lib/i18n";
 import { dateToLocaleDateString, dateToLocaleTimeString } from "../lib/i18n/intl";
+import { captureRuntimeInstance } from "../state/runtime-switch";
 import { Icon } from "./icon";
 import { KnowledgeMenu, KnowledgePinToggle } from "./knowledge-actions";
 import { KnowledgeCard } from "./knowledge-card";
@@ -230,12 +231,15 @@ function NoteView(props: NoteActions & { saveBody: (body: string) => Promise<boo
 }
 
 export function NotesSection(props: NotesSectionProps) {
+  const runtimeIsCurrent = untracked(captureRuntimeInstance);
   const owner = () => createProjectIdFromPath(props.projectRef.path);
   const key = (noteId: string) => `note:${owner()}:${noteId}`;
   const pinned = (noteId: string) => props.pinnedNoteIds.has(noteId);
   const maxLength = () => props.maxLength ?? MAX_BODY_LENGTH;
   const visible = computed(() => props.notes.filter((note) => !props.pendingDeletes?.has(key(note.id)) && matchesRankQuery([note.body], props.query)));
   const opened = computed(() => props.notes.find((note) => note.id === props.openNoteId));
+  const isOpen = computed(() => opened() !== undefined);
+  const hasNotes = computed(() => visible().length > 0);
   const detail = computed(() => {
     const note = opened();
     return note ? [{ key: key(note.id), note, project: props.projectRef }] : [];
@@ -254,7 +258,7 @@ export function NotesSection(props: NotesSectionProps) {
     return false;
   };
   const save = async (project: ProjectRef, id: string, body: string) => {
-    const saved = await props.saveNoteBody?.(project, id, body).catch(() => false) ?? false;
+    const saved = runtimeIsCurrent() && (await props.saveNoteBody?.(project, id, body).catch(() => false) ?? false);
     if (!saved) report(t("rightSidebar.contextNotesTodo.toast.saveNotesFailed"), project);
     return saved;
   };
@@ -289,7 +293,7 @@ export function NotesSection(props: NotesSectionProps) {
         disabled={props.disabled}
         onSubmit={add}
       />
-      {visible().length === 0 ? (
+      {!hasNotes() ? (
         props.query.trim() ? <Text class="px-1 text-[12.5px] leading-[18px] text-muted-foreground">{t("rightSidebar.contextNotesTodo.search.noResults", { query: props.query.trim() })}</Text> : null
       ) : (
         <View class="gap-1.5">
@@ -312,7 +316,7 @@ export function NotesSection(props: NotesSectionProps) {
       )}
     </View>
   );
-  const openView = () => opened() ? (
+  const openView = () => isOpen() ? (
     <Each of={detail()} key={(entry) => entry.key}>
       {(entry) => {
         const { project, note } = untracked(entry);
@@ -334,8 +338,8 @@ export function NotesSection(props: NotesSectionProps) {
     </Each>
   ) : null;
 
-  return () => (
-    <View testID={props.testID} class={props.split || opened() ? "h-full min-h-0" : "min-h-0"}>
+  return (
+    <View testID={props.testID} class={props.split || isOpen() ? "h-full min-h-0" : "min-h-0"}>
       {props.split ? <KnowledgeSplit list={list()} detail={openView()} emptyLabel={t("rightSidebar.contextNotesTodo.notes.selectHint")} /> : openView() ?? list()}
     </View>
   );

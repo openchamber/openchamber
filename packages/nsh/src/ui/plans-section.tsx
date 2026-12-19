@@ -1,5 +1,6 @@
-import { cleanup, effect, lifecycle, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, lifecycle, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
+import { PROJECT_PLAN_TITLE_MAX_LENGTH } from "@/lib/projectContextApi";
 import type { ProjectPlanLink, ProjectPlanProgress, ProjectRef } from "@/lib/projectContextApi";
 import { createProjectIdFromPath } from "@/lib/projectId";
 import { matchesRankQuery } from "@/lib/search/fuzzySearch";
@@ -9,14 +10,15 @@ import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { KnowledgeMenu, KnowledgePinToggle, KnowledgeRowContextMenu } from "./knowledge-actions";
 import type { KnowledgeMenuItem } from "./knowledge-actions";
+import { KnowledgeEntryRefs } from "./knowledge-card";
 import { KnowledgeComposer } from "./knowledge-composer";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import { select } from "../state/bind";
 import { currentIntlLocale, t } from "../lib/i18n";
 import { dateToLocaleDateString, dateToLocaleTimeString, formatNumberToLocaleString } from "../lib/i18n/intl";
 
 const REFRESH_INTERVAL_MS = 10_000;
-const DEFAULT_TITLE_LIMIT = 160;
 const MICRO = "text-[12px] leading-[17px] text-muted-foreground";
 const IMPORT_BUTTON = "size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40";
 
@@ -87,7 +89,7 @@ export type PlansSectionProps = {
   planActions?: ReadonlyMap<string, KnowledgeMenuItem[]>;
   movingPlanId?: string | null;
   pendingPlanIds?: ReadonlySet<string>;
-  updateError?: string | null;
+  getProjectError?: (project: ProjectRef) => string | null;
   titleMaxLength?: number;
   testID?: string;
 };
@@ -96,7 +98,8 @@ export function PlansSection(props: PlansSectionProps) {
   const importing = signal(false);
   // React fades the row's meta through `group-has-[[aria-expanded=true]]` while its menu is open; NSH has no `has-[]`.
   const menuOpenFor = signal<string | null>(null);
-  const isMobile = () => useUIStore((state) => state.isMobile);
+  const isMobile = select(useUIStore, (state) => state.isMobile);
+  const registerEntry = KnowledgeEntryRefs();
   let mounted = true;
   cleanup(() => { mounted = false; });
 
@@ -158,59 +161,67 @@ export function PlansSection(props: PlansSectionProps) {
     }
   };
 
-  const row = (plan: ProjectPlanLink) => {
-    const id = part(props.testID, `row-${plan.id}`);
-    const pinned = props.pinnedPlanIds.has(plan.id);
-    const selected = props.selectedPlanId === plan.id;
-    const mobile = isMobile();
-    const items = props.planActions?.get(plan.id) ?? [];
-    const moving = props.movingPlanId === plan.id;
+  const row = (plan: () => ProjectPlanLink) => {
+    const planId = untracked(plan).id;
+    const id = part(props.testID, `row-${planId}`);
+    const pinned = () => props.pinnedPlanIds.has(planId);
+    const selected = () => props.selectedPlanId === planId;
+    const items = () => props.planActions?.get(planId) ?? [];
+    const moving = () => props.movingPlanId === planId;
     const toggle = async () => {
-      if (await props.onTogglePinned(plan.id, !pinned)) return;
-      toast.error(t("rightSidebar.contextNotesTodo.toast.updatePlanFailed"), { description: props.updateError ?? undefined });
+      const project = props.projectRef;
+      if (await props.onTogglePinned(planId, !untracked(pinned))) return;
+      toast.error(t("rightSidebar.contextNotesTodo.toast.updatePlanFailed"), { description: props.getProjectError?.(project) ?? undefined });
     };
     return (
       <KnowledgeRowContextMenu
-        items={items}
-        disabled={moving}
-        render={(children: JSX.Element) => <View testID={id} role="group" accessibilityState={{ selected }} class={cx("group/knowledge relative flex-row items-center rounded-md", selected && "bg-interactive-selection/40")}>{children}</View>}
+        items={items()}
+        disabled={moving()}
+        render={(children: JSX.Element) => <View testID={id} role="group" accessibilityState={{ selected: selected() }} class={cx("group/knowledge relative flex-row items-center rounded-md", selected() && "bg-interactive-selection/40")}>{children}</View>}
       >
         <View
+          ref={(ref) => registerEntry?.(planId, ref)}
           testID={part(id, "open")}
           role="button"
-          onPress={() => open(plan)}
+          onPress={() => open(untracked(plan))}
           class={cx(
             "min-h-8 min-w-0 flex-1 flex-row items-center gap-2 rounded-md px-2 py-1 text-start",
-            selected ? "text-foreground" : "text-oc-title-rest hover:text-foreground",
+            selected() ? "text-foreground" : "text-oc-title-rest hover:text-foreground",
           )}
         >
-          <Text class="min-w-0 truncate text-[13.5px] leading-[20px]" tooltip={plan.title}>{plan.title}</Text>
-          {plan.source === "shared" ? <Text class={cx(MICRO, "shrink-0")}>{t("rightSidebar.contextNotesTodo.plans.sharedBadge")}</Text> : null}
-          {plan.progress ? <PlanProgressLabel testID={part(id, "progress")} progress={plan.progress} /> : null}
+          <Text class="min-w-0 truncate text-[13.5px] leading-[20px]" tooltip={plan().title}>{plan().title}</Text>
+          {plan().source === "shared" ? <Text class={cx(MICRO, "shrink-0")}>{t("rightSidebar.contextNotesTodo.plans.sharedBadge")}</Text> : null}
+          {() => {
+            const progress = plan().progress;
+            return progress ? <PlanProgressLabel testID={part(id, "progress")} progress={progress} /> : null;
+          }}
           <View testID={part(id, "meta")} class={cx(
             "ms-auto shrink-0 flex-row items-center gap-1",
-            !mobile && "group-hover/knowledge:opacity-0 group-focus-within/knowledge:opacity-0",
-            !mobile && menuOpenFor() === plan.id && "opacity-0",
+            !isMobile() && "group-hover/knowledge:opacity-0 group-focus-within/knowledge:opacity-0",
+            !isMobile() && menuOpenFor() === planId && "opacity-0",
           )}>
-            {pinned && !mobile ? (
+            {pinned() && !isMobile() ? (
               <View accessibilityLabel={t("rightSidebar.contextNotesTodo.pin.attached")} tooltip={t("rightSidebar.contextNotesTodo.pin.attached")}>
                 <Icon name="pushpin-2-fill" class="size-3 text-muted-foreground" />
               </View>
             ) : null}
-            <Text class={MICRO}>{planDate(plan.createdAt)}</Text>
+            <Text class={MICRO}>{planDate(plan().createdAt)}</Text>
           </View>
         </View>
         <View class={cx(
           "shrink-0 flex-row items-center gap-0.5 pe-1",
-          !mobile && "pointer-events-none absolute inset-y-0 end-0 group-hover/knowledge:pointer-events-auto group-focus-within/knowledge:pointer-events-auto",
+          !isMobile() && "pointer-events-none absolute inset-y-0 end-0 group-hover/knowledge:pointer-events-auto group-focus-within/knowledge:pointer-events-auto",
         )}>
-          <KnowledgePinToggle testID={part(id, "pin")} pinned={pinned} onToggle={() => void toggle()} />
-          <KnowledgeMenu testID={part(id, "more")} disabled={moving} items={items}
-            onOpenChange={(open: boolean) => menuOpenFor.set(open ? plan.id : menuOpenFor() === plan.id ? null : menuOpenFor())} />
+          <KnowledgePinToggle testID={part(id, "pin")} pinned={pinned()} onToggle={() => void toggle()} />
+          <KnowledgeMenu testID={part(id, "more")} disabled={moving()} items={items()}
+            onOpenChange={(open: boolean) => menuOpenFor.set(open ? planId : menuOpenFor() === planId ? null : menuOpenFor())} />
         </View>
       </KnowledgeRowContextMenu>
     );
   };
+
+  const visiblePlans = computed(() => props.plans.filter((plan) => !props.pendingPlanIds?.has(plan.id) && matchesRankQuery([plan.title], props.query)));
+  const hasPlans = computed(() => visiblePlans().length > 0);
 
   return (
     <View testID={props.testID} class="gap-2">
@@ -218,7 +229,7 @@ export function PlansSection(props: PlansSectionProps) {
         testID={part(props.testID, "composer")}
         placeholder={t("rightSidebar.contextNotesTodo.plans.newPlaceholder")}
         addLabel={t("rightSidebar.contextNotesTodo.plans.create")}
-        maxLength={props.titleMaxLength ?? DEFAULT_TITLE_LIMIT}
+        maxLength={props.titleMaxLength ?? PROJECT_PLAN_TITLE_MAX_LENGTH}
         projectPath={props.projectRef.path}
         draftKind="plan"
         dictation={false}
@@ -239,10 +250,11 @@ export function PlansSection(props: PlansSectionProps) {
         )}
       />
       {() => {
-        const visiblePlans = props.plans.filter((plan) => !props.pendingPlanIds?.has(plan.id) && matchesRankQuery([plan.title], props.query));
         const query = props.query.trim();
-        return visiblePlans.length > 0 ? (
-          <View role="list">{visiblePlans.map(row)}</View>
+        return hasPlans() ? (
+          <View role="list">
+            <Each of={visiblePlans()} key={(plan) => plan.id}>{(plan) => row(plan)}</Each>
+          </View>
         ) : (
           <Text testID={part(props.testID, "empty")} class="px-1 text-[12.5px] leading-[18px] text-muted-foreground">
             {query ? t("rightSidebar.contextNotesTodo.search.noResults", { query }) : t("rightSidebar.contextNotesTodo.plans.empty")}

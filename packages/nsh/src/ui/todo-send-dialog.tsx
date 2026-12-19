@@ -1,8 +1,10 @@
 import { effect, keymap, platform, signal, Text, untracked, View } from "nsh";
 import { isPrimaryMode } from "@/components/chat/mobileControlsUtils";
 import type { TodoSendExecution } from "@/components/session/todoSendExecution";
+import { resolveEffortForModelSelection } from "@/lib/modelEfforts";
 import { listModelVariantIds } from "@/lib/modelVariants";
 import type { ModelVariantSource } from "@/lib/modelVariants";
+import { useAgentsStore } from "@/stores/useAgentsStore";
 import { selectConfigAgentsForDirectory, selectProvidersForDirectory, useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -20,14 +22,6 @@ import { ThinkingPill } from "./thinking-pill";
 
 type TodoSendTarget = "session" | "worktree";
 
-export type TodoSendEffortRequest = {
-  providerID: string;
-  modelID: string;
-  variants: string[];
-  agentName: string;
-  configuredVariant: string | undefined;
-};
-
 export type TodoSendDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -37,8 +31,6 @@ export type TodoSendDialogProps = {
   allowRunAsGoal?: boolean;
   onConfirm: (execution: TodoSendExecution) => Promise<void> | void;
   vscode?: boolean;
-  loadAgentsStoreAgents?: () => void;
-  resolveEffortForModelSelection?: (request: TodoSendEffortRequest) => string | undefined;
   testID?: string;
 };
 
@@ -83,8 +75,7 @@ export function TodoSendDialog(props: TodoSendDialogProps) {
   const resolveVariantForModel = (providerID: string, modelID: string, agentName: string) => {
     const configuredVariant = snapshot(useConfigStore).getDefaultVariantForModel(providerID, modelID, props.projectDirectory) ?? undefined;
     const variants = listModelVariantIds(modelOf(providerID, modelID)?.variants);
-    const resolved = props.resolveEffortForModelSelection?.({ providerID, modelID, variants, agentName, configuredVariant });
-    return resolved ?? "";
+    return resolveEffortForModelSelection({ providerID, modelID, variants, agents: agents(), agentName, configuredVariant }) ?? "";
   };
 
   effect(() => {
@@ -94,7 +85,7 @@ export function TodoSendDialog(props: TodoSendDialogProps) {
       const store = snapshot(useConfigStore);
       void store.loadProviders({ directory, source: "todoSendDialog" });
       void store.loadAgents({ directory });
-      props.loadAgentsStoreAgents?.();
+      void useAgentsStore.getState().loadAgents();
     });
   });
 

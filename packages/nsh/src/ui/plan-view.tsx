@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, effect, signal, Text, untracked, View } from "nsh";
+import { Clipboard, cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 import type { TodoSendExecution } from "@/components/session/todoSendExecution";
 import { createPlanSaveQueue } from "@/lib/planSaveQueue";
@@ -13,7 +13,7 @@ import { select } from "../state/bind";
 import { ActionToolbar, type ToolbarAction } from "./action-toolbar/action-toolbar";
 import { Button } from "./button";
 import { cx } from "./class-names";
-import { CodeMirrorEditor, type BlockWidgetDef } from "./code-mirror-editor/code-mirror-editor";
+import { CodeMirrorEditor } from "./code-mirror-editor/code-mirror-editor";
 import { ContextPanelHeaderToolbar } from "./context-panel-header-slot";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
@@ -21,6 +21,8 @@ import { FilePreviewCommentMenu } from "./file-preview-comment-menu";
 import { Icon } from "./icon";
 import { SimpleMarkdownRenderer } from "./markdown-renderer";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
+import type { InlineCommentsHost } from "./inline-comments";
+import { PlanComments } from "./plan-comments";
 import { PlanTodos } from "./plan-todos";
 import { PlanProgressLabel } from "./plans-section";
 import { toast } from "./toast";
@@ -84,8 +86,7 @@ export type PlanViewProps = {
   previewError?: boolean;
   editorFontSize?: number;
   editorLabels?: EditorProps["labels"];
-  editorBlockWidgets?: readonly BlockWidgetDef[];
-  lineSelection?: { start: number; end: number } | null;
+  comments?: InlineCommentsHost;
   onEditorSelection?: EditorProps["onSelectionChange"];
   onEditorReady?: EditorProps["onViewReady"];
   onEditorDestroy?: EditorProps["onViewDestroy"];
@@ -95,10 +96,14 @@ export type PlanViewProps = {
 type OpenDocument = {
   key: string;
   target: SavedProjectPlanTarget | null;
+  write: PlanViewProps["savePlan"];
   raw: string;
   revision: number;
   savedRevision: number;
 };
+
+export const planSaves = createPlanSaveQueue();
+let revision = 0;
 
 const LEADING_HEADING = /^\s*#\s+.+?(?:\n+|$)/;
 
@@ -111,12 +116,10 @@ export function PlanView(props: PlanViewProps = {}) {
   const saveError = signal<string | null>(null);
   const pending = signal<PendingSend | null>(null);
   const submitting = signal(false);
-  const saveQueue = createPlanSaveQueue();
   let active: OpenDocument | null = null;
-  let revision = 0;
 
   const target = () => props.savedProjectPlan ?? null;
-  const loaded = () => props.document?.status === "ready";
+  const loaded = computed(() => props.document?.status === "ready");
   const projectDirectory = () => target()?.projectRef.path ?? props.projectDirectory ?? null;
   // React derives both from the plan's project rather than taking them as props: a saved plan under
   // the chat draft project cannot start a session, and a worktree needs the sent project to be a repo.
@@ -142,11 +145,10 @@ export function PlanView(props: PlanViewProps = {}) {
 
   const save = async (): Promise<void> => {
     const doc = active;
-    const writer = props.savePlan;
-    if (!doc?.target || !writer || doc.savedRevision >= doc.revision) return;
-    const { key, target: plan, revision: pendingRevision, raw } = doc;
+    if (!doc?.target || !doc.write || doc.savedRevision >= doc.revision) return;
+    const { key, target: plan, write, revision: pendingRevision, raw } = doc;
     try {
-      await saveQueue.schedule(key, pendingRevision, () => writer(plan, raw));
+      await planSaves.schedule(key, pendingRevision, () => write(plan, raw));
       if (active !== doc) return;
       doc.savedRevision = Math.max(doc.savedRevision, pendingRevision);
       saveError.set(null);
@@ -174,7 +176,7 @@ export function PlanView(props: PlanViewProps = {}) {
         return;
       }
       void save();
-      active = { key: document.key, target: target(), raw: document.raw, revision, savedRevision: revision };
+      active = { key: document.key, target: target(), write: props.savePlan, raw: document.raw, revision, savedRevision: revision };
       saveError.set(null);
       heldForMove.set(false);
       content.set(document.raw);
@@ -201,7 +203,7 @@ export function PlanView(props: PlanViewProps = {}) {
         const captured = active;
         await save();
         if (!captured || active !== captured) return false;
-        await saveQueue.pendingFor(captured.key);
+        await planSaves.pendingFor(captured.key);
         return active === captured && captured.savedRevision >= captured.revision;
       },
     });
@@ -224,7 +226,7 @@ export function PlanView(props: PlanViewProps = {}) {
       }
       polling = true;
       try {
-        await saveQueue.pendingFor(doc.key);
+        await planSaves.pendingFor(doc.key);
         const base = doc.revision;
         if (doc.savedRevision < base) return;
         const raw = await read();
@@ -318,6 +320,9 @@ export function PlanView(props: PlanViewProps = {}) {
   const copy = async () => {
     if ((await Clipboard.writeText(content())) !== "failed") toast.success(t("planView.toast.copied"));
   };
+
+  const comments = props.comments ? PlanComments(props.comments, { content, path: planPath }) : null;
+  const highlighted = () => comments?.selection() ?? undefined;
 
   const unavailable = () => (
     <View testID={keyOf("preview-error")} class="rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2">
@@ -420,11 +425,9 @@ export function PlanView(props: PlanViewProps = {}) {
               onViewReady={props.onEditorReady}
               onViewDestroy={props.onEditorDestroy}
               readOnly={heldForMove()}
-              blockWidgets={props.editorBlockWidgets}
-              highlightLines={props.lineSelection ? {
-                start: Math.min(props.lineSelection.start, props.lineSelection.end),
-                end: Math.max(props.lineSelection.start, props.lineSelection.end),
-              } : undefined}
+              blockWidgets={comments?.widgets()}
+              highlightLines={highlighted()}
+              onLineNumberPress={comments ? ({ line }) => comments.pressLine(line + 1) : undefined}
               onSelectionChange={props.onEditorSelection}
             />
           )}

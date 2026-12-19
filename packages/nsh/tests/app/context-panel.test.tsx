@@ -13,16 +13,18 @@ const openSizingPanel = () =>
   open("./context-panel-app.tsx", { platform: "macos", width: 1600, height: 860, host: { params: { surface: "sizing" } } });
 
 describe("ContextPanelScreen", () => {
-  test("Expand panel leaves the configured chat width in the shell row", async () => {
+  test("Expand panel folds the sidebar, leaves the chat its configured width and gives both back", async () => {
     const app = await openSizingPanel();
-    const panelWidth = () => app.layout("id:panel")?.width;
-    const chatWidth = () => app.layout("id:shell-main")?.width;
-    expect(panelWidth()).toBe(640);
-    const available = (chatWidth() ?? 0) + 640;
+    const width = (id: string) => app.layout(`id:${id}`)?.width ?? 0;
+    const row = width("shell-row");
+    expect(width("panel")).toBe(640);
 
     await app.press("id:panel >> role:button[Expand panel]");
-    await app.waitUntil(() => panelWidth() === available - 360);
-    expect(chatWidth()).toBe(360);
+    await app.waitUntil(() => width("shell-row") === row + 360 && width("panel") === row);
+    expect(width("shell-main")).toBe(360);
+
+    await app.press("id:panel >> role:button[Collapse panel]");
+    await app.waitUntil(() => width("shell-row") === row && width("panel") === 640);
   });
 
   test("dragging the resize handle stops at the shell width minus 320", async () => {

@@ -1,16 +1,21 @@
-import { signal, Text, View } from "nsh";
-import type { JSX } from "nsh";
+import { effect, signal, Text, untracked, View } from "nsh";
+import type { InputRef, JSX } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
+import { appendKnowledgeDraft, knowledgeFieldKey, knowledgePanelKey, useKnowledgeDraft } from "@/hooks/useKnowledgeDraft";
 import type { KnowledgeDraftKind } from "@/hooks/useKnowledgeDraft";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { phoneSurface } from "../host/phone-surface";
 import { t } from "../lib/i18n";
+import { useEmojiPicker } from "../ported/components/emoji/useEmojiPicker";
 import { select } from "../state/bind";
+import { useHook } from "../state/hooks/use-hook";
 import { cx } from "./class-names";
 import { InlineDictationButton } from "./inline-dictation-button";
 import { FieldEdges } from "./input/input";
+
+type InputHolder = { current: InputRef | null };
 
 export type KnowledgeDraft = {
   text: string;
@@ -33,7 +38,6 @@ export type KnowledgeComposerProps = {
   onSubmit: (text: string) => Promise<boolean> | boolean;
   extraActions?: JSX.Element;
   draft?: KnowledgeDraft;
-  emojiPicker?: JSX.Element;
   testID?: string;
 };
 
@@ -45,26 +49,35 @@ const KNOWLEDGE_PHONE_ICON_BUTTON_CLASS =
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
-function localDraft(projectPath: string, kind: KnowledgeDraftKind): KnowledgeDraft {
-  const text = signal("");
+function storedDraft(props: { projectPath: string; draftKind: KnowledgeDraftKind }): KnowledgeDraft {
+  const stored = useHook(() => useKnowledgeDraft(props.projectPath, props.draftKind));
+  const text = signal(untracked(stored).text);
+  effect(() => text.set(stored().text));
   return {
     get text() {
       return text();
     },
-    setText: (next) => text.set(next),
+    setText: (next) => {
+      text.set(next);
+      untracked(stored).setText(next);
+    },
     takeForAdd: (taken) => {
       text.set("");
-      return () => text.set(taken);
+      return untracked(stored).takeForAdd(taken);
     },
-    fieldKey: `knowledge:${projectPath}:${kind}`,
-    panelKey: `knowledge:${projectPath}`,
-    append: (change) => text.set(change(text())),
+    get fieldKey() {
+      return knowledgeFieldKey(stored().identity);
+    },
+    get panelKey() {
+      return knowledgePanelKey(props.projectPath);
+    },
+    append: (change) => appendKnowledgeDraft(untracked(stored).identity, change),
   };
 }
 
 export function KnowledgeComposer(props: KnowledgeComposerProps) {
   const isMobile = select(useUIStore, (state) => state.isMobile);
-  const own = localDraft(props.projectPath, props.draftKind);
+  const own = storedDraft(props);
   const draft = () => props.draft ?? own;
   const submitting = signal(false);
   const multiline = () => props.multiline ?? false;
@@ -85,6 +98,8 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
   };
 
   const text = () => draft().text;
+  const fieldRef: InputHolder = { current: null };
+  const emoji = useEmojiPicker(fieldRef, () => !disabled(), { value: () => untracked(text) });
   const showCounter = () => text().length >= props.maxLength * COUNTER_THRESHOLD;
   const canSend = () => !disabled() && !submitting() && text().trim().length > 0;
 
@@ -99,10 +114,15 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
     >
       {isMobile() ? null : <FieldEdges radius={8} />}
       <BaseInput
+        {...emoji.input}
+        ref={(ref) => { fieldRef.current = ref; }}
         testID={part(props.testID, "field")}
         multiline={multiline()}
         value={text()}
-        onChange={({ value }) => draft().setText(normalize(value))}
+        onChange={(event) => {
+          draft().setText(normalize(event.value));
+          emoji.input.onChange?.(event);
+        }}
         submitBehavior={multiline() && isMobile() ? "newline" : "submit"}
         onSubmit={() => void submit()}
         placeholder={props.placeholder}
@@ -116,7 +136,7 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
           multiline() ? "max-h-[244px]" : "max-h-[124px]",
         )}
       />
-      {props.emojiPicker}
+      {emoji.picker()}
       {showCounter() ? (
         <View testID={part(props.testID, "counter")} class="h-6 shrink-0 flex-row items-center">
           <Text class={cx("text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{`${text().length}/${props.maxLength}`}</Text>

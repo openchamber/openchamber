@@ -4,10 +4,12 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import "../../src/host/install";
+import { bridgeI18n } from "../../src/state/i18n-bridge";
 import { useKnowledgeOwner } from "../../src/app/context-panel/surfaces";
 import { MobileWorkspaceDrawer } from "../../src/ui/mobile-workspace-drawer";
 import { installFakeCapture } from "../helpers/fake-capture";
 
+bridgeI18n();
 if (host.params.capture === "on") installFakeCapture();
 
 useProjectsStore.setState({ projects: [{ id: "repo", path: "/repo", label: "repo" }], activeProjectId: "repo" });

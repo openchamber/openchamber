@@ -46,8 +46,15 @@ export function NoteEditor(props: NoteEditorProps) {
     return syntax?.value === text() ? noteDecorations(syntax, activeNoteLines(focused(), selections())) : [];
   });
 
+  const focusEnd = () => {
+    const lines = untracked(text).split("\n");
+    const end = { line: lines.length - 1, column: lines[lines.length - 1].length };
+    editor?.focus();
+    editor?.setSelections([{ anchor: end, head: end }]);
+  };
+
   return (
-    <View testID={props.testID} class="relative h-full min-h-0">
+    <View testID={props.testID} class="relative h-full min-h-0 cursor-text" focusable={false} onPress={focusEnd}>
       <Editor
         testID={props.testID ? `${props.testID}-editor` : undefined}
         ref={(ref) => {

@@ -3,6 +3,7 @@ import type { Bounds, InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 
 import { insertTodoBeforeCompleted, sortTodosWithCompletedLast, unfinishedDependencies, withTodoCompleted } from "@/components/session/project-context/todoList";
+import { PROJECT_TODO_TEXT_MAX_LENGTH } from "@/lib/projectContextApi";
 import type { ProjectPlanLink, ProjectTodoChange, ProjectTodoItem } from "@/lib/projectContextApi";
 import { matchesRankQuery } from "@/lib/search/fuzzySearch";
 import { useUIStore } from "@/stores/useUIStore";
@@ -100,7 +101,8 @@ export function TodosSection(props: TodosSectionProps) {
   const planTitles = computed(() => new Map(props.plans.map((plan) => [plan.id, plan.title])));
   const byId = computed(() => new Map(props.todos.map((todo) => [todo.id, todo])));
   const visible = computed(() => props.todos.filter((todo) => matchesRankQuery([todo.text], props.query)));
-  const maxLength = () => props.maxLength ?? 1000;
+  const empty = computed(() => visible().length === 0);
+  const maxLength = () => props.maxLength ?? PROJECT_TODO_TEXT_MAX_LENGTH;
   const reveal = () => isMobile() ? "" : REVEAL;
   const id = (suffix: string) => part(props.testID, suffix);
 
@@ -309,7 +311,7 @@ export function TodosSection(props: TodosSectionProps) {
         draft={props.draft}
         onSubmit={add}
       />
-      {visible().length === 0 ? (
+      {empty() ? (
         <Text testID={id("empty")} class="px-1 text-[12.5px] leading-[18px] text-muted-foreground">
           {props.query.trim()
             ? t("rightSidebar.contextNotesTodo.search.noResults", { query: props.query.trim() })
@@ -317,7 +319,7 @@ export function TodosSection(props: TodosSectionProps) {
         </Text>
       ) : (
         <View testID={id("list")} role="list" class="flex-col">
-          {visible().map((todo) => <Row todo={todo} />)}
+          <Each of={visible()} key={(todo) => todo.id}>{(todo) => <Row todo={todo()} />}</Each>
         </View>
       )}
     </View>

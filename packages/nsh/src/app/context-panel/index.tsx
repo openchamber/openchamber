@@ -228,8 +228,9 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     const chat = chatTab();
     return chat ? untracked(() => <ChatSurface sessionId={chat.sessionId} directory={chat.directory} panelDirectory={directory} testID={props.testID ? `${props.testID}-chat` : undefined} />) : undefined;
   };
+  const bodyTab = memo(activeTab, (a, b) => a === b || Boolean(a && b && a.id === b.id && a.mode === b.mode && a.targetPath === b.targetPath));
   const retainedContent = () => {
-    const tab = activeTab();
+    const tab = bodyTab();
     switch (tab?.mode) {
       case "chat": return chatContent();
       case "diff": return diffContent(tab.id, tab);

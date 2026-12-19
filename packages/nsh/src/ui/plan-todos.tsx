@@ -1,11 +1,14 @@
-import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import type { ScrollbarTheme } from "nsh/base";
 
 import { unfinishedDependencies, withTodoCompleted } from "@/components/session/project-context/todoList";
+import { resolveProjectContextId } from "@/lib/projectContextApi";
 import type { ProjectRef, ProjectTodoChange, ProjectTodoItem } from "@/lib/projectContextApi";
+import { useProjectContextStore } from "@/stores/useProjectContextStore";
 
 import { t } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
+import { track } from "../state/bind";
 import { Checkbox } from "./checkbox";
 import { Icon } from "./icon";
 import { toast } from "./toast";
@@ -78,7 +81,7 @@ function PlanTodoRow(props: {
 
 export function PlanTodos(props: PlanTodosProps) {
   const open = signal(props.defaultOpen ?? true);
-  const todos = () => props.todos ?? NO_TODOS;
+  const todos = () => props.todos ?? track(useProjectContextStore).entries[resolveProjectContextId(props.projectRef)]?.todos ?? NO_TODOS;
   const linked = computed(() => todos().filter((todo) => todo.planId === props.planId));
   const byId = computed(() => new Map(todos().map((todo) => [todo.id, todo])));
   const gutter = signal(false);
@@ -96,15 +99,18 @@ export function PlanTodos(props: PlanTodosProps) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   const toggle = (todoId: string, completed: boolean) => {
-    const next = withTodoCompleted(todos(), todoId, completed);
-    if (!next || !props.saveTodos) return;
+    const next = withTodoCompleted(untracked(todos), todoId, completed);
+    if (!next) return;
+    const save = props.saveTodos ?? useProjectContextStore.getState().saveTodos;
     const error = t("rightSidebar.contextNotesTodo.toast.saveNotesFailed");
-    void props.saveTodos(props.projectRef, next, { kind: "complete", id: todoId, completed }).then((saved) => {
+    void save(props.projectRef, next, { kind: "complete", id: todoId, completed }).then((saved) => {
       if (!saved) toast.error(error);
     });
   };
 
-  return () => linked().length === 0 ? null : (
+  const hasTodos = computed(() => linked().length > 0);
+
+  return () => !hasTodos() ? null : (
     <View testID={props.testID} class="shrink-0 border-t border-oc-edge-muted px-3 py-2">
       <View
         testID={id("trigger")}

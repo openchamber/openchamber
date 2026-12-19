@@ -11,6 +11,7 @@ import { clampContextEditorTreeWidth } from "@/stores/useUIStore";
 
 import { direction, t, translate } from "../lib/i18n";
 import { workStatusHostHeight } from "../ported/components/layout/rightSlot";
+import { memo } from "../state/bind";
 import { Button } from "./button";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./context-menu";
 import { ContextPagesHeader } from "./context-pages-header";
@@ -118,8 +119,12 @@ function HeaderAwareContextContent() {
 
 function PanelBody(props: ContextPanelProps) {
   const directory = () => props.effectiveDirectory ?? "";
-  return () => {
+  const shown = memo(() => {
     const tab = props.activeTab;
+    return tab ? { id: tab.id, mode: tab.mode, targetPath: tab.targetPath, targetDirectory: tab.targetDirectory } : null;
+  }, (a, b) => a === b || Boolean(a && b && a.id === b.id && a.mode === b.mode && a.targetPath === b.targetPath && a.targetDirectory === b.targetDirectory));
+  return () => {
+    const tab = shown();
     if (!tab) return null;
     if (!props.exposed && props.exposed !== undefined && (tab.mode === "workflows" || tab.mode === "subagents")) return null;
     switch (tab.mode) {

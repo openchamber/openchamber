@@ -1,6 +1,8 @@
 import { mount, View } from "nsh";
 
 import type { AgentMemoryEntry } from "@/lib/agentMemoryApi";
+import { resolveProjectContextId } from "@/lib/projectContextApi";
+import { EMPTY_PROJECT_CONTEXT_ENTRY, useProjectContextStore } from "@/stores/useProjectContextStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import "../../src/host/install";
@@ -12,6 +14,7 @@ const entry: AgentMemoryEntry = { id: "m1", title: "Release cadence", body: "Shi
 const note = { id: "n1", body: "Release checklist", source: "manual" as const, pinned: false, createdAt: 1, updatedAt: 1 };
 const plan = { id: "p1", title: "Release plan", file: "release.md", pinned: false, createdAt: 1, progress: { done: 0, total: 1 } };
 useUIStore.setState({ projectContextTab: "memory", agentMemoryFeatureAvailable: true, agentMemoryToolEnabled: true });
+useProjectContextStore.setState({ entries: { [resolveProjectContextId(project)]: { ...EMPTY_PROJECT_CONTEXT_ENTRY, plans: [plan], loaded: true } } });
 
 function App() {
   return (

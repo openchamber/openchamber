@@ -301,6 +301,7 @@ thread_local! {
     static EVENT_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static FILE_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static CATALOG_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
+    static SESSION_FOLLOWERS: RefCell<(u32, Vec<(u32, String, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static FIRST_ROOT_PAGE: RefCell<Option<RootPreview>> = const { RefCell::new(None) };
 }
 
@@ -436,6 +437,16 @@ impl Workspace {
             *next
         });
         Stop::new(move || CATALOG_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+    }
+
+    /// Tells `listener` every event of session `id`, streamed text included, in the order the server sent them: those of one drain of the stream in one call.
+    pub fn follow_session_events(id: String, #[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
+        let follower = SESSION_FOLLOWERS.with_borrow_mut(|(next, followers)| {
+            *next += 1;
+            followers.push((*next, id, listener));
+            *next
+        });
+        Stop::new(move || SESSION_FOLLOWERS.with_borrow_mut(|(_, followers)| followers.retain(|(held, ..)| *held != follower)))
     }
 
     /// The sessions among `ids` that are known children, as `id` and `parent` pairs.
@@ -1045,6 +1056,8 @@ pub(super) struct SessionEvents {
     notices: Vec<SessionEventNotice>,
     files: Vec<SessionEventNotice>,
     catalogs: Vec<SessionEventNotice>,
+    /// Every event of a followed session, by its id.
+    followed: Vec<(String, SessionEventNotice)>,
 }
 
 impl SessionEvents {
@@ -1064,6 +1077,11 @@ impl SessionEvents {
         }
         if let Some(event) = SessionEvent::parse(ty, data, now_ms() as f64) {
             self.changes.push(event);
+        }
+        if let Some(session) = data["sessionID"].as_str()
+            && SESSION_FOLLOWERS.with_borrow(|(_, followers)| followers.iter().any(|(_, id, _)| id == session))
+        {
+            self.followed.push((session.to_owned(), SessionEventNotice { kind: ty.to_owned(), data: data.to_string(), parent_id: None }));
         }
         if shared_session_event(ty) {
             self.notices.push(notice(ty, data));
@@ -1104,6 +1122,16 @@ impl SessionEvents {
             CATALOG_LISTENERS.with_borrow(|(_, listeners)| {
                 for (_, listener) in listeners {
                     listener.post(self.catalogs.clone());
+                }
+            });
+        }
+        if !self.followed.is_empty() {
+            SESSION_FOLLOWERS.with_borrow(|(_, followers)| {
+                for (_, session, listener) in followers {
+                    let events: Vec<_> = self.followed.iter().filter(|(id, _)| id == session).map(|(_, event)| event.clone()).collect();
+                    if !events.is_empty() {
+                        listener.post(events);
+                    }
                 }
             });
         }
