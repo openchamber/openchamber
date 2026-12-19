@@ -48,10 +48,9 @@ export type ComposerMessage = { text: string; confirmedMentions?: string[]; atta
 export type ComposerAutocompleteState = {
   kind: Trigger["kind"];
   query: string;
-  start: number;
-  caret: { left: number; top: number; bottom: number; startLeft: number };
+  caret: { top: number; localTop: number; startLeft: number };
   pageCaret: { top: number; bottom: number };
-  editorWidth: number;
+  editor: { ref: InputRef; width: number };
 };
 
 /** A completion the host picked: the text that replaces the trigger (or the whole draft), with the mention or session it confirms. */
@@ -319,7 +318,8 @@ export function Composer(props: ComposerProps) {
     const current = externalTrigger();
     const local = localCaret();
     const page = caret();
-    if (!current || !local || !page) {
+    const editor = input;
+    if (!current || !local || !page || !editor) {
       triggerStartLeft = null;
       untracked(() => host.onChange(null));
       return;
@@ -335,10 +335,9 @@ export function Composer(props: ComposerProps) {
     untracked(() => host.onChange({
       kind: current.kind,
       query: current.query,
-      start: current.start,
-      caret: { left, top, bottom: top + local.size.height, startLeft: triggerStartLeft!.left },
+      caret: { top, localTop: local.origin.y, startLeft: triggerStartLeft!.left },
       pageCaret: { top: page.origin.y, bottom: page.origin.y + page.size.height },
-      editorWidth: origin.x + inputWidth(),
+      editor: { ref: editor, width: origin.x + inputWidth() },
     }));
   });
   effect(() => props.onFocusChange?.(activeFocus()));

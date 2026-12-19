@@ -112,7 +112,7 @@ export type ComposerFormProps = {
   presetChips?: Parameters<typeof DraftPresetChips>[0];
   mobileComment?: Parameters<typeof MobileCommentComposer>[0] & { attach: () => void };
   parallel?: Parameters<typeof ParallelComposerStrip>[0];
-  autocomplete?: Omit<Autocomplete, "currentSessionId">;
+  autocomplete?: Omit<Autocomplete, "currentSessionId"> & { frame?: { ref: (view: ViewRef | null) => void; onLayout: () => void } };
   historySearch?: Parameters<typeof PromptHistorySearchPanel<Attachment>>[0];
   largeTextPasteOffer?: LargePaste;
   offline?: boolean;
@@ -247,7 +247,7 @@ function ComposerForm(props: ComposerFormProps) {
             />
           ) : null}
           <If when={composerVariant() === "editor"}>
-            <View class={`relative ${expanded() ? "flex min-h-0 flex-1 flex-col" : ""}`}>
+            <View {...props.autocomplete?.frame} class={`relative ${expanded() ? "flex min-h-0 flex-1 flex-col" : ""}`}>
               <If when={props.largeTextPasteOffer}>
                 {(offer) => <Each of={[offer().id]}>{() => <LargeTextPasteChoice testID={id("paste-choice")} kind={offer().kind} takeFocus={!props.isMobile} expanded={expanded()}
                   onChoose={(action: "inline" | "attach", explicitlyChosen: boolean) => offer().resolve(action, explicitlyChosen)}

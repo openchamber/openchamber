@@ -84,6 +84,10 @@ Each answer text row of the live transcript mounts React's `TextSelectionMenu` (
 
 The quote is the selection as a copy gives it, where React serializes the DOM range back to Markdown (`rangeToMarkdown`), and the quote has no anchor: React builds `ChatQuoteAnchor` from the rendered DOM text around the range, while NSH's text view reports only an offset into rendered text TSX never sees, and nothing in the live transcript resolves an anchor back to its passage yet, so a comment card cannot reveal it. Add to notes is React's: the project the session's directory belongs to (`resolveProjectForSessionDirectory`), the selection distilled by the small model when it is long (`summarizeSelectionForNotes`), saved through `useProjectContextStore.createNote`. After an action the text view's own selection is cleared (`ref.clearSelection()`, React's `removeAllRanges`). Installed guests' selection actions show and run as React's (`useGuestSelectionActions`: `guestActionsWhere(useGuestActions(), "selection")`, `runGuestAction`), read once per transcript. Not wired: Read aloud (NSH has no message player: React's `useMessageTTS` is not ported, and the voice settings only play their previews) and the phone's comment sheet.
 
+## Composer completion placement
+
+The live composer puts completion lists beside the caret. The input reports its local caret bounds; the popup uses the measured page positions of the input and the composer form's frame to express those bounds in the popup's container. This keeps the list beside the text when rows above the input change or the window resizes without generating a caret event.
+
 ## The /btw side conversation
 
 `ComposerHost` with `btw` (the main chat column's composer, desktop and phone) runs React's /btw (`useComposerSubmission`, `useComposerSessionLifecycle`, `useBtwPanelState`, `BtwPanel`):

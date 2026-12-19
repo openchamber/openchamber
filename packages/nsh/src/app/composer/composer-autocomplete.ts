@@ -1,4 +1,5 @@
 import { computed, effect, signal, untracked, windowSize } from "nsh";
+import type { ViewRef } from "nsh";
 import { Emoji } from "openchamber-native";
 
 import { reservedComposerCommandNames } from "@/components/chat/composer/submit/guestCommands";
@@ -35,17 +36,21 @@ const EMOJI_TABLE = { loaded: true, failed: false };
 
 type Key = "ArrowUp" | "ArrowDown" | "Enter" | "Tab" | "Escape";
 type Handle = { handleKeyDown: (key: string) => void };
+type PopupOrigins = { frameTop: number; inputTop: number };
 
 /** React's useAutocompletePosition and placeCaretPopup, in the composer surface's box. */
-function placement(state: ComposerAutocompleteState) {
-  const spaceAbove = state.pageCaret.top - GAP - EDGE;
-  const spaceBelow = windowSize().height - state.pageCaret.bottom - GAP - EDGE;
+function placement(state: ComposerAutocompleteState, origins: PopupOrigins | null) {
+  const caretHeight = state.pageCaret.bottom - state.pageCaret.top;
+  const pageTop = origins ? origins.inputTop + state.caret.localTop : state.pageCaret.top;
+  const spaceAbove = pageTop - GAP - EDGE;
+  const spaceBelow = windowSize().height - pageTop - caretHeight - GAP - EDGE;
   const place = spaceAbove >= PREFERRED_HEIGHT || spaceAbove >= spaceBelow ? "above" : "below";
-  const width = Math.max(0, Math.min(WIDTH[state.kind], state.editorWidth));
+  const width = Math.max(0, Math.min(WIDTH[state.kind], state.editor.width));
   const start = state.caret.startLeft - TEXT_INSET;
+  const top = origins ? pageTop - origins.frameTop : state.caret.top;
   return {
-    left: Math.max(0, Math.min(start, state.editorWidth - width)),
-    top: place === "above" ? state.caret.top - GAP : state.caret.bottom + GAP,
+    left: Math.max(0, Math.min(start, state.editor.width - width)),
+    top: place === "above" ? top - GAP : top + caretHeight + GAP,
     place,
     width,
     maxHeight: Math.max(MIN_HEIGHT, Math.min(PREFERRED_HEIGHT, place === "above" ? spaceAbove : spaceBelow)),
@@ -64,6 +69,27 @@ export function createComposerAutocomplete(options: {
   runCommand?: (command: CommandInfo) => boolean;
 }) {
   const state = signal<ComposerAutocompleteState | null>(null);
+  const frame = signal<ViewRef | null>(null);
+  const origins = signal<PopupOrigins | null>(null);
+  const frameLayout = signal(0);
+  const input = computed(() => state()?.editor.ref ?? null);
+  const caretTop = computed(() => state()?.pageCaret.top ?? null);
+  effect(() => {
+    const view = frame();
+    const editor = input();
+    if (caretTop() === null || !view || !editor) {
+      origins.set(null);
+      return;
+    }
+    frameLayout();
+    let current = true;
+    void Promise.all([view.measure(), editor.measure()]).then(([container, field]) => {
+      if (current) origins.set(container && field ? { frameTop: container.pagePosition.y, inputTop: field.pagePosition.y } : null);
+    }, () => {
+      if (current) origins.set(null);
+    });
+    return () => { current = false; };
+  });
   const handles: Partial<Record<ComposerAutocompleteState["kind"], Handle | null>> = {};
   const goalModeEnabled = select(useUIStore, (ui) => ui.sessionGoalEnabled);
   const mobile = select(useUIStore, (ui) => ui.isMobile);
@@ -145,12 +171,14 @@ export function createComposerAutocomplete(options: {
     handles[name] = handle;
   };
 
-  const popups = (): Omit<ComposerAutocompletePopupsProps, "currentSessionId"> => {
+  const frameBinding = { ref: frame.set, onLayout: () => frameLayout.update((revision) => revision + 1) };
+  const popups = (): Omit<ComposerAutocompletePopupsProps, "currentSessionId"> & { frame: typeof frameBinding } => {
     const current = state();
     return {
       open: current?.kind ?? null,
       query: query(),
-      overlayPosition: current ? placement(current) : null,
+      frame: frameBinding,
+      overlayPosition: current ? placement(current, origins()) : null,
       commandRef: ref<CommandAutocompleteHandle>("command"),
       skillRef: ref<SkillAutocompleteHandle>("skill"),
       snippetRef: ref<SnippetAutocompleteHandle>("snippet"),
