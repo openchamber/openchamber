@@ -78,10 +78,13 @@ test('strict checking rejects unsafe types, overrides and source extensions', ()
 
 test('server lint receives every file in batches that fit a Windows command line', () => {
   const files = Array.from({ length: 900 }, (_, index) => `server/lib/some-feature-folder/some-module-name-${index}.ts`);
-  const batches = batchByCommandLength(files);
+  const batches = batchByCommandLength(files, 20_000);
   expect(batches.flat()).toEqual(files);
   expect(batches.length).toBeGreaterThan(1);
   for (const batch of batches) expect(batch.join(' ').length).toBeLessThan(32_000);
+  if (process.platform !== 'win32') expect(batchByCommandLength(files)).toEqual([files]);
+  else expect(batchByCommandLength(files)).toEqual(batches);
+  expect(batchByCommandLength(['ї.ts', 'b.ts'], 10)).toEqual([['ї.ts'], ['b.ts']]);
 });
 
 test('server lint checks a root other than this package', () => {

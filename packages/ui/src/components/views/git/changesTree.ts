@@ -32,7 +32,7 @@ export const changedPathName = (path: string): string =>
   path.slice(path.lastIndexOf('/', path.length - 2) + 1);
 
 const normalizePathForTree = (value: string): string =>
-  value.replace(/\\/g, '/').replace(/^\/+/, '').trim();
+  value.replace(/\\/g, '/').replace(/^\/+/, '');
 
 const createDirectoryNode = <F extends TreeFile>(path: string, name: string): ChangesTreeDirectoryNode<F> => ({
   id: `dir:${path}`,

@@ -1072,7 +1072,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
             if (!isBoolean(input.disabled)) {
               throw new OpenChamberControlError('disabled is required for schedule.toggle', 400);
             }
-            const task = await scheduledTaskService.setEnabled(projectID, taskID, input.disabled === false);
+            const task = await scheduledTaskService.setEnabled(projectID, taskID, input.disabled === false, { fromHub: Boolean(options.hubCaller) });
             return { task, enabled: task?.enabled === true };
           }
         }

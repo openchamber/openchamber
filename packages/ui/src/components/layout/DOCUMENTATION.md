@@ -453,6 +453,10 @@ the visible range. Keeping all the previews mounted made every panel transition
 restyle thousands of elements. A closed panel stops reading message updates
 and catches up when opened.
 
+### Why a critically damped spring for ContextPanel and not a 180 ms CSS ease-in-out transition
+
+`ContextPanel` drives its outer slot size on `panelFrameLoop` with a critically damped spring (`bounce: 0`, duration scaled by `sqrt(width / 480)` clamped to `0.13s–0.23s`), keeping the inner card at its open width and fading opacity only across the last 15% near closed (`panelOpacity`). Mid-flight retargeting preserves velocity, a transparent overlay blocks pointer events while closing without flipping inherited `inert`/`pointer-events` mid-flight, and `content-visibility: hidden` skips the closed card at rest. A 180 ms CSS `cubic-bezier(0.4, 0, 0.2, 1)` transition had a sluggish start, only ~10 frames across 640 px, an abrupt stop, and linearly faded the card across the whole travel.
+
 ### Why settled interactivity and not immediate inert toggles
 
 Most surfaces enter and leave inert after animation, keeping inherited restyles

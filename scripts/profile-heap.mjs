@@ -17,6 +17,7 @@ import { writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { CdpClient, createPageTarget, evaluateValue, launchChrome, reservePort, resolveChrome, wait } from "./perf/cdp.mjs"
 import { metricMap, round } from "./perf/metrics.mjs"
@@ -66,6 +67,7 @@ const parseArgs = (argv) => {
 
 const main = async () => {
   const options = parseArgs(process.argv.slice(2))
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const output = resolve(options.output ?? join("artifacts", `heap-profile-${new Date().toISOString().replace(/[:.]/g, "-")}`))
   const profileDir = options.profileDir ?? join(tmpdir(), `openchamber-perf-heap-${process.pid}`)
   // Retained documents in a reused profile inflate the heap of later runs.

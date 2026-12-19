@@ -5,7 +5,6 @@ import { useMessageTTS } from '@/hooks/useMessageTTS';
 import { useAutoReadAloud } from '@/hooks/useAutoReadAloud';
 import { findLatestCompletedReply } from '@/lib/messages/latestReply';
 import type { Conversation } from '@/lib/voice/conversation';
-import { useConversationReply } from '@/hooks/useConversation';
 
 export const useColumnAutoReadAloud = ({
     conversation,
@@ -35,7 +34,6 @@ export const useColumnAutoReadAloud = ({
     const sessionIsActive = sessionIsWorking
         || sessionStatusType === 'busy'
         || sessionStatusType === 'retry';
-    useConversationReply(conversation ?? null, ready ? latestCompletedReply : null, sessionMessages);
     useAutoReadAloud({
         sessionKey: currentSessionKey ?? '',
         ready,

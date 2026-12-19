@@ -7,6 +7,7 @@ import {
   trimSelectionValue,
   wrapMarkdownSelectionForChat,
 } from '@/components/chat/message/selectionMarkdown';
+import { resolveShadowSelectionRange } from '@/components/chat/message/shadowSelection';
 import { useInputStore } from '@/sync/input-store';
 import { useUIStore } from '@/stores/useUIStore';
 import { shortcutRegistry } from '@/lib/shortcuts';
@@ -188,7 +189,7 @@ const captureDomSelection = (): string | null => {
   }
 
   const selection = window.getSelection();
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+  if (!selection || selection.rangeCount === 0) {
     return null;
   }
 
@@ -197,12 +198,14 @@ const captureDomSelection = (): string | null => {
     return null;
   }
 
-  const plainText = trimSelectionValue(selection.toString());
+  const selectionText = selection.toString();
+  const plainText = trimSelectionValue(selectionText);
   if (!plainText) {
     return null;
   }
 
-  const markdown = rangeToMarkdown(range, plainText);
+  const selectionRange = resolveShadowSelectionRange(range, plainText) ?? range;
+  const markdown = rangeToMarkdown(range, selectionText, selectionRange);
   selection.removeAllRanges();
   return wrapMarkdownSelectionForChat(markdown);
 };

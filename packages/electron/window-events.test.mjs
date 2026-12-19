@@ -1,7 +1,26 @@
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { attachWindowEvents, isNativeWindowVisible } from './window-events.mjs';
+import { attachWindowEvents, isNativeWindowVisible, setWindowTheme } from './window-events.mjs';
+
+test('opening a light Mac instance leaves a system-following window on the OS scheme', () => {
+  const nativeTheme = { themeSource: 'dark' };
+  const main = { isDestroyed: () => false };
+  const external = { isDestroyed: () => false };
+  const desktop = {
+    platform: 'darwin', app: { isPackaged: false }, nativeTheme,
+    setAppearance: (window, _directory, source) => { window.appearance = source; },
+  };
+  setWindowTheme(main, 'system', desktop);
+  setWindowTheme(external, 'light', desktop);
+  assert.equal(nativeTheme.themeSource, 'system');
+  assert.equal(main.appearance, 'system');
+  assert.equal(external.appearance, 'light');
+  setWindowTheme(main, 'dark', desktop);
+  assert.equal(nativeTheme.themeSource, 'system');
+  assert.equal(main.appearance, 'dark');
+  assert.equal(external.appearance, 'light');
+});
 
 test('native visibility follows show, hide and minimize independently of focus', () => {
   const window = new EventEmitter();

@@ -57,7 +57,7 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     const tools = path.join(repo, 'node_modules/.bin');
     const bun = path.join(root, 'bun');
     symlinkSync(execFileSync(resolveBunExecutable(), ['-p', 'process.execPath'], { encoding: 'utf8' }).trim(), bun);
-    for (const file of ['check-changed.mjs', 'anti-slop.mjs', 'lib/bun-executable.mjs', 'lib/batch-claims.mjs']) {
+    for (const file of ['check-changed.mjs', 'anti-slop.mjs', 'lib/bun-executable.mjs', 'lib/fast-gate.mjs', 'lib/batch-claims.mjs']) {
       const target = path.join(root, 'scripts', file);
       mkdirSync(path.dirname(target), { recursive: true });
       cpSync(path.join(repo, 'scripts', file), target);
@@ -65,9 +65,15 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     mkdirSync(path.join(root, 'packages/web'), { recursive: true });
     writeFileSync(path.join(root, 'packages/web/package.json'), JSON.stringify({ scripts: { 'lint:server': 'echo server-lint-ran' } }));
     writeFileSync(path.join(root, 'oxlint.anti-slop.config.ts'), 'export default { rules: { "no-debugger": "error" } };\n');
+    const first = path.join(root, 'packages/web/a file.ts');
+    const large = path.join(root, 'packages/web/large.ts');
+    writeFileSync(first, '// ї\n');
+    writeFileSync(large, '// line\n'.repeat(801));
     execFileSync('git', ['init', '--quiet'], { cwd: root });
     execFileSync('git', ['add', '.'], { cwd: root });
     const base = execFileSync('git', ['write-tree'], { cwd: root, encoding: 'utf8' }).trim();
+    writeFileSync(first, '');
+    writeFileSync(large, '// line\n'.repeat(802));
     writeFileSync(path.join(root, 'probe.js'), 'debugger;\n');
 
     const run = (script, args) => spawnSync(process.execPath, [path.join(root, 'scripts', script), ...args], {
@@ -78,6 +84,7 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     const check = run('check-changed.mjs', ['--base', base, '--ratchet-only']);
     assert.equal(check.status, 1, check.stderr);
     assert.match(check.stdout, /server-lint-ran/);
+    assert.match(check.stdout, /packages\/web\/large\.ts: 801 → 802 lines/);
     assert.match(check.stdout, /no-debugger\): 0 → 1 \(grew in probe\.js\)/);
     const deslop = run('anti-slop.mjs', ['file', 'probe.js', '--claims-dir', path.join(root, 'claims')]);
     assert.equal(deslop.status, 0, deslop.stderr);
@@ -93,7 +100,7 @@ test('manual triage verification checks the candidate delta and fails without a 
     const repo = path.resolve(import.meta.dirname, '..');
     const workflow = parse(readFileSync(path.join(repo, '.github/workflows/oc-review.yml'), 'utf8'));
     const runGate = workflow.jobs['changed-gate'].steps.find(({ name }) => name === 'Ratchet and file size').run;
-    for (const file of ['check-changed.mjs', 'lib/bun-executable.mjs', 'lib/batch-claims.mjs']) {
+    for (const file of ['check-changed.mjs', 'lib/bun-executable.mjs', 'lib/fast-gate.mjs', 'lib/batch-claims.mjs']) {
       const target = path.join(root, 'scripts', file);
       mkdirSync(path.dirname(target), { recursive: true });
       cpSync(path.join(repo, 'scripts', file), target);

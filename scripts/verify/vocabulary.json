@@ -209,7 +209,7 @@
   "chat.toolCopyOutput": {"selector": "[data-message-id] button[aria-label=\"Copy output\"]", "means": "The copy button over a tool's output in an opened row (a command's output, JSON)."},
   "chat.toolJsonView": {"selector": "[data-message-id] button[aria-label=\"Show {view} JSON\"]", "means": "A view switch over a tool's JSON output: view navigable (a summary), formatted (a tree) or raw (the text)."},
   "chat.toolAction": {"selector": "[data-message-id] [aria-hidden=\"false\"] button", "means": "A button inside an opened tool row; pair it with its text (Show the raw answer, Show the summary)."},
-  "chat.toolCall": {"selector": "[data-message-id] [aria-hidden=\"false\"] li", "means": "A call in the Tool calls list of an opened Script row; pair it with the tool's name."},
+  "chat.toolCall": {"selector": "[data-message-id] [aria-hidden=\"false\"] button[class~=\"group/call\"][aria-expanded]", "means": "An expandable call inside an open script, identified by its action summary."},
   "chat.toolStop": {"selector": "[data-message-id] button[aria-label=\"Stop command\"], [data-message-id] button[aria-label=\"Stop subagent\"]", "means": "The red Stop at the end of a tool row whose command or subagent still runs."},
   "panel.chatTab": {"selector": "[data-right-slot] [role=\"tab\"]", "means": "A tab of the context panel, such as a subagent's chat opened from its row; pair it with its label."},
   "sidebar.rowMain": {"selector": "[data-session-row=\"{session}\"] [data-session-row-main]", "means": "The title part of a session row: the button that opens it, double-click renames."},

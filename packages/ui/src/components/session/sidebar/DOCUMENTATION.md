@@ -1835,9 +1835,16 @@ rest it is as quiet as the button was.
   block of rows right under it, those rows are clipped above a moving boundary
   and every row after them slides with it. A closed block is drawn as inert
   ghost rows at its old place until the motion ends; rows sliding in from past
-  the virtual range stay mounted meanwhile. The block also fades: closing rows
-  are gone by 60% of the motion, and an opening row comes up as the boundary
-  uncovers it, solid once half of it shows. Clipped at full strength, a
+  the virtual range stay mounted meanwhile. Both cover only the rows on screen
+  when the header is clicked. They used to reach a viewport above and two below,
+  which mounted more rows than a still list ever shows, each with its own menus
+  and tooltips. Nothing is prepared past the viewport, so a scroll during the
+  motion ends it at once and the list shows its final rows: kept running, it
+  left a blank strip where closing rows were never drawn, and rows mounted by
+  the scroll overlapped the ones still sliding. A scroll event that leaves the
+  position unchanged does not end it. The block also
+  fades: closing rows are gone by 60% of the motion, and an opening row comes
+  up as the boundary uncovers it, solid once half of it shows. Clipped at full strength, a
   closing row stayed legible until the rows sliding up cut through it, which
   read as old content lingering over the new. An opening fade on a clock of
   its own (clear for the first 20%) left the first rows under the header
@@ -2082,6 +2089,19 @@ old. The maintainer decided (2026-10-24) that a worktree is a task like any
 other of the project, with a collapsible group of its own, so it is listed
 among them by its latest activity, and the worktree sort, the saved drag
 order (`oc.sessions.groupOrder`) and worktree dragging went with the block.
+
+### Why a row's hover card names the session's own project and not its group's
+
+A child session listed under a lead can run in another registered project.
+Every row in a project group is stamped with the group's `projectId`, so a
+hover card that read it named the lead's project while the session panel
+named the child's. The card reads the row's owner project instead
+(`ownerProjectId`, falling back to `projectId` only where no owner is
+stamped), so a child with no resolved owner shows no project line rather than
+the group's. Restoring the group fallback brings back the wrong name. The
+project icon of a detailed zone row still reads `projectId`: those rows are
+roots, where both agree, and on VS Code the owner index matches a directory
+exactly, so a session in a subdirectory has no owner but keeps its icon.
 
 ### Why the phone draws the desktop's rows and not its own list
 

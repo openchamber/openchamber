@@ -110,7 +110,7 @@ The unread duration remains visible after a page closes. The server's continuous
 
 ### Why archived sessions' commands stop in the archive operation and not on OpenCode's `session.archived` event
 
-Every OpenChamber archive, from the web server and from the VS Code bridge, passes through the archive operation, and only the web server follows OpenCode's event stream, so the operation is the one place both runtimes share. An archive made in the TUI or another OpenCode client leaves its commands running. OpenCode 2.4 has no HTTP call that cancels a job without a completion notice, so each owning session wakes for one turn on the "Cancelled" notice and a child's report wakes its parent; the note before the cancel tells the agent not to start the command again, as the UI's Stop button does (`stopBackgroundShells`).
+Every OpenChamber archive, from the web server and from the VS Code bridge, passes through the archive operation, and only the web server follows OpenCode's event stream, so the operation is the one place both runtimes share. An archive made in the TUI or another OpenCode client leaves its commands running. Like the Stop button, archive posts a non-resuming note and requests `quiet: true`. OpenCode 2.6.4 suppresses the redundant cancellation notice that would wake the session and potentially its parent. Older servers may still send it.
 
 ### Why batch archive requests and not send one per session
 

@@ -438,6 +438,20 @@ projection reads plus the v1 keys OpenCode itself drops, so a migrated v1
 spelling never comes back; a field added to the projection goes into its list
 too.
 
+The form edits only `limit.context` and `limit.output`. Merge those fields
+into the stored limits by model key so a sibling edit keeps `limit.input`
+even when several keys share a `modelID`. A `null` context or output clears
+that field. An omitted field keeps its stored value.
+
+A model saved under a new key names its old one in `renamedFrom`, which is
+never written to the file. The merge moves the stored entry to the new key
+first, so everything the form does not show follows the rename. Matching by
+`modelID` was rejected because several keys can share one. A new model that
+takes a key another model just left starts empty. A `renamedFrom` the file no
+longer has is ignored and the entry under the new key stays. The server cannot
+tell a repeated rename from a new one once another model took the old key, so
+the form stops sending `renamedFrom` after the config write succeeds.
+
 The package follows the same rule with a limit: the server accepts one outside
 its list only as the value already stored in the file being written, so the
 list still decides what a request can introduce.

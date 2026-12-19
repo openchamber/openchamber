@@ -25,6 +25,7 @@ static OCBackdropPanel *createBackdrop(NSWindow *owner) {
       styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
       backing:NSBackingStoreBuffered defer:NO];
   panel.releasedWhenClosed = NO;
+  panel.appearance = owner.appearance;
   panel.level = owner.level;
   panel.hidesOnDeactivate = NO;
   panel.opaque = NO;
@@ -112,8 +113,32 @@ static napi_value update(napi_env env, napi_callback_info info) {
   return result;
 }
 
+static napi_value setAppearance(napi_env env, napi_callback_info info) {
+  size_t argc = 2, bytes = 0;
+  napi_value args[2], result;
+  void *handle = nullptr;
+  int32_t mode;
+  if (napi_get_cb_info(env, info, &argc, args, nullptr, nullptr) != napi_ok || argc != 2 ||
+      napi_get_buffer_info(env, args[0], &handle, &bytes) != napi_ok || bytes != sizeof(void *) ||
+      napi_get_value_int32(env, args[1], &mode) != napi_ok || !NSThread.isMainThread) {
+    napi_throw_type_error(env, nullptr, "Invalid window appearance");
+    return nullptr;
+  }
+  NSView *view = (__bridge NSView *)*static_cast<void **>(handle);
+  NSWindow *owner = view.window;
+  NSAppearance *appearance = mode == 0 ? nil : [NSAppearance appearanceNamed:
+      mode == 1 ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+  owner.appearance = appearance;
+  backdropFor(owner).appearance = appearance;
+  napi_get_undefined(env, &result);
+  return result;
+}
+
 NAPI_MODULE_INIT() {
   napi_value function;
   napi_create_function(env, "update", NAPI_AUTO_LENGTH, update, nullptr, &function);
+  napi_value appearance;
+  napi_create_function(env, "setAppearance", NAPI_AUTO_LENGTH, setAppearance, nullptr, &appearance);
+  napi_set_named_property(env, function, "setAppearance", appearance);
   return function;
 }

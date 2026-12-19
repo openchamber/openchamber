@@ -578,8 +578,11 @@ spacer height is the resting composer (the smallest height the
 slot has measured) plus an 80px gap, or the current height minus an 8px
 overlap into the gap, whichever is larger. With the last turn's own bottom
 padding the visible band at rest is about 104px. A row appearing inside the
-composer (suggestion, "looks done", background commands) or a few lines of
-text grow into the band without moving the transcript; growth past 88px
+composer (suggestion, "looks done") or a few lines of
+text grow into the band without moving the transcript; persistent session strips
+(`data-composer-persistent-rows`, such as background commands, waits, PR watch,
+goals, or queued messages) add to the resting height instead, so sending while one
+is open never triggers a 600 ms tail-spacer jump; growth past 88px
 (`FLOATING_COMPOSER_GROWTH_ALLOWANCE_PX`) pushes the transcript and keeps
 about 16px between the last row and the composer. While the session works,
 the composer gets no growth allowance and the spacer never drops below the

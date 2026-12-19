@@ -6,15 +6,19 @@ export const useFactsFit = (ref: React.RefObject<HTMLElement | null>): void => {
 
   React.useLayoutEffect(() => {
     const container = ref.current;
+    let newlyObserved = false;
     if (observedRef.current?.container !== container) {
       observedRef.current?.release();
       observedRef.current = container ? { container, release: observeFactsResizes(container) } : null;
+      newlyObserved = Boolean(container);
     }
     if (!container) return;
     const fitted = fittedRef.current;
     if (fitted?.container === container && fitted.text === container.textContent) return;
     fittedRef.current = { container, text: container.textContent };
-    fitFacts(container);
+    if (!newlyObserved || !globalThis.ResizeObserver) {
+      fitFacts(container);
+    }
   });
 
   React.useEffect(() => () => {
@@ -30,7 +34,9 @@ export const fitFacts = (container: HTMLElement): void => {
   const facts = Array.from(container.querySelectorAll<HTMLElement>('[data-fact-priority]'))
     .sort((left, right) => Number(left.dataset.factPriority) - Number(right.dataset.factPriority));
 
-  for (const fact of facts) fact.style.display = '';
+  for (const fact of facts) {
+    if (fact.style.display !== '') fact.style.display = '';
+  }
 
   const modelFits = () => model.scrollWidth <= model.clientWidth + 1;
   for (const fact of facts) {

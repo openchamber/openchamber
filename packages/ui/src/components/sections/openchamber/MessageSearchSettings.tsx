@@ -9,7 +9,7 @@ import {
   SettingsSection,
 } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
-import { getCurrentIntlLocale } from '@/lib/i18n/intl';
+import { formatCount, getCurrentIntlLocale } from '@/lib/i18n/intl';
 import {
   deleteMessageSearchIndex,
   readMessageSearchStatus,
@@ -90,14 +90,14 @@ export const MessageSearchSettings: React.FC = () => {
   } else if (view.status.state === 'failed') statusText = t('settings.openchamber.messageSearch.status.failed');
   else if (view.status.state === 'on' && view.status.index?.backfill.state === 'running') {
     statusText = t('settings.openchamber.messageSearch.status.indexing', {
-      done: view.status.index.backfill.done,
-      total: view.status.index.backfill.total,
+      done: formatCount(view.status.index.backfill.done),
+      total: formatCount(view.status.index.backfill.total),
       size,
     });
   } else if (view.status.state === 'on' && view.status.index) {
     statusText = t('settings.openchamber.messageSearch.status.ready', {
-      sessions: view.status.index.sessions,
-      messages: view.status.index.messages,
+      sessions: formatCount(view.status.index.sessions),
+      messages: formatCount(view.status.index.messages),
       size,
     });
   } else {

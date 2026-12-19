@@ -559,12 +559,12 @@ describe('DictationStreamManager', () => {
       manager.handleCancel('d1');
     });
 
-    it('starts a new stream when the decoding options changed', async () => {
+    it.each([{ localModel: 'other-model' }, { localVocabulary: 'полуниця' }])('starts a new stream when decoding options change: %j', async change => {
       const { manager, messages, sessions } = createResumingManager();
 
       await manager.handleStart('d1', FORMAT, OPTIONS);
       manager.handleChunk({ dictationId: 'd1', seq: 0, audioBase64: loudChunkBase64() });
-      await manager.handleStart('d1', FORMAT, { ...OPTIONS, localModel: 'other-model' });
+      await manager.handleStart('d1', FORMAT, { ...OPTIONS, ...change });
 
       expect(sessions.length).toBe(2);
       expect(sessions[0].closed).toBe(true);

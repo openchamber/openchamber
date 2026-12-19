@@ -19,7 +19,7 @@ let idCounter;
 let afterTempWrite;
 
 beforeEach(async () => {
-  rootDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-dreaming-'));
+  rootDir = await fsPromises.mkdtemp(path.join(await fsPromises.realpath(os.tmpdir()), 'oc-dreaming-'));
   idCounter = 0;
   afterTempWrite = null;
   memory = createAgentMemoryRuntime({

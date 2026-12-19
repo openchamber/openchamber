@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useDeviceInfo } from '@/lib/device';
 
 import {
     Select,
@@ -10,271 +9,53 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
-import { NumberInput } from '@/components/ui/number-input';
 import { Icon } from "@/components/icon/Icon";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
-    SettingsSection,
     SettingsCheckboxRow,
     SettingsFieldRow,
     SettingsStackedField,
     SettingsChipGroup,
-    SETTINGS_NUMBER_INPUT_CLASS,
     SETTINGS_SELECT_ROW_TRIGGER_CLASS,
     SETTINGS_HELPER_CLASS,
     SETTINGS_ICON_BUTTON_CLASS,
-    SETTINGS_OPTION_STACK_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import { browserVoiceService } from '@/lib/voice/browserVoiceService';
+import { VOICE_PROVIDER_LABEL_KEYS } from '@/lib/voice/providerLabel';
+import { useDeviceInfo } from '@/lib/device';
 import { startFocusedReading } from '@/lib/voice/readingAudioFocus';
 import { cn } from '@/lib/utils';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useI18n } from '@/lib/i18n';
 import { useCustomServerAddress } from '@/hooks/useCustomServerAddress';
-import { useLocalTTS } from '@/hooks/useLocalTTS';
+import { localSpeechControls, useLocalTTS } from '@/hooks/useLocalTTS';
 import { disposePreviewAudio } from './voicePreviewAudio';
 import { TranscriptionPromptField } from './TranscriptionPromptField';
 import { TranscriptCorrectionRow } from './TranscriptCorrectionRow';
-import { Spinner } from '@/components/ui/spinner';
 import { CompatibleVoiceField, VOICE_TEXT_INPUT_CLASS } from './CompatibleVoiceField';
 import { CompatibleKeyProviderField, SttKeyProviderField } from './KeyProviderField';
 import { VoiceApiKeyField } from './VoiceApiKeyField';
 import { LocalSttFields } from './LocalSttFields';
-import type { DictationModelState } from '@/hooks/useLocalSttModels';
+import { useLocalSttModels } from '@/hooks/useLocalSttModels';
 import { OpenCodeModelField, OpenCodeVoiceField } from './OpenCodeVoiceFields';
 import { useOpenCodeVoiceModels } from '@/hooks/useOpenCodeVoiceModels';
 import { z } from 'zod';
-import { installedVoiceOptions, holosPreview } from './installedVoiceOptions';
+import { installedVoiceOptions, holosPreview, previews, type LocalSpeechModel, type VoiceOption } from './installedVoiceOptions';
+import { LongVoicePicker } from './LongVoicePicker';
 
-const KOKORO_VOICE_OPTIONS = [
-    { id: 0, label: 'Alloy (af)' },
-    { id: 1, label: 'Bella (af)' },
-    { id: 2, label: 'Nicole (af)' },
-    { id: 3, label: 'Sarah (af)' },
-    { id: 4, label: 'Sky (af)' },
-    { id: 5, label: 'Adam (am)' },
-    { id: 6, label: 'Michael (am)' },
-    { id: 7, label: 'Emma (bf)' },
-    { id: 8, label: 'Isabella (bf)' },
-    { id: 9, label: 'George (bm)' },
-    { id: 10, label: 'Lewis (bm)' },
-];
+import { useVoiceTab } from './voiceSettingsTabs';
+import { VoiceModelList } from './VoiceModelList';
+import { VoiceCard, VoiceToggle, SpeechControl } from './VoiceControls';
+import { Switch } from '@/components/ui/switch';
+import { LanguageVoices } from './LanguageVoices';
 
-const LOCAL_TTS_MODEL_ID = 'kokoro-en-v0_19';
-
-interface LocalTtsVoiceOption {
-    modelId: string;
-    speakerId: number;
-    label: string;
-}
-
-const localTtsVoiceKey = (modelId: string, speakerId: number): string => `${modelId}:${speakerId}`;
-
-const useLocalTtsModels = () => {
-    const [models, setModels] = useState<DictationModelState[]>([]);
-    const [requestingId, setRequestingId] = useState<string | null>(null);
-
-    const refresh = useCallback(async () => {
-        try {
-            const response = await runtimeFetch('/api/dictation/status', { query: { provider: 'local' } });
-            if (!response.ok) {
-                return;
-            }
-            const data = await response.json();
-            if (Array.isArray(data?.ttsModels)) {
-                setModels(data.ttsModels);
-            }
-        } catch {
-            // Display-only status; keep the previous state on fetch failure.
-        }
-    }, []);
-
-    useEffect(() => {
-        void refresh();
-    }, [refresh]);
-
-    const anyDownloading = models.some((model) => model.downloading);
-    useEffect(() => {
-        if (!anyDownloading) {
-            return;
-        }
-        const interval = setInterval(() => {
-            void refresh();
-        }, 2000);
-        return () => clearInterval(interval);
-    }, [anyDownloading, refresh]);
-
-    const request = useCallback(async (modelId: string, method: 'POST' | 'DELETE') => {
-        setRequestingId(modelId);
-        try {
-            const path = method === 'POST'
-                ? `/api/dictation/models/${modelId}/download`
-                : `/api/dictation/models/${modelId}`;
-            await runtimeFetch(path, { method });
-            await refresh();
-        } catch {
-            // Status refresh reports errors.
-        } finally {
-            setRequestingId(null);
-        }
-    }, [refresh]);
-
-    return { models, requestingId, request, refresh };
-};
-
-const buildLocalTtsVoiceOptions = (models: DictationModelState[]): LocalTtsVoiceOption[] => {
-    const options: LocalTtsVoiceOption[] = KOKORO_VOICE_OPTIONS.map((voice) => ({
-        modelId: LOCAL_TTS_MODEL_ID,
-        speakerId: voice.id,
-        label: voice.label,
-    }));
+const LOCAL_TTS_MODEL_ID = 'kokoro-v1_0';
+const buildLocalTtsVoiceOptions = (models: LocalSpeechModel[], locale: string): VoiceOption[] => {
+    const options: VoiceOption[] = [];
     for (const model of models) {
-        if (model.id === LOCAL_TTS_MODEL_ID || !model.installed) continue;
-        options.push(...installedVoiceOptions(model));
+        if (model.id !== LOCAL_TTS_MODEL_ID && !model.installed) continue;
+        options.push(...installedVoiceOptions(model, locale));
     }
     return options;
-};
-
-const LocalTtsModelRow = ({
-    model,
-    requestingId,
-    request,
-    t,
-}: {
-    model: DictationModelState;
-    requestingId: string | null;
-    request: (modelId: string, method: 'POST' | 'DELETE') => Promise<void>;
-    t: ReturnType<typeof useI18n>['t'];
-}) => (
-    <div className="flex items-center gap-2 py-1.5">
-        <span className="typography-ui-label text-foreground">{model.description ?? model.id}</span>
-        {model.installed ? (
-            <>
-                <Icon
-                    name="checkbox-circle"
-                    className="h-4 w-4 text-[var(--status-success)]"
-                    aria-label={t('settings.voice.page.stt.modelInstalled')}
-                />
-                <Button
-                    variant="ghost"
-                    size="xs"
-                    className="h-6 w-6 p-0 text-muted-foreground hover:text-[var(--status-error)]"
-                    disabled={requestingId !== null}
-                    onClick={() => { void request(model.id, 'DELETE'); }}
-                    title={t('settings.voice.page.stt.modelDelete')}
-                    aria-label={t('settings.voice.page.stt.modelDelete')}
-                >
-                    <Icon name="delete-bin" className="h-4 w-4" />
-                </Button>
-            </>
-        ) : model.downloading ? (
-            <span className="flex items-center gap-1.5">
-                <Spinner className="h-3.5 w-3.5 text-muted-foreground" />
-                <span className="typography-ui-compact tabular-nums text-muted-foreground">
-                    {typeof model.downloadProgress === 'number' ? `${model.downloadProgress}%` : ''}
-                </span>
-            </span>
-        ) : (
-            <Button
-                variant="ghost"
-                size="xs"
-                className="h-6 w-6 p-0"
-                disabled={requestingId !== null}
-                onClick={() => { void request(model.id, 'POST'); }}
-                title={t('settings.voice.page.stt.modelDownload')}
-                aria-label={t('settings.voice.page.stt.modelDownload')}
-            >
-                <Icon name="download" className="h-4 w-4" />
-            </Button>
-        )}
-        {model.downloadError ? (
-            <span className="typography-meta text-[var(--status-error)]">{model.downloadError}</span>
-        ) : null}
-    </div>
-);
-
-const LocalTtsModelStatus = ({ models, requestingId, request }: ReturnType<typeof useLocalTtsModels>) => {
-    const { t } = useI18n();
-    const [availableOpen, setAvailableOpen] = useState(false);
-    const [filter, setFilter] = useState('');
-
-    if (models.length === 0) {
-        return null;
-    }
-
-    const inline: DictationModelState[] = [];
-    const available: DictationModelState[] = [];
-    for (const model of models) {
-        if (model.id === LOCAL_TTS_MODEL_ID || model.installed || model.downloading || model.downloadError) {
-            inline.push(model);
-        } else {
-            available.push(model);
-        }
-    }
-
-    const query = filter.trim().toLowerCase();
-    const filtered = query
-        ? available.filter((m) =>
-            (m.description ?? '').toLowerCase().includes(query) ||
-            m.id.toLowerCase().includes(query))
-        : available;
-
-    return (
-        <div className="flex flex-col">
-            {inline.map((model) => (
-                <LocalTtsModelRow
-                    key={model.id}
-                    model={model}
-                    requestingId={requestingId}
-                    request={request}
-                    t={t}
-                />
-            ))}
-            {available.length > 0 ? (
-                <Collapsible open={availableOpen} onOpenChange={setAvailableOpen}>
-                    <CollapsibleTrigger className="group flex w-full items-center justify-between py-1 hover:bg-transparent">
-                        <div className="flex items-center gap-1.5 text-start">
-                            <span className="typography-ui-label font-normal text-foreground">
-                                {t('settings.voice.page.localTts.availableToDownload')}
-                            </span>
-                            <span className="typography-micro text-muted-foreground">
-                                ({available.length})
-                            </span>
-                        </div>
-                        <Icon
-                            name={availableOpen ? 'arrow-down-s' : 'arrow-right-s'}
-                            className="h-4 w-4 text-muted-foreground transition-colors group-hover:text-foreground"
-                        />
-                    </CollapsibleTrigger>
-                    <CollapsibleContent className="pt-1">
-                        <input
-                            type="text"
-                            value={filter}
-                            onChange={(e) => setFilter(e.target.value)}
-                            placeholder={t('settings.voice.page.localTts.filterPlaceholder')}
-                            aria-label={t('settings.voice.page.localTts.filterPlaceholder')}
-                            className={cn(VOICE_TEXT_INPUT_CLASS, 'mb-1')}
-                        />
-                        {filtered.length === 0 ? (
-                            <div className="typography-meta py-1.5 text-muted-foreground">
-                                {t('settings.voice.page.localTts.filterNoMatch')}
-                            </div>
-                        ) : (
-                            filtered.map((model) => (
-                                <LocalTtsModelRow
-                                    key={model.id}
-                                    model={model}
-                                    requestingId={requestingId}
-                                    request={request}
-                                    t={t}
-                                />
-                            ))
-                        )}
-                    </CollapsibleContent>
-                </Collapsible>
-            ) : null}
-        </div>
-    );
 };
 
 const OPENAI_VOICE_OPTIONS = [
@@ -294,8 +75,8 @@ const OPENAI_VOICE_OPTIONS = [
 ];
 
 export const VoiceSettings: React.FC = () => {
-    const { t } = useI18n();
     const { isMobile } = useDeviceInfo();
+    const { t, locale } = useI18n();
     const voiceProvider = useConfigStore((state) => state.voiceProvider);
     const setVoiceProvider = useConfigStore((state) => state.setVoiceProvider);
     const speechRate = useConfigStore((state) => state.speechRate);
@@ -309,8 +90,12 @@ export const VoiceSettings: React.FC = () => {
     const localTtsVoiceId = useConfigStore((state) => state.localTtsVoiceId);
     const localTtsModelId = useConfigStore((state) => state.localTtsModelId);
     const setLocalTtsModelId = useConfigStore((state) => state.setLocalTtsModelId);
-    const localTtsModels = useLocalTtsModels();
-    const localTtsVoiceOptions = useMemo(() => buildLocalTtsVoiceOptions(localTtsModels.models), [localTtsModels.models]);
+    const tab = useVoiceTab(state => state.tab);
+    const setTab = useVoiceTab(state => state.setTab);
+    const savedModel = useConfigStore(state => state.sttLocalModel);
+    const localTtsModels = useLocalSttModels(savedModel);
+    const localTtsVoiceOptions = useMemo(() => buildLocalTtsVoiceOptions(localTtsModels.models, locale), [localTtsModels.models, locale]);
+    const selectedVoice = localTtsVoiceOptions.find(v => v.modelId === localTtsModelId && v.speakerId === localTtsVoiceId);
     const ttsFollowTextLanguage = useConfigStore((state) => state.ttsFollowTextLanguage);
     const setTtsFollowTextLanguage = useConfigStore((state) => state.setTtsFollowTextLanguage);
     const setLocalTtsVoiceId = useConfigStore((state) => state.setLocalTtsVoiceId);
@@ -326,26 +111,28 @@ export const VoiceSettings: React.FC = () => {
     }, []);
     useEffect(() => () => previewRef.current?.stop(), []);
 
-    const previewLocalVoice = useCallback(() => {
-        if (isLocalTtsPlaying) {
+    const [previewLanguage, setPreviewLanguage] = useState('');
+    const previewLocalVoice = useCallback((option = selectedVoice, language = '') => {
+        if (isLocalTtsPlaying && previewLanguage === language) {
             previewRef.current?.stop();
             return;
         }
         const preview = beginPreview(stopLocalTts);
-        const voiceLabel = localTtsVoiceOptions.find((v) => v.modelId === localTtsModelId && v.speakerId === localTtsVoiceId)?.label
-            ?? String(localTtsVoiceId);
-        const sample = localTtsModelId === 'holos-uk-v1'
-            ? holosPreview(localTtsVoiceId)
-            : t('settings.voice.page.preview.voiceLine', { voiceName: voiceLabel });
+        setPreviewLanguage(language);
+        const model = option?.modelId ?? localTtsModelId;
+        const speakerId = option?.speakerId ?? localTtsVoiceId;
+        const voiceName = option?.label.split(' · ')[0] ?? String(speakerId);
+        const sample = model === 'holos-uk-v1'
+            ? holosPreview(speakerId)
+            : previews.get(language) ?? option?.sample ?? t('settings.voice.page.preview.voiceLine', { voiceName });
         void speakLocalTts(sample, {
-            model: localTtsModelId,
-            speakerId: localTtsVoiceId,
-            speed: useConfigStore.getState().speechRate,
+            model, speakerId,
+            ...localSpeechControls(useConfigStore.getState()),
             beforePlayback: preview.beforePlayback,
             onEnd: preview.finish,
             onError: preview.finish,
         });
-    }, [isLocalTtsPlaying, localTtsModelId, localTtsVoiceId, localTtsVoiceOptions, speakLocalTts, stopLocalTts, beginPreview, t]);
+    }, [isLocalTtsPlaying, previewLanguage, localTtsModelId, localTtsVoiceId, selectedVoice, speakLocalTts, stopLocalTts, beginPreview, t]);
     const browserVoice = useConfigStore((state) => state.browserVoice);
     const setBrowserVoice = useConfigStore((state) => state.setBrowserVoice);
     const opencodeTtsModel = useConfigStore((state) => state.opencodeTtsModel);
@@ -383,7 +170,6 @@ export const VoiceSettings: React.FC = () => {
     const setSttLanguage = useConfigStore((state) => state.setSttLanguage);
     const setShowMessageTTSButtons = useConfigStore((state) => state.setShowMessageTTSButtons);
     const setAutoReadAloudEnabled = useConfigStore((state) => state.setAutoReadAloudEnabled);
-    const voicePlaybackEnabled = showMessageTTSButtons || autoReadAloudEnabled;
     const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
     const setDictationEnabled = useConfigStore((state) => state.setDictationEnabled);
     const dictationAutoSend = useConfigStore((state) => state.dictationAutoSend);
@@ -481,7 +267,7 @@ export const VoiceSettings: React.FC = () => {
     }, [refreshVoiceApiKeys]);
 
     useEffect(() => {
-        if (!voicePlaybackEnabled || (voiceProvider !== 'openai' && voiceProvider !== 'openai-compatible')) {
+        if ((voiceProvider !== 'openai' && voiceProvider !== 'openai-compatible')) {
             setIsOpenAIAvailable(hasOpenaiApiKey);
             return;
         }
@@ -501,15 +287,9 @@ export const VoiceSettings: React.FC = () => {
         };
 
         checkOpenAIAvailability();
-    }, [hasOpenaiApiKey, voicePlaybackEnabled, voiceProvider]);
+    }, [hasOpenaiApiKey, voiceProvider]);
 
     useEffect(() => {
-        if (!voicePlaybackEnabled) {
-            setIsSayAvailable(false);
-            setSayVoices([]);
-            return;
-        }
-
         runtimeFetch('/api/tts/say/status')
             .then(res => res.json())
             .then(data => {
@@ -526,7 +306,7 @@ export const VoiceSettings: React.FC = () => {
             .catch(() => {
                 setIsSayAvailable(false);
             });
-    }, [voicePlaybackEnabled]);
+    }, []);
 
     const playAudioPreview = useCallback(async (
         path: string,
@@ -591,17 +371,18 @@ export const VoiceSettings: React.FC = () => {
         }
     }, [beginPreview]);
 
-    const previewVoice = useCallback(() => {
-        if (isPreviewPlaying) {
+    const previewVoice = useCallback((voice = sayVoice, language = '') => {
+        if (isPreviewPlaying && previewLanguage === language) {
             previewRef.current?.stop();
             return;
         }
+        setPreviewLanguage(language);
         void playAudioPreview('/api/tts/say/speak', {
-            text: t('settings.voice.page.preview.voiceLine', { voiceName: sayVoice }),
-            voice: sayVoice,
+            text: previews.get(language) ?? t('settings.voice.page.preview.voiceLine', { voiceName: voice }),
+            voice,
             rate: Math.round(100 + (speechRate - 0.5) * 200),
         }, setIsPreviewPlaying);
-    }, [isPreviewPlaying, playAudioPreview, sayVoice, speechRate, t]);
+    }, [isPreviewPlaying, previewLanguage, playAudioPreview, sayVoice, speechRate, t]);
 
     const previewOpenAIVoice = useCallback(() => {
         if (isOpenAIPreviewPlaying) {
@@ -633,8 +414,6 @@ export const VoiceSettings: React.FC = () => {
         }, setIsCompatiblePreviewPlaying);
     }, [isCompatiblePreviewPlaying, playAudioPreview, openaiCompatibleUrl, openaiCompatibleVoice, openaiCompatibleTtsModel, openaiCompatibleTtsEndpointPath, openaiCompatibleKeyProvider, approveAddress, speechRate, t]);
 
-    const sliderClass = "w-40 flex-none h-1.5 bg-[var(--interactive-border)] rounded-full appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--primary-base)] [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[var(--primary-base)] [&::-moz-range-thumb]:border-0 disabled:opacity-50";
-    const sliderValueClass = 'typography-ui-label w-12 shrink-0 text-end tabular-nums text-muted-foreground';
     const previewIcon = (playing: boolean) => (playing ? <Icon name="stop" className="w-3.5 h-3.5" /> : <Icon name="play" className="w-3.5 h-3.5" />);
 
     const previewOpenCodeVoice = () => {
@@ -667,488 +446,457 @@ export const VoiceSettings: React.FC = () => {
     );
     const openCodeHidden = openCodeModels.status === 'unsupported' || openCodeModels.status === 'loading';
 
-    return (
+    const inputProvider = sttProvider === 'openai-compatible' ? t('settings.voice.page.provider.server')
+        : sttProvider === 'opencode' ? t('settings.voice.page.provider.opencode') : t('settings.voice.page.provider.local');
+    const outputProvider = t(VOICE_PROVIDER_LABEL_KEYS[voiceProvider]);
+    const voiceField = (
         <>
-            <SettingsSection
-                settingsItem="voice.speech-recognition"
-                title={t('settings.voice.page.section.speechRecognition')}
-                contentClassName="space-y-3"
-            >
-                <SettingsCheckboxRow
-                    checked={dictationEnabled}
-                    onChange={setDictationEnabled}
-                    label={t('settings.voice.page.field.enableVoiceInput')}
-                    ariaLabel={t('settings.voice.page.field.enableVoiceInputAria')}
-                />
-                <SettingsCheckboxRow
-                    checked={dictationAutoSend}
-                    onChange={setDictationAutoSend}
-                    label={t('settings.voice.page.field.dictationAutoSend')}
-                    ariaLabel={t('settings.voice.page.field.dictationAutoSendAria')}
-                    info={t('settings.voice.page.field.dictationAutoSendInfo')}
-                    settingsItem="voice.dictation-auto-send"
-                />
-
-                {dictationEnabled && (
-                    <>
-                        <SettingsFieldRow
-                            label={t('settings.voice.page.field.provider')}
-                            info={(
-                                <ul className="space-y-1">
-                                    <li><strong>{t('settings.voice.page.provider.local')}</strong> {t('settings.voice.page.tooltip.sttLocal')}</li>
-                                    <li><strong>{t('settings.voice.page.provider.server')}</strong> {t('settings.voice.page.tooltip.sttServer')}</li>
-                                    <li><strong>{t('settings.voice.page.provider.opencode')}</strong> {t('settings.voice.opencode.sttTooltip')}</li>
-                                </ul>
-                            )}
-                        >
-                            <SettingsChipGroup
-                                value={sttProvider}
-                                onChange={setSttProvider}
-                                aria-label={t('settings.voice.page.field.provider')}
-                                options={[
-                                    { value: 'local', label: t('settings.voice.page.provider.local') },
-                                    { value: 'openai-compatible', label: t('settings.voice.page.provider.server') },
-                                    ...(openCodeHidden && sttProvider !== 'opencode'
-                                        ? []
-                                        : [{ value: 'opencode' as const, label: t('settings.voice.page.provider.opencode') }]),
-                                ]}
+            {voiceProvider === 'openai-compatible' && (
+                <CompatibleVoiceField committedUrl={committedCompatibleUrl} keyRevision={compatibleKeyRevision}>
+                    <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewCompatibleVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')} disabled={!openaiCompatibleUrl.trim()}>
+                        {previewIcon(isCompatiblePreviewPlaying)}
+                    </Button>
+                </CompatibleVoiceField>
+            )}
+            {voiceProvider === 'opencode' && (
+                <OpenCodeVoiceField catalog={openCodeModels} error={openCodePreviewError}>
+                    <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewOpenCodeVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')} disabled={openCodeModels.status !== 'ready' || !openCodeModels.speech.some((model) => model.id === opencodeTtsModel)}>
+                        {previewIcon(isOpenCodePreviewPlaying)}
+                    </Button>
+                </OpenCodeVoiceField>
+            )}
+            {voiceProvider === 'openai-compatible' || voiceProvider === 'opencode' ? null : (
+                <div className="flex min-w-0 items-center gap-1.5 [&>button:first-child]:h-7 [&>button:first-child]:min-w-0 [&>button:last-child]:size-7 [&>button:last-child]:shrink-0 [&>button:last-child]:text-[var(--primary-text)]">
+                    {voiceProvider === 'local' && (
+                        <>
+                            <LongVoicePicker
+                                voices={localTtsVoiceOptions.map(v => v.label)}
+                                triggerLabel={selectedVoice?.label.split(' · ').slice(0, 2).join(' · ')}
+                                value={selectedVoice?.label ?? t('settings.voice.page.field.selectVoicePlaceholder')}
+                                onPick={(value) => {
+                                    const option = localTtsVoiceOptions.find(v => v.label === value);
+                                    if (!option) return;
+                                    setLocalTtsModelId(option.modelId);
+                                    setLocalTtsVoiceId(option.speakerId);
+                                }}
                             />
-                        </SettingsFieldRow>
+                            <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={() => previewLocalVoice()} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')}>
+                                {previewIcon(isLocalTtsPlaying && !previewLanguage)}
+                            </Button>
+                        </>
+                    )}
 
-                        {sttProvider === 'local' && <LocalSttFields languageField={sttLanguageField} />}
+                    {voiceProvider === 'openai' && isOpenAIAvailable && (
+                        <>
+                            <Select value={openaiVoice} onValueChange={setOpenaiVoice}>
+                                <SelectTrigger className={SETTINGS_SELECT_ROW_TRIGGER_CLASS}>
+                                    <SelectValue placeholder={t('settings.voice.page.field.selectVoicePlaceholder')}>
+                                        {(value) => OPENAI_VOICE_OPTIONS.find((v) => v.value === value)?.label ?? value}
+                                    </SelectValue>
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {OPENAI_VOICE_OPTIONS.map((v) => (
+                                        <SelectItem key={v.value} value={v.value}>{v.label}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewOpenAIVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')}>
+                                {previewIcon(isOpenAIPreviewPlaying)}
+                            </Button>
+                        </>
+                    )}
 
-                        {sttProvider === 'opencode' && (
-                            <div className="space-y-3">
-                                <OpenCodeModelField
-                                    catalog={openCodeModels}
-                                    kind="transcription"
-                                    value={sttOpencodeModel}
-                                    onSelect={(model) => setSttOpencodeModel(model.id)}
-                                    onRetry={reloadOpenCodeModels}
-                                />
-                                {sttLanguageField}
-                                <TranscriptionPromptField />
-                            </div>
-                        )}
+                    {voiceProvider === 'say' && isSayAvailable && sayVoices.length > 0 && (
+                        <>
+                            <Select value={sayVoice} onValueChange={setSayVoice}>
+                                <SelectTrigger className={SETTINGS_SELECT_ROW_TRIGGER_CLASS}>
+                                    <SelectValue placeholder={t('settings.voice.page.field.selectVoicePlaceholder')} />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {sayVoices.map((v) => (
+                                        <SelectItem key={v.name} value={v.name}>{v.name}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={() => previewVoice()} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')}>
+                                {previewIcon(isPreviewPlaying && !previewLanguage)}
+                            </Button>
+                        </>
+                    )}
 
-                        {sttProvider === 'openai-compatible' && (
-                            <div className="space-y-3">
-                                <SettingsStackedField
-                                    label={(
-                                        <span className={cn(!sttServerUrl.trim() && 'text-[var(--status-error)]')}>
-                                            {t('settings.voice.page.field.serverUrl')}
-                                        </span>
-                                    )}
-                                    info={t('settings.voice.page.field.sttServerUrlHint')}
-                                >
-                                    <div className="relative w-full">
-                                        <input
-                                            ref={sttUrlInputRef}
-                                            type="text"
-                                            value={sttServerUrl}
-                                            onChange={(e) => setSttServerUrl(e.target.value)}
-                                            onBlur={(e) => { if (document.activeElement !== e.currentTarget) setCommittedSttUrl(sttServerUrl); }}
-                                            onKeyDown={(e) => { if (e.key === 'Enter') setCommittedSttUrl(sttServerUrl); }}
-                                            placeholder="http://localhost:8001/v1"
-                                            className={VOICE_TEXT_INPUT_CLASS}
-                                        />
-                                        {sttServerUrl && (
-                                            <button
-                                                type="button"
-                                                onMouseDown={(e) => e.preventDefault()}
-                                                onClick={() => { setSttServerUrl(''); setCommittedSttUrl(''); }}
-                                                className="absolute inset-e-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                                            >
-                                                <Icon name="close" className="w-3.5 h-3.5" />
-                                            </button>
-                                        )}
-                                    </div>
-                                </SettingsStackedField>
-                                <SettingsStackedField
-                                    label={t('settings.voice.page.field.apiKey')}
-                                    description={t('settings.voice.page.field.apiKeyOptional')}
-                                >
-                                    <VoiceApiKeyField kind="stt" />
-                                </SettingsStackedField>
-                                <SttKeyProviderField serverUrl={sttServerUrl} committedUrl={committedSttUrl} />
-                                <SettingsStackedField label={t('settings.voice.page.field.model')}>
-                                    <input
-                                        type="text"
-                                        value={sttModel}
-                                        onChange={(e) => setSttModel(e.target.value)}
-                                        placeholder="deepdml/faster-whisper-large-v3-turbo-ct2"
-                                        className={VOICE_TEXT_INPUT_CLASS}
-                                    />
-                                </SettingsStackedField>
-                                <SettingsStackedField
-                                    settingsItem="voice.stt-endpoint-path"
-                                    label={t('settings.voice.page.field.endpointPath')}
-                                    info={t('settings.voice.page.field.endpointPathHint')}
-                                >
-                                    <input
-                                        type="text"
-                                        value={sttEndpointPath}
-                                        aria-label={t('settings.voice.page.field.endpointPath')}
-                                        dir="ltr"
-                                        onChange={(e) => setSttEndpointPath(e.target.value)}
-                                        placeholder="/audio/transcriptions"
-                                        className={VOICE_TEXT_INPUT_CLASS}
-                                    />
-                                </SettingsStackedField>
-                                {sttLanguageField}
-                                <TranscriptionPromptField />
-                            </div>
-                        )}
-
-                        <TranscriptCorrectionRow />
-                    </>
-                )}
-            </SettingsSection>
-
-            <SettingsSection
-                settingsItem="voice.playback"
-                title={t('settings.voice.page.section.playbackAndSummary')}
-                contentClassName="space-y-3"
-            >
-                <SettingsCheckboxRow
-                    checked={showMessageTTSButtons}
-                    onChange={setShowMessageTTSButtons}
-                    label={t('settings.voice.page.field.messageReadAloudButton')}
-                    ariaLabel={t('settings.voice.page.field.messageReadAloudButtonAria')}
-                />
-
-                <SettingsCheckboxRow
-                    checked={autoReadAloudEnabled}
-                    onChange={setAutoReadAloudEnabled}
-                    label={t('settings.voice.page.field.autoReadAloud')}
-                    ariaLabel={t('settings.voice.page.field.autoReadAloudAria')}
-                    info={t('settings.voice.page.tooltip.autoReadAloud')}
-                    settingsItem="voice.auto-read-aloud"
-                />
-
-                {voicePlaybackEnabled && (
-                    <>
-                        <SettingsFieldRow
-                            label={t('settings.voice.page.field.provider')}
-                            info={(
-                                <ul className="space-y-1">
-                                    <li><strong>{t('settings.voice.page.provider.browser')}</strong> {t('settings.voice.page.tooltip.browser')}</li>
-                                    <li><strong>{t('settings.voice.page.provider.local')}</strong> {t('settings.voice.page.tooltip.localTts')}</li>
-                                    <li><strong>{t('settings.voice.page.provider.openai')}</strong> {t('settings.voice.page.tooltip.openai')}</li>
-                                    <li><strong>{t('settings.voice.page.provider.custom')}</strong> {t('settings.voice.page.tooltip.custom')}</li>
-                                    <li><strong>{t('settings.voice.page.provider.opencode')}</strong> {t('settings.voice.opencode.ttsTooltip')}</li>
-                                    <li><strong>{t('settings.voice.page.provider.say')}</strong> {t('settings.voice.page.tooltip.say')}</li>
-                                </ul>
+                    {voiceProvider === 'browser' && (
+                        <>
+                            <Select value={browserVoice || '$auto'} onValueChange={(value) => setBrowserVoice(value === '$auto' ? '' : value)}>
+                                <SelectTrigger className={SETTINGS_SELECT_ROW_TRIGGER_CLASS}>
+                                    <SelectValue placeholder={t('settings.voice.page.field.auto')}>
+                                        {(value) => (value === '$auto' ? t('settings.voice.page.field.auto') : value)}
+                                    </SelectValue>
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="$auto">{t('settings.voice.page.field.auto')}</SelectItem>
+                                    {filteredBrowserVoices.map((v) => (
+                                        <SelectItem key={v.name} value={v.name}>{v.name} ({v.lang})</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewBrowserVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')}>
+                                {previewIcon(isBrowserPreviewPlaying)}
+                            </Button>
+                        </>
+                    )}
+                </div>
+            )}
+        </>
+    );
+    const heading = tab === 'recognition' ? t('settings.voice.page.section.speechRecognition') : t('settings.voice.page.assistant');
+    return (
+        <div className="@container">
+            {tab === 'voice' ? (
+                <div className="space-y-6">
+                    <header className="space-y-1.5" data-settings-item="voice.conversation">
+                        {!isMobile && <h2 className="typography-settings-section-title">{t('settings.page.voice.title')}</h2>}
+                        <p className="typography-settings-description text-muted-foreground">{t('settings.voice.page.conversationHint', { mode: t('voice.chat.mode') })}</p>
+                    </header>
+                    <div className="grid min-w-0 gap-3 @2xl:grid-cols-2">
+                        <VoiceCard icon="mic" settingsItem="voice.input" provider={inputProvider} open={() => setTab('recognition')}
+                            title={t('settings.openchamber.keyboardShortcuts.action.toggle_dictation.label')}
+                            action={<Switch size="sm" checked={dictationEnabled} onCheckedChange={setDictationEnabled}
+                                aria-label={t('settings.voice.page.field.enableVoiceInputAria')} />}>
+                            {sttProvider === 'local' ? <LocalSttFields catalog={localTtsModels} compact /> : (
+                                <Button variant="outline" size="sm" className="h-7 w-fit max-w-full justify-between" onClick={() => setTab('recognition')}>
+                                    <span className="truncate">{(sttProvider === 'opencode' ? sttOpencodeModel : sttModel) || inputProvider}</span>
+                                    <Icon name="arrow-right-s" className="size-4 rtl:rotate-180" />
+                                </Button>
                             )}
-                        >
-                            <SettingsChipGroup
-                                value={voiceProvider}
-                                onChange={setVoiceProvider}
-                                aria-label={t('settings.voice.page.field.provider')}
-                                options={[
-                                    { value: 'browser', label: t('settings.voice.page.provider.browser') },
-                                    { value: 'local', label: t('settings.voice.page.provider.local') },
-                                    { value: 'openai', label: t('settings.voice.page.provider.openai') },
-                                    { value: 'openai-compatible', label: t('settings.voice.page.provider.custom') },
-                                    ...(openCodeHidden && voiceProvider !== 'opencode'
-                                        ? []
-                                        : [{ value: 'opencode' as const, label: t('settings.voice.page.provider.opencode') }]),
-                                    ...(isSayAvailable
-                                        ? [{
-                                            value: 'say' as const,
-                                            label: (
-                                                <>
-                                                    <Icon name="apple" className="me-0.5 h-3.5 w-3.5" />
-                                                    {t('settings.voice.page.provider.say')}
-                                                </>
-                                            ),
-                                        }]
-                                        : []),
-                                ]}
-                            />
-                        </SettingsFieldRow>
-
-                        {voiceEnterpriseMode && (voiceProvider === 'openai' || voiceProvider === 'openai-compatible') && (
-                            <p className={SETTINGS_HELPER_CLASS}>{t('settings.voice.page.enterpriseMode')}</p>
+                            <div>
+                                <VoiceToggle checked={dictationAutoSend} onChange={setDictationAutoSend}
+                                    label={t('settings.voice.page.field.dictationAutoSend')} info={t('settings.voice.page.field.dictationAutoSendInfo')}
+                                    settingsItem="voice.dictation-auto-send" />
+                                <TranscriptCorrectionRow />
+                            </div>
+                        </VoiceCard>
+                        <VoiceCard icon="volume-up" settingsItem="voice.preferences" title={t('settings.voice.page.assistant')}
+                            provider={outputProvider} open={() => setTab('speech')}>
+                            {voiceField}
+                            {voiceProvider === 'local' && localTtsError && <p className="typography-meta text-[var(--status-error)]">{localTtsError}</p>}
+                            <div className="grid grid-cols-[minmax(0,max-content)_minmax(3rem,1fr)_3rem]">
+                                <SpeechControl label={t('settings.voice.page.field.speechRate')} value={speechRate} setValue={setSpeechRate} suffix="×" />
+                                <SpeechControl label={t('settings.voice.page.field.speechPitch')} value={speechPitch} setValue={setSpeechPitch} />
+                                <SpeechControl label={t('settings.voice.page.field.speechVolume')} value={speechVolume} setValue={setSpeechVolume} volume />
+                            </div>
+                        </VoiceCard>
+                    </div>
+                    {(voiceProvider === 'local' || voiceProvider === 'say') && (
+                        <section className="space-y-2" data-settings-item="voice.languages">
+                            <h2 className="typography-settings-group-title">{t('settings.voice.page.byLanguage')}</h2>
+                            <VoiceToggle checked={ttsFollowTextLanguage} onChange={setTtsFollowTextLanguage}
+                                label={t('settings.voice.page.field.followTextLanguage')} info={t('settings.voice.page.field.followTextLanguageInfo')} />
+                            {ttsFollowTextLanguage && <LanguageVoices key={voiceProvider} provider={voiceProvider}
+                                models={localTtsModels.models} voices={localTtsVoiceOptions} playing={isLocalTtsPlaying || isPreviewPlaying ? previewLanguage : null}
+                                sayVoices={sayVoices} previewLocal={previewLocalVoice} previewSay={previewVoice} />}
+                        </section>
+                    )}
+                    <section data-settings-item="voice.playback">
+                        <h2 className="typography-settings-group-title mb-2">{t('settings.voice.page.messages')}</h2>
+                        <VoiceToggle checked={showMessageTTSButtons} onChange={setShowMessageTTSButtons} label={t('settings.voice.page.showButton')} />
+                        <VoiceToggle checked={autoReadAloudEnabled} onChange={setAutoReadAloudEnabled}
+                            label={t('settings.voice.page.field.autoReadAloud')} info={t('settings.voice.page.tooltip.autoReadAloud')}
+                            settingsItem="voice.auto-read-aloud" />
+                    </section>
+                </div>
+            ) : !isMobile && (
+                <div className="mb-6 flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={() => setTab('voice')} className="typography-ui-label flex items-center gap-1 text-muted-foreground hover:text-foreground">
+                        <Icon name="arrow-left" className="size-4 rtl:rotate-180" />{t('settings.page.voice.title')}
+                    </button>
+                    <span className="text-muted-foreground">/</span>
+                    <h2 className="typography-settings-section-title">{heading}</h2>
+                </div>
+            )}
+            {tab === 'recognition' && (
+                <div data-settings-item="voice.speech-recognition" className="space-y-5">
+                    <SettingsFieldRow
+                        label={t('settings.voice.page.field.provider')}
+                        info={(
+                            <ul className="space-y-1">
+                                <li><strong>{t('settings.voice.page.provider.local')}</strong> {t('settings.voice.page.tooltip.sttLocal')}</li>
+                                <li><strong>{t('settings.voice.page.provider.server')}</strong> {t('settings.voice.page.tooltip.sttServer')}</li>
+                                <li><strong>{t('settings.voice.page.provider.opencode')}</strong> {t('settings.voice.opencode.sttTooltip')}</li>
+                            </ul>
                         )}
+                    >
+                        <SettingsChipGroup
+                            value={sttProvider}
+                            onChange={setSttProvider}
+                            aria-label={t('settings.voice.page.field.provider')}
+                            options={[
+                                { value: 'local', label: t('settings.voice.page.provider.local') },
+                                { value: 'openai-compatible', label: t('settings.voice.page.provider.server') },
+                                ...(openCodeHidden && sttProvider !== 'opencode'
+                                    ? []
+                                    : [{ value: 'opencode' as const, label: t('settings.voice.page.provider.opencode') }]),
+                            ]}
+                        />
+                    </SettingsFieldRow>
 
-                        {voiceProvider === 'openai' && (
+                    {sttProvider === 'local' && <LocalSttFields catalog={localTtsModels} languageField={sttLanguageField} />}
+
+                    {sttProvider === 'opencode' && (
+                        <div className="space-y-3">
+                            <OpenCodeModelField
+                                catalog={openCodeModels}
+                                kind="transcription"
+                                value={sttOpencodeModel}
+                                onSelect={(model) => setSttOpencodeModel(model.id)}
+                                onRetry={reloadOpenCodeModels}
+                            />
+                            {sttLanguageField}
+                            <TranscriptionPromptField />
+                        </div>
+                    )}
+
+                    {sttProvider === 'openai-compatible' && (
+                        <div className="space-y-3">
                             <SettingsStackedField
                                 label={(
-                                    <span className={cn(!isOpenAIAvailable && 'text-[var(--status-error)]')}>
-                                        {t('settings.voice.page.field.apiKey')}
+                                    <span className={cn(!sttServerUrl.trim() && 'text-[var(--status-error)]')}>
+                                        {t('settings.voice.page.field.serverUrl')}
                                     </span>
                                 )}
-                                description={isOpenAIAvailable && !hasOpenaiApiKey
-                                    ? t('settings.voice.page.field.apiKeyHintUsingConfig')
-                                    : !isOpenAIAvailable
-                                        ? t('settings.voice.page.field.apiKeyHintRequired')
-                                        : t('settings.voice.page.field.apiKeyHintProvide')}
+                                info={t('settings.voice.page.field.sttServerUrlHint')}
                             >
-                                <VoiceApiKeyField kind="openai" />
+                                <div className="relative w-full">
+                                    <input
+                                        ref={sttUrlInputRef}
+                                        type="text"
+                                        value={sttServerUrl}
+                                        onChange={(e) => setSttServerUrl(e.target.value)}
+                                        onBlur={(e) => { if (document.activeElement !== e.currentTarget) setCommittedSttUrl(sttServerUrl); }}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') setCommittedSttUrl(sttServerUrl); }}
+                                        placeholder="http://localhost:8001/v1"
+                                        className={VOICE_TEXT_INPUT_CLASS}
+                                    />
+                                    {sttServerUrl && (
+                                        <button
+                                            type="button"
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => { setSttServerUrl(''); setCommittedSttUrl(''); }}
+                                            className="absolute inset-e-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                        >
+                                            <Icon name="close" className="w-3.5 h-3.5" />
+                                        </button>
+                                    )}
+                                </div>
                             </SettingsStackedField>
-                        )}
-
-                        {voiceProvider === 'openai-compatible' && (
-                            <div className="space-y-3">
-                                <SettingsStackedField
-                                    label={(
-                                        <span className={cn(!openaiCompatibleUrl.trim() && 'text-[var(--status-error)]')}>
-                                            {t('settings.voice.page.field.serverUrl')}
-                                        </span>
-                                    )}
-                                    info={t('settings.voice.page.field.serverUrlHint')}
-                                >
-                                    <div className="relative w-full">
-                                        <input
-                                            type="text"
-                                            value={openaiCompatibleUrl}
-                                            onChange={(e) => setOpenaiCompatibleUrl(e.target.value)}
-                                            onBlur={(e) => { if (document.activeElement !== e.currentTarget) setCommittedCompatibleUrl(openaiCompatibleUrl); }}
-                                            onKeyDown={(e) => { if (e.key === 'Enter') setCommittedCompatibleUrl(openaiCompatibleUrl); }}
-                                            placeholder="http://localhost:8880/v1"
-                                            className={VOICE_TEXT_INPUT_CLASS}
-                                        />
-                                        {openaiCompatibleUrl && (
-                                            <button
-                                                type="button"
-                                                onMouseDown={(e) => e.preventDefault()}
-                                                onClick={() => { setOpenaiCompatibleUrl(''); setCommittedCompatibleUrl(''); }}
-                                                className="absolute inset-e-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                                            >
-                                                <Icon name="close" className="w-3.5 h-3.5" />
-                                            </button>
-                                        )}
-                                    </div>
-                                </SettingsStackedField>
-                                <SettingsStackedField
-                                    label={t('settings.voice.page.field.apiKey')}
-                                    description={t('settings.voice.page.field.apiKeyOptional')}
-                                >
-                                    <VoiceApiKeyField kind="openaiCompatible" speechServer={keyServer} onSaved={reloadVoices} />
-                                </SettingsStackedField>
-                                <CompatibleKeyProviderField serverUrl={openaiCompatibleUrl} committedUrl={committedCompatibleUrl} />
-                                <SettingsStackedField label={t('settings.voice.page.field.model')}>
-                                    <input
-                                        type="text"
-                                        value={openaiCompatibleTtsModel}
-                                        onChange={(e) => setOpenaiCompatibleTtsModel(e.target.value)}
-                                        placeholder="speaches-ai/Kokoro-82M-v1.0-ONNX"
-                                        className={VOICE_TEXT_INPUT_CLASS}
-                                    />
-                                </SettingsStackedField>
-                                <SettingsStackedField
-                                    settingsItem="voice.tts-endpoint-path"
-                                    label={t('settings.voice.page.field.endpointPath')}
-                                    info={t('settings.voice.page.field.endpointPathHint')}
-                                >
-                                    <input
-                                        type="text"
-                                        value={openaiCompatibleTtsEndpointPath}
-                                        aria-label={t('settings.voice.page.field.endpointPath')}
-                                        dir="ltr"
-                                        onChange={(e) => setOpenaiCompatibleTtsEndpointPath(e.target.value)}
-                                        placeholder="/audio/speech"
-                                        className={VOICE_TEXT_INPUT_CLASS}
-                                    />
-                                </SettingsStackedField>
-                                <CompatibleVoiceField committedUrl={committedCompatibleUrl} keyRevision={compatibleKeyRevision}>
-                                    <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewCompatibleVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')} disabled={!openaiCompatibleUrl.trim()}>
-                                        {previewIcon(isCompatiblePreviewPlaying)}
-                                    </Button>
-                                </CompatibleVoiceField>
-                            </div>
-                        )}
-
-                        {voiceProvider === 'opencode' && (
-                            <div className="space-y-3">
-                                <OpenCodeModelField
-                                    catalog={openCodeModels}
-                                    kind="speech"
-                                    value={opencodeTtsModel}
-                                    onSelect={(model) => {
-                                        setOpenCodePreviewError(null);
-                                        setOpencodeTtsModel(model.id, model.voices[0] ?? '');
-                                    }}
-                                    onRetry={reloadOpenCodeModels}
+                            <SettingsStackedField
+                                label={t('settings.voice.page.field.apiKey')}
+                                description={t('settings.voice.page.field.apiKeyOptional')}
+                            >
+                                <VoiceApiKeyField kind="stt" />
+                            </SettingsStackedField>
+                            <SttKeyProviderField serverUrl={sttServerUrl} committedUrl={committedSttUrl} />
+                            <SettingsStackedField label={t('settings.voice.page.field.model')}>
+                                <input
+                                    type="text"
+                                    value={sttModel}
+                                    onChange={(e) => setSttModel(e.target.value)}
+                                    placeholder="deepdml/faster-whisper-large-v3-turbo-ct2"
+                                    className={VOICE_TEXT_INPUT_CLASS}
                                 />
-                                <OpenCodeVoiceField catalog={openCodeModels} error={openCodePreviewError}>
-                                    <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewOpenCodeVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')} disabled={openCodeModels.status !== 'ready' || !openCodeModels.speech.some((model) => model.id === opencodeTtsModel)}>
-                                        {previewIcon(isOpenCodePreviewPlaying)}
-                                    </Button>
-                                </OpenCodeVoiceField>
-                            </div>
-                        )}
-
-                        {voiceProvider === 'local' && <LocalTtsModelStatus {...localTtsModels} />}
-
-                        <div>
-                            {voiceProvider === 'openai-compatible' || voiceProvider === 'opencode' ? null : (
-                                <SettingsFieldRow label={t('settings.voice.page.field.voice')}>
-                                    {voiceProvider === 'local' && (
-                                        <>
-                                            <Select
-                                                value={localTtsVoiceKey(localTtsModelId, localTtsVoiceId)}
-                                                onValueChange={(value) => {
-                                                    const option = localTtsVoiceOptions.find((v) => localTtsVoiceKey(v.modelId, v.speakerId) === value);
-                                                    if (!option) return;
-                                                    setLocalTtsModelId(option.modelId);
-                                                    setLocalTtsVoiceId(option.speakerId);
-                                                }}
-                                            >
-                                                <SelectTrigger className={SETTINGS_SELECT_ROW_TRIGGER_CLASS}>
-                                                    <SelectValue placeholder={t('settings.voice.page.field.selectVoicePlaceholder')}>
-                                                        {(value) => localTtsVoiceOptions.find((v) => localTtsVoiceKey(v.modelId, v.speakerId) === value)?.label ?? value}
-                                                    </SelectValue>
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {localTtsVoiceOptions.map((v) => (
-                                                        <SelectItem key={localTtsVoiceKey(v.modelId, v.speakerId)} value={localTtsVoiceKey(v.modelId, v.speakerId)}>{v.label}</SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                            <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewLocalVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')}>
-                                                {previewIcon(isLocalTtsPlaying)}
-                                            </Button>
-                                            {localTtsError ? (
-                                                <span className="typography-meta text-[var(--status-error)]">{localTtsError}</span>
-                                            ) : null}
-                                        </>
-                                    )}
-
-                                    {voiceProvider === 'openai' && isOpenAIAvailable && (
-                                        <>
-                                            <Select value={openaiVoice} onValueChange={setOpenaiVoice}>
-                                                <SelectTrigger className={SETTINGS_SELECT_ROW_TRIGGER_CLASS}>
-                                                    <SelectValue placeholder={t('settings.voice.page.field.selectVoicePlaceholder')}>
-                                                        {(value) => OPENAI_VOICE_OPTIONS.find((v) => v.value === value)?.label ?? value}
-                                                    </SelectValue>
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {OPENAI_VOICE_OPTIONS.map((v) => (
-                                                        <SelectItem key={v.value} value={v.value}>{v.label}</SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                            <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewOpenAIVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')}>
-                                                {previewIcon(isOpenAIPreviewPlaying)}
-                                            </Button>
-                                        </>
-                                    )}
-
-                                    {voiceProvider === 'say' && isSayAvailable && sayVoices.length > 0 && (
-                                        <>
-                                            <Select value={sayVoice} onValueChange={setSayVoice}>
-                                                <SelectTrigger className={SETTINGS_SELECT_ROW_TRIGGER_CLASS}>
-                                                    <SelectValue placeholder={t('settings.voice.page.field.selectVoicePlaceholder')} />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {sayVoices.map((v) => (
-                                                        <SelectItem key={v.name} value={v.name}>{v.name}</SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                            <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')}>
-                                                {previewIcon(isPreviewPlaying)}
-                                            </Button>
-                                        </>
-                                    )}
-
-                                    {voiceProvider === 'browser' && filteredBrowserVoices.length > 0 && (
-                                        <>
-                                            <Select value={browserVoice || '$auto'} onValueChange={(value) => setBrowserVoice(value === '$auto' ? '' : value)}>
-                                                <SelectTrigger className={SETTINGS_SELECT_ROW_TRIGGER_CLASS}>
-                                                    <SelectValue placeholder={t('settings.voice.page.field.auto')}>
-                                                        {(value) => (value === '$auto' ? t('settings.voice.page.field.auto') : value)}
-                                                    </SelectValue>
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="$auto">{t('settings.voice.page.field.auto')}</SelectItem>
-                                                    {filteredBrowserVoices.map((v) => (
-                                                        <SelectItem key={v.name} value={v.name}>{v.name} ({v.lang})</SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                            <Button size="sm" variant="ghost" className={SETTINGS_ICON_BUTTON_CLASS} onClick={previewBrowserVoice} title={t('settings.voice.page.actions.preview')} aria-label={t('settings.voice.page.actions.preview')}>
-                                                {previewIcon(isBrowserPreviewPlaying)}
-                                            </Button>
-                                        </>
-                                    )}
-                                </SettingsFieldRow>
-                            )}
-
-                            <SettingsFieldRow label={t('settings.voice.page.field.speechRate')}>
-                                {isMobile ? (
-                                    <NumberInput value={speechRate} onValueChange={setSpeechRate} min={0.5} max={2} step={0.1} className={cn(SETTINGS_NUMBER_INPUT_CLASS, 'tabular-nums')} />
-                                ) : (
-                                    <div className="flex h-8 items-center gap-2">
-                                        <input type="range" min={0.5} max={2} step={0.1} value={speechRate} onChange={(e) => setSpeechRate(Number(e.target.value))} className={sliderClass} aria-label={t('settings.voice.page.field.speechRate')} />
-                                        <span className={sliderValueClass}>{`${speechRate.toFixed(1)}×`}</span>
-                                    </div>
-                                )}
-                            </SettingsFieldRow>
-
-                            <SettingsFieldRow label={t('settings.voice.page.field.speechPitch')}>
-                                {isMobile ? (
-                                    <NumberInput value={speechPitch} onValueChange={setSpeechPitch} min={0.5} max={2} step={0.1} className={cn(SETTINGS_NUMBER_INPUT_CLASS, 'tabular-nums')} />
-                                ) : (
-                                    <div className="flex h-8 items-center gap-2">
-                                        <input type="range" min={0.5} max={2} step={0.1} value={speechPitch} onChange={(e) => setSpeechPitch(Number(e.target.value))} className={sliderClass} aria-label={t('settings.voice.page.field.speechPitch')} />
-                                        <span className={sliderValueClass}>{speechPitch.toFixed(1)}</span>
-                                    </div>
-                                )}
-                            </SettingsFieldRow>
-
-                            <SettingsFieldRow label={t('settings.voice.page.field.speechVolume')}>
-                                {isMobile ? (
-                                    <NumberInput value={Math.round(speechVolume * 100)} onValueChange={(v) => setSpeechVolume(v / 100)} min={0} max={100} step={10} className={cn(SETTINGS_NUMBER_INPUT_CLASS, 'tabular-nums')} />
-                                ) : (
-                                    <div className="flex h-8 items-center gap-2">
-                                        <input type="range" min={0} max={1} step={0.1} value={speechVolume} onChange={(e) => setSpeechVolume(Number(e.target.value))} className={sliderClass} aria-label={t('settings.voice.page.field.speechVolume')} />
-                                        <span className={sliderValueClass}>{`${Math.round(speechVolume * 100)}%`}</span>
-                                    </div>
-                                )}
-                            </SettingsFieldRow>
-
-                            <SettingsFieldRow label={t('settings.voice.page.field.ttsInputMode')}>
-                                <SettingsChipGroup
-                                    value={ttsInputMode}
-                                    onChange={setTtsInputMode}
-                                    aria-label={t('settings.voice.page.field.ttsInputMode')}
-                                    options={[
-                                        { value: 'sanitized', label: t('settings.voice.page.field.ttsInputModeSanitized') },
-                                        { value: 'raw', label: t('settings.voice.page.field.ttsInputModeRaw') },
-                                        { value: 'summarized', label: t('settings.voice.page.field.ttsInputModeSummarized') },
-                                    ]}
+                            </SettingsStackedField>
+                            <SettingsStackedField
+                                settingsItem="voice.stt-endpoint-path"
+                                label={t('settings.voice.page.field.endpointPath')}
+                                info={t('settings.voice.page.field.endpointPathHint')}
+                            >
+                                <input
+                                    type="text"
+                                    value={sttEndpointPath}
+                                    aria-label={t('settings.voice.page.field.endpointPath')}
+                                    dir="ltr"
+                                    onChange={(e) => setSttEndpointPath(e.target.value)}
+                                    placeholder="/audio/transcriptions"
+                                    className={VOICE_TEXT_INPUT_CLASS}
                                 />
-                            </SettingsFieldRow>
+                            </SettingsStackedField>
+                            {sttLanguageField}
+                            <TranscriptionPromptField />
                         </div>
+                    )}
 
-                        {voiceProvider !== 'browser' && (
-                            <div className={SETTINGS_OPTION_STACK_CLASS}>
-                                {(voiceProvider === 'local' || voiceProvider === 'say') && (
-                                    <SettingsCheckboxRow
-                                        checked={ttsFollowTextLanguage}
-                                        onChange={setTtsFollowTextLanguage}
-                                        label={t('settings.voice.page.field.followTextLanguage')}
-                                        ariaLabel={t('settings.voice.page.field.followTextLanguageAria')}
-                                        info={t('settings.voice.page.field.followTextLanguageInfo')}
-                                    />
-                                )}
-                                {(voiceProvider === 'openai' || voiceProvider === 'openai-compatible' || voiceProvider === 'opencode') && (
-                                    <SettingsCheckboxRow
-                                        checked={ttsChunkedMode}
-                                        onChange={setTtsChunkedMode}
-                                        label={t('settings.voice.page.field.ttsChunkedMode')}
-                                        ariaLabel={t('settings.voice.page.field.ttsChunkedModeAria')}
-                                        info={t('settings.voice.page.tooltip.ttsChunked')}
-                                    />
-                                )}
-                            </div>
+                </div>
+            )}
+            {tab === 'speech' && (
+                <div data-settings-item="voice.tts-provider" className="space-y-5">
+                    <SettingsFieldRow
+                        label={t('settings.voice.page.field.provider')}
+                        info={(
+                            <ul className="space-y-1">
+                                <li><strong>{t('settings.voice.page.provider.browser')}</strong> {t('settings.voice.page.tooltip.browser')}</li>
+                                <li><strong>{t('settings.voice.page.provider.local')}</strong> {t('settings.voice.page.tooltip.localTts')}</li>
+                                <li><strong>{t('settings.voice.page.provider.openai')}</strong> {t('settings.voice.page.tooltip.openai')}</li>
+                                <li><strong>{t('settings.voice.page.provider.custom')}</strong> {t('settings.voice.page.tooltip.custom')}</li>
+                                <li><strong>{t('settings.voice.page.provider.opencode')}</strong> {t('settings.voice.opencode.ttsTooltip')}</li>
+                                <li><strong>{t('settings.voice.page.provider.say')}</strong> {t('settings.voice.page.tooltip.say')}</li>
+                            </ul>
                         )}
-                    </>
-                )}
-            </SettingsSection>
-        </>
+                    >
+                        <SettingsChipGroup
+                            value={voiceProvider}
+                            onChange={setVoiceProvider}
+                            aria-label={t('settings.voice.page.field.provider')}
+                            options={[
+                                { value: 'browser', label: t('settings.voice.page.provider.browser') },
+                                { value: 'local', label: t('settings.voice.page.provider.local') },
+                                { value: 'openai', label: t('settings.voice.page.provider.openai') },
+                                { value: 'openai-compatible', label: t('settings.voice.page.provider.custom') },
+                                ...(openCodeHidden && voiceProvider !== 'opencode'
+                                    ? []
+                                    : [{ value: 'opencode' as const, label: t('settings.voice.page.provider.opencode') }]),
+                                ...(isSayAvailable
+                                    ? [{
+                                        value: 'say' as const,
+                                        label: (
+                                            <>
+                                                <Icon name="apple" className="me-0.5 h-3.5 w-3.5" />
+                                                {t('settings.voice.page.provider.say')}
+                                            </>
+                                        ),
+                                    }]
+                                    : []),
+                            ]}
+                        />
+                    </SettingsFieldRow>
+
+                    {voiceEnterpriseMode && (voiceProvider === 'openai' || voiceProvider === 'openai-compatible') && (
+                        <p className={SETTINGS_HELPER_CLASS}>{t('settings.voice.page.enterpriseMode')}</p>
+                    )}
+
+                    {voiceProvider === 'openai' && (
+                        <SettingsStackedField
+                            label={(
+                                <span className={cn(!isOpenAIAvailable && 'text-[var(--status-error)]')}>
+                                    {t('settings.voice.page.field.apiKey')}
+                                </span>
+                            )}
+                            description={isOpenAIAvailable && !hasOpenaiApiKey
+                                ? t('settings.voice.page.field.apiKeyHintUsingConfig')
+                                : !isOpenAIAvailable
+                                    ? t('settings.voice.page.field.apiKeyHintRequired')
+                                    : t('settings.voice.page.field.apiKeyHintProvide')}
+                        >
+                            <VoiceApiKeyField kind="openai" />
+                        </SettingsStackedField>
+                    )}
+
+                    {voiceProvider === 'openai-compatible' && (
+                        <div className="space-y-3">
+                            <SettingsStackedField
+                                label={(
+                                    <span className={cn(!openaiCompatibleUrl.trim() && 'text-[var(--status-error)]')}>
+                                        {t('settings.voice.page.field.serverUrl')}
+                                    </span>
+                                )}
+                                info={t('settings.voice.page.field.serverUrlHint')}
+                            >
+                                <div className="relative w-full">
+                                    <input
+                                        type="text"
+                                        value={openaiCompatibleUrl}
+                                        onChange={(e) => setOpenaiCompatibleUrl(e.target.value)}
+                                        onBlur={(e) => { if (document.activeElement !== e.currentTarget) setCommittedCompatibleUrl(openaiCompatibleUrl); }}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') setCommittedCompatibleUrl(openaiCompatibleUrl); }}
+                                        placeholder="http://localhost:8880/v1"
+                                        className={VOICE_TEXT_INPUT_CLASS}
+                                    />
+                                    {openaiCompatibleUrl && (
+                                        <button
+                                            type="button"
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => { setOpenaiCompatibleUrl(''); setCommittedCompatibleUrl(''); }}
+                                            className="absolute inset-e-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                        >
+                                            <Icon name="close" className="w-3.5 h-3.5" />
+                                        </button>
+                                    )}
+                                </div>
+                            </SettingsStackedField>
+                            <SettingsStackedField
+                                label={t('settings.voice.page.field.apiKey')}
+                                description={t('settings.voice.page.field.apiKeyOptional')}
+                            >
+                                <VoiceApiKeyField kind="openaiCompatible" speechServer={keyServer} onSaved={reloadVoices} />
+                            </SettingsStackedField>
+                            <CompatibleKeyProviderField serverUrl={openaiCompatibleUrl} committedUrl={committedCompatibleUrl} />
+                            <SettingsStackedField label={t('settings.voice.page.field.model')}>
+                                <input
+                                    type="text"
+                                    value={openaiCompatibleTtsModel}
+                                    onChange={(e) => setOpenaiCompatibleTtsModel(e.target.value)}
+                                    placeholder="speaches-ai/Kokoro-82M-v1.0-ONNX"
+                                    className={VOICE_TEXT_INPUT_CLASS}
+                                />
+                            </SettingsStackedField>
+                            <SettingsStackedField
+                                settingsItem="voice.tts-endpoint-path"
+                                label={t('settings.voice.page.field.endpointPath')}
+                                info={t('settings.voice.page.field.endpointPathHint')}
+                            >
+                                <input
+                                    type="text"
+                                    value={openaiCompatibleTtsEndpointPath}
+                                    aria-label={t('settings.voice.page.field.endpointPath')}
+                                    dir="ltr"
+                                    onChange={(e) => setOpenaiCompatibleTtsEndpointPath(e.target.value)}
+                                    placeholder="/audio/speech"
+                                    className={VOICE_TEXT_INPUT_CLASS}
+                                />
+                            </SettingsStackedField>
+                    </div>
+                    )}
+
+                    {voiceProvider === 'opencode' && (
+                        <div className="space-y-3">
+                            <OpenCodeModelField
+                                catalog={openCodeModels}
+                                kind="speech"
+                                value={opencodeTtsModel}
+                                onSelect={(model) => {
+                                    setOpenCodePreviewError(null);
+                                    setOpencodeTtsModel(model.id, model.voices[0] ?? '');
+                                }}
+                                onRetry={reloadOpenCodeModels}
+                            />
+                        </div>
+                    )}
+                    {voiceProvider === 'local' && <VoiceModelList models={localTtsModels.models}
+                        request={localTtsModels.request} requestingId={localTtsModels.requestingId} />}
+                    {voiceProvider === 'opencode' || voiceProvider === 'openai-compatible' ? voiceField : (
+                        <SettingsFieldRow label={t('settings.voice.page.field.voice')}>{voiceField}</SettingsFieldRow>
+                    )}
+                    <SettingsFieldRow label={t('settings.voice.page.field.ttsInputMode')}>
+                        <SettingsChipGroup
+                            value={ttsInputMode}
+                            onChange={setTtsInputMode}
+                            aria-label={t('settings.voice.page.field.ttsInputMode')}
+                            options={[
+                                { value: 'sanitized', label: t('settings.voice.page.field.ttsInputModeSanitized') },
+                                { value: 'raw', label: t('settings.voice.page.field.ttsInputModeRaw') },
+                                { value: 'summarized', label: t('settings.voice.page.field.ttsInputModeSummarized') },
+                            ]}
+                        />
+                    </SettingsFieldRow>
+                    {(voiceProvider === 'openai' || voiceProvider === 'openai-compatible' || voiceProvider === 'opencode') && (
+                        <SettingsCheckboxRow
+                            checked={ttsChunkedMode}
+                            onChange={setTtsChunkedMode}
+                            label={t('settings.voice.page.field.ttsChunkedMode')}
+                            ariaLabel={t('settings.voice.page.field.ttsChunkedModeAria')}
+                            info={t('settings.voice.page.tooltip.ttsChunked')}
+                        />
+                    )}
+                </div>
+            )}
+        </div>
     );
 };

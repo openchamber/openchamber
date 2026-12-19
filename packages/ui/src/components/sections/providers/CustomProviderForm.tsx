@@ -69,7 +69,7 @@ type CustomProviderFormProps = {
   initialValues?: CustomProviderFormState;
   allowExistingAuth?: boolean;
   authFailureHint?: string | null;
-  onSubmit: (plan: CustomProviderPersistPlan) => void | Promise<void>;
+  onSubmit: (plan: CustomProviderPersistPlan, onConfigWritten: () => void) => void | Promise<void>;
   onCancel?: () => void;
   onDisconnect?: () => void | Promise<void>;
   onOpenSavedProvider?: (id: string) => void;
@@ -291,7 +291,11 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
     if (!output.result) {
       return;
     }
-    await onSubmit(output.result);
+    const writtenIDs = new Map(form.models.map((model) => [model.row, model.id.trim()]));
+    await onSubmit(output.result, () => setForm((previous) => ({
+      ...previous,
+      models: previous.models.map((model) => ({ ...model, savedID: writtenIDs.get(model.row) ?? model.savedID })),
+    })));
   };
 
   return (

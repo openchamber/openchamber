@@ -11,7 +11,8 @@ export const workerRequestSchema = z.discriminatedUnion('type', [
     modelId: z.string(),
     text: z.string(),
     speakerId: z.unknown().optional(),
-    speed: z.unknown().optional(),
+    speed: z.number().optional(),
+    pitch: z.number().optional(),
   }),
   z.object({
     type: z.literal('session.create'),
@@ -19,6 +20,7 @@ export const workerRequestSchema = z.discriminatedUnion('type', [
     modelDir: z.string(),
     modelId: z.string(),
     language: z.string().optional().catch(undefined),
+    vocabulary: z.string().max(300).optional().catch(undefined),
   }),
   z.object({ type: z.literal('session.append'), ...sessionTarget, audio: z.unknown() }),
   z.object({ type: z.literal('session.commit'), ...sessionTarget }),

@@ -1,3 +1,23 @@
+## [2.11.0] - 2026-12-18
+
+### New
+
+- Settings: when adding or editing a custom provider, choose Automatic to keep its model list up to date. Requires OpenCode 2.6 or later.
+
+### Improvements
+
+- **Chat:** switching chats is faster, and scrolling is smoother while the agent writes a long reply.
+- Code Mode: see the result of each step as a script runs. Earlier steps stay open while you read them.
+- Chat: arrow keys scroll the chat. Use `Alt+Up` and `Alt+Down` to jump between your messages.
+
+### Fixes
+
+- Chat: switching chats no longer flashes a blank screen or loses your place.
+- Composer: pressing Up while typing no longer replaces your draft. To browse earlier messages, press Up in an empty text box.
+- Chat: Submit and Cancel stay visible when the agent asks a question while working. (thanks to @yulia-ivashko)
+- Skills: typing `$` opens the skill list faster in a new chat or worktree. (thanks to @yulia-ivashko)
+- Windows: you can delete a worktree even if tools opened the same folder as both `Repo` and `repo`.
+
 ## [2.10.2] - 2026-12-16
 
 ### New
@@ -65,6 +85,7 @@
 - Chat: a queued message is sent once when two editor tabs are open (thanks to @IbrahimKhan12).
 - Connection: password-protected OpenCode services connect again when the OpenCode CLI starts slowly (thanks to @yulia-ivashko).
 - Chat: a file dropped from the Explorer on Windows is added once (thanks to @yulia-ivashko).
+- Chat: background Code Mode scripts now show their status in the Script row. Expand it to see formatted output with line breaks (thanks to @40960).
 - Chat: a sent prompt stays above its reply, and sending one mid-turn no longer makes the chat jump (thanks to @IbrahimKhan12).
 - Chat: queueing a follow-up keeps your reading position (thanks to @mv2sa).
 - Composer: `#3` followed by Enter sends your message and no longer opens the snippet dialog.

@@ -1,14 +1,9 @@
 import React from 'react';
-
-import { Button } from '@/components/ui/button';
-import { Radio } from '@/components/ui/radio';
-import { Spinner } from '@/components/ui/spinner';
-import { Icon } from '@/components/icon/Icon';
-import { SettingsStackedField } from '@/components/sections/shared/SettingsSection';
+import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '@/components/ui/select';
 import { useI18n } from '@/lib/i18n';
-import { useLocalSttModels } from '@/hooks/useLocalSttModels';
-import { cn } from '@/lib/utils';
+import type { useLocalSttModels } from '@/hooks/useLocalSttModels';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { VoiceModelList } from './VoiceModelList';
 
 const LOCAL_STT_MODELS = [
     {
@@ -76,146 +71,48 @@ const LOCAL_STT_MODELS = [
     },
 ] as const;
 
-const RatingBar = ({ value, label }: { value: number; label: string }) => (
-    <span className="flex items-center gap-1.5" title={`${label}: ${value}/5`}>
-        <span className="typography-micro text-muted-foreground">{label}</span>
-        <span
-            className="h-1.5 w-8 flex-shrink-0 overflow-hidden rounded-full bg-[var(--interactive-border)]"
-            aria-hidden="true"
-        >
-            <span
-                className="block h-full rounded-full bg-[var(--primary-base)]"
-                style={{ width: `${(value / 5) * 100}%` }}
-            />
-        </span>
-    </span>
-);
 
-const LocalModelPicker = ({
-    savedModelId,
-    onSelect,
-}: {
-    savedModelId: string;
-    onSelect: (modelId: string) => void;
-}) => {
+const european = 'bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk';
+const whisper = 'en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su';
+function recognitionLanguages(id: string) {
+    if (id.startsWith('whisper')) return whisper.split(' ');
+    if (id.startsWith('qwen')) return 'zh en yue ar de fr es pt id it ko ru th vi ja tr hi ms nl sv da fi pl cs fil fa el ro hu mk'.split(' ');
+    if (id === 'parakeet-uk-v3-int8') return ['uk', 'en'];
+    if (id.endsWith('v2-int8')) return ['en'];
+    return european.split(' ');
+}
+
+export function LocalSttFields({ catalog, languageField, compact = false }: {
+    catalog: ReturnType<typeof useLocalSttModels>; languageField?: React.ReactNode; compact?: boolean;
+}) {
     const { t } = useI18n();
-    const { models, activeModelId, requestingId, handleDownload, handleDelete } = useLocalSttModels(savedModelId);
-    const selectedModelId = LOCAL_STT_MODELS.some((entry) => entry.id === savedModelId) ? savedModelId : activeModelId;
-
-    return (
-        <div
-            role="radiogroup"
-            aria-label={t('settings.voice.page.field.model')}
-            className="grid w-full grid-cols-1 gap-2 @3xl:grid-cols-2"
-        >
-            {LOCAL_STT_MODELS.map((entry) => {
-                const selected = selectedModelId === entry.id;
-                const state = models.get(entry.id) ?? null;
-                return (
-                    <div
-                        key={entry.id}
-                        className={cn(
-                            'flex items-start gap-2 rounded-lg px-3 py-2.5',
-                            selected ? 'bg-interactive-selection text-interactive-selection-foreground' : 'oc-tile',
-                        )}
-                    >
-                        <div
-                            className="flex min-w-0 flex-1 cursor-pointer items-start gap-2"
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => onSelect(entry.id)}
-                            onKeyDown={(e) => {
-                                if (e.key === ' ' || e.key === 'Enter') {
-                                    e.preventDefault();
-                                    onSelect(entry.id);
-                                }
-                            }}
-                        >
-                            <div className="pt-0.5">
-                                <Radio
-                                    checked={selected}
-                                    onChange={() => onSelect(entry.id)}
-                                    ariaLabel={t(entry.labelKey)}
-                                />
-                            </div>
-                            <div className="min-w-0 flex-1 space-y-1">
-                                <div className="typography-ui-label whitespace-normal break-words text-foreground" title={t(entry.labelKey)}>
-                                    {t(entry.labelKey)}
-                                </div>
-                                {entry.badgeKey ? (
-                                    <span className="inline-block rounded-full bg-[var(--status-success)]/15 px-2 py-px text-[0.625rem] font-medium text-[var(--status-success)]">
-                                        {t(entry.badgeKey)}
-                                    </span>
-                                ) : null}
-                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                    <RatingBar value={entry.accuracy} label={t('settings.voice.page.stt.meta.accuracy')} />
-                                    <RatingBar value={entry.speed} label={t('settings.voice.page.stt.meta.speed')} />
-                                    <span className="typography-micro tabular-nums text-muted-foreground">{entry.size}</span>
-                                </div>
-                                {state?.downloadError ? (
-                                    <p className="typography-meta text-[var(--status-error)]">{state.downloadError}</p>
-                                ) : null}
-                            </div>
-                        </div>
-                        <div className="flex h-6 shrink-0 items-center gap-1">
-                            {state?.installed ? (
-                                <>
-                                    <Icon
-                                        name="checkbox-circle"
-                                        className="h-4 w-4 flex-shrink-0 text-[var(--status-success)]"
-                                        aria-label={t('settings.voice.page.stt.modelInstalled')}
-                                    />
-                                    <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        className="h-6 w-6 p-0 text-muted-foreground hover:text-[var(--status-error)]"
-                                        disabled={requestingId === entry.id}
-                                        onClick={() => { void handleDelete(entry.id); }}
-                                        title={t('settings.voice.page.stt.modelDelete')}
-                                        aria-label={t('settings.voice.page.stt.modelDelete')}
-                                    >
-                                        <Icon name="delete-bin" className="h-4 w-4" />
-                                    </Button>
-                                </>
-                            ) : state?.downloading ? (
-                                <span className="flex items-center gap-1.5">
-                                    <Spinner className="h-3.5 w-3.5 text-muted-foreground" />
-                                    <span className="typography-ui-compact tabular-nums text-muted-foreground">
-                                        {state.downloadProgress != null ? `${state.downloadProgress}%` : ''}
-                                    </span>
-                                </span>
-                            ) : (
-                                <Button
-                                    variant="ghost"
-                                    size="xs"
-                                    className="h-6 w-6 p-0"
-                                    disabled={requestingId === entry.id}
-                                    onClick={() => { void handleDownload(entry.id); }}
-                                    title={t('settings.voice.page.stt.modelDownload')}
-                                    aria-label={t('settings.voice.page.stt.modelDownload')}
-                                >
-                                    <Icon name="download" className="h-4 w-4" />
-                                </Button>
-                            )}
-                        </div>
-                    </div>
-                );
-            })}
+    const saved = useConfigStore(state => state.sttLocalModel);
+    const select = useConfigStore(state => state.setSttLocalModel);
+    const selected = LOCAL_STT_MODELS.find(m => m.id === saved)
+        ?? LOCAL_STT_MODELS.find(m => m.id === catalog.activeModel) ?? LOCAL_STT_MODELS[1];
+    const models = LOCAL_STT_MODELS.map(entry => {
+        const status = catalog.recognition.find(m => m.id === entry.id);
+        return {
+            ...entry, installed: false, downloading: false, downloadError: null, downloadProgress: null, ...status,
+            description: t(entry.labelKey), languages: recognitionLanguages(entry.id),
+            recommendation: entry.badgeKey ? t(entry.badgeKey) : undefined,
+        };
+    });
+    if (compact) return (
+        <div className="min-w-0">
+            <Select value={selected.id} onValueChange={id => { if (id) select(id); }}>
+                <SelectTrigger className="h-7 w-fit min-w-0 max-w-full" aria-label={t('settings.voice.page.recognition')}>
+                    <SelectValue>{t(selected.labelKey)}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                    {models.filter(m => m.installed || m.id === selected.id).map(m =>
+                        <SelectItem key={m.id} value={m.id}>{m.description}</SelectItem>)}
+                </SelectContent>
+            </Select>
         </div>
     );
-};
-
-export function LocalSttFields({ languageField }: { languageField: React.ReactNode }) {
-    const { t } = useI18n();
-    const sttLocalModel = useConfigStore((state) => state.sttLocalModel);
-    const setSttLocalModel = useConfigStore((state) => state.setSttLocalModel);
-
-    return (
-        <>
-            <SettingsStackedField label={t('settings.voice.page.field.model')} controlClassName="max-w-none">
-                <LocalModelPicker savedModelId={sttLocalModel} onSelect={setSttLocalModel} />
-            </SettingsStackedField>
-            {LOCAL_STT_MODELS.find((entry) => entry.id === sttLocalModel)?.languageHint ? languageField : null}
-        </>
-    );
+    return <>
+        <VoiceModelList models={models} selected={selected.id} onSelect={select} request={catalog.request} requestingId={catalog.requestingId} />
+        {selected.languageHint && languageField}
+    </>;
 }

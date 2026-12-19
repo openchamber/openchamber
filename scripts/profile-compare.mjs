@@ -19,12 +19,14 @@
  * would lose the CPU to whatever else runs on the machine.
  */
 
-import { execFileSync, spawn } from "node:child_process"
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createHash } from "node:crypto"
 import { platform } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
+import { spawnProfileProcess } from "./perf/profile-process.mjs"
 
 import { comparePrimary, compareResultDirs } from "./perf/compare-runs.mjs"
 import { REPO_ROOT, ensureProject, isolatedEnv, restoreState, snapshotState, startFixture, startIsolatedServer } from "./perf/isolated-server.mjs"
@@ -237,9 +239,13 @@ const runLogged = (command, args, { cwd = REPO_ROOT, env = isolatedEnv(), log, n
   mkdirSync(dirname(log), { recursive: true })
   const fd = openSync(log, "a")
   const [spawned, spawnedArgs] = nice ? niceCommand(command, args) : [command, args]
-  const child = spawn(spawned, spawnedArgs, { cwd, env, stdio: ["ignore", fd, fd] })
-  child.on("error", reject)
-  child.on("close", (code) => resolveRun(code ?? 1))
+  try {
+    const child = spawnProfileProcess(spawned, spawnedArgs, { cwd, env, stdio: ["ignore", fd, fd] })
+    child.on("error", reject)
+    child.on("close", (code) => resolveRun(code ?? 1))
+  } finally {
+    closeSync(fd)
+  }
 })
 
 const runOrThrow = async (description, command, args, options) => {
@@ -340,7 +346,7 @@ const ensureSeed = async ({ options, paths, before }) => {
   }
   console.log("Seeding server state (one long and three short sessions); this runs once per --root.")
   restoreState(paths.state, null)
-  const server = await startIsolatedServer({ repo: before.worktree, dist: before.dist, state: paths.state, project: paths.project, port: options.port, fixturePort: options.fixturePort, opencodeBinary: options.opencodeBinary, logFile: join(options.root, "logs", "seed-server.log") })
+  const server = await startIsolatedServer({ launch: spawnProfileProcess, repo: before.worktree, dist: before.dist, state: paths.state, project: paths.project, port: options.port, fixturePort: options.fixturePort, opencodeBinary: options.opencodeBinary, logFile: join(options.root, "logs", "seed-server.log") })
   const seed = { project: paths.project, long: null, short: [] }
   try {
     const seedSession = async (turns, title) => {
@@ -379,6 +385,7 @@ const scenarioCommand = ({ name, scenario, seed, options, paths, side, url, outp
 
 const main = async () => {
   const options = parseArgs(process.argv.slice(2))
+  using coordination = options.dryRun ? null : { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const sources = { before: resolveSource(options.before), after: resolveSource(options.after) }
   const unchanged = (source) => !source.patch?.length && source.untracked.length === 0
   if (sources.before.commit === sources.after.commit && unchanged(sources.before) && unchanged(sources.after)) console.warn("Note: before and after are the same source. This is an A/A run: it measures run-to-run noise.")
@@ -424,7 +431,7 @@ const main = async () => {
   writeFileSync(metaFile, JSON.stringify({ ...meta, recordedAt: previous?.recordedAt ?? new Date().toISOString() }, null, 2))
 
   ensureProject(paths.project)
-  const fixture = await startFixture({ port: options.fixturePort, logFile: join(options.root, "logs", "fixture.log") })
+  const fixture = await startFixture({ launch: spawnProfileProcess, port: options.fixturePort, logFile: join(options.root, "logs", "fixture.log") })
   let server = null
   const stopAll = async () => {
     if (server) await server.stop()
@@ -449,7 +456,7 @@ const main = async () => {
       // Each block gets fresh Chrome profiles: the app keeps the sidebar and
       // the last session in storage per origin, and both sides share one.
       rmSync(paths.chrome, { recursive: true, force: true })
-      server = await log.time("server start", label, () => startIsolatedServer({ repo: sides[side].worktree, dist: sides[side].dist, state: paths.state, project: paths.project, port: options.port, fixturePort: options.fixturePort, opencodeBinary: options.opencodeBinary, logFile: join(options.root, "logs", `server-${side}-${label.replace(/\W+/g, "-")}.log`) }))
+      server = await log.time("server start", label, () => startIsolatedServer({ launch: spawnProfileProcess, repo: sides[side].worktree, dist: sides[side].dist, state: paths.state, project: paths.project, port: options.port, fixturePort: options.fixturePort, opencodeBinary: options.opencodeBinary, logFile: join(options.root, "logs", `server-${side}-${label.replace(/\W+/g, "-")}.log`) }))
       const sideOutput = dirname(pending[0].output)
       mkdirSync(sideOutput, { recursive: true })
       writeFileSync(join(sideOutput, "bundle-check.json"), JSON.stringify(server.bundle, null, 2))

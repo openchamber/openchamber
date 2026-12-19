@@ -135,14 +135,15 @@ export const createVoiceSettings: ConfigSlice<
                 if (Number.isInteger(parsed) && parsed >= 0) return parsed;
             }
         }
-        return 0;
+        const model = typeof window !== 'undefined' && localStorage.getItem('localTtsModelId');
+        return model && model !== 'kokoro-v1_0' ? 0 : 3;
     })(),
     localTtsModelId: (() => {
         if (typeof window !== 'undefined') {
             const saved = localStorage.getItem('localTtsModelId');
             if (saved) return saved;
         }
-        return 'kokoro-en-v0_19';
+        return typeof window !== 'undefined' && localStorage.getItem('localTtsVoiceId') !== null ? 'kokoro-en-v0_19' : 'kokoro-v1_0';
     })(),
 
     ttsFollowTextLanguage: (() => {

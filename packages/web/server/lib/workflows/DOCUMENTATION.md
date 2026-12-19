@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A workflow is a JavaScript script an agent writes to fan a large task out to
+A workflow is a JavaScript or TypeScript script an agent writes to fan a large task out to
 many agents: a review per file, an audit across many routes, a migration of
 many files, research cross-checked across sources. OpenChamber runs the script
 here, in its own server, so the agent that asked stays free. The user approves
@@ -892,7 +892,26 @@ The worker source stays JavaScript inside its evaluated string. `WorkerMessage`
 describes only messages that source emits to its private parent port. Agent
 options and results remain unchecked, while prompts, phase titles and log lines
 follow the worker's existing checks and string conversions. Checks inside the
-embedded source remain necessary because workflow scripts are untyped.
+embedded source remain necessary because the interpreter erases types without checking them.
+
+### Why scripts try JavaScript first
+
+Saved workflows keep the same `.js` path, name and approval fingerprint. JavaScript
+parses first so a valid expression keeps its meaning even if TypeScript could read
+it as a type argument. When JavaScript parsing fails, the parser and worker both
+use erasable TypeScript. The submitted text stays intact for approval and reports.
+
+Before saving or proposing a run, the compiler checks free names against the
+interpreter built-ins, `args` and the globals of the workflow prelude. The check
+does not run the script. Previously admitted runs can still resume without this
+check. Error locations account for the replaced metadata and the worker wrapper
+so the agent and the Result panel see the same line from the submitted script.
+
+`Host.observe` logs elapsed milliseconds for `agent`, `ask`, `reply` and `nextJob`
+in the Script panel. The durable call saves its start time, so waiting for a
+person counts even across a restart. A suspend produces no timing until the call
+ends. Only the operation, call number and optional agent id or label go into
+the timing entry. Prompts, replies and answers stay out.
 
 ### Why the workflow client accepts an explicitly undefined variant
 

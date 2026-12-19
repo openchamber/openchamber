@@ -37,3 +37,73 @@ test('a part that leaves goes at once, without holding its place', () => {
     expect(incoming.style.height).toBe('');
     expect(disposed).toBe(true);
 });
+
+test('a single arriving part wraps in a flow-root box and sequential arrivals join it', () => {
+    const content = document.createElement('div');
+    document.body.append(content);
+    const first = document.createElement('div');
+    first.dataset.part = 'thinking';
+    const end = document.createComment('');
+    content.append(first, end);
+
+    const motions = partMotion.createPartMotions<{ node: ChildNode; dispose(): void }>();
+    try {
+        motions.settle();
+
+        const read1 = document.createElement('div');
+        read1.className = 'oc-static-tool-row flex items-center py-1';
+        read1.dataset.part = 'read-1';
+        motions.enter(read1);
+        domModule.patchChildren(content, motions.arrange([first, read1]), end);
+        motions.settle();
+
+        const box = read1.parentElement;
+        expect(box).not.toBeNull();
+        expect(box?.hasAttribute('data-part-motion')).toBe(true);
+        expect(box?.className).toBe('flow-root');
+        expect(read1.style.height).toBe('');
+
+        const read2 = document.createElement('div');
+        read2.className = 'oc-static-tool-row flex items-center py-1';
+        read2.dataset.part = 'read-2';
+        motions.enter(read2);
+        domModule.patchChildren(content, motions.arrange([first, read1, read2]), end);
+        motions.settle();
+
+        expect(read2.parentElement).toBe(box);
+        expect([...(box?.children ?? [])]).toEqual([read1, read2]);
+        expect(motions.arrange([first, read1, read2])).toEqual([first, box]);
+
+        motions.dispose();
+        expect([...content.children]).toEqual([first, read1, read2]);
+    } finally {
+        motions.dispose();
+        content.remove();
+    }
+});
+
+test('parts arriving inside an already-moving ancestor skip wrapping', () => {
+    const ancestor = document.createElement('div');
+    ancestor.setAttribute('data-height-motion', '');
+    const content = document.createElement('div');
+    const end = document.createComment('');
+    content.append(end);
+    ancestor.append(content);
+    document.body.append(ancestor);
+
+    const motions = partMotion.createPartMotions<{ node: ChildNode; dispose(): void }>();
+    try {
+        motions.settle();
+
+        const read1 = document.createElement('div');
+        motions.enter(read1);
+        domModule.patchChildren(content, motions.arrange([read1]), end);
+        motions.settle();
+
+        expect(read1.parentElement).toBe(content);
+        expect(read1.style.height).toBe('');
+    } finally {
+        motions.dispose();
+        ancestor.remove();
+    }
+});

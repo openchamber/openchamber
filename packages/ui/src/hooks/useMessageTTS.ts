@@ -188,6 +188,8 @@ export function usePlayMessageTTS() {
                     model: localTtsModelId,
                     speakerId: localTtsVoiceId,
                     speed: speechRate,
+                    pitch: speechPitch,
+                    volume: speechVolume,
                     language: ttsFollowTextLanguage ? 'auto' : undefined,
                     beforePlayback,
                     onEnd: finish,

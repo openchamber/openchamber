@@ -1,11 +1,12 @@
-import { parseProgram } from 'psychoscript';
+import { globalNames, parseProgram, Runtime } from 'psychoscript';
 import { z } from 'zod';
 
-import { isBoolean, isPlainObject, isString } from '../shared/guards.js';
+import { isBoolean, isPlainObject, isRecord, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { WorkflowArgsError, readArgsMeta } from './args.js';
 import type { WorkflowArgsSpec } from './args.js';
 import { workflowProgram } from './sandbox.js';
+import { locatedError, scriptDiagnostic } from './diagnostics.js';
 import { WorkflowTriggerError, readTriggerMeta } from './triggers/meta.js';
 import type { WorkflowTriggerMeta } from './triggers/meta.js';
 
@@ -26,6 +27,7 @@ const isMetaObject = (value: unknown): value is { name?: unknown; description?: 
 export interface WorkflowScript {
   meta: { name: string; description: string; phases: string[]; args: WorkflowArgsSpec | null } & WorkflowTriggerMeta;
   body: string;
+  typescript: boolean;
 }
 
 export class WorkflowScriptError extends Error {
@@ -138,7 +140,14 @@ const readMeta = (value: JsonValue | undefined) => {
   return { name, description, phases: phases.map((phase) => phase.trim()), args, ...triggers };
 };
 
-export const parseWorkflowScript = (source: string): WorkflowScript => {
+const compiler = Runtime.make();
+const availableGlobals = () => {
+  const prelude = compiler.compile(workflowProgram(''));
+  if (!prelude.ok) throw new WorkflowScriptError(prelude.error.message);
+  return new Set([...globalNames, ...prelude.value.globals, 'args']);
+};
+
+export const parseWorkflowScript = (source: string, checkGlobals = true): WorkflowScript => {
   if (!isWorkflowString(source) || !source.trim()) {
     throw new WorkflowScriptError('script is required: export const meta = { name, description, phases } followed by the body');
   }
@@ -151,12 +160,15 @@ export const parseWorkflowScript = (source: string): WorkflowScript => {
   const literalStart = skipBlank(source, start + declaration[0].length);
   if (source[literalStart] !== '{') throw new WorkflowScriptError('meta must be a plain object literal');
   const prefix = 'return ';
-  const parsed = parseProgram(prefix + source.slice(literalStart));
+  const code = prefix + source.slice(literalStart);
+  const js = parseProgram(code);
+  const typescript = !js.ok;
+  const parsed = js.ok ? js : parseProgram(code, { typescript });
   if (!parsed.ok) {
-    throw new WorkflowScriptError(`The script does not compile: ${parsed.error.message.replace(/^SyntaxError: /, '')}`);
+    throw new WorkflowScriptError(`The script does not compile: ${locatedError(parsed.error.message, source, literalStart, prefix)}`);
   }
   if (parsed.program.body.some((statement: Statement) => statement.type === 'ImportDeclaration')) {
-    throw new WorkflowScriptError('A workflow cannot import modules; the body is plain JavaScript with agent(), ask(), step(), parallel(), pipeline(), phase(), log() and args');
+    throw new WorkflowScriptError('A workflow cannot import modules; use agent(), ask(), step(), parallel(), pipeline(), phase(), log() and args');
   }
   const first = parsed.program.body[0];
   if (first?.type !== 'ReturnStatement' || first.argument?.type !== 'ObjectExpression') throw staticMetaError();
@@ -165,18 +177,56 @@ export const parseWorkflowScript = (source: string): WorkflowScript => {
   let bodyStart = skipBlank(source, literalEnd);
   if (source[bodyStart] === ';') bodyStart += 1;
   const body = source.slice(bodyStart);
-  const compiled = parseProgram(workflowProgram(body));
+  const compiled = compiler.compile(workflowProgram(body), { typescript });
   if (!compiled.ok) {
-    throw new WorkflowScriptError(`The script does not compile: ${compiled.error.message.replace(/^SyntaxError: /, '')}`);
+    throw new WorkflowScriptError(`The script does not compile: ${locatedError(compiled.error.message, source, bodyStart, '\n')}`);
+  }
+  if (checkGlobals) {
+    const available = availableGlobals();
+    const missing = compiled.value.globals.filter((name) => !available.has(name) || name === 'require');
+    if (missing.length) {
+      const name = missing[0];
+      const message = `Unknown workflow global: ${missing.slice(0, 8).join(', ')}. Use the workflow helpers or declare it locally.`;
+      const positions = identifierPositions(parsed.program.body.slice(1), name).map(({ start, end }) => ({
+        start: literalStart + start - prefix.length,
+        end: literalStart + end - prefix.length,
+      }));
+      if (positions.length === 1 && positions[0]) throw new WorkflowScriptError(scriptDiagnostic(message, source, positions[0].start));
+      for (const { start, end } of positions.slice(0, 4)) {
+        const probe = compiler.compile(workflowProgram(source.slice(bodyStart, start) + 'undefined' + source.slice(end)), { typescript });
+        if (probe.ok && name && !probe.value.globals.includes(name)) throw new WorkflowScriptError(scriptDiagnostic(message, source, start));
+      }
+      const matches = positions.slice(0, 4).map(({ start }) => scriptDiagnostic(`${name}`, source, start));
+      throw new WorkflowScriptError([message, ...matches].join('\n'));
+    }
   }
   for (const title of findPhaseCalls(body)) {
     if (meta.phases.length > 0 && !meta.phases.includes(title)) {
       throw new WorkflowScriptError(`phase("${title}") is not listed in meta.phases; list every phase title exactly as phase() spells it`);
     }
   }
-  return { meta, body };
+  return { meta, body, typescript };
 };
 
+const identifierPositions = (nodes: unknown[], name: string | undefined) => {
+  const positions: { start: number; end: number }[] = [];
+  const pending = nodes.reverse();
+  while (pending.length) {
+    const node = pending.pop();
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i--) pending.push(node[i]);
+    } else if (isRecord(node) && 'type' in node) {
+      if (node.type === 'Identifier' && node.name === name && isNumber(node.start) && isNumber(node.end)) {
+        positions.push({ start: node.start, end: node.end });
+      }
+      for (const [key, child] of Object.entries(node).reverse()) {
+        if ((key === 'property' || key === 'key') && 'computed' in node && !node.computed) continue;
+        if (Array.isArray(child) || isRecord(child)) pending.push(child);
+      }
+    }
+  }
+  return positions;
+};
 const findPhaseCalls = (body: string) => {
   const titles: string[] = [];
   for (const match of body.matchAll(/\bphase\(\s*(["'`])((?:(?!\1).)+)\1\s*\)/g)) {

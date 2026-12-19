@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { SimpleGit } from 'simple-git';
+import type { FileStatusResult, SimpleGit } from 'simple-git';
 import { normalizeGitOutputPath } from './output-path.js';
 import type { GitCommandResult } from './service-contracts.js';
 
@@ -40,4 +40,24 @@ export const readStatusLayoutSeparately = async (repoRoot: string, git: SimpleGi
       .catch(() => []),
   ]);
   return { gitPaths, unborn: headProbe.exitCode === 1 };
+};
+
+const CONFLICT_CODES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
+const BRANCH_LINE = /^## (?:No commits yet on |Initial commit on )?([^ ]+?)(?:\.\.\.([^ ]+))?(?: |$)/;
+
+export const readPorcelainStatus = async (git: SimpleGit, args: string[] = []) => {
+  const [branchLine = '', ...records] = (await git.raw(['status', '--porcelain', '-b', '-u', '--null', ...args])).split('\0');
+  const [, current = null, tracking = null] = BRANCH_LINE.exec(branchLine) ?? [];
+  const files: FileStatusResult[] = [];
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index];
+    if (!record) continue;
+    const file: FileStatusResult = { path: record.slice(3), index: record.charAt(0), working_dir: record.charAt(1) };
+    if (/[RC]/.test(record.slice(0, 2))) index += 1;
+    if (record.slice(0, 2).includes('R')) file.from = records[index] ?? '';
+    files.push(file);
+  }
+  const count = (pattern: RegExp) => Number(pattern.exec(branchLine)?.[1] ?? 0);
+  const conflicted = files.filter((file) => CONFLICT_CODES.has(file.index + file.working_dir)).map((file) => file.path);
+  return { current, tracking, ahead: count(/ahead (\d+)/), behind: count(/behind (\d+)/), files, conflicted };
 };

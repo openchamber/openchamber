@@ -122,7 +122,8 @@ export const reportText = (run: WorkflowRun) => {
       ? `${result.slice(0, RESULT_CHAR_LIMIT)}\n\n[Cut at ${RESULT_CHAR_LIMIT} characters; read the rest with workflow.result for ${run.id}.]`
       : result);
   } else if (run.state === 'failed') {
-    lines.push('', `The workflow failed: ${run.error ?? 'unknown error'}. Completed agents and steps keep their results; workflow.resume runs the script again and reuses them.`);
+    lines.push('', `The workflow failed: ${run.error ?? 'unknown error'}`, '',
+      'workflow.resume runs the same script and reuses completed agents and steps. If the script needs a fix, check the corrected script with workflow.check before proposing a new run.');
   } else if (run.state === 'stopped') {
     lines.push('', `${run.error ?? 'The user stopped the workflow.'} ${run.version === 1
       ? 'An earlier version of OpenChamber made this run, so it cannot be resumed: run the workflow again.'

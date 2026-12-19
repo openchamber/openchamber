@@ -57,6 +57,6 @@ Inputs, outputs, side effects, errors, ordering, timing, cleanup, accessibility,
 ## Done
 
 1. Re-read each edit against its callers and confirm the contract is unchanged.
-2. Run focused tests for every touched directory (UI: `cd packages/ui && node ../../scripts/run-isolated-tests.mjs <dir>`; web server: `cd packages/web && bunx vitest run <path>`), and `node --check` on changed server `.js`/`.mjs` files.
-3. `bun run check:changed` passes.
+2. Apply root `AGENTS.md`, *Validation*, including the active local check policy. By default run focused tests for every touched directory (UI: `cd packages/ui && node ../../scripts/run-isolated-tests.mjs <dir>`; web server: `cd packages/web && bunx vitest run <path>`), and `node --check` on changed server `.js`/`.mjs` files.
+3. By default `bun run check:changed` passes before handoff. Follow any applicable local override for the command and timing. Coordinate shared checks with the lead.
 4. Report each change (file, what was redundant, what it uses now), what you left on purpose and why, and exactly what was and was not validated.

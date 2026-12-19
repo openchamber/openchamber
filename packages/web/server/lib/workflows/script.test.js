@@ -38,7 +38,7 @@ describe('parseWorkflowScript', () => {
     const saved = createSavedWorkflows({ fsPromises, path });
     const directory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'workflow-list-'));
     const marker = 'workflow-list-test-marker';
-    const effect = `globalThis[Symbol.for('${marker}')] = true`;
+    const effect = `Object[Symbol.for('${marker}')] = true`;
     try {
       await fsPromises.mkdir(path.dirname(saved.pathOf(directory, 'valid')), { recursive: true });
       const files = {
@@ -50,7 +50,7 @@ describe('parseWorkflowScript', () => {
       };
       for (const [name, source] of Object.entries(files)) await fsPromises.writeFile(saved.pathOf(directory, name), source);
       const listed = await saved.list(directory);
-      expect(globalThis[Symbol.for(marker)]).toBeUndefined();
+      expect(Object[Symbol.for(marker)]).toBeUndefined();
       expect(listed).toMatchObject([
         { name: 'constructor', error: expect.stringMatching(/static/) },
         { name: 'expression', error: expect.stringMatching(/static/) },
@@ -59,7 +59,7 @@ describe('parseWorkflowScript', () => {
         { name: 'valid', parsed: { body: `${effect}; return 1` } },
       ]);
     } finally {
-      delete globalThis[Symbol.for(marker)];
+      delete Object[Symbol.for(marker)];
       await fsPromises.rm(directory, { recursive: true, force: true });
     }
   });

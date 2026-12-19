@@ -373,7 +373,7 @@ const waitUntil = async (check, timeoutMs, what, child, logFile) => {
   throw new Error(`Timed out after ${timeoutMs / 1000}s waiting for ${what}; see ${logFile}`)
 }
 
-export const startStand = async ({ log, logsDir, onStop }) => {
+export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot }) => {
   await reapStaleStands({ checkout: REPO_ROOT, log })
   const root = realpathSync(mkdtempSync(join(process.platform === "darwin" ? "/private/tmp" : tmpdir(), "oc-verify-"))).replaceAll("\\", "/")
   const dirs = {
@@ -415,6 +415,7 @@ export const startStand = async ({ log, logsDir, onStop }) => {
   try {
   processes = createStandProcesses({ checkout: REPO_ROOT, root })
   for (const dir of [dirs.home, dirs.logs, join(root, "xdg"), join(root, "share"), join(root, "cache"), join(root, "state"), join(root, "tmp")]) mkdirSync(dir, { recursive: true })
+  const restored = snapshot?.restore(dirs.home)
   await installRipgrep({ toolsDir: TOOLS_DIR, cacheDir: join(root, "cache") })
   writeProject(dirs.project)
   const projectId = writeSettings(dirs.data, dirs.home, dirs.project)
@@ -472,11 +473,21 @@ export const startStand = async ({ log, logsDir, onStop }) => {
     const preferredPort = await reservePort()
     await abortIfStopped()
     const uiReady = join(root, "vite-port")
-    ui = launch([join(REPO_ROOT, "scripts/verify/vite-stand.mjs"), String(preferredPort), uiReady], webRoot, {
+    const viteEnv = {
       OPENCHAMBER_PORT: String(apiPort),
       OPENCHAMBER_DISABLE_PWA_DEV: "1",
       OPENCHAMBER_VITE_CACHE_DIR: join(root, "vite-cache"),
-    }, process.execPath)
+    }
+    const viteArgs = [join(REPO_ROOT, "scripts/verify/vite-stand.mjs"), String(preferredPort), uiReady]
+    if (vitePlugin) viteArgs.push(vitePlugin)
+    if (process.platform === "darwin" && snapshot) {
+      const cold = restored?.copied === 0
+      viteArgs.unshift("--heap-growing-percent=20", ...(cold ? ["--max-semi-space-size=12", "--v8-pool-size=2"] : ["--max-semi-space-size=4"]))
+      if (cold) viteEnv.OPENCHAMBER_VERIFY_COLD_BABEL = "1"
+      viteEnv.GOMEMLIMIT = "768MiB"
+      viteEnv.GOMAXPROCS = "4"
+    }
+    ui = launch(viteArgs, webRoot, viteEnv, process.execPath)
     if (ui.pid) prioritizeWindowsProcess(ui.pid)
     await waitUntil(() => existsSync(uiReady), 120_000, "Vite to bind its UI port", ui, serverLog)
     const uiPort = Number(readFileSync(uiReady, "utf8"))
@@ -514,7 +525,7 @@ export const startStand = async ({ log, logsDir, onStop }) => {
     if (apiDown) await startApi()
     return attached.reset()
   }
-  return { ...attached, reset, stop, stopApi, startApi, trackProcess: (child, profile) => processes.track(child, { label: "Chrome", group: false, profile }) }
+  return { ...attached, restored, reset, stop, stopApi, startApi, trackProcess: (child, profile) => processes.track(child, { label: "Chrome", group: false, profile }) }
   } catch (error) {
     await stop()
     throw error

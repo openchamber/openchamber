@@ -22,9 +22,10 @@ stop.
 
 Kokoro and Piper/VITS run in the speech worker via sherpa-onnx OfflineTts, with
 espeak-ng phonemes from `piper-phonemize-node`. HolosTTS runs in its own local
-process with a Ukrainian stress dictionary and IPA converter. All three use
+process with a Ukrainian stress dictionary and IPA converter. Supertonic 3
+and Qwen3-TTS also run locally in separate processes. All use
 `POST /api/dictation/tts/speak` (JSON
-`{text, speakerId?, speed?, model?, language?, languageSample?}` → WAV bytes; 503 with
+`{text, speakerId?, speed?, pitch?, model?, language?, languageSample?, languageVoices?}` → WAV bytes; 503 with
 `reasonCode` while the model is downloading). TTS models live in the same
 catalog/downloader as STT models (`local/model-catalog.js`
 `LOCAL_TTS_MODEL_CATALOG`) and are managed by the same status/download/delete
@@ -36,11 +37,22 @@ whole message the chunk belongs to, sent by the client with every chunk — or
 of `text` when no sample is given
 (`../tts/language-detect.js`, script plus function-word scoring, no
 dependencies) and keeps the caller's model when it speaks that language;
-otherwise it switches to the catalog model for the language, downloading it on
-first use like any other model, and starts from that model's default speaker
+otherwise it switches to the catalog model for the language and starts from that model's default speaker
 (`defaultSpeakerByLanguage`) instead of the caller's speaker id. A language no
 catalog model covers keeps the caller's model, so text is always spoken. The
 response carries `X-Speech-Model` and `X-Speech-Language`.
+
+In auto mode a matching `languageVoices` entry (`language`, `model`, `speakerId`)
+takes priority over the general selection. Validate the language, bank and
+speaker together. Ignore missing installations except for the default Kokoro
+bank, which supports first-use downloads. Kokoro 1.0 can switch speakers within
+the same model for a different language.
+Ukrainian defaults to HolosTTS. Supertonic 3 is available to automatic selection
+only after installation. Its download POST requires JSON
+`{"acceptedLicense":"OpenRAIL-M-2022-08-18"}`. An existing matching Piper
+voice can cover a missing Supertonic installation. Qwen3-TTS requires manual
+installation and selection. Reading a message cannot install either optional
+model. A missing optional voice returns `models_missing`.
 
 ## Ownership
 

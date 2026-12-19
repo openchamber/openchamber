@@ -533,7 +533,7 @@ const fieldOf = (node: z.infer<typeof blockNode>): BlockField | null => {
 export const DEFAULT_TIME = '09:00';
 
 const choiceStart = (field: z.infer<typeof blockProps.Choice>): string | string[] | undefined => {
-  const labels = new Set(field.options.map((option) => (typeof option === 'string' ? option : option.label)));
+  const labels = new Set(field.options.map((option) => choiceOption.parse(option).label));
   const known = [...new Set([field.value ?? []].flat())].filter((label) => labels.has(label));
   if (!known.length) return undefined;
   return field.multiple ? known : known[0];
@@ -576,6 +576,27 @@ export function blockQuestions(root: BlockValue): string[] {
     questions.push(field.label !== field.name ? field.label : cardTitle.trim() || field.name);
   });
   return questions;
+}
+
+export function spokenQuestions(source: string): string {
+  const parsed = parseUiBlock(source, true, true);
+  if (parsed.kind !== 'ready') return '';
+  const lines: string[] = [];
+  let lastTitle = '';
+  eachNode(parsed.root, (node, title) => {
+    const field = fieldOf(node);
+    const button = node.typeName === 'Button' ? blockProps.Button.safeParse(node.props).data : undefined;
+    if (!field && !button) return;
+    if (title && title !== lastTitle) lines.push(title);
+    lastTitle = title;
+    if (field && field.label !== field.name && field.label !== title) lines.push(field.label);
+    if (node.typeName === 'Choice') {
+      const options = blockProps.Choice.safeParse(node.props).data?.options ?? [];
+      for (const option of options) lines.push(choiceOption.parse(option).label);
+    }
+    if (button) lines.push(button.label);
+  });
+  return lines.join('\n');
 }
 
 export function answeringFrame(root: BlockValue, extensions: ExtensionBlocks): string | null {

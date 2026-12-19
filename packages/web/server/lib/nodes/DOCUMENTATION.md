@@ -336,6 +336,16 @@ The route also handles explicit-target reads and session actions by holder.
 It requires `node.agent-tools.v1`, plus `node.quota.v1` for usage. A browser request
 through the machine dispatcher cannot use it.
 
+Turning a task on (`schedule.toggle` or `schedule.update` with `disabled: false`) also
+needs `node.schedule-approval.v1`, which a machine advertises once it refuses a hub's
+enable of a loop that only someone at that machine may approve
+(`../scheduled-tasks/DOCUMENTATION.md`, *Paired hub*). Before each such request the hub
+reads the machine's own `/api/openchamber/node/status`; an answer whose `serverId` is not
+the paired machine's, or that lacks the capability, gets 409 `needs_update` telling the
+agent to update OpenChamber there or turn the task on in that machine's Scheduled tasks,
+and nothing is sent. Turning a task off, and every other scheduler action, works on every
+machine.
+
 Known residuals of delegation, each needing two faults or a narrow race:
 - A hub stopped between acknowledging a final result and closing its delegation leaves the delegation open until it is listed or archived.
 - A child deleted on the machine whose 404 the hub sees before it drains the final result: the delegation closes, and the result waits on the machine until the next drain of that machine.
@@ -348,6 +358,17 @@ Known residuals of delegation, each needing two faults or a narrow race:
 ### Why new machines start with agents off
 
 Adding a machine is the person's decision to use it; letting this computer's agents start sessions and workflow agents there (with that machine's shell) is a separate one, and a security review asked why the first implied the second. So agents' reach is its own switch per machine, off for a machine added from now on. Machines already in the registry read as on, because their owners' workflows already rely on them; flipping them off on upgrade would break those runs without anyone having asked. The machine's own `agentsOff` (`../node-self/`) is the other side's refusal of a whole hub and stays as it is. When no machine allows agents, the agent tools' static descriptions name no other machine and the session guidance explains none (`../session-knowledge/DOCUMENTATION.md`, *Other machines*), so an agent does not learn the machines exist.
+
+### Why a machine without `node.schedule-approval.v1` takes no enable from a hub
+
+A machine from before the capability enables whatever a hub asks, and enabling a loop
+that account sync brought from another device writes that machine's approval, so the
+loop's shell check runs there without anyone at it approving. Reading the machine's
+task list and allowing plain tasks was rejected: a loop that took over an older task
+keeps that task's ID and can arrive between the read and the enable. So the hub refuses
+every enable there, plain tasks included, until the machine updates. The capability is
+read fresh from the machine because the hub's cached status can predate a downgrade, and
+the `serverId` must match so another server on the same address cannot vouch for it.
 
 ### Why file delivery seals to the machine's relay key
 

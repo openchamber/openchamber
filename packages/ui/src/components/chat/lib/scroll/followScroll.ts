@@ -52,6 +52,11 @@ export const pinEndAtRest = (node: HTMLElement): void => {
     node.scrollTop = end;
 };
 
+export const pinEndOnEntry = (node: HTMLElement, liveFollow: { readonly passStop: () => void } | null): void => {
+    pinEndAtRest(node);
+    liveFollow?.passStop();
+};
+
 let reducedMotionQuery: MediaQueryList | null | undefined;
 const prefersReducedMotion = (): boolean => {
     if (reducedMotionQuery === undefined) {

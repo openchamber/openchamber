@@ -7,6 +7,7 @@ import { buildTTSRequestBody } from '@/hooks/useServerTTS';
 import { browserVoiceService } from './browserVoiceService';
 import { finishReading, startReading } from './activeReading';
 import { sanitizeForTTS } from './summarize';
+import { languageVoiceRequest } from './languageVoices';
 
 interface NativeAudio {
     start(params: { id: string }): Promise<void>;
@@ -36,11 +37,11 @@ async function synthesize(text: string, signal: AbortSignal) {
     const language = config.ttsFollowTextLanguage ? 'auto' : undefined;
     const custom = voiceProvider === 'openai-compatible';
     const [path, body] = voiceProvider === 'local'
-        ? ['/api/dictation/tts/speak', { text, model: config.localTtsModelId, speakerId: config.localTtsVoiceId, speed, language }]
+        ? ['/api/dictation/tts/speak', { text, model: config.localTtsModelId, speakerId: config.localTtsVoiceId, speed, pitch: config.speechPitch, language, ...languageVoiceRequest('local', language) }]
         : voiceProvider === 'opencode'
             ? ['/api/voice/opencode/speech', { text, model: config.opencodeTtsModel, voice: config.opencodeTtsVoice || undefined }]
             : voiceProvider === 'say'
-                ? ['/api/tts/say/speak', { text, voice: config.sayVoice, rate: Math.round(speed * 200), language }]
+                ? ['/api/tts/say/speak', { text, voice: config.sayVoice, rate: Math.round(speed * 200), language, ...languageVoiceRequest('say', language) }]
                 : ['/api/tts/speak', buildTTSRequestBody(text, custom ? {
                     speed, voice: config.openaiCompatibleVoice, baseURL: config.openaiCompatibleUrl,
                     model: config.openaiCompatibleTtsModel, endpointPath: config.openaiCompatibleTtsEndpointPath,
@@ -97,8 +98,9 @@ export function conversationAudio(onFrame: (frame: Int16Array) => void, onState:
     const warmup = new AbortController();
     const start = async () => {
         const config = useConfigStore.getState();
-        if (config.voiceProvider === 'local' && config.localTtsModelId === 'holos-uk-v1') {
-            void synthesize('Привіт.', warmup.signal).catch(() => {});
+        if (config.voiceProvider === 'local') {
+            if (config.localTtsModelId === 'holos-uk-v1') void synthesize('Привіт.', warmup.signal).catch(() => {});
+            if (config.localTtsModelId === 'qwen3-tts-0.6b') void synthesize('Hello.', warmup.signal).catch(() => {});
         }
         if (!mobile) {
             context = new AudioContext();

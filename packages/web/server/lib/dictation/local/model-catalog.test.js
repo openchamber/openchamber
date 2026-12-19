@@ -81,7 +81,10 @@ describe('local TTS catalog', () => {
 
   it('picks a catalog model for a language the selected model lacks', () => {
     expect(resolveLocalTtsModelForLanguage('uk', DEFAULT_LOCAL_TTS_MODEL)).toBe('holos-uk-v1');
-    expect(resolveLocalTtsModelForLanguage('zh', DEFAULT_LOCAL_TTS_MODEL)).toBe('kokoro-multi-lang-v1_1');
+    expect(resolveLocalTtsModelForLanguage('zh', DEFAULT_LOCAL_TTS_MODEL)).toBe('kokoro-v1_0');
+    expect(resolveLocalTtsModelForLanguage('de', DEFAULT_LOCAL_TTS_MODEL)).toBe('supertonic-3');
+    expect(resolveLocalTtsModelForLanguage('ja', 'holos-uk-v1')).toBe('kokoro-v1_0');
+    expect(resolveLocalTtsModelForLanguage('de', 'qwen3-tts-0.6b')).toBe('qwen3-tts-0.6b');
   });
 
   it('returns null for a language no model covers', () => {
@@ -98,7 +101,10 @@ describe('local TTS catalog', () => {
   it('every TTS entry declares its languages and installable files', () => {
     for (const [id, spec] of Object.entries(LOCAL_TTS_MODEL_CATALOG)) {
       expect(spec.languages.length, id).toBeGreaterThan(0);
-      if ('backend' in spec) {
+      if ('bundle' in spec) {
+        expect(new Set(spec.speakers).size).toBe(({kokoro: 54, supertonic: 10, qwenMlx: 9, qwenOnnx: 9})[spec.bundle]);
+        for (const speaker of Object.values(spec.defaultSpeakerByLanguage ?? {})) expect(spec.speakers[speaker]).toBeTruthy();
+      } else if ('backend' in spec) {
         expect(['mlx', 'onnx']).toContain(spec.backend);
         expect(spec.files.voices).toBe('voices.npz');
       } else if ('piperUrl' in spec) {

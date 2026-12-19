@@ -22,8 +22,9 @@ constructor retains its existing `Object.assign` behavior.
   the filtered `OPENCHAMBER_AGENT_TOOL_*` exports. `schedule.toggle` requires
   the `disabled` boolean and replaces separate enable/disable actions; its
   `enabled` is the saved state, never the requested one. Loop tasks and the
-  refusal to enable a repository loop are the scheduled-task service's rules
-  (`../scheduled-tasks/DOCUMENTATION.md`, *Local approval*).
+  refusals to enable a loop are the scheduled-task service's rules
+  (`../scheduled-tasks/DOCUMENTATION.md`, *Local approval*, *Paired hub*); a
+  paired hub's call passes `fromHub` to them.
   `schedule.list` also returns scheduler status as `scheduler`.
   `schedule.update` patches a task in place: only the fields the call names
   change, the id and run history stay, and a task driven by a loop file is
