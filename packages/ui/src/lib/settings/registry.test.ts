@@ -561,6 +561,14 @@ describe('settings registry', () => {
     for (const key of LOCAL_DEVICE_KEYS) expect(snapshot.fields[key]).toEqual({ scope: 'device', local: true });
     for (const key of DESKTOP_SHELL_KEYS) expect(snapshot.fields[key].owner).toBe('desktop-shell');
   });
+
+  test('scopes session recap and next-message suggestion metadata to server-backed surfaces', () => {
+    const snapshot = buildSettingsRegistrySnapshot();
+    for (const key of ['sessionRecapEnabled', 'sessionSuggestionEnabled', 'sessionReviewOfferEnabled'] as const) {
+      expect(SETTINGS_REGISTRY[key].surfaces).toEqual(['web', 'desktop', 'mobile']);
+      expect(snapshot.fields[key]?.surfaces).toEqual(['web', 'desktop', 'mobile']);
+    }
+  });
 });
 
 describe('custom stt endpoint path setting', () => {

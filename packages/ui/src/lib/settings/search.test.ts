@@ -9,6 +9,7 @@ import { buildSettingsSearchResults, SETTINGS_ANCHOR_PAGES } from './search';
 import { findSettingsSearchAnchor } from './search-notifications';
 import type { SettingsRuntimeContext } from './metadata';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { dict as enDict } from '@/lib/i18n/messages/en';
 import { dict as ukDict } from '@/lib/i18n/messages/uk';
 
 const trackers = [linearLikeTrackerDescriptor()];
@@ -462,5 +463,47 @@ describe('settings search', () => {
       getPageTitle: (page) => page,
     });
     expect(results.some((result) => result.id === 'integrations.guests')).toBe(false);
+  });
+
+  test('finds session recap and next-message suggestion outside VS Code while keeping new-session starters on every surface', () => {
+    for (const [context, assistAvailable] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isMobile: true }, true],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const recapIds = buildSettingsSearchResults({ query: 'recap', runtimeCtx: context, t, getPageTitle: (page) => page })
+        .filter((result) => result.page === 'chat')
+        .map((result) => result.id);
+      const suggestionIds = buildSettingsSearchResults({ query: 'follow up', runtimeCtx: context, t, getPageTitle: (page) => page })
+        .filter((result) => result.page === 'chat')
+        .map((result) => result.id);
+      const starterIds = buildSettingsSearchResults({ query: 'starters', runtimeCtx: context, t, getPageTitle: (page) => page })
+        .map((result) => result.id);
+
+      expect(recapIds.includes('chat.session-recap')).toBe(assistAvailable);
+      expect(suggestionIds.includes('chat.session-suggestion')).toBe(assistAvailable);
+      expect(starterIds.includes('chat.draft-starters-visible')).toBe(true);
+    }
+  });
+
+  test('finds the Session assistance section by recap and suggestion only where those controls exist', () => {
+    for (const [context, assistAvailable] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isMobile: true }, true],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const ids = (query: string) => buildSettingsSearchResults({ query, runtimeCtx: context, t: (key) => enDict[key], getPageTitle: (page) => page })
+        .map((result) => result.id);
+
+      expect(ids('assistance')).toContain('chat.session-assistance');
+      for (const query of ['assistance recap', 'assistance suggestion']) {
+        expect(ids(query).includes('chat.session-assistance')).toBe(assistAvailable);
+      }
+      for (const id of ['chat.session-recap', 'chat.session-suggestion']) {
+        expect([...ids('recap'), ...ids('suggestion')].includes(id)).toBe(assistAvailable);
+      }
+    }
   });
 });

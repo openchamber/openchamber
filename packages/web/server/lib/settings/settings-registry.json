@@ -871,10 +871,20 @@
       "scope": "profile"
     },
     "sessionRecapEnabled": {
-      "scope": "profile"
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
     },
     "sessionSuggestionEnabled": {
-      "scope": "profile"
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
     },
     "sessionWorkEnabled": {
       "scope": "profile"
