@@ -49,6 +49,8 @@ export const useSessionAutoCleanup = ({ autoRun = true, enabled = true }: Cleanu
   const pinnedIds = useSessionPinnedStore((state) => state.ids);
   const workKeeps = useUIStore(inWorkKeepsSessions);
   const lastActivityAtRef = React.useRef(document.visibilityState === 'hidden' ? 0 : Date.now());
+  const backoffRef = React.useRef({ failedAt: 0 });
+  const attemptBackedOff = () => Date.now() - backoffRef.current.failedAt < RETENTION_INTERVAL_MS;
   const [activityTick, setActivityTick] = React.useState(0);
   const watchActivity = enabled && autoRun;
 
@@ -58,7 +60,7 @@ export const useSessionAutoCleanup = ({ autoRun = true, enabled = true }: Cleanu
       if (document.visibilityState === 'hidden') return;
       lastActivityAtRef.current = Date.now();
       const settings = useUIStore.getState();
-      const retentionDue = settings.autoDeleteEnabled && isRunDue(settings.autoDeleteLastRunAt);
+      const retentionDue = settings.autoDeleteEnabled && isRunDue(settings.autoDeleteLastRunAt) && !attemptBackedOff();
       const workAutoDoneDue = settings.sessionWorkEnabled && settings.sessionWorkAutoDoneDays > 0 && isSessionWorkAutoDoneDue();
       if (retentionDue || workAutoDoneDue) setActivityTick((tick) => tick + 1);
     };
@@ -97,10 +99,16 @@ export const useSessionAutoCleanup = ({ autoRun = true, enabled = true }: Cleanu
     autoDeleteEnabled, autoDeleteLastRunAt]);
 
   React.useEffect(() => {
+    if (!autoDeleteEnabled) backoffRef.current = { failedAt: 0 };
+  }, [autoDeleteEnabled]);
+
+  React.useEffect(() => {
     if (!enabled || !autoRun || !autoDeleteEnabled || autoDeleteAfterDays <= 0
       || isLoading || status !== 'ready' || isRunning) return;
-    if (!isRunDue(autoDeleteLastRunAt) || Date.now() - lastActivityAtRef.current > ACTIVE_USE_WINDOW_MS) return;
+    if (!isRunDue(autoDeleteLastRunAt) || attemptBackedOff() || Date.now() - lastActivityAtRef.current > ACTIVE_USE_WINDOW_MS) return;
+    const backoff = backoffRef.current;
     void runSessionRetentionCleanup().catch((error) => {
+      backoff.failedAt = Date.now();
       console.error('[SessionRetention] Cleanup failed', error);
     });
   }, [enabled, autoRun, autoDeleteEnabled, autoDeleteAfterDays, isLoading, status, isRunning, autoDeleteLastRunAt, activityTick]);

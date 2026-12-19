@@ -1472,7 +1472,12 @@ runtime. Automatic attempts are limited to once per day and need someone at
 the app: they start at launch or on the first pointer, key, focus or
 visibility event after the cooldown, and not when the app has been left
 untouched for ten minutes. A window that mounts hidden waits for it to be
-shown. Manual runs bypass the cooldown and enabled checkbox.
+shown. Manual runs bypass the cooldown and enabled checkbox. A run that
+throws before it holds a complete list stamps nothing: the cooldown starts
+only once a run reaches the candidate list. The automatic path remembers
+such a failure in memory for a day, so the retry comes at a later activity
+instead of looping while the app stays active. Turning cleanup off forgets the
+failure, and a run still in flight from before cannot bring it back.
 
 The archived-only mode rechecks each session in the global list right before
 its delete, then deletes through the server's conditional route

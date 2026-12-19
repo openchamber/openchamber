@@ -55,6 +55,59 @@ test('runs at launch, then waits for someone to use an app left open', async () 
   expect(run).toHaveBeenCalledTimes(2);
 });
 
+test('a failed run backs off in memory instead of retrying on every activity toggle', async () => {
+  spyOn(console, 'error').mockImplementation(() => {});
+  run.mockImplementation(async () => {
+    retention.useSessionRetentionRunStore.setState({ isRunning: true });
+    retention.useSessionRetentionRunStore.setState({ isRunning: false });
+    throw new Error('offline');
+  });
+  await mount();
+  expect(run).toHaveBeenCalledTimes(1);
+
+  await fire('keydown');
+  expect(run).toHaveBeenCalledTimes(1);
+
+  now += day;
+  await fire('keydown');
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
+test('turning cleanup off and on again retries a failed run without waiting a day', async () => {
+  spyOn(console, 'error').mockImplementation(() => {});
+  run.mockImplementation(async () => { throw new Error('offline'); });
+  await mount();
+  await act(async () => useUIStore.setState({ autoDeleteEnabled: false }));
+  await act(async () => useUIStore.setState({ autoDeleteEnabled: true }));
+  expect(run).toHaveBeenCalledTimes(2);
+
+  await fire('keydown');
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
+test('a run that fails after cleanup was turned off and on does not hold back the next one', async () => {
+  spyOn(console, 'error').mockImplementation(() => {});
+  let failFirst = (_error: Error) => {};
+  const first = new Promise<never>((_resolve, reject) => { failFirst = reject; });
+  run.mockImplementationOnce(() => {
+    retention.useSessionRetentionRunStore.setState({ isRunning: true });
+    return first;
+  });
+  await mount();
+  await act(async () => useUIStore.setState({ autoDeleteEnabled: false }));
+  await act(async () => useUIStore.setState({ autoDeleteEnabled: true }));
+  expect(run).toHaveBeenCalledTimes(1);
+
+  // The rejection lands before the render that sees the run as finished.
+  await act(async () => {
+    failFirst(new Error('offline'));
+    await first.catch(() => {});
+    await Promise.resolve();
+    retention.useSessionRetentionRunStore.setState({ isRunning: false });
+  });
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
 test('a window opened in the background runs only once it is shown', async () => {
   setVisibility('hidden');
   await mount();
