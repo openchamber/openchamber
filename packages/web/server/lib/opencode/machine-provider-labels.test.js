@@ -118,3 +118,47 @@ it.each([
   expect(view.models.find((row) => row.id === 'old').enabled).toBe(!off);
   expect(Boolean(machineProviderLabels('x', dir, { providerID: 'x', version: view.version, models: [], remove: ['current'] }))).toBe(!off);
 });
+
+it('sets and clears the OpenAI-compatible image package when toggling a remote model between image and chat', () => {
+  const dir = path.join(root, 'image-package');
+  fs.mkdirSync(dir);
+  const file = path.join(dir, 'opencode.json');
+  fs.writeFileSync(file, JSON.stringify({ providers: { sample: {
+    package: 'aisdk:@ai-sdk/openai-compatible',
+    models: { paint: { name: 'Paint' }, custom: { name: 'Custom', package: '@opencode/ai/providers/openrouter/images' } },
+  } } }));
+  const toggle = (id, type) => machineProviderLabels('sample', dir, {
+    providerID: 'sample', models: [], version: machineProviderLabels('sample', dir).version, metadata: [{ id, fields: { type } }],
+  });
+  expect(toggle('paint', 'image')).not.toBeNull();
+  expect(JSON.parse(fs.readFileSync(file)).providers.sample.models.paint).toMatchObject({
+    name: 'Paint', type: 'image', package: '@opencode/ai/providers/openai-compatible/images',
+  });
+  expect(toggle('custom', 'image')).not.toBeNull();
+  expect(JSON.parse(fs.readFileSync(file)).providers.sample.models.custom.package).toBe('@opencode/ai/providers/openrouter/images');
+  expect(toggle('paint', 'chat')).not.toBeNull();
+  expect(JSON.parse(fs.readFileSync(file)).providers.sample.models.paint).toEqual({ name: 'Paint', type: 'chat' });
+});
+
+it('uses the packages inherited from a lower config layer when marking a project model as an image model', () => {
+  const dir = path.join(root, 'inherited-image-package');
+  const userFile = path.join(root, 'xdg', 'opencode', 'opencode.json');
+  fs.mkdirSync(dir);
+  fs.mkdirSync(path.dirname(userFile), { recursive: true });
+  const userConfig = JSON.stringify({ providers: { layered: {
+    package: 'aisdk:@ai-sdk/openai-compatible',
+    models: { custom: { package: '@opencode/ai/providers/openrouter/images' } },
+  } } });
+  fs.writeFileSync(userFile, userConfig);
+  const file = path.join(dir, 'opencode.json');
+  fs.writeFileSync(file, JSON.stringify({ providers: { layered: { models: { paint: { name: 'Paint' }, custom: { name: 'Custom' } } } } }));
+  expect(machineProviderLabels('layered', dir, {
+    providerID: 'layered', models: [], version: machineProviderLabels('layered', dir).version,
+    metadata: ['paint', 'custom'].map((id) => ({ id, fields: { type: 'image' } })),
+  })).not.toBeNull();
+  expect(JSON.parse(fs.readFileSync(file)).providers.layered).toEqual({ models: {
+    paint: { name: 'Paint', type: 'image', package: '@opencode/ai/providers/openai-compatible/images' },
+    custom: { name: 'Custom', type: 'image' },
+  } });
+  expect(fs.readFileSync(userFile, 'utf8')).toBe(userConfig);
+});

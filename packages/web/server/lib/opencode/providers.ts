@@ -59,6 +59,8 @@ const MODEL_TYPE_SCHEMA = z.string().trim().min(1);
 const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/;
 const BASE_URL_PATTERN = /^https?:\/\//;
 const OPENAI_COMPATIBLE_PACKAGE = 'aisdk:@ai-sdk/openai-compatible';
+export const OPENAI_COMPATIBLE_IMAGE_PACKAGE = '@opencode/ai/providers/openai-compatible/images';
+const ANTHROPIC_PACKAGES = new Set(['aisdk:@ai-sdk/anthropic', '@opencode/ai/providers/anthropic', '@opencode/ai/providers/anthropic-compatible']);
 const CUSTOM_PROVIDER_PACKAGES = new Set([
   OPENAI_COMPATIBLE_PACKAGE,
   'aisdk:@ai-sdk/openai',
@@ -72,6 +74,8 @@ const CUSTOM_PROVIDER_PACKAGES = new Set([
   '@opencode/ai/providers/anthropic',
   '@opencode/ai/providers/anthropic-compatible',
 ]);
+export const isOpenAIImageProviderPackage = (pkg: string | undefined) =>
+  Boolean(pkg && CUSTOM_PROVIDER_PACKAGES.has(pkg) && !ANTHROPIC_PACKAGES.has(pkg));
 const isKeptStoredPackage = (packageName: string, storedPackage: string | undefined) =>
   packageName === storedPackage && !packageName.startsWith('aisdk:@opencode/');
 const CANONICAL_PROVIDER_SCHEMA = z.string().trim().regex(/^\S+$/);
@@ -357,10 +361,17 @@ function mergeCustomProviderConfig(lookup: Pick<SectionLookup, 'value' | 'legacy
 
   const existingModels: NonNullable<ProviderEntity['models']> = isRecord(existing.models) ? existing.models : {};
   const normalizedModels = isRecord(normalizedConfig.models) ? normalizedConfig.models : {};
+  const switchesToAnthropic = isOpenAIImageProviderPackage(existing.package) && ANTHROPIC_PACKAGES.has(normalizedConfig.package);
   const mergedModels = Object.fromEntries(
     Object.entries(normalizedModels).map(([modelId, normalizedModel]) => {
       const existingModel = existingModels[modelId];
       const mergedModel = { ...existingModel, ...normalizedModel };
+      if (normalizedModel.type === 'image' && !mergedModel.package && isOpenAIImageProviderPackage(normalizedConfig.package)) {
+        mergedModel.package = OPENAI_COMPATIBLE_IMAGE_PACKAGE;
+      } else if (mergedModel.package === OPENAI_COMPATIBLE_IMAGE_PACKAGE
+        && (mergedModel.type === 'image' ? switchesToAnthropic : normalizedModel.type)) {
+        delete mergedModel.package;
+      }
       if (normalizedModel.limit) {
         mergedModel.limit = { ...existingModel?.limit, ...normalizedModel.limit };
         if (normalizedModel.limit.context === null) delete mergedModel.limit.context;

@@ -708,6 +708,116 @@ describe('custom provider config persistence', () => {
     });
   });
 
+  test('assigns the OpenAI-compatible image package to OpenAI-protocol image models and clears it when switched back to chat', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    upsertProviderConfig('wawa', {
+      name: 'Wawa',
+      package: 'aisdk:@ai-sdk/openai-compatible',
+      env: ['WAWA_KEY'],
+      settings: { baseURL: 'https://wawa.example.com/v1' },
+      models: {
+        paint: { name: 'Paint', type: 'image' },
+        chat: { name: 'Chat' },
+      },
+    }, projectDir, 'project');
+
+    expect(readJson(configPath).providers.wawa.models).toEqual({
+      paint: {
+        modelID: 'paint',
+        name: 'Paint',
+        type: 'image',
+        package: '@opencode/ai/providers/openai-compatible/images',
+      },
+      chat: { modelID: 'chat', name: 'Chat' },
+    });
+
+    upsertProviderConfig('wawa', {
+      name: 'Wawa',
+      package: 'aisdk:@ai-sdk/openai-compatible',
+      env: ['WAWA_KEY'],
+      settings: { baseURL: 'https://wawa.example.com/v1' },
+      models: {
+        paint: { name: 'Paint', type: 'chat' },
+        chat: { name: 'Chat' },
+      },
+    }, projectDir, 'project');
+
+    expect(readJson(configPath).providers.wawa.models.paint).toEqual({
+      modelID: 'paint',
+      name: 'Paint',
+      type: 'chat',
+    });
+
+    writeJson(configPath, {
+      providers: {
+        wawa: {
+          name: 'Wawa',
+          package: 'aisdk:@ai-sdk/openai-compatible',
+          env: ['WAWA_KEY'],
+          settings: { baseURL: 'https://wawa.example.com/v1' },
+          models: {
+            customImg: { modelID: 'customImg', name: 'Custom Image', type: 'image', package: '@opencode/ai/providers/openrouter/images' },
+          },
+        },
+      },
+    });
+
+    upsertProviderConfig('wawa', {
+      name: 'Wawa',
+      package: 'aisdk:@ai-sdk/openai-compatible',
+      env: ['WAWA_KEY'],
+      settings: { baseURL: 'https://wawa.example.com/v1' },
+      models: {
+        customImg: { name: 'Custom Image Renamed', type: 'image' },
+      },
+    }, projectDir, 'project');
+
+    expect(readJson(configPath).providers.wawa.models.customImg).toEqual({
+      modelID: 'customImg',
+      name: 'Custom Image Renamed',
+      type: 'image',
+      package: '@opencode/ai/providers/openrouter/images',
+    });
+
+    upsertProviderConfig('claude-gw', {
+      name: 'Claude Gateway',
+      package: 'aisdk:@ai-sdk/anthropic',
+      env: ['CLAUDE_KEY'],
+      settings: { baseURL: 'https://claude.example.com/v1' },
+      models: { paint: { name: 'Paint', type: 'image' } },
+    }, projectDir, 'project');
+
+    expect(readJson(configPath).providers['claude-gw'].models.paint).toEqual({
+      modelID: 'paint',
+      name: 'Paint',
+      type: 'image',
+    });
+  });
+
+  test('switching a provider to Anthropic Messages removes only the default image package', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const save = (packageName) => upsertProviderConfig('wawa', {
+      name: 'Wawa',
+      package: packageName,
+      env: ['WAWA_KEY'],
+      settings: { baseURL: 'https://wawa.example.com/v1' },
+      models: { paint: { name: 'Paint', type: 'image' }, custom: { name: 'Custom', type: 'image' } },
+    }, projectDir, 'project');
+    const savedPackages = () => {
+      const { paint, custom } = readJson(configPath).providers.wawa.models;
+      return { paint: paint.package, custom: custom.package };
+    };
+    const customPackage = '@opencode/ai/providers/openrouter/images';
+    const defaultPackage = '@opencode/ai/providers/openai-compatible/images';
+    writeJson(configPath, { providers: { wawa: { models: { custom: { package: customPackage } } } } });
+
+    save('aisdk:@ai-sdk/openai');
+    expect(savedPackages()).toEqual({ paint: defaultPackage, custom: customPackage });
+
+    save('aisdk:@ai-sdk/anthropic');
+    expect(savedPackages()).toEqual({ paint: undefined, custom: customPackage });
+  });
+
   test('accepts a native v2 payload and keeps the entry in providers', () => {
     const configPath = path.join(projectDir, '.opencode', 'opencode.json');
     writeJson(configPath, {
