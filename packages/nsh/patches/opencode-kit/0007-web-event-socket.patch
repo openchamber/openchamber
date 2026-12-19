@@ -1,0 +1,901 @@
+--- a/crates/opencode-kit/src/client/sse.rs
++++ b/crates/opencode-kit/src/client/sse.rs
+@@ -78,7 +78,7 @@
+ /// Explicit SSE event-block accumulator (`packages/client/src/promise/generated/client.ts:503-518`):
+ /// collects `data:` lines until a blank line (`\n\n` boundary), joins them with `\n`, and fails
+ /// the stream on malformed JSON or oversized payloads so reconnect/resync runs.
+-pub(super) enum FrameAccumulator {
++enum DataFrame {
+     /// No `data:` lines buffered in the current SSE event block.
+     Idle,
+     /// One or more `data:` lines buffered, awaiting a blank-line terminator.
+@@ -89,23 +89,65 @@
+     /// Still collecting, or an ignored comment / empty block / `server.heartbeat`.
+     None,
+     /// A parsed non-heartbeat event ready for `stream_step`.
+-    Event(Incoming),
++    Event(Incoming, Option<String>),
+     /// Malformed JSON or oversized payload: abort this stream so reconnect/resync runs.
+     Error(WireError),
+ }
+ 
++/// Track the ID of the current block independently of its data lines. Only a delivered
++/// application event commits a cursor; comments, greetings and partial blocks cannot advance it.
++#[derive(Default)]
++struct BlockId(Option<String>);
++
++impl BlockId {
++    fn step(&mut self, line: &str) -> Option<String> {
++        if line.is_empty() {
++            return self.0.take();
++        }
++        let (field, rest) = line.split_once(':').unwrap_or((line, ""));
++        let id = rest.strip_prefix(' ').unwrap_or(rest);
++        if field == "id" && !id.contains('\0') {
++            // Only echo IDs that can round-trip through both HTTP clients.
++            let safe = id == id.trim() && id.bytes().all(|byte| (b' '..=b'~').contains(&byte));
++            self.0 = Some(if safe { id.to_owned() } else { String::new() });
++        }
++        None
++    }
++}
++
++pub(super) fn advance_cursor(cursor: &mut Option<String>, id: Option<String>) {
++    if let Some(id) = id {
++        *cursor = (!id.is_empty()).then_some(id);
++    }
++}
++
++pub(super) struct FrameAccumulator {
++    frame: DataFrame,
++    id: BlockId,
++}
++
+ impl FrameAccumulator {
+     pub(super) fn new() -> Self {
+-        Self::Idle
++        Self { frame: DataFrame::Idle, id: BlockId::default() }
+     }
+ 
+     pub(super) fn step(&mut self, line: &str) -> FrameOutcome {
++        let id = self.id.step(line);
++        self.frame.step(line, id)
++    }
++}
++
++impl DataFrame {
++    fn step(&mut self, line: &str, id: Option<String>) -> FrameOutcome {
+         if line.is_empty() {
+             let Self::Collecting { data } = std::mem::replace(self, Self::Idle) else {
+                 return FrameOutcome::None;
+             };
+             return match parse_payload(&data) {
+-                Ok(Some(event)) => FrameOutcome::Event(event),
++                Ok(Some(event)) => {
++                    let greeting = matches!(&event, Incoming::Event { ty, .. } if ty == "server.connected");
++                    FrameOutcome::Event(event, if greeting { None } else { id })
++                }
+                 Ok(None) => FrameOutcome::None,
+                 Err(err) => FrameOutcome::Error(err),
+             };
+@@ -143,11 +185,15 @@
+ /// Invalid JSON returns a stream error so the worker reconnects and resyncs; empty `type` and
+ /// `server.heartbeat` return `Ok(None)`.
+ fn parse_payload(payload: &str) -> Result<Option<Incoming>, WireError> {
+-    let mut v = crate::json::from_str::<Value>(payload)
++    let v = crate::json::from_str::<Value>(payload)
+         .map_err(|e| WireError::new("GET", "/api/event", WireKind::Dropped(format!("invalid JSON in event stream: {e}"))))?;
++    Ok(event_from_envelope(v))
++}
++
++pub(super) fn event_from_envelope(mut v: Value) -> Option<Incoming> {
+     let ty = v["type"].as_str().unwrap_or("").to_owned();
+     if ty.is_empty() || ty == "server.heartbeat" {
+-        return Ok(None);
++        return None;
+     }
+     // OpenCode's events carry their payload in `data`; OpenChamber's own (`openchamber:node-stream`
+     // and the rest a hub adds to the stream) carry it in `properties`.
+@@ -174,7 +220,12 @@
+     if !location.is_null() && (data.is_object() || data.is_null()) {
+         data["eventLocation"] = location;
+     }
+-    Ok(Some(Incoming::Event { ty, data }))
++    // Preserve the envelope, never a similarly named payload property.
++    if let Some(fields) = data.as_object_mut() {
++        fields.remove("eventDurable");
++        if v["durable"].is_object() { fields.insert("eventDurable".into(), v["durable"].take()); }
++    }
++    Some(Incoming::Event { ty, data })
+ }
+ 
+ #[cfg(test)]
+@@ -332,6 +383,9 @@
+         if let Some(a) = self.request_auth("/api/event").map_err(|error| down(WireKind::Shape(error.into())))? {
+             req = req.header("Authorization", a);
+         }
++        if let Some(cursor) = stream.cursor() {
++            req = req.header("Last-Event-ID", &cursor);
++        }
+         let heap_guard = StreamHeapGuard(std::cell::Cell::new(false));
+         let mut resp = req.call().map_err(|e| down(transport(e)))?;
+         let content_type = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+@@ -389,14 +443,17 @@
+                 heap_guard.0.set(true);
+                 return Err(down(WireKind::TooLarge { limit, length: None }));
+             }
+-            stream.heard();
+-            let event = match accumulator.step(line.trim_end_matches(['\r', '\n'])) {
++            if !stream.heard(epoch) {
++                stream_step(state, StreamEvent::Closed);
++                return Ok(());
++            }
++            let (event, mut id) = match accumulator.step(line.trim_end_matches(['\r', '\n'])) {
+                 FrameOutcome::None => {
+                     let now = Instant::now();
+                     if !matches!(state, StreamState::Open { .. }) && now >= handshake_deadline {
+                         return Err(down(WireKind::TimedOut));
+                     }
+-                    if matches!(accumulator, FrameAccumulator::Idle)
++                    if matches!(accumulator.frame, DataFrame::Idle)
+                         && step_stream_heap(&mut heap, StreamHeapEvent::Quiet(now))
+                     {
+                         if line.capacity() > LINE_SHRINK_FLOOR {
+@@ -408,10 +465,10 @@
+                     }
+                     continue;
+                 }
+-                FrameOutcome::Event(event) => {
++                FrameOutcome::Event(event, id) => {
+                     let _ = step_stream_heap(&mut heap, StreamHeapEvent::Activity(Instant::now()));
+                     heap_guard.0.set(true);
+-                    event
++                    (event, id)
+                 }
+                 FrameOutcome::Error(err) => {
+                     heap_guard.0.set(true);
+@@ -429,7 +486,7 @@
+                             Handshake::Opened => Incoming::Opened,
+                             Handshake::Reconnected => Incoming::Reconnected,
+                         };
+-                        if stream.inbox.send(msg).is_err() {
++                        if !stream.deliver(epoch, msg, None) {
+                             stream_step(state, StreamEvent::Closed);
+                             return Ok(());
+                         }
+@@ -437,7 +494,7 @@
+                     }
+                     StreamEffect::DeliverFrame => {
+                         if let Some(msg) = pending_frame.take() {
+-                            if stream.inbox.send(msg).is_err() {
++                            if !stream.deliver(epoch, msg, id.take()) {
+                                 stream_step(state, StreamEvent::Closed);
+                                 return Ok(());
+                             }
+@@ -489,3 +546,49 @@
+         assert!(parse_payload(r#"{"properties":{}}"#).unwrap().is_none());
+     }
+ }
++
++#[cfg(test)]
++mod resume_cursor {
++    use super::*;
++
++    fn read(cursor: &mut Option<String>, frames: &mut FrameAccumulator, lines: &[&str]) {
++        for line in lines {
++            if let FrameOutcome::Event(_, id) = frames.step(line) {
++                advance_cursor(cursor, id);
++            }
++        }
++    }
++
++    #[test]
++    fn cursor_names_a_complete_application_frame() {
++        let mut cursor = None;
++        let mut frames = FrameAccumulator::new();
++        read(&mut cursor, &mut frames, &["id: hello", r#"data: {"type":"server.connected"}"#, ""]);
++        assert_eq!(cursor, None);
++        read(&mut cursor, &mut frames, &["id: wire", r#"data: {"type":"session.updated","id":"json","data":{}}"#]);
++        assert_eq!(cursor, None);
++        read(&mut cursor, &mut frames, &[""]);
++        assert_eq!(cursor.as_deref(), Some("wire"));
++        read(&mut cursor, &mut frames, &["id: heartbeat", r#"data: {"type":"server.heartbeat"}"#, ""]);
++        assert_eq!(cursor.as_deref(), Some("wire"));
++        read(&mut cursor, &mut frames, &["id: incomplete", "data: {"]);
++        assert_eq!(cursor.as_deref(), Some("wire"));
++        assert!(matches!(frames.step(""), FrameOutcome::Error(_)));
++        assert_eq!(cursor.as_deref(), Some("wire"));
++    }
++
++    #[test]
++    fn empty_cursor_retires_resume_and_unsafe_ids_are_not_echoed() {
++        let event = r#"data: {"type":"session.updated","data":{}}"#;
++        let mut cursor = Some("old".into());
++        let mut frames = FrameAccumulator::new();
++        read(&mut cursor, &mut frames, &["id: bad\0", event, ""]);
++        assert_eq!(cursor.as_deref(), Some("old"));
++        read(&mut cursor, &mut frames, &["id:", event, ""]);
++        assert_eq!(cursor, None);
++        read(&mut cursor, &mut frames, &["id: next", event, ""]);
++        assert_eq!(cursor.as_deref(), Some("next"));
++        read(&mut cursor, &mut frames, &["id: bad\tvalue", event, ""]);
++        assert_eq!(cursor, None);
++    }
++}
+--- a/crates/opencode-kit/src/client/streams.rs
++++ b/crates/opencode-kit/src/client/streams.rs
+@@ -82,6 +82,7 @@
+     pub wake: Waker,
+     /// Owning epoch and last wire activity, stepped through [`Track::step`].
+     track: Mutex<Track>,
++    cursor: Mutex<Option<String>>,
+ }
+ 
+ static STREAMS: Mutex<Vec<Weak<Stream>>> = Mutex::new(Vec::new());
+@@ -89,7 +90,7 @@
+ impl Stream {
+     /// A stream to read, known to [`verify`] for as long as a thread reads it.
+     pub fn new(server: Server, idle: Duration, inbox: Sender<Incoming>, wake: Waker) -> Arc<Stream> {
+-        let s = Arc::new(Stream { server, idle, inbox, wake, track: Mutex::new(Track::Silent { epoch: 0 }) });
++        let s = Arc::new(Stream { server, idle, inbox, wake, track: Mutex::new(Track::Silent { epoch: 0 }), cursor: Mutex::new(None) });
+         let mut all = STREAMS.lock().unwrap_or_else(|e| e.into_inner());
+         all.retain(|w| w.strong_count() > 0);
+         all.push(Arc::downgrade(&s));
+@@ -105,8 +106,29 @@
+         self.epoch() == epoch
+     }
+ 
+-    pub fn heard(&self) {
+-        self.track.lock().unwrap_or_else(|e| e.into_inner()).step(TrackEvent::LineRead { at: Instant::now() });
++    pub fn heard(&self, epoch: u64) -> bool {
++        let mut track = self.track.lock().unwrap_or_else(|e| e.into_inner());
++        if track.epoch() != epoch {
++            return false;
++        }
++        track.step(TrackEvent::LineRead { at: Instant::now() });
++        true
++    }
++
++    pub fn cursor(&self) -> Option<String> {
++        self.cursor.lock().unwrap_or_else(|e| e.into_inner()).clone()
++    }
++
++    /// A replacement must see exactly the cursor the old epoch delivered to the inbox.
++    pub fn deliver(&self, epoch: u64, message: Incoming, id: Option<String>) -> bool {
++        let track = self.track.lock().unwrap_or_else(|e| e.into_inner());
++        if track.epoch() != epoch || self.inbox.send(message).is_err() {
++            return false;
++        }
++        if id.is_some() {
++            super::sse::advance_cursor(&mut self.cursor.lock().unwrap_or_else(|e| e.into_inner()), id);
++        }
++        true
+     }
+ }
+ 
+--- a/crates/opencode-kit/src/client/web/event_socket.rs
++++ b/crates/opencode-kit/src/client/web/event_socket.rs
+@@ -0,0 +1,298 @@
++use std::collections::VecDeque;
++
++use super::{
++    Closure, Incoming, Instant, JsCast, JsValue, PageControl, PageEvent, Rc, RefCell, Server,
++    StreamEffect, StreamEvent, StreamGuard, StreamState, Waker, WireError, WireKind,
++    apply_page_event, stream_step, with_idle,
++};
++use std::sync::mpsc::Sender;
++use std::time::Duration;
++
++use crate::client::sse::FRAME_LIMIT;
++use crate::client::ws_event::{Frame, accept_ready};
++
++const PATH: &str = "/api/global/event/ws";
++const READY_TIMEOUT: Duration = Duration::from_secs(8);
++
++#[derive(Default)]
++struct Inbox {
++    queued: VecDeque<JsValue>,
++    waiter: Option<js_sys::Function>,
++    closed: bool,
++}
++
++impl Inbox {
++    fn next(&mut self, resolve: js_sys::Function) {
++        if let Some(value) = self.queued.pop_front() {
++            resolve.call1(&JsValue::NULL, &value).ok();
++        } else if self.closed {
++            resolve.call1(&JsValue::NULL, &JsValue::NULL).ok();
++        } else {
++            self.waiter = Some(resolve);
++        }
++    }
++
++    fn push(&mut self, value: JsValue) {
++        if self.closed {
++            return;
++        }
++        if let Some(waiter) = self.waiter.take() {
++            waiter.call1(&JsValue::NULL, &value).ok();
++        } else if self.queued.len() < 2048 {
++            self.queued.push_back(value);
++        } else {
++            self.finish();
++        }
++    }
++
++    fn finish(&mut self) {
++        self.closed = true;
++        if let Some(waiter) = self.waiter.take() {
++            waiter.call1(&JsValue::NULL, &JsValue::NULL).ok();
++        }
++    }
++}
++
++struct Socket {
++    socket: web_sys::WebSocket,
++    abort: web_sys::AbortSignal,
++    messages: Rc<RefCell<Inbox>>,
++    message: Closure<dyn FnMut(web_sys::MessageEvent)>,
++    end: Closure<dyn FnMut()>,
++}
++
++impl Socket {
++    fn new(url: &str, abort: web_sys::AbortSignal) -> Result<Self, JsValue> {
++        let socket = web_sys::WebSocket::new(url)?;
++        let messages = Rc::new(RefCell::new(Inbox::default()));
++        let message = {
++            let messages = Rc::clone(&messages);
++            Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
++                messages.borrow_mut().push(event.data())
++            })
++        };
++        let end = {
++            let messages = Rc::clone(&messages);
++            Closure::<dyn FnMut()>::new(move || messages.borrow_mut().finish())
++        };
++        let stream = Self {
++            socket,
++            abort,
++            messages,
++            message,
++            end,
++        };
++        stream
++            .abort
++            .add_event_listener_with_callback("abort", stream.end.as_ref().unchecked_ref())?;
++        stream
++            .socket
++            .set_onmessage(Some(stream.message.as_ref().unchecked_ref()));
++        stream
++            .socket
++            .set_onclose(Some(stream.end.as_ref().unchecked_ref()));
++        stream
++            .socket
++            .set_onerror(Some(stream.end.as_ref().unchecked_ref()));
++        Ok(stream)
++    }
++
++    fn next(&self) -> js_sys::Promise {
++        js_sys::Promise::new(&mut |resolve, _| self.messages.borrow_mut().next(resolve))
++    }
++}
++
++impl Drop for Socket {
++    fn drop(&mut self) {
++        self.socket.set_onmessage(None);
++        self.socket.set_onclose(None);
++        self.socket.set_onerror(None);
++        self.abort
++            .remove_event_listener_with_callback("abort", self.end.as_ref().unchecked_ref())
++            .ok();
++        self.socket.close().ok();
++    }
++}
++
++fn dropped(message: &str) -> WireError {
++    WireError::new("GET", PATH, WireKind::Dropped(message.to_owned()))
++}
++
++fn remaining(deadline: Instant) -> Result<Duration, WireError> {
++    let duration = deadline.saturating_duration_since(Instant::now());
++    if duration.is_zero() {
++        Err(WireError::new("GET", PATH, WireKind::TimedOut))
++    } else {
++        Ok(duration)
++    }
++}
++
++async fn url_token(
++    server: &Server,
++    guard: &StreamGuard,
++    deadline: Instant,
++) -> Result<Option<String>, WireError> {
++    let Some(auth) = server.auth_header() else {
++        return Ok(None);
++    };
++    let window = web_sys::window().ok_or_else(|| dropped("no browser window"))?;
++    let init = web_sys::RequestInit::new();
++    init.set_method("POST");
++    init.set_signal(Some(&guard.abort().signal()));
++    let headers =
++        web_sys::Headers::new().map_err(|_| dropped("could not prepare URL authentication"))?;
++    headers
++        .set("Authorization", auth)
++        .map_err(|_| dropped("invalid authorization header"))?;
++    init.set_headers(&headers);
++    let request =
++        web_sys::Request::new_with_str_and_init(&format!("{}/auth/url-token", server.base), &init)
++            .map_err(|_| dropped("invalid URL authentication request"))?;
++    let response = with_idle(
++        window.fetch_with_request(&request),
++        remaining(deadline)?,
++        guard.abort(),
++    )
++    .await
++    .map_err(|_| dropped("URL authentication request failed"))?;
++    let response: web_sys::Response = response
++        .dyn_into()
++        .map_err(|_| dropped("invalid URL authentication response"))?;
++    if !response.ok() || response.redirected() {
++        return Err(dropped("URL authentication unavailable"));
++    }
++    let json = response
++        .json()
++        .map_err(|_| dropped("invalid URL authentication response"))?;
++    let value = with_idle(json, remaining(deadline)?, guard.abort())
++        .await
++        .map_err(|_| dropped("URL authentication response failed"))?;
++    let token = js_sys::Reflect::get(&value, &"token".into())
++        .ok()
++        .and_then(|token| token.as_string());
++    token
++        .filter(|token| !token.is_empty())
++        .map(Some)
++        .ok_or_else(|| dropped("missing URL authentication token"))
++}
++
++fn socket_url(base: &str, cursor: Option<&str>, token: Option<&str>) -> Result<String, WireError> {
++    let (scheme, rest) = base
++        .split_once("://")
++        .ok_or_else(|| dropped("invalid WebSocket origin"))?;
++    let protocol = match scheme {
++        "http" => "ws",
++        "https" => "wss",
++        _ => return Err(dropped("invalid WebSocket protocol")),
++    };
++    let mut url = format!("{protocol}://{rest}{PATH}?heartbeat=15000");
++    for (key, value) in [("lastEventId", cursor), ("oc_url_token", token)] {
++        if let Some(value) = value {
++            url.push('&');
++            url.push_str(key);
++            url.push('=');
++            url.push_str(&String::from(js_sys::encode_uri_component(value)));
++        }
++    }
++    Ok(url)
++}
++
++pub(super) async fn events(
++    server: &Server,
++    idle: Duration,
++    inbox: &Sender<Incoming>,
++    wake: &Waker,
++    state: &mut StreamState,
++    control: &Rc<RefCell<PageControl>>,
++    cursor: &mut Option<String>,
++) -> Result<(), WireError> {
++    let deadline = Instant::now() + READY_TIMEOUT;
++    let abort =
++        web_sys::AbortController::new().map_err(|_| dropped("could not prepare WebSocket"))?;
++    let guard = StreamGuard::new(abort, control);
++    let token = url_token(server, &guard, deadline).await?;
++    let signal = guard.abort().signal();
++    if signal.aborted() {
++        return Err(dropped("WebSocket attempt cancelled"));
++    }
++    let socket = Socket::new(
++        &socket_url(&server.base, cursor.as_deref(), token.as_deref())?,
++        signal.clone(),
++    )
++    .map_err(|_| dropped("could not open WebSocket"))?;
++    let requested = cursor.is_some();
++    let mut ready = false;
++    loop {
++        let wait = if ready { idle } else { remaining(deadline)? };
++        let value = with_idle(socket.next(), wait, guard.abort())
++            .await
++            .map_err(|error| {
++                WireError::new("GET", PATH, error.unwrap_or_else(WireKind::Dropped))
++            })?;
++        if signal.aborted() || value.is_null() {
++            return Err(dropped("WebSocket ended"));
++        }
++        let text = value
++            .as_string()
++            .filter(|text| text.len() <= FRAME_LIMIT)
++            .ok_or_else(|| dropped("invalid WebSocket message"))?;
++        let frame = Frame::parse(&text).ok_or_else(|| dropped("invalid WebSocket frame"))?;
++        apply_page_event(
++            control,
++            PageEvent::Activity {
++                now: Instant::now(),
++            },
++        );
++        let mut update_cursor = None;
++        let message = match frame {
++            Frame::Ready {
++                replayed,
++                reset,
++                cursor: anchor,
++            } => {
++                let complete = accept_ready(cursor, requested && !ready, replayed, reset, anchor);
++                let message = if ready {
++                    // The server reuses a live socket when its own upstream reconnects.
++                    Incoming::Reconnected
++                } else {
++                    let effects = stream_step(
++                        state,
++                        StreamEvent::Frame {
++                            connected: true,
++                            now: Instant::now(),
++                        },
++                    );
++                    guard.mark_connected();
++                    ready = true;
++                    match effects.into_iter().find_map(|effect| match effect {
++                        StreamEffect::DeliverHandshake(handshake) => Some(handshake),
++                        _ => None,
++                    }) {
++                        Some(super::Handshake::Opened) if !reset => Incoming::Opened,
++                        Some(_) if complete => Incoming::Replayed,
++                        _ => Incoming::Reconnected,
++                    }
++                };
++                Some(message)
++            }
++            Frame::Event { event, cursor: id } if ready => {
++                update_cursor = id;
++                event
++            }
++            Frame::Event { .. } => return Err(dropped("WebSocket event before ready")),
++            Frame::Unavailable => return Err(dropped("WebSocket upstream unavailable")),
++            Frame::Error => return Err(dropped("WebSocket server error")),
++            Frame::Ignore => continue,
++        };
++        if let Some(message) = message {
++            if inbox.send(message).is_err() {
++                stream_step(state, StreamEvent::Closed);
++                return Ok(());
++            }
++            if update_cursor.is_some() {
++                *cursor = update_cursor;
++            }
++            wake();
++        }
++    }
++}
+--- a/crates/opencode-kit/src/client/web.rs
++++ b/crates/opencode-kit/src/client/web.rs
+@@ -5,6 +5,8 @@
+ //! or `http://127.0.0.1:*` always).
+ 
+ use std::cell::RefCell;
++
++mod event_socket;
+ use std::rc::Rc;
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use std::sync::mpsc::Sender;
+@@ -16,7 +18,7 @@
+ use wasm_bindgen::{JsCast, JsValue};
+ use wasm_bindgen_futures::JsFuture;
+ 
+-use super::sse::{FRAME_LIMIT, FrameAccumulator, FrameOutcome};
++use super::sse::{FRAME_LIMIT, FrameAccumulator, FrameOutcome, advance_cursor};
+ use super::worker::{CONNECT_TIMEOUT, Handshake, StreamEffect, StreamEvent, StreamState, stream_step};
+ use super::{Incoming, Server};
+ use crate::wire_error::{WireError, WireKind};
+@@ -26,6 +28,12 @@
+ const RESUME_IDLE_MS: u64 = 20_000;
+ 
+ impl Server {
++    /// Opt into OpenChamber's replayable event bridge, with the OpenCode SSE fallback.
++    pub fn with_openchamber_websocket(mut self) -> Self {
++        self.openchamber_websocket = true;
++        self
++    }
++
+     /// A browser can't open a socket to ask; the first request says.
+     pub fn reachable(&self) -> bool {
+         true
+@@ -378,6 +386,9 @@
+         }));
+         let _listeners = PageListeners::attach(&control);
+         let mut state = StreamState::Initial;
++        let mut cursor = None;
++        let mut ws_cursor = None;
++        let mut failed_opens = 0usize;
+         while !matches!(state, StreamState::Closed) {
+             if is_suspended(&control) {
+                 wait_until_resumed(&control).await;
+@@ -385,7 +396,32 @@
+             }
+             let generation = RETRY.load(Ordering::Relaxed);
+             let revision = page_revision(&control);
+-            match events(&server, idle, &inbox_tx, &wake, &mut state, &control).await {
++            let result = if server.openchamber_websocket {
++                let result = event_socket::events(&server, idle, &inbox_tx, &wake, &mut state, &control, &mut ws_cursor).await;
++                if result.is_err() && !matches!(state, StreamState::Open { .. })
++                    && page_revision(&control) == revision
++                {
++                    // The socket has closed and detached its callbacks. An SSE-only server
++                    // opens normally, and the next reconnect probes WS again.
++                    failed_opens += 1;
++                    if failed_opens < 3 { result } else {
++                        let result = events(&server, idle, &inbox_tx, &wake, &mut state, &control, &mut cursor).await;
++                        // While nothing answers, the socket's cursor still names the last event seen.
++                        if matches!(state, StreamState::Open { .. }) { ws_cursor = None; }
++                        result
++                    }
++                } else {
++                    failed_opens = 0;
++                    // Once WS has delivered data, an earlier SSE cursor may replay overlap.
++                    if matches!(state, StreamState::Open { .. }) {
++                        cursor = None;
++                    }
++                    result
++                }
++            } else {
++                events(&server, idle, &inbox_tx, &wake, &mut state, &control, &mut cursor).await
++            };
++            match result {
+                 Ok(()) => return,
+                 Err(e) => {
+                     let loopback = super::http::loopback(&server.base);
+@@ -440,6 +476,7 @@
+     wake: &Waker,
+     state: &mut StreamState,
+     control: &Rc<RefCell<PageControl>>,
++    cursor: &mut Option<String>,
+ ) -> Result<(), WireError> {
+     let down = |kind: WireKind| WireError::new("GET", "/api/event", kind);
+     let page = |what: &str| down(WireKind::Other(what.to_owned()));
+@@ -452,6 +489,9 @@
+     init.set_signal(Some(&guard.abort().signal()));
+     let headers = web_sys::Headers::new().map_err(|_| page("no Headers"))?;
+     headers.set("Accept", "text/event-stream").ok();
++    if let Some(id) = cursor.as_deref() {
++        headers.set("Last-Event-ID", id).ok();
++    }
+     if let Some(a) = &server.auth {
+         headers.set("Authorization", a).ok();
+     }
+@@ -463,7 +503,11 @@
+     }
+     let response = with_idle(window.fetch_with_request(&request), remaining, guard.abort())
+         .await
+-        .map_err(|e| down(e.unwrap_or_else(WireKind::Unreachable)))?;
++        .map_err(|e| {
++            // A cross-origin server may reject Last-Event-ID at preflight. Retry without it.
++            *cursor = None;
++            down(e.unwrap_or_else(WireKind::Unreachable))
++        })?;
+     let response: web_sys::Response = response.dyn_into().map_err(|_| page("not a response"))?;
+     if !response.ok() {
+         return Err(down(WireKind::Status { status: response.status(), tag: None, message: None }));
+@@ -506,9 +550,10 @@
+         while let Some(end) = pending.iter().position(|&b| b == b'\n') {
+             let line: Vec<u8> = pending.drain(..=end).collect();
+             let line = String::from_utf8_lossy(&line);
+-            let message = match accumulator.step(line.trim_end_matches(['\n', '\r'])) {
++            let line = line.trim_end_matches(['\n', '\r']);
++            let (message, mut id) = match accumulator.step(line) {
+                 FrameOutcome::None => continue,
+-                FrameOutcome::Event(event) => event,
++                FrameOutcome::Event(event, id) => (event, id),
+                 FrameOutcome::Error(err) => return Err(err),
+             };
+             let connected = matches!(&message, Incoming::Event { ty, .. } if ty == "server.connected");
+@@ -533,6 +578,7 @@
+                                 stream_step(state, StreamEvent::Closed);
+                                 return Ok(());
+                             }
++                            advance_cursor(cursor, id.take());
+                             woke = true;
+                         }
+                     }
+--- a/crates/opencode-kit/src/client/wire.rs
++++ b/crates/opencode-kit/src/client/wire.rs
+@@ -68,6 +68,9 @@
+     Created(SessionInfo),
+     /// The event stream is back after a drop: anything may have changed in the gap.
+     Reconnected,
++    /// The web stream resumed with its entire replay tail available.
++    #[cfg(target_arch = "wasm32")]
++    Replayed,
+     /// The event stream opened for the first time (`server.connected`): the server is alive for as
+     /// long as it stays up, so its health needn't be polled.
+     Opened,
+--- a/crates/opencode-kit/src/client/ws_event.rs
++++ b/crates/opencode-kit/src/client/ws_event.rs
+@@ -0,0 +1,139 @@
++//! The OpenChamber global event bridge carries the original OpenCode envelope.
++use serde_json::Value;
++
++use super::{Incoming, sse};
++
++pub(super) enum Frame {
++    Ready {
++        replayed: bool,
++        reset: bool,
++        cursor: Option<String>,
++    },
++    Event {
++        event: Option<Incoming>,
++        cursor: Option<String>,
++    },
++    Unavailable,
++    Error,
++    Ignore,
++}
++
++impl Frame {
++    pub(super) fn parse(text: &str) -> Option<Self> {
++        let mut frame = crate::json::from_str::<Value>(text).ok()?;
++        let kind = frame["type"].as_str()?;
++        let string = |value: &Value| {
++            value
++                .as_str()
++                .filter(|value| !value.is_empty())
++                .map(str::to_owned)
++        };
++        match kind {
++            "ready" => Some(Self::Ready {
++                replayed: frame["replayed"].as_bool() == Some(true),
++                reset: frame["replayReset"].as_bool() == Some(true),
++                cursor: string(&frame["cursor"]),
++            }),
++            "error" => Some(Self::Error),
++            "upstream-unavailable" => Some(Self::Unavailable),
++            "event" => {
++                let mut envelope = frame["payload"].take();
++                let ty = envelope["type"].as_str()?.trim();
++                if ty.is_empty() {
++                    return None;
++                }
++                if matches!(
++                    ty,
++                    "openchamber:heartbeat" | "server.heartbeat" | "server.connected"
++                ) {
++                    return Some(Self::Ignore);
++                }
++                // Top-level routing is a fallback. Keep the wire's own location and durable ID.
++                if envelope["location"].is_null()
++                    && let Some(directory) = frame["directory"]
++                        .as_str()
++                        .filter(|dir| !dir.is_empty() && *dir != "global")
++                {
++                    envelope["location"] = serde_json::json!({ "directory": directory });
++                }
++                Some(Self::Event {
++                    event: sse::event_from_envelope(envelope),
++                    cursor: string(&frame["eventId"]),
++                })
++            }
++            _ => Some(Self::Ignore),
++        }
++    }
++}
++
++/// A replay acknowledgment only proves continuity when we actually requested a cursor.
++/// A reset, including a new upstream on the same socket, replaces the cursor with the ready anchor.
++pub(super) fn accept_ready(
++    current: &mut Option<String>,
++    requested: bool,
++    replayed: bool,
++    reset: bool,
++    anchor: Option<String>,
++) -> bool {
++    let complete = requested && replayed && !reset;
++    if !complete {
++        *current = anchor;
++    }
++    complete
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn reset_replaces_the_cursor_and_cannot_confirm_replay() {
++        let mut cursor = Some("previous".to_owned());
++        assert!(accept_ready(&mut cursor, true, true, false, None));
++        assert_eq!(cursor.as_deref(), Some("previous"));
++        let Some(Frame::Ready {
++            replayed,
++            reset,
++            cursor: anchor,
++        }) = Frame::parse(
++            r#"{"type":"ready","replayed":true,"replayReset":true,"cursor":"after-gap"}"#,
++        )
++        else {
++            panic!("missing ready")
++        };
++        assert!(!accept_ready(&mut cursor, true, replayed, reset, anchor));
++        assert_eq!(cursor.as_deref(), Some("after-gap"));
++        assert!(!accept_ready(&mut cursor, false, true, false, None));
++        assert_eq!(cursor, None);
++    }
++
++    #[test]
++    fn raw_event_keeps_durable_sequence_and_uses_the_bridge_cursor() {
++        let frame = Frame::parse(
++            r#"{"type":"event","eventId":"ws-cursor","directory":"/repo","payload":{"type":"session.execution.started","id":"wire-id","durable":{"aggregateID":"s","seq":19},"data":{"sessionID":"s"}}}"#,
++        );
++        let Some(Frame::Event {
++            event: Some(Incoming::Event { ty, data }),
++            cursor,
++        }) = frame
++        else {
++            panic!("missing event")
++        };
++        assert_eq!(ty, "session.execution.started");
++        assert_eq!(data["executionEventID"], "wire-id");
++        assert_eq!(data["eventDurable"]["seq"], 19);
++        assert_eq!(data["eventLocation"]["directory"], "/repo");
++        assert_eq!(cursor.as_deref(), Some("ws-cursor"));
++    }
++
++    #[test]
++    fn heartbeat_does_not_advance_the_cursor_and_malformed_events_are_rejected() {
++        assert!(matches!(
++            Frame::parse(
++                r#"{"type":"event","eventId":"heartbeat","payload":{"type":"openchamber:heartbeat"}}"#
++            ),
++            Some(Frame::Ignore)
++        ));
++        assert!(Frame::parse(r#"{"type":"event","eventId":"bad","payload":{}}"#).is_none());
++    }
++}
+--- a/crates/opencode-kit/src/client.rs
++++ b/crates/opencode-kit/src/client.rs
+@@ -52,6 +52,8 @@
+ mod upload;
+ #[cfg(target_arch = "wasm32")]
+ pub mod web;
++#[cfg(any(target_arch = "wasm32", test))]
++mod ws_event;
+ mod wire;
+ mod worker;
+ 
+@@ -171,6 +173,8 @@
+     /// it bypasses the shared cached agent in [`Server::agent`]).
+     pub base: String,
+     pub(crate) auth: Option<String>,
++    #[cfg(target_arch = "wasm32")]
++    pub(crate) openchamber_websocket: bool,
+     desktop_auth: Option<(String, String, std::sync::Arc<dyn Fn() -> bool + Send + Sync>)>,
+     pub(crate) media_refs: bool,
+     /// Its files aren't this machine's even on a loopback address (a WSL distro's server, an SSH
+@@ -217,13 +221,19 @@
+             .map(|p| p.trim().to_owned())
+             .filter(|p| !p.is_empty())
+             .map(|p| format!("Basic {}", base64(format!("opencode:{p}").as_bytes())));
+-        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth, media_refs: false, remote_files: false, desktop_auth: None }
++        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth, media_refs: false, remote_files: false, desktop_auth: None,
++            #[cfg(target_arch = "wasm32")]
++            openchamber_websocket: false,
++        }
+     }
+ 
+     /// `base` with no password (not even the environment's), for a caller that brings its own.
+     pub fn anonymous(base: &str) -> Server {
+         let clean = base.trim_end_matches('/').to_owned();
+-        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth: None, media_refs: false, remote_files: false, desktop_auth: None }
++        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth: None, media_refs: false, remote_files: false, desktop_auth: None,
++            #[cfg(target_arch = "wasm32")]
++            openchamber_websocket: false,
++        }
+     }
+ 
+     /// Binds the desktop window bearer to the authenticated local server's exact origin.

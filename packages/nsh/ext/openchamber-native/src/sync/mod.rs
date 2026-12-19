@@ -552,6 +552,8 @@ fn connect_to(server: Option<String>, project: Option<String>, token: Option<Str
             None => Server::new(&server),
         }
     };
+    #[cfg(target_arch = "wasm32")]
+    let client = client.with_openchamber_websocket();
     let notify = Arc::new(Notify::new());
     // opencode-kit's `Waker` (rune-core's), called from its threads.
     let wake: Arc<dyn Fn() + Send + Sync> = {
@@ -1139,6 +1141,8 @@ fn encode(s: &str) -> String {
 /// The engine task: waits for opencode-kit's wake, then drains everything
 /// its threads handed over and writes the signals once per drain.
 async fn pump(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
+    // Kept across reconnects, so a replayed boundary is known for a copy.
+    let mut newest = HashMap::new();
     loop {
         notify.notified().await;
         let woken = WOKEN_AT.swap(0, Ordering::AcqRel);
@@ -1146,6 +1150,7 @@ async fn pump(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
         let mut drained = Drain::default();
         let disconnected = loop {
             match inbox.try_recv() {
+                Ok(Incoming::Event { ty, data }) if stale_boundary(&mut newest, &ty, &data) => {}
                 Ok(incoming) => drained.take(incoming),
                 Err(std::sync::mpsc::TryRecvError::Empty) => break false,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
@@ -1177,6 +1182,25 @@ async fn pump(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
             list_sessions();
         }
     }
+}
+
+/// Whether a turn boundary is not newer than the newest durable event seen for its session: a
+/// replayed copy must not end or start the turn running now (`createTurnBoundaryOrder` in packages/ui).
+fn stale_boundary(newest: &mut HashMap<String, u64>, ty: &str, data: &Value) -> bool {
+    let durable = &data["eventDurable"];
+    let (Some(id), Some(seq)) = (durable["aggregateID"].as_str(), durable["seq"].as_u64()) else { return false };
+    if data["sessionID"].as_str() != Some(id) {
+        return false;
+    }
+    if ty == "session.deleted" {
+        newest.remove(id);
+        return false;
+    }
+    if newest.get(id).is_none_or(|last| seq > *last) {
+        newest.insert(id.to_owned(), seq);
+        return false;
+    }
+    matches!(ty, "session.execution.started" | "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted")
 }
 
 /// Events are missing from here on. A read that is already out still lands:
@@ -1236,7 +1260,24 @@ impl Drain {
                     self.relist = true;
                 }
             }
+            // Everything missed arrives as events, so the text a reply shows keeps growing.
+            #[cfg(target_arch = "wasm32")]
+            Incoming::Replayed => {
+                permissions::refresh(permissions::Slot::Open, false);
+                permissions::refresh(permissions::Slot::Side, false);
+                bump_side_forms();
+                let (open, side) = with_store(|store| (store.paging.coverage.is_stale(),
+                    store.side.as_ref().is_some_and(|side| side.coverage.is_stale()))).unwrap_or_default();
+                if open { reread_open_session(); }
+                if side { reread_side(); } else { refresh_side_revert(); }
+                global::<Status>().update(|s| {
+                    s.state = "open".into();
+                    s.error.clear();
+                });
+            }
             Incoming::StreamDown(e) | Incoming::Unanswered(e) => {
+                // The web socket says on its return whether it replays what was missed.
+                #[cfg(not(target_arch = "wasm32"))]
                 mark_stream_gap();
                 global::<Status>().update(|s| {
                     s.state = "down".into();
@@ -2185,6 +2226,21 @@ mod tests {
         assert_eq!(form_session(&json!({"form": {"id": "frm_1", "sessionID": "ses_fork"}})), Some("ses_fork"));
         assert_eq!(form_session(&json!({"sessionID": "ses_fork", "formID": "frm_1"})), Some("ses_fork"));
         assert_eq!(form_session(&json!({"formID": "frm_1"})), None);
+    }
+
+    #[test]
+    fn a_replayed_turn_boundary_is_dropped_and_a_deleted_session_starts_over() {
+        let mut newest = std::collections::HashMap::new();
+        let mut stale = |ty: &str, session: &str, seq: u64| super::stale_boundary(&mut newest, ty,
+            &json!({"sessionID": session, "eventDurable": {"aggregateID": "s", "seq": seq}}));
+        assert!(!stale("session.execution.started", "s", 1));
+        assert!(!stale("session.text.ended", "s", 4));
+        assert!(stale("session.execution.failed", "s", 3));
+        assert!(!stale("session.text.ended", "s", 2));
+        assert!(!stale("session.execution.failed", "other", 1));
+        assert!(!stale("session.deleted", "s", 5));
+        assert!(!stale("session.execution.started", "s", 1));
+        assert!(!super::stale_boundary(&mut std::collections::HashMap::new(), "session.execution.started", &json!({"sessionID": "s"})));
     }
 
     #[test]

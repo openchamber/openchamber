@@ -18,7 +18,7 @@ QuickJS has no JIT here: the same `markdownToPlainText` over a 4000-character re
 
 The path of one token:
 
-1. opencode-kit's event thread reads the SSE frame, parses it, sends `Incoming::Event` into its inbox and calls our waker, which notes the time and wakes a `tokio::sync::Notify`.
+1. opencode-kit's event thread reads the SSE frame (on the web, a frame of the server's WebSocket bridge, which replays what a dropped connection missed: `patches/opencode-kit/0007-web-event-socket.md`), parses it, sends `Incoming::Event` into its inbox and calls our waker, which notes the time and wakes a `tokio::sync::Notify`.
 2. The engine task (`pump`, `src/sync/mod.rs`) wakes, drains the whole inbox (every event that arrived meanwhile), applies them to the transcript, and in one `batch` writes the text signal of each message that changed. The rows signal is written only when a row differs: a new message, a tool call, a step that ended. TSX's `Data.transcript()` is `OpenTranscript` (the session id and history loading state), a signal of its own written only when that summary changes, so a structural change converts nothing for TSX; the rows reach TSX only through `Data.transcriptRows()`, which the data diagnostics screen alone asks for.
 3. The `TextView` inside `MessageText` re-reads its Markdown in the same commit. Its Markdown parser is incremental: a text that grew at its end re-reads only the last block.
 
