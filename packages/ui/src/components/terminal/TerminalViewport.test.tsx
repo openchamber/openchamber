@@ -25,6 +25,7 @@ const terminalEvents: TerminalEvent[] = [];
 let selectedText = '';
 let reportMouse = false;
 let focusCount = 0;
+let linkUnderTap: ReturnType<TerminalSurface['linkAt']> = null;
 let surfaceOptions: Parameters<TerminalSurfaceFactory>[1] | null = null;
 
 class TerminalSurfaceDouble implements TerminalSurface {
@@ -63,6 +64,9 @@ class TerminalSurfaceDouble implements TerminalSurface {
     return false;
   }
   extendSelectionTo() {}
+  linkAt() {
+    return linkUnderTap;
+  }
   dispose() {
     terminalEvents.push({ type: 'dispose' });
   }
@@ -171,6 +175,7 @@ describe('TerminalViewport integration', () => {
     selectedText = '';
     reportMouse = false;
     focusCount = 0;
+    linkUnderTap = null;
     surfaceOptions = null;
     useTerminalStore.getState().clearAll();
     windowInstance = new Window({ url: 'http://localhost/' });
@@ -399,6 +404,32 @@ describe('TerminalViewport integration', () => {
     expect(terminalEvents.filter((event) => event.type === 'paste')).toHaveLength(0);
     expect(toast.getHistory().some((entry) => 'title' in entry
       && entry.title === 'Could not read the clipboard. Use the paste keyboard shortcut.')).toBe(true);
+  });
+
+  test('a tap opens the link under it and otherwise focuses the terminal', async () => {
+    const opened: string[] = [];
+    Object.defineProperty(window, 'open', { configurable: true, value: (url: string) => { opened.push(url); return {}; } });
+    await renderViewport(root, [], true, 'session-1', true);
+    await flushSurfaceLoad();
+    const canvas = host.querySelector('canvas');
+    if (!canvas) throw new Error('canvas missing');
+    const tap = () => act(async () => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        const event = new window.PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10 });
+        canvas.dispatchEvent(event);
+      }
+    });
+
+    const beforeTaps = focusCount;
+    linkUnderTap = { text: 'https://example.com/sign-in', range: { start: { x: 0, y: 0 }, end: { x: 5, y: 1 } } };
+    await tap();
+    expect(opened).toEqual(['https://example.com/sign-in']);
+    expect(focusCount).toBe(beforeTaps);
+
+    linkUnderTap = null;
+    await tap();
+    expect(opened).toHaveLength(1);
+    expect(focusCount).toBe(beforeTaps + 1);
   });
 
   test('pastes through the controller on touch terminals, the path of the toolbar Paste button', async () => {

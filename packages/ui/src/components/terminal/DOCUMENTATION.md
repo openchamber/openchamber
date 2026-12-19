@@ -12,6 +12,7 @@ This module owns the React terminal viewport, chunk replay selection, the tab re
 - Only the native context-menu event forwarded by the surface can open the React menu. The surface decides whether a terminal application owns the click.
 - Teardown blurs a focused terminal editable before removing its DOM and explicitly hides the Android keyboard. Removing it during IME composition can leave Android WebView's input dispatch unresponsive to touch.
 - Snapshot replay uses the PTY size recorded with the snapshot before reflowing to the fitted grid, because historical lines are already wrapped for that size.
+- A tap on a link in a touch terminal opens it; a tap anywhere else focuses the terminal and raises the keyboard. Touch has no modifier click, the desktop way to open a link.
 - Touch-host paste failures name no keyboard fallback because those hosts have no paste shortcut.
 
 ## Decisions

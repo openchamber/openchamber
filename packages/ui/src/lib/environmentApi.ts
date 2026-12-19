@@ -22,6 +22,8 @@ const projectEnvironmentSchema = z.object({
   status: commandStatusSchema.nullable(),
 });
 
+const claudeSignInSchema = z.object({ command: z.string().nullable(), shell: z.literal('powershell').optional() });
+
 type UserEnvironment = z.infer<typeof userEnvironmentSchema>;
 export type ProjectEnvironment = z.infer<typeof projectEnvironmentSchema>;
 export type EnvironmentCommandStatus = z.infer<typeof commandStatusSchema>;
@@ -80,4 +82,10 @@ export const reloadProjectEnvironment = async (projectId: string): Promise<Proje
   await runtimeFetch(`${projectPath(projectId)}/reload`, { method: 'POST', headers: jsonHeaders }),
   projectEnvironmentSchema,
   'Failed to run the environment command',
+);
+
+export const fetchClaudeSignIn = async (home: string | null) => readJson(
+  await runtimeFetch('/api/environment/claude-sign-in', { headers: { Accept: 'application/json' }, query: home === null ? {} : { home } }),
+  claudeSignInSchema,
+  'Failed to read the Claude sign-in command',
 );

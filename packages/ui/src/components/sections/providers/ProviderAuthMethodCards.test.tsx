@@ -18,6 +18,8 @@ for (const [name, value] of Object.entries({
 }
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
 const { ProviderAuthMethodCards } = await import('./ProviderAuthMethodCards');
 const { toConfigDirectoryKey } = await import('@/stores/config/directories');
 const { useConfigStore } = await import('@/stores/useConfigStore');
@@ -42,6 +44,9 @@ const consoleSignIn: SignInMethod = { id: 'console', type: 'oauth', label: 'Open
 const goKey: CredentialConnection = { type: 'credential', id: 'cred_key', label: 'OpenCode Go', method: 'key' };
 const consoleAccount: CredentialConnection = { type: 'credential', id: 'cred_console', label: 'Default', method: 'oauth' };
 
+const { createTestRuntimeAPIs, testThemeContext } = await import('@/contexts/testing/appContexts');
+const apis = createTestRuntimeAPIs({ runtime: { platform: 'vscode', isDesktop: false, isVSCode: true } });
+
 const render = async (input: {
   integrationId?: string;
   showApiKey?: boolean;
@@ -58,7 +63,7 @@ const render = async (input: {
   document.body.append(host);
   const root = createRoot(host);
   await act(async () => root.render(
-    <I18nProvider>
+    <RuntimeAPIContext.Provider value={apis}><ThemeSystemContext.Provider value={testThemeContext}><I18nProvider>
       <ProviderAuthMethodCards
         integrationId={input.integrationId ?? 'opencode-go'}
         showApiKey={input.showApiKey ?? true}
@@ -86,7 +91,7 @@ const render = async (input: {
         onKeySaved={() => {}}
         onSignedIn={() => {}}
       />
-    </I18nProvider>,
+    </I18nProvider></ThemeSystemContext.Provider></RuntimeAPIContext.Provider>,
   ));
   cleanups.push(() => {
     act(() => root.unmount());

@@ -5,6 +5,7 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { claudeSignIn } from './claude-sign-in.js';
 import { registerEnvironmentRoutes } from './routes.js';
 import { createEnvironmentStore } from './store.js';
 
@@ -14,6 +15,7 @@ describe('environment routes', () => {
   let runtime;
   let app;
   let onClaudeConfigChanged;
+  let openCode;
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-environment-routes-'));
@@ -26,11 +28,14 @@ describe('environment routes', () => {
     app = express();
     app.use(express.json());
     onClaudeConfigChanged = vi.fn();
+    openCode = { managed: true, local: true };
     registerEnvironmentRoutes(app, {
       store,
       runtime,
       readClaudeConfigDir: () => store.userVariables().CLAUDE_CONFIG_DIR,
       onClaudeConfigChanged,
+      isManagedOpenCode: () => openCode.managed,
+      openCodeSharesFilesystem: () => openCode.local,
       listProjects: async () => [{ id: 'path_project', path: '/repo' }],
     });
   });
@@ -94,7 +99,7 @@ describe('environment routes', () => {
     const spaceStore = createEnvironmentStore({ filePath: path.join(root, 'space.json'), savesSecrets: false });
     const space = express();
     space.use(express.json());
-    registerEnvironmentRoutes(space, { store: spaceStore, runtime, listProjects: async () => [] });
+    registerEnvironmentRoutes(space, { store: spaceStore, runtime, listProjects: async () => [], isManagedOpenCode: () => true, openCodeSharesFilesystem: () => true });
 
     const user = await request(space).put('/api/environment').send({ secrets: { API_TOKEN: 'tok' } });
     expect(user.status).toBe(400);
@@ -106,6 +111,30 @@ describe('environment routes', () => {
 
     const variables = await request(space).put('/api/environment').send({ variables: { DEBUG: '1' } });
     expect(variables.status).toBe(200);
+  });
+
+  it('signs in to the Claude home the failed login uses, whatever the terminal environment says', async () => {
+    const commandFor = async (query = {}) => (await request(app).get('/api/environment/claude-sign-in').query(query)).body.command;
+    await store.updateUser({ variables: { CLAUDE_CONFIG_DIR: '/home/me/user-claude' } });
+    const pinned = claudeSignIn('/work/claude home');
+
+    expect(await commandFor()).toBe(claudeSignIn('/home/me/user-claude').command);
+    expect(await commandFor({ home: '/work/claude home' })).toBe(pinned.command);
+
+    openCode.managed = false;
+    expect(await commandFor()).toBeNull();
+    expect(await commandFor({ home: '/work/claude home' })).toBe(pinned.command);
+
+    openCode.local = false;
+    expect(await commandFor({ home: '/work/claude home' })).toBeNull();
+  });
+
+  it('writes the command for the shell that runs it and gives none for a home it cannot quote', () => {
+    expect(claudeSignIn(null, 'linux')).toEqual({ command: 'env -u CLAUDE_CONFIG_DIR claude auth login' });
+    expect(claudeSignIn('/a b/$(id)', 'darwin')).toEqual({ command: "env CLAUDE_CONFIG_DIR='/a b/$(id)' claude auth login" });
+    expect(claudeSignIn('C:\\a b', 'win32')).toEqual({ command: "$env:CLAUDE_CONFIG_DIR = 'C:\\a b'; claude auth login", shell: 'powershell' });
+    expect(claudeSignIn(null, 'win32')).toEqual({ command: '$env:CLAUDE_CONFIG_DIR = $null; claude auth login', shell: 'powershell' });
+    for (const home of ["/a'; id; '", '/a\nid', 'relative', '']) expect(claudeSignIn(home, 'linux')).toEqual({ command: null });
   });
 
   it('refuses a project id that is not one', async () => {

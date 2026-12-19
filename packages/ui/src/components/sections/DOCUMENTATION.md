@@ -658,8 +658,9 @@ its login check ran, so the Settings read (another location) can list it as
 fine while Anthropic refuses the login. `providers/claudeAgentLogin.ts` adds the
 local Claude usage verdict: when that read says `loginExpired: 'claude-code'`
 and OpenCode gave the row no status, the row reads "Not signed in to Claude
-Code" and the card shows its "Sign in again" status. The card's name, "Claude
-Code login (claude auth login)", is the command to run. A refused OpenCode
+Code", names the command to run, and the card shows its "Sign in again"
+status. The hook also reads OpenCode's own status from the open chat's folder,
+where the check does run. A refused OpenCode
 Anthropic login (`'opencode'`) says nothing about this row, and neither does
 the verdict on the default Claude home when the provider sets its own
 `settings.configDir`; OpenCode's status there names the command for that home.
@@ -667,11 +668,29 @@ The verdict is the Claude reading the app already holds (Work Status Usage
 keeps it fresh); when it holds none, opening the page reads Claude usage once
 (`hooks/useQuotaReading.ts`).
 
-#### Why the row has no button that runs the command
+A signed-out row has a "Sign in again" button
+(`providers/ClaudeTerminalSignInButton.tsx`) that runs the command in a terminal
+in the open chat's folder. `GET /api/environment/claude-sign-in` writes the
+command, because only the server knows which Claude home the failed login used:
 
-The login belongs to the machine OpenCode runs on. With a remote or paired
-machine it is unclear which terminal a button would open, so the page names the
-command and the user runs it where OpenCode runs.
+- A home OpenCode names in its message (`settings.configDir`) is passed to the
+  server. Without one the server uses the `CLAUDE_CONFIG_DIR` it starts OpenCode
+  with.
+- The command sets or unsets `CLAUDE_CONFIG_DIR` itself, so user and project
+  variables of the terminal cannot send the sign-in to another home.
+- The server answers no command when OpenCode runs on another machine, when the
+  default home belongs to an OpenCode it did not start, or when the path cannot
+  be quoted. VS Code, paired machines and isolated spaces get no button either.
+  The row then keeps the written command.
+
+`claude auth login` needs no browser on the server. It prints a link and waits
+for a pasted code, so the browser can be on another device.
+
+When the command exits with 0, `recheckClaudeLogin` re-reads Claude usage. If
+OpenCode reported the status, it also connects the account anew and removes the
+old credential: OpenCode checks the login only then or when a chat fails, and
+the row would stay signed out. Connecting makes an account the active one, so
+the account that was in use is activated again afterwards.
 
 ### Policy-blocked MCP servers and skills
 
