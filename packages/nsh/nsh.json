@@ -109,7 +109,9 @@
             "/health",
             "/auth/session",
             "/api/session",
-            "/api/version"
+            "/api/version",
+            "/api/openchamber/scheduled-tasks/status",
+            "/api/openchamber/tunnel/status"
           ]
         },
         {

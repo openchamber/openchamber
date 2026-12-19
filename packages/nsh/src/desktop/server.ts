@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import type { UpdateIdleState } from "./idle-update";
 import type { DesktopValue } from "./shell";
-import { quitRiskMessage } from "./quit-risk";
+import { QuitRisk } from "./quit-risk";
 
 const startedSchema = z.object({ port: z.number().int().min(1).max(65535), warm: z.boolean() });
 const stateSchema = z.object({ phase: z.string(), portChanged: z.boolean(), revision: z.string() });
@@ -27,7 +27,8 @@ export class DesktopServerLink {
   });
   private watching = false;
   private stopping: Promise<void> | null = null;
-  private lastQuitRisk: string | null = null;
+  private readonly risk = new QuitRisk();
+  private url: string | null = null;
   private readonly onPortChanged: () => void;
   private readonly onNotification: (payload: ServerNotification) => void;
   private readonly onRequest: (method: ServerRequestMethod) => Promise<DesktopValue>;
@@ -51,7 +52,8 @@ export class DesktopServerLink {
       const started = startedSchema.parse(JSON.parse(raw));
       void this.watch();
       void this.pushFocus();
-      return { url: `http://127.0.0.1:${started.port}`, warm: started.warm };
+      this.url = `http://127.0.0.1:${started.port}`;
+      return { url: this.url, warm: started.warm };
     });
     this.announceStarted({ local: this.local });
     return this.local;
@@ -59,12 +61,8 @@ export class DesktopServerLink {
 
   async quitRisk(stopServer: boolean, updatePending: boolean): Promise<string | null> {
     if (!this.local || (!stopServer && !updatePending && DesktopServer.keepsRunningAfterQuit())) return null;
-    try {
-      this.lastQuitRisk = quitRiskMessage(await DesktopServer.quitRiskStatus());
-    } catch (error) {
-      console.warn("[desktop] could not refresh quit risk:", error);
-    }
-    return this.lastQuitRisk;
+    await this.risk.refresh(() => DesktopServer.quitRiskStatus(), this.url);
+    return this.risk.message();
   }
 
   end(updatePending: boolean): Promise<void> {
