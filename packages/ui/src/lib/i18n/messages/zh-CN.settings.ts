@@ -2308,6 +2308,7 @@ export const settingsDict = {
   'settings.notifications.page.events.questionLabel': '智能体提问',
   'settings.notifications.page.template.title': '通知模板',
   'settings.notifications.page.template.variablesLabel': '变量：',
+  'settings.notifications.page.template.machineNameInfo': '{machine_name} 是会话所在机器的名称，与侧边栏中显示的一致。这台电脑上的会话中它为空。',
   'settings.notifications.page.template.event.completion': '完成',
   'settings.notifications.page.template.event.subtask': '子智能体完成',
   'settings.notifications.page.template.event.error': '错误',

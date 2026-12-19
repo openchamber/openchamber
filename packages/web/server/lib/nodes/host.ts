@@ -775,6 +775,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
     request, openSocket, hostOf, want, open, isWanted, setControlConnected, acceptStatus, rereadProjects, keepRelayProjectsFresh, liveOf, demandStatus, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
+    nameOf: async (nodeId: string) => (isBlocked() ? '' : (await readKnown()).find((node) => node.id === nodeId)?.name ?? ''),
     isBlocked,
   };
 }

@@ -2308,6 +2308,7 @@ export const settingsDict = {
   'settings.notifications.page.events.questionLabel': '에이전트 질문',
   'settings.notifications.page.template.title': '알림 템플릿',
   'settings.notifications.page.template.variablesLabel': '변수:',
+  'settings.notifications.page.template.machineNameInfo': '{machine_name}은 세션이 실행되는 머신의 이름으로, 사이드바에 표시되는 이름과 같습니다. 이 컴퓨터의 세션에서는 비어 있습니다.',
   'settings.notifications.page.template.event.completion': '완료',
   'settings.notifications.page.template.event.subtask': '서브에이전트 완료',
   'settings.notifications.page.template.event.error': '오류',

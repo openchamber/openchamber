@@ -156,6 +156,7 @@ interface ActiveMachines {
   mergeSessionList: <Payload>(payload: Payload, limit?: number, machineId?: string) => Promise<Payload | unknown[] | MergedSessionList>;
   remoteFetch: (remoteKey: string) => ReturnType<ReturnType<typeof createSpaceFetch>> | null;
   projectNameOf: (remoteKey: string, directory: string) => Promise<string>;
+  machineNameOf: (remoteKey: string) => Promise<string>;
   gatePush: ReturnType<typeof createTurnPushGate>;
   machineWork: MachineWork;
   hubCallerOf: (req: IncomingMessage) => Promise<HubCaller | null>;
@@ -170,6 +171,7 @@ export const machineAwareHostLimit = (limit: number) => active?.hostPageLimit(li
 export const mergeMachineSessions = <Payload,>(payload: Payload, limit?: number, machineId?: string) => (active ? active.mergeSessionList(payload, limit, machineId) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
 export const nameMachineProject = (remoteKey: string, directory: string) => active?.projectNameOf(remoteKey, directory) ?? machineProjectName([], async () => [], directory);
+export const nameMachine = (remoteKey: string) => active?.machineNameOf(remoteKey) ?? Promise.resolve('');
 export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind, replyId: string | null) => (active ? active.gatePush(sessionId, remoteKey, stamp, kind, replyId) : pushNow);
 export const identifyHubCaller = (req: IncomingMessage) => active?.hubCallerOf(req) ?? Promise.resolve(null);
 export const machineOutbox = () => active?.outbox ?? null;
@@ -638,6 +640,10 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     projectNameOf: async (remoteKey, directory) => {
       const nodeId = nodeIdOfUpstreamKey(remoteKey);
       return machineProjectName(nodeId ? host.liveOf(nodeId).projects ?? [] : [], hubProjects.read, directory);
+    },
+    machineNameOf: async (remoteKey) => {
+      const nodeId = nodeIdOfUpstreamKey(remoteKey);
+      return nodeId ? host.nameOf(nodeId) : '';
     },
     gatePush,
     machineWork: { route: (action, input, contextDirectory, options, here) => machineWorkRouter.route(action, input, { contextSessionId: options.contextSessionId ?? null, contextDirectory: z.string().min(1).safeParse(contextDirectory).data ?? null }, here), reserveSlot },

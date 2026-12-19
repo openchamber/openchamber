@@ -2341,6 +2341,7 @@ export const settingsDict = {
   'settings.notifications.page.events.questionLabel': 'Agent 質問',
   'settings.notifications.page.template.title': '通知 Template',
   'settings.notifications.page.template.variablesLabel': '変数:',
+  'settings.notifications.page.template.machineNameInfo': '{machine_name} はセッションが動いているマシンの名前で、サイドバーに表示される名前と同じです。このコンピューター上のセッションでは空になります。',
   'settings.notifications.page.template.event.completion': 'completion',
   'settings.notifications.page.template.event.subtask': 'Subagent 完了',
   'settings.notifications.page.template.event.error': 'error',

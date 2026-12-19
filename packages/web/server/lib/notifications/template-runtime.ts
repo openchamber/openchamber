@@ -37,6 +37,7 @@ export interface NotificationTemplateSource {
   fetchImpl: SessionReadFetch;
   isSpace?: boolean;
   projectNameOf?: (directory: string) => Promise<string>;
+  machineNameOf?: () => Promise<string>;
 }
 
 export interface NotificationTemplateProject {
@@ -57,6 +58,7 @@ export interface NotificationTemplateVariableValues {
 
 export interface NotificationTemplateVariables extends NotificationTemplateVariableValues {
   project_name: string;
+  machine_name: string;
   worktree: string;
   branch: string;
   session_name: JsonValue;
@@ -384,6 +386,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     let branch = '';
     let worktreeDir = '';
     const machineProjectNameOf = template && !`${template.title}${template.message}`.includes('{project_name}') ? null : source.projectNameOf;
+    const machineNameOf = template && !`${template.title}${template.message}`.includes('{machine_name}') ? null : source.machineNameOf;
     let directory = '';
     if (isHost || machineProjectNameOf) {
       directory = isString(payload?.properties?.directory) ? payload.properties.directory.trim() : '';
@@ -437,6 +440,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
 
     return {
       project_name: formatProjectLabel(projectName),
+      machine_name: await machineNameOf?.().catch(() => '') ?? '',
       worktree: worktreeDir,
       branch: branch.trim(),
       session_name: sessionTitle,

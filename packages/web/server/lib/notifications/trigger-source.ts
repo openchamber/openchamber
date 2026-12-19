@@ -4,6 +4,7 @@ type TriggerSource = Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenC
   fetchImpl: SessionReadFetch;
   isSpace?: boolean;
   projectNameOf?: (directory: string) => Promise<string>;
+  machineNameOf?: () => Promise<string>;
 };
 
 export interface TriggerSourceDependencies extends Pick<TriggerSource, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> {
@@ -13,10 +14,11 @@ export interface TriggerSourceDependencies extends Pick<TriggerSource, 'buildOpe
   } | null;
   openRemoteFetch?: ((remoteKey: string) => TriggerSource['fetchImpl'] | null) | null;
   nameRemoteProject?: ((remoteKey: string, directory: string) => Promise<string>) | null;
+  nameRemoteMachine?: ((remoteKey: string) => Promise<string>) | null;
 }
 
 export const createTriggerSource = ({
-  buildOpenCodeUrl, getOpenCodeAuthHeaders, getSpacesHost = () => null, openRemoteFetch = null, nameRemoteProject = null,
+  buildOpenCodeUrl, getOpenCodeAuthHeaders, getSpacesHost = () => null, openRemoteFetch = null, nameRemoteProject = null, nameRemoteMachine = null,
 }: TriggerSourceDependencies) => {
   const hostSource: TriggerSource = { buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl: (...args) => fetch(...args) };
   const unreachableSpaceFetch = async () => { throw new Error('isolated spaces are off'); };
@@ -29,6 +31,7 @@ export const createTriggerSource = ({
       fetchImpl: (isMachine ? openRemoteFetch?.(spaceId) : getSpacesHost()?.openCodeFetchFor(spaceId)) ?? unreachableSpaceFetch,
       isSpace: true,
       ...(isMachine && nameRemoteProject && { projectNameOf: (directory: string) => nameRemoteProject(spaceId, directory) }),
+      ...(isMachine && nameRemoteMachine && { machineNameOf: () => nameRemoteMachine(spaceId) }),
     };
   };
   return { hostSource, sourceFor };

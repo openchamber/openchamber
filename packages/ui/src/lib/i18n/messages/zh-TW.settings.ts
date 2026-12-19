@@ -2175,6 +2175,7 @@ export const settingsDict = {
   'settings.notifications.page.events.questionLabel': 'Agent 提問',
   'settings.notifications.page.template.title': '通知模板',
   'settings.notifications.page.template.variablesLabel': '變數：',
+  'settings.notifications.page.template.machineNameInfo': '{machine_name} 是工作階段所在機器的名稱，與側邊欄顯示的相同。這台電腦上的工作階段中它為空白。',
   'settings.notifications.page.template.event.completion': '完成',
   'settings.notifications.page.template.event.subtask': 'Subagent 完成',
   'settings.notifications.page.template.event.error': '錯誤',

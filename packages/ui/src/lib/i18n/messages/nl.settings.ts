@@ -2332,6 +2332,7 @@ export const settingsDict = {
   'settings.notifications.page.events.questionLabel': 'Vragen van de agent',
   'settings.notifications.page.template.title': 'Meldingsjablonen',
   'settings.notifications.page.template.variablesLabel': 'Variabelen:',
+  'settings.notifications.page.template.machineNameInfo': '{machine_name} is de naam van de machine waarop een sessie draait, zoals de zijbalk die toont. Bij sessies op deze computer blijft het leeg.',
   'settings.notifications.page.template.event.completion': 'voltooiing',
   'settings.notifications.page.template.event.subtask': 'Voltooiing van de subagent',
   'settings.notifications.page.template.event.error': 'fout',

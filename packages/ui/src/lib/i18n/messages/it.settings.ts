@@ -2275,6 +2275,7 @@ export const settingsDict = {
   'settings.notifications.page.events.questionLabel': "Domande dell'agente",
   'settings.notifications.page.template.title': "Modelli di notifica",
   'settings.notifications.page.template.variablesLabel': "Variabili:",
+  'settings.notifications.page.template.machineNameInfo': '{machine_name} è il nome della macchina su cui gira una sessione, come appare nella barra laterale. Resta vuoto per le sessioni su questo computer.',
   'settings.notifications.page.template.event.completion': "completamento",
   'settings.notifications.page.template.event.subtask': "Completamento del subagente",
   'settings.notifications.page.template.event.error': "errore",

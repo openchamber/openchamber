@@ -178,6 +178,7 @@ describe('notification template project of the session', () => {
 
     expect(variables.project_name).toBe('opencode-claude');
     expect(variables.worktree).toBe('/work/opencode-claude');
+    expect(variables.machine_name).toBe('');
   });
 
   it('reads the session\'s project through the host source runtime.js passes', async () => {
@@ -322,6 +323,24 @@ describe('notification template project of the session', () => {
     expect(titled.project_name).toBe('Notes');
     expect(source.projectNameOf).toHaveBeenCalledTimes(1);
     expect(source.fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the machine name lookup when the event\'s template has no {machine_name}', async () => {
+    const runtime = createRuntime(settings);
+    const source = {
+      buildOpenCodeUrl: (path) => `http://space${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: vi.fn(async () => Response.json({ data: { id: 'ses_1', title: 'Fix login' } })),
+      isSpace: true,
+      machineNameOf: vi.fn(async () => 'Studio'),
+    };
+
+    const plain = await runtime.buildTemplateVariables(turnEnded, 'ses_1', source, { title: '{agent_name} is ready', message: '{last_message}' });
+    const titled = await runtime.buildTemplateVariables(turnEnded, 'ses_1', source, { title: '[{machine_name}] {session_name}', message: '' });
+
+    expect(plain.machine_name).toBe('');
+    expect(titled.machine_name).toBe('Studio');
+    expect(source.machineNameOf).toHaveBeenCalledTimes(1);
   });
 });
 
