@@ -3,7 +3,7 @@ import { Machines, Workspace } from "openchamber-native";
 import { sessions as liveSessions, status } from "../sources/desktop-data";
 import { bridgeI18n } from "./i18n-bridge";
 import { bridgeMachines } from "./machines-bridge";
-import { bridgeRunPromptActions } from "./native-session-actions";
+import { bridgeSessionActions } from "./native-session-actions";
 import { bridgeRuntimeAPIs } from "./runtime-apis-bridge";
 import { bridgeSessionEvents } from "./session-events-bridge";
 import { bridgeSessionMetadata } from "./session-metadata-bridge";
@@ -17,13 +17,13 @@ const settings = await Workspace.settings();
 const sessionMetadata = await Workspace.sessionMetadata();
 const themeRevision = await Workspace.themeRevision();
 const machineFeed = await Machines.feed();
-export function bridgePackagesUi({ runPrompts = false }: { runPrompts?: boolean } = {}): void {
+export function bridgePackagesUi(): void {
   bridgeI18n();
   bridgeRuntimeAPIs();
   bridgeThemes(themeRevision);
   const connected = () => status().state === "open";
   const runtime = bridgeSync({ sessions, live: liveSessions, directory: () => status().project, load: (directory) => Workspace.loadSessions(directory) });
-  if (runPrompts) bridgeRunPromptActions(runtime);
+  bridgeSessionActions(runtime);
   bridgeSettings(() => [projects(), settings()]);
   bridgeSessionMetadata(sessionMetadata);
   bridgeSessionEvents({ sessions, connected });

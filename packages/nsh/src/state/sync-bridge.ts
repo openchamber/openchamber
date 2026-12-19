@@ -7,6 +7,8 @@ import { opencodeClient } from "@/lib/opencode/client";
 import { ChildStoreManager, type DirectoryStore } from "@/sync/child-store";
 import { SessionMessageLoader } from "@/sync/session-message-loader";
 import { SyncContext, SyncRuntimeContext, type SyncRuntime, type SyncSystem } from "@/sync/sync-runtime-context";
+import { sendingSessions } from "../chat/pending-prompts";
+import { stagedReverts } from "../chat/staged-reverts";
 import { provide, provideToEveryHook, useHook } from "./hooks/use-hook";
 import { streamReconnects } from "./connection-bridge";
 import { getRuntimeKey } from "./runtime-switch";
@@ -78,6 +80,8 @@ function toSession(row: SessionRow, directory: string): Session {
   if (row.agent) session.agent = row.agent;
   const outcome = sessionOutcomeOf(row.outcome);
   if (outcome) session.outcome = outcome;
+  const revertedTo = untracked(stagedReverts).get(row.id);
+  if (revertedTo) session.revert = { messageID: revertedTo };
   return session;
 }
 
@@ -96,7 +100,7 @@ export const staleBusySessions: Accessor<ReadonlySet<string>> = staleBusy;
 
 const byId = (left: SessionRow, right: SessionRow) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 
-function withRow(existing: Session, fromRow: Session): Session {
+function withRow(existing: Session, { revert: _revert, ...fromRow }: Session): Session {
   const { parentID: _parent, agent: _agent, outcome: _outcome, ...kept } = existing;
   const { idle: _idle, viewed: _viewed, archived: _archived, ...keptTime } = existing.time;
   return { ...kept, ...fromRow, tokens: existing.tokens, time: { ...keptTime, ...fromRow.time } };
@@ -116,7 +120,7 @@ function mirror(childStores: ChildStoreManager, entry: DirectorySessions, known:
     const snapshotRow = snapshot?.rows.get(row.id);
     const held = snapshot && snapshotRow && sameRow(snapshotRow, row) && snapshotRow.busy === row.busy && snapshot.live.get(row.id) === liveBusy.get(row.id);
     const nativeBusy = liveBusy.get(row.id) ?? row.busy;
-    const streaming = streamingNow().has(row.id);
+    const streaming = streamingNow().has(row.id) || sendingSessions().has(row.id);
     const status = (streaming || (held ? snapshot.active.has(row.id) : nativeBusy)) ? BUSY : IDLE;
     if (held && nativeBusy && !snapshot.active.has(row.id) && !streaming) known.stale.add(row.id);
     else known.stale.delete(row.id);
@@ -154,9 +158,31 @@ function mirror(childStores: ChildStoreManager, entry: DirectorySessions, known:
   store.setState({ ...update, status: "complete", sessionListSource: "authoritative", sessionStatusReady: true });
 }
 
+function followStagedReverts(childStores: ChildStoreManager): void {
+  let known: ReadonlyMap<string, string> = new Map();
+  effect(() => {
+    const next = stagedReverts();
+    const changed = new Set([...known, ...next].flatMap(([id]) => (known.get(id) === next.get(id) ? [] : [id])));
+    known = next;
+    if (changed.size === 0) return;
+    untracked(() => {
+      for (const store of childStores.children.values()) {
+        const { session } = store.getState();
+        if (!session.some((item) => changed.has(item.id))) continue;
+        store.setState({ session: session.map((item) => {
+          if (!changed.has(item.id)) return item;
+          const messageID = next.get(item.id);
+          return { ...item, revert: messageID ? { messageID } : undefined };
+        }) });
+      }
+    });
+  });
+}
+
 export function bridgeSync(source: SyncSource): SyncRuntime {
   const childStores = new ChildStoreManager();
   childStores.configure({ onBootstrap: ({ directory }) => source.load(directory) });
+  followStagedReverts(childStores);
   const listeners = new Set<() => void>();
   const runtime: SyncRuntime = {
     childStores,
@@ -209,6 +235,7 @@ export function bridgeSync(source: SyncSource): SyncRuntime {
   effect(() => {
     const { entries } = source.sessions();
     void streamingNow();
+    void sendingSessions();
     const liveBusy = new Map(source.live().items.map((item) => [item.id, item.busy]));
     liveNow = liveBusy;
     untracked(() => {

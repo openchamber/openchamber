@@ -58,9 +58,16 @@ export type UnconfirmedSendServer = {
   deleteChatDirectory: (directory: string) => Promise<void>;
 };
 
+export type HostSendRecords = { storage: Storage; persistent: boolean };
+
+declare global {
+  var __OPENCHAMBER_HOST_SEND_RECORDS__: HostSendRecords | undefined;
+}
+
 const webLocks = (): LockManager | null => globalThis.navigator?.locks ?? null;
-const sharedAcrossPages = webLocks() !== null;
-const storage = sharedAcrossPages ? getSafeStorage() : getSafeSessionStorage();
+const hostRecords = globalThis.__OPENCHAMBER_HOST_SEND_RECORDS__ ?? null;
+const persistent = hostRecords ? hostRecords.persistent : webLocks() !== null;
+const storage = hostRecords?.storage ?? (persistent ? getSafeStorage() : getSafeSessionStorage());
 const randomPart = () => Math.random().toString(36).slice(2);
 const pageId = `${Date.now().toString(36)}-${randomPart()}`;
 const recoveredRuntimes = new Set<string>();
@@ -123,7 +130,7 @@ const livePages = async (): Promise<Set<string>> => {
 };
 
 export const trackPreparedChatFolder = (runtimeKey: string, directory: string): void => {
-  if (!sharedAcrossPages) return;
+  if (!persistent) return;
   holdPageLock();
   writeFolder({ id: `${pageId}-${randomPart()}`, pageId, runtimeKey, directory, seen: false });
 };
@@ -209,7 +216,7 @@ const keepForFolderCleanup = (record: UnconfirmedSend): void => {
 };
 
 const removeOrphanChatDirectory = async (directory: string, server: UnconfirmedSendServer): Promise<'settled' | 'unknown'> => {
-  if (!sharedAcrossPages) return 'settled';
+  if (!persistent) return 'settled';
   try {
     if (await server.hasSessionsIn(directory)) return 'settled';
     if (!server.isCurrent()) return 'unknown';

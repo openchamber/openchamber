@@ -4,23 +4,41 @@ import { mount, Text, View } from "nsh";
 
 import { useBtwStore } from "@/stores/useBtwStore";
 import { useConfigStore } from "@/stores/useConfigStore";
+import { useDirectoryStore } from "@/stores/useDirectoryStore";
+import { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
 import { useInputStore } from "@/sync/input-store";
 import { createInputHistoryIdentity, createInputHistorySubmission, selectInputHistoryEntries, useInputHistoryStore } from "@/stores/useInputHistoryStore";
 
 import { probe } from "../../harness/probe";
-import { btwActions } from "../../src/app/btw/btw-actions";
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
+import { btwActions } from "../../src/app/btw/btw-actions";
+import { btwPendingComposerKey } from "../../src/app/btw/btw-state";
 import { select, track } from "../../src/state/bind";
-import { bridgeI18n } from "../../src/state/i18n-bridge";
+import { catalogFor } from "./composer-context-catalog";
+import { installComposerContextProviders } from "./composer-context-providers";
 import { Button } from "../../src/ui/button";
 import { getRuntimeKey } from "../../src/state/runtime-switch";
+import { Toaster } from "../../src/ui/sonner";
+import { installComposerSync } from "./composer-sync";
 
 const SESSION = "ses_parent";
 const DIRECTORY = "/work/app";
 const FORK = "ses_fork";
 
-bridgeI18n();
-useConfigStore.setState({ providersLoaded: true, currentProviderId: "openchamber", currentModelId: "auto" });
+installComposerContextProviders();
+installComposerSync(DIRECTORY);
+const activateLiveCatalog = () => {
+  useConfigStore.setState({ ...catalogFor("live"), activeDirectoryKey: DIRECTORY, settingsDefaultsLoaded: true });
+};
+// The directory subscription can activate a catalog after the fixture has mounted.
+// There is no server to load it from in this app.
+useConfigStore.setState({
+  activateDirectory: async (directory) => {
+    if (directory === DIRECTORY) activateLiveCatalog();
+  },
+});
+useDirectoryStore.getState().setDirectory(DIRECTORY, { showOverlay: false });
+activateLiveCatalog();
 
 // The server's side of /btw: the fork starts at once (or fails once when asked), and promote and
 // destroy say they ran; what the composer hands them is recorded.
@@ -60,6 +78,13 @@ useInputHistoryStore.getState().appendSubmissions(createInputHistoryIdentity(get
 const forkHistory = () => selectInputHistoryEntries(track(useInputHistoryStore), createInputHistoryIdentity(getRuntimeKey(), DIRECTORY, "ses_fork"))
   .map((entry) => entry.text).join("|");
 
+const questionTarget = { directory: DIRECTORY, sessionKey: btwPendingComposerKey(SESSION) };
+const allDrafts = select(useInlineCommentDraftStore, (state) => state.drafts);
+const questionComments = () => {
+  allDrafts();
+  return useInlineCommentDraftStore.getState().getDrafts(questionTarget).length;
+};
+
 const panelOf = select(useBtwStore, (state) => state.byParent[SESSION]);
 const state = () => {
   const panel = panelOf();
@@ -80,7 +105,16 @@ mount(() => (
       label="Ask about selection"
       onPress={() => useInputStore.getState().requestBtwComposer({ parentSessionId: SESSION, text: "> quoted line" })}
     />
+    <Button
+      testID="comment-question"
+      label="Comment for the question"
+      onPress={() => useInlineCommentDraftStore.getState().addDraft(questionTarget, {
+        source: "file", fileLabel: "src/app.ts", startLine: 3, endLine: 5, code: "const answer = 41", language: "ts", text: "Rename this",
+      })}
+    />
+    <Text testID="question-comments">{`question comments ${questionComments()}`}</Text>
     <Text testID="fork-history">{`fork history ${forkHistory()}`}</Text>
     <Text testID="panel-state">{`panel ${state()}`}</Text>
+    <Toaster />
   </View>
 ));

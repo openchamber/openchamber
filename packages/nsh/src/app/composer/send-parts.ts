@@ -1,0 +1,34 @@
+import type { PromptAttachment } from "openchamber-native";
+
+import { useConfigStore } from "@/stores/useConfigStore";
+
+type ModelPair = { providerID: string; modelID: string };
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 0x2000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x2000));
+  }
+  return btoa(binary);
+}
+
+export function filePart(file: PromptAttachment) {
+  return {
+    type: "file" as const,
+    mime: file.mime,
+    filename: file.filename,
+    url: file.restoredUrl ?? `data:${file.mime};base64,${toBase64(file.bytes)}`,
+  };
+}
+
+export function splitModel(model: string | null): ModelPair | null {
+  const slash = model?.indexOf("/") ?? -1;
+  return model && slash > 0 ? { providerID: model.slice(0, slash), modelID: model.slice(slash + 1) } : null;
+}
+
+export function sendTarget(model: string | null): ModelPair | null {
+  const picked = splitModel(model);
+  if (picked) return picked;
+  const { currentProviderId, currentModelId } = useConfigStore.getState();
+  return currentProviderId && currentModelId ? { providerID: currentProviderId, modelID: currentModelId } : null;
+}

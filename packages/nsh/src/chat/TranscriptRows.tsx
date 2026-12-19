@@ -45,6 +45,7 @@ import { createPartSelection, liveSelectionMenuProps, type GuestSelectionActions
 import type { LiveUiBlocks } from "./live-ui-block";
 import { ChatPartText, type TranscriptTableExpansion } from "./part-text";
 import type { PromptContext } from "./message-contexts";
+import { pendingPromptText } from "./pending-prompts";
 import { activityLabels, foldTitle, readToolState } from "./activity-summary";
 import type { Row, Summary } from "./rows";
 import { FooterChangedFiles } from "./FooterChangedFiles";
@@ -263,7 +264,11 @@ export function UserRow(props: {
           >
             <View class="shrink-0" onLayout={({ bounds }) => measure(bounds.size.height)}>
               <Each of={props.row().partIds} key={(partId) => partId}>
-                {(partId) => <ChatPartText partId={partId()} variant="user" search={props.search} clip={() => (collapsed() ? textBox : undefined)} />}
+                {(partId) => (
+                  <If when={pendingPromptText(partId())} else={<ChatPartText partId={partId()} variant="user" search={props.search} clip={() => (collapsed() ? textBox : undefined)} />}>
+                    {(text) => <Text testID={id("pending")} class={`text-foreground ${phoneSurface() ? "text-[16px] leading-[26px]" : "text-[14px] leading-[24px]"}`}>{text()}</Text>}
+                  </If>
+                )}
               </Each>
             </View>
           </View>

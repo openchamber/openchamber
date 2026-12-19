@@ -1,4 +1,4 @@
-import { getChatDraftIdentityKey, readChatDraftClaimingFolderDraft, subscribeChatDraftDeletion, writeChatDraft, type ChatDraftIdentity } from "@/lib/chatDraftPersistence";
+import { getChatDraftIdentityKey, readChatDraft, readChatDraftClaimingFolderDraft, subscribeChatDraftDeletion, writeChatDraft, type ChatDraftIdentity } from "@/lib/chatDraftPersistence";
 import { isMentionEntryInText } from "@/components/chat/composer/language/mentions";
 import { signal, untracked } from "nsh";
 
@@ -89,6 +89,11 @@ export function createLiveDrafts() {
     }
   });
   const errors = signal<ReadonlyMap<string, string>>(new Map());
+  const returns = signal<ReadonlyMap<string, number>>(new Map());
+  const noteReturn = (session: string) => {
+    const counts = untracked(returns);
+    returns.set(new Map(counts).set(session, (counts.get(session) ?? 0) + 1));
+  };
   const sending = signal<ReadonlyMap<string, { token: number; scope: string; owner: string }>>(new Map());
   let nextToken = 0;
   const settled = (session: string, token: number): void => {
@@ -164,12 +169,30 @@ export function createLiveDrafts() {
     },
     settled,
     restore,
-    failed(session: string, message: LiveDraft, error: string, token: number, owner = session): LiveDraft | null {
+    failed(session: string, message: LiveDraft, error: string | null, token: number, owner = session): LiveDraft | null {
       const draft = restore(session, message, token, owner);
       if (!draft) return null;
-      errors.set(new Map(untracked(errors)).set(session, error));
+      if (error !== null) errors.set(new Map(untracked(errors)).set(session, error));
+      noteReturn(session);
       settled(owner, token);
       return draft;
+    },
+    recover(identity: ChatDraftIdentity, text: string, confirmedMentions: Iterable<string>): void {
+      const identityKey = getChatDraftIdentityKey(identity);
+      const open = [...identities].find(([, bound]) => getChatDraftIdentityKey(bound) === identityKey)?.[0];
+      const incoming = { text, confirmedMentions: [...confirmedMentions], attachments: [] };
+      if (open !== undefined) {
+        drafts.set(open, merge(drafts.get(open) ?? empty(), incoming));
+        persist(open);
+        noteReturn(open);
+        return;
+      }
+      const saved = readChatDraft(identity);
+      const draft = merge({ text: saved.text, confirmedMentions: [...saved.confirmedMentions], attachments: [] }, incoming);
+      writeChatDraft(identity, draft.text, draft.confirmedMentions ?? []);
+    },
+    returned(session: string): number {
+      return returns().get(session) ?? 0;
     },
     error(session: string): string | null {
       return errors().get(session) ?? null;

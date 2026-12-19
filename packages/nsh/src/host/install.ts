@@ -2,6 +2,7 @@ import "./locale";
 import "./storage";
 import "./indexeddb";
 import "./navigator";
+import "./send-records";
 import "./collator";
 import "./buffer";
 import "./compression";

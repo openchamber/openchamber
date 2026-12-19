@@ -2,6 +2,8 @@ import { batch, computed, effect, signal, untracked } from "nsh";
 import type { ReadonlyListSource } from "nsh";
 import { Transcript as NativeTranscript, type MessageShell, type SessionShell, type TranscriptChange } from "openchamber-native";
 
+import { dropPendingPrompt, notePendingPromptDrawn, notePendingPromptsHidden, pendingPrompts } from "../chat/pending-prompts";
+import { setStagedRevert } from "../chat/staged-reverts";
 import { findUnreadReply, type RowAnchor } from "../chat/open-position";
 import { promptPreviewsOf, samePromptPreviews, type PromptPreview } from "../chat/prompt-previews";
 import { carryingTurn, reuseRows, splitTurns, turnRows, type Row, type Turn } from "../chat/rows";
@@ -259,7 +261,34 @@ export function createTranscriptStore(source: TranscriptSource) {
     return turn.id;
   };
 
-  const apply = (changes: TranscriptChange[]) => batch(() => applyChanges(changes));
+  const unechoed = new Map<string, MessageShell>();
+  const placePending = () => {
+    const id = session()?.id;
+    const waiting = pendingPrompts().filter((prompt) => prompt.sessionId === id);
+    const kept = new Set(waiting.map((prompt) => prompt.message.id));
+    const changes: TranscriptChange[] = [];
+    for (const [messageId, shell] of unechoed) {
+      if (kept.has(messageId)) continue;
+      unechoed.delete(messageId);
+      if (messages[index.get(messageId) ?? -1] === shell) changes.push({ kind: "removed", message: shell });
+    }
+    for (const { message } of waiting) {
+      const at = index.get(message.id);
+      if (at !== undefined) {
+        if (messages[at] !== unechoed.get(message.id)) dropPendingPrompt(message.id);
+        continue;
+      }
+      unechoed.set(message.id, message);
+      notePendingPromptDrawn(message.id);
+      changes.push({ kind: "message", message });
+    }
+    if (changes.length > 0) applyChanges(changes);
+  };
+
+  const apply = (changes: TranscriptChange[]) => batch(() => {
+    applyChanges(changes);
+    if (pendingPrompts().length > 0) placePending();
+  });
 
   const applyChanges = (changes: TranscriptChange[]) => {
     const dirty = new Set<string>();
@@ -343,7 +372,14 @@ export function createTranscriptStore(source: TranscriptSource) {
 
   let stop: (() => void) | null = null;
 
+  const hidePending = () => {
+    const shown = [...unechoed.keys()];
+    unechoed.clear();
+    notePendingPromptsHidden(shown);
+  };
+
   const openSnapshot = (initiallyOpen: Iterable<string> = []) => {
+    hidePending();
     const opened = source.open();
     session.set(opened);
     serverActive.set(null);
@@ -359,7 +395,19 @@ export function createTranscriptStore(source: TranscriptSource) {
     closed.set(new Set());
     groupAll.set(new Set([...initial].filter((key) => key.startsWith("g:"))));
     rebuildAll(true);
+    placePending();
   };
+
+  effect(() => {
+    pendingPrompts();
+    if (stop) untracked(() => batch(placePending));
+  });
+
+  effect(() => {
+    const id = session()?.id;
+    const messageId = revert()?.messageId ?? null;
+    if (id) untracked(() => setStagedRevert(id, messageId));
+  });
 
   const followChanges = () => {
     stop?.();
@@ -517,6 +565,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     dispose() {
       stop?.();
       stop = null;
+      hidePending();
     },
   };
 }

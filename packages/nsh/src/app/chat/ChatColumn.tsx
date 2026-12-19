@@ -29,6 +29,7 @@ import {
   UNREAD_REPLY_TOP_GAP,
 } from "../../chat/open-position";
 import { createMessageContexts } from "../../chat/message-contexts";
+import { sendingSessions } from "../../chat/pending-prompts";
 import { isLinkIdentifier, subscribeMessageFocus } from "../../chat/message-focus";
 import { useProjectContextStore } from "../../chat/project-context";
 import { TAIL_RESERVE, Transcript, type TranscriptView } from "../../chat/Transcript";
@@ -90,6 +91,7 @@ export type ChatComposerInput = {
   send: (message: TranscriptMessage) => Promise<void>;
   /** The open floating panel over the composer (the history search or the btw panel) and how far it reaches above it, or null when none shows. */
   onFloatingPanelClearance: (clearance: FloatingPanelClearance | null) => void;
+  revertRow: () => JSX.Element;
 };
 
 export type ChatColumnProps = {
@@ -758,6 +760,21 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       return sessionId ? transcript.send(sessionId, message) : Promise.reject(new Error("No session is open"));
     },
     onFloatingPanelClearance: panelClearance.set,
+    revertRow: () => {
+      const staged = transcript.revert();
+      if (!staged || !props.sessionId || sendingSessions().has(props.sessionId) || !data.messageActions?.restore) return null;
+      return <RevertedMessagesStrip
+        sessionId={props.sessionId}
+        revertMessageID={staged.messageId}
+        items={staged.prompts.length ? staged.prompts : [{ id: staged.messageId }]}
+        restoring={reverting()}
+        clearStagedRevert={async () => {
+          const scope = actionScope();
+          if (scope) await scope.actions.restore?.(scope.sessionId, scope.directory, scope.isCurrent);
+        }}
+        testID={part("reverted")}
+      />;
+    },
   };
 
   return (
@@ -835,26 +852,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               attachComposerSlot={(node) => {
                 composer = node;
               }}
-              renderChatInput={props.renderComposer ? () => (
-                <>
-                  {() => {
-                    const staged = transcript.revert();
-                    if (!staged || !props.sessionId || !data.messageActions?.restore) return null;
-                    return <RevertedMessagesStrip
-                      sessionId={props.sessionId}
-                      revertMessageID={staged.messageId}
-                      items={staged.prompts.length ? staged.prompts : [{ id: staged.messageId }]}
-                      restoring={reverting()}
-                      clearStagedRevert={async () => {
-                        const scope = actionScope();
-                        if (scope) await scope.actions.restore?.(scope.sessionId, scope.directory, scope.isCurrent);
-                      }}
-                      testID={part("reverted")}
-                    />;
-                  }}
-                  {props.renderComposer?.(composerInput)}
-                </>
-              ) : undefined}
+              renderChatInput={props.renderComposer ? () => props.renderComposer?.(composerInput) : undefined}
               floatingComposer={!expandedInput()}
               floatingPanelClearance={panelClearance()?.clearance ?? 0}
               onLayout={({ bounds }) => composerInset.set(Math.round(bounds.size.height))}

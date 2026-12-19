@@ -14,6 +14,12 @@ function safeModuleError(error: unknown): string {
   return "The desktop module failed to load.";
 }
 
+async function afterSavedState<Module>(load: () => Promise<Module>): Promise<Module> {
+  const { storageReady } = await import("./src/state/storage");
+  await storageReady;
+  return load();
+}
+
 const macos = platform.os === "macos";
 const earlyDesktop = platform.os === "windows" || platform.os === "linux";
 const background = earlyDesktop && DesktopServer.backgroundLaunchRequested();
@@ -40,7 +46,7 @@ if (macos || (earlyDesktop && !background)) {
         failure.set(message);
       }, timeoutSeconds * 1000);
       try {
-        const module = await import("./AppContent");
+        const module = await afterSavedState(() => import("./AppContent"));
         if (!failure()) {
           app.set(module);
           console.info("[startup] Desktop shell loaded");
@@ -98,5 +104,5 @@ if (macos || (earlyDesktop && !background)) {
     requestAnimationFrame(() => requestAnimationFrame(start));
   }
 } else {
-  void import("./App").catch((error: unknown) => console.error("[startup] App failed to load", error));
+  void afterSavedState(() => import("./App")).catch((error: unknown) => console.error("[startup] App failed to load", error));
 }

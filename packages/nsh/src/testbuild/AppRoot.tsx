@@ -74,7 +74,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
     const timer = setTimeout(() => chromeReady.set(true), 5_000);
     return () => clearTimeout(timer);
   });
-  bridgePackagesUi({ runPrompts: true });
+  bridgePackagesUi();
   if (!panelPage) useHook(useTerminalSessionKeepalive);
   installPluginPaneHost();
   followFilesystemHome();
@@ -279,7 +279,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
         onFirstTranscriptFrame={() => chromeReady.set(true)}
         renderComposer={(input) => <ComposerHost sessionId={input.sessionId()} directory={input.directory() ?? ""} draft={false} btw
           sessionWorking={input.working} scrollToBottomOnSend={input.scrollToBottomOnSend}
-          onFloatingPanelClearance={input.onFloatingPanelClearance} />}
+          onFloatingPanelClearance={input.onFloatingPanelClearance} revertRow={input.revertRow} />}
       />
     ));
 

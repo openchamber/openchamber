@@ -5,10 +5,20 @@ import type { UnconfirmedSend, UnconfirmedSendServer } from './unconfirmedSends'
 import { getSafeSessionStorage, getSafeStorage, listStorageKeys } from '@/stores/utils/safeStorage';
 
 const heldLocks = new Set<string>();
+const lockQueue = new Map<string, Promise<void>>();
 const fakeLocks = {
-  request: <T>(name: string, callback: () => T | Promise<T>): Promise<T> => {
+  request: async <T>(name: string, callback: () => T | Promise<T>): Promise<T> => {
+    const before = lockQueue.get(name);
+    let release = () => {};
+    lockQueue.set(name, new Promise<void>((resolve) => { release = resolve; }));
+    await before;
     heldLocks.add(name);
-    return Promise.resolve(callback()).finally(() => heldLocks.delete(name));
+    try {
+      return await callback();
+    } finally {
+      heldLocks.delete(name);
+      release();
+    }
   },
   query: async () => ({ held: [...heldLocks].map((name) => ({ name })) }),
 };
@@ -23,7 +33,16 @@ const {
   trackUnconfirmedSend,
 } = await import('./unconfirmedSends');
 
+const secondTab: typeof import('./unconfirmedSends') = await import(`./unconfirmedSends?second-tab=${Date.now()}`);
+
 const storage = getSafeStorage();
+// An app whose one runtime serves every window keeps the records itself and has no locks.
+const hostStorage = getSafeSessionStorage();
+globalThis.__OPENCHAMBER_HOST_SEND_RECORDS__ = { storage: hostStorage, persistent: true };
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { ...globalThis.navigator, locks: undefined } });
+const inHost: typeof import('./unconfirmedSends') = await import(`./unconfirmedSends?host=${Date.now()}`);
+globalThis.__OPENCHAMBER_HOST_SEND_RECORDS__ = undefined;
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { ...globalThis.navigator, locks: fakeLocks } });
 let runtimeCounter = 0;
 
 const nextRuntime = () => `runtime-${runtimeCounter += 1}`;
@@ -106,6 +125,50 @@ describe('unconfirmedSends', () => {
 
     expect([...restored]).toEqual([{ target: { runtimeKey: runtime, directory: '/repo', sessionId: 'ses_existing' }, text: 'the prompt', mentions: ['src/a.ts'] }]);
     expect(calls).toEqual([]);
+  });
+
+  test('two tabs that start together restore a closed tab\'s send once', async () => {
+    const runtime = nextRuntime();
+    store(record(runtime, { left: true, messageId: 'msg_1' }));
+    const { server } = fakeServer({ messages: [] });
+    const restored: string[] = [];
+    const composer = { shown: () => null, restore: (_target: ChatDraftIdentity, text: string) => { restored.push(text); }, discardDraft: () => undefined };
+
+    await Promise.all([recoverUnconfirmedSends(runtime, composer, server), secondTab.recoverUnconfirmedSends(runtime, composer, server)]);
+
+    expect(restored).toEqual(['the prompt']);
+    expect(keys()).toEqual([]);
+  });
+
+  test('a tab that starts while another one sends leaves that send alone', async () => {
+    const runtime = nextRuntime();
+    const sending = trackUnconfirmedSend({
+      identity: { runtimeKey: runtime, directory: '/repo', sessionId: 'ses_existing' }, text: 'on its way', confirmedMentions: [], attachmentNames: [],
+    });
+    const restored: string[] = [];
+    await secondTab.recoverUnconfirmedSends(runtime, {
+      shown: () => null, restore: (_target, text) => { restored.push(text); }, discardDraft: () => undefined,
+    }, fakeServer().server);
+
+    expect(restored).toEqual([]);
+    expect(keys()).toHaveLength(1);
+    sending.settle();
+    expect(keys()).toEqual([]);
+  });
+
+  test('a host that keeps the records itself recovers an earlier run and cleans up its folder', async () => {
+    const runtime = nextRuntime();
+    const key = `${UNCONFIRMED_SEND_KEY_PREFIX}earlier-run`;
+    const identity = { runtimeKey: runtime, directory: '/chats', sessionId: null };
+    hostStorage.setItem(key, JSON.stringify(record(runtime, {
+      id: 'earlier-run', identity, sessionId: 'ses_never', chatDirectory: '/chats/new', textReturned: true, orphanSeen: true,
+    })));
+    const { server, deleted } = fakeServer();
+
+    await inHost.recoverUnconfirmedSends(runtime, { shown: () => null, restore: () => undefined, discardDraft: () => undefined }, server);
+
+    expect(deleted).toEqual(['/chats/new']);
+    expect(hostStorage.getItem(key)).toBeNull();
   });
 
   test('a send the server has is dropped, so it cannot go out twice', async () => {

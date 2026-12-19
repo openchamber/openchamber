@@ -1,5 +1,6 @@
 import { cleanup, colorScheme, computed, effect, keyboardFrame, keymap, platform, signal, untracked, Text, View, type Accessor } from "nsh";
 import { draftSessionMetadata } from "@/sync/draft-session-metadata";
+import type { JSX } from "nsh";
 import { Data } from "openchamber-native";
 import { phoneSurface } from "../../host/phone-surface";
 import { createMobileComposerShell } from "../../mobile/composer-shell";
@@ -44,13 +45,13 @@ import { setComposerKeyRedirect } from "./composer-key-redirect";
 import { useInlineCommentDraftStore, type InlineCommentDraft, type InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { useInputStore } from "@/sync/input-store";
-import { waitForPendingRevert } from "@/sync/session-actions";
+import { commitStagedRevert, waitForConnectionOrThrow, waitForPendingRevert } from "@/sync/session-actions";
+import { stopPendingResends } from "@/lib/opencode/prompt-resend";
+import { descendingId } from "@/lib/opencode/ids";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { parseSlashCommand } from "@/components/chat/composer/submit/slashCommands";
 import { createComposerSubmitErrorMessage } from "@/components/chat/composer/input/createComposerSubmitErrorMessage";
-import { toJsonRecord } from "@/lib/opencode/json";
-import { btwModelAvailability, resolveBtwSelection, useBtwStore } from "@/stores/useBtwStore";
-import { selectAutoReady, useRoutingStore } from "@/stores/useRoutingStore";
+import { useBtwStore } from "@/stores/useBtwStore";
 import { useSessionGoalArmStore } from "@/stores/useSessionGoalArmStore";
 import { useSelectionStore } from "@/sync/selection-store";
 import { useContextStore } from "@/stores/contextStore";
@@ -61,7 +62,7 @@ import { livePermissionActions, pendingPermissions } from "../../chat/contracts/
 import { BTW_BOUNDARY_INSTRUCTION } from "@/lib/btw";
 import { LiveBtwBody } from "../btw/LiveBtwBody";
 import { permissionRequestOf } from "../btw/btw-requests";
-import { btwActions, type BtwPicks } from "../btw/btw-actions";
+import { btwActions } from "../btw/btw-actions";
 import { btwHoldsDock, btwPendingComposerKey, createBtwPanelState, forgetStartedFork, holdActiveBtwComposer, noteStartedFork } from "../btw/btw-state";
 import type { FloatingPanelClearance } from "../../ui/composer-floating-panel";
 import { useProjectsInSidebarOrder } from "../../ported/components/session/sidebar/list/useProjectsInSidebarOrder";
@@ -85,13 +86,18 @@ import { ComposerContextRows } from "../../ui/composer-context-rows";
 import { ComposerStatusStrip } from "../../ui/composer-status-strip";
 import { SessionGoalRow } from "../../ui/session-goal-row";
 import { localStorageState, pendingStorageWrites, recoverStorage, subscribeStorageState } from "../../state/storage";
-import { flushDeferredStorage } from "@/stores/utils/safeStorage";
 import { toast } from "../../ui/toast";
 import { useComposerAbortEscape } from "../../ported/hooks/useComposerAbortEscape";
 import { selectConfigAgentsForDirectory, useConfigStore } from "@/stores/useConfigStore";
 import { renderComposerForm } from "../../ui/render-composer-form";
 import { createComposerAutocomplete } from "./composer-autocomplete";
-import { sendSlashCommand } from "./slash-command-send";
+import { deliverMessage } from "./deliver-message";
+import { createBtwSelection, picksOfBtw } from "./btw-selection";
+import { createMissingAttachments } from "./missing-attachments";
+import { flushOnLeaving } from "./flush-on-leaving";
+import { reportSendFailure } from "./send-failure";
+import { createSessionFolder } from "./session-folder";
+import { recoverInterruptedSends, trackSend } from "./unconfirmed-sends";
 import { SharedTrustConfirmDialog } from "../../ui/shared-trust-confirm-dialog";
 import { MobileAgentButton } from "../../ui/mobile-agent-button";
 import { MobileEffortButton } from "../../ui/mobile-effort-button";
@@ -116,7 +122,7 @@ import { createDraftTargetState } from "./draft-target-state";
 import { createComposerPromptHistory } from "./prompt-history";
 import { prepareMentionAttachments } from "./mention-attachments";
 import { removeReceivedPageReference } from "./received-page-context";
-import { deliverWithContext, moveComposerContext, takeComposerContext } from "./composer-context";
+import { contextItems, moveComposerContext, takeComposerContext } from "./composer-context";
 import { createComposerDictationTrigger } from "./dictation-trigger";
 import { createModelPickerHost } from "./model-picker-host";
 import { createParallelRun } from "./parallel-run";
@@ -152,6 +158,7 @@ export type ComposerHostProps = {
   btw?: boolean;
   /** How far the open floating panel (the history search or the btw panel) reaches above the composer, for the column's fade, tail and riders. */
   onFloatingPanelClearance?: (clearance: FloatingPanelClearance | null) => void;
+  revertRow?: () => JSX.Element;
   testID?: string;
 };
 
@@ -168,7 +175,6 @@ const failure = (error: unknown): string => {
 };
 /** React's getSubmitErrorMessage for a /btw question that could not start its fork. */
 const btwFailure = (error: unknown): string => createComposerSubmitErrorMessage(translateUi)(error, t("chat.btw.toast.createFailed"));
-const splitPick = (model: { providerId: string; modelId: string } | null) => (model ? `${model.providerId}/${model.modelId}` : null);
 
 type RootBranch = { path: string; branch: string } | null;
 
@@ -180,10 +186,9 @@ type RootBranch = { path: string; branch: string } | null;
  * live editor (`Composer` in its bare mode: text, attachments, drops, pastes, completions) and
  * React's footer (attachments menu, permission and goal buttons, model picker list, effort and
  * agent, Send). The permission control is React's (`permission-control.ts`): it cycles the draft's
- * mode and shows an open session's mode without changing it. Sends with `Data.prompt`, with the
+ * mode and shows an open session's mode without changing it. Sends with React's own send (`prompt-send.ts`), with the
  * agent, model and effort picked in the footer, creating a session for a new draft. Keeps each
- * session's unsent draft and restores it with the error, as React does, when the server refuses a
- * message.
+ * session's unsent draft and restores it, as React does, when the server refuses a message.
  *
  * Not drawn from data yet (React's empty or disabled state instead): Stop (no native abort), the
  * follow-up queue (Send waits while a turn runs), cycling an open session's permission mode, the
@@ -307,10 +312,13 @@ export function ComposerHost(props: ComposerHostProps) {
 
   const draftDirectory = () => newDraft().target === "chat" ? NEW_CHAT_DRAFT_DIRECTORY
     : newDraft().bootstrapPendingDirectory ?? newDraft().directoryOverride ?? targetDirectory();
+  const composerSession = () => props.draft ? resolveWorkDraftComposerKey(newDraft()) : btwActive() ? btwComposerId() : props.sessionId ?? null;
+  const draftIdentity = () => createChatDraftIdentity(getRuntimeKey(), props.draft ? draftDirectory() : targetDirectory(), composerSession());
   const key = () => props.draft
     ? folderDraftKey(draftDirectory(), resolveWorkDraftComposerKey(newDraft()))
     : btwActive() ? sessionKey(btwComposerId() ?? "")
     : props.sessionId ? sessionKey(props.sessionId) : "";
+  const sessionFolder = createSessionFolder(() => (props.draft ? null : props.directory || null));
   const starting = () => props.draft && (drafts.isSending(draftSendKey(newDraft().draftId)) || drafts.isSending(key()));
   const completedWorktree = computed(() => desktopDraft() && newDraft().bootstrapPendingDirectory ? targetDirectory() : null);
   const latestReply = createLatestReplyChoice(() => (props.draft || btwActive() ? null : props.sessionId ?? null));
@@ -379,6 +387,7 @@ export function ComposerHost(props: ComposerHostProps) {
   // Send, Enter and the starters wait for a model the catalog holds (choices.modelReady), as
   // React's submit refuses a message without one.
   const blocked = () => {
+    if (chatActionUnavailable()) return true;
     if (!choices.modelReady()) return true;
     if (props.draft) {
       const directory = targetDirectory();
@@ -397,7 +406,6 @@ export function ComposerHost(props: ComposerHostProps) {
   const show = (id: string) => {
     if (key() !== id) return;
     composer?.setDraft(drafts.draft(id));
-    composer?.setNotice(drafts.error(id));
     // React's immediateBtwSubmitRef: `/btw <question>` sends the question once its composer shows it.
     const immediate = btwImmediate;
     btwImmediate = null;
@@ -422,7 +430,7 @@ export function ComposerHost(props: ComposerHostProps) {
     const chat = chatDraftId() !== null;
     const runtimeKey = getRuntimeKey();
     const directory = props.draft ? draftDirectory() : targetDirectory();
-    const session = props.draft ? resolveWorkDraftComposerKey(newDraft()) : btwActive() ? btwComposerId() : props.sessionId ?? null;
+    const session = composerSession();
     const previous = shown;
     shown = { id, draftId, runtimeKey, directory };
     untracked(() => {
@@ -448,34 +456,21 @@ export function ComposerHost(props: ComposerHostProps) {
     });
   });
   cleanup(drafts.onDelete((id) => { if (id === shown?.id) show(id); }));
-  const flushShown = () => {
-    if (shown) drafts.flush(shown.id);
-    flushDeferredStorage();
-  };
-  const visibilityChanged = () => {
-    if (document.hidden) flushShown();
-    else if (!localStorageState().durable) void recoverStorage();
-  };
-  if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", visibilityChanged);
-    document.addEventListener("freeze", flushShown);
-    cleanup(() => {
-      document.removeEventListener("visibilitychange", visibilityChanged);
-      document.removeEventListener("freeze", flushShown);
-    });
-  }
-  if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", flushShown);
-    window.addEventListener("openchamber:flush-persisted-state", flushShown);
-    cleanup(() => {
-      window.removeEventListener("pagehide", flushShown);
-      window.removeEventListener("openchamber:flush-persisted-state", flushShown);
-    });
-  }
-  cleanup(flushShown);
-  const sendError = computed(() => drafts.error(key()));
+  flushOnLeaving(() => { if (shown) drafts.flush(shown.id); });
+  const returned = computed(() => `${key()}\n${drafts.returned(key())}`);
+  const missingAttachments = createMissingAttachments({ identity: draftIdentity, attached: () => drafts.draft(key()).attachments.map((file) => file.filename), returned });
+  let seenReturns = "";
   effect(() => {
-    if (sendError() !== null) untracked(() => show(key()));
+    const current = returned();
+    const id = key();
+    const again = seenReturns.startsWith(`${id}\n`) && current !== seenReturns;
+    seenReturns = current;
+    if (again) untracked(() => show(id));
+  });
+
+  effect(() => {
+    const runtimeKey = getRuntimeKey();
+    untracked(() => recoverInterruptedSends(runtimeKey, { shown: () => untracked(draftIdentity), restore: drafts.recover }));
   });
 
   const guestRouteFor = (text: string) => IS_MOBILE || btwActive()
@@ -565,14 +560,16 @@ export function ComposerHost(props: ComposerHostProps) {
     const picks = pendingWorktree ? null
       : !automaticPicksReady && (!completedDirectory || defaultsCatalogReady()) ? explicitDraftPicks()
         : completedDirectory ? choices.worktreePicks(completedDirectory) : choices.picks(null);
+    const unconfirmedIdentity = draftIdentity();
     const token = drafts.sent(draftKey, sendKey);
     if (token === null) return false;
+    const unconfirmed = trackSend(unconfirmedIdentity, message);
     const draftTarget = untracked(inlineTarget);
     const sentReferenceTarget = untracked(referenceTarget);
-    const context = takeComposerContext(draftTarget, sentReferenceTarget, shellSend ? "" : message.text);
+    const context = shellSend ? takeComposerContext(null) : takeComposerContext(draftTarget, sentReferenceTarget, message.text);
     const sameRuntime = captureRuntimeInstance();
     const base = getRuntimeApiBaseUrl();
-    const goal = takeArmedGoal(message.text, () => sameRuntime() && getRuntimeApiBaseUrl() === base);
+    const goal = shellSend ? null : takeArmedGoal(message.text, () => sameRuntime() && getRuntimeApiBaseUrl() === base);
     const stillOwnsDraft = () => {
       const current = useSessionUIStore.getState().newSessionDraft;
       return sameRuntime() && current.open && current.draftId === sentDraft.draftId;
@@ -637,42 +634,44 @@ export function ComposerHost(props: ComposerHostProps) {
         if (!sameRuntime()) throw new Error();
         const selection = picks ?? await pendingWorktreePicks(resolved, () => stillOwnsDraft() && targetDirectory() === resolved);
         if (!sameRuntime()) throw new Error();
+        await waitForConnectionOrThrow();
+        if (!sameRuntime()) throw new Error();
         const metadata = withDraftPermissionMode(draftSessionMetadata(sentDraft), traitsOf(resolved).isolated, sentDraft.permissionMode);
         creating = true;
-        const { id } = await opencodeClient.createSession({ metadata }, resolved);
+        const mintedId = descendingId("ses");
+        unconfirmed?.progress.sessionMinted(mintedId, sentDraft.target === "chat" ? resolved : null);
+        const { id } = await opencodeClient.createSession({ id: mintedId, metadata }, resolved).catch((error: Error) => {
+          console.error("[composer] session creation failed", error);
+          throw new Error("Failed to create session");
+        });
         created = { id, directory: resolved };
         if (!sameRuntime()) throw new Error();
         Data.registerSession(id, resolved);
         if (!shellSend) promptHistory.record(context.runtimeKey, id, resolved, message.text, message.attachments);
-        await deliverWithContext({
-          context,
-          sessionId: id,
-          directory: resolved,
-          prompt: async () => {
-            if (!sameRuntime() || getRuntimeApiBaseUrl() !== base) throw new Error();
-            if (shellSend) {
-              await opencodeClient.shellSession({ runtimeKey: context.runtimeKey, sessionId: id, directory: resolved, command: message.text });
-              if (sameRuntime()) composerMode.set("normal");
-              return undefined;
-            }
-            if (goal) await goal.save(id, resolved);
-            if (!sameRuntime() || getRuntimeApiBaseUrl() !== base) throw new Error();
-            const current = () => sameRuntime() && getRuntimeApiBaseUrl() === base;
-            const sent = await sendSlashCommand({ runtimeKey: context.runtimeKey, isCurrent: current, sessionId: id, directory: resolved, text: message.text, files, agent: selection.agent, model: selection.model, variant: selection.variant, synthetic: goal?.synthetic ?? null });
-            if (sent) return undefined;
-            if (!current()) throw new Error();
-            return Data.prompt(id, message.text, files, selection.agent, selection.model, selection.variant, goal?.synthetic ?? null);
-          },
-        });
+        const current = () => sameRuntime() && getRuntimeApiBaseUrl() === base;
+        const assertRuntime = () => {
+          if (!current()) throw new Error();
+        };
+        assertRuntime();
+        if (shellSend) {
+          await unconfirmed?.progress.requestLeaving();
+          await opencodeClient.shellSession({ runtimeKey: context.runtimeKey, sessionId: id, directory: resolved, command: message.text });
+          if (sameRuntime()) composerMode.set("normal");
+        } else {
+          if (goal) await goal.save(id, resolved);
+          assertRuntime();
+          await deliverMessage({ context, isCurrent: current, assertRuntime, sessionId: id, directory: resolved, text: message.text, files, picks: selection, synthetic: goal?.synthetic ?? null, unconfirmed });
+        }
         return { id, resolved };
       })
       .then(({ id, resolved }) => {
         drafts.settled(sendKey, token);
+        unconfirmed?.settle();
         if (!stillOwnsDraft()) return;
         movePendingDraft({ directory: resolved, sessionKey: id });
         openCreated(id, resolved);
       })
-      .catch((error: unknown) => {
+      .catch((error: Error) => {
         goal?.restore();
         const orphan = preparedChat;
         if (!created && orphan) {
@@ -688,16 +687,22 @@ export function ComposerHost(props: ComposerHostProps) {
           if (ownsDraft) movePendingDraft(createdTarget);
           const createdKey = sessionKey(created.id, context.runtimeKey);
           drafts.bind(createdKey, createChatDraftIdentity(context.runtimeKey, created.directory, created.id));
-          const restored = drafts.failed(createdKey, message, failure(error), token, sendKey);
+          const restored = drafts.failed(createdKey, message, null, token, sendKey);
           if (!restored) return;
+          reportSendFailure(error, message.attachments.length > 0);
           context.restore(createdTarget, !hasMessage(restored));
           if (ownsDraft) openCreated(created.id, created.directory);
           return;
         }
-        const restored = drafts.failed(draftKey, message, failure(error), token, sendKey);
-        if (restored) context.restore(null, !hasMessage(restored));
+        const restored = drafts.failed(draftKey, message, null, token, sendKey);
+        if (!restored) return;
+        reportSendFailure(error, message.attachments.length > 0);
+        context.restore(null, !hasMessage(restored));
       })
-      .finally(() => drafts.settled(sendKey, token));
+      .finally(() => {
+        drafts.settled(sendKey, token);
+        unconfirmed?.settle();
+      });
     return true;
   };
 
@@ -707,6 +712,7 @@ export function ComposerHost(props: ComposerHostProps) {
     const sendKey = sessionKey(id);
     const token = drafts.sent(sendKey);
     if (token === null) return false;
+    const unconfirmed = trackSend(draftIdentity(), message);
     const directory = props.directory;
     const sameRuntime = captureRuntimeInstance();
     const base = getRuntimeApiBaseUrl();
@@ -716,6 +722,9 @@ export function ComposerHost(props: ComposerHostProps) {
     void waitForPendingRevert(id, directory)
       .then(async () => {
         assertRuntime();
+        await unconfirmed?.progress.requestLeaving();
+        await commitStagedRevert(id, directory);
+        assertRuntime();
         await opencodeClient.shellSession({ runtimeKey: getRuntimeKey(), sessionId: id, directory: directory || null, command: message.text });
         assertRuntime();
       })
@@ -723,20 +732,27 @@ export function ComposerHost(props: ComposerHostProps) {
         composerMode.set("normal");
         props.onSent?.({ sessionId: id, started: false, directory });
       })
-      .catch((error: unknown) => {
-        const restored = drafts.failed(sendKey, message, failure(error), token);
-        if (restored) composerMode.set("normal");
+      .catch((error: Error) => {
+        const restored = drafts.failed(sendKey, message, null, token);
+        if (!restored) return;
+        composerMode.set("normal");
+        sessionFolder.reportSendFailure(error, message.attachments.length > 0);
       })
-      .finally(() => drafts.settled(sendKey, token));
+      .finally(() => {
+        drafts.settled(sendKey, token);
+        unconfirmed?.settle();
+      });
     return true;
   };
 
   const prompt = (id: string, message: ComposerMessage) => {
+    if (untracked(sessionFolder.holdsSend)) return false;
     if (untracked(composerMode) === "shell") return promptShell(id, message);
     const agentNames = snapshot(useConfigStore).agents.map((agent) => agent.name);
     const sendKey = sessionKey(id);
     const token = drafts.sent(sendKey);
     if (token === null) return false;
+    const unconfirmed = trackSend(draftIdentity(), message);
     const picks = choices.picks(id);
     const directory = props.directory;
     const context = takeComposerContext(untracked(inlineTarget), untracked(referenceTarget), message.text);
@@ -749,83 +765,40 @@ export function ComposerHost(props: ComposerHostProps) {
     void Promise.all(message.attachments.map(promptAttachment))
       .then(async (files) => {
         assertRuntime();
+        await waitForConnectionOrThrow();
+        assertRuntime();
         await waitForPendingRevert(id, directory);
         assertRuntime();
         files.push(...await prepareMentionAttachments(message, directory, agentNames, assertRuntime));
         assertRuntime();
         promptHistory.record(context.runtimeKey, id, directory, message.text, message.attachments);
-        return deliverWithContext({
-          context,
-          sessionId: id,
-          directory: directory || null,
-          prompt: async () => {
-            assertRuntime();
-            if (goal) await goal.save(id, directory);
-            assertRuntime();
-            const sent = await sendSlashCommand({
-              runtimeKey: context.runtimeKey,
-              isCurrent: () => sameRuntime() && getRuntimeApiBaseUrl() === base,
-              sessionId: id, directory: directory || null, text: message.text, files, agent: picks.agent, model: picks.model, variant: picks.variant,
-              synthetic: goal?.synthetic ?? null,
-            });
-            if (sent) return undefined;
-            assertRuntime();
-            return Data.prompt(id, message.text, files, picks.agent, picks.model, picks.variant, goal?.synthetic ?? null);
-          },
+        if (goal) await goal.save(id, directory);
+        assertRuntime();
+        return deliverMessage({
+          context, isCurrent: () => sameRuntime() && getRuntimeApiBaseUrl() === base, assertRuntime,
+          sessionId: id, directory: directory || null, text: message.text, files, picks, synthetic: goal?.synthetic ?? null, unconfirmed,
         });
       })
       .then(() => {
         choices.sent(id, picks.revision);
         props.onSent?.({ sessionId: id, started: false, directory });
       })
-      .catch((error: unknown) => {
+      .catch((error: Error) => {
         goal?.restore();
-        const restored = drafts.failed(sendKey, message, failure(error), token);
-        if (restored) context.restore(null, !hasMessage(restored));
+        const restored = drafts.failed(sendKey, message, null, token);
+        if (!restored) return;
+        sessionFolder.reportSendFailure(error, message.attachments.length > 0);
+        context.restore(null, !hasMessage(restored));
       })
-      .finally(() => drafts.settled(sendKey, token));
+      .finally(() => {
+        drafts.settled(sendKey, token);
+        unconfirmed?.settle();
+      });
     return true;
   };
 
-  // React's effectiveBtwSelection (useComposerSelection): the btw composer's own pick, else Plan (or
-  // the first primary agent) with the composer's model and effort.
-  const configAgents = select(useConfigStore, (state) => state.agents);
-  const configProviders = select(useConfigStore, (state) => state.providers);
-  const currentProviderId = select(useConfigStore, (state) => state.currentProviderId);
-  const currentModelId = select(useConfigStore, (state) => state.currentModelId);
-  const currentVariant = select(useConfigStore, (state) => state.currentVariant);
-  const currentVariantSelection = select(useConfigStore, (state) => state.currentVariantSelection);
-  const autoReady = select(useRoutingStore, selectAutoReady);
-  const savedModels = select(useSelectionStore, (state) => state.sessionModelSelections);
-  const savedAgents = select(useSelectionStore, (state) => state.sessionAgentSelections);
-  const savedVariants = select(useSelectionStore, (state) => state.agentModelVariantSelections);
-  const btwSelection = computed(() => {
-    const id = btwComposerId();
-    const savedModel = id ? savedModels().get(id) ?? null : null;
-    const savedAgent = id ? savedAgents().get(id) ?? null : null;
-    // Tracked, as React's useSelectionStore selector re-renders on it; resolveBtwSelection uses it
-    // only beside a saved model, as React's does.
-    savedVariants();
-    const savedVariant = id && savedAgent && savedModel
-      ? untracked(() => useSelectionStore.getState().getAgentModelVariantForSession(id, savedAgent, savedModel.providerId, savedModel.modelId))
-      : undefined;
-    const providerId = currentProviderId();
-    const modelId = currentModelId();
-    const variantSelection = currentVariantSelection();
-    return resolveBtwSelection({
-      agents: configAgents(),
-      savedAgent,
-      savedModel,
-      savedVariant,
-      composerModel: providerId && modelId ? { providerId, modelId } : null,
-      composerVariant: variantSelection.override === null ? null : variantSelection.override ?? currentVariant(),
-      isModelAvailable: btwModelAvailability(configProviders(), autoReady()),
-    });
-  });
-  const btwPicks = (): BtwPicks => {
-    const selection = untracked(btwSelection);
-    return { agent: selection.agent ?? null, model: splitPick(selection.model), variant: selection.variant ?? null };
-  };
+  const btwSelection = createBtwSelection(btwComposerId);
+  const btwPicks = () => picksOfBtw(untracked(btwSelection));
 
   // React's /btw handoff (useComposerSubmission): what was typed after the command goes to the btw
   // composer, the main draft empties, and the panel opens (or expands); a question sends at once.
@@ -883,7 +856,6 @@ export function ComposerHost(props: ComposerHostProps) {
     const runtimeKey = getRuntimeKey();
     const picks = btwPicks();
     const context = takeComposerContext(untracked(inlineTarget));
-    const notes = context.parts.filter((part) => part.text.trim()).map((part) => ({ text: part.text, metadata: toJsonRecord(part.metadata) }));
     if (panel.pending) {
       const panels = useBtwStore.getState();
       if (panel.creating || panels.byParent[parentId]?.pendingSend) return false;
@@ -895,14 +867,14 @@ export function ComposerHost(props: ComposerHostProps) {
       const pendingId = btwPendingComposerKey(parentId);
       const directory = props.directory;
       void Promise.all(message.attachments.map(promptAttachment))
-        .then((files) => btwActions.start({
+        .then(async (files) => btwActions.start({
           parentSessionId: parentId,
           runtimeKey,
           question: message.text,
           directory,
           files,
           picks,
-          context: notes,
+          context: await contextItems(context),
           permissionMode: useBtwStore.getState().byParent[parentId]?.pendingPermissionMode,
         }))
         .then(({ session, boundaryMessageID }) => {
@@ -920,13 +892,13 @@ export function ComposerHost(props: ComposerHostProps) {
           useBtwStore.getState().setPanelState(parentId, { pending: false, creating: false, pendingSend: undefined });
           useSelectionStore.getState().clearSessionSelections(pendingId);
         })
-        .catch((error: unknown) => {
+        .catch((error: Error) => {
           if (!owns()) {
             drafts.settled(sendKey, token);
             return;
           }
           useBtwStore.getState().setPanelState(parentId, { pending: true, creating: false, collapsed: false, pendingSend: undefined });
-          const restored = drafts.failed(sendKey, message, btwFailure(error), token);
+          const restored = drafts.failed(sendKey, message, null, token);
           if (restored) {
             drafts.edit(sendKey, restored.text, restored.attachments);
             context.restore(null, !hasMessage(restored));
@@ -949,18 +921,21 @@ export function ComposerHost(props: ComposerHostProps) {
         promptHistory.record(runtimeKey, forkId, directory, message.text, message.attachments);
         return files;
       })
-      .then((files) => btwActions.sendInto({
+      .then(async (files) => btwActions.sendInto({
         runtimeKey,
         sessionId: forkId,
         directory,
-        notes: [{ text: BTW_BOUNDARY_INSTRUCTION }, ...notes],
+        notes: [{ text: BTW_BOUNDARY_INSTRUCTION }, ...await contextItems(context)],
+        onContextAdmitted: context.delivered,
         text: message.text,
         files,
         picks,
       }))
-      .catch((error: unknown) => {
-        const restored = drafts.failed(sendKey, message, failure(error), token);
-        if (restored) context.restore(null, !hasMessage(restored));
+      .catch((error: Error) => {
+        const restored = drafts.failed(sendKey, message, null, token);
+        if (!restored) return;
+        reportSendFailure(error, message.attachments.length > 0);
+        context.restore(null, !hasMessage(restored));
       })
       .finally(() => drafts.settled(sendKey, token));
     return true;
@@ -1351,6 +1326,7 @@ export function ComposerHost(props: ComposerHostProps) {
   const stop = (sessionId: string) => {
     if (stopping.has(sessionId)) return;
     stopping.add(sessionId);
+    stopPendingResends(sessionId);
     void Data.abort(sessionId)
       .catch((error: unknown) => {
         const reason = error instanceof Error ? error.message : typeof error === "string" ? error : "";
@@ -1455,6 +1431,7 @@ export function ComposerHost(props: ComposerHostProps) {
         || (!guestSendHeld() && Boolean(guestRouteFor(text)))}
       interceptSend={() => !starting() && parallelRun.submit()}
       hasExternalContent={hasContext()}
+      missingAttachments={missingAttachments()}
       onLargePasteOfferChange={(offer) => largePasteOffer.set(offer)}
       inputMode={btwActive() ? "normal" : composerMode()}
       onInputModeChange={(mode) => {
@@ -1473,10 +1450,8 @@ export function ComposerHost(props: ComposerHostProps) {
       }}
       onDraftChange={(text, entries) => {
         const id = key();
-        const hadError = drafts.error(id) !== null;
         drafts.edit(id, text, drafts.draft(id).attachments, entries);
         prepareTypedChat(text);
-        if (hadError && key() === id) composer?.setNotice(null);
       }}
       onAttachmentsChange={(attachments) => {
         const id = key();
@@ -1712,10 +1687,14 @@ export function ComposerHost(props: ComposerHostProps) {
         />
       ) : undefined;
       const status = agentStatusText();
-      if (!goalRow && !status) return undefined;
+      const folderRow = btwActive() ? null : sessionFolder.row(props.sessionId, busy());
+      const revertRow = btwActive() ? null : props.revertRow?.();
+      if (!goalRow && !status && !folderRow && !revertRow) return undefined;
       return (
         <>
+          {folderRow}
           {goalRow}
+          {revertRow}
           {status ? <ComposerStatusStrip testID="composer-agent-status" text={status} /> : null}
         </>
       );

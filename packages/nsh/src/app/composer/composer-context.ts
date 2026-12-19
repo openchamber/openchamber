@@ -5,9 +5,8 @@ import { openedPageAgentText } from "@/components/chat/sharePages/received/pageT
 import { fetchReceivedPage } from "@/lib/received-pages/api";
 import { createChatDraftIdentity, type ChatDraftIdentity } from "@/lib/chatDraftPersistence";
 import { contextPayloadFromDraft, createContextPart, type ContextPart } from "@/lib/messages/contextParts";
-import { opencodeClient } from "@/lib/opencode/client";
-import { toJsonRecord } from "@/lib/opencode/json";
-import type { Metadata } from "@/lib/opencode/model";
+import type { SyntheticContextInput } from "@/lib/opencode/client";
+import { ascendingId } from "@/lib/opencode/ids";
 import { useInlineCommentDraftStore, type InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore";
 
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
@@ -15,20 +14,12 @@ import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switc
 export type ComposerContext = {
   parts: readonly ContextPart[];
   runtimeKey: string;
-  delivered: (index: number) => void;
+  idOf: (index: number) => string;
+  delivered: (id: string) => void;
   restore: (to?: InlineCommentDraftTarget | null, needsContent?: boolean) => void;
 };
 
-export type ContextNote = { runtimeKey: string; sessionId: string; directory: string | null; text: string; metadata: Metadata };
-
-type DeliverInput = {
-  context: ComposerContext;
-  sessionId: string;
-  directory: string | null;
-  prompt: () => Promise<void>;
-};
-
-const postNote = (note: ContextNote): Promise<void> => opencodeClient.addSessionNote(note);
+export type ContextItem = SyntheticContextInput & { id: string };
 
 function referencePart(reference: ComposerReference): ContextPart[] {
   if (reference.kind === "shared-page") {
@@ -58,14 +49,18 @@ export function takeComposerContext(target: InlineCommentDraftTarget | null, ref
   }
   const accepted = new Set<number>();
   let restored = false;
+  const ids: string[] = [];
+  const idOf = (index: number) => (ids[index] ??= ascendingId("msg"));
   return {
     parts: [
       ...drafts.map((draft) => createContextPart(contextPayloadFromDraft(draft))),
       ...attached.flatMap(referencePart),
     ],
     runtimeKey,
-    delivered: (index) => {
-      accepted.add(index);
+    idOf,
+    delivered: (id) => {
+      const index = ids.indexOf(id);
+      if (index >= 0) accepted.add(index);
     },
     restore: (to, needsContent) => {
       const destination = to ?? target;
@@ -95,13 +90,11 @@ export function takeComposerContext(target: InlineCommentDraftTarget | null, ref
   };
 }
 
-export async function deliverWithContext(
-  { context, sessionId, directory, prompt }: DeliverInput,
-  post: (note: ContextNote) => Promise<void> = postNote,
-): Promise<void> {
+export async function contextItems(context: ComposerContext): Promise<ContextItem[]> {
   const sameRuntime = captureRuntimeInstance();
-  for (let index = 0; index < context.parts.length; index += 1) {
-    let part = context.parts[index];
+  const items: ContextItem[] = [];
+  for (const [index, taken] of context.parts.entries()) {
+    let part = taken;
     const payload = part.metadata.openchamberContext;
     if (payload.kind === "shared-page" && payload.receivedId && !payload.opened) {
       if (getRuntimeKey() !== context.runtimeKey) throw new Error("Runtime changed before sending");
@@ -109,11 +102,9 @@ export async function deliverWithContext(
       if (!sameRuntime()) throw new Error("Runtime changed before sending");
       if (page.opened) part = createContextPart({ ...payload, title: page.title ?? payload.title, opened: true }, openedPageAgentText(page, null));
     }
-    if (!part.text.trim()) continue;
-    await post({ runtimeKey: context.runtimeKey, sessionId, directory, text: part.text, metadata: toJsonRecord(part.metadata) });
-    context.delivered(index);
+    if (part.text.trim()) items.push({ id: context.idOf(index), text: part.text, metadata: part.metadata });
   }
-  await prompt();
+  return items;
 }
 
 export function moveComposerContext(from: InlineCommentDraftTarget | null, to: InlineCommentDraftTarget, runtimeKey: string): void {

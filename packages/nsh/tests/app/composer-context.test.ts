@@ -2,14 +2,15 @@ import "../../src/host/install";
 
 import { beforeEach, describe, expect, test } from "nsh/test";
 
-import { CONTEXT_METADATA_KEY, readContextPart } from "@/lib/messages/contextParts";
+import { CONTEXT_METADATA_KEY } from "@/lib/messages/contextParts";
 import { useInlineCommentDraftStore, type InlineCommentDraft, type InlineCommentSource } from "@/stores/useInlineCommentDraftStore";
 
 import {
-  deliverWithContext,
+  contextItems,
   moveComposerContext,
   takeComposerContext,
-  type ContextNote,
+  type ComposerContext,
+  type ContextItem,
 } from "../../src/app/composer/composer-context";
 import { createLiveDrafts } from "../../src/chat/live-drafts";
 import { getRuntimeKey } from "../../src/state/runtime-switch";
@@ -45,20 +46,13 @@ const SOURCES = {
 const store = () => useInlineCommentDraftStore.getState();
 const texts = (target: typeof TARGET) => store().getDrafts(target).map((item) => item.text);
 
-const recorder = () => {
-  const order: string[] = [];
-  const notes: ContextNote[] = [];
-  return {
-    order,
-    notes,
-    post: async (note: ContextNote) => {
-      notes.push(note);
-      order.push("note");
-    },
-    prompt: async () => {
-      order.push("prompt");
-    },
-  };
+/** Sends as packages/ui's client does: each item in order, then the prompt; `post` answers for the server. */
+const deliver = async (context: ComposerContext, post: (item: ContextItem) => void = () => undefined, prompt: () => void = () => undefined) => {
+  for (const item of await contextItems(context)) {
+    post(item);
+    context.delivered(item.id);
+  }
+  prompt();
 };
 
 beforeEach(() => useInlineCommentDraftStore.setState({ drafts: {} }));
@@ -67,16 +61,10 @@ describe("the comments a send carries", () => {
   for (const [source, { added, kind, says }] of Object.entries(SOURCES)) {
     test(`a ${source} comment reaches the agent ahead of the prompt, as React's context message`, async () => {
       store().addDraft(TARGET, added);
-      const server = recorder();
-      await deliverWithContext({ context: takeComposerContext(TARGET), sessionId: "ses_1", directory: "/work/app", prompt: server.prompt }, server.post);
-      expect(server.order).toEqual(["note", "prompt"]);
-      const [note] = server.notes;
-      expect({ session: note.sessionId, directory: note.directory, runtime: note.runtimeKey }).toEqual({
-        session: "ses_1", directory: "/work/app", runtime: getRuntimeKey(),
-      });
-      for (const words of says) expect(note.text).toContain(words);
-      expect(readContextPart({ type: "text", metadata: note.metadata })?.kind).toBe(kind);
-      expect(note.metadata[CONTEXT_METADATA_KEY]).toBeDefined();
+      const [item, ...rest] = await contextItems(takeComposerContext(TARGET));
+      expect(rest).toEqual([]);
+      for (const words of says) expect(item.text).toContain(words);
+      expect(item.metadata?.[CONTEXT_METADATA_KEY].kind).toBe(kind);
       expect(texts(TARGET)).toEqual([]);
     });
   }
@@ -84,25 +72,11 @@ describe("the comments a send carries", () => {
   test("several comments go out in the order they were added, each in its own message", async () => {
     store().addDraft(TARGET, draft("file", { text: "first" }));
     store().addDraft(TARGET, draft("chat-quote", { text: "second" }));
-    const server = recorder();
-    await deliverWithContext({ context: takeComposerContext(TARGET), sessionId: "ses_1", directory: null, prompt: server.prompt }, server.post);
-    expect(server.order).toEqual(["note", "note", "prompt"]);
-    expect(server.notes[0].text).toContain("first");
-    expect(server.notes[1].text).toContain("second");
-  });
-
-  test("without comments only the prompt goes out", async () => {
-    const server = recorder();
-    await deliverWithContext({ context: takeComposerContext(TARGET), sessionId: "ses_1", directory: null, prompt: server.prompt }, server.post);
-    expect(server.order).toEqual(["prompt"]);
-  });
-
-  test("a comment the server refused holds the prompt back", async () => {
-    store().addDraft(TARGET, draft("file"));
-    const server = recorder();
-    const context = takeComposerContext(TARGET);
-    await expect(deliverWithContext({ context, sessionId: "ses_1", directory: null, prompt: server.prompt }, () => Promise.reject(new Error("down")))).rejects.toThrow("down");
-    expect(server.order).toEqual([]);
+    const items = await contextItems(takeComposerContext(TARGET));
+    expect(items).toHaveLength(2);
+    expect(items[0].text).toContain("first");
+    expect(items[1].text).toContain("second");
+    expect(items[0].id < items[1].id).toBe(true);
   });
 
   test("a failed send restores every comment once, however often it is asked to", () => {
@@ -156,13 +130,10 @@ describe("the comments a send carries", () => {
     store().addDraft(TARGET, draft("diff", { text: "second" }));
     const context = takeComposerContext(TARGET);
     let count = 0;
-    await expect(deliverWithContext(
-      { context, sessionId: "ses_1", directory: "/work/app", prompt: async () => undefined },
-      async () => {
-        count += 1;
-        if (count === 2) throw new Error("second failed");
-      },
-    )).rejects.toThrow("second failed");
+    await expect(deliver(context, () => {
+      count += 1;
+      if (count === 2) throw new Error("second failed");
+    })).rejects.toThrow("second failed");
     context.restore();
     expect(texts(TARGET)).toEqual(["second"]);
   });
@@ -170,10 +141,7 @@ describe("the comments a send carries", () => {
   test("when every comment was accepted before the prompt failed, restore puts none back", async () => {
     store().addDraft(TARGET, draft("file", { text: "first" }));
     const context = takeComposerContext(TARGET);
-    await expect(deliverWithContext(
-      { context, sessionId: "ses_1", directory: "/work/app", prompt: () => Promise.reject(new Error("prompt failed")) },
-      async () => undefined,
-    )).rejects.toThrow("prompt failed");
+    await expect(deliver(context, undefined, () => { throw new Error("prompt failed"); })).rejects.toThrow("prompt failed");
     context.restore();
     expect(texts(TARGET)).toEqual([]);
   });
@@ -185,13 +153,10 @@ describe("the comments a send carries", () => {
     store().addDraft(from, draft("diff", { text: "second" }));
     const context = takeComposerContext(from);
     let count = 0;
-    await expect(deliverWithContext(
-      { context, sessionId: created.sessionKey, directory: created.directory, prompt: async () => undefined },
-      async () => {
-        count += 1;
-        if (count === 2) throw new Error("second failed");
-      },
-    )).rejects.toThrow("second failed");
+    await expect(deliver(context, () => {
+      count += 1;
+      if (count === 2) throw new Error("second failed");
+    })).rejects.toThrow("second failed");
     context.restore(created);
     expect(texts(from)).toEqual([]);
     expect(texts(created)).toEqual(["second"]);

@@ -164,13 +164,15 @@ describe("/btw in the live composer", () => {
     expect(app.texts().some((text) => text.startsWith("fork history") && !text.includes("first"))).toBe(true);
   });
 
-  test("a fork that fails to start puts the question back in the btw composer", async () => {
+  test("a fork that fails to start puts the question back in the btw composer with its comments", async () => {
     const app = await openComposer();
     await app.press("id:fail-start");
+    await app.press("id:comment-question");
     await sendText(app, "/btw will it fail?");
 
     await app.waitUntil(() => app.texts().includes(t("chat.btw.draftHint")) && app.texts().includes("panel pending=true collapsed=false creating=false"));
     await app.waitUntil(() => app.value(INPUT) === "will it fail?");
+    expect(app.texts()).toContain("question comments 1");
     expect(app.count("id:btw-panel-toggle")).toBe(0);
   });
 

@@ -3,8 +3,8 @@ import type { PromptAttachment } from "openchamber-native";
 
 import { BTW_BOUNDARY_INSTRUCTION, buildBtwInFlightNote, btwSessionTitle } from "@/lib/btw";
 import { traitsOf } from "@/lib/locations/traits";
-import { opencodeClient } from "@/lib/opencode/client";
-import type { Metadata, Session } from "@/lib/opencode/model";
+import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client";
+import type { Session } from "@/lib/opencode/model";
 import { withBtwSessionLink, withBtwSessionMarker, withoutBtwSessionLink, withoutBtwSessionMarker } from "@/lib/sessionBtwMetadata";
 import { useBtwStore } from "@/stores/useBtwStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -15,7 +15,8 @@ import { useSelectionStore } from "@/sync/selection-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { status } from "../../sources/desktop-data";
-import { getRuntimeKey } from "../../state/runtime-switch";
+import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
+import { sendPrompt } from "../composer/prompt-send";
 
 export type BtwRef = { parentSessionId: string; btwSessionId: string; directory: string };
 
@@ -30,7 +31,7 @@ export type StartBtwInput = {
   files: PromptAttachment[];
   picks: BtwPicks;
   /** Comments and quotes taken from the composer, posted ahead of the question as React's context parts. */
-  context: readonly { text: string; metadata: Metadata }[];
+  context: readonly SyntheticContextInput[];
   /** The mode the question was asked in (React's `pendingBtwPermissionMode`), else the default's. */
   permissionMode?: PermissionMode;
 };
@@ -72,23 +73,23 @@ export async function sendIntoBtw(input: {
   runtimeKey: string;
   sessionId: string;
   directory: string;
-  notes: readonly { text: string; metadata?: Metadata }[];
+  notes: readonly SyntheticContextInput[];
+  onContextAdmitted?: (id: string) => void;
   text: string;
   files: PromptAttachment[];
   picks: BtwPicks;
 }): Promise<void> {
-  for (const note of input.notes) {
-    assertRuntime(input.runtimeKey);
-    await opencodeClient.addSessionNote({
-      runtimeKey: input.runtimeKey,
-      sessionId: input.sessionId,
-      directory: input.directory,
-      text: note.text,
-      metadata: note.metadata ?? {},
-    });
-  }
-  assertRuntime(input.runtimeKey);
-  await Data.prompt(input.sessionId, input.text, input.files, input.picks.agent, input.picks.model, input.picks.variant);
+  await sendPrompt({
+    ...input.picks,
+    runtimeKey: input.runtimeKey,
+    isCurrent: captureRuntimeInstance(),
+    sessionId: input.sessionId,
+    directory: input.directory,
+    text: input.text,
+    files: input.files,
+    context: [...input.notes],
+    onContextAdmitted: input.onContextAdmitted,
+  });
 }
 
 /**

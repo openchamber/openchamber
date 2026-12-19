@@ -1187,6 +1187,24 @@ class OpencodeService {
     throw new AgentUnavailableError(agent, this.resolveDirectory(directory))
   }
 
+  private async sendContextItem(
+    params: { id: string; directory?: string | null; delivery?: SessionInboxDelivery; onContextAdmitted?: (id: string) => void },
+    item: SyntheticContextInput,
+  ): Promise<void> {
+    await call("session.synthetic", () =>
+      this.clientFor(params.directory).session.synthetic({
+        sessionID: params.id,
+        id: item.id,
+        text: item.text,
+        description: item.description,
+        metadata: item.metadata ? toJsonRecord(item.metadata) : undefined,
+        delivery: params.delivery,
+        resume: false,
+      }),
+    )
+    if (item.id) params.onContextAdmitted?.(item.id)
+  }
+
   async sendMessage(params: {
     runtimeKey?: string
     id: string
@@ -1205,6 +1223,7 @@ class OpencodeService {
     skills?: SkillMentions
     beforeSend?: () => void | Promise<void>
     commitRevert?: () => Promise<void>
+    onContextAdmitted?: (id: string) => void
   }): Promise<string> {
     const { assertCanSend, isCurrent } = captureSendRuntime(params.runtimeKey)
 
@@ -1234,17 +1253,7 @@ class OpencodeService {
         commitRevert = undefined
         assertCanSend()
       }
-      await call("session.synthetic", () =>
-        this.clientFor(params.directory).session.synthetic({
-          sessionID: params.id,
-          id: noteSentMessage(item.id ?? ascendingId("msg")),
-          text: item.text,
-          description: item.description,
-          metadata: item.metadata ? toJsonRecord(item.metadata) : undefined,
-          delivery: params.delivery,
-          resume: false,
-        }),
-      )
+      await this.sendContextItem(params, { ...item, id: noteSentMessage(item.id ?? ascendingId("msg")) })
     }
     const prompt = async (skills: readonly SkillAttachmentRef[]) => {
       assertCanSend()
@@ -1308,6 +1317,7 @@ class OpencodeService {
     directory?: string | null
     beforeSend?: () => void | Promise<void>
     commitRevert?: () => Promise<void>
+    onContextAdmitted?: (id: string) => void
   }): Promise<void> {
     const { assertCanSend, isCurrent } = captureSendRuntime(params.runtimeKey)
     const files = await Promise.all((params.files ?? []).map((file) => this.toPromptFile(file)))
@@ -1321,17 +1331,7 @@ class OpencodeService {
       }
       for (const item of context) {
         assertCanSend()
-        await call("session.synthetic", () =>
-          this.clientFor(params.directory).session.synthetic({
-            sessionID: params.id,
-            id: item.id,
-            text: item.text,
-            description: item.description,
-            metadata: item.metadata ? toJsonRecord(item.metadata) : undefined,
-            delivery: params.delivery,
-            resume: false,
-          }),
-        )
+        await this.sendContextItem(params, item)
       }
       assertCanSend()
       await params.beforeSend?.()

@@ -687,4 +687,22 @@ describe("a new-session draft with comments", () => {
     expect(probeCount(app, "create:ses_new_2:/work/wt")).toBe(0);
     expect(probeCount(app, "note:ses_new_1:first")).toBe(1);
   });
+
+  test("a shell command that starts the session leaves the comments for the next message there", async () => {
+    const prompts: Prompt[] = [];
+    const app = await openDraftComposer({ prompt: (prompt) => { prompts.push(prompt); } });
+    await app.waitFor("id:composer-form-footer");
+    await app.press("id:add-first");
+    await app.type(INPUT, "!");
+    await app.type(INPUT, "ls");
+    await app.waitUntil(() => app.enabled(SEND));
+    await app.press(SEND);
+
+    await app.waitUntil(() => app.texts().includes("session ses_new_1"));
+    // The headless input keeps the "!" that a real one gives back when the mode changes.
+    await app.waitUntil(() => probeCount(app, "shell:ses_new_1:!ls") === 1);
+    expect(probeCount(app, "note:ses_new_1:first")).toBe(0);
+    expect(prompts).toEqual([]);
+    expect(app.texts()).toContain("session-comments 1");
+  });
 });

@@ -244,6 +244,7 @@ function ChatApp() {
         onAutoOpenDraft={scenario === "draft" ? probe("autoOpenDraft") : undefined}
         renderComposer={(input) => (
           <>
+            {input.revertRow}
             <Button
               testID="fake-composer"
               label={`Send to ${input.sessionId()}`}

@@ -6,6 +6,7 @@ import { opencodeClient } from "@/lib/opencode/client";
 import type { Metadata, TextPart } from "@/lib/opencode/model";
 
 import { memo } from "../state/bind";
+import { dropPendingContexts, pendingContexts, pendingPrompts } from "./pending-prompts";
 
 export type ContextRecord = { id: string; text: string; metadata?: Metadata };
 
@@ -66,6 +67,7 @@ export function createMessageContexts(input: {
   const loaded = signal<{ sessionId: string; records: readonly ContextRecord[] } | null>(null);
   const prompts = memo(input.prompts, sameIds);
   const newest = memo(() => prompts().at(-1) ?? null);
+  const newestIsPending = memo(() => pendingPrompts().some((prompt) => prompt.message.id === newest()));
   let ticket = 0;
 
   effect(() => {
@@ -73,10 +75,12 @@ export function createMessageContexts(input: {
     const prompt = newest();
     const mine = (ticket += 1);
     const load = input.load;
-    if (!load || !sessionId || !prompt) return;
+    if (!load || !sessionId || !prompt || newestIsPending()) return;
     void load(sessionId, untracked(input.directory))
       .then((records) => {
-        if (mine === ticket) loaded.set({ sessionId, records });
+        if (mine !== ticket) return;
+        loaded.set({ sessionId, records });
+        dropPendingContexts(new Set(records.map((record) => record.id)));
       })
       .catch((error: Error) => console.warn("[chat] failed to read the prompts' comments:", error));
   });
@@ -87,7 +91,11 @@ export function createMessageContexts(input: {
   const byPrompt = memo(() => {
     const current = loaded();
     const sessionId = input.sessionId();
-    return current && current.sessionId === sessionId ? contextsByPrompt(sessionId, current.records, prompts()) : null;
+    if (!sessionId) return null;
+    const records = current?.sessionId === sessionId ? current.records : [];
+    const known = new Set(records.map((record) => record.id));
+    const pending = pendingContexts().filter((context) => context.sessionId === sessionId && !known.has(context.id));
+    return records.length + pending.length > 0 ? contextsByPrompt(sessionId, [...records, ...pending], prompts()) : null;
   });
   return (messageId) => byPrompt()?.get(messageId) ?? NONE;
 }

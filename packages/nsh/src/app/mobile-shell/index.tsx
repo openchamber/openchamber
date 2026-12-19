@@ -175,7 +175,7 @@ export function MobileShell(props: MobileShellProps) {
               onAutoOpenDraft={openDraft}
               registerParentSessionBack={input.registerParentSessionBack}
               renderComposer={(composer) => <ComposerHost sessionId={composer.sessionId()} directory={composer.directory() ?? ""} draft={false} btw
-                scrollToBottomOnSend={composer.scrollToBottomOnSend} onFloatingPanelClearance={composer.onFloatingPanelClearance} />}
+                scrollToBottomOnSend={composer.scrollToBottomOnSend} onFloatingPanelClearance={composer.onFloatingPanelClearance} revertRow={composer.revertRow} />}
             />
           ))
         }

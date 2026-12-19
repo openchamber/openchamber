@@ -1,0 +1,92 @@
+import { signal } from "nsh";
+import type { SessionRow, Sessions, SessionsByDirectory } from "openchamber-native";
+import { Data } from "openchamber-native";
+
+import { opencodeClient, type OpenCodeClient } from "@/lib/opencode/client";
+import type { Metadata } from "@/lib/opencode/model";
+import { validateRuntimeResponse } from "@/lib/opencode/runtime-routing";
+import { useConfigStore } from "@/stores/useConfigStore";
+
+import { probe } from "../../harness/probe";
+import { bridgeSessionActions } from "../../src/state/native-session-actions";
+import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
+import { bridgeSync } from "../../src/state/sync-bridge";
+
+let held: Promise<never> | undefined;
+
+/** Keeps the next prompt on its way until the returned function refuses it. */
+export function holdNextPrompt(): () => void {
+  let refuse = () => {};
+  const refused = new Promise<never>((_resolve, reject) => { refuse = () => reject(new Error("The model is not allowed")); });
+  refused.catch(() => undefined);
+  held = refused;
+  return refuse;
+}
+
+/** A prompt that fails with this text reached the server: only the answer was lost. */
+export const ANSWER_LOST = "Failed to fetch: answer lost";
+/** A prompt that fails with this text never left: the connection to the server was down. */
+export const NOT_DELIVERED = "Failed to fetch: not delivered";
+
+type Prompt = Parameters<OpenCodeClient["session"]["prompt"]>[0];
+
+/** `target` with the methods in `answers` answered by the test. */
+const answering = <Target extends OpenCodeClient | OpenCodeClient[keyof OpenCodeClient], Answers>(target: Target, answers: Answers): Target =>
+  Object.create(target, Object.getOwnPropertyDescriptors(answers));
+
+/**
+ * The sync runtime the live composer reads and React's send writes to, over no sessions, connected.
+ * Sends run packages/ui's own client down to the OpenCode SDK, which answers here as a server would:
+ * a context message goes to the test's `opencodeClient.addSessionNote`, the prompt to its
+ * `Data.prompt`, and the message list holds what was taken.
+ */
+export function installComposerSync(directory: string, items: SessionRow[] = []): void {
+  const sessions = signal<SessionsByDirectory>({ entries: [{ directory, items }] });
+  const live = signal<Sessions>({ items });
+  bridgeRuntimeAPIs();
+  bridgeSessionActions(bridgeSync({ sessions, live, directory: () => directory, load: async () => undefined }));
+  useConfigStore.setState({ isConnected: true, hasEverConnected: true, connectionPhase: "connected" });
+  // What the test's server holds: the messages it took, even when its answer got lost.
+  const taken = new Set<string>();
+  const picked = new Map<"agent" | "model" | "variant", string | null>();
+  const session = {
+    switchModel: async ({ model }: { model: { providerID: string; id: string; variant?: string | null } }) => {
+      picked.set("model", `${model.providerID}/${model.id}`).set("variant", model.variant ?? null);
+    },
+    switchAgent: async ({ agent }: { agent: string }) => { picked.set("agent", agent); },
+    synthetic: async ({ sessionID, text, metadata }: { sessionID: string; text: string; metadata?: Metadata }) => {
+      await opencodeClient.addSessionNote({ runtimeKey: "", sessionId: sessionID, text, metadata: metadata ?? {} });
+    },
+    revert: { commit: async ({ sessionID }: { sessionID: string }) => probe(`commit-revert:${sessionID}`)() },
+    shell: async ({ sessionID, command }: { sessionID: string; command: string }) => probe(`shell:${sessionID}:${command}`)(),
+    prompt: async (prompt: Prompt) => {
+      const id = prompt.id ?? "";
+      const holding = held;
+      held = undefined;
+      await holding;
+      for (const file of prompt.files ?? []) probe(`file:${file.name}:${file.uri.slice(0, 40)}`)();
+      try {
+        await Data.prompt(prompt.sessionID, prompt.text, [], picked.get("agent") ?? null, picked.get("model") ?? null, picked.get("variant") ?? null);
+      } catch (error) {
+        if (String(error).includes(ANSWER_LOST)) taken.add(id);
+        if (String(error).includes(NOT_DELIVERED)) {
+          validateRuntimeResponse(new Response("", { status: 503, headers: { "x-openchamber-error": "opencode-unreachable" } }));
+        }
+        throw error;
+      }
+      taken.add(id);
+    },
+  };
+  const message = {
+    list: async ({ sessionID }: { sessionID: string }) => {
+      probe(`confirm:${sessionID}`)();
+      return { data: [...taken].map((id) => ({ id, type: "user", text: "", time: { created: 1 } })), cursor: {} };
+    },
+  };
+  const agent = { list: async () => ({ data: [] }) };
+  const sdk = opencodeClient.getScopedSdkClient.bind(opencodeClient);
+  opencodeClient.getScopedSdkClient = (scope) => {
+    const client = sdk(scope);
+    return answering(client, { session: answering(client.session, session), message: answering(client.message, message), agent: answering(client.agent, agent) });
+  };
+}

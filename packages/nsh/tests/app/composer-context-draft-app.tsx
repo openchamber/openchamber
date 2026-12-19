@@ -21,6 +21,8 @@ import { getRuntimeKey } from "../../src/state/runtime-switch";
 import { Button } from "../../src/ui/button";
 import { catalogFor } from "./composer-context-catalog";
 import { installComposerContextProviders } from "./composer-context-providers";
+import { Toaster } from "../../src/ui/sonner";
+import { installComposerSync } from "./composer-sync";
 
 const DIRECTORY = "/work/wt";
 const OTHER_DIRECTORY = "/work/app";
@@ -34,6 +36,7 @@ const nestedDirectory = projectFolder ? `${worktreeDirectory}/${projectFolder}` 
 const shellDirectory = signal(lateDirectory ? "" : DIRECTORY);
 
 installComposerContextProviders();
+installComposerSync(DIRECTORY);
 useUIStore.setState({ draftStartersVisible: false });
 useProjectsStore.setState({
   projects: lateDirectory ? [] : holdAttachment
@@ -328,5 +331,6 @@ mount(() => (
   <View class="flex-1 flex-row bg-background">
     <View class="relative min-w-0 flex-1">{renderComposer}</View>
     {renderControls()}
+    <Toaster />
   </View>
 ));
