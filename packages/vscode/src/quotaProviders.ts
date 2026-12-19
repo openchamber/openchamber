@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fetchOpenCodeGoUsage, isOpenCodeGoKeyRefusal, isOpenCodeGoUnsubscribed, OPENCODE_GO_KEY_EXPIRED, type OpenCodeGoApiKeyCredential, type OpenCodeGoConsoleCredential } from './opencodeGoQuota';
 import { fetchOpenCodeZenUsage, type OpenCodeZenCredential } from '../../web/server/lib/quota/providers/opencode-zen.js';
+import { asKimiPayload, kimiUsageWindows } from '../../web/server/lib/quota/providers/kimi-windows.js';
 import { fetchMistralUsage } from '../../web/server/lib/quota/providers/mistral-billing.js';
 import { deleteLegacyOllamaCloudCredential, deleteLegacyOpenCodeGoCredential, readCredential } from './quotaCredentials';
 import { readOpenCodeCredentials } from './opencodeAuth';
@@ -674,22 +675,6 @@ const formatMoney = (value: number | null) => {
   return value.toFixed(2);
 };
 
-const durationToLabel = (duration?: number, unit?: string) => {
-  if (!duration || !unit) return 'limit';
-  if (unit === 'TIME_UNIT_MINUTE') return `${duration}m`;
-  if (unit === 'TIME_UNIT_HOUR') return `${duration}h`;
-  if (unit === 'TIME_UNIT_DAY') return `${duration}d`;
-  return 'limit';
-};
-
-const durationToSeconds = (duration?: number, unit?: string) => {
-  if (!duration || !unit) return null;
-  if (unit === 'TIME_UNIT_MINUTE') return duration * 60;
-  if (unit === 'TIME_UNIT_HOUR') return duration * 3600;
-  if (unit === 'TIME_UNIT_DAY') return duration * 86400;
-  return null;
-};
-
 const KIMI_AUTH_ALIASES = ['kimi-code-plan-cn', 'kimi-for-coding', 'kimi', 'kimi-code-plan-global'];
 
 const collectKimiApiKeys = (auth: AuthFile): { apiKey: string; endpoint: string }[] => {
@@ -1337,81 +1322,6 @@ const fetchCopilotAddonQuota = async (): Promise<ProviderResult> => {
   }
 };
 
-const computeKimiUsedPercent = (
-  total: number | null,
-  used: number | null,
-  remaining: number | null,
-): number | null => {
-  if (!total) return null;
-  if (used !== null) {
-    return Math.max(0, Math.min(100, (used / total) * 100));
-  }
-  if (remaining !== null) {
-    return Math.max(0, Math.min(100, 100 - (remaining / total) * 100));
-  }
-  return null;
-};
-
-type KimiRatioWindow = { key: string; label: string; windowSeconds: number | null };
-
-const KIMI_RATIO_WINDOWS: KimiRatioWindow[] = [
-  { key: 'limit_5h', label: '5h', windowSeconds: 5 * 60 * 60 },
-  { key: 'limit_7d', label: 'weekly', windowSeconds: 7 * 24 * 60 * 60 },
-  { key: 'limit_month_total', label: 'monthly', windowSeconds: null },
-];
-
-const toKimiRatioPercent = (entry: Record<string, unknown> | null): number | null => {
-  const ratio = toNumber(entry?.used_ratio);
-  return ratio === null ? null : Math.max(0, Math.min(100, ratio * 100));
-};
-
-const kimiRatioWindows = (usages: Record<string, unknown>) => {
-  const windows: Record<string, UsageWindow> = {};
-  for (const { key, label, windowSeconds } of KIMI_RATIO_WINDOWS) {
-    const entry = asObject(usages[key]);
-    if (!entry) continue;
-    const usedPercent = toKimiRatioPercent(entry);
-    if (usedPercent === null) continue;
-    windows[label] = toUsageWindow({
-      usedPercent,
-      windowSeconds,
-      resetAt: toTimestamp(entry.reset_time),
-    });
-  }
-  return windows;
-};
-
-const kimiLegacyWindows = (payload: Record<string, unknown> | null) => {
-  const windows: Record<string, UsageWindow> = {};
-  const usage = asObject(payload?.usage);
-  if (usage) {
-    windows.weekly = toUsageWindow({
-      usedPercent: computeKimiUsedPercent(toNumber(usage.limit), toNumber(usage.used), toNumber(usage.remaining)),
-      windowSeconds: null,
-      resetAt: toTimestamp(usage.resetTime),
-    });
-  }
-
-  const rawLimits = payload?.limits;
-  const limits = Array.isArray(rawLimits) ? rawLimits : [];
-  for (const raw of limits) {
-    const limit = asObject(raw);
-    const window = asObject(limit?.window);
-    const detail = asObject(limit?.detail);
-    const duration = toNumber(window?.duration) ?? undefined;
-    const timeUnit = asNonEmptyString(window?.timeUnit) ?? undefined;
-    const rawLabel = durationToLabel(duration, timeUnit);
-    const windowSeconds = durationToSeconds(duration, timeUnit);
-    const label = windowSeconds === 5 * 60 * 60 ? `Rate Limit (${rawLabel})` : rawLabel;
-    windows[label] = toUsageWindow({
-      usedPercent: computeKimiUsedPercent(toNumber(detail?.limit), toNumber(detail?.used), toNumber(detail?.remaining)),
-      windowSeconds,
-      resetAt: toTimestamp(detail?.resetTime),
-    });
-  }
-  return windows;
-};
-
 type KimiQuotaDependencies = {
   readAuth?: () => AuthFile | Promise<AuthFile>;
   fetchImpl?: (url: string, options: RequestInit) => Promise<Response>;
@@ -1493,9 +1403,7 @@ export const fetchKimiQuota = async ({ readAuth = readOpenCodeCredentials, fetch
       });
 
       if (response.ok) {
-        const payload = asObject(await response.json());
-        const usages = asObject(payload?.usages);
-        const windows = usages ? kimiRatioWindows(usages) : kimiLegacyWindows(payload);
+        const windows = kimiUsageWindows(asKimiPayload(await response.json()));
 
         return buildResult({
           providerId: 'kimi-for-coding',
