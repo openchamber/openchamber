@@ -158,7 +158,7 @@ export function WorkingPlaceholder(props: WorkingPlaceholderProps) {
               providerId={providerId}
               alt=""
               fallback={null}
-              class="h-4 w-4 shrink-0 p-[1.3px] me-1.5"
+              class={props.customIcon ? "size-[13.4px] shrink-0 ms-[1.3px] me-[7.3px]" : "h-4 w-4 shrink-0 p-[1.3px] me-1.5"}
               customIcon={props.customIcon}
               uploadedLogo={props.uploadedLogo}
               guestLogo={props.guestLogo}
