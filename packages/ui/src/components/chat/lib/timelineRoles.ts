@@ -36,7 +36,7 @@ export const isBackgroundReportEntry = (message: Message): boolean =>
 
 export const isStepReport = (message: Message): boolean =>
     !isPendingInboxMessage(message)
-    && (readShownSessionResult(message) !== undefined || readWorkflowReport(message) !== undefined);
+    && (readShownSessionResult(message) !== undefined || readWorkflowReport(message) !== undefined || readSubagentRun(message)?.called === true);
 
 export const isTurnOpeningNotice = (message: Message): boolean =>
     message.role === 'compaction' || isLeadBoundary(message) || isBackgroundReportEntry(message);

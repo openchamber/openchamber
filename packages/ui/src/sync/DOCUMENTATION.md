@@ -1953,6 +1953,14 @@ Directory stores also own session-keyed sidecar notification channels for permis
 
 Message sidecar consumers also filter targeted updates by purpose before notifying React. Suspended live-tail text/reasoning changes do not rebuild visible message records, but structural Task session identity changes bypass suspension so a parent can link a newly created subagent immediately. The chat suspends nothing while a page or a secret card in its session waits for the user: only the live tail overlays a suspended message's newest parts, and an opened Activity builds its rows from the record, so a suspended record left the session waiting on a page nobody could see. Part changes rebuild the records during the wait, which costs little: the waiting call streams nothing, only a call running beside it can. When the wait ends the message is suspended again from its latest parts, never from a snapshot cached before the wait. Assistant-only part changes do not rebuild user input history, and targeted updates that preserve authoritative part buckets do not recheck a session that is already renderable. Message replacements, removed final part buckets, and conservative resets always notify.
 
+### Why a follow-up bypasses part suspension
+
+A native `subagent` call can name an existing child in its input before
+progress supplies the child ID. That change must reach the parent history
+with the live row, even while another tool in the same step is still running.
+Otherwise a fast report can overwrite the launch row and extend its timer.
+Input deltas and text appends alone still leave the suspended record alone.
+
 ## Session directory resolution
 
 `session-directory-resolution.ts` owns the precedence used to answer "which directory does this session belong to". Every send, message fetch, message-queue key, and send-confirmation lookup is routed by that answer, so a wrong value is not a display problem: the prompt is posted against a directory that does not own the session, the request is rejected, and the optimistic message is rolled back with no visible error.

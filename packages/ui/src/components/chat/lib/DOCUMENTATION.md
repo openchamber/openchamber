@@ -33,8 +33,9 @@ remain with the OpenCode integration and sync modules.
 - A dispatched session's result or a workflow report the run admits while it
   works (after a step that did not answer, or over a queued prompt) is a row of
   that step, placed after its parts, and opens no turn. One still waiting in the
-  inbox, or one after an answer, stays its own entry and opens a turn. Subagent
-  run reports and share answers always open one. Terminal evidence ends that
+  inbox, or one after an answer, stays its own entry and opens a turn. Reports
+  after an explicit subagent follow-up follow the same rule. Standalone command
+  subagent reports and share answers always open a turn. Terminal evidence ends that
   eligibility: an `idle` record, or a step with an error (an abort included),
   `finish: error` or `closedLocally`; a report after it opens a turn. A report
   admitted right after a steer that the run took at a step boundary (the step

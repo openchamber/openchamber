@@ -1,8 +1,11 @@
 import React from 'react';
 import type { Part, ToolPart as ToolPartType } from '@/lib/opencode/model';
+import type { SubagentHistory } from '@/lib/opencode/subagent-run';
 import { useDirectorySync } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
 import { readTaskSessionIdFromOutput, readTaskSessionIdFromRecord, resolveRunningTaskChildSessionId } from '../taskToolModel';
+
+export const SubagentHistoryContext = React.createContext<SubagentHistory>(new Map());
 
 const useRunningTaskChildSessionId = (part: ToolPartType | undefined, directory: string): string | undefined => {
     const startedAt = part?.state.status === 'running' ? part.state.time.start : undefined;

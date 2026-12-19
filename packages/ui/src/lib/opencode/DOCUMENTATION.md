@@ -203,7 +203,9 @@ generic rendering.
   the second notice that would wake the agent. A failed note stops nothing; a failed kill leaves successful kills in
   effect. A runtime switch after the note leaves work running on the old server.
 - Synthetic running-subagent entries are client-only and cannot be revert or
-  fork boundaries. A completion finishes an existing call's row; command-started
+  fork boundaries. A report can finish the launch row until an explicit
+  follow-up reaches the child. A follow-up that failed with only the requested
+  ID owns nothing: the child keeps its running row and report. Later reports belong to the session. Command-started
   children get a standalone report only when their start falls in loaded history
   and no call names them. Older or unknown starts remain reachable in the child
   session list.
@@ -277,6 +279,15 @@ generic rendering.
   completed calls count. The host that draws them is `lib/mcpApps`.
 
 ## Decisions
+
+### Why a follow-up does not take the child's result
+
+OpenCode can start another run or join one still working. Its background
+reports identify the child alone ([OpenCode #62588](https://github.com/anomalyco/opencode/issues/62588)).
+The parent transcript supplies a boundary: keep the launch row's report as
+it stood before the first follow-up. If none had arrived, leave the outcome
+unknown. Matching by arrival time would put a delayed answer on the wrong call.
+An older foreground call still owns its recorded result and duration.
 
 ### Why unchanged catalog and form types use domain aliases
 

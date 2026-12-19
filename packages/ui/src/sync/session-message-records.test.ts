@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createStore } from 'zustand/vanilla';
-import type { Message, Part, Session } from '@/lib/opencode/model';
+import type { Message, Part, Session, ToolPart } from '@/lib/opencode/model';
+import { projectSubagentHistory } from '@/lib/opencode/subagent-run';
 
 import type { DirectoryStore } from './child-store';
 import { buildSessionMessageRecordsSnapshot, readSessionMessageRecordsSnapshot } from './sync-context';
@@ -132,6 +133,26 @@ describe('buildSessionMessageRecordsSnapshot', () => {
     );
 
     expect(next.byId.get(assistant.id)?.parts).toBe(identifiedParts);
+  });
+
+  test('a report arriving during another tool in the follow-up step cannot replace the launch result', () => {
+    const launch: ToolPart = {
+      type: 'tool', tool: 'subagent', id: 'first', callID: 'first', sessionID: 'ses_1', messageID: 'a',
+      state: { status: 'completed', input: {}, metadata: { sessionID: 'child', status: 'running' }, output: '', time: { start: 1, end: 2 } },
+    };
+    const report = (id: string, created: number): Message => ({
+      role: 'synthetic', id, sessionID: 'ses_1', time: { created }, text: id,
+      metadata: { source: 'subagent', childID: 'child', state: 'completed' },
+    });
+    const messages = [message('a', 'assistant'), report('original', 3), message('b', 'assistant')];
+    const pending: ToolPart = { ...launch, messageID: 'b', id: 'next', callID: 'next', state: { status: 'pending', input: {}, raw: '' } };
+    const slow: ToolPart = { ...pending, id: 'slow', callID: 'slow', tool: 'shell', state: { status: 'running', input: {}, time: { start: 4 } } };
+    const before = buildSessionMessageRecordsSnapshot(state({ message: { ses_1: messages }, part: { a: [launch], b: [slow, pending] } }), 'ses_1', undefined, true, 'b');
+    const followUp: ToolPart = { ...pending, state: { status: 'running', input: { sessionID: 'child' }, time: { start: 5 } } };
+    const current = buildSessionMessageRecordsSnapshot(state({
+      message: { ses_1: [...messages, report('later', 6)] }, part: { a: [launch], b: [slow, followUp] },
+    }), 'ses_1', before, true, 'b');
+    expect(projectSubagentHistory(current.list).reports.get('child')).toMatchObject({ output: 'original', reportedAt: 3 });
   });
 });
 
