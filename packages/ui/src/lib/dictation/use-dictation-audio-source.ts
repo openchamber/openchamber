@@ -1,6 +1,9 @@
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
+import { getClientPlatform } from '@/lib/platform';
+import { holdDictation } from './dictationHold';
+
 export interface DictationAudioSourceConfig {
     onFrame?: (samples: Int16Array) => void;
     onPcmSegment: (base64Pcm: string) => void;
@@ -87,6 +90,7 @@ interface CaptureGraph {
     gain: GainNode | null;
     pending: Int16Array;
     started: boolean;
+    releaseHold?: () => void;
 }
 
 const emptyGraph = (): CaptureGraph => ({
@@ -207,14 +211,12 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
             graph.processor = processor;
             graph.gain = gain;
             graph.started = true;
+            const interrupted = () => {
+                if (graph.started) onErrorRef.current?.(new Error('Microphone interrupted'));
+            };
+            for (const track of stream.getTracks()) track.onended = interrupted;
             if (frameRef.current) {
-                const interrupted = () => {
-                    if (graph.started) onErrorRef.current?.(new Error('Microphone interrupted'));
-                };
-                for (const track of stream.getAudioTracks()) {
-                    track.onended = interrupted;
-                    track.onmute = interrupted;
-                }
+                for (const track of stream.getAudioTracks()) track.onmute = interrupted;
                 context.onstatechange = () => {
                     if (context.state !== 'running') interrupted();
                 };
@@ -249,7 +251,8 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
 
             source.connect(processor);
             processor.connect(gain);
-            gain.connect(context.destination);
+            gain.connect(getClientPlatform() === 'ios' ? context.createMediaStreamDestination() : context.destination);
+            graph.releaseHold = holdDictation();
             return true;
         } catch (error) {
             graph.started = false;
@@ -267,6 +270,7 @@ export function useDictationAudioSource(config: DictationAudioSourceConfig): Dic
         const graph = graphRef.current;
         graphRef.current = emptyGraph();
         graph.started = false;
+        graph.releaseHold?.();
         emitLevel(0);
 
         if (graph.processor) {

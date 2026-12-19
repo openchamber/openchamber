@@ -11,6 +11,7 @@
 - `play({id, playbackId, audio, volume})` replaces the current reply with base64 WAV or MP3. Both channels use the supplied volume from 0 to 1 before the first sample, defaulting to 1. `playback` reports `{id, playbackId, status}` with `ended` or `error`. `stopPlayback({id})` cancels silently. A stale ID cannot stop a newer conversation.
 - Keep `android.loggingBehavior` set to `none` in the Capacitor config. Android's `CapConfig.LOG_BEHAVIOR_NONE` matches `none`; `never` falls back to debug logging. Debug builds would write plugin arguments to logcat, including the base64 audio, before the plugin receives the call.
 - An interruption releases the mic, playback, focus, wake lock and notification **before** `state` reports `{id, state: "paused", reason}`. Resume requires another explicit foreground start. Ending from the notification reports `ended`. The page's own `stop({id})` resolves silently.
+- Chromium freezes a page five minutes after it is hidden, which failed a locked conversation and cut a locked dictation. `RecordingPageGuard` runs for both. Every four minutes it reports the WebView's window as visible for 100 ms, which restarts that countdown. The page sees a short `visibilitychange`, so `useNativeMobileLifecycle` treats it as a return only when the native app is active: a return checks the connection again and can switch it, which ends a recording. Keeping it visible throughout would tell the app that the user is looking.
 - Locking the screen leaves Capacitor's default `KeepRunning` enabled. Hidden pages can have throttled timers. Drive capture from events. Page navigation, activity destruction and process death end the conversation. Nothing restarts the mic automatically.
 
 ## Decisions
@@ -22,3 +23,25 @@ The foreground service lets the mic continue while the app is hidden. The local 
 ### Why require notifications
 
 Android can run a microphone service with its notification hidden. A hidden notification would leave no way to end the conversation directly from the lock screen. System lock screen privacy settings still control what appears there.
+
+# Dictation on a locked phone
+
+## Ownership
+
+The page records dictation through the WebView's microphone. `DictationHold` runs `DictationHoldService`, a foreground service of the `microphone` type, from the moment the microphone is granted until the recording stops. The service records nothing. `packages/ui/src/lib/dictation/dictationHold.ts` calls it.
+
+## Invariants
+
+- The hold starts while the app is on screen. Android refuses the microphone to a service started later, and the recording then runs without the hold.
+- A new document in the WebView, activity destruction and removing the app from Recents all stop the service, because the recording ended with the page.
+- Dictation never asks for notifications. Without that permission the service still holds the microphone and Android hides its notification.
+
+## Decisions
+
+### Why a foreground service and not a screen wake lock
+
+Once the screen is off, Android gives an app without a microphone service silence in place of sound, after a few seconds and with no error. The page kept counting time over an empty recording. Keeping the screen on avoids that only until the user presses the power button. The service covers the timeout, the button and switching to another app.
+
+### Why the page keeps recording and not `VoiceConversation`
+
+`VoiceConversation` takes audio focus, switches the phone to communication mode, requires notifications and pauses on every interruption. Dictation needs none of that, and its buffer, retry and reconnect already work on the page's microphone.

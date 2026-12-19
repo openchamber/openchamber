@@ -26,6 +26,9 @@ import com.getcapacitor.annotation.PermissionCallback;
 public final class VoiceConversationPlugin extends Plugin {
     // Permission results, service connections, interruptions and public calls serialize on main.
     private Connection current;
+    private RecordingPageGuard guard;
+
+    @Override public void load() { guard = new RecordingPageGuard(bridge.getWebView()); }
 
     // Bridge.reset() calls the no-argument overload when the WebView starts a new document.
     @Override public void removeAllListeners() {
@@ -138,6 +141,7 @@ public final class VoiceConversationPlugin extends Plugin {
                     return;
                 }
                 service.begin(this);
+                guard.start();
                 pending.resolve();
                 pending = null;
             } catch (RuntimeException e) {
@@ -157,6 +161,7 @@ public final class VoiceConversationPlugin extends Plugin {
 
         void close() {
             current = null;
+            guard.stop();
             if (pending != null) pending.reject("cancelled");
             if (service != null) service.end(this);
             if (bound) getContext().unbindService(this);

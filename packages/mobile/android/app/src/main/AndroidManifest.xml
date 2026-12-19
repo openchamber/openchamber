@@ -106,6 +106,12 @@
             android:foregroundServiceType="microphone|mediaPlayback"
             android:stopWithTask="true" />
 
+        <service
+            android:name=".DictationHoldService"
+            android:exported="false"
+            android:foregroundServiceType="microphone"
+            android:stopWithTask="true" />
+
         <!-- Not a toggle: the tile starts a session, like the iOS Control Center control. -->
         <service
             android:name=".NewSessionTileService"

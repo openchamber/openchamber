@@ -393,6 +393,7 @@ export const useNativeMobileChrome = (): void => {
 
 export const useNativeMobileLifecycle = (onResume: () => void): void => {
   const wasInactiveRef = React.useRef(false);
+  const nativeActiveRef = React.useRef(true);
 
   React.useEffect(() => {
     if (!isCapacitorMobileApp()) return;
@@ -410,7 +411,7 @@ export const useNativeMobileLifecycle = (onResume: () => void): void => {
         wasInactiveRef.current = true;
         return;
       }
-      resumeAfterInactive();
+      if (nativeActiveRef.current) resumeAfterInactive();
     };
     document.addEventListener('visibilitychange', handleVisibility);
     cleanup.push(() => document.removeEventListener('visibilitychange', handleVisibility));
@@ -418,6 +419,7 @@ export const useNativeMobileLifecycle = (onResume: () => void): void => {
     void import('@capacitor/app').then(async ({ App }) => {
       if (disposed) return;
       const state = await App.addListener('appStateChange', ({ isActive }) => {
+        nativeActiveRef.current = isActive;
         document.documentElement.classList.toggle('oc-native-app-active', isActive);
         if (!isActive) {
           wasInactiveRef.current = true;

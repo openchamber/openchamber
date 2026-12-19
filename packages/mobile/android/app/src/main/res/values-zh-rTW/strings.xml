@@ -19,4 +19,5 @@
     <string name="page_push_body">%1$s 傳送了一個頁面給你</string>
     <string name="voice_conversation">語音對話</string>
     <string name="voice_end">結束對話</string>
+    <string name="dictation_recording">正在錄製語音輸入</string>
 </resources>

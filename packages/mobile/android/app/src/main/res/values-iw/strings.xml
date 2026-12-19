@@ -19,4 +19,5 @@
     <string name="page_push_body">%1$s שלח/ה לך דף</string>
     <string name="voice_conversation">שיחה קולית</string>
     <string name="voice_end">סיום השיחה</string>
+    <string name="dictation_recording">ההכתבה מוקלטת</string>
 </resources>

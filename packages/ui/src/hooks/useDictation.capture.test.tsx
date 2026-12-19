@@ -22,7 +22,7 @@ class FakeAudioContext {
         return node();
     }
     createScriptProcessor() {
-        return { ...node(), onaudioprocess: null };
+        return processor = { ...node(), onaudioprocess: null };
     }
     createGain() {
         return { ...node(), gain: { value: 1 } };
@@ -33,6 +33,8 @@ class FakeAudioContext {
 const prompts: Array<{ grant: () => void; deny: () => void }> = [];
 const stoppedTracks: string[] = [];
 const errors: Error[] = [];
+let microphone: { onended: (() => void) | null } | undefined;
+let processor: { onaudioprocess: ((event: { inputBuffer: { getChannelData: () => Float32Array } }) => void) | null } | undefined;
 let closeResult: Promise<void> = Promise.resolve();
 
 let dom: Window;
@@ -62,7 +64,11 @@ beforeEach(async () => {
         value: {
             getUserMedia: () => new Promise((resolve, reject) => {
                 prompts.push({
-                    grant: () => resolve({ getTracks: () => [{ stop: () => stoppedTracks.push('track') }] }),
+                    grant: () => {
+                        const track = { stop: () => stoppedTracks.push('track'), onended: null };
+                        microphone = track;
+                        resolve({ getTracks: () => [track], getAudioTracks: () => [track] });
+                    },
                     deny: () => reject(new Error('Permission denied')),
                 });
             }),
@@ -185,4 +191,52 @@ test('a microphone granted after unmount is released and starts no timer or stre
     expect(durationTimers()).toBe(0);
     expect(restartStream).not.toHaveBeenCalled();
     expect(errors).toEqual([]);
+});
+
+test('a microphone that ends mid-recording stops the count and keeps what was recorded for a retry', async () => {
+    const started = startWhilePromptOpen();
+    await act(async () => {
+        prompts[0].grant();
+        await started;
+    });
+    await act(async () => {
+        processor?.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(4096).fill(0.5) } });
+        microphone?.onended?.();
+    });
+
+    expect(dictation.status).toBe('failed');
+    expect(stoppedTracks).toEqual(['track']);
+    expect(errors.map((error) => error.message)).toEqual(['Microphone interrupted']);
+
+    const finish = spyOn(DictationStreamSender.prototype, 'finish').mockResolvedValue({ dictationId: 'd', text: 'kept words' });
+    let text: string | null = null;
+    await act(async () => {
+        text = await dictation.retryFailedDictation();
+    });
+    finish.mockRestore();
+    expect(text).toBe('kept words');
+});
+
+test('a microphone that ends while the server is still answering the start fails the recording', async () => {
+    let answer!: () => void;
+    restartStream.mockImplementation(() => new Promise<void>((resolve) => { answer = resolve; }));
+    const started = startWhilePromptOpen();
+    await act(async () => {
+        prompts[0].grant();
+        await Promise.resolve();
+    });
+    expect(restartStream).toHaveBeenCalledTimes(1);
+    await act(async () => {
+        processor?.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(4096).fill(0.5) } });
+        microphone?.onended?.();
+    });
+    expect(dictation.status).toBe('failed');
+    expect(stoppedTracks).toEqual(['track']);
+
+    await act(async () => {
+        answer();
+        await started;
+    });
+    expect(dictation.status).toBe('failed');
+    expect(errors).toHaveLength(1);
 });
