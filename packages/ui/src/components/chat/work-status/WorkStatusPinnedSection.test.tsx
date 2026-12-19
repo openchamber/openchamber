@@ -160,6 +160,20 @@ describe('pinned messages stay scoped to the displayed session', () => {
     expect(container.textContent).toContain(`${session.id} also done. this is crazy`);
   });
 
+  test('a pinned decision card shows its question, and the words around it when there are some', async () => {
+    const card = '```openui-lang\nroot = Stack([q])\nq = Card("Which rules win?", [Button("New")])\n```';
+    const session = sessionWith('ses_top', 1, [{ id: 'msg_card', createdAt: 10 }, { id: 'msg_words', createdAt: 11 }]);
+    await render(session.id);
+    await publish({
+      session: [session],
+      part: { msg_card: textPart(session.id, 'msg_card', card), msg_words: textPart(session.id, 'msg_words', `Two ways out.\n\n${card}`) },
+    });
+
+    expect(container.textContent?.match(/Which rules win\?/g)).toHaveLength(1);
+    expect(container.textContent).toContain('Two ways out.');
+    expect(container.textContent).not.toContain('Stack');
+  });
+
   test('the global session record covers a directory snapshot that has not arrived', async () => {
     const session = sessionWith('ses_top', 1, [{ id: 'msg_global', createdAt: 10 }]);
     spyOn(opencodeClient, 'getSessionMessage').mockResolvedValue({

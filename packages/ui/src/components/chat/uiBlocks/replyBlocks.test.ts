@@ -2,12 +2,42 @@ import { describe, expect, test } from 'bun:test';
 import type { Message } from '@/lib/opencode/model';
 import { collectExtensionBlocks } from './catalog';
 import { uiBlockKey } from './answer';
-import { judgeReplyBlock, NO_CATALOG, replyBlocksIn } from './replyBlocks';
+import { judgeReplyBlock, NO_CATALOG, readableReplyText, replyBlocksIn } from './replyBlocks';
 import { readReplyAnswerRecord } from './replyAnswer';
 import { loadProgramCheck } from './taggedBlocks';
 
 const ask = 'root = Stack([q])\nq = Choice("deploy", ["Yes", "No"], "Deploy now?")';
 const display = 'root = Stack([t])\nt = Text("Only information")';
+
+const fenced = (program: string) => `\`\`\`openui-lang\n${program}\n\`\`\``;
+
+describe('readableReplyText', () => {
+  // Runs before the program check loads: a preview has no second pass to recover a bare fence in.
+  test('a reply that is only blocks reads as their questions, in every form the renderer draws', () => {
+    for (const text of [fenced(ask), `\`\`\`openui\n${ask}\n\`\`\``, `<openui-lang>\n${ask}\n</openui-lang>`, `\`\`\`\n${ask}\n\`\`\``]) {
+      expect(readableReplyText(text)).toBe('Deploy now?');
+    }
+    const cards = 'root = Stack([a, b])\na = Card("Which day?", [Button("Monday")])\nb = Card("Who?", [Button("Me")])';
+    expect(readableReplyText(fenced(cards))).toBe('Which day?');
+    expect(readableReplyText(`${fenced(ask)}\n\n${fenced(display)}`)).toBe('Deploy now? · Only information');
+  });
+
+  test('a block that asks nothing by name reads as its visible text', () => {
+    expect(readableReplyText(fenced('root = Stack([c])\nc = Card("Release", [Text("Ready"), Stat("Tests", 12)])'))).toBe('Release Ready Tests 12');
+    expect(readableReplyText(fenced('root = Stack([Button("Go ahead")])'))).toBe('Go ahead');
+  });
+
+  test('words around the block win, and other text and code stay as written', () => {
+    expect(readableReplyText(`Pick one:\n\n${fenced(ask)}`)).toBe('Pick one:');
+    expect(readableReplyText(`${fenced(ask)}\n\nThen I **start**.`)).toBe('Then I **start**.');
+    const plain = 'The line `root = Stack([x])` is wrong:\n\n```ts\nroot = Stack([x])\n```';
+    expect(readableReplyText(plain)).toBe(plain);
+  });
+
+  test('a block that cannot be read leaves no code behind', () => {
+    expect(readableReplyText(fenced('root = Stack([missing'))).toBe('');
+  });
+});
 
 describe('replyBlocksIn', () => {
   // The program check is module state: a bare fence recovers only once it has loaded, so this runs before any load.
