@@ -110,11 +110,12 @@ import { managedSshCommand } from '../git/managed-transport.js';
 import { createNetworkOperations, createTrustedDirectoriesConfig } from '../git/network-operations.js';
 import { createManagedSshCredentialStore } from '../git/ssh-credential-storage.js';
 import { createManagedSshInventory } from '../git/credentials.js';
+import { configureWorktreeObjectTransfer } from '../git/worktree-population-recovery.js';
 import { createSshPassphraseStore } from '../git/ssh-passphrases.js';
 import { openCodeCredentialSource } from '../opencode/auth.js';
 import { createContributorProvenanceStore } from '../git/contributor-provenance-storage.js';
 import { createGitNetworkOperationStore } from '../git/network-operation-storage.js';
-import { createWithPlannedRemote, hydrateFollowingPlannedRemotes } from '../git/planned-remotes.js';
+import { authorityOf, createWithPlannedRemote, hydrateFollowingPlannedRemotes } from '../git/planned-remotes.js';
 import { readEffectiveGitTransportRevision } from '../git/transport-config.js';
 import { completeWorktreeCheckoutHydration, configureRepositoryTransport, deleteBranch as deleteBranchService, isGitRepository as isGitRepositoryService, removeWorktree as removeWorktreeService, resolvePrimaryWorktreeRoot, resolveWorktreeTopLevel } from '../git/service.js';
 import { createPrivateRepositoryIdentityResolver, resolveRepositoryId } from '../source-control/repository-identity.js';
@@ -795,13 +796,12 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         disposeInstance: createWorktreeInstanceDisposer({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
       }),
       spawnImpl: spawnOutsideProjects(gitBinary),
-      fsImpl: fsPromises,
-      pathImpl: path,
-      gitBinary,
-      validateGitIdentity,
-      resolveGitIdentity,
-      trustedDirectoriesConfig: createTrustedDirectoriesConfig({ gitBinary }),
+      fsImpl: fsPromises, pathImpl: path, gitBinary,
+      validateGitIdentity, resolveGitIdentity, trustedDirectoriesConfig: createTrustedDirectoriesConfig({ gitBinary }),
     });
+    const { get: readBinding } = walkthroughBindingService;
+    const { transferCheckoutObjects } = networkOperations;
+    configureWorktreeObjectTransfer(async (input) => transferCheckoutObjects({ ...input, repositoryAuthority: authorityOf(await readBinding(input.directory)) }));
     await registerBuiltInGuests({ persistPath: extensionsPersistPath(openchamberDataDir), root: routeDependencies.builtInExtensionsDir });
     const announceChange = (type: string, properties: SettingsFileChange | Record<string, never> = {}) => {
       broadcastToEventClients({ type, properties });

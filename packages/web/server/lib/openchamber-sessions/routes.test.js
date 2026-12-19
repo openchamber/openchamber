@@ -1812,7 +1812,7 @@ describe('openchamber session routes', () => {
     });
     expect(getWorktreeBootstrapStatusMock).toHaveBeenCalledWith(
       '/repo/worktrees/side-task',
-      { bootstrapStore: worktreeBootstrapStore },
+      { bootstrapStore: worktreeBootstrapStore, disposeInstance: expect.any(Function) },
     );
     expect(response.body.directory).toBe('/repo/worktrees/side-task');
     expect(response.body.worktree.path).toBe('/repo/worktrees/side-task');
@@ -2269,7 +2269,7 @@ describe('openchamber session routes', () => {
 
       const pending = service.create({ directory: '/repo/app', worktree: { name: 'side-task' } });
       const failure = expect(pending).rejects.toMatchObject({ message: 'Timed out waiting for the worktree bootstrap' });
-      await vi.advanceTimersByTimeAsync(61_000);
+      await vi.advanceTimersByTimeAsync(6 * 60_000 + 1_000);
 
       await failure;
       expect(sessionCreateMock).not.toHaveBeenCalled();

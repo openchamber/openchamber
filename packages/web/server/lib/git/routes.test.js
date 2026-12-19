@@ -12,6 +12,7 @@ const gitLibraries = {
   isGitRepository: vi.fn(),
   getStatus: vi.fn(),
   createWorktree: vi.fn(),
+  getWorktreeBootstrapStatus: vi.fn(),
   seedBranchTaskTitle: vi.fn(),
   setLinkedTaskTitle: vi.fn(),
   markGeneratedBranchName: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock('./index.js', () => ({
   isGitRepository: gitLibraries.isGitRepository,
   getStatus: gitLibraries.getStatus,
   createWorktree: gitLibraries.createWorktree,
+  getWorktreeBootstrapStatus: gitLibraries.getWorktreeBootstrapStatus,
   seedBranchTaskTitle: gitLibraries.seedBranchTaskTitle,
   setLinkedTaskTitle: gitLibraries.setLinkedTaskTitle,
   markGeneratedBranchName: gitLibraries.markGeneratedBranchName,
@@ -1228,6 +1230,34 @@ describe('git worktree removal instance disposal', () => {
       registeredOnly: false,
       teardownCommand: undefined,
     }, { bootstrapStore: worktreeBootstrapStore });
+  });
+
+  it('passes an OpenCode instance disposer to worktree bootstrap status reads', async () => {
+    gitLibraries.getWorktreeBootstrapStatus.mockResolvedValue({
+      status: 'ready',
+      phase: 'setup-ready',
+      error: null,
+      updatedAt: 1,
+    });
+    const bootstrapStore = { read: vi.fn(), write: vi.fn(), remove: vi.fn() };
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app, {
+      worktreeBootstrapStore: bootstrapStore,
+      buildOpenCodeUrl: () => 'http://opencode.test/',
+      getOpenCodeAuthHeaders: () => ({}),
+    });
+
+    const response = createMockResponse();
+    await getRoute('GET', '/api/git/worktrees/bootstrap-status')(
+      { query: { directory: '/repo/wt' } },
+      response,
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(gitLibraries.getWorktreeBootstrapStatus).toHaveBeenCalledWith('/repo/wt', {
+      bootstrapStore,
+      disposeInstance: expect.any(Function),
+    });
   });
 });
 

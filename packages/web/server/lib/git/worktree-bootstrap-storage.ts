@@ -48,16 +48,22 @@ const SAFE_ERROR_MESSAGES: Readonly<Record<PropertyKey, string>> = Object.freeze
   LFS_SOURCE_LOCAL: 'Git LFS files weren\'t fetched: OpenChamber fetches them only through a network remote, and this worktree has none to use. The repository\'s remote is a folder on this computer, it has no remote, or its branch tracks none. Work in the repository folder itself, or start the worktree from a branch whose upstream is a network remote.',
 });
 
+const WORKTREE_POPULATION_TRANSPORT_FAILED_MESSAGE = 'Worktree files could not be downloaded from the partial-clone source';
+
 function errorMessageFor<Code>(code: Code): BootstrapFailureMessage | undefined;
 function errorMessageFor(code: PropertyKey) { return SAFE_ERROR_MESSAGES[code]; }
 
-export const worktreeBootstrapFailureMessage = <Code>(code: Code) => errorMessageFor(code) ?? null;
+export const worktreeBootstrapFailureMessage = <Code>(code: Code, hasHydration?: boolean) => (
+  code === 'TRANSPORT_FAILED' && hasHydration === false
+    ? WORKTREE_POPULATION_TRANSPORT_FAILED_MESSAGE
+    : errorMessageFor(code) ?? null
+);
 
 const KNOWN_FAILURE_CODES = new Map<string, string>([
   ['SOURCE_CONTROL_BINDING_STALE', 'STALE_BINDING'],
   ['SOURCE_CONTROL_BINDING_REPOSITORY_MISMATCH', 'STALE_REPOSITORY'],
   ['SOURCE_CONTROL_BINDING_CONTEXT_MISMATCH', 'STALE_CONFIG'],
-  ...['BRANCH_NAME_CONFLICT', 'STALE_BINDING', 'STALE_REPOSITORY', 'STALE_CONFIG', 'REMOTE_CHANGED', 'TIMEOUT', 'CANCELLED', 'RUNTIME_UNSUPPORTED', 'OUTCOME_UNKNOWN']
+  ...['BRANCH_NAME_CONFLICT', 'TRANSPORT_FAILED', 'STALE_BINDING', 'STALE_REPOSITORY', 'STALE_CONFIG', 'REMOTE_CHANGED', 'TIMEOUT', 'CANCELLED', 'RUNTIME_UNSUPPORTED', 'OUTCOME_UNKNOWN']
     .map((code): [string, string] => [code, code]),
 ]);
 
@@ -97,6 +103,9 @@ const directoryFingerprint = async (directory: string, fsImpl: typeof fs) => {
   return crypto.createHash('sha256').update(identity).digest('base64url');
 };
 const cloneRecord = (value: StoredWorktreeBootstrapState): StoredWorktreeBootstrapState => JSON.parse(JSON.stringify(value));
+const sameRecord = (left: StoredWorktreeBootstrapState | undefined, right: StoredWorktreeBootstrapState) => (
+  left !== undefined && JSON.stringify(left) === JSON.stringify(right)
+);
 const isScrubbableRecord = (value: unknown): value is {
   code?: unknown; message?: unknown; displayUrl?: unknown;
 } => isPlainObject(value);
@@ -106,7 +115,7 @@ const redactDisplayEndpoint = <Value>(value: Value) => {
   return match ? `${match[1]}:${match[2]}` : value;
 };
 const scrubBootstrapState = (bootstrapState: WorktreeBootstrapState) => {
-  const value: { status?: unknown; errorCode?: unknown; error?: unknown } = JSON.parse(JSON.stringify(bootstrapState));
+  const value: { status?: unknown; errorCode?: unknown; error?: unknown; hydration?: unknown } = JSON.parse(JSON.stringify(bootstrapState));
   const visit = <Candidate>(candidate: Candidate) => {
     if (Array.isArray(candidate)) {
       candidate.forEach(visit);
@@ -120,7 +129,9 @@ const scrubBootstrapState = (bootstrapState: WorktreeBootstrapState) => {
   };
   visit(value);
   if (value.status === 'failed' && hasOwnMessage(value.errorCode)) {
-    value.error = errorMessageFor(value.errorCode);
+    value.error = value.errorCode === 'TRANSPORT_FAILED' && !value.hydration
+      ? WORKTREE_POPULATION_TRANSPORT_FAILED_MESSAGE
+      : errorMessageFor(value.errorCode);
   }
   return value;
 };
@@ -313,6 +324,20 @@ export function createWorktreeBootstrapStore({
     await writeState(state);
     return cloneRecord(record);
   });
+  const recoverFailure = (
+    directory: string,
+    expected: WorktreeBootstrapState,
+    ready: WorktreeBootstrapState,
+  ) => forDirectory(directory, async (fingerprint) => {
+    const expectedRecord = parseBootstrapState(scrubBootstrapState(expected));
+    const readyRecord = parseBootstrapState(scrubBootstrapState(ready));
+    if (expectedRecord.status !== 'failed' || readyRecord.status !== 'ready') throw invalidStore();
+    const state = await readState();
+    if (!sameRecord(state.records[fingerprint], expectedRecord)) return null;
+    state.records[fingerprint] = readyRecord;
+    await writeState(state);
+    return cloneRecord(readyRecord);
+  });
   const remove = (directory: string, { ifMissingFailed = false } = {}) => forDirectory(directory, async (fingerprint) => {
     const state = await readState();
     if (ifMissingFailed) {
@@ -331,5 +356,5 @@ export function createWorktreeBootstrapStore({
     return true;
   });
 
-  return Object.freeze({ write, read, completeHydration, remove });
+  return Object.freeze({ write, read, completeHydration, recoverFailure, remove });
 }

@@ -54,7 +54,7 @@ const startLifecycle = (key: string): void => {
   lifecycleVersions.set(key, version);
 };
 
-const isCurrentLifecycle = (key: string, version: number): boolean => lifecycleVersions.get(key) === version;
+const isCurrentLifecycle = (key: string, version: number): boolean => (lifecycleVersions.get(key) ?? 0) === version;
 
 const phaseRank = (phase: GitWorktreeBootstrapStatus['phase']): number => {
   switch (phase) {
@@ -81,7 +81,7 @@ const storePolledState = (
   }
 
   const current = state.get(key);
-  const wouldRegressReadyState = current?.status === 'ready' && next.status === 'pending';
+  const wouldRegressReadyState = current?.status === 'ready' && next.status !== 'ready';
   const wouldRegressPendingPhase = current?.status === 'pending'
     && next.status === 'pending'
     && phaseRank(next.phase) < phaseRank(current.phase);
@@ -341,28 +341,48 @@ export const adoptFailedWorktreeBootstrap = async (directory: string, isCurrent:
     return false;
   }
   const known = state.get(key);
-  if (known) {
-    return known.status === 'failed';
+  if (known && known.status !== 'failed') {
+    return false;
   }
+  const lifecycleVersion = lifecycleVersions.get(key) ?? 0;
 
   const result = await getGitWorktreeBootstrapStatus(directory).catch(() => null);
   if (!isCurrent()) {
     return false;
   }
   const current = state.get(key);
-  if (current) {
+  if (known && (!isCurrentLifecycle(key, lifecycleVersion) || current !== known)) {
+    return current?.status === 'failed';
+  }
+  if (!known && current) {
     return current.status === 'failed';
   }
-  if (result?.status !== 'failed') {
+  if (!result) {
+    return known?.status === 'failed';
+  }
+  if (result.status !== 'failed') {
+    if (known) {
+      state.set(key, result);
+      notifyBootstrapListeners();
+    }
     return false;
   }
 
+  if (!known) {
+    startLifecycle(key);
+  }
   state.set(key, result);
   notifyBootstrapListeners();
-  toast.error(t('worktree.bootstrap.toast.failed'), {
-    description: bootstrapFailureDescription(result),
-  });
+  if (!known) {
+    toast.error(t('worktree.bootstrap.toast.failed'), {
+      description: bootstrapFailureDescription(result),
+    });
+  }
   return true;
+};
+
+export const reconcileFailedWorktreeBootstrap = async (directory: string, isCurrent: () => boolean): Promise<void> => {
+  if (getWorktreeBootstrapState(directory)?.status === 'failed') await adoptFailedWorktreeBootstrap(directory, isCurrent);
 };
 
 const waitForWorktreePhase = async (
@@ -374,7 +394,7 @@ const waitForWorktreePhase = async (
     return;
   }
 
-  const current = state.get(key);
+  let current = state.get(key);
   if (!current) {
     return;
   }
@@ -382,8 +402,23 @@ const waitForWorktreePhase = async (
   if (hasReachedTarget(current, target)) {
     return;
   }
-  if (current?.status === 'failed') {
-    throw new Error(current.error || 'Worktree bootstrap failed');
+  if (current.status === 'failed') {
+    const lifecycleVersion = lifecycleVersions.get(key) ?? 0;
+    const fresh = await getGitWorktreeBootstrapStatus(directory).catch(() => null);
+    if (!fresh) {
+      throw new Error(current.error || 'Worktree bootstrap failed');
+    }
+    const updated = storePolledState(key, fresh, lifecycleVersion);
+    if (!updated) {
+      throw new Error('Worktree bootstrap wait was cancelled');
+    }
+    current = updated;
+    if (hasReachedTarget(current, target)) {
+      return;
+    }
+    if (current.status === 'failed') {
+      throw new Error(current.error || 'Worktree bootstrap failed');
+    }
   }
 
   const waiterKey = getWaiterKey(key, target);

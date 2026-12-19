@@ -215,7 +215,7 @@ environment.cleanup(subscribeOpenCodeTrust(() => {
   trustPrompts.push(prompt.directory);
   void settleOpenCodeTrust('skip');
 }));
-const { clearWorktreeBootstrapState, getWorktreeBootstrapState } = await import('@/lib/worktrees/worktreeBootstrap');
+const { clearWorktreeBootstrapState, getWorktreeBootstrapState, subscribeWorktreeBootstrapState } = await import('@/lib/worktrees/worktreeBootstrap');
 const { toast } = await import('@/components/ui');
 const { emitConfigChange } = await import('@/lib/configSync');
 const { invalidateSettingsCache, updateDesktopSettings } = await import('@/lib/persistence');
@@ -2257,6 +2257,29 @@ describe('useConfigStore provider persistence', () => {
     expect(listAgentsCalls).toBe(1);
     const shown = toast.getHistory().slice(toastsBefore);
     expect(shown.map((entry) => ('title' in entry ? entry.title : undefined))).toEqual(['Worktree setup failed']);
+  }, 10_000);
+
+  test('a catalog that loads after a repair clears the remembered setup failure', async () => {
+    const failed: GitWorktreeBootstrapStatus = { status: 'failed', phase: 'directory-created', error: 'Download failed', errorCode: 'TRANSPORT_FAILED', updatedAt: 1 };
+    listAgentsImpl = async () => {
+      throw Object.assign(new Error('Download failed'), { status: 503 });
+    };
+    worktreeBootstrapStatuses.set(DIRECTORY, failed);
+    await useConfigStore.getState().loadAgents({ directory: DIRECTORY });
+    expect(getWorktreeBootstrapState(DIRECTORY)?.status).toBe('failed');
+
+    worktreeBootstrapStatuses.set(DIRECTORY, { status: 'ready', phase: 'setup-ready', error: null, updatedAt: 2 });
+    listAgentsImpl = null;
+    liveAgents = [testAgent('build')];
+    const changed = new Promise<void>((resolve) => {
+      const unsubscribe = subscribeWorktreeBootstrapState(() => {
+        unsubscribe();
+        resolve();
+      });
+    });
+    expect(await useConfigStore.getState().loadAgents({ directory: DIRECTORY })).toBe(true);
+    await changed;
+    expect(getWorktreeBootstrapState(DIRECTORY)?.status).toBe('ready');
   }, 10_000);
 
   test('a 503 from a folder whose setup did not fail still fails startup', async () => {
