@@ -272,7 +272,7 @@ const MobileShell: React.FC<{
     let mounted = true;
     const disconnect = connectMobileWorkspaceOpener((request, revalidate) => runAfterGuestPageLeave(() => {
       if (!mounted) return false;
-      useUIStore.getState().setOpenGuestPage(null);
+      closeGuestPage(); if (request.tab !== 'changes' && request.closeSurface) closeSurface();
       if (request.tab === 'changes' && request.commit) setChangesRequest({ commit: { scope: 'commit', directory: request.commit.directory } });
       setWorkspaceTab(request.tab);
       setWorkspaceOpen(true);
@@ -282,7 +282,7 @@ const MobileShell: React.FC<{
       mounted = false;
       disconnect();
     };
-  }, []);
+  }, [closeGuestPage, closeSurface]);
   const leftResize = useIpadSidebarResize('left', 'openchamber.ipad.leftSidebarWidth', IPAD_LEFT_SIDEBAR_WIDTH);
   const rightResize = useIpadSidebarResize(
     'right',

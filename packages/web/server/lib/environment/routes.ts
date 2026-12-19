@@ -1,12 +1,15 @@
 import { EnvironmentPatchError, isProjectId, parseProjectPatch, parseUserPatch } from './store.js';
 import type { EnvironmentStore } from './store.js';
 import type { EnvironmentRuntime } from './runtime.js';
-import type { Response } from '../shared/http-contracts.js';
+import type { Query, Response } from '../shared/http-contracts.js';
+import { isString } from '../shared/guards.js';
+import { claudeSignIn } from './claude-sign-in.js';
+import type { ClaudeSignIn } from './claude-sign-in.js';
 
 type ProjectView = ReturnType<EnvironmentStore['describeProject']> & { status: ReturnType<EnvironmentRuntime['projectStatus']> };
-type EnvironmentResponseBody = ReturnType<EnvironmentStore['describeUser']> | ProjectView | { error: string };
+type EnvironmentResponseBody = ReturnType<EnvironmentStore['describeUser']> | ProjectView | ClaudeSignIn | { error: string };
 type EnvironmentResponse = Response<EnvironmentResponseBody>;
-type EnvironmentRequest = { params: { projectId: string }; body: unknown };
+type EnvironmentRequest = { params: { projectId: string }; query: Query; body: unknown };
 type EnvironmentHandler = (req: EnvironmentRequest, res: EnvironmentResponse) =>
   EnvironmentResponse | undefined | Promise<EnvironmentResponse | undefined>;
 export interface EnvironmentRouteApp {
@@ -15,12 +18,14 @@ export interface EnvironmentRouteApp {
   post: (path: string, handler: EnvironmentHandler) => void;
 }
 
-export const registerEnvironmentRoutes = (app: EnvironmentRouteApp, { store, runtime, listProjects, readClaudeConfigDir, onClaudeConfigChanged }: {
+export const registerEnvironmentRoutes = (app: EnvironmentRouteApp, { store, runtime, listProjects, readClaudeConfigDir, onClaudeConfigChanged, isManagedOpenCode, openCodeSharesFilesystem }: {
   store: EnvironmentStore;
   runtime: Pick<EnvironmentRuntime, 'projectStatus' | 'invalidateProject' | 'reloadProject'>;
   listProjects: () => Promise<{ id: string; path: string }[]>;
   readClaudeConfigDir?: () => string | undefined;
   onClaudeConfigChanged?: () => void;
+  isManagedOpenCode: () => boolean;
+  openCodeSharesFilesystem: () => boolean;
 }) => {
   const respondWithError = (res: EnvironmentResponse, cause: unknown, fallback: string) => {
     if (cause instanceof EnvironmentPatchError) return res.status(400).json({ error: cause.message });
@@ -57,6 +62,17 @@ export const registerEnvironmentRoutes = (app: EnvironmentRouteApp, { store, run
       return res.json(result);
     } catch (error) {
       return respondWithError(res, error, 'Failed to save environment variables');
+    }
+  });
+
+  app.get('/api/environment/claude-sign-in', (req, res) => {
+    try {
+      const { home } = req.query;
+      if (!openCodeSharesFilesystem()) return res.json({ command: null });
+      if (isString(home)) return res.json(claudeSignIn(home));
+      return res.json(isManagedOpenCode() ? claudeSignIn(readClaudeConfigDir?.() || null) : { command: null });
+    } catch (error) {
+      return respondWithError(res, error, 'Failed to read the Claude sign-in command');
     }
   });
 

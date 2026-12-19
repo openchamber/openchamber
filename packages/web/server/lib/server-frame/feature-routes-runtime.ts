@@ -193,7 +193,7 @@ type RouteDependencies =
     getActivePort?: () => number | null;
     getActiveHost?: () => string | null;
     devServerScanner: Parameters<typeof registerMachineActivityRoutes>[1]['scanner'];
-    environmentStore: Parameters<typeof registerEnvironmentRoutes>[1]['store'];
+    environmentStore: Parameters<typeof registerEnvironmentRoutes>[1]['store']; isManagedOpenCode: () => boolean;
     environmentRuntime: NonNullable<FsOptions['environmentRuntime']>;
     listConfiguredProjects: Parameters<typeof registerEnvironmentRoutes>[1]['listProjects'];
     projectContextRuntime: Parameters<typeof registerProjectContextRoutes>[1]['projectContextRuntime'];
@@ -342,7 +342,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       extensionNotificationChannels = null, guestNotifier = null, guestWorkflowScope,
       surfaceViewerHeaders,
       getOpenCodePluginDelivery = () => 'file', getOpenCodePluginSecretSupport, refreshManagedConfig,
-      openCodeSharesFilesystem,
+      openCodeSharesFilesystem, isManagedOpenCode,
       openchamberUserConfigRoot,
       managedChatsRoot,
       normalizeDirectoryPath,
@@ -975,7 +975,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       environmentRuntime,
       projectRealpath: (target) => fsPromises.realpath(target),
     });
-    registerEnvironmentRoutes(app, { store: environmentStore, runtime: environmentRuntime, listProjects: listConfiguredProjects, readClaudeConfigDir: () => environmentRuntime.forClaudeQuota().CLAUDE_CONFIG_DIR, onClaudeConfigChanged: () => announceChange('openchamber:quota-credentials-changed') });
+    registerEnvironmentRoutes(app, { store: environmentStore, runtime: environmentRuntime, listProjects: listConfiguredProjects, readClaudeConfigDir: () => environmentRuntime.forClaudeQuota().CLAUDE_CONFIG_DIR, isManagedOpenCode, openCodeSharesFilesystem, onClaudeConfigChanged: () => announceChange('openchamber:quota-credentials-changed') });
   };
 
   return {

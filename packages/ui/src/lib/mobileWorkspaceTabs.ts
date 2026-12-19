@@ -91,7 +91,7 @@ export const withLeadTab = (tabs: readonly MobileWorkspaceTab[]): MobileWorkspac
 };
 
 export type MobileWorkspaceRequest =
-  | { tab: Exclude<MobileWorkspaceTab, 'changes'> }
+  | { tab: Exclude<MobileWorkspaceTab, 'changes'>; closeSurface?: boolean }
   | { tab: 'changes'; commit?: { directory: string } };
 
 type MobileWorkspaceOpener = (request: MobileWorkspaceRequest, revalidate?: () => Promise<void>) => void | Promise<boolean>;

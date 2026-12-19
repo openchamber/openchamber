@@ -126,6 +126,9 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   Saving or removing the user-level `CLAUDE_CONFIG_DIR` announces
   `openchamber:quota-credentials-changed` without any environment values, only
   when the effective home `forClaudeQuota()` resolves differs after the save.
+  `/api/environment/claude-sign-in` answers the command that signs in to the
+  Claude home OpenCode uses (`claude-sign-in.ts`), or `null` when a terminal here
+  cannot reach it. Enterprise mode uses the same `forClaudeQuota()` rule.
 
 ## Who receives what
 
