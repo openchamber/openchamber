@@ -299,6 +299,7 @@ thread_local! {
     static READS: RefCell<Reads> = RefCell::default();
     static SESSION_EVENTS: RefCell<Log> = RefCell::default();
     static EVENT_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
+    static FILE_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static FIRST_ROOT_PAGE: RefCell<Option<RootPreview>> = const { RefCell::new(None) };
 }
 
@@ -414,6 +415,17 @@ impl Workspace {
             *next
         });
         Stop::new(move || EVENT_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+    }
+
+    /// Tells `listener` the events that may change files on disk, in the order the server sent them: a watched file's
+    /// change, and the start, call and end of tools, steps and shell commands. What a tool printed is left out.
+    pub fn subscribe_file_events(#[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
+        let id = FILE_LISTENERS.with_borrow_mut(|(next, listeners)| {
+            *next += 1;
+            listeners.push((*next, listener));
+            *next
+        });
+        Stop::new(move || FILE_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
     }
 
     /// The sessions among `ids` that are known children, as `id` and `parent` pairs.
@@ -1021,10 +1033,14 @@ pub(super) fn session_directory_changed(directory: String) {
 pub(super) struct SessionEvents {
     changes: Vec<SessionEvent>,
     notices: Vec<SessionEventNotice>,
+    files: Vec<SessionEventNotice>,
 }
 
 impl SessionEvents {
     pub fn take(&mut self, ty: &str, data: &Value) {
+        if file_event(ty) {
+            self.files.push(SessionEventNotice { kind: ty.to_owned(), data: without_output(data).to_string(), parent_id: None });
+        }
         if !ty.starts_with("session.") {
             return;
         }
@@ -1063,6 +1079,13 @@ impl SessionEvents {
                 publish(selected);
             });
         }
+        if !self.files.is_empty() {
+            FILE_LISTENERS.with_borrow(|(_, listeners)| {
+                for (_, listener) in listeners {
+                    listener.post(self.files.clone());
+                }
+            });
+        }
         if self.notices.is_empty() {
             return;
         }
@@ -1080,6 +1103,27 @@ fn apply_to_selected(rows: &mut Vec<SessionRow>, event: &SessionEvent) {
         Change::Deleted | Change::Archived | Change::Moved { .. } => rows.retain(|row| row.id != event.session),
         _ => rows.iter_mut().filter(|row| row.id == event.session).for_each(|row| patch_row(row, event)),
     }
+}
+
+/// The events after which files on disk may differ, and those that name the tool which ends.
+fn file_event(ty: &str) -> bool {
+    matches!(
+        ty,
+        "filesystem.changed" | "session.tool.input.started" | "session.tool.called" | "session.tool.success" | "session.tool.failed"
+            | "session.step.ended" | "session.step.failed" | "session.shell.ended"
+    )
+}
+
+/// The event without what a tool or command printed, which can be long and says nothing about files.
+fn without_output(data: &Value) -> Value {
+    let mut data = data.clone();
+    if let Some(content) = data.get_mut("content").and_then(Value::as_array_mut) {
+        content.clear();
+    }
+    if let Some(output) = data.pointer_mut("/output/output") {
+        *output = Value::String(String::new());
+    }
+    data
 }
 
 /// The events the shared session stores act on.
@@ -1166,6 +1210,23 @@ mod tests {
         assert!(active.items[1].has_children);
         assert_eq!(archived.items[0].id, "archived");
         assert_eq!(root_page_path("/work/linked checkout", true, Some("a+b/=")), "/api/session?limit=500&directory=%2Fwork%2Flinked%20checkout&parentID=null&cursor=a%2Bb%2F%3D");
+    }
+
+    #[test]
+    fn a_file_event_keeps_what_the_tool_touched_and_drops_what_it_printed() {
+        let mut events = SessionEvents::default();
+        events.take("session.tool.called", &serde_json::json!({ "sessionID": "ses", "id": "call", "input": { "path": "a.ts" } }));
+        events.take("session.tool.success", &serde_json::json!({ "sessionID": "ses", "id": "call", "content": [{ "type": "text", "text": "long" }], "metadata": { "files": ["a.ts"] } }));
+        events.take("session.shell.ended", &serde_json::json!({ "sessionID": "ses", "shell": { "id": "sh" }, "output": { "output": "long", "cursor": 4 } }));
+        events.take("filesystem.changed", &serde_json::json!({ "file": "/work/a.ts" }));
+        events.take("session.text.delta", &serde_json::json!({ "sessionID": "ses", "delta": "x" }));
+        let data: Vec<Value> = events.files.iter().map(|notice| serde_json::from_str(&notice.data).unwrap()).collect();
+        assert_eq!(events.files.iter().map(|notice| notice.kind.as_str()).collect::<Vec<_>>(),
+            ["session.tool.called", "session.tool.success", "session.shell.ended", "filesystem.changed"]);
+        assert_eq!(data[0]["input"]["path"], "a.ts");
+        assert_eq!((data[1]["content"].as_array().unwrap().len(), &data[1]["metadata"]["files"][0]), (0, &serde_json::json!("a.ts")));
+        assert_eq!((data[2]["output"]["output"].as_str(), data[2]["output"]["cursor"].as_u64()), (Some(""), Some(4)));
+        assert!(events.notices.is_empty());
     }
 
     #[test]

@@ -32,6 +32,7 @@ In an NSH browser, the same action reads through the connected runtime and hands
 - The visible source editor reads its Git baseline through the active runtime. Its gutter uses the loaded file's draft and the selected repository's status entry; switching files, repositories or runtimes invalidates the marks.
 - `useFileAssets` gets a host with packages/ui's `useTableDelimiter`, `useHtmlPreviewUrl`, `useRawAssetUrl`, `runtimeFetch`, `readAssetBlob`, `runtimeAssetsNeedFetch`, `isRelayModeActive`, `openDesktopPath`, `isDesktopLocalOriginActive`, `fileViewPaths`, `sessionEvents.requestGitRefresh` and the document export module.
 - The toolbar gets its mode toggle, find, outline, go to line, symbols and wrap actions, the file actions menu and the path copy from `buildFileModeActions.ts`, `buildFileSourceActions.ts` and `buildFileActions.ts` in `ported/components/views/files/view/` (React's builders, typed for NSH's `ToolbarAction`) and `useFileClipboard.tsx` (React's hook, copying through `Clipboard.writeText`).
+- Files changed on disk or by an agent arrive through `state/file-events-bridge.ts`, which does what React's `sync-event-dispatch` does: it wakes the watched open file, names changed folders to the tree, and asks for a Git refresh. The native side leaves tool output out of these events.
 
 Not wired yet:
 
