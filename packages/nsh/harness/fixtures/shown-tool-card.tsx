@@ -16,8 +16,8 @@ function fixture(state: State) {
   if (state.rtl) void setLocale("ar");
   useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
   return (
-    <View testID="fixture" class="self-start" style={{ width: state.narrow ? 280 : 520, direction: state.rtl ? "rtl" : "ltr" }}>
-      <View testID="card-frame">
+    <View testID="fixture" class="w-full items-start" style={{ direction: state.rtl ? "rtl" : "ltr" }}>
+      <View testID="card-frame" style={{ width: state.narrow ? 280 : 520 }}>
         <ShownToolCard
           part={shownToolPart(state)}
           testID={state.id}
@@ -31,8 +31,9 @@ function fixture(state: State) {
             directory,
             downloadImage: async (request: ImageDownload) => probe(`download:${request.path}:${request.directory}:${request.sessionId}:${request.messageId}`)(),
           }}
-          secretRun={{ callWaiting: true, readSecretRunFields: async () => secretFields(state.id) }}
-          secretForget={{ callWaiting: true, readSecretRunFields: async () => secretFields(state.id) }}
+          secretRequest={{ testID: state.id }}
+          secretRun={{ testID: state.id, callWaiting: true, readSecretRunFields: async () => secretFields(state.id) }}
+          secretForget={{ testID: state.id, callWaiting: true, readSecretRunFields: async () => secretFields(state.id) }}
         />
       </View>
     </View>
