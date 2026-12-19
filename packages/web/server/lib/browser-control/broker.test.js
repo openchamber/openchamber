@@ -64,6 +64,30 @@ describe('browser control broker', () => {
     }
   });
 
+  test('says no window is connected when the server has no client at all', async () => {
+    const { broker } = createBroker({ listeners: 0, overrides: { connectedClientCount: () => 0 } });
+    try {
+      await broker.request('browser.snapshot', {});
+      throw new Error('expected rejection');
+    } catch (error) {
+      expect(error.status).toBe(503);
+      expect(error.message).toContain('No OpenChamber window is connected');
+      expect(error.message).toContain('Nothing was changed');
+      expect(error.message).not.toContain('web browser tab can display');
+    }
+  });
+
+  test('blames the wrong client only when a client is connected but cannot drive', async () => {
+    const { broker } = createBroker({ listeners: 0, overrides: { connectedClientCount: () => 1 } });
+    try {
+      await broker.request('browser.snapshot', {});
+      throw new Error('expected rejection');
+    } catch (error) {
+      expect(error.status).toBe(503);
+      expect(error.message).toContain('No OpenChamber client connected here can control a page');
+    }
+  });
+
   test('surfaces a client-reported failure with its message', async () => {
     const { broker, emitted } = createBroker();
     const inflight = broker.request('browser.click', { selector: '#missing' });

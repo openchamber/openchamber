@@ -2005,7 +2005,7 @@ const openChamberSessionService = createOpenChamberSessionService({
 const browserClientEvents = createBrowserClientEvents({ clients: uiOpenChamberEventClients, writeEvent: writeSseEvent });
 const browserControlBroker = createBrowserControlBroker({
   createId: () => `browser-${crypto.randomUUID()}`,
-  emitRequest: browserClientEvents.emitRequest,
+  ...browserClientEvents,
 });
 
 const writeToUiSseClients = <Payload>(payload: Payload) => {

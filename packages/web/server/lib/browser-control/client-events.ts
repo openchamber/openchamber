@@ -52,5 +52,5 @@ export const createBrowserClientEvents = <Client extends BrowserEventClient>({ c
     request.action === 'browser.open' ? anyClient : canDrivePage,
   );
 
-  return { preferredClient, emitRequest };
+  return { preferredClient, emitRequest, connectedClientCount: () => clients.size };
 };
