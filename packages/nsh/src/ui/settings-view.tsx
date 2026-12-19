@@ -376,14 +376,14 @@ export function SettingsView(props: SettingsViewProps) {
 
   const resultRows = () => grouped().length ? grouped().map((group) => (
     <View class="gap-0.5">
-      <Text class="px-2 pb-0.5 pt-2 text-[12px] leading-[17px] font-medium text-muted-foreground">{group[0].pageTitle}</Text>
+      <Text class="px-2 pb-0.5 pt-2 text-[12px] leading-[17px] font-medium text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{group[0].pageTitle}</Text>
       {group.map((result) => (
         <View testID={part(props.testID, `result-${result.id}`)} role="button" onPress={() => void selectResult(result)}
           onMouseMove={() => activeIndex.set(position(result))}
           ref={(view) => { resultRefs.set(result.id, view); }}
           class={`w-full flex-col rounded-md px-2 text-start focus-visible:ring-2 focus-visible:ring-ring ${result.description ? "min-h-11 py-1.5" : "py-2"} ${position(result) === activeIndex() ? "bg-interactive-selection" : "hover:bg-interactive-hover"}`}>
-          <Text class="truncate text-[13.5px] leading-[20px] text-foreground">{result.title}</Text>
-          {result.description ? <Text class="line-clamp-2 text-[12px] leading-[17px] text-muted-foreground">{result.description}</Text> : null}
+          <Text class="truncate text-[13.5px] leading-[20px] text-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{result.title}</Text>
+          {result.description ? <Text class="line-clamp-2 text-[12px] leading-[17px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{result.description}</Text> : null}
         </View>
       ))}
     </View>

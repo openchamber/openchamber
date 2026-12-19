@@ -37,8 +37,8 @@ export type AgentsSidebarProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
-const LABEL = "text-[13.5px] leading-[20px]";
+const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 const GROUP = "px-2 pb-1.5 pt-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground";
 const MODE_ICON = { primary: "ai-agent", all: "ai-agent-fill", subagent: "robot" } as const;
 
@@ -79,9 +79,9 @@ function AgentRow(props: {
           <View class="flex-row items-center gap-1.5">
             <Text class={`${LABEL} truncate text-foreground`}>{name}</Text>
             {icon ? <Icon name={icon} class="size-3 text-primary" /> : null}
-            {builtIn || scope ? <Text class="shrink-0 rounded border border-edge bg-muted px-1 pb-px text-[12px] leading-[12px] text-muted-foreground">{badge}</Text> : null}
+            {builtIn || scope ? <Text class="shrink-0 rounded border border-edge bg-muted px-1 pb-px text-[12px] leading-[12px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-none">{badge}</Text> : null}
           </View>
-          {description ? <Text class="truncate text-[12px] leading-tight text-muted-foreground">{description}</Text> : null}
+          {description ? <Text class="truncate text-[12px] leading-tight text-muted-foreground pointer-coarse:text-[16px]">{description}</Text> : null}
         </View>
         {!props.hasFinePointer ? <DropdownMenu
           open={props.menuOpen}
@@ -247,7 +247,7 @@ export function AgentsSidebar(props: AgentsSidebarProps) {
             {shownDisabled.map((agent) => <View testID={part(`disabled-${agent.name}`)} class="flex-row items-center gap-2 rounded-md px-1.5 py-1">
               <View class="min-w-0 flex-1">
                 <Text class={`${LABEL} truncate text-muted-foreground`}>{agent.name}</Text>
-                {agent.description ? <Text class="truncate text-[12px] leading-tight text-muted-foreground">{agent.description}</Text> : null}
+                {agent.description ? <Text class="truncate text-[12px] leading-tight text-muted-foreground pointer-coarse:text-[16px]">{agent.description}</Text> : null}
               </View>
               <Button testID={part(`enable-${agent.name}`)} size="xs" variant="outline" disabled={pendingToggle() === agent.name} accessibilityLabel={t("settings.agents.sidebar.actions.enableAria", { name: agent.name })} onPress={() => void toggle(agent.name, false)}><Text>{t("settings.agents.sidebar.actions.enable")}</Text></Button>
             </View>)}

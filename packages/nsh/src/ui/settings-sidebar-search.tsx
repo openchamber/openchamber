@@ -33,14 +33,14 @@ export function SettingsSidebarSearch(props: SettingsSidebarSearchProps) {
         onBlur={() => focused.set(false)}
         placeholder={label()}
         label={label()}
-        class="px-0"
-        inputClass="h-8 ps-7 pe-2.5 text-[12.5px] leading-[18px]"
+        class="px-0 pointer-coarse:h-9"
+        inputClass="h-8 ps-7 pe-2.5 text-[12.5px] leading-[18px] pointer-coarse:h-9 pointer-coarse:text-[16px]"
       />
       <Image
         testID={props.testID ? `${props.testID}-icon` : undefined}
         src={icons.search}
         accessibilityElementsHidden
-        class="pointer-events-none absolute start-2 top-[9px] size-3.5 tint-current text-muted-foreground"
+        class="pointer-events-none absolute start-2 top-[9px] size-3.5 tint-current text-muted-foreground pointer-coarse:top-[11px]"
       />
     </View>
   );

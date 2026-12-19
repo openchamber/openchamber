@@ -126,19 +126,19 @@ export function SettingsCard(props: SettingsCardProps) {
           </Text>
           {props.subtitle ? (
             <Text
-              class="mt-0.5 truncate font-mono text-[12px] leading-[17px] text-muted-foreground"
+              class="mt-0.5 truncate font-mono text-[12px] leading-[17px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]"
               tooltip={<TooltipContent><Text>{props.subtitle}</Text></TooltipContent>}
             >
               {props.subtitle}
             </Text>
           ) : null}
           {props.description ? (
-            <Text class="mt-1 line-clamp-2 text-[12px] leading-[17px] text-muted-foreground">{props.description}</Text>
+            <Text class="mt-1 line-clamp-2 text-[12px] leading-[17px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{props.description}</Text>
           ) : null}
         </View>
         <View
           testID={part("footer")}
-          class={cx("mt-auto min-w-0 flex-row items-center gap-2 pt-3 text-[12px] leading-[17px] text-muted-foreground", footerPadding)}
+          class={cx("mt-auto min-w-0 flex-row items-center gap-2 pt-3 text-[12px] leading-[17px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]", footerPadding)}
         >
           {isPrimitive(props.footer) ? <Text>{props.footer}</Text> : props.footer}
           {props.onOpen && showOpenArrow ? (
@@ -265,8 +265,8 @@ export function SettingsAddCard(props: SettingsAddCardProps) {
       <View class="size-10 items-center justify-center rounded-[10px] bg-tile-inset">
         <Icon name="add" class="size-5" />
       </View>
-      <Text class="text-center text-[13.5px] leading-[20px] font-medium">{props.label}</Text>
-      {props.hint ? <Text class="text-center text-[12px] leading-[17px]">{props.hint}</Text> : null}
+      <Text class="text-center text-[13.5px] leading-[20px] font-medium pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{props.label}</Text>
+      {props.hint ? <Text class="text-center text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">{props.hint}</Text> : null}
     </View>
   );
 }
