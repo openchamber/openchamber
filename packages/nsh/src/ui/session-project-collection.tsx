@@ -38,7 +38,7 @@ export type SessionProjectCollectionProps = {
   scrollerActions: Pick<SessionProjectCollectionScroller["actions"], "group" | "setSingleProjectId">
     & Partial<Pick<SessionProjectScrollerActions, "onVisibleSessionRow" | "toggleActivity" | "toggleCaption" | "changeVisibleCount" | "openProjectPicker" | "defaultChatProjectId"
       | "toggleFolder" | "createFolder" | "renameFolder" | "deleteFolder" | "removeFolderFromSections" | "dropSessionIntoFolder" | "confirmFolderDeletion"
-      | "moveSection" | "moveSectionProject">>;
+      | "moveSection" | "moveSectionProject" | "retryStatus">>;
   searchStatus?: ContentSearchStatus;
   searchTotalCount?: number | null;
   connectVisibleCollection?: () => (() => void) | void;

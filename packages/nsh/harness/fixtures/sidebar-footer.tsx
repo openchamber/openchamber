@@ -31,7 +31,7 @@ export function SidebarFooterFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background px-20 pb-4 pt-14 text-foreground">
       {states().map(({ id, width, direction, props }) => {
-        const desktopInstanceMenuProps = { isDesktopApp: mode() === "desktop", testID: `${id}-instance` };
+        const desktopInstanceMenuProps = { isDesktopShell: mode() === "desktop", testID: `${id}-instance` };
         return (
           <View testID={`${id}-frame`} style={{ width, direction }} class="items-stretch">
             <SidebarFooter

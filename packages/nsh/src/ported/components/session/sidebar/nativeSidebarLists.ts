@@ -10,6 +10,7 @@ import { normalizePath } from "@/lib/pathNormalization";
 import { isBtwSession, wasPromotedBtwSession } from "@/lib/sessionBtwMetadata";
 import { operatorChildParentId } from "@/lib/sessionOperatorChild";
 import { isReviewSession } from "@/lib/sessionReviewMetadata";
+import { sessionOutcomeOf } from "../../../../state/session-outcome";
 
 export type NativeSessionRow = {
   id: string;
@@ -23,6 +24,7 @@ export type NativeSessionRow = {
   idle?: number | null;
   viewed?: number | null;
   archived?: number | null;
+  outcome?: string | null;
   agent?: string | null;
   cost: number;
   metadata?: string | null;
@@ -93,6 +95,8 @@ export function sessionOfNativeRow(row: NativeSessionRow, directory: string): Se
     time,
   };
   if (row.agent) session.agent = row.agent;
+  const outcome = sessionOutcomeOf(row.outcome);
+  if (outcome) session.outcome = outcome;
   const metadata = metadataOf(row.metadata);
   const parentId = row.parentId ?? operatorChildParentId(metadata);
   if (parentId) session.parentID = parentId;
@@ -174,62 +178,6 @@ export const isNativeSubagentSession = (session: Session): boolean => Boolean(
 );
 
 export const nativeNestingParentId = (session: Session): string | null => session.parentID ?? null;
-
-const finiteTime = (value: number | undefined): number => (value !== undefined && Number.isFinite(value) ? value : 0);
-
-export const nativeActivityTime = (session: Session): number => (
-  finiteTime(session.time?.idle) || finiteTime(session.time?.updated) || finiteTime(session.time?.created)
-);
-
-const byId = (left: Session, right: Session): number => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
-
-export function orderNativeSessions(
-  sessions: readonly Session[],
-  rankById: ReadonlyMap<string, number>,
-  isPinned: (session: Session) => boolean = () => false,
-): Session[] {
-  const pinnedIds = new Set(sessions.flatMap((session) => (isPinned(session) ? [session.id] : [])));
-  const sessionIds = new Set(sessions.map((session) => session.id));
-  const roots: Session[] = [];
-  const childrenByParent = new Map<string, Session[]>();
-  for (const session of sessions) {
-    const parentId = nativeNestingParentId(session);
-    if (!parentId || !sessionIds.has(parentId)) {
-      roots.push(session);
-      continue;
-    }
-    const siblings = childrenByParent.get(parentId);
-    if (siblings) siblings.push(session);
-    else childrenByParent.set(parentId, [session]);
-  }
-  const compare = (left: Session, right: Session): number => {
-    const leftPinned = pinnedIds.has(left.id);
-    if (leftPinned !== pinnedIds.has(right.id)) return leftPinned ? -1 : 1;
-    const leftFallback = nativeActivityTime(left);
-    const rightFallback = nativeActivityTime(right);
-    if (nativeNestingParentId(left) === nativeNestingParentId(right)) {
-      const rankDelta = (rankById.get(right.id) ?? rightFallback) - (rankById.get(left.id) ?? leftFallback);
-      if (rankDelta !== 0) return rankDelta;
-    }
-    const baselineDelta = rightFallback - leftFallback;
-    if (baselineDelta !== 0) return baselineDelta;
-    const createdDelta = finiteTime(right.time?.created) - finiteTime(left.time?.created);
-    return createdDelta !== 0 ? createdDelta : byId(left, right);
-  };
-  roots.sort(compare);
-  for (const siblings of childrenByParent.values()) siblings.sort(compare);
-  const ordered: Session[] = [];
-  const visited = new Set<string>();
-  const append = (session: Session): void => {
-    if (visited.has(session.id)) return;
-    visited.add(session.id);
-    ordered.push(session);
-    for (const child of childrenByParent.get(session.id) ?? []) append(child);
-  };
-  roots.forEach(append);
-  sessions.filter((session) => !visited.has(session.id)).sort(compare).forEach(append);
-  return ordered;
-}
 
 // One watcher for the module's lifetime, created at load with no owner. A watcher created inside
 // subscribe belonged to whatever render pass subscribed; the hook bridge disposes that pass on the

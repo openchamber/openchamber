@@ -10,6 +10,7 @@ import { SyncContext, SyncRuntimeContext, type SyncRuntime, type SyncSystem } fr
 import { provide, provideToEveryHook, useHook } from "./hooks/use-hook";
 import { streamReconnects } from "./connection-bridge";
 import { getRuntimeKey } from "./runtime-switch";
+import { sessionOutcomeOf } from "./session-outcome";
 
 export type SyncSource = {
   sessions: Accessor<SessionsByDirectory>;
@@ -55,6 +56,7 @@ const sameRow = (left: SessionRow, right: SessionRow) =>
   && left.idle === right.idle
   && left.viewed === right.viewed
   && left.archived === right.archived
+  && left.outcome === right.outcome
   && left.agent === right.agent
   && left.cost === right.cost;
 
@@ -74,6 +76,8 @@ function toSession(row: SessionRow, directory: string): Session {
   };
   if (row.parentId) session.parentID = row.parentId;
   if (row.agent) session.agent = row.agent;
+  const outcome = sessionOutcomeOf(row.outcome);
+  if (outcome) session.outcome = outcome;
   return session;
 }
 
@@ -93,7 +97,7 @@ export const staleBusySessions: Accessor<ReadonlySet<string>> = staleBusy;
 const byId = (left: SessionRow, right: SessionRow) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 
 function withRow(existing: Session, fromRow: Session): Session {
-  const { parentID: _parent, agent: _agent, ...kept } = existing;
+  const { parentID: _parent, agent: _agent, outcome: _outcome, ...kept } = existing;
   const { idle: _idle, viewed: _viewed, archived: _archived, ...keptTime } = existing.time;
   return { ...kept, ...fromRow, tokens: existing.tokens, time: { ...keptTime, ...fromRow.time } };
 }
@@ -110,7 +114,7 @@ function mirror(childStores: ChildStoreManager, entry: DirectorySessions, known:
     nextRows.set(row.id, mirrored);
     const snapshot = known.snapshot;
     const snapshotRow = snapshot?.rows.get(row.id);
-    const held = snapshot && snapshotRow && sameRow(snapshotRow, row) && snapshot.live.get(row.id) === liveBusy.get(row.id);
+    const held = snapshot && snapshotRow && sameRow(snapshotRow, row) && snapshotRow.busy === row.busy && snapshot.live.get(row.id) === liveBusy.get(row.id);
     const nativeBusy = liveBusy.get(row.id) ?? row.busy;
     const streaming = streamingNow().has(row.id);
     const status = (streaming || (held ? snapshot.active.has(row.id) : nativeBusy)) ? BUSY : IDLE;
@@ -186,12 +190,14 @@ export function bridgeSync(source: SyncSource): SyncRuntime {
     if (!again && (known.reading || known.snapshot)) return;
     known.reading = true;
     const read = ++known.read;
+    const rows = new Map(latest.get(directory)?.items.map((row) => [row.id, row]));
+    const live = new Map(liveNow);
     void opencodeClient.getActiveSessionStatuses(directory).then((statuses) => {
       if (read !== known.read) return;
       known.reading = false;
       const entry = latest.get(directory);
       if (!statuses || !entry) return;
-      known.snapshot = { active: new Set(Object.keys(statuses)), rows: new Map(entry.items.map((row) => [row.id, row])), live: new Map(liveNow) };
+      known.snapshot = { active: new Set(Object.keys(statuses)), rows, live };
       mirror(childStores, entry, known, liveNow);
       publishStale();
     }, () => { if (read === known.read) known.reading = false; });

@@ -4,6 +4,7 @@
 desktop-loopback-bearer.patch
 0003-openchamber-event-properties.patch
 0004-tool-timing.patch
+0004-session-record-timing.patch
 0005-transcript-path-labels.patch
 0006-transcript-parts.patch
 0007-web-event-socket.patch

@@ -131,8 +131,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       setSidebarGrouping: (grouping) => set({ sidebarGrouping: grouping }),
       keepWorkInPlace: false,
       setKeepWorkInPlace: (keep) => set({ keepWorkInPlace: keep }),
-      // React's shipped sidebar keeps pinned rows in place off by default.
-      keepPinnedInPlace: false,
+      keepPinnedInPlace: true,
       setKeepPinnedInPlace: (keep) => set({ keepPinnedInPlace: keep }),
       pinnedInWork: false,
       sessionBatchSize: null,

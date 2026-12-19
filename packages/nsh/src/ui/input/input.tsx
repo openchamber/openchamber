@@ -20,6 +20,7 @@ export type InputProps = {
   masked?: boolean;
   label?: string;
   autoFocus?: boolean;
+  selectOnOpen?: boolean;
   onChange?: (value: string) => void;
   onSubmit?: (value: string) => void;
   onFocus?: () => void;
@@ -102,6 +103,7 @@ export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
 
 export function Input(props: InputProps) {
   const report = reportFocus("input", { value: () => props.value ?? "" });
+  const opened = signal(false);
   const classes = () =>
     [props.bare ? "" : FIELD_SURFACE, "w-full min-w-0 flex-row items-center px-2.5", SIZE[props.size ?? "default"], props.disabled ? "opacity-50" : "", props.class]
       .filter(Boolean)
@@ -121,6 +123,7 @@ export function Input(props: InputProps) {
         readonly={props.disabled}
         disabled={props.disabled}
         autoFocus={props.autoFocus}
+        selectTextOnFocus={props.selectOnOpen === true && !opened()}
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="off"
@@ -136,6 +139,7 @@ export function Input(props: InputProps) {
           props.onFocus?.();
         }}
         onBlur={() => {
+          opened.set(true);
           report.onBlur();
           props.onBlur?.();
         }}

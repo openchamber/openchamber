@@ -18,6 +18,16 @@ the bounded fallback releases the load for an empty or hidden sidebar.
   the row model changes. Its callers pass reactive getters one prop at a time
   so evaluating a spread cannot rebuild the collection or scroller. Drag
   previews and folder confirmation own their updates independently.
+- The native reads cover the registered checkouts. Sessions of any other directory (a plain
+  sub-folder, a gone worktree, a nested repository, a machine) and of a checkout whose own read
+  has not landed or failed come from the shared global list, as all of React's do.
+  `nested-owners.ts` finds the project of a nested repository's linked worktree, and a session
+  whose folder is gone goes to the archive unless it is pinned, filed, in work or running.
+- `native-loads.ts` owns those reads and their retries. An answer about gone folders counts only for
+  the connection that asked, and a row listed as active by either source is never shown as archived.
+- `SessionNodeItem` computes `editing`, since the rows read a live model: only that answer may swap
+  the row for its rename field. `SessionRowRename` saves on a press outside its form, unless the
+  form is already gone.
 - A reused list cell reads its item reactively after a splice. Desktop session
   rows keep their own owner for the same row key; their props read the current
   item and group state so a collection write does not remount the session row.
@@ -104,6 +114,30 @@ the bounded fallback releases the load for an empty or hidden sidebar.
   shows); each other match's line is 16/24 px, as React's hit button sets no
   type class and takes the page's. The open_session_list shortcut focuses the search through
   `search-request.ts` and the ported `useSessionSearchEffects`.
+- Every session event changes the lists without a read, as React's event
+  pipeline does: `sync/session_events.rs` patches the loaded rows (title,
+  agent, model, running, outcome, cost, viewed), moves them between
+  directories and the active and archived lists, adds created sessions and
+  removes deleted ones. One drain of the stream writes the lists once. A page
+  that was read while events arrived is older than they are, so the event log
+  repeats them on it before it is published. Its mark is taken before the
+  child index is read: a child created after that is in neither the index nor
+  a page of roots. A moved session travels with its row, because a page of
+  its new directory may have been read before the move.
+- The same events reach TSX (`Workspace.subscribeSessionEvents`), where
+  `src/state/session-events-bridge.ts` (through `session-event-notices.ts`) gives them to React's own
+  `classifyStreamPayload`, `applySessionEventsToGlobalSessions` and
+  `applyGlobalSessionStatusEvents`. Row status, unread and failed marks, turn
+  durations and the order by activity come from those shared stores. Events
+  sent while the stream was down are lost, so each new connection reads the
+  running sessions again (`buildActiveListReconcileEvents`, and the snapshot
+  in `sync-bridge.ts`). opencode-kit patch `0004-session-record-timing` keeps the server's time on
+  the record events, since the stores drop an event older than their record.
+- `group-status.ts` says what an empty group shows: loading, a failure with
+  Try again, or nothing, with the rules of React's `useSidebarGroupStatus`
+  over the shared list's load and the native reads. A failed native read is
+  also tried again on its own, after 1, 2, 4 and 10 seconds, then every 45.
+  Trust pauses and workspace initialization have no source here yet.
 - A native row's metadata follows the server: OpenChamber metadata lives in
   the server's own store and moves no OpenCode revision, so the native
   control-stream follower (`ext/openchamber-native/src/sync/control_sync.rs`;
@@ -150,15 +184,14 @@ the bounded fallback releases the load for an empty or hidden sidebar.
   authority the row menu's Move to folder needs; the work carries Track, Mark
   done and the pinned-out-of-work item. `useSessionRowContext` is not bound
   yet: the row keeps its secondary meta for project, branch and place marks.
-  NSH's sync bridge never feeds the global session status store, so a row
-  whose store activity is empty takes the native rows' busy flag (its parents
+  The global session status store follows the server's events. Until it knows
+  a session, a row takes the native rows' busy flag (its parents
   as "subagent"), as the session switcher does (`switcher-status.ts`), and
   derives streaming, the status dot and work's streaming from it with React's
   formulas. The turn duration reads React's timing stores
   (`useSessionActivityStartedAt`, `useSessionFinishedTurnDurationMs`): a
-  finished turn's recorded length shows; a running turn's start has no NSH
-  source unless the host status seed ran, so its duration stays hidden rather
-  than counting from when NSH noticed it. The row's hover actions follow React's
+  finished turn's recorded length shows; a running turn counts from its start
+  event, or from the host status seed when it started before this page. The row's hover actions follow React's
   `resolveSessionRowActionLayout` (Track only when the row can track work,
   moved clear of end badges, meta hidden while the menu is open), with its
   actions reserve and title mask.

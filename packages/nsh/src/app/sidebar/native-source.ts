@@ -90,7 +90,7 @@ export async function workspaceNative(): Promise<SidebarNative> {
 
 const sessionOfRow = (row: SessionRow, directory: string): Session => sessionOfNativeRow(row, directory);
 
-const listedInSidebar = (session: Session): boolean => !isBtwSession(session) && !isSessionlessWorkflowAgent(session);
+export const listedInSidebar = (session: Session): boolean => !isBtwSession(session) && !isSessionlessWorkflowAgent(session);
 
 export function sidebarSessionEntries(entries: readonly SidebarDirectorySessions[]): SidebarDirectorySessions[] {
   const sessionById = new Map<string, Session>();
@@ -125,14 +125,12 @@ const isUnder = (directory: string, roots: ReadonlySet<string>): boolean => (
   roots.has(directory) || [...roots].some((root) => directory.startsWith(root.endsWith("/") ? root : `${root}/`))
 );
 
-export function unknownSessionDirectories(entries: readonly SidebarDirectorySessions[], known: ReadonlySet<string>): string[] {
+export function unknownSessionDirectories(sessions: readonly Session[], known: ReadonlySet<string>): string[] {
   const unknown = new Set<string>();
-  for (const entry of entries) {
-    for (const row of entry.items) {
-      const directory = normalizePath(row.directory || entry.directory);
-      if (row.parentId || !directory || isNativeChatDirectory(directory) || isUnder(directory, known)) continue;
-      unknown.add(directory);
-    }
+  for (const session of sessions) {
+    const directory = normalizePath(session.directory);
+    if (session.parentID || !directory || isNativeChatDirectory(directory) || isUnder(directory, known)) continue;
+    unknown.add(directory);
   }
   return [...unknown].sort();
 }

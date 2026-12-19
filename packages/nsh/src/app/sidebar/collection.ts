@@ -1,5 +1,5 @@
 import type { DirectorySessions } from "openchamber-native";
-import { computed, effect, signal, untracked, type Accessor, type Signal } from "nsh";
+import { effect, signal, untracked, type Accessor } from "nsh";
 
 import type { WorktreeMetadata } from "@/types/worktree";
 import type { Session } from "@/lib/opencode/model";
@@ -18,7 +18,7 @@ import { CHAT_DRAFT_PROJECT_ID } from "@/lib/chatDirectoryRoots";
 import { getPinnedSessionKey, isSessionPinnedInMetadata } from "@/lib/sessionPins";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { resolveGlobalSessionDirectory } from "@/stores/globalSessionStructure";
-import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { refreshGlobalSessions, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { isSessionDirectoryAdmitted } from "@/sync/session-admission-rule";
 import { resolveProjectRef } from "@/lib/worktreeSessionCreator";
@@ -32,23 +32,26 @@ import { useSessionFoldersStore } from "@/stores/useSessionFoldersStore";
 import { useSessionPinnedStore } from "@/stores/useSessionPinnedStore";
 import { useGitStore } from "@/stores/useGitStore";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
+import { goneFolderArchivedIds } from "@/components/session/sidebar/list/goneFolderArchive";
 import { rankByLatestActivity } from "@/components/session/sidebar/list/projectSort";
 import { createSessionOwnershipIndex } from "@/components/session/sidebar/sessions/sessionOwnership";
 import { buildSessionSidebarRowModel } from "@/components/session/sidebar/sessionSidebarRowModel";
 import { useArchivedAutoFolders } from "@/components/session/sidebar/folders/useArchivedAutoFolders";
 import { useSidebarRemoteWorks } from "@/components/session/sidebar/list/useSidebarRemoteWorks";
+import { traitsOf } from "@/lib/locations/traits";
 import { buildMultiRunIndex } from "@/lib/multirun/runs";
 import { normalizePath } from "@/lib/pathNormalization";
+import { isCapacitorApp } from "@/lib/platform";
 import { resolveSidebarGrouping, useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
+import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import type { SearchScope } from "@/lib/search/omniQuery";
 
 import type { SessionFoldersView } from "../../ui/session-bulk-actions";
 import { useSessionProjectCollection } from "../../ported/components/session/sidebar/list/sessionCollection";
-import { bindNativeSidebarLists, nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
+import { nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
 import { useSessionGrouping } from "../../ported/components/session/sidebar/projects/useSessionGrouping";
 import { retainSidebarRows } from "../../ported/components/session/sidebar/retainSidebarRows";
-import { filesystemHome } from "../../sources/filesystem-home";
 import { memo, select } from "../../state/bind";
 import { trace, tracing } from "../../testbuild/trace";
 import { useHook } from "../../state/hooks/use-hook";
@@ -58,12 +61,15 @@ import type { SessionSidebarProps } from "../../ui/session-sidebar";
 import type { SessionTreeItemProps } from "../../ui/session-tree-item";
 import type { DraftOptions } from "./actions";
 import { archiveData, buildArchiveData } from "./archive-data";
-import { coalesceSidebarEntries, parentsWithChildren, sidebarArchivedSessions, sidebarSessionEntries, unknownSessionDirectories, type SidebarNative } from "./native-source";
-import { expandedSessionIds, isWorkExpanded, type sidebarProjectView } from "./project-view";
+import { coalesceSidebarEntries, listedInSidebar, parentsWithChildren, sidebarArchivedSessions, type SidebarNative } from "./native-source";
+import { isWorkExpanded, type sidebarProjectView } from "./project-view";
 import { liveTurns, turnActivity } from "../session-switcher/switcher-status";
 import { sidebarRowBindings, sessionTreeItemFolders } from "./row-bindings";
 import { isSubagentSession, isWorkflowAgentSession } from "./session-lineage";
 import { sidebarFolders } from "./folders";
+import { sidebarGroupStatus } from "./group-status";
+import { followNativeLoads } from "./native-loads";
+import { nestedSessionOwners } from "./nested-owners";
 import type { SidebarPages } from "./pages";
 import { sidebarSessionActions } from "./session-actions";
 import { SidebarWorktreeWorkRow } from "./worktree-work";
@@ -95,6 +101,8 @@ export type SidebarCollectionInput = {
   openNewSessionDraft: (options: DraftOptions) => void;
 };
 
+const ARCHIVED_FOLDER_SCOPE = "__archived__";
+const NO_IDS: ReadonlySet<string> = new Set();
 const NO_UNRESOLVED: ReadonlySet<string> = new Set();
 const sameRuns = (left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): boolean => (
   left.size === right.size && [...left].every(([id, key]) => right.get(id) === key)
@@ -103,7 +111,6 @@ const sameSet = (left: ReadonlySet<string>, right: ReadonlySet<string>): boolean
   left.size === right.size && [...left].every((value) => right.has(value))
 );
 const ignore = (): undefined => undefined;
-const NO_STATUS = new Map();
 
 const isGroupWork = (group: SessionGroup): boolean => (
   !group.isMain && group.isArchivedBucket !== true && (Boolean(group.space) || Boolean(group.machine) || group.worktree !== null)
@@ -116,170 +123,6 @@ const listedChildren = (node: SessionNode, showSubagentSessions: boolean): reado
     ? node.children.filter((child) => isListedChildSession(child.session, showSubagentSessions))
     : node.children
 );
-
-type NativeRequests = {
-  directories: Set<string>;
-  projectDirectories: Set<string>;
-  pendingGit: Signal<number>;
-  rootBatchSettled: Signal<boolean>;
-  firstPreview: Signal<"waiting" | "pending" | "done">;
-  firstVisibleSession: Signal<boolean>;
-  previewFrameReleased: Signal<boolean>;
-  parents: Set<string>;
-  checked: Set<string>;
-};
-
-function followNativeLoads(input: SidebarCollectionInput, goneDirectories: Signal<Set<string>>, baseKnown: Accessor<ReadonlySet<string>>) {
-  effect(() => {
-    const native = input.native();
-    if (!native) return;
-    const entries = coalesceSidebarEntries(() => native, () => native.sessions().entries);
-    const sessions = computed(() => ({ entries: sidebarSessionEntries(entries()) }));
-    if (tracing("sidebar")) effect(() => trace("sidebar", "workspace-sessions", native.sessions().entries.map((entry) => ({ directory: entry.directory, items: entry.items.length }))));
-    const active = select(useGlobalSessionsStore, (state) => state.activeSessions);
-    return bindNativeSidebarLists({
-      seed: (loaded) => {
-        if (!native.connection()) return [];
-        const pending = new Set(input.projects().map((project) => project.normalizedPath)
-          .filter((directory) => !loaded.has(directory)));
-        if (!pending.size) return [];
-        return active().filter((session) => {
-          const directory = normalizePath(session.directory);
-          return directory && pending.has(directory);
-        });
-      },
-      sessions,
-      git: native.git,
-      home: filesystemHome,
-      partitionWorktrees: partitionWorktreesByRegisteredProject,
-    });
-  });
-  const requested = new WeakMap<SidebarNative, { connection: string; requests: NativeRequests }>();
-  const requestsOf = (native: SidebarNative, connection: string): NativeRequests => {
-    const known = requested.get(native);
-    if (known?.connection === connection) return known.requests;
-    const requests: NativeRequests = {
-      directories: new Set(), projectDirectories: new Set(), pendingGit: signal(0),
-      rootBatchSettled: signal(false), firstPreview: signal("waiting"), parents: new Set(), checked: new Set(),
-      firstVisibleSession: signal(false), previewFrameReleased: signal(false),
-    };
-    requested.set(native, { connection, requests });
-    return requests;
-  };
-  const connected = (): { native: SidebarNative; requests: NativeRequests } | null => {
-    const native = input.native();
-    const connection = native?.connection();
-    if (native && !connection) requested.delete(native);
-    return native && connection ? { native, requests: requestsOf(native, connection) } : null;
-  };
-  effect(() => {
-    const current = connected();
-    if (!current) return;
-    void current.native.loadOpencodeProjects().catch(ignore);
-  });
-  effect(() => {
-    const current = connected();
-    if (!current) return;
-    const { native, requests: { directories, firstPreview } } = current;
-    if (firstPreview() !== "waiting" || directories.size > 0) return;
-    const project = input.projects().find(({ id }) => id === input.activeProjectId())?.normalizedPath;
-    const directory = normalizePath(project ?? native.selectedDirectory());
-    if (!directory || !baseKnown().has(directory)) return;
-    firstPreview.set("pending");
-    void native.loadPreview(directory).catch(ignore).finally(() => firstPreview.set("done"));
-  });
-  effect(() => {
-    const current = connected();
-    if (!current) return;
-    const { native, requests: { projectDirectories, pendingGit, firstPreview, previewFrameReleased } } = current;
-    // Keep topology publication off the preview's first visible frame.
-    if (firstPreview() !== "waiting" && !previewFrameReleased()) return;
-    const pending = [...new Set(input.projects().map(({ normalizedPath }) => normalizedPath))]
-      .filter((directory) => !projectDirectories.has(directory));
-    if (pending.length === 0) return;
-    pending.forEach((directory) => projectDirectories.add(directory));
-    pendingGit.update((count) => count + pending.length);
-    for (const directory of pending) {
-      void native.loadGit(directory).catch(ignore).finally(() => pendingGit.update((count) => count - 1));
-    }
-  });
-  effect(() => {
-    const current = connected();
-    if (!current) return;
-    const { native, requests } = current;
-    if (requests.firstPreview() !== "done" || requests.previewFrameReleased()) return;
-    if (!input.isVisible() || !untracked(native.sessions).entries.some((entry) => entry.items.length > 0)) {
-      requests.previewFrameReleased.set(true);
-      return;
-    }
-    // A collapsed group, an empty viewport, or a backgrounded window must
-    // not stall the complete root load while waiting for a visible row.
-    if (!requests.firstVisibleSession()) {
-      const timeout = setTimeout(() => requests.previewFrameReleased.set(true), 1_000);
-      return () => clearTimeout(timeout);
-    }
-    let next: number | undefined;
-    const first = requestAnimationFrame(() => {
-      next = requestAnimationFrame(() => requests.previewFrameReleased.set(true));
-    });
-    const timeout = setTimeout(() => requests.previewFrameReleased.set(true), 1_000);
-    return () => {
-      cancelAnimationFrame(first);
-      if (next !== undefined) cancelAnimationFrame(next);
-      clearTimeout(timeout);
-    };
-  });
-  effect(() => {
-    const current = connected();
-    if (!current) return;
-    const { native, requests: { directories, pendingGit, projectDirectories, rootBatchSettled, firstPreview, previewFrameReleased } } = current;
-    // Workspace Git publishes its topology before each promise settles. Wait
-    // for all registered roots so discovered worktrees enter the same batch.
-    if (pendingGit() > 0 || firstPreview() === "pending" || (firstPreview() === "done" && !previewFrameReleased()) ||
-        input.projects().some(({ normalizedPath }) => !projectDirectories.has(normalizedPath))) return;
-    const scopes = [...baseKnown()].filter((directory) => !directories.has(directory));
-    if (scopes.length === 0) return;
-    const activeProject = input.projects().find((project) => project.id === input.activeProjectId())?.normalizedPath;
-    const first = scopes.findIndex((directory) => directory === activeProject);
-    if (first > 0) scopes.unshift(...scopes.splice(first, 1));
-    scopes.forEach((directory) => directories.add(directory));
-    trace("sidebar", "load-sessions", scopes);
-    void native.loadSessions(scopes).then((failed) => {
-      failed.forEach((directory) => directories.delete(directory));
-      trace("sidebar", "load-sessions-done", { scopes, failed });
-    }).catch((error: unknown) => {
-      scopes.forEach((directory) => directories.delete(directory));
-      trace("sidebar", "load-sessions-failed", { scopes, error: String(error) });
-    }).finally(() => rootBatchSettled.set(true));
-  });
-  effect(() => {
-    const current = connected();
-    if (!current) return;
-    const { native, requests: { parents, rootBatchSettled } } = current;
-    if (input.projects().length > 0 && !rootBatchSettled()) return;
-    const ids = expandedSessionIds(input.view.expandedParents()).filter((id) => !parents.has(id));
-    if (ids.length === 0) return;
-    ids.forEach((id) => parents.add(id));
-    void native.loadChildren(ids).catch(() => ids.forEach((id) => parents.delete(id)));
-  });
-  effect(() => {
-    const current = connected();
-    if (!current) return;
-    const { native, requests: { checked } } = current;
-    const candidates = unknownSessionDirectories(native.sessions().entries, baseKnown()).filter((directory) => !checked.has(directory));
-    if (candidates.length === 0) return;
-    candidates.forEach((directory) => checked.add(directory));
-    void native.checkFolders(candidates).then((gone) => {
-      const next = new Set([...untracked(goneDirectories)].filter((directory) => !candidates.includes(directory)));
-      gone.forEach((directory) => next.add(directory));
-      goneDirectories.set(next);
-    }).catch(() => candidates.forEach((directory) => checked.delete(directory)));
-  });
-  return () => {
-    const current = untracked(connected);
-    if (current && !untracked(current.requests.firstVisibleSession)) current.requests.firstVisibleSession.set(true);
-  };
-}
 
 type GroupProps = SessionProjectCollectionModel["groupProps"];
 type ListedChildrenFor = (node: SessionNode) => readonly SessionNode[];
@@ -299,7 +142,7 @@ const arrayMove = <T,>(list: readonly T[], from: number, to: number): T[] => {
   return next;
 };
 
-type ScrollerExtras = Pick<SessionProjectScrollerModel, "pages" | "savedSectionIds" | "isWorktreeWork" | "isPinnedZoneRow" | "worktreeWorkRow" | "searchRow">;
+type ScrollerExtras = Pick<SessionProjectScrollerModel, "orderedPickerProjects" | "pages" | "savedSectionIds" | "isWorktreeWork" | "isPinnedZoneRow" | "worktreeWorkRow" | "searchRow">;
 const withScrollerExtras = (model: SessionProjectCollectionModel, extras: ScrollerExtras): SessionProjectCollectionModel => {
   const extended: SessionProjectCollectionModel & ScrollerExtras = { ...model, ...extras };
   return extended;
@@ -333,8 +176,19 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     }
     return directories;
   }, sameSet);
+  const authoritativeProjects = memo(() => {
+    const projects = input.native()?.opencodeProjects();
+    return projects?.loaded ? projects.items : [];
+  });
+  const nestedOwners = nestedSessionOwners({
+    connection: () => input.native()?.connection() || null,
+    sessions: () => lists().sessions,
+    projects: input.projects,
+    opencodeProjects: authoritativeProjects,
+    known: baseKnown,
+  });
   const knownDirectories = memo(() => new Set([...baseKnown(), ...goneDirectories()]), sameSet);
-  const onVisibleSessionRow = followNativeLoads(input, goneDirectories, baseKnown);
+  const loads = followNativeLoads(input, goneDirectories, baseKnown);
 
   const storedPins = select(useSessionPinnedStore, (state) => state.ids);
   const pinnedSessionIds = memo((): Set<string> => {
@@ -347,16 +201,29 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     }
     return ids;
   }, sameSet);
+  const savedFolders = select(useSessionFoldersStore, (state) => state.foldersMap);
+  const busySessions = select(useGlobalSessionStatusStore, (state) => state.activeSessionIds);
+  const goneArchivedIds = memo((): ReadonlySet<string> => {
+    const gone = goneDirectories();
+    if (gone.size === 0) return NO_IDS;
+    const filed = new Set(Object.entries(savedFolders()).flatMap(([scope, saved]) => (
+      scope.startsWith(ARCHIVED_FOLDER_SCOPE) ? [] : saved.flatMap((folder) => folder.sessionIds)
+    )));
+    return goneFolderArchivedIds(lists().sessions, gone, { pinnedIds: pinnedSessionIds(), filed, busyIds: busySessions() });
+  }, sameSet);
   const collection = useHook(() => useSessionProjectCollection({
     knownDirectories: knownDirectories(), isVSCode: false, isVisible: true, searchActive: input.searching(), projectSortOrder: order(),
-    pinnedSessionIds: pinnedSessionIds(),
+    pinnedSessionIds: pinnedSessionIds(), nestedSessionOwners: nestedOwners(), goneArchivedIds: goneArchivedIds(),
   }));
   const emptyArchive: readonly DirectorySessions[] = [];
   const archivedEntries = coalesceSidebarEntries(input.native, () => input.native()?.archived().entries ?? emptyArchive);
-  const archived = memo(() => sidebarArchivedSessions(archivedEntries()));
-  const authoritativeProjects = memo(() => {
-    const projects = input.native()?.opencodeProjects();
-    return projects?.loaded ? projects.items : [];
+  const storedArchive = select(useGlobalSessionsStore, (state) => state.archivedSessions);
+  const archived = memo(() => {
+    const read = sidebarArchivedSessions(archivedEntries());
+    const ids = new Set([...read, ...lists().sessions].map((session) => session.id));
+    const loaded = new Set(archivedEntries().map((entry) => normalizePath(entry.directory)));
+    const elsewhere = storedArchive().filter((session) => !ids.has(session.id) && !loaded.has(normalizePath(session.directory)) && listedInSidebar(session));
+    return elsewhere.length === 0 ? read : [...read, ...elsewhere];
   });
   const remote = useHook(() => useSidebarRemoteWorks(input.projects(), false));
   const ownership = memo(() => createSessionOwnershipIndex(
@@ -374,11 +241,16 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     const projects = input.projects();
     const worktrees = worktreesByProject();
     archiveData.set(buildArchiveData({
-      archived: archived(),
+      archived: goneArchivedIds().size === 0 ? archived()
+        : [...archived(), ...lists().sessions.filter((session) => goneArchivedIds().has(session.id))],
       active: collection().sessions,
       projects: input.projects(),
       ownerOf: (sessionId) => owners.get(sessionId),
-      admitted: (session) => isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(session), projects, worktrees),
+      admitted: (session) => {
+        const directory = normalizePath(resolveGlobalSessionDirectory(session));
+        return isSessionDirectoryAdmitted(directory, projects, worktrees)
+          || (directory !== null && goneDirectories().has(directory) && owners.has(session.id));
+      },
       homeDirectory: input.homeDirectory(),
       loaded: archivedLoaded(),
     }));
@@ -482,6 +354,12 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     timeGrouping: () => sidebarGrouping() === "time",
   });
   zonesReady.set(zones);
+  const groupStatusByKey = sidebarGroupStatus({
+    sections: projectSections,
+    chatGroup: () => zones.chatGroup(),
+    loaded: () => lists().loadedDirectories,
+    failed: loads.failed,
+  });
   const sessionsLoading = select(useSessionUIStore, (state) => state.isLoading);
   useHook(() => useArchivedAutoFolders({
     enabled: true,
@@ -520,14 +398,26 @@ export function sidebarCollection(input: SidebarCollectionInput) {
   };
   const sessionOrderIndex = memo(() => new Map(collection().orderedSessions.map((session, index) => [session.id, index])));
   const sessionActions = sidebarSessionActions();
-  // Running turns from the native rows' busy flag, as the session switcher reads them: NSH's sync
-  // bridge never feeds the global session status store React's rows read.
   const nativeTurns = memo(() => liveTurns(input.native(), lists().sessions));
   const nativeActivity = memo(() => {
     const activityOf = turnActivity(nativeTurns());
     return (sessionId: string) => activityOf(sessionId) ?? null;
   });
   const rowBindings = sidebarRowBindings(nativeActivity);
+
+  const projectDisplayMode = select(useSessionDisplayStore, (state) => state.projectDisplayMode);
+  const savedSingleProjectId = select(useSessionDisplayStore, (state) => state.singleProjectId);
+  const singleProjectMode = memo(() => !isCapacitorApp() && projectDisplayMode() === "single" && sidebarGrouping() !== "time");
+  const singleProjectId = memo((): string | null => {
+    if (!singleProjectMode()) return null;
+    const ids = projectSections().map((section) => section.project.id);
+    return [savedSingleProjectId(), input.activeProjectId()].find((id) => id !== null && ids.includes(id)) ?? ids[0] ?? null;
+  });
+  const pickerProjects = memo(() => {
+    const projects = sectionsForRender().map((section) => section.project);
+    const foreign = (project: SidebarProject) => traitsOf(project.normalizedPath).foreignDisk;
+    return [...projects.filter((project) => !foreign(project)), ...projects.filter(foreign)];
+  });
 
   const visibleSessionCountByGroup = signal(new Map<string, number>());
   const visibleActivityCountByKey = signal(new Map<string, number>());
@@ -561,12 +451,12 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     visibleCountByContainer: new Map([...visibleSessionCountByGroup(), ...visibleActivityCountByKey()]),
     pinnedSessionIds: pinnedSessionIds(),
     sessionOrderIndex: sessionOrderIndex(),
-    groupStatusByKey: NO_STATUS,
+    groupStatusByKey: groupStatusByKey(),
     folderAuthorityByOwner: folders.authorityByOwner(),
     sessionOwnerById: ownership().bySessionId,
     activeProjectId: input.activeProjectId(),
-    singleProjectMode: false,
-    singleProjectId: null,
+    singleProjectMode: singleProjectMode(),
+    singleProjectId: singleProjectId(),
     showOnlyMainWorkspace: false,
     hideDirectoryControls: false,
     projectsCaption: true,
@@ -628,7 +518,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     search: search.presentation(),
     sectionsForRender: sectionsForRender(),
     projectSections: projectSections(),
-    singleProjectMode: false,
+    singleProjectMode: singleProjectMode(),
     projectRepoStatus: projectRepoStatus(),
     state: {
       editingId: editingId(),
@@ -664,6 +554,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
       clearFolderRename: () => folderRename.set(null),
     }, { listedChildrenFor, ...sessionActions, rowBindings, ...sessionTreeItemFolders }),
   }, {
+    orderedPickerProjects: pickerProjects(),
     pages: zones.pageById(),
     savedSectionIds: zones.savedSectionIds(),
     isWorktreeWork: isGroupWork,
@@ -719,7 +610,11 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     },
   };
   const scrollerActions: ScrollerActions = {
-    onVisibleSessionRow,
+    onVisibleSessionRow: loads.onVisibleSessionRow,
+    retryStatus: () => {
+      loads.retry();
+      void refreshGlobalSessions().catch(ignore);
+    },
     setSingleProjectId: (projectId: string) => useSessionDisplayStore.getState().setSingleProjectId(projectId),
     group,
     ...visibility,

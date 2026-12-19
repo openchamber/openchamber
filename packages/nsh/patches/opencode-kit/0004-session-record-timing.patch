@@ -1,0 +1,37 @@
+diff --git a/crates/opencode-kit/src/client/sse.rs b/crates/opencode-kit/src/client/sse.rs
+--- a/crates/opencode-kit/src/client/sse.rs
++++ b/crates/opencode-kit/src/client/sse.rs
+@@ -165,6 +165,10 @@ fn parse_payload(payload: &str) -> Result<Option<Incoming>, WireError> {
+     if ty.starts_with("session.execution.")
+         || matches!(ty.as_str(), "session.created" | "permission.asked" | "form.created" | "session.archived" | "session.unarchived")
+         || matches!(ty.as_str(), "session.tool.called" | "session.tool.success" | "session.tool.failed")
++        || matches!(
++            ty.as_str(),
++            "session.renamed" | "session.moved" | "session.agent.selected" | "session.model.selected" | "session.usage.updated"
++        )
+     {
+         data["eventCreated"] = v["created"].clone();
+     }
+@@ -177,6 +181,22 @@ fn parse_payload(payload: &str) -> Result<Option<Incoming>, WireError> {
+     Ok(Some(Incoming::Event { ty, data }))
+ }
+ 
++#[cfg(test)]
++mod session_record_timing {
++    use super::*;
++
++    #[test]
++    fn a_change_to_a_session_record_keeps_the_server_time() {
++        for kind in ["session.renamed", "session.moved", "session.agent.selected", "session.model.selected", "session.usage.updated"] {
++            let payload = serde_json::json!({ "type": kind, "created": 1_800_000_000_123i64, "data": { "sessionID": "s" } });
++            let Some(Incoming::Event { data, .. }) = parse_payload(&payload.to_string()).unwrap() else {
++                panic!("expected {kind}");
++            };
++            assert_eq!(data["eventCreated"].as_i64(), Some(1_800_000_000_123));
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tool_event_timing {
+     use super::*;

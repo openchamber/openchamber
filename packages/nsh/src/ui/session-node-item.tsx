@@ -1,4 +1,4 @@
-import { effect, platform, signal, View } from "nsh";
+import { computed, effect, platform, signal, View } from "nsh";
 import type { JSX, PressEvent } from "nsh";
 
 import { rowPlaceMark } from "@/components/session/sidebar/sessions/rowPlace";
@@ -161,7 +161,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   const chatCovered = readStore(useUIStore, isChatCoveredByPage);
   const active = () => (props.place ? !!props.place.isActive : currentSessionId() === session().id && !chatCovered()) || !!props.showsOpenHiddenSession;
   const selected = () => props.isRowSelected || (active() && !props.repeat);
-  const editing = () => props.editingId === session().id && props.editingRowKey === rowKey();
+  const editing = computed(() => props.editingId === session().id && props.editingRowKey === rowKey());
   const branchPlace = () => meta()?.branchPlace ?? props.secondaryMeta?.place ?? null;
   const machineName = () => meta()?.machineName ?? props.secondaryMeta?.machineName ?? null;
   const projectLabel = () => meta()?.tooltipProjectLabel ?? props.secondaryMeta?.projectLabel ?? null;
@@ -220,7 +220,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
     if (previewDisabled() || editing()) previewOpen.set(false);
   });
 
-  return editing() ? (
+  return () => editing() ? (
     <SessionRowRename testID={testID()} sessionRowKey={rowKey()} depth={props.depth ?? 0}
       isTwoLineRow={twoLines()} isOneLineTimelineRow={compactTimeline()} isActive={active()} repeat={props.repeat ?? false}
       timelineProject={meta()?.timelineProject ?? null} tooltipProjectLabel={projectLabel()} tooltipBranchLabel={branchLabel()}

@@ -23,6 +23,7 @@ mod machines;
 mod permissions;
 pub(crate) mod live;
 mod rows;
+mod session_events;
 mod text;
 mod timing;
 mod workspace;
@@ -100,6 +101,8 @@ pub struct SessionRow {
     pub viewed: Option<f64>,
     /// When it was archived.
     pub archived: Option<f64>,
+    /// How its last turn ended: `succeeded`, `failed` or `interrupted`.
+    pub outcome: Option<String>,
     /// Its agent.
     pub agent: Option<String>,
     /// What its runs cost so far.
@@ -1104,6 +1107,7 @@ fn session_row(info: &SessionInfo) -> SessionRow {
         idle: info.idle.get().map(|at| at as f64),
         viewed: info.viewed.get().map(|at| at as f64),
         archived: info.archived.get().map(|at| at as f64),
+        outcome: info.outcome_str().map(str::to_owned),
         agent: Some(info.agent.as_str()).filter(|agent| !agent.is_empty()).map(str::to_owned),
         cost: info.cost,
         model: info.model.as_deref().map(|model| format!("{}/{}", model.provider, model.id)),
@@ -1159,6 +1163,7 @@ async fn pump(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
         drained.publish();
         if drained.recover_open { reread_open_session(); }
         if drained.recover_side { reread_side(); }
+        std::mem::take(&mut drained.session_events).publish();
         for directory in drained.session_directories {
             workspace::session_directory_changed(directory);
         }
@@ -1243,6 +1248,7 @@ struct Drain {
     session_directories: BTreeSet<String>,
     recover_open: bool,
     recover_side: bool,
+    session_events: workspace::SessionEvents,
 }
 
 impl Drain {
@@ -1329,6 +1335,7 @@ impl Drain {
         }
         permissions::event(ty, data);
         machines::event(ty, data);
+        self.session_events.take(ty, data);
         if ty.starts_with("form.")
             && let Some(session) = form_session(data)
             && with_store(|store| store.side.as_ref().is_some_and(|side| side.transcript.session == session)) == Some(true)

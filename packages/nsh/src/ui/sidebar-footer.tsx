@@ -14,7 +14,7 @@ export type SidebarFooterProps = {
   showUpdateButton?: boolean;
   isDesktopRemote?: boolean;
   settingsShortcut?: string;
-  desktopInstanceMenuProps?: Omit<Parameters<typeof DesktopInstanceMenu>[0], "className">;
+  desktopInstanceMenuProps?: Omit<Parameters<typeof DesktopInstanceMenu>[0], "class">;
   testID?: string;
 };
 

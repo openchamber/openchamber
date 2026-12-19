@@ -7,14 +7,12 @@ import type { SessionNode } from "@/components/session/sidebar/types";
 import { isBtwSession } from "@/lib/sessionBtwMetadata";
 import { upstreamKeyOf } from "@/lib/locations/directoryKey";
 import { normalizePath } from "@/lib/pathNormalization";
-import { isSessionPinned } from "@/lib/sessionPins";
 import { resolveGlobalSessionDirectory } from "@/stores/globalSessionStructure";
-import { useSessionOrderingStore } from "@/sync/session-ordering";
+import { orderSessionsByLifecycleScopes, useSessionOrderingStore } from "@/sync/session-ordering";
 import {
   isNativeChatDirectory,
   isNativeSubagentSession,
   nativeNestingParentId,
-  orderNativeSessions,
   useNativeSidebarLists,
 } from "../nativeSidebarLists";
 
@@ -228,10 +226,9 @@ export const withArchivedChildren = (
 const orderSidebarSessionStructure = (
   structure: SidebarSessionStructure,
   sessionOrderRanks: ReadonlyMap<string, number>,
-  pinnedSessionIds: ReadonlySet<string> = NO_PINNED_IDS,
+  pinnedSessionIds: Set<string> = NO_PINNED_IDS,
 ) => {
-  const isPinned = (session: Session): boolean => isSessionPinned(pinnedSessionIds, session.directory, session.id);
-  const orderedSessions = orderNativeSessions(structure.sessions, sessionOrderRanks, isPinned);
+  const orderedSessions = orderSessionsByLifecycleScopes(structure.sessions, pinnedSessionIds, sessionOrderRanks);
   const childrenMap = new Map<string, Session[]>();
   for (const session of orderedSessions) {
     const parentID = nativeNestingParentId(session);
@@ -277,7 +274,9 @@ type UseSessionProjectCollectionArgs = {
   isVisible: boolean;
   searchActive: boolean;
   projectSortOrder: ProjectSortOrder;
-  pinnedSessionIds?: ReadonlySet<string>;
+  pinnedSessionIds?: Set<string>;
+  nestedSessionOwners?: ReadonlyMap<string, ReadOnlySessionAssociation>;
+  goneArchivedIds?: ReadonlySet<string>;
 };
 
 const NO_SESSIONS: Session[] = [];
@@ -291,6 +290,8 @@ export const useSessionProjectCollection = ({
   isVSCode,
   isVisible,
   pinnedSessionIds = NO_PINNED_IDS,
+  nestedSessionOwners = NO_NESTED_OWNERS,
+  goneArchivedIds = NO_IDS,
 }: UseSessionProjectCollectionArgs) => {
   const lists = useNativeSidebarLists();
   const sessionOrderRanks = useSessionOrderingStore(useCallback(
@@ -302,8 +303,8 @@ export const useSessionProjectCollection = ({
     liveSessions: NO_SESSIONS,
     knownDirectories,
     isVSCode,
-    nestedSessionOwners: NO_NESTED_OWNERS,
-  }), [isVSCode, knownDirectories, lists.sessions]);
+    nestedSessionOwners,
+  }), [isVSCode, knownDirectories, lists.sessions, nestedSessionOwners]);
   const ordering = useMemo(
     () => orderSidebarSessionStructure(structure, sessionOrderRanks, pinnedSessionIds),
     [pinnedSessionIds, sessionOrderRanks, structure],
@@ -362,9 +363,8 @@ export const useSessionProjectCollection = ({
     sessions,
     rootSessions,
     sessionById,
-    nestedSessionOwners: NO_NESTED_OWNERS,
+    nestedSessionOwners,
+    goneArchivedIds,
     knownDirectories,
-    goneArchivedIds: NO_IDS,
-    goneDirectories: NO_IDS,
   };
 };

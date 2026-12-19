@@ -1,5 +1,5 @@
-import { Image, Text, View } from "nsh";
-import type { JSX, ViewRef } from "nsh";
+import { Image, Overlay, Text, View } from "nsh";
+import type { JSX, Point, ViewRef } from "nsh";
 
 import { rowPlaceMark } from "@/components/session/sidebar/sessions/rowPlace";
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from "@/components/session/sidebar/sessions/sessionTreeGeometry";
@@ -53,10 +53,21 @@ const px = (value: string) => {
 
 export function SessionRowRename(props: SessionRowRenameProps) {
   const rowMargin = ListedSessionRow() ? "my-px" : "my-0.5";
+  let form: ViewRef | null = null;
+  const pressedOutside = ({ pagePosition }: { pagePosition: Point }) => {
+    void form?.measure().catch(() => null).then((box) => {
+      if (!form || !box) return;
+      const { x, y } = box.pagePosition;
+      const { width, height } = box.bounds.size;
+      const inside = pagePosition.x >= x && pagePosition.x <= x + width && pagePosition.y >= y && pagePosition.y <= y + height;
+      if (!inside) props.onSave(props.draft);
+    });
+  };
   const renameForm = (
     <View
       testID={sub(props.testID, "form")}
       ref={(node) => {
+        form = node ?? null;
         if (props.formRef) props.formRef.current = node ?? null;
       }}
       class="h-[20px] w-full flex-row items-center gap-2 text-[13.5px] leading-[20px]"
@@ -69,6 +80,7 @@ export function SessionRowRename(props: SessionRowRenameProps) {
           onChange={(value) => props.setDraft(value)}
           onSubmit={(value) => props.onSave(value)}
           autoFocus
+          selectOnOpen
           placeholder={t("sessions.sidebar.session.menu.rename")}
           label={t("sessions.sidebar.session.menu.rename")}
           class="h-[20px] min-w-0 flex-1 px-0"
@@ -97,6 +109,7 @@ export function SessionRowRename(props: SessionRowRenameProps) {
       >
         <Icon name="close" class="size-3.5" />
       </View>
+      <Overlay class="pointer-events-none size-0" onPressOutside={pressedOutside} />
     </View>
   );
 

@@ -11,9 +11,10 @@ import { resolveGlobalSessionDirectory } from "@/stores/globalSessionStructure";
 import { buildProjectWorktreeIndex, findPrefixWorktreeEntry } from "@/components/session/sidebar/worktreeIndex";
 import { machinePathOf, nodeIdOfLocation } from "@/lib/locations/directoryKey";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
+import { getSessionLifecycleOrderValue } from "@/sync/session-ordering";
 import { locale, t } from "../../../../../lib/i18n";
 import { listedAsRoot } from "../list/sessionCollection";
-import { nativeActivityTime, nativeNestingParentId } from "../nativeSidebarLists";
+import { nativeNestingParentId } from "../nativeSidebarLists";
 
 type Args = {
   homeDirectory: string | null;
@@ -59,10 +60,6 @@ const resolveWorktreeGroupLabel = (
 const namedBranch = (branch: string | null | undefined): string | null => (branch && branch !== "HEAD" ? branch : null);
 
 const dedupeSessionsById = (sessions: Session[]): Session[] => [...new Map(sessions.map((session) => [session.id, session])).values()];
-
-const lifecycleOrderValue = (session: Session, rankById: ReadonlyMap<string, number>): number => (
-  rankById.get(session.id) ?? nativeActivityTime(session)
-);
 
 type SessionScopeOwners = Args["sessionOwners"];
 
@@ -241,7 +238,7 @@ export const useSessionGrouping = (args: Args) => {
         const directory = normalizePath(meta.path) ?? meta.path;
         const sessionsInWorktree = groupedNodes.get(directory) ?? [];
         const lastUpdatedAt = sessionsInWorktree.reduce((max, node) => {
-          const updatedAt = lifecycleOrderValue(node.session, sessionOrderRanksRef.current);
+          const updatedAt = getSessionLifecycleOrderValue(node.session, sessionOrderRanksRef.current);
           return Number.isFinite(updatedAt) ? Math.max(max, updatedAt) : max;
         }, 0);
         worktreeActivityInfo.set(directory, { hasActiveSession: sessionsInWorktree.length > 0, lastUpdatedAt });

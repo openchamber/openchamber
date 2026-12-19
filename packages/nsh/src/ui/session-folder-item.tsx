@@ -101,12 +101,15 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
   const name = () => props.displayName ?? props.folder.name;
   const count = () => props.memberCount ?? props.sessions.length;
 
-  const renameForm = () => (
-    <View testID={partID("rename")} class="min-w-0 flex-1 flex-row items-center gap-1" onFocusIn={bindEscape} onFocusOut={unbindEscape}>
+  const renameForm = () => {
+    const opened = signal(false);
+    return <View testID={partID("rename")} class="min-w-0 flex-1 flex-row items-center gap-1" onFocusIn={bindEscape} onFocusOut={unbindEscape}>
       <BaseInput
         testID={partID("rename-input")}
         value={draft()}
         autoFocus
+        selectTextOnFocus={!opened()}
+        onBlur={() => opened.set(true)}
         autoCapitalize="none"
         autoCorrect={false}
         placeholder={t("sessions.sidebar.folderItem.namePlaceholder")}
@@ -121,8 +124,8 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
       <View testID={partID("rename-cancel")} role="button" onPress={cancelRename} class="shrink-0 text-muted-foreground hover:text-foreground">
         <Icon name="close" class="size-4" />
       </View>
-    </View>
-  );
+    </View>;
+  };
 
   const label = () => (
     <View class="min-w-0 flex-1 flex-row items-center gap-1.5">

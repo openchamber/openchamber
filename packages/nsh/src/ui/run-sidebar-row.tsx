@@ -138,6 +138,7 @@ export function RunSidebarRow(props: RunSidebarRowProps) {
         testID={id("rename-input")}
         bare
         autoFocus
+        selectOnOpen
         value={renameDraft()}
         onChange={(value) => renameDraft.set(value)}
         onSubmit={() => void saveRename()}

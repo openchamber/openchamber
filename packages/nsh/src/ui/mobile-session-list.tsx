@@ -133,7 +133,7 @@ function MobileWorktreeWorkRow(props: { row: RowOf<"group-header">; geometry: ty
 
 export type MobileSessionListProps = SessionProjectCollectionScroller & {
   // The collection hands the same collapse actions to the desktop scroller and to this list.
-  actions: SessionProjectCollectionScroller["actions"] & Partial<Pick<SessionProjectScrollerActions, "toggleActivity" | "toggleCaption">>;
+  actions: SessionProjectCollectionScroller["actions"] & Partial<Pick<SessionProjectScrollerActions, "toggleActivity" | "toggleCaption" | "retryStatus">>;
   closeSidebar?: () => void;
   openId?: number;
   renamingKey?: string | null;
@@ -241,7 +241,7 @@ export function MobileSessionList(props: MobileSessionListProps) {
       case "show-control":
         return <MobileShowControl more={row.more} fewer={row.fewer} hiddenNodes={row.hiddenNodes} indent={textInset(row)} onShow={(control: "more" | "fewer") => props.applyShowControl?.(row, control)} />;
       case "status":
-        return <MobileStatusRow row={row} indent={textInset(row)} onRetry={() => props.retryGroupStatus?.(row)} onGrantAccess={() => { void props.grantGroupAccess?.(row); }} />;
+        return <MobileStatusRow row={row} indent={textInset(row)} onRetry={() => (props.retryGroupStatus ?? props.actions.retryStatus)?.(row)} onGrantAccess={() => { void props.grantGroupAccess?.(row); }} />;
       case "empty":
         if (row.emptyKind === "sidebar") return props.model.emptyState;
         if (row.emptyKind === "search") return props.model.searchEmptyState;

@@ -13,7 +13,8 @@ use crate::routes::Client;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::off_thread;
-use super::{SessionRow, hub_get, hub_write, session_row, with_store};
+use super::session_events::{Change, Lists, Log, SessionEvent, patch_row};
+use super::{SessionRow, Sessions, hub_get, hub_write, now_ms, session_row, with_store};
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct Projects {
@@ -123,12 +124,48 @@ impl SessionMetadataChanges {
     }
 }
 
-fn metadata_revision() -> f64 {
-    global::<SessionMetadataChanges>().with_untracked(|changes| changes.revision)
+/// Where a session read began among the announced changes: what came later is newer than its answer.
+#[derive(Clone, Copy, Default)]
+struct ReadMark {
+    metadata: f64,
+    events: u64,
 }
 
-fn reconcile_metadata(rows: &mut [SessionRow], started: f64) {
-    global::<SessionMetadataChanges>().with_untracked(|changes| changes.reconcile(rows, started));
+fn read_mark() -> ReadMark {
+    ReadMark {
+        metadata: global::<SessionMetadataChanges>().with_untracked(|changes| changes.revision),
+        events: SESSION_EVENTS.with_borrow(Log::mark),
+    }
+}
+
+fn reconcile_metadata(rows: &mut [SessionRow], started: ReadMark) {
+    global::<SessionMetadataChanges>().with_untracked(|changes| changes.reconcile(rows, started.metadata));
+}
+
+/// Brings one directory's pages up to what the server announced since their read began.
+fn reconcile_pages(started: ReadMark, active: &mut DirectorySessions, archived: &mut DirectorySessions, held: Option<&DirectorySessions>) {
+    SESSION_EVENTS.with_borrow(|log| log.reconcile(started.events, active, archived, held));
+    reconcile_metadata(&mut active.items, started);
+    reconcile_metadata(&mut archived.items, started);
+}
+
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SessionParent {
+    /// A child session.
+    pub id: String,
+    /// The session it belongs to.
+    pub parent: String,
+}
+
+/// A session event as the server sent it, for the stores TSX shares with React.
+#[derive(Clone, Debug, PartialEq, JsObject)]
+pub struct SessionEventNotice {
+    /// The event's type, as `session.renamed`.
+    pub kind: String,
+    /// Its data as JSON, with `eventCreated` and `eventLocation` beside it.
+    pub data: String,
+    /// The session's parent, when it is a known child.
+    pub parent_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -260,6 +297,8 @@ impl Reads {
 
 thread_local! {
     static READS: RefCell<Reads> = RefCell::default();
+    static SESSION_EVENTS: RefCell<Log> = RefCell::default();
+    static EVENT_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static FIRST_ROOT_PAGE: RefCell<Option<RootPreview>> = const { RefCell::new(None) };
 }
 
@@ -367,6 +406,21 @@ impl Workspace {
         global()
     }
 
+    /// Tells `listener` the events that change a session's record, in the order the server sent them.
+    pub fn subscribe_session_events(#[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
+        let id = EVENT_LISTENERS.with_borrow_mut(|(next, listeners)| {
+            *next += 1;
+            listeners.push((*next, listener));
+            *next
+        });
+        Stop::new(move || EVENT_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+    }
+
+    /// The sessions among `ids` that are known children, as `id` and `parent` pairs.
+    pub fn parents_of(ids: Vec<String>) -> Vec<SessionParent> {
+        ids.into_iter().filter_map(|id| known_parent(&id).map(|parent| SessionParent { id, parent })).collect()
+    }
+
     /// Git status and worktrees loaded for each directory.
     pub fn git(_cx: &mut ModuleCx) -> Signal<GitByDirectory> {
         global()
@@ -434,7 +488,7 @@ impl Workspace {
     /// `sessions()` under their own directory, beside the roots.
     pub async fn load_children(parent_ids: Vec<String>) -> Result<(), String> {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
-        let started = metadata_revision();
+        let started = read_mark();
         let mut children = Vec::new();
         let cached = global::<CachedChildLinks>().get_untracked();
         let links = if cached.server == server.base {
@@ -469,7 +523,11 @@ impl Workspace {
                 }
             }
         }
-        reconcile_metadata(&mut children, started);
+        // As one page of nowhere: a child deleted, archived or renamed meanwhile is not brought back.
+        let mut page = DirectorySessions { directory: String::new(), items: children, cursor: None };
+        let mut gone = DirectorySessions { directory: String::new(), items: Vec::new(), cursor: None };
+        reconcile_pages(started, &mut page, &mut gone, None);
+        let children = page.items;
         if !with_store(|store| store.server.base == server.base).unwrap_or(false) {
             return Err("Session runtime changed".into());
         }
@@ -633,7 +691,7 @@ struct RootPreview {
     server: String,
     page: DirectorySessions,
     roots_only: bool,
-    started: f64,
+    started: ReadMark,
 }
 
 fn host_scope(directory: &str) -> bool {
@@ -652,7 +710,7 @@ async fn read_sidebar_preview(directory: String) -> Result<(), String> {
         return Ok(());
     }
     let id = begin(key.0, &directory);
-    let started = metadata_revision();
+    let started = read_mark();
     let roots_only = host_scope(&directory);
     let path = root_page_path(&directory, roots_only, None);
     let response = fetch_root_page(&server, &path, roots_only).await;
@@ -669,8 +727,8 @@ async fn read_sidebar_preview(directory: String) -> Result<(), String> {
         return Ok(());
     }
     let page = session_page(&directory, response?)?;
-    let (mut active, _) = split_directory_sessions(&directory, page.items.clone(), None);
-    reconcile_metadata(&mut active.items, started);
+    let (mut active, mut archived) = split_directory_sessions(&directory, page.items.clone(), None);
+    reconcile_pages(started, &mut active, &mut archived, None);
     FIRST_ROOT_PAGE.with_borrow_mut(|preview| *preview = Some(RootPreview { server: server.base, page, roots_only, started }));
     let mut state = global::<SessionsByDirectory>().get_untracked();
     upsert(&mut state.entries, |entry| entry.directory == directory, active);
@@ -693,6 +751,8 @@ async fn load_sidebar_session_pages(directories: Vec<String>, include_archive: b
         let id = begin(Resource::Sessions, &directory);
         ((Resource::Sessions, directory), id)
     }).collect();
+    // A child created after the index was read is in neither the index nor a page of roots.
+    let mut indexed = read_mark();
     let mut index = read_child_index(&server).await.map(std::rc::Rc::new);
     let mut reads = Vec::new();
     for (key, id) in requests {
@@ -717,7 +777,8 @@ async fn load_sidebar_session_pages(directories: Vec<String>, include_archive: b
 
     let mut ready = Vec::new();
     for (key, id, result) in reads {
-        let (started, page) = result.await.unwrap_or_else(|_| (0.0, Err("Session read cancelled".into())));
+        let (mut started, page) = result.await.unwrap_or_else(|_| (ReadMark::default(), Err("Session read cancelled".into())));
+        started.events = started.events.min(indexed.events);
         ready.push((key, id, started, page));
     }
     // Reads overtaken by a mutation retry before publication, without sending
@@ -731,11 +792,13 @@ async fn load_sidebar_session_pages(directories: Vec<String>, include_archive: b
         if dirty.is_empty() {
             break;
         }
+        indexed = read_mark();
         index = read_child_index(&server).await.map(std::rc::Rc::new);
         for position in dirty {
             let (key, id, started, page) = &mut ready[position];
             if let Some((revision, answer)) = read_pending_root_pages(&server, key, *id, index.as_deref(), None).await {
                 *started = revision;
+                started.events = started.events.min(indexed.events);
                 *page = answer;
             }
         }
@@ -758,7 +821,8 @@ async fn load_sidebar_session_pages(directories: Vec<String>, include_archive: b
             SessionReadResult::Publish => {
                 match page {
                     Ok((mut active_page, mut archive_page)) => {
-                        reconcile_metadata(&mut active_page.items, started);
+                        let held = state.entries.iter().find(|entry| entry.directory == key.1);
+                        reconcile_pages(started, &mut active_page, &mut archive_page, held);
                         if let Some(index) = index.as_deref()
                             && let Some(previous) = state.entries.iter().find(|entry| entry.directory == key.1)
                         {
@@ -767,7 +831,6 @@ async fn load_sidebar_session_pages(directories: Vec<String>, include_archive: b
                         }
                         upsert(&mut state.entries, |entry| entry.directory == key.1, active_page);
                         if include_archive {
-                            reconcile_metadata(&mut archive_page.items, started);
                             upsert(&mut archive.entries, |entry| entry.directory == key.1, archive_page);
                         }
                     }
@@ -797,7 +860,7 @@ async fn read_pending_root_pages(
     id: u64,
     index: Option<&ChildIndex>,
     preview: Option<RootPreview>,
-) -> Option<(f64, Result<(DirectorySessions, DirectorySessions), String>)> {
+) -> Option<(ReadMark, Result<(DirectorySessions, DirectorySessions), String>)> {
     let _slot = STARTUP_ACTIVE_SLOTS.acquire().await.expect("session semaphore is never closed");
     if !with_store(|store| store.server.base == server.base).unwrap_or(false)
         || !READS.with_borrow(|reads| reads.pending.get(key) == Some(&id))
@@ -805,7 +868,7 @@ async fn read_pending_root_pages(
         return None;
     }
     let preview = preview.filter(|preview| preview.roots_only == (index.is_some() && host_scope(&key.1)));
-    let started = preview.as_ref().map(|preview| preview.started).unwrap_or_else(metadata_revision);
+    let started = preview.as_ref().map(|preview| preview.started).unwrap_or_else(read_mark);
     Some((started, fetch_root_pages(server, &key.1, index, preview.map(|preview| preview.page)).await))
 }
 
@@ -950,6 +1013,89 @@ pub(super) fn session_directory_changed(directory: String) {
     if loaded {
         spawn(async move { let _ = Workspace::refresh_sessions(directory).await; });
     }
+}
+
+/// What one drain of the event stream changes in the session lists: written once, since every
+/// write converts the whole list for TSX.
+#[derive(Default)]
+pub(super) struct SessionEvents {
+    changes: Vec<SessionEvent>,
+    notices: Vec<SessionEventNotice>,
+}
+
+impl SessionEvents {
+    pub fn take(&mut self, ty: &str, data: &Value) {
+        if !ty.starts_with("session.") {
+            return;
+        }
+        if let Some(event) = SessionEvent::parse(ty, data, now_ms() as f64) {
+            self.changes.push(event);
+        }
+        if shared_session_event(ty) {
+            self.notices.push(SessionEventNotice {
+                kind: ty.to_owned(),
+                data: data.to_string(),
+                parent_id: data["sessionID"].as_str().and_then(known_parent),
+            });
+        }
+    }
+
+    pub fn publish(self) {
+        // A cost comes with every step and changes no list on its own.
+        if self.changes.iter().all(|event| matches!(event.change, Change::Cost(_))) {
+            SESSION_EVENTS.with_borrow_mut(|log| self.changes.into_iter().for_each(|mut event| log.record(&mut event)));
+        } else {
+            let mut sessions = global::<SessionsByDirectory>().get_untracked();
+            let mut archived = global::<ArchivedSessions>().get_untracked();
+            let mut selected = global::<Sessions>().get_untracked();
+            for mut event in self.changes {
+                let mut lists = Lists { active: &mut sessions.entries, archived: &mut archived.entries };
+                if let Change::Moved { row, .. } = &mut event.change {
+                    *row = lists.row(&event.session).cloned().map(Box::new);
+                }
+                SESSION_EVENTS.with_borrow_mut(|log| log.record(&mut event));
+                lists.apply(&event);
+                apply_to_selected(&mut selected.items, &event);
+            }
+            batch(|| {
+                publish(sessions);
+                publish(archived);
+                publish(selected);
+            });
+        }
+        if self.notices.is_empty() {
+            return;
+        }
+        EVENT_LISTENERS.with_borrow(|(_, listeners)| {
+            for (_, listener) in listeners {
+                listener.post(self.notices.clone());
+            }
+        });
+    }
+}
+
+/// The selected project's own list, which holds only active roots.
+fn apply_to_selected(rows: &mut Vec<SessionRow>, event: &SessionEvent) {
+    match event.change {
+        Change::Deleted | Change::Archived | Change::Moved { .. } => rows.retain(|row| row.id != event.session),
+        _ => rows.iter_mut().filter(|row| row.id == event.session).for_each(|row| patch_row(row, event)),
+    }
+}
+
+/// The events the shared session stores act on.
+fn shared_session_event(ty: &str) -> bool {
+    ty.starts_with("session.execution.") || ty.starts_with("session.revert.") || matches!(
+        ty,
+        "session.created" | "session.deleted" | "session.renamed" | "session.metadata.updated" | "session.moved"
+            | "session.agent.selected" | "session.model.selected" | "session.usage.updated" | "session.permissions"
+            | "session.viewed" | "session.archived" | "session.unarchived"
+    )
+}
+
+fn known_parent(session: &str) -> Option<String> {
+    global::<SessionsByDirectory>().with_untracked(|state| {
+        state.entries.iter().flat_map(|entry| &entry.items).find(|row| row.id == session).and_then(|row| row.parent_id.clone())
+    }).or_else(|| global::<CachedChildLinks>().with_untracked(|cached| cached.links.get(session).cloned()))
 }
 
 /// Records the server's announced metadata (`openchamber:session-metadata`,
