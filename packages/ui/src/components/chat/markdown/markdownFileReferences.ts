@@ -1,5 +1,5 @@
 import { BLOCK_PATH_TOKEN_RE, localPathFromFileUrl, normalizeReferencePath, parseFileReference } from '../fileReferenceParser';
-import { fileReferenceExists, findUniqueFileByName } from '../fileReferenceStat';
+import { fileReferenceExists, findUniqueFileByName, isLookupableFilePath } from '../fileReferenceStat';
 import { isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { ConfirmedCodePath } from './streamdownCode';
@@ -150,7 +150,8 @@ async function confirmMarkdownFile(raw: string, directory: string, inputKind: Fi
   if (!reference) return null;
   if (!isFilePathWithinDirectory(reference.resolvedPath, directory)) return reference.resolvedPath;
   if (await fileReferenceExists(reference.resolvedPath, directory)) return reference.resolvedPath;
-  return !/[\\/]/.test(reference.path) ? findUniqueFileByName(reference.path, directory) : null;
+  if (!isLookupableFilePath(reference.path)) return null;
+  return findUniqueFileByName(reference.path, directory);
 }
 
 export function createMarkdownFileConfirmer(directory: string, runtimeKey: string, isVSCode: boolean, enabled: boolean) {

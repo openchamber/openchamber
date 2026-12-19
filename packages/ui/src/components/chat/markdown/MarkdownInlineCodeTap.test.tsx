@@ -125,7 +125,8 @@ test('a tap on a missing file shows a toast and asks again next time', async () 
 
   stat = () => Response.json({ path: '/repo/src/gone.ts', isFile: true });
   await tap(code());
-  expect(asked).toHaveLength(2);
+  expect(asked.filter((url) => url.includes('/api/fs/stat'))).toHaveLength(2);
+  expect(asked.filter((url) => url.includes('/api/fs/find-by-name'))).toHaveLength(1);
   expect(drawerOpened).toBe(1);
 });
 
@@ -143,6 +144,21 @@ test('a bare name finds its one file in the project', async () => {
   await render('Open `helper.ts` first.');
   await tap(code());
   expect(openedPath()).toBe('/repo/src/helper.ts');
+  expect(drawerOpened).toBe(1);
+});
+
+test('a tapped link finds its short path, decoded and with its line', async () => {
+  stat = () => Response.json({ path: 'x', exists: false });
+  names = ['/repo/docs/scripts/my intro.md'];
+  await render('Read [intro](scripts/my%20intro.md#L12) first.');
+  expect(asked).toEqual([]);
+  const link = host.querySelector('a');
+  if (!link) throw new Error('Missing link');
+  const click = await tap(link);
+  expect(click.defaultPrevented).toBe(true);
+  expect(asked.map((url) => new URL(url, 'http://localhost').searchParams.get('name'))).toEqual([null, 'scripts/my intro.md']);
+  expect(openedPath()).toBe('/repo/docs/scripts/my intro.md');
+  expect(useUIStore.getState().pendingFileNavigation).toMatchObject({ path: '/repo/docs/scripts/my intro.md', line: 12 });
   expect(drawerOpened).toBe(1);
 });
 
