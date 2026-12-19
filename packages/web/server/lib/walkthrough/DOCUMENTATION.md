@@ -206,7 +206,9 @@ for that one file as the provider has it: the base side at the PR's merge base, 
 head side at the PR head. This is how the comparison view expands collapsed
 context for a PR: its patch arrives at fixed context and its commits may not be
 on disk, so the working tree is never read. Files above 5 MB answer `413`
-(`code: 'file-too-large'`).
+(`code: 'file-too-large'`). With `binary=true` the sides are `data:` URLs, and
+`originalBlob` / `modifiedBlob` carry their Git blob ids (`null` for a side without
+one), which the client matches to the `index` line of the patch it shows.
 
 ## No truncation
 

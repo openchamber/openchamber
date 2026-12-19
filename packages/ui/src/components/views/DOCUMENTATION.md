@@ -1121,7 +1121,24 @@ ask for the two versions apart from their patches: `useGitComparison.fetchVersio
 reads them from `GET /api/git/range-file-versions` or from the change request
 route with `binary=true`. A provider that ignores the flag, as an extension
 provider may, answers text that is no data URL, and the diff keeps the binary
-placeholder.
+placeholder. A changed image in a branch, commit or pull request comparison takes
+the same route: its patch only says the files differ, so `useDiffViewComparisons`
+asks `fetchVersions` for it and shows both versions, as the working tree does
+through `getFileDiff`. An image keeps its patch when the read fails or a side is
+missing that its status (`A`, `D`) does not explain; an office document without a
+`data:` URL keeps the placeholder. The routes that label
+stored bytes `application/octet-stream` get the image's media type back in the
+app, which an SVG needs to draw.
+
+### Why a pull request's images are matched by blob id and not by head SHA
+
+The patch and the versions are two reads, and the pull request can move between
+them. Not every provider names the head its patch was cut from, but a Git patch
+names both blobs on its `index` line, and `/api/walkthrough/pr-file` answers the
+blob ids of the bytes it read. `fetchVersions` refuses an image whose ids differ,
+and the diff keeps the patch. GitLab's rebuilt patch has no `index` line, so its
+images stay on the patch. An SVG left on its text patch refuses to expand collapsed
+context in a pull request: the full text is a later read nothing ties to that patch.
 
 ## What a surface does while its zone animates
 

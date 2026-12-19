@@ -9860,6 +9860,86 @@ describe.runIf(canRunGit())('getRangeFileVersions', () => {
     fs.rmSync(repository, { recursive: true, force: true });
   });
 
+  describe('with the working tree', () => {
+    const before = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01]);
+    const after = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x02]);
+    const dataUrl = (bytes) => `data:application/octet-stream;base64,${bytes.toString('base64')}`;
+    let repository;
+    let outside;
+    const read = (filePath) => getRangeFileVersions(repository, { base: 'main', head: 'feature', path: filePath, includeWorkingTree: true });
+
+    beforeEach(() => {
+      repository = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-range-working-'));
+      outside = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-range-outside-'));
+      const run = (...args) => execFileSync('git', args, { cwd: repository });
+      run('init', '-q', '-b', 'main');
+      run('config', 'user.email', 't@t');
+      run('config', 'user.name', 't');
+      fs.mkdirSync(path.join(repository, 'images'));
+      fs.writeFileSync(path.join(repository, 'images', 'shot.png'), before);
+      run('add', '.');
+      run('commit', '-qm', 'base');
+      run('switch', '-qc', 'feature');
+      fs.writeFileSync(path.join(outside, 'shot.png'), after);
+    });
+
+    afterEach(() => {
+      fs.rmSync(repository, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    });
+
+    it('reads an edited image and a deleted one', async () => {
+      const file = path.join(repository, 'images', 'shot.png');
+      fs.writeFileSync(file, after);
+      expect(await read('images/shot.png')).toEqual({ original: dataUrl(before), modified: dataUrl(after) });
+      fs.rmSync(file);
+      expect(await read('images/shot.png')).toEqual({ original: dataUrl(before), modified: '' });
+    });
+
+    it('refuses a branch that is not checked out', async () => {
+      execFileSync('git', ['switch', '-q', 'main'], { cwd: repository });
+      await expect(read('images/shot.png')).rejects.toThrow(/checked-out branch/);
+    });
+
+    it('refuses a file over the size limit', async () => {
+      fs.truncateSync(path.join(repository, 'images', 'shot.png'), 50 * 1024 * 1024 + 1);
+      await expect(read('images/shot.png')).rejects.toMatchObject({ code: 'file-too-large' });
+    });
+
+    it.skipIf(process.platform === 'win32')('refuses a symbolic link and a folder that leads outside the repository', async () => {
+      const file = path.join(repository, 'images', 'shot.png');
+      fs.rmSync(file);
+      fs.symlinkSync(path.join(outside, 'shot.png'), file);
+      await expect(read('images/shot.png')).rejects.toMatchObject({ code: 'symbolic-link' });
+      fs.rmSync(path.join(repository, 'images'), { recursive: true });
+      fs.symlinkSync(outside, path.join(repository, 'images'));
+      await expect(read('images/shot.png')).rejects.toMatchObject({ code: 'outside-repository' });
+    });
+  });
+
+  it('reads a changed image at a commit as two pictures', async () => {
+    const repository = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-commit-image-'));
+    const run = (...args) => execFileSync('git', args, { cwd: repository });
+    run('init', '-q', '-b', 'main');
+    run('config', 'user.email', 't@t');
+    run('config', 'user.name', 't');
+    const before = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x01]);
+    const after = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x02]);
+    fs.writeFileSync(path.join(repository, 'shot.png'), before);
+    run('add', '.');
+    run('commit', '-qm', 'base');
+    fs.writeFileSync(path.join(repository, 'shot.png'), after);
+    run('commit', '-qam', 'change');
+    const hash = run('rev-parse', 'HEAD').toString().trim();
+    const diff = await getCommitFileDiff(repository, hash, 'shot.png', true);
+    expect(diff).toEqual({
+      original: `data:image/png;base64,${before.toString('base64')}`,
+      modified: `data:image/png;base64,${after.toString('base64')}`,
+      isBinary: false,
+    });
+    fs.rmSync(repository, { recursive: true, force: true });
+  });
+
   it('finds a renamed file under its old name on the base side', async () => {
     const repository = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-range-rename-'));
     const run = (...args) => execFileSync('git', args, { cwd: repository });
