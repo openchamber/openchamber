@@ -1,6 +1,8 @@
 import { GUEST_MICROPHONE_FRAME_MAX, HostRequestError } from '@openchamber/sdk';
 import { create } from 'zustand';
 
+import { openMicrophone, rescueSilentMicrophone, stopTracks } from '@/lib/microphone';
+
 export const useGuestListeningStore = create<{ captureCountByGuest: Record<string, number> }>(() => ({
   captureCountByGuest: {},
 }));
@@ -59,9 +61,7 @@ export const startGuestMicrophone = async ({ sampleRate, onSamples, onDeviceLost
   }
   let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    stream = await openMicrophone();
   } catch (error) {
     throw captureError(error instanceof DOMException ? error.name : '');
   }
@@ -70,39 +70,49 @@ export const startGuestMicrophone = async ({ sampleRate, onSamples, onDeviceLost
   try {
     context = new AudioContext({ sampleRate });
   } catch {
-    for (const track of stream.getTracks()) track.stop();
+    stopTracks(stream);
     throw new HostRequestError('UNSUPPORTED', `Audio at ${sampleRate} Hz is not supported here.`);
   }
-  const source = context.createMediaStreamSource(stream);
   const processor = context.createScriptProcessor(BLOCK_SAMPLES, 1, 1);
   const mute = context.createGain();
   mute.gain.value = 0;
 
   let stopped = false;
+  let current: MediaStream | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
   const stop = () => {
     if (stopped) return;
     stopped = true;
     processor.onaudioprocess = null;
-    source.disconnect();
+    rescue.stop();
+    source?.disconnect();
     processor.disconnect();
     mute.disconnect();
-    for (const track of stream.getTracks()) track.stop();
+    stopTracks(current);
     void context.close().catch(() => undefined);
   };
+
+  const lost = () => {
+    if (stopped) return;
+    stop();
+    onDeviceLost();
+  };
+  const attach = (next: MediaStream | null) => {
+    source?.disconnect();
+    current = next;
+    source = next && context.createMediaStreamSource(next);
+    for (const track of next?.getAudioTracks() ?? []) track.addEventListener('ended', lost);
+    source?.connect(processor);
+  };
+  const rescue = rescueSilentMicrophone({ stream, sampleRate: context.sampleRate, onStream: attach, onLost: lost });
 
   processor.onaudioprocess = (event) => {
     if (stopped) return;
     const input = event.inputBuffer.getChannelData(0);
+    rescue.hear(input);
     onSamples(new Float32Array(input.subarray(0, GUEST_MICROPHONE_FRAME_MAX)));
   };
-  for (const track of stream.getAudioTracks()) {
-    track.addEventListener('ended', () => {
-      if (stopped) return;
-      stop();
-      onDeviceLost();
-    });
-  }
-  source.connect(processor);
+  attach(stream);
   processor.connect(mute);
   mute.connect(context.destination);
   if (context.state === 'suspended') {
