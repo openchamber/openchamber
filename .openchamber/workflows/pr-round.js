@@ -4,8 +4,10 @@ export const meta = {
   phases: ['Review', 'Fix', 'Second look', 'Apply', 'Commit'],
 };
 
-// args: { groups: number[][], decisions?: { [number]: string }, ready?: verdict[] }
+// args: { groups: number[][], decisions?: { [number]: string }, ready?: verdict[], editors?: number }
 // ready holds verdicts from an earlier run whose question is settled in decisions: they go straight to Fix.
+// One with a repair ({ commit, base, subject, problem }) starts from its unpushed landing commit in its worktree.
+// editors caps the Fix and Apply agents at once (default 3).
 const REPO = 'openchamber/openchamber';
 const SKILL = '.agents/skills/triage-prs/SKILL.md';
 const REVIEWER = 'openai/gpt-6.2-sol';
@@ -36,11 +38,12 @@ const findingsSchema = object({ tree: str, blocker: str, findings: { type: 'arra
 const applySchema = object({ status: { type: 'string', enum: ['STAGED', 'BLOCKED'] }, tree: str, applied: strings, declined: strings, summary: str, tests: str, blocker: str });
 const commitSchema = object({ status: { type: 'string', enum: ['PENDING_CI', 'BLOCKED'] }, commit: str, receipt: str, blocker: str });
 
-// Three editors at once; the other agent slots stay with reviews.
+// The other agent slots stay with reviews.
+const editors = Math.min(Math.max(Number(args.editors) || 3, 1), 4);
 let active = 0;
 const queue = [];
 const editSlot = async (task) => {
-  if (active < 3) active += 1;
+  if (active < editors) active += 1;
   else await new Promise((resolve) => queue.push(resolve));
   try { return await task(); } finally {
     const next = queue.shift();
@@ -76,7 +79,7 @@ Read only: no comments, merges, checkouts, edits, pushes or local test runs.`;
 
 const workRules = (n) => `Rules:
 - Run prep.sh and staged-finish.sh from the coordinator checkout (your starting directory). Every other command and every edit happens in ${wt(n)}.
-- Before you finish, with everything staged, \`node scripts/check-changed.mjs --ratchet-only\` must pass in the worktree: CI refuses a change that adds a lint finding or grows a file already over 800 lines.
+- Before you finish, with everything staged, \`node scripts/check-changed.mjs --ratchet-only\` must pass in the worktree: CI refuses a change that adds a lint finding or grows a file already over 800 lines. Then \`bun run type-check\` there, test files included: a red type-check sends the pull request back.
 - Locally run only the test files that cover this change, one at a time. No full suites, builds, check:changed, verify, dev servers, apps, browsers or subagents: GitHub CI runs the full checks.
 - No push and no GitHub writes.
 - Finish with the whole delta staged (\`git add -A\`), no unstaged or untracked files, no commit. tree is the output of \`git write-tree\`.`;
@@ -100,6 +103,22 @@ Weigh each item against the code: fix what is really wrong with the smallest cha
 ${workRules(n)}
 
 Return: subject (conventional commit, without the PR number), summary (Ukrainian: what lands, what we changed), tests (what ran and the result), authorComment (one or two casual English sentences as the maintainer, first person: thanks plus only what we changed or dropped), closes, notes (anything the maintainer has to check by hand, Ukrainian, or ""), blocker ("" unless BLOCKED).`;
+
+const repairPrompt = (n, v) => `Repair the prepared landing commit for OpenChamber pull request ${link(n)}. It was reviewed and not pushed; CI would refuse it.
+${decisionLines([n])}
+
+What is wrong:
+${v.repair.problem}
+
+What the change does: ${v.repair.summary}
+
+1. In ${wt(n)}, confirm HEAD is ${v.repair.commit} and the tree is clean, then \`git reset --soft ${v.repair.base}\`. That is base.
+2. Fix the cause without changing behavior. Never silence a rule, add a disable comment, pack lines together to dodge the size limit, or launder types. Product code takes no new comments: make names say it and put a needed reason in the module's DOCUMENTATION.md. For file size, move a cohesive piece out to its own module.
+3. Run the relevant test files, then \`${STAGED} check ${wt(n)} ${st(n)} fresh <base> <tree>\` from the coordinator checkout.
+
+${workRules(n)}
+
+Return: base, tree, subject ("${v.repair.subject}" unless it became wrong), summary (Ukrainian: what the whole change does and what this repair moved), tests, authorComment (keep: ${JSON.stringify(v.repair.authorComment)}), closes (keep: ${JSON.stringify(v.repair.closes)}), notes (keep: ${JSON.stringify(v.repair.notes)}), blocker.`;
 
 const secondLookPrompt = (n, fixed) => `Review the complete staged change for OpenChamber pull request ${link(n)} in the worktree ${wt(n)}.
 ${decisionLines([n])}
@@ -135,7 +154,7 @@ const finishOne = async (v) => {
   const forced = (args.ready || []).some((r) => r.number === n);
   if (!forced && (!['MERGE-THEN-FIX', 'PUSH-BACK'].includes(v.verdict) || !v.weCanFinish || (v.productQuestion && !decisions[n]))) return out;
 
-  const fixed = await editSlot(() => agent(fixPrompt(n, v), { id: `fix-${n}`, label: `Fix #${n}`, phase: 'Fix', agent: 'build', model: EDITOR, schema: fixSchema }));
+  const fixed = await editSlot(() => agent(v.repair ? repairPrompt(n, v) : fixPrompt(n, v), { id: `fix-${n}`, label: `Fix #${n}`, phase: 'Fix', agent: 'build', model: EDITOR, schema: fixSchema }));
   if (!fixed) return { ...out, outcome: 'FAILED', blocker: 'Fix agent failed' };
   if (fixed.status !== 'STAGED' || !isSha(fixed.base) || !isSha(fixed.tree)) return { ...out, outcome: 'BLOCKED', fixed };
 
