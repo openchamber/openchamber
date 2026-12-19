@@ -9,6 +9,7 @@ import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 const VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1 }
 // A phone the size of an iPhone 15; the app serves its phone layout at /mobile.html.
 const PHONE_VIEWPORT = { width: 390, height: 844, deviceScaleFactor: 2 }
+const ANDROID_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
 const MODIFIERS = { alt: 1, ctrl: 2, meta: 4, shift: 8 }
 const KEYS = {
   Escape: { code: "Escape", keyCode: 27 },
@@ -205,8 +206,10 @@ export class Page {
   }
 
   // Touch from here on, at a phone's size: clicks become taps.
-  async usePhone() {
+  // "android" also names an Android browser, which the app treats as its own case.
+  async usePhone(kind) {
     this.phone = true
+    if (kind === "android") await this.client.send("Emulation.setUserAgentOverride", { userAgent: ANDROID_USER_AGENT })
     await this.client.send("Emulation.setDeviceMetricsOverride", { ...PHONE_VIEWPORT, mobile: true })
     await this.client.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
   }

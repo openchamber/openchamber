@@ -31,6 +31,7 @@
   "mermaidPopup": {"selector": "body > div.fixed.inset-0 [data-streamdown=\"mermaid-block\"]", "means": "The diagram inside the fullscreen mermaid preview overlay."},
   "dialog.checkbox": {"selector": "[role=\"dialog\"] [role=\"checkbox\"][aria-label=\"{label}\"]", "means": "A checkbox of the open dialog, by its label."},
   "composer.editor": {"selector": "[data-chat-input=\"true\"] .cm-content[contenteditable=\"true\"]", "means": "The composer's text field."},
+  "composer.caret": {"selector": "[data-chat-input=\"true\"] .cm-cursor-primary", "means": "The text cursor in the composer."},
   "composer.send": {"selector": "[data-chat-input-footer] button[aria-label=\"Send message\"]", "means": "The round Send button at the end of the composer footer."},
   "composer.stop": {"selector": "button[aria-label=\"Stop generating\"]", "means": "The Stop button that takes Send's place while the session works."},
   "composer.model": {"selector": "[data-chat-input-footer] [role=\"button\"][aria-haspopup=\"menu\"]:has(.model-controls__model-label .marquee-text)", "means": "The model name in the composer footer; opens the model picker."},

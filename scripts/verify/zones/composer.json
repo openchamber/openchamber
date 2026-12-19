@@ -665,6 +665,49 @@
       ]
     },
     {
+      "id": "android-keyboard",
+      "name": "Typing above the Android keyboard",
+      "sources": ["packages/ui/src/components/chat/composer/input/renderComposerForm.tsx", "packages/ui/src/components/chat/composer/state/useMobileViewportPin.ts", "packages/ui/src/components/chat/composer/editor/ComposerEditor.tsx", "packages/ui/src/components/chat/composer/editor/heightLimit.ts"],
+      "what": "In an Android browser the line being typed and Send stay above the keyboard, whatever the prompt's length and the rows above it.",
+      "reach": "Open a session in the phone layout, attach an image, type a long prompt with the keyboard up.",
+      "proof": "The caret and Send stand inside the visible area at a tall, a panned and a very short viewport, and a tap on Send sends.",
+      "scenarios": [
+        {
+          "id": "long-prompt",
+          "kind": "path",
+          "title": "An image, a goal row and a long prompt leave the caret and Send above the keyboard",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Android keyboard"},
+            {"do": "session.seedMetadata", "session": "s", "patch": {"openchamber": {"goal": {"id": "goal-keyboard", "objective": "Keep Send reachable", "status": "paused", "createdAt": 1780000000000, "updatedAt": 1780000000000}}}},
+            {"do": "open", "session": "s", "phone": "android"},
+            {"do": "click", "on": "phone.composerAttach"},
+            {"do": "chooseFiles", "files": [{"name": "keyboard-fixture.png", "base64": "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFElEQVR4nGMUzLrHAANMDEgANwcAQ5kBYZqR6V4AAAAASUVORK5CYII="}]},
+            {"do": "click", "on": "phone.composeAttachmentAction", "text": "Attach files"},
+            {"do": "fileChooserDone"},
+            {"do": "see", "on": "phone.attachmentChip", "name": "keyboard-fixture.png"},
+            {"do": "click", "on": "phone.expandComposer"},
+            {"do": "press", "key": "End", "mods": ["mod"]},
+            {"do": "type", "text": " Sentence 1 of a long prompt that wraps over several lines on a phone. Sentence 2 of a long prompt that wraps over several lines on a phone. Sentence 3 of a long prompt that wraps over several lines on a phone. Sentence 4 of a long prompt that wraps over several lines on a phone. Sentence 5 of a long prompt that wraps over several lines on a phone. Sentence 6 of a long prompt that wraps over several lines on a phone. Sentence 7 of a long prompt that wraps over several lines on a phone. Sentence 8 of a long prompt that wraps over several lines on a phone. Sentence 9 of a long prompt that wraps over several lines on a phone. Sentence 10 of a long prompt that wraps over several lines on a phone. Sentence 11 of a long prompt that wraps over several lines on a phone. Sentence 12 of a long prompt that wraps over several lines on a phone. Sentence 13 of a long prompt that wraps over several lines on a phone. Sentence 14 of a long prompt that wraps over several lines on a phone. Sentence 15 of a long prompt that wraps over several lines on a phone. Sentence 16 of a long prompt that wraps over several lines on a phone. Sentence 17 of a long prompt that wraps over several lines on a phone. Sentence 18 of a long prompt that wraps over several lines on a phone. Sentence 19 of a long prompt that wraps over several lines on a phone. Sentence 20 of a long prompt that wraps over several lines on a phone."},
+            {"do": "editor", "contains": "Sentence 20"},
+            {"do": "keyboard", "visible": 355},
+            {"do": "aboveKeyboard", "on": "composer.send"},
+            {"do": "aboveKeyboard", "on": "composer.caret"},
+            {"do": "screenshot", "name": "keyboard"},
+            {"do": "keyboard", "visible": 355, "offsetTop": 300},
+            {"do": "aboveKeyboard", "on": "composer.send"},
+            {"do": "aboveKeyboard", "on": "composer.caret"},
+            {"do": "screenshot", "name": "panned"},
+            {"do": "keyboard", "visible": 150, "offsetTop": 300},
+            {"do": "aboveKeyboard", "on": "composer.send"},
+            {"do": "aboveKeyboard", "on": "composer.caret"},
+            {"do": "screenshot", "name": "short"},
+            {"do": "click", "on": "composer.send"},
+            {"do": "see", "on": "chat.userBubble", "text": "Sentence 20"}
+          ]
+        }
+      ]
+    },
+    {
       "id": "attach",
       "name": "Attaching files",
       "what": "Files picked with the paperclip or dropped on the composer go with the next prompt.",

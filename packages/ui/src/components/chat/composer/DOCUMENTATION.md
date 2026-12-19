@@ -2743,6 +2743,28 @@ viewport, so no ancestor root may carry a `transform`, and the header is hidden
 through `oc-browser-kb-fullscreen` instead of out-stacking it. The keyboard
 opens only for a `focus()` inside the tap's own call stack.
 
+On Android web, a keyboard that shrinks only the visual viewport leaves the
+layout column at full height, so a cap measured from that column lets the
+pinned form spill below the keyboard. While `useMobileViewportPin` holds the
+form on an Android browser, it also owns the form's height:
+
+- The visible height runs from the lower of the visual viewport's top and the
+  chat column's top to the keyboard. `offsetTop` and `getBoundingClientRect()`
+  are both layout-viewport coordinates and are compared as they are.
+- `[data-composer-rows]` (the rows above the text plus the editor) gets what
+  the footer and the rest of the form leave, and scrolls when its content is
+  taller. The footer stays outside it, so Send never scrolls away.
+- The editor gets the room the other rows leave (`setHeightBound`), never less
+  than the caret needs: one line at `CARET_HEIGHT_SCALE`, the height the theme
+  draws the caret at, plus the 5 px margin CodeMirror keeps when it reveals it.
+  A window of exactly one line cuts the caret. When the bounds change,
+  `revealCaret` scrolls the caret back into view, after IME composition ends.
+- The form's bottom stays on the keyboard even when the viewport is shorter
+  than the footer; then its top leaves the screen.
+
+Releasing the pin clears the bounds. The iOS browser draft, the unpinned and
+fullscreen composers and Capacitor keep their own height paths.
+
 When swap and keyboard timing looks wrong, measure on the phone before
 guessing: `bun run profile:ios frames` records where the composer, its riders
 and the transcript stand on every frame of a keyboard open, and
