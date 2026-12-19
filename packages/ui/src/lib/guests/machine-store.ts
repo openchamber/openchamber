@@ -137,6 +137,10 @@ const useMachineGuests = (nodeId: string | null): readonly MachineGuest[] | null
   useMachineGuestsStore((state) => (nodeId ? state.byNode.get(nodeId)?.guests : undefined))
 );
 
+export const useMachineGuestsReadable = (nodeId: string | null): boolean => (
+  useMachineGuestsStore((state) => (nodeId ? state.byNode.get(nodeId)?.readable ?? true : true))
+);
+
 export const useBlockGuests = (nodeId: string | null, enabled = true): readonly InstalledGuest[] | null | undefined => {
   const machine = enabled ? nodeId : null;
   useMachineGuestsWatch(machine);

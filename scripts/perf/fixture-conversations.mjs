@@ -819,6 +819,19 @@ const VERIFY_TURNS = [
     }],
     answer: "Releasing on the day you picked.\n",
   },
+  // A page the agent leaves for the user to answer later: the call completes and the page stays open.
+  {
+    id: "verify_later_page",
+    prompt: "Leave me a page to decide the release day later.",
+    steps: [{
+      text: "Leaving the page.",
+      calls: [cardCall("openchamber_render", "render.page", {
+        title: "Release day later", answerLater: true,
+        html: "<p>Which day should the release go out?</p><button class=\"oc-button\" onclick=\"openchamber.submit({ day: 'friday' }, 'Friday')\">Friday</button>",
+      })],
+    }],
+    answer: "The page waits for you.\n",
+  },
   {
     id: "verify_markdown_links_and_media",
     prompt: "Show the release references for",

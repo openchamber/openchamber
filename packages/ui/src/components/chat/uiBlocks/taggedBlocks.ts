@@ -23,6 +23,8 @@ export const loadProgramCheck = (): Promise<ProgramCheck> => programCheck
 
 export const needsProgramCheck = (text: string): boolean => !programCheck && BARE_OPENER.test(text) && UI_PROGRAM.test(text);
 
+export const mayHoldUiBlock = (text: string): boolean => text.includes('openui') || UI_PROGRAM.test(text);
+
 export function replyBlockFences(text: string, valid: ProgramCheck): string {
   const markdown = fenceReplyUiBlocks(text);
   const blocks: string[] = [];

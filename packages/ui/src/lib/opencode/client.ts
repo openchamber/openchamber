@@ -953,7 +953,7 @@ class OpencodeService {
   // external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/server/src/handlers/message.ts OpenCode supplies next on every nonempty page; a short page is terminal.
   async getSessionMessages(
     id: string,
-    options?: { limit?: number; cursor?: string; order?: "asc" | "desc"; partShells?: boolean; coldWindow?: boolean },
+    options?: { limit?: number; cursor?: string; order?: "asc" | "desc"; partShells?: boolean; coldWindow?: boolean; signal?: AbortSignal },
     directory?: string | null,
   ): Promise<MessagePage> {
     const location = this.resolveDirectory(directory)
@@ -967,7 +967,7 @@ class OpencodeService {
           cursor: options?.cursor,
           order: options?.cursor ? undefined : options?.order,
         },
-        headers ? { headers } : undefined,
+        { headers, signal: options?.signal },
       ),
     )
     let shells: string | undefined
@@ -997,10 +997,10 @@ class OpencodeService {
 
   async getSessionInbox(
     id: string,
-    directory?: string | null,
+    directory?: string | null, signal?: AbortSignal,
   ): Promise<readonly PendingInboxMessage[]> {
     const items = await call("session.inbox.list", () =>
-      this.clientFor(directory).session.inbox.list({ sessionID: id }),
+      this.clientFor(directory).session.inbox.list({ sessionID: id }, { signal }),
     )
     return items.flatMap((item) => {
       const projected = projectInboxMessage(item, { sessionID: id, messageID: item.id, created: item.time.created })
@@ -1016,8 +1016,8 @@ class OpencodeService {
     return serverCapabilities.supports(ROOTS_ONLY_CAPABILITY)
   }
 
-  async getSessionMessage(id: string, messageID: string, directory?: string | null): Promise<{ info: Message; parts: Part[] }> {
-    const info = await call("session.message.get", () => this.clientFor(directory).session.message.get({ sessionID: id, messageID }))
+  async getSessionMessage(id: string, messageID: string, directory?: string | null, signal?: AbortSignal): Promise<{ info: Message; parts: Part[] }> {
+    const info = await call("session.message.get", () => this.clientFor(directory).session.message.get({ sessionID: id, messageID }, { signal }))
     const [projected] = projectMessages([info], id)
     return { info: projected.message, parts: projected.parts }
   }

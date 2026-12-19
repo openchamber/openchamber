@@ -104,12 +104,15 @@ describe('loadHistoryUntilMessage', () => {
         complete?: boolean;
         initialLoading?: boolean;
         hasMessageRow?: (messageId: string, messages: ChatMessageEntry[]) => boolean;
+        failFirst?: boolean;
     }) => {
         const dom = installMinimalDom();
         Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, writable: true, value: false });
         const root = createRoot(dom.container);
         let messages: ChatMessageEntry[] = [userMessage('msg_9', 9)];
         let calls = 0;
+        let attempts = 0;
+        let onDrawn: (() => void) | undefined;
         let initialLoading = options.initialLoading === true;
         let controller!: UseChatTimelineControllerResult;
         const { hasMessageRow } = options;
@@ -127,6 +130,8 @@ describe('loadHistoryUntilMessage', () => {
                     : { limit: messages.length, complete: options.complete === true, loading: false },
                 scrollRef: { current: null }, messageListRef, isPinned: true, showScrollButton: false,
                 loadMoreMessages: async () => {
+                    attempts += 1;
+                    if (options.failFirst && attempts === 1) return;
                     const page = options.pages[calls] ?? [];
                     calls += 1;
                     messages = [...page, ...messages];
@@ -134,12 +139,18 @@ describe('loadHistoryUntilMessage', () => {
                 },
                 goToBottom: () => undefined, releaseAutoFollow: () => undefined,
             });
+            React.useLayoutEffect(() => { onDrawn?.(); });
             return null;
         };
         root.render(React.createElement(Harness));
         return {
             get controller() { return controller; },
             get calls() { return calls; },
+            rerender: () => new Promise<void>((resolve) => {
+                onDrawn = resolve;
+                messages = [...messages];
+                root.render(React.createElement(Harness));
+            }),
             finishInitialLoad: () => {
                 initialLoading = false;
                 root.render(React.createElement(Harness));
@@ -178,6 +189,44 @@ describe('loadHistoryUntilMessage', () => {
             await harness.ready();
             expect(await harness.controller.loadHistoryUntilMessage('msg_4', { maxBatches: 3 })).toBe(true);
             expect(harness.calls).toBe(2);
+        } finally {
+            harness.dispose();
+        }
+    });
+
+    test('a row drawn after the render wait is found without another page', async () => {
+        let checks = 0;
+        const harness = renderHarness({ pages: [], failFirst: true, hasMessageRow: () => (checks += 1) > 2 });
+        try {
+            await harness.ready();
+            expect(await harness.controller.loadHistoryUntilMessage('msg_1', { maxBatches: 3 })).toBe(true);
+            expect(harness.calls).toBe(0);
+        } finally {
+            harness.dispose();
+        }
+    });
+
+    test('a page that failed to load is asked for again', async () => {
+        const harness = renderHarness({ pages: [[userMessage('msg_1', 1)]], failFirst: true });
+        try {
+            await harness.ready();
+            expect(await harness.controller.loadHistoryUntilMessage('msg_1', { maxBatches: 3 })).toBe(true);
+            expect(harness.calls).toBe(1);
+        } finally {
+            harness.dispose();
+        }
+    });
+
+    test('many renders while the first page loads do not end the search', async () => {
+        const harness = renderHarness({ pages: [[userMessage('msg_1', 1)]], initialLoading: true });
+        try {
+            await harness.ready();
+            const request = harness.controller.loadHistoryUntilMessage('msg_1', { maxBatches: 3 });
+            for (let index = 0; index < 60; index += 1) {
+                await harness.rerender();
+            }
+            harness.finishInitialLoad();
+            expect(await request).toBe(true);
         } finally {
             harness.dispose();
         }

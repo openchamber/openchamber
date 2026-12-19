@@ -24,6 +24,7 @@ import { getReconnectRequestSessionIds } from "./reconnect-recovery"
 import { isCatalogRuntimeCurrent } from "./sync-catalog-refresh"
 import { followUpstreamStream } from "./upstream-stream-follow"
 import type { UpstreamStream } from "./upstream-stream"
+import { notifyUpstreamGap } from "./stream-gap"
 
 const RECONNECT_MESSAGE_LIMIT = 30
 
@@ -41,6 +42,7 @@ export const createUpstreamStreamHandler = (
   }
   if (stream.status !== "gap" && !(stream.status === "connected" && stream.wasReady)) return
   retireStatusPolls(owner)
+  notifyUpstreamGap(owner)
   void reconcileActivityAfterGap(childStores, owner)
   messageLoader.markHistoryStale(dir => upstreamKeyOf(dir) === owner)
   for (const dir of childStores.children.keys()) {
