@@ -28,11 +28,11 @@ function Footer(props: { state: AssistantTurnFooterState }) {
       }}
       actionButtons={
         <>
-          <Button testID={`${state.id}-action-copy`} variant="ghost" size="icon" accessibilityLabel="Copy" onPress={probe(`action:${state.id}:copy`)}>
-            <Icon name="check" class="h-3.5 w-3.5" />
+          <Button testID={`${state.id}-action-copy`} variant="ghost" size="icon" class="size-[26px]" accessibilityLabel="Copy" onPress={probe(`action:${state.id}:copy`)}>
+            <Icon name="check" class="size-[13px]" />
           </Button>
-          <Button testID={`${state.id}-action-retry`} variant="ghost" size="icon" accessibilityLabel="Retry" onPress={probe(`action:${state.id}:retry`)}>
-            <Icon name="refresh" class="h-3.5 w-3.5" />
+          <Button testID={`${state.id}-action-retry`} variant="ghost" size="icon" class="size-[26px]" accessibilityLabel="Retry" onPress={probe(`action:${state.id}:retry`)}>
+            <Icon name="refresh" class="size-[13px]" />
           </Button>
         </>
       }
