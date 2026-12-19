@@ -1,4 +1,5 @@
 import { useI18n } from '@/lib/i18n';
+import { formatDirectoryName } from '@/lib/utils';
 import type { WalkthroughBlockedState, WalkthroughModel } from '@/lib/walkthrough/types';
 
 const modelLabel = (model?: WalkthroughModel) =>
@@ -7,11 +8,13 @@ const modelLabel = (model?: WalkthroughModel) =>
 export const useWalkthroughBlockedText = ({
   reason,
   model,
+  directory,
   requiredChars,
   availableChars,
 }: {
   reason: WalkthroughBlockedState;
   model?: WalkthroughModel;
+  directory?: string | undefined;
   requiredChars?: number;
   availableChars?: number;
 }) => {
@@ -20,6 +23,7 @@ export const useWalkthroughBlockedText = ({
 
   const description = () => {
     if (reason === 'no-model') return t('walkthrough.blocked.noModel.description');
+    if (reason === 'trust-required') return t('walkthrough.blocked.trustRequired.description', { directory: formatDirectoryName(directory) });
     if (reason === 'empty-diff') return t('walkthrough.blocked.emptyDiff.description');
     if (reason === 'only-generated') return t('walkthrough.blocked.onlyGenerated.description');
     if (reason === 'server-unsupported') return t('walkthrough.blocked.serverUnsupported.description');
@@ -45,6 +49,7 @@ export const useWalkthroughBlockedText = ({
 
   const title = () => {
     if (reason === 'no-model') return t('walkthrough.blocked.noModel.title');
+    if (reason === 'trust-required') return t('walkthrough.blocked.trustRequired.title');
     if (reason === 'empty-diff') return t('walkthrough.blocked.emptyDiff.title');
     if (reason === 'only-generated') return t('walkthrough.blocked.onlyGenerated.title');
     if (reason === 'server-unsupported') return t('walkthrough.blocked.serverUnsupported.title');
