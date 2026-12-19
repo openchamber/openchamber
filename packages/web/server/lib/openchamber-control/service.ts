@@ -19,7 +19,9 @@ import { dispatchWait, type WaitActionRequest } from './waits.js';
 import { createModelSearch, modelPreferences } from './model-search.js';
 import { createRemoteChildren, NOT_REMOTE, type MachineWork, type RemoteCreateOptions } from './remote-children.js';
 import type { HubCaller } from '../node-self/routes.js';
-import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS, SCHEDULER_ACTIONS } from '../nodes/agent-actions.js';
+import type { HubStanding } from '../client-auth/hub-clients.js';
+import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS } from '../nodes/agent-actions.js';
+import { createAgentToolGate } from './agent-tool-gate.js';
 import { createWaitingOn } from './waiting-on.js';
 import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 import { CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
@@ -86,6 +88,7 @@ export interface ControlOptions {
   startedByExtension?: string;
   secretRunAuthorized?: boolean; onAccepted?: () => void;
   hubCaller?: HubCaller;
+  hubStanding?: () => Promise<HubStanding>;
 }
 
 export interface ControlDependencies {
@@ -940,16 +943,13 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       ? machineWork.route(action, input, contextDirectory, options, (next = input, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
       : executeHere(action, input, contextDirectory, options));
 
+  const agentTools = createAgentToolGate(dependencies);
   const executeHere = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, chosenByAuto?: true) => {
     try {
       if (!CONTROL_ACTIONS.has(action)) {
         throw new OpenChamberControlError(`Unsupported OpenChamber action: ${action || 'missing'}`, 400);
       }
-      if (options.hubCaller && action !== 'usage.read' && (TARGETED_AGENT_ACTIONS.has(action) || HOLDER_AGENT_ACTIONS.has(action) || action === 'session.status')) {
-        const settings = await readSettingsFromDiskMigrated();
-        const key = SCHEDULER_ACTIONS.has(action) ? 'agentScheduleToolEnabled' : 'agentControlToolEnabled';
-        if (!settings || settings[key] === false) throw new OpenChamberControlError('The agent tool is turned off on this machine', 403);
-      }
+      if (options.hubCaller && action !== 'usage.read' && (TARGETED_AGENT_ACTIONS.has(action) || HOLDER_AGENT_ACTIONS.has(action) || action === 'session.status')) await agentTools.assertOn(action);
       const remote = await remoteChildren.run(action, input, options.hubCaller, (create) => executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId, options.startedByExtension, create));
       if (remote !== NOT_REMOTE) return remote;
       if (OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action)) {
@@ -1054,25 +1054,25 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
             return { scheduler: await scheduledTaskService.status(), tasks: await scheduledTaskService.list(projectID) };
           case 'schedule.create': {
             const task = buildScheduledTask(input);
-            const result = await scheduledTaskService.upsert(projectID, task);
+            const result = await scheduledTaskService.upsert(projectID, task, agentTools.hubSave(action, options));
             return { task: result.task, created: result.created };
           }
           case 'schedule.update': {
             const existing = (await scheduledTaskService.list(projectID)).find((task: ControlTask & { id: string }) => task.id === taskID);
             if (!existing) throw new OpenChamberControlError(`Scheduled task not found: ${taskID}`, 404);
             const task = patchScheduledTask(existing, input);
-            const result = await scheduledTaskService.upsert(projectID, task);
+            const result = await scheduledTaskService.upsert(projectID, task, { basedOn: existing, ...agentTools.hubSave(action, options) });
             return { task: result.task, updated: true };
           }
           case 'schedule.run':
-            return scheduledTaskService.run(projectID, taskID);
+            return scheduledTaskService.run(projectID, taskID, agentTools.hubSave(action, options));
           case 'schedule.delete':
-            return { deleted: true, tasks: await scheduledTaskService.remove(projectID, taskID) };
+            return { deleted: true, tasks: await scheduledTaskService.remove(projectID, taskID, agentTools.hubSave(action, options)) };
           case 'schedule.toggle': {
             if (!isBoolean(input.disabled)) {
               throw new OpenChamberControlError('disabled is required for schedule.toggle', 400);
             }
-            const task = await scheduledTaskService.setEnabled(projectID, taskID, input.disabled === false, { fromHub: Boolean(options.hubCaller) });
+            const task = await scheduledTaskService.setEnabled(projectID, taskID, input.disabled === false, agentTools.hubSave(action, options));
             return { task, enabled: task?.enabled === true };
           }
         }

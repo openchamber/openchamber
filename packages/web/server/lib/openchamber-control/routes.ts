@@ -9,6 +9,7 @@ import { isUnderNodesRoot, isSpaceKey } from '../nodes/paths.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { HubCaller } from '../node-self/routes.js';
+import type { HubStanding } from '../client-auth/hub-clients.js';
 import type { ControlInput } from './contracts.js';
 import type { createLaterPages } from './later-pages.js';
 import type { createOpenChamberControlService } from './service.js';
@@ -18,6 +19,7 @@ export interface ControlRoutesOptions {
   controlService: Pick<ReturnType<typeof createOpenChamberControlService>, 'execute' | 'answerPage' | 'secretFields' | 'answerSecret' | 'forgetSavedSecret'>;
   laterPages?: Pick<ReturnType<typeof createLaterPages>, 'load' | 'snapshot'> | null;
   hubCallerOf?: (req: Request) => Promise<HubCaller | null>;
+  hubStandingOf?: (req: Request) => Promise<HubStanding>;
 }
 
 interface ControlRequestFields {
@@ -34,7 +36,7 @@ const AGENT_TOOL_ONLY_ACTIONS = new Map<string, string>([
   ...OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.map((action): [string, string] => [action, 'openchamber_actions']),
 ]);
 
-export const registerOpenChamberControlRoutes = (app: Application, { controlService, laterPages = null, hubCallerOf = async () => null }: ControlRoutesOptions) => {
+export const registerOpenChamberControlRoutes = (app: Application, { controlService, laterPages = null, hubCallerOf = async () => null, hubStandingOf = async () => 'revoked' }: ControlRoutesOptions) => {
   app.post(['/api/openchamber/control', NODE_AGENT_ROUTE], express.json({ limit: '1mb' }), async (req, res) => {
     const controller = new AbortController();
     const abortOnDisconnect = () => {
@@ -70,7 +72,7 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
           return res.status(400).json({ code: 'no_transit', error: 'A paired hub can act only on this machine.' });
         }
       }
-      const data = await controlService.execute(action, input, body?.contextDirectory, hubCaller ? { signal: controller.signal, hubCaller } : { signal: controller.signal });
+      const data = await controlService.execute(action, input, body?.contextDirectory, hubCaller ? { signal: controller.signal, hubCaller, hubStanding: () => hubStandingOf(req) } : { signal: controller.signal });
       return res.json(data);
     } catch (error) {
       const controlError = asControlError(error, 'OpenChamber control action failed');

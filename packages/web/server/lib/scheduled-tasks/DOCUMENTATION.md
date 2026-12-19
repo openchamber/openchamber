@@ -180,6 +180,15 @@ limit (`../message-queue/DOCUMENTATION.md`, *Scheduled items*) and then reports
 task off: only a claimed occurrence (`lastScheduledFor` equal to the due time)
 does. A check that finds nothing to do still uses the task up at once.
 
+### Why using up a one-time task rereads it
+
+A run can outlast an edit or a delete of its task. Writing back the task the run
+started with lost the edit and recreated the deleted task, so `consume` turns off
+the stored task, and only while it still names the same time. A task moved to
+another time keeps that time armed, and a deleted one stays deleted. The write's
+`guard` refuses when the definition changed after the read, and `consume` reads
+it again.
+
 ### Why target discovery caches directory membership and not each session
 
 Many candidate sessions share directories. Resolving ownership once per directory
@@ -263,6 +272,18 @@ checks the model before rewriting the file so rejection leaves the loop off.
 
 A loop file can be tracked in Git. A request matching the task's enabled state
 preserves both that file and its local approval without rewriting either.
+
+### Why a hub's save compares the task it read and not loop names
+
+Discovery adopts a plain task by name and keeps its UI-only fields,
+`permissionAutoAccept` among them (*Loop reconciliation rules*). A hub that
+names its task after a loop that shows up later puts its settings on that loop,
+which gives it nothing it lacks already: under the same switches its plain task
+runs any prompt with auto-accept, and its own `check` with no approval, since
+only a loop's check needs one. A name check at save time cannot close that
+window, because a loop file can arrive by a pull any time after the save, and
+it refused saves it had no reason to: a loop folder on a volume it could not
+read, a malformed loop, a loop bound to another task.
 
 ### Why browser capability and follow identity belong to the SSE connection
 
@@ -915,12 +936,43 @@ project write lock on every `syncProject` when the project path is known:
   refused (409) and nothing is written. This server advertises
   `node.schedule-approval.v1` so a hub knows it refuses; a hub sends no enable
   to a machine without it (`../nodes/DOCUMENTATION.md`, *Delegation*).
+- **Agent saves.** An agent's `schedule.update`, and `schedule.toggle` of a
+  plain task, save only the task the agent read. `upsert` checks the target and
+  model before the project write lock, since both wait on OpenCode, and the task
+  can change meanwhile. Under the lock (`ScheduledTaskWriteOptions.guard`) the
+  stored task is compared with the one the call read (`basedOn`), leaving out
+  run state and loop approval, which the scheduler writes. A deleted task
+  answers 404 instead of being written back. Any other change answers 409 and
+  the agent reads the task again: a person's edit, a loop taking the task over,
+  account sync giving it to another device, a once task its run turned off. A
+  toggle sends no run state, so the write keeps the stored run instead of the
+  one it read. For a paired hub (`fromHub`) the same place refuses (409) a task
+  that belongs to another device, since account sync can move it after the
+  hub's access check and before the read, and an enable would take it back. It
+  also checks again that this machine's agent scheduler tool is on and that the
+  hub's own credential still authenticates with its agents on (`recheck`, from
+  the control service), on `schedule.create` too, and for a loop task inside
+  the loop file's write lock. A hub's `schedule.delete` runs both checks under
+  the project write lock (`deleteScheduledTask`'s `guard`). Its `schedule.run`
+  runs them before dispatch and again inside the run (`MayStart`,
+  `start-guard.ts`), because the run itself still waits: on the second session
+  lookup, OpenCode's readiness, a new worktree, the task's own check, and the
+  model that shortens a long goal. They run before the check, before a session
+  is created, before its goal is, and right before each prompt or command goes
+  out. A task deleted in between answers 404. A refused session-bound run
+  leaves the task's run history alone; a refused new-session run has already
+  been recorded as started, so it ends as an error. Run now on a one-time task
+  that is already due and waiting (for its folder, or for a retry) is checked
+  only before dispatch: that occurrence belongs to the task's schedule and goes
+  out without the hub too.
 - **Loop-file mutations.** The loop file remains authoritative. The scheduled-
   tasks UI opens it in the built-in file editor, updates its `enabled`
   frontmatter through the loop-file endpoint, and deletes the file through the
   loop-file endpoint after confirmation. Each mutation reconciles the project.
   The general task deletion API still rejects loop-sourced tasks while their
-  file exists; once the file is gone, deleting an orphan task is allowed.
+  file exists; once the file is gone, deleting an orphan task is allowed. The
+  check runs again on the stored task under the project write lock, because
+  discovery can adopt the task while the delete waits for that lock.
 
 ## Public exports (runtime.js)
 

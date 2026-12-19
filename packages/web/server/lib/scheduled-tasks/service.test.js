@@ -8,6 +8,7 @@ import { registerScheduledTaskRoutes } from './routes.js';
 import { CHATS_SCOPE_PUBLIC_ID, createChatsScope } from './chats-scope.js';
 import { createScheduledTasksRuntime } from './runtime.js';
 import { createProjectConfigRuntime } from '../projects/project-config.js';
+import { parseLoopDefinition } from './loops.js';
 
 const createService = (overrides = {}) => {
   const projectConfigRuntime = {
@@ -304,7 +305,7 @@ describe('scheduled-task service remove', () => {
 
       const tasks = await service.remove('project-test', loopTask.id);
 
-      expect(projectConfigRuntime.deleteScheduledTask).toHaveBeenCalledWith('project-test', loopTask.id);
+      expect(projectConfigRuntime.deleteScheduledTask).toHaveBeenCalledWith('project-test', loopTask.id, expect.anything());
       expect(scheduledTasksRuntime.syncProject).toHaveBeenCalled();
       expect(Array.isArray(tasks)).toBe(true);
     } finally {
@@ -323,9 +324,41 @@ describe('scheduled-task service remove', () => {
 
     const tasks = await service.remove('project-test', jsonTask.id);
 
-    expect(projectConfigRuntime.deleteScheduledTask).toHaveBeenCalledWith('project-test', jsonTask.id);
+    expect(projectConfigRuntime.deleteScheduledTask).toHaveBeenCalledWith('project-test', jsonTask.id, expect.anything());
     expect(scheduledTasksRuntime.syncProject).toHaveBeenCalled();
     expect(Array.isArray(tasks)).toBe(true);
+  });
+});
+
+describe('scheduled-task service remove while loop discovery adopts the task', () => {
+  it('keeps the task and the settings only it holds', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'oc-loop-adopt-'));
+    try {
+      const filePath = path.join(root, 'daily.md');
+      await writeFile(filePath, '---\nname: daily-digest\nschedule: "0 9 * * *"\nmodel: openai/gpt-5\n---\nRun.\n', 'utf8');
+      const definition = parseLoopDefinition(filePath);
+      const store = createProjectConfigRuntime({ fsPromises: await import('node:fs/promises'), path, projectsDirPath: root });
+      const { task } = await store.upsertScheduledTask('project-test', {
+        name: 'daily-digest', schedule: loopTask.schedule, execution: { ...loopTask.execution, permissionAutoAccept: true },
+      });
+      const { service } = createService({
+        projectConfigRuntime: {
+          ...store,
+          // Discovery takes the project write lock right before the delete does.
+          deleteScheduledTask: async (...args) => {
+            await store.reconcileLoopTasks('project-test', [{ scope: 'project', filePath, fingerprint: 'loop', definition }]);
+            return store.deleteScheduledTask(...args);
+          },
+        },
+      });
+
+      await expect(service.remove('project-test', task.id, { origin: 'user' })).rejects.toMatchObject({
+        statusCode: 400, message: expect.stringContaining('delete the file to remove the task'),
+      });
+      expect(await store.listScheduledTasks('project-test')).toMatchObject([{ id: task.id, loopFile: filePath, execution: { permissionAutoAccept: true } }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

@@ -28,7 +28,7 @@ const setUp = async ({ offline = true, sessionFails = false, schedule = PAST, wa
   vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
     const { pathname } = new URL(input instanceof Request ? input.url : String(input));
     if (init.method === 'POST' && pathname === '/api/session') {
-      if (state.onCreate) state.onCreate();
+      await state.onCreate?.();
       if (state.sessionFails) return Response.json({ error: 'refused' }, { status: 500 });
     }
     if (pathname.endsWith('/prompt')) {
@@ -247,6 +247,23 @@ describe('one-time tasks whose folder does not answer', () => {
     Object.assign(state, { offline: false, sessionFails: false, onCreate: undefined });
     await expect.poll(async () => (await stored()).enabled).toBe(false);
     expect(state.prompts).toBe(1);
+  });
+
+  it.each([
+    ['a new prompt is kept and the task turns off', (f, task) => f.store.upsertScheduledTask('proj', { ...task, execution: { ...task.execution, prompt: 'Changed' } }), { enabled: false, execution: { prompt: 'Changed' } }],
+    ['a new time stays armed', (f, task) => f.store.upsertScheduledTask('proj', { ...task, schedule: { ...PAST, date: '2099-01-02' } }), { enabled: true, schedule: { date: '2099-01-02' }, state: { nextRunAt: Date.UTC(2099, 0, 2, 3, 4) } }],
+    ['a deleted task stays deleted', (f, task) => f.store.deleteScheduledTask('proj', task.id), undefined],
+  ])('when the task changes during its run, %s', async (_name, change, expected) => {
+    const fixture = await setUp({ offline: false });
+    const { state, start, stored } = fixture;
+    state.onCreate = async () => {
+      state.onCreate = undefined;
+      await change(fixture, await stored());
+    };
+    await start();
+    await expect.poll(() => state.events).toContain('sent');
+    if (expected) expect(await stored()).toMatchObject(expected);
+    else expect(await stored()).toBeUndefined();
   });
 
   it('is used up by any other failure', async () => {

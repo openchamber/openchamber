@@ -14,6 +14,7 @@ import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
 import { retryNote } from './once-delivery.js';
 import { isCommandPrompt, runTaskCheck, withCheckContext, type RunCheckCommand } from './run-check.js';
 import { assertAgentAvailable } from './session-defaults.js';
+import type { MayStart } from './start-guard.js';
 
 export interface ExistingSessionDependencies {
   projectConfigRuntime: ScheduledTaskConfig;
@@ -140,7 +141,7 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
     return result.task;
   };
 
-  const run = async (projectId: string, task: ScheduledTask, reason: 'manual' | 'scheduled', scheduledFor?: number, claimed: ScheduledTaskStatePatch = {}) => {
+  const run = async (projectId: string, task: ScheduledTask, reason: 'manual' | 'scheduled', scheduledFor?: number, claimed: ScheduledTaskStatePatch = {}, mayStart?: MayStart) => {
     const triggeredAt = Date.now();
     const key = `${projectId}:${task.id}`;
     if (admissions.has(key)) {
@@ -157,6 +158,7 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
     const canAdmit = (candidate: ScheduledTask) => !admission.cancelled
       && candidate.targetSessionId === task.targetSessionId && (!scheduled || candidate.enabled);
     const stillCurrent = async () => {
+      if (mayStart && !await mayStart()) return false;
       const current = await readTask(projectId, task.id);
       return current !== undefined && canAdmit(current);
     };

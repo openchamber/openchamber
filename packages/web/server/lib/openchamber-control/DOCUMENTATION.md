@@ -24,11 +24,18 @@ constructor retains its existing `Object.assign` behavior.
   `enabled` is the saved state, never the requested one. Loop tasks and the
   refusals to enable a loop are the scheduled-task service's rules
   (`../scheduled-tasks/DOCUMENTATION.md`, *Local approval*, *Paired hub*); a
-  paired hub's call passes `fromHub` to them.
+  paired hub's call passes `fromHub` to them, and a `recheck` that refuses the
+  save, delete or run when the person turned the scheduler tool or this hub's
+  agents off, or revoked the hub, while it waited (*Agent saves* there). `agent-tool-gate.ts`
+  builds it from `hubStanding`, which the route gives every hub call: it
+  authenticates the hub's own request again (`identifyHubStanding`,
+  `../nodes/wiring.ts`), so a revoked or expired credential reads as revoked.
+  A hub call without `hubStanding` is refused.
   `schedule.list` also returns scheduler status as `scheduler`.
   `schedule.update` patches a task in place: only the fields the call names
   change, the id and run history stay, and a task driven by a loop file is
-  refused (the file is its source).
+  refused (the file is its source). The save is refused when the task changed
+  after the call read it.
   A standalone `time` changes a once task's time while keeping its date, or a
   single-time weekly task's time while keeping its weekdays. It must be a
   nonempty `HH:mm` value. Daily, cron and multi-time weekly tasks require an
