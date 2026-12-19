@@ -51,7 +51,7 @@ export const FIELD_SURFACE =
 function fieldEdgeClass(invalid: boolean | undefined) {
   return invalid
     ? "inset-ring-[1px] inset-ring-status-error"
-    : "inset-ring-[0.5px] inset-ring-foreground/16 dark:inset-ring-foreground/14 group-focus-within:inset-ring-[1px] group-focus-within:inset-ring-foreground/26";
+    : "inset-ring-[0.5px] inset-ring-foreground/16 dark:inset-ring-foreground/14 group-focus-within:inset-ring-[1px] group-focus-within:inset-ring-foreground/26 dark:group-focus-within:inset-ring-foreground/26";
 }
 
 export function FieldEdges(props: { radius: number; invalid?: boolean; class?: string }) {
@@ -80,6 +80,7 @@ export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
   return (
     <BaseInput
       {...native}
+      submitBehavior={native.submitBehavior ?? (native.multiline ? undefined : "submit")}
       ref={(node: InputRef) => {
         registerField({ focus: () => node.focus(), available: () => native.disabled !== true });
         const ref = keys.ref;

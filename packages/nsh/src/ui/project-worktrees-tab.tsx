@@ -70,6 +70,7 @@ function CommandInput(props: {
       onChange={(next) => draft.set(next)}
       onBlur={commit}
       onSubmit={commit}
+      submitBehavior="blurAndSubmit"
       class="min-w-0 flex-1"
       inputClass="font-mono text-xs"
     />

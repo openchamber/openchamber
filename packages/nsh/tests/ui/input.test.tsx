@@ -27,6 +27,15 @@ describe("Input", () => {
     expect(probeCount(app, "submit:input-value")).toBe(1);
   });
 
+  test("return leaves the cursor in the field, as in a browser", async () => {
+    const app = await openUnit("input");
+    await app.type("label:Name", "one");
+    await app.keyboard.press("enter");
+    for (const key of ["t", "w", "o"]) await app.keyboard.press(key);
+    expect(probeCount(app, "submit:input-placeholder")).toBe(1);
+    expect(app.value("label:Name")).toBe("onetwo");
+  });
+
   test("a disabled field takes no typing, says so and is dimmed to half", async () => {
     const app = await openUnit("input");
     expect(app.accessibility("label:Token")?.disabled).toBe(true);

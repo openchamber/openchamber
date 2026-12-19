@@ -52,6 +52,7 @@ function PasskeyRow(props: { passkey: StoredPasskey; model: PasskeySettingsModel
               label={renameLabel()}
               onChange={props.model.changeDraft}
               onBlur={submit}
+              submitBehavior="blurAndSubmit"
               onSubmit={submit}
             />
           </InputEscapeAction.Provider>

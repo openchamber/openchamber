@@ -417,7 +417,7 @@ export function SettingsView(props: SettingsViewProps) {
             accessibilityLabel={t("settings.view.search.aria")} onChange={({ value }) => changeQuery(value)}
             onFocus={() => focus.set(true)} onBlur={() => { focus.set(false); composing.set(false); }}
             onCompositionChange={({ composing: value }) => composing.set(value)}
-            onSubmit={() => { const item = ordered()[activeIndex()]; if (item && !composing()) void selectResult(item); }}
+            submitBehavior="submit" onSubmit={() => { const item = ordered()[activeIndex()]; if (item && !composing()) void selectResult(item); }}
             class={`h-5 min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${mobile() ? "text-[12.5px]" : "text-[13.5px]"} pointer-coarse:text-[16px]`} />
           {query().trim() ? (
             <View testID={part(props.testID, "clear")} role="button" focusable onPress={() => changeQuery("")} accessibilityLabel={t("settings.view.search.clear")}

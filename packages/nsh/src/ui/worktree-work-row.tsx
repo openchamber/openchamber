@@ -338,6 +338,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
           selectTextOnFocus
           value={renameDraft()}
           onChange={({ value }) => renameDraft.set(value)}
+          submitBehavior="submit"
           onSubmit={() => void saveRename()}
           placeholder={branch ?? spaceName ?? t("sessions.sidebar.work.rename.placeholder")}
           accessibilityLabel={t("sessions.sidebar.work.rename.aria")}

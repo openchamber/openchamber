@@ -39,6 +39,7 @@ export function ProjectsFolderField(props: ProjectsFolderFieldProps = {}) {
             if (previous === undefined || (previous !== "" && value.length > MAX_PATH_LENGTH)) return;
             props.setValue?.(value.slice(0, MAX_PATH_LENGTH));
           }}
+          submitBehavior="blurAndSubmit"
           onBlur={() => {
             if (props.value !== undefined) void props.save?.();
           }}

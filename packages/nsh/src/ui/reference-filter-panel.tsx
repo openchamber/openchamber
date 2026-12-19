@@ -508,6 +508,7 @@ function DesktopSavedFilterGroup(props: { ids: Ids; index: number; group: Refere
             query.set(value);
             setActive(0);
           }}
+          submitBehavior="submit"
           onSubmit={() => { if (!composing()) choose(options()[activeIndex()]); }}
           onFocus={() => focused.set(true)}
           onBlur={() => {

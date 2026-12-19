@@ -231,6 +231,7 @@ function TeamFileSection(props: { projectRef: ProjectRef; setupState: ProjectGen
                 onChange={(value) => plansDirDraft.set(value)}
                 onBlur={() => void savePlansDir()}
                 onSubmit={() => void savePlansDir()}
+                submitBehavior="blurAndSubmit"
                 placeholder={t("settings.projects.shared.plansDirPlaceholder")}
                 label={t("settings.projects.shared.plansDirAria")}
                 disabled={busy() || current.shared.status === "invalid"}

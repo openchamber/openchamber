@@ -70,7 +70,7 @@ function SecretInput(props: {
     <View class={`${FIELD_SURFACE} h-8 min-w-0 flex-1 flex-row items-center ps-2.5 pe-9`}>
       <FieldEdges radius={7} />
       <Input testID={childID(props.testID, "input")} value={props.value} onChange={({ value }) => props.onChange(value)}
-        onSubmit={props.onSubmit} placeholder={props.placeholder ?? t("chat.secretRequest.placeholder")}
+        onSubmit={props.onSubmit} submitBehavior="submit" placeholder={props.placeholder ?? t("chat.secretRequest.placeholder")}
         accessibilityLabel={props.label} masked={!revealed()} disabled={props.disabled} readonly={props.disabled}
         autoComplete="off" autoCorrect={false} autoCapitalize="none"
         class="h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground" />

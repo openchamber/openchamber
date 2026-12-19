@@ -438,6 +438,7 @@ export function BranchSelector(props: BranchSelectorProps) {
                     autoCorrect={false}
                     onChange={event => newBranchName.set(event.value)}
                     onCompositionChange={event => composing.set(event.composing)}
+                    submitBehavior="submit"
                     onSubmit={() => { void createBranch(); }}
                     class={`min-w-0 flex-1 bg-transparent placeholder:text-muted-foreground ${META}`}
                   />
