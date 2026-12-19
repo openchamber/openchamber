@@ -15,7 +15,7 @@ import { useI18n } from '@/lib/i18n';
 import { isAmbiguousTransportFailure } from '@/lib/relay/transport-error';
 import { awaitsAutoNestedRepo, repositoryLabel } from '@/lib/nestedRepositories';
 import { activatesRepository, type ProjectRepository, type RepositoryFileAction } from '@/lib/projectRepositories';
-import { useGitStore, useStaleClearedSelections } from '@/stores/useGitStore';
+import { useAutoNestedRepoExclusions, useGitStore } from '@/stores/useGitStore';
 import { settleGitFileReverts } from './mobileChangesOperations';
 import { MobileRepositoryListEnd, MobileRepositoryRow } from './MobileRepositoryRows';
 
@@ -56,9 +56,9 @@ export function useMobileWorkingChanges(options: {
     () => (repository.repositories ?? NO_REPOSITORIES).filter((entry) => entry.read.kind !== 'not-repository'),
     [repository.repositories],
   );
-  const staleCleared = useStaleClearedSelections(rootDirectory || null);
+  const excluded = useAutoNestedRepoExclusions(rootDirectory || null);
   const picksByHand = listed.length > 0 && repository.rootIsGitRepo === false && !listed.some((entry) => entry.directory === activeDirectory)
-    && !awaitsAutoNestedRepo({ root: rootDirectory, rootIsGitRepo: repository.rootIsGitRepo, nestedRepos: repository.nestedRepos, nestedRepoSelection: repository.nestedRepoSelection, staleCleared });
+    && !awaitsAutoNestedRepo({ root: rootDirectory, rootIsGitRepo: repository.rootIsGitRepo, nestedRepos: repository.nestedRepos, nestedRepoSelection: repository.nestedRepoSelection, excluded });
   const lists = listed.length > 1 || picksByHand || (repository.discovery?.kind === 'failed' && listed.length > 0);
   const single = React.useMemo<ProjectRepository[]>(() => (activeDirectory && activeStatus ? [{
     directory: activeDirectory,

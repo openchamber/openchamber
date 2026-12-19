@@ -206,6 +206,10 @@ An extension's issue or pull request link opens where the same link in a chat me
 
 The guest only names a hash. The host validates it, reads the commit from the open project, selects it exactly as the Diff view's commit picker would, and opens the view in commit scope, so nothing the frame sends reaches git unchecked. When the open folder is not a git repository itself, the host looks in the selected nested repository first and then in the other repositories found below the folder, the way the Diff view does. It selects the one that holds the commit, so the Diff view shows that repository. The phone's Changes tab reads the same selection in its commit scope, once it shows that repository.
 
+### Why opening a walkthrough reads a failed repository again
+
+In a folder that is no repository, the automatic pick skips repositories whose last probe failed. When every candidate is known as failed, `open-walkthrough.ts` still picks one and reads it: the read either finds that it recovered or reports why it cannot be read, where skipping them all would only say that the folder has no repository.
+
 ### Why a command or resolve mounts a hidden frame
 
 A guest answers a slash command only from a live frame. The composer uses the rail pane when it is up and otherwise mounts one hidden pane for the call, one at a time, unmounting it as soon as the command has an outcome. A guest that never connects is `unavailable`, never a silent null. Background actions apply the same budget to hidden documents, capped at eight, and add the 15 s a stopped service may need to start.

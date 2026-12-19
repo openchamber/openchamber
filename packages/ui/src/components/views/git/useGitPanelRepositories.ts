@@ -6,7 +6,7 @@ import type { GitStatus } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { awaitsAutoNestedRepo } from '@/lib/nestedRepositories';
 import { activatesRepository, type RepositoryFileAction } from '@/lib/projectRepositories';
-import { useGitStore, useStaleClearedSelections } from '@/stores/useGitStore';
+import { useAutoNestedRepoExclusions, useGitStore } from '@/stores/useGitStore';
 import { useUIStore } from '@/stores/useUIStore';
 import type { GitIndexMutationDirection } from './gitIndexMutationQueue';
 import type { RepositoryListing } from './RepositoryRows';
@@ -52,9 +52,9 @@ export function useGitPanelRepositories(options: {
   );
 
   const listed = repositories.filter((repository) => repository.read.kind !== 'not-repository').length;
-  const staleCleared = useStaleClearedSelections(root);
+  const excluded = useAutoNestedRepoExclusions(root);
   const picksByHand = listed > 0 && !active && owner.rootIsGitRepo === false
-    && !awaitsAutoNestedRepo({ root, rootIsGitRepo: owner.rootIsGitRepo, nestedRepos: owner.nestedRepos, nestedRepoSelection: owner.nestedRepoSelection, staleCleared });
+    && !awaitsAutoNestedRepo({ root, rootIsGitRepo: owner.rootIsGitRepo, nestedRepos: owner.nestedRepos, nestedRepoSelection: owner.nestedRepoSelection, excluded });
   const discoveryFailed = discovery.kind === 'failed';
   const hasMultipleRepositories = listed > 1;
   const listsRepositories = (showAllRepositories && hasMultipleRepositories) || picksByHand || (discoveryFailed && listed > 0);

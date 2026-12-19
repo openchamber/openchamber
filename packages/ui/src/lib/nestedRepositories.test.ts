@@ -72,10 +72,10 @@ describe('nested repository discovery', () => {
 });
 
 test('an automatic pick is awaited only while a visible repository can still be picked', () => {
-  const folder = { root: '/work', rootIsGitRepo: false, nestedRepoSelection: null, staleCleared: null };
+  const folder = { root: '/work', rootIsGitRepo: false, nestedRepoSelection: null, excluded: null };
   expect(awaitsAutoNestedRepo({ ...folder, nestedRepos: ['/work/api'] })).toBe(true);
   expect(awaitsAutoNestedRepo({ ...folder, nestedRepos: ['/work/.tools/kit', '/work/.cache/x'] })).toBe(false);
-  expect(awaitsAutoNestedRepo({ ...folder, nestedRepos: ['/work/api'], staleCleared: new Set(['/work/api']) })).toBe(false);
+  expect(awaitsAutoNestedRepo({ ...folder, nestedRepos: ['/work/api'], excluded: new Set(['/work/api']) })).toBe(false);
   expect(awaitsAutoNestedRepo({ ...folder, nestedRepos: ['/work/api'], nestedRepoSelection: '/work/api' })).toBe(false);
   expect(awaitsAutoNestedRepo({ ...folder, nestedRepos: ['/work/api'], rootIsGitRepo: true })).toBe(false);
   expect(awaitsAutoNestedRepo({ ...folder, nestedRepos: undefined })).toBe(false);
