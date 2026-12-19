@@ -247,9 +247,35 @@ describe('opening a page before any view exists', () => {
     // Past the client's own attach deadline.
     await wait(2_400);
 
-    const data = posted[0]?.data as { viewportApplied?: boolean; note?: string };
-    expect(data.viewportApplied).toBe(false);
-    expect(typeof data.note).toBe('string');
+    // browser.resize cannot run on a host that only displays pages, so the note must not ask for it.
+    expect(posted[0]?.data).toEqual({
+      url: 'https://example.test',
+      opened: true,
+      tabId: 'tab-new',
+      viewportApplied: false,
+      note: 'This client can display a page but cannot drive one, so the viewport was not applied. '
+        + 'browser.resize is not available here.',
+      drivable: false,
+    });
+  });
+
+  test('tells a desktop host with no view yet to apply the layout with browser.resize', async () => {
+    Object.defineProperty(globalThis, 'window', { value: desktopWindow(), configurable: true, writable: true });
+    cleanups.push(() => Reflect.deleteProperty(globalThis, 'window'));
+    cleanups.push(registerBrowserOpener(() => 'tab-new'));
+
+    emitOpen({ url: 'https://example.test', viewport: 'mobile' });
+    // Past the client's own attach deadline.
+    await wait(2_400);
+
+    expect(posted[0]?.data).toEqual({
+      url: 'https://example.test',
+      opened: true,
+      tabId: 'tab-new',
+      viewportApplied: false,
+      note: 'The panel had no browser view yet, so the viewport was not applied. Call browser.resize now that one exists.',
+      drivable: true,
+    });
   });
 });
 

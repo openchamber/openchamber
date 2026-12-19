@@ -252,6 +252,11 @@ const noSessionCloseError = (): string => (
   'This browser.close did not come from a session, so there is no tab it opened to close. Nothing was closed.'
 );
 
+const displayOnlyViewportNote = (
+  'This client can display a page but cannot drive one, so the viewport was not applied. '
+  + 'browser.resize is not available here.'
+);
+
 const answer = (request: BrowserControlRequest, outcome: ActionOutcome): Promise<void> => (
   postResult(request, request.action === 'browser.open' && outcome.ok
     ? { ...outcome, data: Object.assign({}, outcome.data, { drivable: canDriveBrowserPage() }) }
@@ -397,7 +402,9 @@ const handleRequest = async (request: BrowserControlRequest): Promise<void> => {
             opened: true,
             tabId: openedTabId,
             viewportApplied: false,
-            note: 'The panel had no browser view yet, so the viewport was not applied. Call browser.resize now that one exists.',
+            note: settle
+              ? 'The panel had no browser view yet, so the viewport was not applied. Call browser.resize now that one exists.'
+              : displayOnlyViewportNote,
           },
         });
         return;
