@@ -22,6 +22,7 @@ import type { AttachedFile } from "@/stores/types/sessionTypes";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { forgetHistoryWindow, readHistoryWindow } from "../chat/history-window";
 import { toNshChord } from "../../host/shortcut-bridge";
 import { transcript as openTranscript } from "../../sources/desktop-data";
 import { memo, select, track } from "../../state/bind";
@@ -123,6 +124,7 @@ export function createComposerPromptHistory(options: {
     });
     let nativeMarker: { id: string | undefined } | undefined;
     const userMessages = new Set<string>();
+    let newestPrompt: string | undefined;
     let limit = PROMPT_PAGE_SIZE;
     let reading = false;
     let dirty = false;
@@ -131,7 +133,7 @@ export function createComposerPromptHistory(options: {
       if (reading) { dirty = true; return; }
       reading = true;
       try {
-        const page = await opencodeClient.getSessionMessages(target.sessionId, { limit, order: "desc", partShells: true }, target.directory);
+        const page = await readHistoryWindow(target.sessionId, target.directory, limit);
         if (live && isCurrent()) {
           for (const { info } of page.items) if (info.role === "user") userMessages.add(info.id);
           loaded.set({ target, runtimeKey, items: page.items });
@@ -151,10 +153,14 @@ export function createComposerPromptHistory(options: {
       if (!live || !isCurrent()) return;
       if (!target.side && untracked(openTranscript).session !== target.sessionId) return;
       let refreshNeeded = false;
+      let outdated = false;
       for (const change of changes) {
         if (change.kind === "replace" || change.kind === "prepend") {
           if (change.kind === "replace") {
             userMessages.clear();
+            const newest = change.messages?.findLast((message) => message.role === "user")?.id;
+            if (newestPrompt !== undefined && newest !== newestPrompt) outdated = true;
+            newestPrompt = newest;
             const marker = change.revert?.messageId;
             // A repeated native snapshot must not undo a newer staged store update.
             if (!nativeMarker || nativeMarker.id !== marker) {
@@ -167,15 +173,19 @@ export function createComposerPromptHistory(options: {
           for (const message of change.messages ?? []) if (message.role === "user") userMessages.add(message.id);
           refreshNeeded = true;
         } else if (change.kind === "message" && change.message) {
-          if (change.message.role === "user") userMessages.add(change.message.id);
-          if (change.message.role !== "assistant") refreshNeeded = true;
+          if (change.message.role === "user") {
+            userMessages.add(change.message.id);
+            newestPrompt = change.message.id;
+          }
+          if (change.message.role !== "assistant") refreshNeeded = outdated = true;
         } else if (change.kind === "removed" && change.message) {
           userMessages.delete(change.message.id);
-          refreshNeeded = true;
+          refreshNeeded = outdated = true;
         } else if (change.kind === "part" && change.part?.kind === "text" && userMessages.has(change.part.messageId)) {
-          refreshNeeded = true;
+          refreshNeeded = outdated = true;
         }
       }
+      if (outdated) forgetHistoryWindow(target.sessionId, target.directory);
       if (refreshNeeded) void refresh();
     };
     const stop = target.side ? Transcript.subscribeSide(changed) : Transcript.subscribe(changed);

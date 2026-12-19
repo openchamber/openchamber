@@ -41,6 +41,7 @@ import type { WorkStatusUsage } from "../../ui/work-status-usage-section";
 import { clearSessionGoal, setSessionGoal, setSessionGoalStatus } from "../goals/goal-actions";
 import { observeGoalObjective } from "../goals/goal-objective";
 import { observeGoalCheckAvailable } from "../goals/goal-state";
+import { forgetHistoryWindow, readHistoryWindow } from "./history-window";
 import { openChildInMainChat } from "../surfaces/open-child";
 
 export type WorkStatusSectionInputs = NonNullable<WorkStatusSectionListProps["sections"]>;
@@ -54,7 +55,7 @@ export type WorkStatusSources = {
 };
 
 export const NATIVE_WORK_STATUS_SOURCES: WorkStatusSources = {
-  messages: async (sessionId, directory) => (await opencodeClient.getSessionMessages(sessionId, { limit: MESSAGE_WINDOW, order: "desc" }, directory)).items,
+  messages: async (sessionId, directory) => (await readHistoryWindow(sessionId, directory)).items,
   session: (sessionId, directory) => opencodeClient.getSession(sessionId, directory),
   knowledge: fetchSessionKnowledgeSummary,
   git: (runtimeGit) => runtimeGit,
@@ -67,7 +68,6 @@ export type WorkStatusSectionScope = {
   working: Accessor<boolean>;
 };
 
-const MESSAGE_WINDOW = 200;
 const EMPTY_KNOWLEDGE: SessionKnowledgeSummary = { notes: [], plans: [], memory: { global: 0, project: 0 } };
 const QUOTA_FORMAT = {
   compactQuotaValueLabel,
@@ -94,6 +94,7 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
   const knowledge = signal<SessionKnowledgeSummary>(EMPTY_KNOWLEDGE);
 
   let shownSession: string | null = null;
+  let workedSession: string | null = null;
   effect(() => {
     const sessionId = scope.sessionId();
     const directory = scope.directory();
@@ -104,7 +105,11 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
         sessionCost.set(null);
       });
     }
-    if (scope.working() || !sessionId) return;
+    const working = scope.working();
+    if (working) workedSession = sessionId;
+    if (working || !sessionId) return;
+    if (workedSession === sessionId) forgetHistoryWindow(sessionId, directory);
+    workedSession = null;
     let cancelled = false;
     void sources.messages(sessionId, directory)
       .then((items) => { if (!cancelled) records.set([...items].sort(byCreated)); })
