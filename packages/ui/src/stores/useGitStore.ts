@@ -1,6 +1,7 @@
 import React from 'react';
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
+import { useShallow } from 'zustand/react/shallow';
 import type {
   GitStatus,
   GitBranch,
@@ -15,7 +16,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { GitDirectoriesUnsupportedError, listGitDirectories, type GitDirectoriesListing } from '@/lib/gitDirectories';
 import { beginDiffRead, dropIdleDiffReads, inFlightDiffReads } from './gitDiffReads';
 import { mergeGitStatus } from './gitStatusMerge';
-import { selectNestedRepos, type NestedRepoDiscoveryEntry } from './nestedRepoDiscovery';
+import { selectAutoNestedRepoExclusions, selectNestedRepos, type NestedRepoDiscoveryEntry } from './nestedRepoDiscovery';
 import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations } from '@/lib/gitStatusInvalidation';
 import { GitRepositoryUnreadableError } from '@/lib/gitRepositoryUnreadable';
 import { getWorktreeBootstrapState } from '@/lib/worktrees/worktreeBootstrap';
@@ -1554,12 +1555,8 @@ export const useAutoNestedRepoSelection = (root: string | null) => {
   return useGitStore((state) => (root ? state.autoNestedRepoSelections.has(root) : false));
 };
 
-export const useStaleClearedSelections = (root: string | null) => {
-  return useGitStore((state) => {
-    if (!root) return null;
-    return state.staleClearedSelections.get(root) ?? null;
-  });
-};
+export const useAutoNestedRepoExclusions = (root: string | null) =>
+  useGitStore(useShallow((state) => root ? selectAutoNestedRepoExclusions(state, root) : null));
 
 export const useGitBranchLabel = (directory: string | null) => {
   return useGitStore((state) => {

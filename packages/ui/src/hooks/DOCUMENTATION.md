@@ -125,6 +125,10 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - A worktree whose creation has not finished looks dirty: its setup commands and initial git reset are still running. Surfaces that report uncommitted changes consult the pending state and show nothing instead of reporting bootstrap noise.
 - A worktree whose setup failed never gets a model or agent catalog, because the server refuses its OpenCode requests. `useOpenCodeReadiness` reports it unavailable, so the pickers stop showing a spinner.
 
+### Why auto-selection skips failed probes before picking
+
+The rail can receive a whole batch of failed probes together. Selecting and clearing each failed repository in turn can exceed React's nested update limit (#8674). Auto-selection and the desktop and mobile pickers therefore exclude the same known failures while still allowing a repository with no answer yet. Only a selection actually cleared as stale stays excluded after its probe recovers.
+
 ### Every repository under a project root
 
 `useProjectRepositories(root, { visible })` answers what a surface showing every repository at once asks: which repositories the root holds, each one's state, which have changes, and which is active. It builds on `useNestedGitDirectory` for the root probe, discovery, auto-select and stale-selection recovery, reads statuses through `useGitStore.fetchStatus`, and derives its answer in `lib/projectRepositories.ts`, which also exports the types of that answer. The selection store stays the owner of the active repository; the git store stays the owner of every status.

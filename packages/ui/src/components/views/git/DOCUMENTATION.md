@@ -359,8 +359,9 @@ operation contracts belong to the runtime APIs and source-control modules.
 - A folder that is no repository with exactly one repository listed looks
   as a project with one repository does: no repository row.
 - A folder that is no repository can list repositories and have none active:
-  every repository sits in a dot-folder, which the automatic pick skips on
-  purpose (#5357), or the picked one was dropped as stale. The panel then
+  the automatic pick has no candidate left once it skips repositories in a
+  dot-folder (on purpose, #5357), ones dropped as stale, and ones whose last
+  probe failed (`useAutoNestedRepoExclusions`, #8674). The panel then
   shows the repositories alone (`RepositoryPickList`): no header, no commit
   box, nothing bound to the folder. A click on a row makes that repository
   active and the panel is the usual one from there. This also lists a single
