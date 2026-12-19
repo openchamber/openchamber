@@ -16,7 +16,14 @@ const review = (language: string) => ({
   }],
 });
 
-const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+const until = (subscribe: (listener: () => void) => () => void, reached: () => boolean) => new Promise<void>((resolve) => {
+  if (reached()) { resolve(); return; }
+  const unsubscribe = subscribe(() => {
+    if (!reached()) return;
+    unsubscribe();
+    resolve();
+  });
+});
 
 const renderReview = async ({ cached, trusted: startsTrusted }: { cached: boolean; trusted: boolean }) => {
   let trusted = startsTrusted;
@@ -37,12 +44,15 @@ const renderReview = async ({ cached, trusted: startsTrusted }: { cached: boolea
     if (url.pathname === '/api/walkthrough') {
       const language = url.searchParams.get('language');
       reads.push({ language, model: url.searchParams.get('model'), source: url.searchParams.get('source') });
-      return Response.json({
+      const answer = {
         source: TARGET.source,
-        walkthrough: cached ? review(language ?? 'en') : null,
-        ...(cached ? { language: language ?? 'en', model: MODEL, generatedAt: '2026-12-18T00:00:00.000Z' } : {}),
+        walkthrough: null,
         hunks: [], hunkCount: 1,
         readiness: trusted ? { ready: true, model: MODEL } : { ready: false, reason: 'trust-required', directory: REPO },
+      };
+      if (!cached) return Response.json(answer);
+      return Response.json({
+        ...answer, walkthrough: review(language ?? 'en'), language: language ?? 'en', model: MODEL, generatedAt: '2026-12-18T00:00:00.000Z',
       });
     }
     return new Promise<Response>(() => {});
@@ -51,7 +61,7 @@ const renderReview = async ({ cached, trusted: startsTrusted }: { cached: boolea
   const { createRoot } = await import('react-dom/client');
   const { I18nProvider } = await import('@/lib/i18n');
   const { TooltipProvider } = await import('@/components/ui/tooltip');
-  const { settleOpenCodeTrust } = await import('@/lib/opencodeTrust');
+  const { getOpenCodeTrustSnapshot, settleOpenCodeTrust, subscribeOpenCodeTrust } = await import('@/lib/opencodeTrust');
   const { useWalkthroughStore } = await import('@/stores/useWalkthroughStore');
   const { useWalkthroughReview } = await import('./useWalkthroughReview');
   const { WalkthroughBlocker } = await import('./WalkthroughBlocker');
@@ -60,6 +70,11 @@ const renderReview = async ({ cached, trusted: startsTrusted }: { cached: boolea
   store.reset();
   store.selectLanguage(REPO, TARGET, 'uk');
   store.selectModel(REPO, TARGET, 'openai/gpt-mini');
+
+  const readSettled = (count: number) => act(() => until(
+    useWalkthroughStore.subscribe,
+    () => reads.length === count && store.getEntry(REPO, TARGET).status === 'ready',
+  ));
 
   const Panel = () => {
     const state = useWalkthroughReview({ directory: REPO, target: TARGET, visible: true, needsSourceSelection: false, revision: '1' });
@@ -72,7 +87,7 @@ const renderReview = async ({ cached, trusted: startsTrusted }: { cached: boolea
   document.body.append(container);
   const root = createRoot(container);
   await act(async () => { root.render(<I18nProvider><TooltipProvider><Panel /></TooltipProvider></I18nProvider>); });
-  await settle();
+  await readSettled(1);
 
   const trustButton = () => [...container.querySelectorAll('button')].find((button) => button.textContent === 'Review and trust');
   return {
@@ -84,10 +99,13 @@ const renderReview = async ({ cached, trusted: startsTrusted }: { cached: boolea
       await act(async () => { await store.generate(REPO, TARGET, { language: 'uk' }); });
     },
     confirmTrust: async () => {
-      await act(async () => { trustButton()?.click(); });
-      await settle();
+      const readsBefore = reads.length;
+      await act(async () => {
+        trustButton()?.click();
+        await until(subscribeOpenCodeTrust, () => getOpenCodeTrustSnapshot() !== null);
+      });
       await act(async () => { expect(await settleOpenCodeTrust('trust')).toBe('saved'); });
-      await settle();
+      await readSettled(readsBefore + 1);
     },
     cleanup: async () => {
       await act(async () => root.unmount());

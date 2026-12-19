@@ -122,10 +122,9 @@ const fail = (message: GenerationFailure['message'], statusCode: number, extra: 
   return Object.assign(new Error(message === undefined ? undefined : String(message)), { statusCode, ...extra });
 };
 
-const refusedDirectory = (error: unknown, directory: string) => {
-  const refusal = getTrustRefusal(error);
-  return refusal ? asNonEmptyString(refusal.directory) ?? directory : undefined;
-};
+const refusedDirectory = (refusal: ReturnType<typeof getTrustRefusal>, directory: string) => (
+  refusal ? asNonEmptyString(refusal.directory) ?? directory : undefined
+);
 
 const jobs = new Map<string, { controller: AbortController; promise: ReturnType<typeof runGeneration>; stage: Stage }>();
 
@@ -324,7 +323,7 @@ export async function getWalkthrough({ directory, source: rawSource, model: expl
     readInstructions(directory, deps).catch(() => ''),
   ]);
   const model = 'model' in modelOutcome ? modelOutcome.model : null;
-  const trustDirectory = 'model' in modelOutcome ? undefined : refusedDirectory(modelOutcome.error, directory);
+  const trustDirectory = 'model' in modelOutcome ? undefined : refusedDirectory(getTrustRefusal(modelOutcome.error), directory);
   const { files } = built;
   const hunkIndex = indexHunks(files);
   const readiness = computeReadiness({ ...built, model, source, language, instructions, trustDirectory });
@@ -423,7 +422,7 @@ export async function generateWalkthrough({ directory, source: rawSource, force 
   const controller = new AbortController();
   const promise = runGeneration({ directory, source, repoRoot, key, force, explicitModel, providerID, modelID, language, readContext, signal: controller.signal }, deps)
     .catch((error) => {
-      const trustDirectory = refusedDirectory(error, directory);
+      const trustDirectory = refusedDirectory(getTrustRefusal(error), directory);
       if (!trustDirectory) throw error;
       throw fail(error.message, 403, { code: 'trust-required', directory: trustDirectory });
     })
