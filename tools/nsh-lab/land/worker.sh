@@ -161,11 +161,11 @@ verify() {
     echo "Dropping this worker's native debug cache: over 12 GiB"
     rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
   fi
-  if (($(free_gib) < 25 && $(size_gib "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR") >= 5)); then
-    echo "Under 25 GiB free: dropping this worker's Cargo cache, so this run compiles for about seven minutes"
+  if (($(free_gib) < 18 && $(size_gib "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR") >= 5)); then
+    echo "Under 18 GiB free: dropping this worker's Cargo cache, so this run compiles for about seven minutes"
     rm -rf "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR"
   fi
-  (($(free_gib) >= 20)) || { echo "Under 20 GiB free on the worker; nothing was built"; exit 75; }
+  (($(free_gib) >= 15)) || { echo "Under 15 GiB free on the worker; nothing was built"; exit 75; }
   cd "$L/repo"
   git checkout -q -f --detach "$commit"
   git clean -fdq
