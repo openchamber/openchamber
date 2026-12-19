@@ -59,6 +59,7 @@ import { nativeSidebarLists } from "../../ported/components/session/sidebar/nati
 import { t } from "../../lib/i18n";
 import { memo, select, snapshot, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
+import { AccountConsentHost } from "./account-consent-host";
 import { syncGuestScope } from "./guest-scope";
 import { workStatusContextUsage } from "../chat/work-status-card";
 import { chatAreaWidth } from "../chat/work-status-placement";
@@ -426,6 +427,7 @@ export function AppShell(props: AppShellProps) {
       {isMobile() ? null : <GlobalShortcuts />}
       {projectActionsDialogOpen() ? <ProjectActionsDialog runner={actionRunner()} runStartedByAgentByActionId={actionAgentBadges()} /> : null}
       <SharedTrustConfirmHost />
+      <ErrorBoundary><AccountConsentHost testID={part(props.testID, "account-consent")} /></ErrorBoundary>
       <ErrorBoundary><SessionDialogsHost testID={part(props.testID, "session-dialogs")} /></ErrorBoundary>
       <TitlebarLeftControls
         testID={part(props.testID, "titlebar")}

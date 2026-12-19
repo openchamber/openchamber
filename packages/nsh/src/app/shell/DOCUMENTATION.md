@@ -37,6 +37,8 @@ The shell resolves the action owner from the open folder, its worktree or space,
 
 An action can run while the terminal is closed. The runner reconciles its directories against the server when the native terminal revision changes, uses the same terminal API and tabs as the terminal pane, and guards output, stop and preview callbacks by execution ID. Its scope owns its stream subscriptions and timers; dropping the scope leaves the server process and shared tab intact. Starting a shared action reads the current setup before asking for trust.
 
+`account-consent-host.tsx` (`AccountConsentHost`) is React's `AccountConsentPrompt` from WindowLayout: another machine asks to sign this computer in to its account, and the window lets a person allow or decline it on any screen of the main window. `useAccountConsentRequest` reads the waiting requests at start and on every account-consent event. The detached panel window and the mobile shell do not mount it, as in React.
+
 The shell mounts one shared setup trust dialog for both drafts and open sessions, so a request can still be answered when the composer changes. The mobile shell mounts its own sheet. A selected SSH forward is read through the NSH desktop bridge, which is present only in the native desktop window.
 
 `TerminalView` (`src/ui/terminal-view.tsx`) builds its screen again only when its mode changes, and keeps one viewport per tab. A viewport built anew fits again and a fit asks for a session, so rebuilding on every model change repeated a failed create without end and hid its error.
