@@ -21,9 +21,7 @@ export function installNativeElectron({ directory, app: appOverrides = {}, fetch
     focus() {},
     dock: { setBadge() {}, setIcon() {}, setMenu() {}, show: async () => {}, hide() {} },
   }, appOverrides);
-  // Electron's BrowserWindow extends BaseWindow; main.mjs imports both.
-  class BaseWindow extends EventEmitter {}
-  class BrowserWindow extends BaseWindow {
+  class BrowserWindow extends EventEmitter {
     constructor(options) {
       super();
       this.id = windows.length + 1;
@@ -58,7 +56,7 @@ export function installNativeElectron({ directory, app: appOverrides = {}, fetch
     }
   }
   const electron = {
-    app, BaseWindow, BrowserWindow, autoUpdater: new EventEmitter(),
+    app, BrowserWindow, autoUpdater: new EventEmitter(),
     clipboard: {}, ClipboardItem: class {}, dialog: {},
     globalShortcut: { register: () => true, isRegistered: () => false, unregister() {}, unregisterAll() {} },
     ipcMain: Object.assign(new EventEmitter(), { handle: (name, handler) => handlers.set(name, handler) }),
