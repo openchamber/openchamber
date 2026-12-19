@@ -297,18 +297,20 @@ export function createRoutingRuntime({
     agentBodySchema.safeParse(await openCodeClient(directory).session.get({ sessionID: sessionId })).data?.agent ?? null
   ));
 
-  const agentForSend = async ({ sessionId, directory, categoryAgent, composerAgent }: SessionScope & { categoryAgent: string | null; composerAgent: string | null }) => {
+  const agentForSend = async ({ sessionId, directory, categoryAgent, composerAgent, checkAgent }: SessionScope & { categoryAgent: string | null; composerAgent: string | null; checkAgent: AutoSelectionInput['checkAgent'] }) => {
+    const sending = async (agent: string | null) => { await checkAgent?.(agent); return agent; };
     const routed = routedAgents.get(sessionId);
-    if (!sessionId || (!categoryAgent && !routed)) return categoryAgent || composerAgent;
+    if (!sessionId || (!categoryAgent && !routed)) return sending(categoryAgent || composerAgent);
     let current;
     try {
       current = await readAgent({ sessionId, directory });
     } catch (error) {
       console.warn('[routing] session agent unavailable, leaving it as it is:', errorMessage(error));
-      return categoryAgent || composerAgent;
+      return sending(categoryAgent || composerAgent);
     }
     const stillRouted = routed && routed.agent === current;
     if (categoryAgent) {
+      await sending(categoryAgent);
       const previous = stillRouted ? routed.previous : current;
       routedAgents.delete(sessionId);
       if (previous && previous !== categoryAgent) {
@@ -321,10 +323,11 @@ export function createRoutingRuntime({
       return categoryAgent;
     }
     if (!stillRouted || (composerAgent && composerAgent !== routed.agent)) {
+      await sending(composerAgent);
       routedAgents.delete(sessionId);
       return composerAgent;
     }
-    return routed.previous;
+    return sending(routed.previous);
   };
 
   const readCatalog = listCatalogModels
@@ -355,7 +358,7 @@ export function createRoutingRuntime({
     };
   };
 
-  const resolveAutoSelection = async ({ sessionId, directory, model, agent, requestText }: AutoSelectionInput) => {
+  const resolveAutoSelection = async ({ sessionId, directory, model, agent, requestText, checkAgent }: AutoSelectionInput) => {
     if (!isAutoModel(model)) return null;
     const state = await describe();
     const config = state.config;
@@ -400,7 +403,7 @@ export function createRoutingRuntime({
     }
     selection = await withKnownVariant(selection, directory);
     const sendAgent = await agentForSend({
-      sessionId, directory, categoryAgent: selection.decision.agent, composerAgent: agent ?? null,
+      sessionId, directory, categoryAgent: selection.decision.agent, composerAgent: agent ?? null, checkAgent,
     });
     const completeDecision = Object.assign(decision, selection.decision);
     broadcast('openchamber:routing.decision', completeDecision);

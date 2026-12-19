@@ -551,6 +551,123 @@ describe('scheduled-tasks runtime prompt dispatch', () => {
     expect(dispatch[1].body.agent).toBe('plan');
   });
 
+  it('fails a run whose agent its project lacks before creating a session, once a cold project has loaded', async () => {
+    const posts = [];
+    let pluginsActive = false;
+    vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
+      const { pathname } = new URL(String(input));
+      if (init.method === 'POST') posts.push({ pathname, body: JSON.parse(init.body) });
+      const answer = (data) => Response.json({ location: { directory: '/repo' }, data });
+      if (pathname === '/api/plugin') {
+        const active = pluginsActive;
+        pluginsActive = true;
+        return answer(active ? [{ source: { type: 'builtin' }, features: {}, state: { status: 'active' } }] : []);
+      }
+      if (pathname === '/api/agent') {
+        return answer(pluginsActive ? [{ id: 'build', name: 'Build', mode: 'primary' }, { id: 'plugin-agent', name: 'Plugin', mode: 'primary' }] : []);
+      }
+      return answer(pathname === '/api/session' ? { id: 'ses_run' } : {});
+    }));
+    const tasks = ['plugin-agent', 'alpha-agent'].map((agent) => ({
+      id: agent,
+      name: 'Nightly',
+      enabled: true,
+      schedule: { kind: 'daily', times: ['03:00'], timezone: 'UTC' },
+      execution: { prompt: 'Review open issues', providerID: 'openai', modelID: 'gpt-5', agent },
+      state: { createdAt: 1, updatedAt: 1 },
+    }));
+    const patches = [];
+    const runtime = createScheduledTasksRuntime({
+      projectConfigRuntime: {
+        listScheduledTasks: async () => tasks,
+        reconcileLoopTasks: async () => tasks,
+        updateScheduledTaskState: async (_projectID, taskID, patch) => {
+          patches.push({ taskID, ...patch });
+          return { task: tasks.find((task) => task.id === taskID), updated: true };
+        },
+        updateScheduledTaskStateIf: async (_projectID, taskID) => ({ task: tasks.find((task) => task.id === taskID), updated: true }),
+      },
+      listProjects: async () => [{ id: 'proj', path: '/repo' }],
+      buildOpenCodeUrl: () => 'http://127.0.0.1:1/',
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => {},
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    });
+    await runtime.start();
+    try {
+      const coldRun = (taskID) => {
+        pluginsActive = false;
+        return runtime.runNow('proj', taskID);
+      };
+      expect(await coldRun('plugin-agent')).toMatchObject({ ok: true, status: 'sent' });
+      expect(await coldRun('alpha-agent')).toMatchObject({ ok: false, statusCode: 422, error: "Agent 'alpha-agent' is not available in this task's project" });
+    } finally {
+      runtime.stop();
+    }
+
+    expect(posts.filter((post) => post.pathname === '/api/session').map((post) => post.body.agent)).toEqual(['plugin-agent']);
+    expect(patches.filter((patch) => patch.taskID === 'alpha-agent').at(-1)).toMatchObject({ lastStatus: 'error', lastError: "Agent 'alpha-agent' is not available in this task's project" });
+  });
+
+  it.each([
+    { label: 'fails when it picks a missing agent', pinned: 'build', routed: 'plan', missing: 'plan' },
+    { label: 'keeps the failure when the completion write is retried', pinned: 'build', routed: 'plan', missing: 'plan', retryCompletionWrite: true },
+    { label: 'fails when it keeps a missing pinned agent', pinned: 'ghost', routed: 'ghost', missing: 'ghost' },
+    { label: 'fails when it names no agent and the pinned one is missing', pinned: 'ghost', routed: null, missing: 'ghost' },
+    { label: 'sends when it replaces a missing pinned agent', pinned: 'ghost', routed: 'build' },
+  ])('an Auto run $label', async ({ pinned, routed, missing, retryCompletionWrite = false }) => {
+    let failWrite = retryCompletionWrite;
+    const posts = [];
+    vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
+      const { pathname } = new URL(String(input));
+      const answer = (data) => Response.json({ location: { directory: '/repo' }, data });
+      if (pathname === '/api/plugin') return answer([{ source: { type: 'builtin' }, features: {}, state: { status: 'active' } }]);
+      if (pathname === '/api/agent') return answer([{ id: 'build', name: 'Build', mode: 'primary' }]);
+      if (init.method === 'POST') posts.push(pathname);
+      if (/\/(model|agent)$/.test(pathname)) return new Response(null, { status: 204 });
+      return answer(pathname === '/api/session' ? { id: 'ses_auto' } : {});
+    }));
+    const task = {
+      id: 'task-1',
+      name: 'Nightly',
+      enabled: true,
+      schedule: { kind: 'daily', times: ['03:00'], timezone: 'UTC' },
+      execution: { prompt: 'Review open issues', useDefaults: true },
+      state: { createdAt: 1, updatedAt: 1 },
+    };
+    const runtime = createScheduledTasksRuntime({
+      projectConfigRuntime: {
+        listScheduledTasks: async () => [task],
+        reconcileLoopTasks: async () => [task],
+        updateScheduledTaskState: async (_project, _task, patch) => {
+          if (failWrite && patch.lastStatus === 'error') {
+            failWrite = false;
+            throw new Error('timeout acquiring project config lock');
+          }
+          return { task, updated: true };
+        },
+        updateScheduledTaskStateIf: async () => ({ task, updated: true }),
+      },
+      listProjects: async () => [{ id: 'proj', path: '/repo' }],
+      buildOpenCodeUrl: () => 'http://127.0.0.1:1/',
+      getOpenCodeAuthHeaders: () => ({}),
+      waitForOpenCodeReady: async () => {},
+      readSessionDefaults: async () => ({ providerID: 'openchamber', modelID: 'auto', variant: null, agent: pinned }),
+      resolveAutoSelection: async () => ({ model: { providerID: 'openai', id: 'gpt-5' }, agent: routed }),
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    });
+    await runtime.start();
+    const result = await runtime.runNow('proj', 'task-1');
+    runtime.stop();
+
+    expect(result).toMatchObject(missing
+      ? { ok: false, statusCode: 422, error: `Agent '${missing}' is not available in this task's project` }
+      : { ok: true, status: 'sent' });
+    expect(result.reason).toBe(retryCompletionWrite ? 'completion-state-failed' : undefined);
+    const dispatched = posts.filter((pathname) => pathname.startsWith('/api/session/ses_auto/')).map((pathname) => pathname.split('/').at(-1));
+    expect(dispatched).toEqual(missing ? [] : ['model', 'agent', 'prompt']);
+  });
+
   it('points a run that fails after creating its session at that session', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input, init = {}) => {
       const { pathname } = new URL(String(input));

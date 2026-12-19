@@ -347,6 +347,33 @@ describe('the agent a category set', () => {
     expect((await route(made, 'trivial')).agent).toBe('build');
   });
 
+  it('keeps the agent to go back to when a scheduled send refuses the routed one', async () => {
+    const config = readyConfig();
+    config.categories = config.categories.map((c) => (c.id === 'research' ? { ...c, agent: 'review' } : c));
+    const answers = {};
+    const sessionAgents = { s1: 'build' };
+    const made = { ...makeRuntime({ config, answers, sessionAgents }), answers, sessionAgents };
+    await route(made, 'hard');
+    made.answers.category = { choice: 'research', confidence: 0.95 };
+    const refused = Object.assign(new Error("Agent 'review' is not available in this task's project"), { statusCode: 422 });
+    const checkAgent = async () => { throw refused; };
+    await expect(made.runtime.resolveAutoSelection({ sessionId: 's1', model: AUTO, agent: 'plan', requestText: 'go', checkAgent })).rejects.toBe(refused);
+    expect((await route(made, 'trivial', 'plan')).agent).toBe('build');
+  });
+
+  it('keeps the agent to go back to when a scheduled send without an agent is refused', async () => {
+    const made = setup();
+    await route(made, 'hard');
+    made.sessionAgents.s1 = 'review';
+    made.answers.category = { choice: 'trivial', confidence: 0.95 };
+    const refused = new Error('Scheduled task was cancelled');
+    const checkAgent = vi.fn(async () => { throw refused; });
+    await expect(made.runtime.resolveAutoSelection({ sessionId: 's1', model: AUTO, requestText: 'go', checkAgent })).rejects.toBe(refused);
+    expect(checkAgent).toHaveBeenCalledWith(null);
+    made.sessionAgents.s1 = 'plan';
+    expect((await route(made, 'trivial', 'plan')).agent).toBe('build');
+  });
+
   it('retries the switch back when it did not take, and leaves the agent when it cannot read it', async () => {
     const made = setup();
     await route(made, 'hard');
