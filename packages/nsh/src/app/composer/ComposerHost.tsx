@@ -1359,8 +1359,7 @@ export function ComposerHost(props: ComposerHostProps) {
       mentionContinuesPastSpace={(query) => continuesSessionMention(query, props.sessionId)}
       commands={btwOn() ? BTW_COMMANDS() : NO_COMMANDS}
       autocomplete={completions.composerProps}
-      onText={draftLanguage.onText}
-      sessionLinkFor={draftLanguage.sessionLinkFor}
+      language={draftLanguage}
       onEscape={btwActive() && props.sessionId ? exitBtw : undefined}
       onPickCommand={(name) => {
         const id = props.sessionId;
@@ -1375,6 +1374,7 @@ export function ComposerHost(props: ComposerHostProps) {
         || (!guestSendHeld() && Boolean(guestRouteFor(text)))}
       interceptSend={() => (!starting() && parallelRun.submit()) || sendRest()}
       hasExternalContent={hasContext()}
+      hasComments={inlineDrafts().length > 0}
       missingAttachments={missingAttachments()}
       onOpenAttachment={(attachment) => attachmentPreview.openByName(attachment.filename)}
       imageSaveMode={imageSaveMode}

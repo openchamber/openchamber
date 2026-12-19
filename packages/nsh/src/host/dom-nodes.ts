@@ -1,4 +1,5 @@
 import { namedNodeMap, type HostAttribute } from "./attributes";
+import { inlineStyle } from "./inline-style";
 import { asElement, asNode } from "./window";
 
 export const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
@@ -203,6 +204,11 @@ abstract class ParsedContainer extends ParsedNode {
     return descendantElements(this.asParent()).filter((element) => matchesAny(element, parsed));
   }
 
+  getElementsByTagName(name: string): ParsedElement[] {
+    const wanted = name.toLowerCase();
+    return descendantElements(this.asParent()).filter((element) => name === "*" || element.localName.toLowerCase() === wanted);
+  }
+
   protected abstract asParent(): ParsedParent;
 }
 
@@ -360,6 +366,10 @@ export class ParsedElement extends ParsedContainer {
     throw unsupported("Assigning outerHTML");
   }
 
+  get style(): Readonly<Record<string, string>> {
+    return inlineStyle(this.getAttribute("style") ?? "");
+  }
+
   matches(selectors: string): boolean {
     return matchesAny(this, parseSelectors(selectors));
   }
@@ -454,8 +464,8 @@ export class ParsedDocument extends ParsedContainer {
 }
 
 const UNSUPPORTED_MEMBERS = [
-  "style", "dataset", "classList", "innerText", "outerText", "insertAdjacentHTML", "insertAdjacentElement", "insertAdjacentText", "cloneNode",
-  "replaceWith", "before", "after", "replaceChildren", "replaceChild", "getElementsByTagName", "getElementsByClassName", "getElementsByName",
+  "dataset", "classList", "innerText", "outerText", "insertAdjacentHTML", "insertAdjacentElement", "insertAdjacentText", "cloneNode",
+  "replaceWith", "before", "after", "replaceChildren", "replaceChild", "getElementsByClassName", "getElementsByName",
   "shadowRoot", "attachShadow", "getBoundingClientRect", "getClientRects", "scrollIntoView", "click", "addEventListener", "removeEventListener",
   "dispatchEvent", "baseURI", "URL", "documentURI", "cookie", "defaultView", "forms", "images", "links", "scripts", "importNode", "adoptNode",
   "createDocumentFragment", "normalize", "isEqualNode", "isSameNode", "compareDocumentPosition", "getRootNode", "isConnected", "ownerDocument",

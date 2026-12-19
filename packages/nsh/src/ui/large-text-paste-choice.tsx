@@ -70,7 +70,7 @@ export function LargeTextPasteChoice(props: LargeTextPasteChoiceProps) {
       "shift+escape": chooseInline,
       space: typeSpace,
       "shift+space": typeSpace,
-    }, props.takeFocus ? { when: "always", repeat: true } : { forFocus: true, overFocused: true, repeat: true });
+    }, { when: props.takeFocus ? "always" : undefined, forFocus: true, overFocused: true, repeat: true });
   };
   // A programmatic focus on the native button does not always deliver the focus-in event, so bind
   // the keys for the whole choice when it takes focus (React's choice keeps focus until it closes).

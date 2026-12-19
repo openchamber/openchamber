@@ -6,8 +6,10 @@ import { isFileMentionCandidate, isMentionDismissed } from "@/components/chat/co
 import { loadSessionLinkReference } from "@/components/chat/composer/sessionReferences";
 import { createComposerText } from "@/components/chat/composer/state/composerText";
 import { useFileMentionCheck } from "@/components/chat/composer/state/useFileMentionCheck";
+import { useReceivedPageBases } from "@/components/chat/sharePages/received/useReceivedPage";
 import { sessionMentionChip } from "@/lib/messages/sessionMentionChip";
 import { opencodeClient } from "@/lib/opencode/client";
+import { findShareLink } from "@/lib/received-pages/link";
 import { appOwnOrigins } from "@/lib/router/appOrigins";
 import { buildSessionLink, findSessionLinks, sessionLinkKey } from "@/lib/sessionLinks";
 
@@ -41,6 +43,8 @@ export function createDraftLanguage(options: {
     useFileMentionCheck({ text, enabled: options.mentionsEnabled(), confirmedMentionsRef: confirmed, resolvePath, lister: opencodeClient, onConfirmed });
   });
 
+  const pageBases = useHook(() => useReceivedPageBases());
+
   const readSessionLinks = (value: string) => {
     for (const { link, target } of findSessionLinks(value, appOwnOrigins())) {
       const key = `${sessionLinkKey(target)} ${link}`;
@@ -58,6 +62,8 @@ export function createDraftLanguage(options: {
       text.set(value);
       readSessionLinks(value);
     },
+    isReferenceLink: (url: string) =>
+      findSessionLinks(url, appOwnOrigins()).length > 0 || findShareLink(url, untracked(pageBases)) !== null,
     async sessionLinkFor(sessionId: string) {
       const reference = await loadSessionLinkReference({ sessionId, messageId: null }).catch(() => null);
       return reference ? { link: buildSessionLink(sessionId), title: sessionMentionChip(reference).label } : null;

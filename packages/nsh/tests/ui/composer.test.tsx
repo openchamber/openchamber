@@ -192,13 +192,12 @@ describe("Composer", () => {
   test("restoring a failed draft puts its chip back and sends the same file", async () => {
     const app = await openUnit("composer");
     await app.host.send("composer.restore", {
-      text: "still here [note.txt] ",
+      text: "still here [note.txt]",
       attachments: [{ id: 7, filename: "note.txt", mimeType: "text/plain", size: 5, source: "large-paste", text: "hello" }],
     });
-    await app.waitFor("id:attachment-note.txt");
-    expect(app.value(INPUT)).toBe("still here [note.txt] ");
+    await app.waitUntil(() => app.value(INPUT) === "still here [note.txt]");
     await app.press("id:send");
-    expect(sent(app)).toEqual([{ text: "still here [note.txt] ", attachments: [{ filename: "note.txt", mimeType: "text/plain", source: "large-paste", size: 5 }] }]);
+    expect(sent(app)).toEqual([{ text: "still here [note.txt]", attachments: [{ filename: "note.txt", mimeType: "text/plain", source: "large-paste", size: 5 }] }]);
     expect(app.value(INPUT)).toBe("");
   });
 
@@ -207,8 +206,7 @@ describe("Composer", () => {
     await app.type(INPUT, "what is this");
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
     const name = imageName(app);
-    expect(app.value(INPUT)).toBe(`what is this [${name}] `);
-    expect(app.shows(`id:attachment-${name}`)).toBe(true);
+    expect(app.value(INPUT)).toBe(`what is this [${name}]`);
     await app.keyboard.press("enter");
     expect(sent(app)[0].attachments.map((a) => [a.filename, a.mimeType])).toEqual([[name, "image/png"]]);
   });
@@ -217,18 +215,7 @@ describe("Composer", () => {
     const app = await openUnit("composer");
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
     await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    expect(app.value(INPUT)).toBe(`[${imageName(app)}] [${imageName(app, 2)}] `);
-  });
-
-  test("removing an attachment takes its citation out of the text", async () => {
-    const app = await openUnit("composer");
-    await app.type(INPUT, "a ");
-    await app.paste(INPUT, { files: ["tests/fixtures/shot.png"] });
-    await app.type(INPUT, "b");
-    if (headless(app)) return;
-    await app.press(`id:remove-${imageName(app)}`);
-    expect(app.value(INPUT)).toBe("a b");
-    expect(app.shows("id:attachments")).toBe(false);
+    expect(app.value(INPUT)).toBe(`[${imageName(app)}] [${imageName(app, 2)}]`);
   });
 
   test("short pasted text goes in as text", async () => {
@@ -236,6 +223,21 @@ describe("Composer", () => {
     await app.paste(INPUT, { text: "hello there" });
     expect(app.value(INPUT)).toBe("hello there");
     expect(app.shows("id:paste-offer")).toBe(false);
+  });
+
+  test("a formatted paste goes in as Markdown, and one without formatting as its plain text", async () => {
+    const app = await openUnit("composer");
+    await app.paste(INPUT, { text: "Plan\nfirst\nsecond", html: "<h2>Plan</h2><ul><li><b>first</b></li><li>second</li></ul>" });
+    expect(app.value(INPUT)).toBe("## Plan\n\n- **first**\n- second");
+    await app.paste(INPUT, { text: " tail", html: "<span> tail</span>" });
+    expect(app.value(INPUT)).toBe("## Plan\n\n- **first**\n- second tail");
+  });
+
+  test("code copied with its colours stays plain", async () => {
+    const app = await openUnit("composer");
+    const html = "<div style=\"font-family: Menlo, monospace; white-space: pre;\"><span style=\"font-weight: bold\">const</span> a = 1;</div>";
+    await app.paste(INPUT, { text: "const a = 1;", html });
+    expect(app.value(INPUT)).toBe("const a = 1;");
   });
 
   test("a text-only composer keeps a long paste in the text", async () => {
@@ -293,7 +295,7 @@ describe("Composer", () => {
     await app.dropFiles("id:composer-box", ["file:///no/such/file.png"]);
     await app.waitFor("id:composer-notice");
     expect(app.texts()).toContain("file.png could not be read");
-    expect(app.shows("id:attachments")).toBe(false);
+    expect(app.value(INPUT)).toBe("");
   });
 
   test("the attach button picks files and cites them", async () => {
@@ -301,8 +303,7 @@ describe("Composer", () => {
     if (!headless(app)) return;
     app.onPick(() => [{ name: "notes.txt", type: "text/plain", data: new TextEncoder().encode("hello") }]);
     await app.press("id:attach");
-    await app.waitFor("id:attachment-notes.txt");
-    expect(app.value(INPUT)).toBe("[notes.txt] ");
+    await app.waitUntil(() => app.value(INPUT) === "[notes.txt]");
     expect(app.picks().map((p) => p.kind)).toEqual(["files"]);
   });
 

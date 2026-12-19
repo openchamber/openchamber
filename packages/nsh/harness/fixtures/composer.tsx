@@ -102,7 +102,7 @@ export function ComposerFixture() {
           snippets={fixtureSnippets}
           agents={fixtureAgents}
           sessions={fixtureSessions}
-          history={host.params.history === "none" ? [] : fixtureHistory}
+          history={() => ({ values: host.params.history === "none" ? [] : fixtureHistory, identity: "fixture" })}
           onExpandedChange={(next) => expanded.set(next)}
           onDecorations={
             host.params.decorations === "record"

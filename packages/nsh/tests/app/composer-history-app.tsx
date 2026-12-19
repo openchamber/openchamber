@@ -9,9 +9,13 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { ComposerHost } from "../../src/app/composer/ComposerHost";
 import { getRuntimeKey } from "../../src/state/runtime-switch";
+import { installComposerContextProviders } from "./composer-context-providers";
+import { installComposerSync } from "./composer-sync";
 
 const SESSION = "ses-1";
 const DIRECTORY = "/work/app";
+installComposerContextProviders();
+installComposerSync(DIRECTORY);
 // "session": the session's composer; "draft-global" / "draft-session": a new-session draft with that history scope.
 const scenario = String(host.params.case ?? "session");
 const draft = scenario.startsWith("draft");

@@ -26,7 +26,7 @@ const editorFiles = (edit: Edit = (action) => { action(); }) => createEditorFile
   imageSaveMode: () => "attach",
   setNotice: () => undefined,
   onChoice: () => undefined,
-  sessionLinkFor: () => undefined,
+  language: () => undefined,
   showSessionLink: () => undefined,
 });
 

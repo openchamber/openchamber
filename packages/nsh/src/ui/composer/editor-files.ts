@@ -2,7 +2,9 @@ import { effect, signal, untracked } from "nsh";
 import type { PasteEvent } from "nsh";
 import { PastedFiles } from "openchamber-native";
 
+import { richTextFromClipboard } from "@/components/chat/composer/richTextPaste";
 import { buildImagePasteInsertion, shouldWrapSelectionAsLink, withInlineInsertionBoundaries } from "@/components/chat/composer/text";
+import { withoutShareLinkKeys } from "@/lib/received-pages/link";
 import { bareSessionId } from "@/lib/sessionLinks";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -20,6 +22,12 @@ type Span = { from: number; to: number };
 type SessionLink = { link: string; title: string };
 
 export type EditorWrite = { over?: Span; pasted?: string | null; focus?: boolean; select?: { start: number; end: number } };
+
+export type DraftLanguage = {
+  onText: (text: string, mentions: readonly string[]) => void;
+  sessionLinkFor: (sessionId: string) => Promise<SessionLink | null>;
+  isReferenceLink: (url: string) => boolean;
+};
 
 export type PasteChoice = {
   id: number;
@@ -46,7 +54,7 @@ export type EditorFilesOptions = {
   imageSaveMode: () => SaveMode;
   setNotice: (text: string | null) => void;
   onChoice: (choice: PasteChoice | null) => void;
-  sessionLinkFor: (sessionId: string) => Promise<SessionLink | null> | undefined;
+  language: () => DraftLanguage | undefined;
   showSessionLink: (session: SessionLink) => void;
 };
 
@@ -150,7 +158,8 @@ export function createEditorFiles(options: EditorFilesOptions) {
     attach(picked.files, "pick", "", isCurrent);
   };
 
-  const attachText = (content: string, over: Span) => edit(() => {
+  const attachText = (pasted: string, over: Span) => edit(() => {
+    const content = withoutShareLinkKeys(pasted);
     const filename = nextPastedContextFilename(attachedNames());
     options.addAttachments([
       { id: allocateComposerAttachmentId(), filename, mimeType: "text/plain", size: new TextEncoder().encode(content).length, source: "large-paste", text: content },
@@ -217,6 +226,14 @@ export function createEditorFiles(options: EditorFilesOptions) {
     return false;
   };
 
+  const formattedText = ({ text: plain, html }: PasteEvent): string => {
+    if (!html || options.shell()) return plain;
+    return richTextFromClipboard(
+      { types: ["text/plain", "text/html"], getData: (type: string) => (type === "text/html" ? html : type === "text/plain" ? plain : "") },
+      { isReferenceLink: (url) => options.language()?.isReferenceLink(url) === true },
+    ) ?? plain;
+  };
+
   const onPaste = (event: PasteEvent) => {
     if (options.textOnly()) {
       if (event.text) insert(event.text);
@@ -225,16 +242,16 @@ export function createEditorFiles(options: EditorFilesOptions) {
     options.setNotice(null);
     if (event.tooLarge.length > 0) toast.error(tooLargeMessage(event.tooLarge[0].name));
     if (event.text && !options.shell() && wrapSelectionAsLink(event.text.trim())) return;
+    const content = formattedText(event);
     const files: IncomingFile[] = event.files.map((file) => ({
       name: file.name || "image.png",
       mimeType: file.type || mimeTypeOf(file.name),
       size: file.size,
       file,
     }));
-    if (files.length > 0) attach(files, "paste", files.some(isPicture) ? event.text ?? "" : "");
+    if (files.length > 0) attach(files, "paste", files.some(isPicture) ? content : "");
     if (event.uris.length > 0) void readCopiedFiles(event.uris, files.length > 0);
-    if (files.length > 0 || event.uris.length > 0 || event.tooLarge.length > 0 || !event.text) return;
-    const content = event.text;
+    if (files.length > 0 || event.uris.length > 0 || event.tooLarge.length > 0 || !content) return;
     if (takesLargePaste(content)) return;
     const sessionId = options.shell() ? null : bareSessionId(content);
     edit(() => {
@@ -246,7 +263,7 @@ export function createEditorFiles(options: EditorFilesOptions) {
 
   const linkPastedSession = async (range: PastedId) => {
     const isCurrent = draftGuard();
-    const session = await options.sessionLinkFor(range.sessionId);
+    const session = await options.language()?.sessionLinkFor(range.sessionId);
     if (!pastedIds.settle(range) || !session || !isCurrent()) return;
     const { sessionId, from, to } = range;
     const current = text();

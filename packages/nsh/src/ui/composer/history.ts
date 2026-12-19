@@ -52,6 +52,15 @@ export class DraftHistory {
     this.state = resetHistoryState(this.state, this.synced());
   }
 
+  reset(): void {
+    this.state = resetHistoryState(this.state, this.synced());
+  }
+
+  browsing(): boolean {
+    const values = this.synced();
+    return this.state.cursor !== values.length;
+  }
+
   hasEntries(): boolean {
     return this.synced().length > 0;
   }

@@ -134,12 +134,21 @@ test("serialization escapes text and attribute values, keeps raw text as it is a
   expect(page.body.innerHTML).toBe("<p title=\"a&quot;b&lt;\">1 &lt; 2&nbsp;&amp; 3 &gt; 0</p><script>if (a < b && c) {}</script><br><textarea>&lt;b&gt;</textarea>");
 });
 
+test("an element's inline style and the elements of one tag can be read, as rich paste reads them", () => {
+  const page = parse("<p style=\"FONT-WEIGHT: Bold !important; background: url('a;b.png'); font-style:italic\">x</p><div><P>y</P></div>");
+  const [first, second] = [...page.getElementsByTagName("p")];
+  expect(first?.style.fontWeight).toBe("bold");
+  expect(first?.style.fontStyle).toBe("italic");
+  expect(second?.style.fontWeight).toBe("");
+  expect(page.body.getElementsByTagName("*").length).toBe(3);
+});
+
 test("what the parsed documents do not support throws instead of reading as undefined", () => {
   const page = parse("<p>x</p>");
   const paragraph = page.querySelector("p");
   if (!paragraph) throw new Error("no paragraph");
-  const styled: { readonly tagName: string; readonly style?: string } = paragraph;
-  expect(() => styled.style).toThrow("style is not supported");
+  const styled: { readonly tagName: string; readonly dataset?: object } = paragraph;
+  expect(() => styled.dataset).toThrow("dataset is not supported");
   expect(() => Object.assign(paragraph, { innerHTML: "<b>y</b>" })).toThrow("Assigning innerHTML");
   expect(() => Object.assign(paragraph, { custom: 1 })).toThrow();
   const link = page.createElement("a");

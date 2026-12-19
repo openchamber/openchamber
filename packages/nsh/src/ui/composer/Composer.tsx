@@ -21,8 +21,9 @@ import { citationsIn, reserveAttachmentIds, type Attachment, type IncomingFile }
 import { MAX_ATTACHMENT_BYTES, type SaveMode } from "./attachment-intake";
 import { chipInteraction, ChipTooltip } from "./chipInteraction";
 import { decorationsFor, fileIconRevision } from "./decorations";
-import { createEditorFiles, type EditorWrite, type PasteChoice } from "./editor-files";
+import { createEditorFiles, type DraftLanguage, type EditorWrite, type PasteChoice } from "./editor-files";
 import { bindEditorKeys } from "./editor-keys";
+import { createRecall } from "./recall";
 import { DraftHistory, type HistoryDraft, type HistorySource } from "./history";
 import { sessionLink, suggestionsFor } from "./suggestions";
 import type { CommandEntry, NamedEntry, SessionEntry, Suggestion } from "./suggestions";
@@ -130,8 +131,7 @@ export type ComposerProps = {
   sessions?: readonly SessionEntry[];
   mentionsEnabled?: boolean;
   mentionContinuesPastSpace?: (query: string) => boolean;
-  onText?: (text: string, mentions: readonly string[]) => void;
-  sessionLinkFor?: (sessionId: string) => Promise<{ link: string; title: string } | null>;
+  language?: DraftLanguage;
   history?: HistorySource;
   /** The host draws the completions (React's popups): the editor reports the open trigger and hands it the list keys instead of drawing its own list. */
   autocomplete?: {
@@ -156,6 +156,7 @@ export type ComposerProps = {
   sendsWhileDisabled?: (text: string) => boolean;
   /** The host holds content that goes out with the message (context chips), so Send works with no text. */
   hasExternalContent?: boolean;
+  hasComments?: boolean;
   textOnly?: boolean;
   autoFocus?: boolean;
   initialText?: string;
@@ -456,7 +457,7 @@ export function Composer(props: ComposerProps) {
     const text = draft();
     mentions();
     dismissedMentions();
-    untracked(() => props.onText?.(text, mentionEntries()));
+    untracked(() => props.language?.onText(text, mentionEntries()));
   });
 
   const snippetsEnabled = select(useUIStore, (state) => state.snippetPickerEnabled);
@@ -597,7 +598,7 @@ export function Composer(props: ComposerProps) {
     imageSaveMode: () => props.imageSaveMode?.() ?? "attach",
     setNotice: (text) => notice.set(text),
     onChoice: (choice) => props.onLargePasteOfferChange?.(choice),
-    sessionLinkFor: (sessionId) => props.sessionLinkFor?.(sessionId),
+    language: () => props.language,
     showSessionLink,
   });
   cleanup(cancelEdits);
@@ -639,12 +640,12 @@ export function Composer(props: ComposerProps) {
     if (focus) input?.focus();
   };
 
-  // React's applyHistoryValue: an older entry puts the caret at its start, a newer one or a pick at its end.
+  const recalls = createRecall({ history, draft, attachments: pool, shell, hasComments: () => props.hasComments === true, caretEdge });
   const shownDraft = () => ({ text: untracked(draft), attachments: untracked(pool) });
   const applyRecalled = (recalled: HistoryDraft | null, caret: "start" | "end") => {
     if (!recalled) return false;
     chipPointer.hide();
-    const { text, attachments } = recalled;
+    const { text, attachments } = recalls.show(recalled);
     // A paste or pick still being read belongs to the draft it was made in.
     attachmentDraftGeneration += 1;
     completedMentions.clear();
@@ -661,8 +662,7 @@ export function Composer(props: ComposerProps) {
     return true;
   };
   const recall = (step: -1 | 1) => applyRecalled(history.step(step, shownDraft()), step === -1 ? "start" : "end");
-  const recalls = (edge: "start" | "end") =>
-    activeFocus() && !composing() && history.hasEntries() && (draft() === "" || caretEdge()[edge]);
+  const recallsAt = (edge: "start" | "end") => activeFocus() && !composing() && recalls.takesKey(edge);
   const { enterSends, listTakesKeys } = bindEditorKeys({
     focused: activeFocus,
     mobile: () => props.mobile === true,
@@ -672,8 +672,8 @@ export function Composer(props: ComposerProps) {
     hostList: () => props.autocomplete,
     hostListOpen: () => externalTrigger() !== null,
     ownListOpen: () => suggestionPlacement() !== null,
-    recallsUp: () => recalls("start"),
-    recallsDown: () => recalls("end"),
+    recallsUp: () => recallsAt("start"),
+    recallsDown: () => recallsAt("end"),
     send,
     newline: () => insertAtCaret("\n"),
     continueLine: () => {

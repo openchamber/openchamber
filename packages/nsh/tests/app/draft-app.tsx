@@ -7,7 +7,11 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 
 import { DraftScreen, type DraftStartRequest } from "../../src/app/draft/DraftScreen";
 import { select } from "../../src/state/bind";
+import { installComposerContextProviders } from "./composer-context-providers";
+import { installComposerSync } from "./composer-sync";
 
+installComposerContextProviders();
+installComposerSync("/work/app");
 useProjectsStore.setState({
   projects: [
     { id: "p1", path: "/work/app", label: "App" },
