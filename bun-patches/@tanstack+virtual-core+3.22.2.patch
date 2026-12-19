@@ -1,8 +1,8 @@
 diff --git a/dist/cjs/index.cjs b/dist/cjs/index.cjs
-index ed51c7217c8cbeeaca115211b3ad7c7ece13aed0..691d2246c5eb769dff30ad258d02426ce0c6e81c 100644
+index bcaad656fc0f21ea1334f36b8425d96fa50f6ddd..6786fd6347b50eddda5a649ecdebe5b53a64634f 100644
 --- a/dist/cjs/index.cjs
 +++ b/dist/cjs/index.cjs
-@@ -979,7 +979,10 @@ class Virtualizer {
+@@ -996,7 +996,10 @@ class Virtualizer {
          if (lanes === 1) {
            const need = count * 2;
            let flat = (_a = this._singleLaneMeasurements) == null ? void 0 : _a.flat;
@@ -14,7 +14,7 @@ index ed51c7217c8cbeeaca115211b3ad7c7ece13aed0..691d2246c5eb769dff30ad258d02426c
              const next = new Float64Array(need);
              if (flat && min > 0) next.set(flat.subarray(0, min * 2));
              flat = next;
-@@ -1097,6 +1100,9 @@ class Virtualizer {
+@@ -1114,6 +1117,9 @@ class Virtualizer {
            this.range = null;
            return null;
          }
@@ -25,10 +25,10 @@ index ed51c7217c8cbeeaca115211b3ad7c7ece13aed0..691d2246c5eb769dff30ad258d02426c
          this.range = calculateRangeImpl(
            measurements,
 diff --git a/dist/esm/index.js b/dist/esm/index.js
-index 1776db9eb0180f7195492213e4e6ea4f48bd7ba6..c9f52e02c8c762337002efbf0ced91f89cb26fb0 100644
+index 81fb94685a698777f9ff2f670f06d3a64e5b30b9..662e355ceb59b8e123d3a9391ea863e97e6f40bc 100644
 --- a/dist/esm/index.js
 +++ b/dist/esm/index.js
-@@ -978,7 +978,10 @@ class Virtualizer {
+@@ -995,7 +995,10 @@ class Virtualizer {
          if (lanes === 1) {
            const need = count * 2;
            let flat = (_a = this._singleLaneMeasurements) == null ? void 0 : _a.flat;
@@ -40,7 +40,7 @@ index 1776db9eb0180f7195492213e4e6ea4f48bd7ba6..c9f52e02c8c762337002efbf0ced91f8
              const next = new Float64Array(need);
              if (flat && min > 0) next.set(flat.subarray(0, min * 2));
              flat = next;
-@@ -1096,6 +1099,9 @@ class Virtualizer {
+@@ -1113,6 +1116,9 @@ class Virtualizer {
            this.range = null;
            return null;
          }
