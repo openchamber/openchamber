@@ -148,6 +148,8 @@ export function leadConversation(records: Entry[], published?: ReturnType<typeof
       hasHuman = true;
     } else if (input === 'background') {
       context = [];
+    } else if (message.role === 'compaction') {
+      messages.push(record);
     } else if (message.role === 'assistant' || message.role === 'idle') {
       const index = messages.length;
       const full = message.role === 'assistant' && published?.[message.id] === true && message.finish === 'stop'
