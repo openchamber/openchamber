@@ -88,6 +88,7 @@ export type TerminalViewProps = {
   actions?: TerminalViewActions;
   device?: TerminalViewDevice;
   inPanelHeader?: boolean;
+  viewportBackground?: string;
   viewport?: (tabId: string) => TerminalViewportSetup;
   formatModifier?: (modifier: Modifier) => string;
   onTabContextMenu?: (tabId: string, point: Point) => void;
@@ -517,10 +518,12 @@ export function TerminalView(props: TerminalViewProps) {
             </View>
           </View>
         ) : null}
-        <View testID={partID("surface")} class="relative flex-1 overflow-hidden bg-surface-background" style={{ direction: "ltr" }}>
+        <View testID={partID("surface")} class="relative flex-1 overflow-hidden bg-surface-background"
+          style={{ direction: "ltr", backgroundColor: props.viewportBackground }}>
           <View class="h-full w-full ps-4 pe-1.5 pt-3 pb-4">{viewports()}</View>
           {current.reconnectPending && terminalSessionId() !== null && current.unreachable ? (
-            <View testID={partID("unreachable")} class="absolute inset-0 items-center justify-center bg-surface-background px-6">
+            <View testID={partID("unreachable")} class="absolute inset-0 items-center justify-center bg-surface-background px-6"
+              style={{ backgroundColor: props.viewportBackground }}>
               <View class="max-w-sm items-center">
                 <Text role="alert" class="text-center text-[13.5px] leading-[20px] font-medium text-status-error">
                   {t("terminalView.error.cannotConnect")}

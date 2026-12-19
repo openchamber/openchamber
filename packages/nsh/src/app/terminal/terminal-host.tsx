@@ -10,6 +10,7 @@ import type { ShortcutDisplayPlatform } from "@/lib/shortcuts/combo";
 import { observeTerminalSessions, refreshTerminalSessionObservation } from "@/lib/terminalSessionObserver";
 import { terminalSessionListSchema, terminalSessionsOn } from "@/lib/terminalSessionList";
 import { convertThemeToXterm } from "@/lib/terminalTheme";
+import { mixColor } from "@/lib/theme/color";
 import { getDefaultTheme } from "@/lib/theme/themes";
 import { ACTIVE_PROJECT_ACTION_LIFECYCLES, useTerminalStore } from "@/stores/useTerminalStore";
 import type { TerminalChunk } from "@/stores/useTerminalStore";
@@ -23,6 +24,7 @@ import { openTerminalTrace, terminalTrace, terminalTraceBytes } from "../../test
 import { useInContextPanelHeader } from "../../ui/context-panel-header-slot";
 import { TerminalView } from "../../ui/terminal-view";
 import type { TerminalViewActions, TerminalViewDevice, TerminalViewModel, TerminalViewportSetup, TerminalViewTab } from "../../ui/terminal-view";
+import { DockedPanelSurfaceContext } from "../../ui/zone-pane";
 
 export type TerminalServerSessions = {
   revision: Accessor<{ revision: number }>;
@@ -112,12 +114,19 @@ export function TerminalScreenHost(props: TerminalScreenHostProps) {
     return { isTouchTerminal: touch, hasTouchOnlyPointer: touch, touchInput: touch };
   };
   const inPanelHeader = useInContextPanelHeader();
+  const docked = DockedPanelSurfaceContext();
   const themeContext = useHook(() => useContext(ThemeSystemContext));
   const theme = computed(() => themeContext()?.currentTheme ?? getDefaultTheme(colorScheme() === "dark"));
-  const xtermTheme = computed(() => convertThemeToXterm(theme()));
+  const viewportBackground = computed(() => {
+    const current = theme();
+    const { background, muted } = current.colors.surface;
+    if (!docked) return background;
+    return current.metadata.variant === "dark" ? muted : mixColor(muted, background, 0.5);
+  });
+  const xtermTheme = computed(() => convertThemeToXterm(theme(), viewportBackground()));
   const appearance = computed(() => ({
     themeMode: theme().metadata.variant === "light" ? ("light" as const) : ("dark" as const),
-    terminalBackground: theme().colors.surface.background,
+    terminalBackground: viewportBackground(),
     terminalForeground: theme().colors.syntax.base.foreground,
   }));
   const monoFont = select(useUIStore, (state) => state.monoFont);
@@ -701,6 +710,7 @@ export function TerminalScreenHost(props: TerminalScreenHostProps) {
       actions={actions}
       device={device()}
       inPanelHeader={inPanelHeader}
+      viewportBackground={viewportBackground()}
       viewport={viewport}
       formatModifier={(modifier) => formatShortcutOnPlatform(modifier, modifier.toUpperCase(), platformLabels)}
     />
