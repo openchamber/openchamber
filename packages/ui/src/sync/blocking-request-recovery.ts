@@ -25,14 +25,19 @@ const requestSignature = (items: Array<{ id: string }> | undefined): string => {
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-type ResyncOptions = { includePermissions?: boolean; quiet?: boolean }
+type ResyncOptions = { includePermissions?: boolean; quiet?: boolean; activeSessionIds?: ReadonlySet<string> }
+
+export interface BlockingRequestResyncResult {
+  succeeded: boolean
+  listedIds: ReadonlySet<string>
+}
 
 export async function resyncBlockingRequestsForDirectory(
   directory: string,
   store: StoreApi<DirectoryStore>,
   candidateSessionIds?: string[],
   options?: ResyncOptions,
-) {
+): Promise<BlockingRequestResyncResult> {
   const before = store.getState()
   const indexed = useGlobalBlockingRequestsStore.getState().bySession
   const candidateIds = new Set<string>(candidateSessionIds ?? [
@@ -48,21 +53,29 @@ export async function resyncBlockingRequestsForDirectory(
     const ownDirectory = detachedChildDirectory(id, directory)
     const active = (before.session_status?.[id]?.type ?? "idle") !== "idle"
       || Boolean(before.permission?.[id]?.length || before.form?.[id]?.length) || indexed.has(id)
+      || Boolean(options?.activeSessionIds?.has(id))
     if (ownDirectory && !active) continue
     const listing = ownDirectory ?? directory
     const ids = byListing.get(listing)
     if (ids) ids.push(id)
     else byListing.set(listing, [id])
   }
-  const results = await Promise.all([...byListing].map(async ([listing, ids]) => (
-    await resyncListedRequests(listing, directory, store, ids, options) || listing !== directory
-  )))
-  return results.every(Boolean)
+  const listedIds = new Set<string>()
+  const results = await Promise.all([...byListing].map(async ([listing, ids]) => {
+    const listed = await resyncListedRequests(listing, directory, store, ids, options)
+    if (listed) for (const id of ids) listedIds.add(id)
+    return listed || listing !== directory
+  }))
+  return { succeeded: results.every(Boolean), listedIds }
 }
 
-export function resyncDetachedChildRequests(directory: string, store: StoreApi<DirectoryStore>) {
+export async function resyncDetachedChildRequests(directory: string, store: StoreApi<DirectoryStore>) {
   const ids = new Set([...store.getState().session.map((session) => session.id), ...indexedBlockingRequestSessionIds(directory)])
-  return resyncBlockingRequestsForDirectory(directory, store, [...ids].filter((id) => detachedChildDirectory(id, directory)), { quiet: true })
+  const result = await resyncBlockingRequestsForDirectory(directory, store, [...ids].filter((id) => detachedChildDirectory(id, directory)), { quiet: true })
+  if (result.listedIds.size > 0) {
+    store.setState((state) => ({ requestCoverage: new Set([...(state.requestCoverage ?? []), ...result.listedIds]) }))
+  }
+  return result
 }
 
 async function resyncListedRequests(

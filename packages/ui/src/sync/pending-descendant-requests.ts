@@ -43,6 +43,7 @@ function refreshRequests(
   sessionIDs: string[],
   stillNeeded: (id: string) => boolean,
   isCurrent: () => boolean,
+  knownActiveIds?: ReadonlySet<string>,
 ) {
   const store = childStores.ensureChild(directory, { bootstrap: false })
   const inFlight = refreshing.get(store) ?? new Set<string>()
@@ -55,9 +56,12 @@ function refreshRequests(
     if (!isCurrent() || childStores.getChild(directory) !== store || !isSessionAdmitted(directory)) return
     const candidates = ids.filter((id) => !store.getState().requestCoverage?.has(id) && stillNeeded(id))
     if (candidates.length === 0) return
-    if (!await resyncBlockingRequestsForDirectory(directory, store, candidates, { quiet: true })) return
+    const result = await resyncBlockingRequestsForDirectory(directory, store, candidates, { quiet: true, activeSessionIds: knownActiveIds })
+    if (!result.succeeded) return
     if (!isCurrent() || childStores.getChild(directory) !== store) return
-    store.setState((state) => ({ requestCoverage: new Set([...(state.requestCoverage ?? []), ...candidates]) }))
+    const covered = candidates.filter((id) => result.listedIds.has(id))
+    if (covered.length === 0) return
+    store.setState((state) => ({ requestCoverage: new Set([...(state.requestCoverage ?? []), ...covered]) }))
   }, "active-session").finally(() => {
     for (const id of ids) inFlight.delete(id)
     childStores.unpin(directory)
@@ -157,7 +161,7 @@ function createComposerRequests(childStores: ChildStoreManager, localStore: Scop
       const pending = indexed && (indexed.permissions.length > 0 || indexed.forms.length > 0)
       if ((!pending && !coldActiveIDs.has(id)) || !ancestry.contains(id)) return null
       const ownDirectory = ownDirectoryOf(id) ?? indexed?.directory
-      if (!ownDirectory || !isSessionAdmitted(ownDirectory)) return null
+      if (!ownDirectory) return null
       const directory = sessionReadDirectory(id, ownDirectory)
       if (!directory || !isSessionAdmitted(directory) || childStores.getChild(directory)?.getState().requestCoverage?.has(id)) return null
       return directory
@@ -173,7 +177,7 @@ function createComposerRequests(childStores: ChildStoreManager, localStore: Scop
         else targets.set(directory, [id])
       }
       for (const [directory, ids] of targets) {
-        refreshRequests(childStores, directory, ids, (id) => active && targetDirectory(id) === directory, isCurrent)
+        refreshRequests(childStores, directory, ids, (id) => active && targetDirectory(id) === directory, isCurrent, coldActiveIDs)
       }
     }
     const schedule = () => {
