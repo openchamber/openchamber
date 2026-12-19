@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { mutateDesktopSettings, parseJsonFileText } from './settings-writer.mjs';
 import { createDesktopMachines } from './desktop-machines.mjs';
 import { SshConnectAttempts, abortableDelay, reconnectAfterDrop, waitLocalForwardReady } from './ssh-connect-attempts.mjs';
+import { createServerWatch, isLocalTunnelReachable } from './ssh-server-watch.mjs';
 import {
   installRemoteOpenChamber,
   listRemoteOpenChambers,
@@ -372,19 +373,6 @@ const isLocalPortAvailable = async (bindHost, port) => {
     server.listen(port, bindHost, () => {
       server.close(() => resolve(true));
     });
-  });
-};
-
-const isLocalTunnelReachable = async (localPort) => {
-  return await new Promise((resolve) => {
-    const socket = net.createConnection({ host: '127.0.0.1', port: localPort });
-    const finish = (value) => {
-      socket.destroy();
-      resolve(value);
-    };
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
-    socket.setTimeout(500, () => finish(false));
   });
 };
 
@@ -1425,6 +1413,7 @@ export class ElectronSshManager {
     const existing = this.monitorTimers.get(id);
     if (existing) clearTimeout(existing);
     let healthyTicks = 0;
+    const serverStopped = createServerWatch((...args) => this.runRemoteCommand(...args));
     const tick = async () => {
       const session = this.sessions.get(id);
       if (!session) {
@@ -1465,6 +1454,10 @@ export class ElectronSshManager {
             detachedNotice = 'Local tunnel unreachable but ControlMaster is alive';
           }
         }
+      }
+
+      if (!droppedReason && await serverStopped(session)) {
+        droppedReason = 'Remote OpenChamber server stopped';
       }
 
       if (this.sessions.get(id) !== session) return;

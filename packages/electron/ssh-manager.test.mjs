@@ -919,6 +919,98 @@ printf '4321\\n'`);
     return fixture;
   };
 
+  // The remote server exits while the ssh process that holds the tunnel lives on: ssh still accepts
+  // each local connection and closes it without an answer.
+  const watchServerBehindTunnel = async ({ manager, instance, phases }, { managed = true, updating = () => false } = {}) => {
+    let serverRuns = true;
+    let checks = 0;
+    const tunnel = http.createServer((_req, res) => res.end('ok'));
+    tunnel.on('connection', (socket) => {
+      checks += 1;
+      if (!serverRuns) socket.end();
+    });
+    const localPort = Number(new URL(await listen(tunnel)).port);
+    manager.runRemoteCommand = async (_parsed, _controlPath, script) => {
+      if (script.startsWith('uname')) return 'Linux';
+      return updating() ? 'updating\n' : '';
+    };
+    const session = {
+      instance: { ...instance, remoteOpenchamber: { mode: managed ? 'managed' : 'external', keepRunning: true } },
+      parsed: { destination: 'fixture.invalid', args: [] },
+      controlPath: manager.controlPathForInstance(instance.id),
+      askpassCleanupPaths: [],
+      localPort,
+      mainForward: createChild(),
+      extraForwards: [],
+    };
+    manager.sessions.set(instance.id, session);
+    jest.useFakeTimers();
+    manager.spawnMonitor(instance.id);
+    const pass = async (ms) => {
+      for (let elapsed = 0; elapsed < ms && !phases.includes('degraded'); elapsed += 10_000) {
+        const before = checks;
+        const timer = manager.monitorTimers.get(instance.id);
+        jest.advanceTimersByTime(10_000);
+        await until(() => phases.includes('degraded') || (checks > before && manager.monitorTimers.get(instance.id) !== timer), 'the monitor to check the server');
+      }
+    };
+    return { pass, setServerRuns: (value) => { serverRuns = value; } };
+  };
+
+  test('a managed server that exits behind a live tunnel is reconnected', async () => {
+    const fixture = createConnectFixture();
+    const { pass, setServerRuns } = await watchServerBehindTunnel(fixture);
+    await pass(60_000);
+    expect(fixture.phases).toEqual([]);
+
+    setServerRuns(false);
+    await pass(20_000);
+    expect(fixture.phases).toEqual([]);
+    await pass(60_000);
+    expect(fixture.phases).toEqual(['degraded']);
+
+    jest.advanceTimersByTime(1800);
+    await until(() => fixture.counts.entered === 1, 'the reconnect to prepare the remote server');
+  });
+
+  test('a server that comes back by itself keeps its tunnel', async () => {
+    const fixture = createConnectFixture();
+    const { pass, setServerRuns } = await watchServerBehindTunnel(fixture);
+    for (let restart = 0; restart < 3; restart += 1) {
+      setServerRuns(false);
+      await pass(20_000);
+      setServerRuns(true);
+      await pass(10_000);
+    }
+    expect(fixture.phases).toEqual([]);
+  });
+
+  test('a server down for its own update is left alone until the update is over', async () => {
+    const fixture = createConnectFixture();
+    let updating = true;
+    const { pass, setServerRuns } = await watchServerBehindTunnel(fixture, { updating: () => updating });
+    setServerRuns(false);
+    await pass(300_000);
+    expect(fixture.phases).toEqual([]);
+
+    updating = false;
+    await pass(10_000);
+    await until(() => fixture.phases.includes('degraded'), 'the monitor to reconnect after the update');
+  });
+
+  test('an external server that exits keeps its tunnel for when it returns', async () => {
+    const fixture = createConnectFixture();
+    const { manager, instance, phases } = fixture;
+    const { setServerRuns } = await watchServerBehindTunnel(fixture, { managed: false });
+    setServerRuns(false);
+    for (let tick = 0; tick < 10; tick += 1) {
+      const timer = manager.monitorTimers.get(instance.id);
+      jest.advanceTimersByTime(10_000);
+      await until(() => manager.monitorTimers.get(instance.id) !== timer, 'the next monitor check');
+    }
+    expect(phases).toEqual([]);
+  });
+
   test('a disconnect while the monitor waits to reconnect stops the reconnect', async () => {
     const { manager, instance, phases, counts } = await startReconnectBackoff();
 
