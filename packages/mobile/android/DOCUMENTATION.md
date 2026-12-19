@@ -9,6 +9,7 @@
 - Register `pcm`, `playback` and `state` before `start({id})`. Start requires the unlocked, resumed app, an isolated main frame, microphone access and notifications. The promise resolves once recording starts.
 - `pcm` delivers `{id, pcm}` with 80 ms of base64 mono 16 kHz signed PCM16 LE per event. Android's voice communication input uses platform preprocessing. A separate acoustic echo canceller is enabled where the device provides one.
 - `play({id, playbackId, audio, volume})` replaces the current reply with base64 WAV or MP3. Both channels use the supplied volume from 0 to 1 before the first sample, defaulting to 1. `playback` reports `{id, playbackId, status}` with `ended` or `error`. `stopPlayback({id})` cancels silently. A stale ID cannot stop a newer conversation.
+- Replies play through the loudspeaker unless a headset or hearing device is connected. Connecting one during a conversation moves the reply to it. Disconnecting one pauses the conversation, so a private reply never continues aloud.
 - Keep `android.loggingBehavior` set to `none` in the Capacitor config. Android's `CapConfig.LOG_BEHAVIOR_NONE` matches `none`; `never` falls back to debug logging. Debug builds would write plugin arguments to logcat, including the base64 audio, before the plugin receives the call.
 - An interruption releases the mic, playback, focus, wake lock and notification **before** `state` reports `{id, state: "paused", reason}`. Resume requires another explicit foreground start. Ending from the notification reports `ended`. The page's own `stop({id})` resolves silently.
 - Chromium freezes a page five minutes after it is hidden, which failed a locked conversation and cut a locked dictation. `RecordingPageGuard` runs for both. Every four minutes it reports the WebView's window as visible for 100 ms, which restarts that countdown. The page sees a short `visibilitychange`, so `useNativeMobileLifecycle` treats it as a return only when the native app is active: a return checks the connection again and can switch it, which ends a recording. Keeping it visible throughout would tell the app that the user is looking.
@@ -19,6 +20,10 @@
 ### Why start and bind the service
 
 The foreground service lets the mic continue while the app is hidden. The local binding ties capture to the page receiving its audio. A notification action can stop it without unlocking the phone or waiting for JavaScript.
+
+### Why the service selects the loudspeaker
+
+Echo cancellation needs communication mode, and that mode plays through the earpiece by default. The selected loudspeaker also outranks a headset plugged in later, so the route is chosen again whenever a device appears. Wired, USB and hearing devices are left to Android, which prefers them once nothing is selected. Below Android 12 a Bluetooth headset keeps the system route.
 
 ### Why require notifications
 

@@ -44,6 +44,7 @@ public final class VoiceConversationService extends Service {
     private AudioFocusRequest focus;
     private AudioManager.OnAudioFocusChangeListener focusListener;
     private AudioDeviceCallback devices;
+    private AudioDeviceInfo selected;
     private BroadcastReceiver noisy;
     private AudioManager.OnModeChangedListener modeListener;
     private AudioManager.AudioRecordingCallback recordingCallback;
@@ -145,16 +146,35 @@ public final class VoiceConversationService extends Service {
         new Thread(() -> capture(session, input), "voice-capture").start();
     }
 
+    /** False when Android refuses a connected Bluetooth headset. */
+    @SuppressWarnings("deprecation")
+    private boolean route() {
+        if (Build.VERSION.SDK_INT < 31) {
+            AudioDeviceInfo[] outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            int[] types = new int[outputs.length];
+            for (int i = 0; i < outputs.length; i++) types[i] = outputs[i].getType();
+            audio.setSpeakerphoneOn(VoiceRoute.pick(types) == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+            return true;
+        }
+        List<AudioDeviceInfo> available = audio.getAvailableCommunicationDevices();
+        int[] types = new int[available.size()];
+        for (int i = 0; i < types.length; i++) types[i] = available.get(i).getType();
+        int type = VoiceRoute.pick(types);
+        for (AudioDeviceInfo device : available) {
+            if (device.getType() != type) continue;
+            if (selected != null && selected.getId() == device.getId()) return true;
+            if (!audio.setCommunicationDevice(device)) return type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+            selected = device;
+            return true;
+        }
+        if (selected != null) audio.clearCommunicationDevice();
+        selected = null;
+        return true;
+    }
+
     private void watchInterruptions(Connection session) {
+        if (!route()) throw new IllegalStateException("headset-unavailable");
         if (Build.VERSION.SDK_INT >= 31) {
-            // Communication mode can otherwise send a reply to the handset while Bluetooth is connected.
-            for (AudioDeviceInfo device : audio.getAvailableCommunicationDevices()) {
-                if (device.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                    device.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET) {
-                    if (!audio.setCommunicationDevice(device)) throw new IllegalStateException("headset-unavailable");
-                    break;
-                }
-            }
             modeListener = mode -> {
                 if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE) {
                     session.finish("paused", "call");
@@ -170,6 +190,11 @@ public final class VoiceConversationService extends Service {
         ContextCompat.registerReceiver(this, noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
             ContextCompat.RECEIVER_NOT_EXPORTED);
         devices = new AudioDeviceCallback() {
+            // The loudspeaker stays selected when a headset connects, so choose again.
+            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+                route();
+            }
+
             @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
                 for (AudioDeviceInfo device : removed) {
                     switch (device.getType()) {
@@ -245,9 +270,11 @@ public final class VoiceConversationService extends Service {
         modeListener = null;
         if (communication) {
             if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice();
+            else audio.setSpeakerphoneOn(false);
             audio.setMode(AudioManager.MODE_NORMAL);
         }
         communication = false;
+        selected = null;
         if (Build.VERSION.SDK_INT >= 26 && focus != null) audio.abandonAudioFocusRequest(focus);
         else if (focusListener != null) audio.abandonAudioFocus(focusListener);
         focus = null;
