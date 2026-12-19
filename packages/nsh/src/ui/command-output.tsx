@@ -20,6 +20,7 @@ const collapsedCode: ViewStyle = {
 
 const codeText: TextStyle = {
   backgroundColor: "transparent",
+  padding: 0,
   fontSize: 12,
   lineHeight: 22,
   letterSpacing: 0,
