@@ -38,7 +38,7 @@ export const isWorkingStatusFile = (file: GitStatus['files'][number]): boolean =
 };
 
 export const toAbsolutePath = (directory: string, filePath: string): string => {
-    return toAbsoluteFilePath(directory, filePath);
+    return toAbsoluteFilePath(directory, filePath, { preserveWhitespace: true });
 };
 
 export const getFirstChangedModifiedLine = (original: string, modified: string): number => {

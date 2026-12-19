@@ -17,7 +17,7 @@ import { readWorktreeDirectorySetting } from '../opencode/config-files.js';
 import { readProjectStartCommand } from '../opencode/project-start-command.js';
 import { carryProjectFiles } from '../node-self/project-files.js';
 import { normalizeGitOutputPath, readUtf8Names } from './output-path.js';
-import { readStatusLayoutSeparately, runRepositoryProbe } from './status-layout.js';
+import { readPorcelainStatus, readStatusLayoutSeparately, runRepositoryProbe } from './status-layout.js';
 import { stripGitStartupWarnings } from './startup-warnings.js';
 import { DIRECTORY_UNREACHABLE, directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn, launchesFrom } from './git-launch.js';
@@ -1535,7 +1535,7 @@ export async function getIntegrateConflictDetails<Path>(tmpDir: Path) {
   const target = normalizeIntegratePath(tmpDir, 'tempWorktreePath');
   const [status, unmerged, diff, meta, patch] = await Promise.all([
     runGitCommand(target, ['status', '--porcelain']),
-    runGitCommand(target, ['diff', '--name-only', '--diff-filter=U']),
+    runGitCommand(target, ['diff', '--name-only', '-z', '--diff-filter=U']),
     runGitCommand(target, ['diff', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/']),
     runGitCommand(target, ['show', '--no-patch', '--pretty=fuller', 'CHERRY_PICK_HEAD']),
     runGitCommand(target, ['show', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', 'CHERRY_PICK_HEAD']),
@@ -1543,7 +1543,7 @@ export async function getIntegrateConflictDetails<Path>(tmpDir: Path) {
 
   return {
     statusPorcelain: String(status.stdout || ''),
-    unmergedFiles: trimGitLines(unmerged.stdout),
+    unmergedFiles: String(unmerged.stdout || '').split('\0').filter(Boolean),
     diff: String(diff.stdout || diff.stderr || ''),
     currentPatchMeta: String(meta.stdout || meta.stderr || ''),
     currentPatch: String(patch.stdout || patch.stderr || ''),
@@ -2682,7 +2682,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
       : await createRepositoryGitContext(normalizedDirectory, gitOptions);
 
     const [status, { gitPaths, unborn }] = await Promise.all([
-      git.status(['-unormal']),
+      readPorcelainStatus(git, ['-unormal']),
       repository.statusLayout ?? readStatusLayoutSeparately(repoRoot, git, () => runGitCommand(repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD'], { timeoutMs: GIT_PROBE_TIMEOUT_MS })),
     ]);
     status.files = await expandUntrackedDirectories(repoRoot, status.files);
@@ -2923,7 +2923,7 @@ async function readStatus(normalizedDirectory: string, lightMode: boolean) {
         working_dir: f.working_dir,
         previousPath: f.from || undefined,
       })),
-      isClean: status.isClean(),
+      isClean: status.files.length === 0,
       diffStats: lightMode ? undefined : diffStats,
       mergeInProgress,
       rebaseInProgress,
@@ -3916,7 +3916,7 @@ export async function commit(directory: string, message: string, options: { file
           }))))
           : null;
 
-        const status = await git.status();
+        const status = await readPorcelainStatus(git);
         const fileStatusByPath = new Map(status.files.map((file) => [file.path, file]));
         filesToCommit = expandDirectoryEntries(filesToCommit, status.files.map((file) => file.path));
 
@@ -4247,7 +4247,7 @@ export async function cherryPick(directory: string, hash: string) {
       errorMessage.includes('patch does not apply');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -4275,7 +4275,7 @@ export async function revertCommit(directory: string, hash: string) {
       errorMessage.includes('revert failed');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -6506,7 +6506,7 @@ export async function canonicalizeWorktreeState(directory: string) {
   }
 
   try {
-    const status = await git.status(['-unormal']);
+    const status = await readPorcelainStatus(git, ['-unormal']);
     if (status.current && (await git.raw(['rev-parse', '--verify', 'MERGE_HEAD']).then(() => true).catch(() => false))) {
       attentionReason = 'merge';
     } else {
@@ -6753,7 +6753,7 @@ export async function rebase(directory: string, options: { onto?: string } = {})
       if (stateDirectory) {
         await fsp.writeFile(path.join(stateDirectory, REBASE_PARENT_FILE), JSON.stringify(parentRecord)).catch(() => {});
       }
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -6800,7 +6800,7 @@ export async function merge(directory: string, options: { branch?: string } = {}
                        errorMessage.includes('automatic merge failed');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -6850,7 +6850,7 @@ async function continueRebaseSteps(git: SimpleGit, repoRoot: string) {
         await runGitCommandWithoutEditor(repoRoot, ['rebase', '--skip']);
         return { success: true, conflict: false };
       } catch {
-        const status = await git.status().catch(() => ({ conflicted: [] }));
+        const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
         if (status.conflicted && status.conflicted.length > 0) {
           return {
             success: false,
@@ -6868,7 +6868,7 @@ async function continueRebaseSteps(git: SimpleGit, repoRoot: string) {
                        errorMessage.includes('fix conflicts');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -6885,7 +6885,7 @@ export async function continueMerge(directory: string) {
   const { git } = await createRepositoryGitContext(directory);
 
   try {
-    const status = await git.status();
+    const status = await readPorcelainStatus(git);
     if (status.conflicted && status.conflicted.length > 0) {
       return {
         success: false,
@@ -6904,7 +6904,7 @@ export async function continueMerge(directory: string) {
                        errorMessage.includes('fix conflicts');
 
     if (isConflict) {
-      const status = await git.status().catch(() => ({ conflicted: [] }));
+      const status = await readPorcelainStatus(git).catch(() => ({ conflicted: [] }));
       return {
         success: false,
         conflict: true,
@@ -6927,11 +6927,8 @@ export async function getConflictDetails(directory: string) {
   try {
     const statusPorcelain = await git.raw(['status', '--porcelain']).catch(() => '');
 
-    const unmergedFilesRaw = await git.raw(['diff', '--name-only', '--diff-filter=U']).catch(() => '');
-    const unmergedFiles = unmergedFilesRaw
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const unmergedFilesRaw = await git.raw(['diff', '--name-only', '-z', '--diff-filter=U']).catch(() => '');
+    const unmergedFiles = unmergedFilesRaw.split('\0').filter(Boolean);
 
     const diff = await git.raw(['diff', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/']).catch(() => '');
 
