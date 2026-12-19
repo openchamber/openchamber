@@ -89,9 +89,13 @@ export function machineProviderLabels(id: string, checkout: string | null, edit?
       }
       for (const item of add) entries.set(item.id, { name: item.name });
       for (const id of remove) entries.delete(id);
+      const layers = sources.map(({ provider }) => toProviderEntity(provider));
+      const providerPackage = layers.findLast((layer) => layer.package)?.package;
+      const inheritedLayers = layers.slice(0, -1);
       for (const item of details) {
         const row = entries.get(item.id);
-        if (!isRecord(row) || !patchMachineModelFields(row, item.fields)) return null;
+        const inheritsModelPackage = inheritedLayers.some((layer) => layer.models?.[item.id]?.package);
+        if (!isRecord(row) || !patchMachineModelFields(row, item.fields, inheritsModelPackage ? undefined : providerPackage)) return null;
       }
       for (const change of changes) {
         const value = entries.get(change.id);

@@ -417,6 +417,38 @@ describe('custom provider config persistence (VS Code parity)', () => {
     });
   });
 
+  test('assigns the OpenAI-compatible image package to OpenAI-protocol image models and clears it when switched back to chat', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    upsertProviderConfig('wawa', {
+      name: 'Wawa',
+      package: 'aisdk:@ai-sdk/openai-compatible',
+      env: ['WAWA_KEY'],
+      settings: { baseURL: 'https://wawa.example.com/v1' },
+      models: { paint: { name: 'Paint', type: 'image' } },
+    }, projectDir, 'project');
+
+    assert.deepEqual(readJson(configPath).providers.wawa.models.paint, {
+      modelID: 'paint',
+      name: 'Paint',
+      type: 'image',
+      package: '@opencode/ai/providers/openai-compatible/images',
+    });
+
+    upsertProviderConfig('wawa', {
+      name: 'Wawa',
+      package: 'aisdk:@ai-sdk/openai-compatible',
+      env: ['WAWA_KEY'],
+      settings: { baseURL: 'https://wawa.example.com/v1' },
+      models: { paint: { name: 'Paint', type: 'chat' } },
+    }, projectDir, 'project');
+
+    assert.deepEqual(readJson(configPath).providers.wawa.models.paint, {
+      modelID: 'paint',
+      name: 'Paint',
+      type: 'chat',
+    });
+  });
+
   test('upsertProviderConfig preserves metadata while migrating the legacy providers alias', () => {
     const configPath = path.join(projectDir, 'opencode.json');
     writeJson(configPath, {

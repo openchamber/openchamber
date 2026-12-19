@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isRecord, isString } from '../shared/guards.js';
 import type { JsonObject } from '../shared/json-values.js';
+import { OPENAI_COMPATIBLE_IMAGE_PACKAGE, isOpenAIImageProviderPackage } from './providers.js';
 
 const amount = z.number().finite().nonnegative();
 const modalities = z.array(z.enum(['text', 'image', 'audio', 'video', 'pdf']));
@@ -27,8 +28,12 @@ export function projectMachineModelFields(row: JsonObject): Fields {
   }));
 }
 
-export function patchMachineModelFields(row: JsonObject, fields: Fields) {
-  if (fields.type !== undefined) row.type = fields.type;
+export function patchMachineModelFields(row: JsonObject, fields: Fields, providerPackage?: string) {
+  if (fields.type !== undefined) {
+    row.type = fields.type;
+    if (fields.type === 'image' && row.package === undefined && isOpenAIImageProviderPackage(providerPackage)) row.package = OPENAI_COMPATIBLE_IMAGE_PACKAGE;
+    else if (fields.type !== 'image' && row.package === OPENAI_COMPATIBLE_IMAGE_PACKAGE) delete row.package;
+  }
   if (fields.tools !== undefined || fields.input || fields.output) {
     if (row.capabilities !== undefined && !isRecord(row.capabilities)) return false;
     const caps = { ...row.capabilities };
