@@ -1,4 +1,4 @@
-import { batch, colorScheme, computed, effect, setColorScheme, setTheme as setNativeTheme, signal, untracked, type Accessor } from "nsh";
+import { batch, colorScheme, computed, effect, registerFont, setColorScheme, setTheme as setNativeTheme, signal, untracked, type Accessor } from "nsh";
 import { z } from "zod";
 
 import { adoptThemePreferencesForRuntime, resolveThemePreferencesForRuntime, resolveThemePreferencesFromSettingsSync, writeThemePreferencesForRuntime } from "@/contexts/theme-storage";
@@ -6,6 +6,9 @@ import type { SettingsSyncedDetail } from "@/lib/persistence";
 import { ThemeSystemContext, type ThemeContextValue } from "@/contexts/theme-system-context";
 import { updateDesktopSettings } from "@/lib/persistence";
 import { runtimeFetch } from "@/lib/runtime-fetch";
+import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
+import { useRoutingStore } from "@/stores/useRoutingStore";
+import { useUIStore } from "@/stores/useUIStore";
 import { themeListSchema, themeSchema } from "@/lib/theme/definition";
 import { ThemeImportError } from "@/lib/theme/importErrors";
 import { isThemePackageSource, sendThemePackage, themePackageError } from "@/lib/theme/themePackage";
@@ -15,6 +18,8 @@ import { provide, provideToEveryHook } from "./hooks/use-hook";
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from "./runtime-switch";
 import { bindThemeBackdrop } from "./theme-backdrop";
 import { mergeThemeLibrary } from "./theme-library";
+import { select } from "./bind";
+import { appFontSources, resolveAppFontTokens, type AppFontPreferences } from "./theme-fonts";
 import { resolveThemeTokens } from "./theme-tokens";
 
 type Preferences = { themeMode: ThemeMode; lightThemeId: string; darkThemeId: string };
@@ -36,6 +41,13 @@ function tokensFor(theme: Theme): Record<string, string> {
 
 export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
   const preferences = signal<Preferences>(resolveThemePreferencesForRuntime(getRuntimeKey()));
+  const uiFont = select(useUIStore, (state) => state.uiFont);
+  const monoFont = select(useUIStore, (state) => state.monoFont);
+  const customUiFont = select(useUIStore, (state) => state.customUiFont);
+  const customMonoFont = select(useUIStore, (state) => state.customMonoFont);
+  const policyEnterprise = select(useEnterprisePolicyStore, (state) => state.enterpriseMode);
+  const routingEnterprise = select(useRoutingStore, (state) => state.enterpriseMode);
+  const registeredFonts = new Set<string>();
   const custom = signal<Theme[]>([]);
   const loading = signal(false);
   const available = computed(() => mergeThemeLibrary(custom(), themes));
@@ -185,7 +197,22 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
 
   effect(() => {
     const active = current();
-    untracked(() => setNativeTheme({ cssVars: { theme: tokensFor(active) } }));
+    const fontPreferences: AppFontPreferences = {
+      uiFont: uiFont(),
+      monoFont: monoFont(),
+      customUiFont: customUiFont(),
+      customMonoFont: customMonoFont(),
+    };
+    const enterpriseMode = policyEnterprise() || routingEnterprise();
+    for (const source of appFontSources(fontPreferences, enterpriseMode)) {
+      if (registeredFonts.has(source.url)) continue;
+      registeredFonts.add(source.url);
+      void registerFont(source.url).catch((cause: unknown) => {
+        console.warn(`[fonts] could not load ${source.family}:`, cause);
+      });
+    }
+    const fonts = resolveAppFontTokens(fontPreferences, enterpriseMode);
+    untracked(() => setNativeTheme({ cssVars: { theme: { ...tokensFor(active), ...fonts } } }));
   });
   if (changed) bindThemeBackdrop(current);
 
