@@ -1,7 +1,7 @@
 import { recordRuntimeRequestDirectory } from './directoryRequests';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
-import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync } from './runtime-auth';
+import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync, isRuntimeRelayPending } from './runtime-auth';
 import { observeRuntimeAuthResponse } from './runtime-auth-expiry';
 import { getRuntimeUrlResolver, type RuntimeUrlQuery } from './runtime-url';
 import { remoteDirectoryHeaders } from './locations/location';
@@ -117,6 +117,11 @@ const shouldResolveFetchInput = (input: string): boolean => {
   } catch {
     return false;
   }
+};
+
+const isRuntimeApiInput = (input: string | URL | Request): boolean => {
+  const raw = input instanceof Request ? input.url : input.toString();
+  return shouldResolveFetchInput(raw);
 };
 
 const buildRuntimeFetchUrlFromAbsolute = (input: string, query?: RuntimeUrlQuery): string => {
@@ -303,6 +308,9 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
     url = relayPath;
     method = String(requestInit.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
   } else {
+    if (isRuntimeRelayPending() && isRuntimeApiInput(input)) {
+      throw new Error('Relay runtime is not connected');
+    }
     const resolvedInput = resolveRuntimeFetchInput(input, query);
     const inputHeaders = resolvedInput instanceof Request ? resolvedInput.headers : undefined;
     const headers = await mergeHeaders(inputHeaders, requestInit.headers, shouldAttachRuntimeAuth(resolvedInput));
@@ -390,6 +398,9 @@ export const installRuntimeFetchBridge = (): void => {
   installedRuntimeFetchBridge = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const relayResponse = await tryRelayFetch(input, init ?? {});
     if (relayResponse) return relayResponse;
+    if (isRuntimeRelayPending() && isRuntimeApiInput(input)) {
+      throw new Error('Relay runtime is not connected');
+    }
     if (typeof input === 'string') {
       if (!shouldResolveFetchInput(input)) {
         try {

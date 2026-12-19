@@ -162,17 +162,49 @@ test('rejects Electron manual-redirect errors before bearer-bearing requests', a
   assert.equal(calls, 1);
 });
 
-for (const serverId of [undefined, null, 123, true, {}, [], '', '   ', ' server-a ']) {
-  test(`preserves optional health identity parsing for ${JSON.stringify(serverId)}`, async () => {
+test('confirms trimmed health identity when expectedServerId matches', async () => {
+  const result = await baseProbe({
+    expectedServerId: ' server-a ',
+    chromiumFetch: async (url) => url.endsWith('/health')
+      ? response(200, { serverId: ' server-a ' })
+      : url.endsWith('/api/version') ? response(200, compatibleVersion) : response(200),
+  });
+  assert.equal(result.status, 'ok');
+});
+
+for (const serverId of [undefined, null, 123, true, {}, [], '', '   ']) {
+  test(`fails closed without sending authenticated /api/version when /health omits serverId (${JSON.stringify(serverId)})`, async () => {
+    const paths = [];
     const result = await baseProbe({
       expectedServerId: ' server-a ',
-      chromiumFetch: async (url) => url.endsWith('/health')
-        ? response(200, { serverId })
-        : url.endsWith('/api/version') ? response(200, compatibleVersion) : response(200),
+      clientToken: 'paired-secret',
+      requestHeaders: { 'X-Paired': 'secret' },
+      chromiumFetch: async (url, options) => {
+        const pathname = new URL(url).pathname;
+        paths.push({ pathname, auth: options.headers.Authorization, paired: options.headers['X-Paired'] });
+        return response(200, { serverId });
+      },
     });
-    assert.equal(result.status, 'ok');
+    assert.equal(result.status, 'wrong-service');
+    assert.deepEqual(paths, [{ pathname: '/health', auth: undefined, paired: undefined }]);
   });
 }
+
+test('fails closed without sending authenticated /api/version when /health returns 404 for expectedServerId', async () => {
+  const paths = [];
+  const result = await baseProbe({
+    expectedServerId: 'server-a',
+    clientToken: 'paired-secret',
+    requestHeaders: { 'X-Paired': 'secret' },
+    chromiumFetch: async (url, options) => {
+      const pathname = new URL(url).pathname;
+      paths.push({ pathname, auth: options.headers.Authorization, paired: options.headers['X-Paired'] });
+      return response(404);
+    },
+  });
+  assert.equal(result.status, 'wrong-service');
+  assert.deepEqual(paths, [{ pathname: '/health', auth: undefined, paired: undefined }]);
+});
 
 test('malformed version JSON remains wrong-service', async () => {
   const result = await baseProbe({ chromiumFetch: async () => ({
