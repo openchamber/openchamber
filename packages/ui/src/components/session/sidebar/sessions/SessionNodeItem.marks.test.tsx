@@ -311,3 +311,28 @@ test('a parent row of a session on another machine keeps its chevron and carries
   expect(mark?.compareDocumentPosition(host.querySelector('.oc-title-rest') ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_PRECEDING);
 });
 
+test('the machine mark of a parent row stays visible while the row is hovered, and the hover actions sit beside it', async () => {
+  const props = rowProps({ secondaryMeta: { machineName: 'island-sideboard', place: 'machine' } }, '/nodes/f0f00f5875a1/home/exedev/mh-proj');
+  const child = { ...props.node.session, id: 'ses_child', parentID: 'ses_row', title: 'Review' };
+  await render({ ...props, node: { ...props.node, children: [{ session: child, children: [], worktree: null }] } });
+  const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
+  const row = host.querySelector('[data-session-row]');
+  expect(mark).not.toBeNull();
+  expect(row).not.toBeNull();
+  for (let element = mark?.parentElement; element && element !== row; element = element.parentElement) {
+    expect(element.className).not.toContain('group-hover:opacity-0');
+  }
+  const actions = host.querySelector('[data-session-row] > .absolute.z-10');
+  expect(actions?.className).toContain('inset-e-[calc(1.625rem*var(--padding-scale,1))]');
+});
+
+test('a childless one-line row keeps its machine mark in the lead slot and its hover actions at the row end', async () => {
+  await render(rowProps({ secondaryMeta: { machineName: 'island-sideboard', place: 'machine' } }, '/nodes/f0f00f5875a1/home/exedev/mh-proj'));
+  const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
+  expect(mark).not.toBeNull();
+  expect(mark?.compareDocumentPosition(host.querySelector('.oc-title-rest') ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  const actions = host.querySelector('[data-session-row] > .absolute.z-10');
+  expect(actions?.className).toContain('inset-e-1');
+  expect(actions?.className).not.toContain('inset-e-[calc(');
+});
+

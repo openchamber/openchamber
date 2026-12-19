@@ -19,18 +19,20 @@ type SessionRowActionLayoutInput = {
   isTimelineRow: boolean;
   isOneLineTimelineRow: boolean;
   isSessionMenuOpen: boolean;
-  endBadgeCount?: 0 | 1 | 2;
+  endBadgeCount?: number;
 };
 
 const END_BADGE_ACTIONS_INSET_CLASS = [
   'inset-e-1',
   'inset-e-[calc(1.625rem*var(--padding-scale,1))]',
   'inset-e-[calc(2.625rem*var(--padding-scale,1))]',
+  'inset-e-[calc(3.75rem*var(--padding-scale,1))]',
 ] as const;
 const ONE_LINE_ACTIONS_RESERVE_CLASS = [
   ['[--oc-actions-reserve:0.625rem]', '[--oc-actions-reserve:1.75rem]', '[--oc-actions-reserve:2.875rem]', '[--oc-actions-reserve:4rem]'],
   ['[--oc-actions-reserve:2rem]', '[--oc-actions-reserve:3.125rem]', '[--oc-actions-reserve:4.25rem]', '[--oc-actions-reserve:5.375rem]'],
   ['[--oc-actions-reserve:3rem]', '[--oc-actions-reserve:4.125rem]', '[--oc-actions-reserve:5.25rem]', '[--oc-actions-reserve:6.375rem]'],
+  ['[--oc-actions-reserve:4.125rem]', '[--oc-actions-reserve:5.25rem]', '[--oc-actions-reserve:6.375rem]', '[--oc-actions-reserve:7.5rem]'],
 ] as const;
 const VSCODE_END_BADGE_ACTIONS_ROOM_CLASS = {
   hover: [

@@ -219,8 +219,12 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const pendingBadgeCount = (hasPendingPermission ? 1 : 0) + (hasPendingForm ? 1 : 0);
   const badgesOpenRequests = !selectionModeEnabled;
   const badgesAtRowEnd = badgesOpenRequests && !isTwoLineRow && pendingBadgeCount > 0;
+  const placeMark = useRowPlaceMark(branchPlace, machineName);
+  const leadAvatar = getLeadAvatar(session);
+  const placeAtRowEnd = Boolean(placeMark) && !isTwoLineRow && (hasChildren || Boolean(leadAvatar));
+  const endBadgeItems = (badgesAtRowEnd ? pendingBadgeCount : 0) + (placeAtRowEnd ? 1 : 0);
   const hoverRevealsActions = !alwaysShowActions || isVSCode;
-  const vscodeRoomBesideBadges = isVSCode && alwaysShowActions && badgesAtRowEnd;
+  const vscodeRoomBesideBadges = isVSCode && alwaysShowActions && endBadgeItems > 0;
   const actionLayout = resolveSessionRowActionLayout({
     isVSCode,
     alwaysShowActions,
@@ -230,7 +234,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     isTimelineRow,
     isOneLineTimelineRow,
     isSessionMenuOpen,
-    endBadgeCount: badgesAtRowEnd && hoverRevealsActions ? (pendingBadgeCount === 2 ? 2 : 1) : 0,
+    endBadgeCount: hoverRevealsActions ? endBadgeItems : 0,
   });
   const openPendingRequest = (kind: BlockingRequestKind, badge: HTMLElement) => {
     const badgeSessions = timelineBadgeSessionScopes
@@ -242,7 +246,6 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     openBlockingRequestTarget(target, handleSessionSelect);
   };
   const isHighlighted = isActive || showsOpenHiddenSession;
-  const placeMark = useRowPlaceMark(branchPlace, machineName);
   const sessionRecapEnabled = useUIStore((state) => state.sessionRecapEnabled);
 
   const sessionTimestamp = getSessionActivityTime(session) || Date.now();
@@ -288,13 +291,11 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const leadToggle = isTwoLineRow && hasChildren
     ? <SessionLeadToggle expanded={isExpanded} onToggle={toggleSubsessions} />
     : null;
-  const leadAvatar = getLeadAvatar(session);
   const treeSlot = isTwoLineRow
     ? null
     : leadAvatar
       ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />
       : treeChevron ?? (placeMark ? <RowPlaceSlot mark={placeMark} /> : <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />);
-  const endPlaceMark = placeMark && !isTwoLineRow && (leadAvatar || treeChevron) ? <RowPlaceSlot mark={placeMark} /> : null;
 
   const streamingIndicator = isZombie
     ? <Icon name="error-warning" className="h-4 w-4 text-status-warning" />
@@ -357,12 +358,12 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       prBadge={timelinePrBadge}
       zombieIndicator={isTimelineRow ? streamingIndicator : null}
       goal={goalMark}
-      marks={endPlaceMark || guestMarks.length > 0 ? <>
-        {endPlaceMark}
-        {guestMarks.length > 0 ? <GuestRowMarks marks={guestMarks} onOpen={openGuestMark} /> : null}
-      </> : null}
+      marks={guestMarks.length > 0 ? <GuestRowMarks marks={guestMarks} onOpen={openGuestMark} /> : null}
       badges={badgesAtRowEnd ? null : rowBadges}
-      endBadges={badgesAtRowEnd ? rowBadges : null}
+      endBadges={endBadgeItems > 0 ? <>
+        {placeAtRowEnd && placeMark ? <RowPlaceSlot mark={placeMark} /> : null}
+        {badgesAtRowEnd ? rowBadges : null}
+      </> : null}
       doneHint={showDoneHint ? <DoneHintMark /> : null}
       metaActionsRoomClass={actionLayout.endBadgeActionsRoomClass}
       metaPaddingClass={isTimelineRow && alwaysShowActions && !vscodeRoomBesideBadges
