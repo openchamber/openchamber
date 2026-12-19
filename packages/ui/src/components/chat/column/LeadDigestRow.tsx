@@ -24,7 +24,8 @@ import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
 import { answeredQuestionKey, getLeadDigest, type LeadQuestion, type LeadReply } from '@/lib/sessionLead';
 import { cn } from '@/lib/utils';
-import { useSessionSelector } from '@/sync/live-session-hooks';
+import { useLeadSessionSelector, useSessionSelector } from '@/sync/live-session-hooks';
+import { useSessionRecordDemand } from '@/sync/use-sync';
 import type { Session } from '@/lib/opencode/model';
 import { dismissLeadSuggestions, sendLeadReply } from '@/sync/session-lead';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -107,7 +108,7 @@ function digestFor(metadata: Session['metadata']) {
 }
 
 function useDigest(sessionId: string, directory: string, owner: string, active = true) {
-  const metadata = useSessionSelector(active ? sessionId : null, directory, selectMetadata);
+  const metadata = useLeadSessionSelector(active ? sessionId : null, directory, selectMetadata);
   const listed = useGlobalSessionsStore((state) => !active || metadata ? undefined : state.entityById.get(sessionId)?.metadata);
   const digest = active ? digestFor(metadata ?? listed) : null;
   const replies = useLeadReplies(active ? sessionId : '', directory, digest?.updatedAt ?? Number.POSITIVE_INFINITY);
@@ -175,6 +176,7 @@ const stripButton = 'h-full min-w-0 cursor-pointer px-1.5 text-muted-foreground 
 function LeadEntry({ compact, activity, toggle, visible, ...props }: LeadProps & { compact?: boolean; visible: boolean; activity: boolean; toggle: () => void }) {
   const { t } = useI18n();
   const { sessionId, directory, owner } = props;
+  useSessionRecordDemand(sessionId, visible);
   const mobile = useUIStore((state) => state.isMobile);
   const detached = useContextWindowStore((state) => state.detached);
   const workspace = React.useContext(MobileWorkspaceContext);

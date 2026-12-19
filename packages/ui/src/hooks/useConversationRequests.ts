@@ -5,7 +5,7 @@ import type { Session } from '@/lib/opencode/model';
 import { getLeadDigest } from '@/lib/sessionLead';
 import type { Conversation } from '@/lib/voice/conversation';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
-import { useScopedBlockingForms, useScopedBlockingPermissions, useSessionSelector } from '@/sync/sync-context';
+import { useScopedBlockingForms, useScopedBlockingPermissions, useLeadSessionSelector } from '@/sync/sync-context';
 import { permissionSummaryMetadataSchema, summarizePermission } from '@/components/chat/permissionSummary';
 
 const metadataOf = (session?: Session) => session?.metadata;
@@ -39,7 +39,7 @@ export function useConversationRequests(conversation: Conversation, sessionId: s
         });
     }, [conversation, permissions, forms, play, t]);
 
-    const live = useSessionSelector(sessionId, directory, metadataOf);
+    const live = useLeadSessionSelector(sessionId, directory, metadataOf);
     const listed = useGlobalSessionsStore(state => live ? undefined : state.entityById.get(sessionId)?.metadata);
     const digest = React.useMemo(() => getLeadDigest({ metadata: live ?? listed }), [live, listed]);
     React.useEffect(() => {

@@ -58,7 +58,7 @@ describe('HeaderContextUsage cost', () => {
         else Reflect.deleteProperty(globalThis, key);
       }
     };
-    const childStores = new ChildStoreManager({ seedsSessions: () => false });
+    const childStores = new ChildStoreManager({ seedSessions: () => [] });
     const runtimeKey = 'context-usage-test';
     system = {
       childStores, runtimeKey, sdk, directory,

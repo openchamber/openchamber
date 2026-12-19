@@ -195,7 +195,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     useSessionRecordRefresh({
         sessionID: currentSessionId ?? null,
         directory: effectiveSessionDirectory ?? null,
-        ownsContextSources: active && !pinned && chatSurfaceMode !== 'mini-chat',
+        ownsRecordRefresh: active && !pinned,
         hasRenderableSnapshot: hasRenderableSessionSnapshot && !sessionBeingCreated,
     }, sync.refreshSessionRecord);
     const messageListRef = React.useRef<MessageListHandle | null>(null);

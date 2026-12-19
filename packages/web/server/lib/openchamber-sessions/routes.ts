@@ -116,7 +116,7 @@ export interface SessionServiceDependencies {
   getOpenCodeAuthHeaders: Parameters<typeof createOpenCodeSessionMetadata>[0]['getOpenCodeAuthHeaders'];
   waitForOpenCodeReady?: (timeout: number, interval: number) => Promise<void>;
   emitSessionCreatedEvent?: (event: SessionCreatedEvent) => void;
-  broadcastGlobalUiEvent?: (event: { type: string; properties: { sessionID: string; archivedAt?: number | null; metadata?: SessionMetadata | undefined } }) => void;
+  broadcastGlobalUiEvent?: (event: { type: string; properties: { sessionID: string; archivedAt?: number | null; metadata?: SessionMetadata | undefined } }, options?: { directory?: string }) => void;
   onSessionArchived?: ((sessionID: string, archivedAt: number | null) => void) | null;
   createSessionGoal?: typeof createSessionGoal;
   sessionKnowledgeRuntime?: { sync: (sessionID: string, directory: string, responseStyle?: string) => Promise<boolean | void> } | null;
@@ -954,19 +954,15 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       ...(landedMessageID && { assignmentId: landedMessageID }) };
   };
 
-  const broadcastMetadata = (sessionID: string, metadata: SessionMetadata | undefined) => {
-    broadcastGlobalUiEvent?.({
-      type: 'openchamber:session-metadata',
-      properties: { sessionID, metadata },
-    });
-  };
+  const broadcastMetadata = (sessionID: string, metadata: SessionMetadata | undefined, directory = '') =>
+    directory ? broadcastGlobalUiEvent?.({ type: 'openchamber:session-metadata', properties: { sessionID, metadata } }, { directory }) : broadcastGlobalUiEvent?.({ type: 'openchamber:session-metadata', properties: { sessionID, metadata } });
 
   const writeMetadata = async (sessionID: string, patch: SessionMetadata, directory = '') => {
     if (persistSessionMetadata) {
       return persistSessionMetadata(sessionID, patch, { directory });
     }
     const metadata = await sessionMetadataStore.setSessionMetadata(sessionID, patch, { directory });
-    broadcastMetadata(sessionID, metadata);
+    broadcastMetadata(sessionID, metadata, directory);
     return metadata;
   };
 
@@ -986,7 +982,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       return updateSessionMetadata(sessionID, decide, { directory });
     }
     const result = await sessionMetadataStore.updateSessionMetadata(sessionID, decide, { directory });
-    if (result.changed) broadcastMetadata(sessionID, result.metadata);
+    if (result.changed) broadcastMetadata(sessionID, result.metadata, directory);
     return result;
   };
 

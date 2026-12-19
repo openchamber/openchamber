@@ -455,6 +455,24 @@ describe('openchamber session routes', () => {
       });
     });
 
+    it('tags metadata broadcasts with the supplied project directory', async () => {
+      const { app, broadcastGlobalUiEvent } = createApp();
+      const patch = { openchamber: { lead: { digest: { summary: 'fresh' } } } };
+
+      const response = await request(app)
+        .post('/api/openchamber/sessions/ses_a/metadata')
+        .send({ patch, directory: '/repo/app' })
+        .expect(200);
+
+      expect(broadcastGlobalUiEvent).toHaveBeenLastCalledWith(
+        {
+          type: 'openchamber:session-metadata',
+          properties: { sessionID: 'ses_a', metadata: response.body.metadata },
+        },
+        { directory: '/repo/app' },
+      );
+    });
+
     it('reads back what it stored, per session', async () => {
       const { app } = createApp();
       await request(app).post('/api/openchamber/sessions/ses_a/metadata').send({ patch: { a: 1 } }).expect(200);
@@ -550,10 +568,13 @@ describe('openchamber session routes', () => {
 
       expect(response.body.metadata.openchamber.linked_issues).toEqual([agentEntry, uiEntry]);
       await expect(sessionMetadataStore.get('ses_a')).resolves.toEqual(response.body.metadata);
-      expect(broadcastGlobalUiEvent).toHaveBeenCalledWith({
-        type: 'openchamber:session-metadata',
-        properties: { sessionID: 'ses_a', metadata: response.body.metadata },
-      });
+      expect(broadcastGlobalUiEvent).toHaveBeenCalledWith(
+        {
+          type: 'openchamber:session-metadata',
+          properties: { sessionID: 'ses_a', metadata: response.body.metadata },
+        },
+        { directory: '/repo/app' },
+      );
     });
 
     it('keeps a link an agent made after the UI last read the session', async () => {
