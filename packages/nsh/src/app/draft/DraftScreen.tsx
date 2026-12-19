@@ -73,10 +73,10 @@ export function DraftScreen(props: DraftScreenProps) {
   effect(() => {
     const directory = props.directory;
     if (directory === seeded) return;
-    const opening = seeded === null;
+    const before = seeded;
     seeded = directory;
     untracked(() => {
-      if (opening && draftHoldsTarget(useSessionUIStore.getState().newSessionDraft)) return;
+      if (draftHoldsTarget(useSessionUIStore.getState().newSessionDraft, before)) return;
       seedDraftDirectory(current(), directory);
     });
   });

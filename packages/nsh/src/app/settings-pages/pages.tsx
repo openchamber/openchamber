@@ -5,21 +5,16 @@ import type { SettingsPageEntry, SettingsPageRegistry } from "../settings/regist
 
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import type { OpenChamberSection } from "@/components/sections/openchamber/types";
-import { projectSettingsTabAnchors, useProjectSettingsTabStore } from "@/components/sections/projects/projectSettingsTabs";
+import { useProjectSettingsTabStore } from "@/components/sections/projects/projectSettingsTabs";
 import { useProjectSetup } from "@/components/sections/projects/useProjectSetup";
 import { isVSCodeRuntime } from "@/lib/desktop";
-import { fetchProjectEnvironment, reloadProjectEnvironment, updateProjectEnvironment } from "@/lib/environmentApi";
-import { checkIsGitRepository } from "@/lib/gitApi";
 import { remoteDirectoryHeaders } from "@/lib/locations/location";
-import { saveWorktreeSetupWaitEnabled, updateProjectSetup, updateSharedProjectSetup } from "@/lib/openchamberConfig";
 import { updateDesktopSettings } from "@/lib/persistence";
-import { iconBackgroundForProjectColor, PROJECT_ICONS, resolveProjectColor } from "@/lib/projectGlyphs";
 import { getResponseStylePresetInstructions, loadResponseStyleSettings } from "@/lib/responseStyle";
 import { runtimeFetch } from "@/lib/runtime-fetch";
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch";
 import { setFilesViewShowGitignored, useFilesViewShowGitignored } from "@/lib/filesViewShowGitignored";
 import { useSettingsTarget } from "@/lib/settings/machine-target";
-import { ensureSharedSetupTrusted, resetSharedSetupTrust } from "@/lib/sharedTrustConfirmation";
 import { buildManagedAccountOptions, getManagedCredentialSourceLabelKey } from "@/lib/source-control/identity";
 import { useSourceControlDescriptorOf, useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
 import type { SettingsPageSlug } from "@/lib/settings/metadata";
@@ -52,7 +47,7 @@ import { SnippetsPageHost, SnippetsSidebarHost } from "./snippets-host";
 import { UsagePageHost, UsageSidebarHost } from "./usage-host";
 import { WebSearchPageHost } from "./web-search-host";
 import { useHook } from "../../state/hooks/use-hook";
-import type { ProjectSetupWrites } from "../../ui/project-general-tab";
+import { projectSettingsSupport } from "../projects/project-settings-support";
 import { AboutPageHost } from "./about-host";
 import type { AboutServerInfo } from "./about-host";
 import { ProvidersPageHost } from "./providers-host";
@@ -172,15 +167,6 @@ function GitPageHost(props: SettingsPageComponentProps) {
   );
 }
 
-const PROJECT_ENVIRONMENT_API = { fetchProjectEnvironment, reloadProjectEnvironment, updateProjectEnvironment };
-const PROJECT_SETUP_WRITES: ProjectSetupWrites = {
-  updateProjectSetup,
-  updateSharedProjectSetup: async (project, patch) => Boolean(await updateSharedProjectSetup(project, patch)),
-  ensureSharedSetupTrusted: async (project, setup) => { await ensureSharedSetupTrusted(project, setup); },
-  resetSharedSetupTrust,
-};
-const PROJECT_IDENTITY_ICONS = { projectIcons: PROJECT_ICONS, resolveProjectColor, iconBackgroundForProjectColor };
-
 function ProjectsPageHost(props: SettingsPageComponentProps) {
   const isMobile = mobile();
   const tab = select(useProjectSettingsTabStore, (state) => state.tab);
@@ -205,16 +191,7 @@ function ProjectsPageHost(props: SettingsPageComponentProps) {
       tab={tab()}
       onTabChange={(next) => useProjectSettingsTabStore.getState().setTab(next)}
       setupState={() => setup()}
-      panel={{
-        settingsTabAnchors: projectSettingsTabAnchors,
-        identityIcons: PROJECT_IDENTITY_ICONS,
-        setupWrites: PROJECT_SETUP_WRITES,
-        checkIsGitRepository,
-        saveWorktreeSetupWaitEnabled,
-        environmentApi: PROJECT_ENVIRONMENT_API,
-        enterpriseMode: enterpriseMode(),
-        vscodeRuntime: isVSCodeRuntime(),
-      }}
+      panel={projectSettingsSupport(enterpriseMode())}
     />
   );
 }

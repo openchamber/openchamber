@@ -10,6 +10,7 @@ import { collectSessionWorkInWork } from "@/components/session/sidebar/works/sid
 import { isChatDirectoryPath } from "@/lib/chatDirectories";
 import { normalizePath } from "@/lib/pathNormalization";
 import { isSessionPinned } from "@/lib/sessionPins";
+import { traitsOf } from "@/lib/locations/traits";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useSessionPinnedStore } from "@/stores/useSessionPinnedStore";
 import { useSessionTurnActivity } from "@/sync/global-session-status";
@@ -40,6 +41,7 @@ import { select, track } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { MobileShowControl } from "./mobile-row-parts";
 import { MobileFolderRow, MobileGroupHeader, MobileProjectHeader, MobileProjectsCaption, MobileStatusRow, MobileZoneHeader } from "./mobile-section-rows";
+import type { MobileSidebarProjectActions } from "./mobile-section-rows";
 import { MobileSessionRow, type MobileLeadActions, type MobileRowStore, type MobileSessionActions } from "./mobile-session-row";
 import { MobileSidebarFocusChip } from "./mobile-sidebar-focus-chip";
 import { MobileDraftRow, MobileRunRow, MobileWorktreeRow } from "./mobile-work-rows";
@@ -160,6 +162,7 @@ export type MobileSessionListProps = SessionProjectCollectionScroller & {
   grantGroupAccess?: (row: RowOf<"status">) => Promise<void>;
   draftWork?: (draft: RowOf<"draft">["draft"]) => NonNullable<Parameters<typeof MobileDraftRow>[0]["work"]>;
   requestWorktreeDelete?: WorktreeDeleteRequest;
+  projectActions?: MobileSidebarProjectActions;
   testID?: string;
 };
 
@@ -226,7 +229,8 @@ export function MobileSessionList(props: MobileSessionListProps) {
           onToggle={() => props.actions.toggleProject(project.id)}
           onNewSession={() => newSession()}
           onNewLead={() => newSession(true)}
-          onRemove={() => props.actions.removeProject(project.id)}
+          actions={props.projectActions}
+          onRemove={traitsOf(project.normalizedPath).foreignDisk ? undefined : () => props.actions.removeProject(project.id)}
         />;
       }
       case "group-header":

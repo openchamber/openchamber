@@ -71,7 +71,7 @@ export type NewWorktreeDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   project?: ProjectRef;
-  onWorktreeCreated?: (worktreePath: string) => void;
+  onWorktreeCreated?: (worktreePath: string, project: ProjectRef) => void;
   initialSelection?: ReferencePickerSelection;
   initialSourceBranch?: string;
   branches?: GitBranch;
@@ -335,7 +335,7 @@ export function NewWorktreeDialog(props: NewWorktreeDialogProps) {
       }
       if (revision !== openRevision) return;
       close(false);
-      onCreated?.(metadata.path);
+      onCreated?.(metadata.path, current);
       const base = config?.sourceLabel ?? startRef;
       const target = `${metadata.branch || metadata.name || ""}${base ? ` ${t("session.newWorktree.fromSource", { source: base })}` : ""}`;
       toast.success(t("session.newWorktree.toast.worktreeCreated"), { description: t("session.newWorktree.toast.worktreeCreatedDescription", { target }) });

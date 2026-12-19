@@ -12,6 +12,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { icons } from "./icons";
 import { Input } from "./input/input";
+import { ProjectPicture } from "./project-picture";
 import { SettingsColorField } from "./settings-color-field";
 import { SETTINGS_FIELD_LABEL_CLASS, SETTINGS_HELPER_CLASS, SettingsChipGroup } from "./settings-section";
 
@@ -70,16 +71,17 @@ function ProjectIconPreview(props: ProjectSettingsHeaderProps & { class: string 
     const project = form.project;
     if (!project) return null;
     if (form.effectiveHasImageIcon && form.showImagePreview) {
+      const shown = { ...project, iconImage: form.currentIconImage ?? project.iconImage };
       const src =
         form.hasPendingUploadImageIcon && form.pendingUploadIconPreviewUrl
           ? form.pendingUploadIconPreviewUrl
-          : props.projectIconImageSrc?.({ ...project, iconImage: form.currentIconImage ?? project.iconImage }) ?? null;
+          : props.projectIconImageSrc?.(shown) ?? null;
       return (
         <View
           class={`items-center justify-center overflow-hidden rounded-[4px] ${props.class}`}
           style={form.iconBackground ? { backgroundColor: form.iconBackground } : undefined}
         >
-          {src ? <Image src={src} accessibilityElementsHidden class="size-full" onError={() => form.setPreviewImageFailed(true)} /> : null}
+          {src ? <Image src={src} accessibilityElementsHidden class="size-full" onError={() => form.setPreviewImageFailed(true)} /> : form.hasPendingUploadImageIcon ? null : <ProjectPicture project={shown} onError={() => form.setPreviewImageFailed(true)} />}
         </View>
       );
     }

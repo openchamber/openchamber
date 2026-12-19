@@ -15,6 +15,8 @@ import { useAgentMemorySync } from "@/hooks/useAgentMemorySync";
 import { useTerminalSessionKeepalive } from "@/hooks/useTerminalSessionKeepalive";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { syncSessionList } from "../app/session-list-sync";
+import { followActiveProject } from "../app/projects/follow-active-project";
+import { useWorktreeTopology } from "../app/worktrees/worktree-topology";
 import { SidebarScreen } from "../app/sidebar";
 import { AppShell } from "../app/shell";
 import { hasWebSessionRoute, watchWebSessionRoute } from "../app/web-session-route";
@@ -206,6 +208,10 @@ export function AppRoot(props: { onShowWired: () => void }) {
     if (!untracked(sessionId) && !untracked(draft) && !storeHoldsSession()) openDraft({ automatic: true });
   })));
 
+  if (!panelPage) {
+    followActiveProject();
+    useHook(() => useWorktreeTopology());
+  }
   effect(() => registerMenuActions({ switchProject: (path) => Data.switchProject(path) }));
 
   const openShellSession = (target: ShellSession) => {
@@ -296,10 +302,6 @@ export function AppRoot(props: { onShowWired: () => void }) {
             testID="sidebar"
             listControlsSlot={slot.listControlsSlot}
             onSelectSession={openSession}
-            // SAFETY: the sidebar's draft options are the store's openNewSessionDraft options;
-            // sidebar/actions.ts passes them to that same call unchanged.
-            onNewSession={(options) => openDraft(options as DraftOptions)}
-            onProjectChange={(_id, path) => Data.switchProject(path || null)}
             onAddProject={() => sessionEvents.requestDirectoryDialog()}
           />
         )}
@@ -332,16 +334,9 @@ export function AppRoot(props: { onShowWired: () => void }) {
       {() => {
         const hosts = dialogs();
         if (!hosts) return null;
-        const { DirectoryExplorerDialog, CommandPalette, HelpDialogHost, SnippetQuickCreateDialog, SpaceAccessDialogHost } = hosts;
+        const { ProjectPicker, CommandPalette, HelpDialogHost, SnippetQuickCreateDialog, SpaceAccessDialogHost } = hosts;
         return <>
-          <DirectoryExplorerDialog
-            open={directoryDialog()}
-            onOpenChange={directoryDialog.set}
-            onProjectAdded={(project) => {
-              Data.switchProject(project.path);
-              openDraft({ directoryOverride: project.path });
-            }}
-          />
+          <ProjectPicker testID="add-project" open={directoryDialog()} onOpenChange={directoryDialog.set} />
           <CommandPalette />
           <HelpDialogHost />
           <SnippetQuickCreateDialog />

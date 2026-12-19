@@ -15,19 +15,26 @@ import { createWorktreeWithDefaults } from "@/lib/worktrees/worktreeCreate";
 import { validateWorktreeCreate } from "@/lib/worktrees/worktreeManager";
 import { getRootBranch } from "@/lib/worktrees/worktreeStatus";
 import { useGitBranches, useGitBranchesFetchedAt, useGitLoadingBranches, useGitStore } from "@/stores/useGitStore";
+import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useInputStore } from "@/sync/input-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { useHook } from "../../state/hooks/use-hook";
 import { NewWorktreeDialog } from "../../ui/new-worktree-dialog";
-import type { NewWorktreeHost } from "../../ui/new-worktree-dialog";
+import type { NewWorktreeDialogProps, NewWorktreeHost } from "../../ui/new-worktree-dialog";
 import { ReferencePickerDialog } from "../../ui/reference-picker-dialog";
 import type { ReferencePickerDialogProps } from "../../ui/reference-picker-dialog";
-import type { SourceBoardWorktreeDialogProps } from "../../ui/source-board-view";
-import { attachBoardReference, nativeReferenceBrowser } from "./source-board-body";
+import { liveProps } from "../live-props";
+import { attachBoardReference, nativeReferenceBrowser } from "../shell/source-board-body";
 
-function useWorktreeSources({ open, project, initialSourceBranch }: SourceBoardWorktreeDialogProps) {
+export type NewWorktreeDialogHostProps = Pick<NewWorktreeDialogProps,
+  "open" | "project" | "initialSelection" | "initialSourceBranch" | "onOpenChange" | "onWorktreeCreated" | "testID"
+>;
+
+function useWorktreeSources({ open, project: requested, initialSourceBranch }: NewWorktreeDialogHostProps) {
+  const activeProject = useProjectsStore((state) => state.getActiveProject());
+  const project = requested ?? activeProject ?? undefined;
   const runtime = useRuntimeAPIs();
   const { git, sourceControl, trackers } = runtime;
   const directory = open ? project?.path ?? null : null;
@@ -123,7 +130,7 @@ function WorktreeReferencePicker(props: ReferencePickerDialogProps) {
 
 const renderReferencePicker = (props: ReferencePickerDialogProps) => <WorktreeReferencePicker {...props} />;
 
-export function SourceBoardWorktreeDialog(props: SourceBoardWorktreeDialogProps) {
-  const sources = useHook(() => useWorktreeSources(props));
-  return <NewWorktreeDialog {...props} {...sources()} renderReferencePicker={renderReferencePicker} />;
+export function NewWorktreeDialogHost(props: NewWorktreeDialogHostProps) {
+  const sources = liveProps(useHook(() => useWorktreeSources(props)));
+  return <NewWorktreeDialog {...props} {...sources} renderReferencePicker={renderReferencePicker} />;
 }

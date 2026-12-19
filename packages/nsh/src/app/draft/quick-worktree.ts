@@ -1,4 +1,5 @@
 import { checkIsGitRepository } from "@/lib/gitApi";
+import { nodeIdOfLocation } from "@/lib/locations/location";
 import { createQuickWorktree } from "@/lib/worktreeSessionCreator";
 import {
   createPendingDraftWorktreeRequest,
@@ -38,11 +39,11 @@ const sameDraftIntent = (current: NewSessionDraftState, expected: NewSessionDraf
 
 const cancelled = () => new Error(t("gitView.operation.state.cancelled"));
 
-export async function createDraftQuickWorktree(worktree = operations): Promise<string | null> {
+export async function createDraftQuickWorktree(requestedProject: ProjectRef | null = null, worktree = operations): Promise<string | null> {
   const initial = useSessionUIStore.getState();
   const previous = initial.newSessionDraft;
   if (creating || (previous.open && previous.target === "chat")) return null;
-  const project = useProjectsStore.getState().getActiveProject();
+  const project = requestedProject ?? useProjectsStore.getState().getActiveProject();
   if (!project?.path) {
     toast.error(t("session.newWorktree.error.noActiveProject"));
     return null;
@@ -51,11 +52,13 @@ export async function createDraftQuickWorktree(worktree = operations): Promise<s
   creating = true;
   const sameRuntime = captureRuntimeInstance();
   try {
-    const isRepository = await worktree.isRepository(project.path).catch(() => false);
+    const probe = () => worktree.isRepository(project.path).catch(() => false);
+    const onMachine = nodeIdOfLocation(project.path) !== null;
+    const isRepository = onMachine || await probe();
     const current = useSessionUIStore.getState();
     const beforeRequest = current.newSessionDraft;
     if (!sameRuntime() || !sameDraftIntent(beforeRequest, previous) || current.currentSessionId !== initial.currentSessionId
-      || useProjectsStore.getState().getActiveProject()?.id !== project.id) return null;
+      || (!requestedProject && useProjectsStore.getState().getActiveProject()?.id !== project.id)) return null;
     if (!isRepository) {
       toast.error(t("gitView.empty.notGitRepository"));
       return null;
@@ -64,7 +67,7 @@ export async function createDraftQuickWorktree(worktree = operations): Promise<s
     const requestId = createPendingDraftWorktreeRequest();
     void waitForPendingDraftWorktreeRequest(requestId).catch(() => undefined);
     const target = {
-      directoryOverride: beforeRequest.directoryOverride ?? project.path,
+      directoryOverride: requestedProject ? project.path : beforeRequest.directoryOverride ?? project.path,
       pendingWorktreeRequestId: requestId,
       preserveDirectoryOverride: true,
     };
@@ -101,6 +104,13 @@ export async function createDraftQuickWorktree(worktree = operations): Promise<s
     };
     try {
       const projectRef = { id: project.id, path: project.path };
+      if (onMachine && !await probe()) {
+        if (requestOwner()) toast.error(t("gitView.empty.notGitRepository"));
+        rejectPendingDraftWorktreeRequest(requestId, cancelled());
+        rollback();
+        return null;
+      }
+      if (!sameRuntime()) throw cancelled();
       const created = await worktree.create(projectRef);
       if (!created) {
         rejectPendingDraftWorktreeRequest(requestId, cancelled());

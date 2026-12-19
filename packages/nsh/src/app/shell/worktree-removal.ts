@@ -58,7 +58,7 @@ async function removeSelectedWorktree(worktree: WorktreeMetadata, removal: Workt
   const normalizedProjectPath = normalizeProjectDirectory(projectRef.path);
   const apis = getRegisteredRuntimeAPIs();
   try {
-    await removeProjectWorktree(projectRef, worktree, {
+    const removedHere = await removeProjectWorktree(projectRef, worktree, {
       deleteRemoteBranch: removal.deleteRemoteBranch,
       deleteLocalBranch: removal.deleteLocalBranch,
       remoteName: removal.remoteName ?? worktree.status?.upstream?.split("/")[0]?.trim(),
@@ -71,11 +71,11 @@ async function removeSelectedWorktree(worktree: WorktreeMetadata, removal: Workt
     );
     const sessionUI = useSessionUIStore.getState();
     const draft = sessionUI.newSessionDraft;
-    if (draft?.open && isInRemovedWorktree(normalizeProjectDirectory(draft.directoryOverride)) && normalizedProjectPath) {
+    if (removedHere && draft?.open && isInRemovedWorktree(normalizeProjectDirectory(draft.directoryOverride)) && normalizedProjectPath) {
       sessionUI.setDraftBootstrapPendingDirectory(null);
       sessionUI.setNewSessionDraftTarget({ projectId: projectRef.id, directoryOverride: normalizedProjectPath }, { force: true });
     }
-    if (isInRemovedWorktree(normalizeProjectDirectory(useDirectoryStore.getState().currentDirectory)) && normalizedProjectPath) {
+    if (removedHere && isInRemovedWorktree(normalizeProjectDirectory(useDirectoryStore.getState().currentDirectory)) && normalizedProjectPath) {
       useDirectoryStore.getState().setDirectory(normalizedProjectPath, { showOverlay: false });
     }
     return true;

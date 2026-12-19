@@ -36,8 +36,8 @@ export function sidebarActions(callbacks: SidebarCallbacks): Actions {
     openWorktreesPage: (id: string) => useUIStore.getState().setWorktreesPageProjectId(id),
     openSettings: () => useUIStore.getState().setSettingsDialogOpen(true),
     closeMainSurfaces: () => useUIStore.getState().closeMainSurfaces(),
-    openWorktreeDraft: (path: string, preserveDirectoryOverride: true) => {
-      const options = { directoryOverride: path, preserveDirectoryOverride };
+    openWorktreeDraft: (path: string, projectId?: string) => {
+      const options = { selectedProjectId: projectId, directoryOverride: path, preserveDirectoryOverride: true };
       useSessionUIStore.getState().openNewSessionDraft(options);
       callbacks.onNewSession?.(options);
     },

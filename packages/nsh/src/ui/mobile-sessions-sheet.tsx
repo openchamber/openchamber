@@ -86,6 +86,9 @@ export type MobileSessionsSheetProps = {
   listProps?: Omit<Parameters<typeof MobileSessionList>[0], "model" | "view" | "actions" | "closeSidebar" | "openId">;
   directoryProps?: Omit<Parameters<typeof DirectoryExplorerDialog>[0], "open" | "onOpenChange">;
   worktreeProps?: Omit<Parameters<typeof NewWorktreeDialog>[0], "open" | "onOpenChange" | "project" | "onWorktreeCreated">;
+  renderProjectPicker?: (props: Parameters<typeof DirectoryExplorerDialog>[0]) => JSX.Element;
+  renderWorktreeDialog?: (props: Parameters<typeof NewWorktreeDialog>[0]) => JSX.Element;
+  renderProjectEdit?: (project: Project, onClose: () => void) => JSX.Element;
   editProps?: Omit<Parameters<typeof MobileProjectEditSurface>[0], "open" | "project" | "onClose">;
   deleteProps?: Omit<Parameters<typeof MobileDeleteWorktreeDialog>[0], "open" | "project" | "worktree" | "onClose">;
   renderDeleteWorktree?: (target: DeleteTarget, onClose: () => void) => JSX.Element;
@@ -146,9 +149,10 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
     newWorktree.set(value);
     if (!value) worktreeProject.set(null);
   };
+  const openNewWorktree = (key: string) => { worktreeProject.set(key); newWorktree.set(true); };
   const rowActions = props.registerRowActions?.({
     edit: editProject.set,
-    newWorktree: (key) => { worktreeProject.set(key); newWorktree.set(true); },
+    newWorktree: openNewWorktree,
     deleteWorktree: deleting.set,
   });
   if (rowActions) cleanup(rowActions);
@@ -359,15 +363,19 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   const dialogs = () => {
     const project = selectedProject(worktreeProject());
     const target = deleting();
+    const edited = selectedProject(editProject());
+    const Picker = props.renderProjectPicker ?? DirectoryExplorerDialog;
+    const WorktreeDialog = props.renderWorktreeDialog ?? NewWorktreeDialog;
     return <>
-      <DirectoryExplorerDialog {...props.directoryProps} isMobile={drawer() || props.directoryProps?.isMobile} open={dir()} onOpenChange={dir.set} />
-      <NewWorktreeDialog {...props.worktreeProps} open={newWorktree()} onOpenChange={setWorktree}
+      <Picker {...props.directoryProps} isMobile={drawer() || props.directoryProps?.isMobile} open={dir()} onOpenChange={dir.set} />
+      <WorktreeDialog {...props.worktreeProps} open={newWorktree()} onOpenChange={setWorktree}
         project={project ? { id: project.id, path: normalizePath(project.path) ?? project.path } : undefined}
         onWorktreeCreated={(path: string) => {
           props.openNewSessionDraft?.({ selectedProjectId: worktreeProject(), directoryOverride: path, preserveDirectoryOverride: true });
           close();
         }} />
-      <MobileProjectEditSurface {...props.editProps} open={selectedProject(editProject()) !== null} project={selectedProject(editProject())} onClose={() => editProject.set(null)} />
+      {edited && props.renderProjectEdit ? props.renderProjectEdit(edited, () => editProject.set(null))
+        : <MobileProjectEditSurface {...props.editProps} open={edited !== null} project={edited} onClose={() => editProject.set(null)} />}
       {target ? props.renderDeleteWorktree?.(target, () => deleting.set(null)) ?? <MobileDeleteWorktreeDialog {...props.deleteProps} open project={target.project} worktree={target.worktree} onClose={() => deleting.set(null)} /> : null}
     </>;
   };
@@ -381,7 +389,8 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   const sidebar = () => (
     <SessionSidebar {...props.sidebarProps} mobileVariant isVisible={listActive()}
       phone={{ searchQuery: searchShown() ? query() : "", searchScope: scope(), clearSearch: () => changeQuery(""), onSearchStatusChange: status.set,
-        renderList: (list: Parameters<typeof MobileSessionList>[0]) => <MobileSessionList {...list} {...props.listProps} closeSidebar={close} openId={openId()} requestWorktreeDelete={(project, worktree) => deleting.set({ project, worktree })} /> }} />
+        renderList: (list: Parameters<typeof MobileSessionList>[0]) => <MobileSessionList {...list} {...props.listProps} closeSidebar={close} openId={openId()}
+          projectActions={{ openProjectEdit: editProject.set, openNewWorktree }} requestWorktreeDelete={(project, worktree) => deleting.set({ project, worktree })} /> }} />
   );
   const body = () => <>
     <View testID={id("header")} class={`${MOBILE_HEADER_CLASS} ${drawer() ? "" : "border-b border-edge"}`}>

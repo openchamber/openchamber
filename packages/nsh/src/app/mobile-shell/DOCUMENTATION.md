@@ -33,7 +33,7 @@ The sessions drawer and the workspace drawer are full-window `Dialog`s from nsh/
 ## Not drawn from data yet
 
 - The header's metadata popover gets no context reading or usage (`contextLimit`, `contextFill`, `usageGroups`): React reads them from the session's messages and the quota store.
-- The sessions sheet's search failure line, the swipe and row actions (project edit, new worktree, delete worktree) and the extension pages in its More menu.
+- The sessions sheet's search failure line and the extension pages in its More menu.
 - Workspace Git has live working changes and file diffs. Comparison modes still need their runtime models. Files has listing and search; it does not yet receive file-open requests. Pages and Workflows still need their workspace models.
 - Extension pages, Instances and Update are not offered (no extension host, no Capacitor connection list, no web update).
 - File open requests (`file-open-request` events).

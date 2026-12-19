@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import type { JSX } from "nsh";
 
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -12,6 +13,7 @@ import { ScrollableOverlay } from "./scrollable-overlay";
 import { WorktreeSectionContent } from "./worktree-section-content";
 
 export type WorktreesViewProps = {
+  renderSection?: (project: { id: string; path: string }) => JSX.Element;
   testID?: string;
 };
 
@@ -25,8 +27,14 @@ export function WorktreesView(props: WorktreesViewProps = {}) {
   const projectRef = memo(() => {
     const selected = project();
     return selected && { id: selected.id, path: selected.path };
-  });
+  }, (left, right) => left?.id === right?.id && left?.path === right?.path);
   const label = () => t("sessions.sidebar.project.actions.newWorktree");
+
+  const section = memo(() => {
+    const ref = projectRef();
+    if (!ref) return null;
+    return props.renderSection ? props.renderSection(ref) : <WorktreeSectionContent projectRef={ref} />;
+  });
 
   function openNewWorktree() {
     const selected = project();
@@ -51,7 +59,7 @@ export function WorktreesView(props: WorktreesViewProps = {}) {
               <Text>{label()}</Text>
             </Button>
           </View>
-          <WorktreeSectionContent projectRef={projectRef()} />
+          {section()}
         </View>
       </ScrollableOverlay>
     </View>

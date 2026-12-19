@@ -48,6 +48,11 @@ export type ProjectSettingsPanelProps = {
   testID?: string;
 };
 
+export type ProjectSettingsSupport = Pick<ProjectSettingsPanelProps,
+  | "settingsTabAnchors" | "identityIcons" | "setupWrites" | "checkIsGitRepository"
+  | "saveWorktreeSetupWaitEnabled" | "environmentApi" | "enterpriseMode" | "vscodeRuntime"
+>;
+
 const BASE_TABS: readonly ProjectSettingsTab[] = ["general", "actions", "worktrees"];
 const ALL_TABS: readonly ProjectSettingsTab[] = [...BASE_TABS, "environment"];
 const ignore = () => undefined;

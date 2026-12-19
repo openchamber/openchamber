@@ -78,6 +78,7 @@ import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
 import { SpacesView } from "../../ui/spaces-view";
 import { UsageStatsView } from "../../ui/usage-stats-view";
 import { WorktreesView } from "../../ui/worktrees-view";
+import { ProjectWorktreesSection } from "../worktrees/project-worktrees-section";
 import { Header } from "../../ui/header";
 import { Sidebar } from "../../ui/sidebar";
 import { SidebarTopBar } from "../../ui/sidebar-top-bar";
@@ -406,7 +407,7 @@ export function AppShell(props: AppShellProps) {
         ) : null}
         {sourceBoardOpened() ? <ErrorBoundary><SourceBoardHost open={sourceBoardOpen()} /></ErrorBoundary> : null}
         {overviewOpen() ? <ErrorBoundary><OverviewHost /></ErrorBoundary> : null}
-        {worktreesOpen() ? <ErrorBoundary><WorktreesView /></ErrorBoundary> : null}
+        {worktreesOpen() ? <ErrorBoundary><WorktreesView renderSection={(project) => <ProjectWorktreesSection project={project} />} /></ErrorBoundary> : null}
         {spacesOpen() ? <ErrorBoundary><SpacesPage /></ErrorBoundary> : null}
         {guestPageOpen() ? <View testID={part(props.testID, "guest")} class="absolute inset-0 z-10 bg-background" /> : null}
       </MainCollisionBoundary.Provider>

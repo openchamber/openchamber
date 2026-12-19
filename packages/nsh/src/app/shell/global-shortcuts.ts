@@ -28,6 +28,7 @@ import { shortcutRegistry, type ShortcutHandler } from "@/lib/shortcuts/registry
 import type { ShortcutActionId } from "@/lib/shortcuts/schema";
 import type { ThemeMode } from "@/types/theme";
 import { activeSpaceTarget, providersOfSpaceOffer, spaceModelOffer } from "@/lib/spaces/space-model-offer";
+import { machineProjectInView } from "@/lib/worktrees/machineProjectInView";
 import { toggleExpandedContextZone } from "@/lib/workspace/toggleExpandedZone";
 import { createDraftQuickWorktree } from "../draft/quick-worktree";
 import { hasActiveBtwComposer } from "../btw/btw-state";
@@ -190,7 +191,7 @@ function globalShortcutHandlers(cycleTheme: ShortcutHandler): GlobalShortcutHand
     },
     new_chat_worktree: () => {
       useUIStore.getState().setSessionSwitcherOpen(false);
-      void createDraftQuickWorktree();
+      void createDraftQuickWorktree(machineProjectInView());
     },
     new_lead: () => {
       useUIStore.getState().setSessionSwitcherOpen(false);

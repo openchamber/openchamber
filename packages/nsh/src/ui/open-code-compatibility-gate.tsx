@@ -1,4 +1,4 @@
-import { cleanup, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, openUrl, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { OpenCodeCompatibility, recoverOpenCode } from "@/lib/opencode/compatibility";
@@ -178,7 +178,7 @@ export function OpenCodeCompatibilityGate(props: CompatibilityGateProps) {
     }
   };
 
-  const blocked = () => props.enabled !== false && compatibility()?.state === "incompatible";
+  const blocked = computed(() => props.enabled !== false && compatibility()?.state === "incompatible");
   return (
     <>
       {blocked() ? (() => {

@@ -7,7 +7,6 @@ import type { SessionGroup, SessionNode } from "@/components/session/sidebar/typ
 import {
   resolveSessionWorktreeMenuProject,
   startSessionWorktreeMenuLoad,
-  type RawWorktreesByProjectScope,
   type StartSessionWorktreeMenuLoadArgs,
 } from "@/components/session/sidebar/sessionWorktreeMenu";
 import { publishSessionWorktreeMenuLoader } from "@/components/session/sidebar/sessionWorktreeMenuLoader";
@@ -52,6 +51,7 @@ import { useSessionProjectCollection } from "../../ported/components/session/sid
 import { nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
 import { useSessionGrouping } from "../../ported/components/session/sidebar/projects/useSessionGrouping";
 import { retainSidebarRows } from "../../ported/components/session/sidebar/retainSidebarRows";
+import { rawWorktreesByProjectRef } from "../worktrees/worktree-topology";
 import { memo, select } from "../../state/bind";
 import { trace, tracing } from "../../testbuild/trace";
 import { useHook } from "../../state/hooks/use-hook";
@@ -71,10 +71,12 @@ import { sidebarGroupStatus } from "./group-status";
 import { followNativeLoads } from "./native-loads";
 import { nestedSessionOwners } from "./nested-owners";
 import type { SidebarPages } from "./pages";
+import { projectActions, projectNames } from "./project-actions";
 import { sidebarSessionActions } from "./session-actions";
 import { SidebarWorktreeWorkRow } from "./worktree-work";
 import { sidebarSearch } from "./search";
 import { sidebarSearchRow } from "./search-rows";
+import { sidebarWorktrees } from "./worktree-lists";
 import { sidebarZones } from "./zones";
 
 type Topology = NonNullable<SessionSidebarProps["topology"]>;
@@ -142,7 +144,7 @@ const arrayMove = <T,>(list: readonly T[], from: number, to: number): T[] => {
   return next;
 };
 
-type ScrollerExtras = Pick<SessionProjectScrollerModel, "orderedPickerProjects" | "pages" | "savedSectionIds" | "isWorktreeWork" | "isPinnedZoneRow" | "worktreeWorkRow" | "searchRow">;
+type ScrollerExtras = Pick<SessionProjectScrollerModel, "orderedPickerProjects" | "pages" | "savedSectionIds" | "isWorktreeWork" | "isPinnedZoneRow" | "worktreeWorkRow" | "searchRow" | "projectLabel" | "projectDescription">;
 const withScrollerExtras = (model: SessionProjectCollectionModel, extras: ScrollerExtras): SessionProjectCollectionModel => {
   const extended: SessionProjectCollectionModel & ScrollerExtras = { ...model, ...extras };
   return extended;
@@ -164,10 +166,14 @@ export function sidebarCollection(input: SidebarCollectionInput) {
   // Read as an NSH accessor: through the hook bridge (useSyncExternalStore) the lists never updated
   // after the first read, so the loaded sessions never reached the rows.
   const lists = nativeSidebarLists;
-  const worktreesByProject = memo((): Map<string, WorktreeMetadata[]> => partitionWorktreesByRegisteredProject(
-    input.projects().map((project) => ({ path: project.normalizedPath })),
-    lists().worktreesByProject,
-  ));
+  const publishedWorktrees = select(useSessionUIStore, (state) => state.availableWorktreesByProject);
+  const worktreeDiscovery = select(useSessionUIStore, (state) => state.worktreeDiscoveryByProject);
+  const worktreesByProject = memo(() => sidebarWorktrees(
+    input.projects(),
+    partitionWorktreesByRegisteredProject(input.projects().map(({ normalizedPath }) => ({ path: normalizedPath })), lists().worktreesByProject),
+    publishedWorktrees(),
+    worktreeDiscovery(),
+  ), worktreeMapsEqual);
   const branches = memo(() => new Map(lists().branches));
   const baseKnown = memo((): ReadonlySet<string> => {
     const directories = new Set(input.projects().map(({ normalizedPath }) => normalizedPath));
@@ -481,9 +487,6 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     }
   });
 
-  const rawWorktreesByProjectRef: { current: RawWorktreesByProjectScope } = {
-    current: { runtimeKey: null, revision: 0, worktreesByProject: new Map() },
-  };
   const handleSessionWorktreeMenuLoad = (args: StartSessionWorktreeMenuLoadArgs) => {
     const projects = untracked(input.projects);
     const resolvedProject = resolveSessionWorktreeMenuProject(args, {
@@ -561,6 +564,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     isPinnedZoneRow: isPinnedZoneRowKey,
     worktreeWorkRow: SidebarWorktreeWorkRow,
     searchRow: sidebarSearchRow,
+    ...projectNames,
   }));
 
   const group: ScrollerActions["group"] = {
@@ -644,6 +648,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
       }));
     },
   };
+  Object.defineProperties(scrollerActions, Object.getOwnPropertyDescriptors(projectActions()));
 
   const topology = memo((): Topology => ({
     projects: input.projects(),

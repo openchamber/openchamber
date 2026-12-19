@@ -1,4 +1,5 @@
 import { effect, Image, signal, Text, View } from "nsh";
+import type { JSX } from "nsh";
 
 import { COLOR_PRESETS, isHexColor } from "@/lib/colorPresets";
 import { normalizePath } from "@/lib/pathNormalization";
@@ -15,6 +16,7 @@ import type { IconName } from "./icon";
 import { Input } from "./input/input";
 import { MobileDeleteWorktreeDialog } from "./mobile-delete-worktree-dialog";
 import { MobileFullscreenSurface } from "./mobile-fullscreen-surface";
+import { ProjectPicture } from "./project-picture";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SpaceRow } from "./space-row";
 import { toast } from "./toast";
@@ -48,6 +50,7 @@ export type MobileProjectEditSurfaceProps = {
   isolatedSpacesEnabled?: boolean;
   projectSpaces?: readonly SpaceEntry[] | null;
   removingWorktreePaths?: ReadonlySet<string>;
+  renderDeleteWorktree?: (worktree: WorktreeMetadata, onClose: () => void) => JSX.Element;
   testID?: string;
 };
 
@@ -177,7 +180,9 @@ export function MobileProjectEditSurface(props: MobileProjectEditSurfaceProps) {
         <View testID={part(props.testID, "preview")} class="size-16 items-center justify-center overflow-hidden rounded-2xl bg-surface-muted text-muted-foreground" style={{ backgroundColor: props.projectIconImage ? project.iconBackground ?? undefined : undefined }}>
           {image() && image() !== failedImage()
             ? <Image testID={part(props.testID, "image")} src={image() ?? ""} class="size-full object-contain" onError={() => failedImage.set(image())} />
-            : <Icon name={props.projectIconImage ? "folder-6" : chosenIcon()} class={`size-7 ${tintClass(props.projectIconImage ? null : tint())}`} />}
+            : props.projectIconImage
+              ? <ProjectPicture project={project} fallback={<Icon name="folder-6" class="size-7" />} />
+              : <Icon name={chosenIcon()} class={`size-7 ${tintClass(tint())}`} />}
         </View>
       </View>
       <View class="flex-col gap-1.5">
@@ -239,7 +244,11 @@ export function MobileProjectEditSurface(props: MobileProjectEditSurfaceProps) {
       }>
         {props.project ? content(props.project) : null}
       </MobileFullscreenSurface>
-      {props.project ? <MobileDeleteWorktreeDialog open={Boolean(worktreeToDelete())} project={{ id: props.project.id, path: props.project.path }} worktree={worktreeToDelete()} onClose={() => worktreeToDelete.set(null)} /> : null}
+      {() => {
+        const worktree = worktreeToDelete();
+        return worktree && props.renderDeleteWorktree ? props.renderDeleteWorktree(worktree, () => worktreeToDelete.set(null)) : null;
+      }}
+      {props.project && !props.renderDeleteWorktree ? <MobileDeleteWorktreeDialog open={Boolean(worktreeToDelete())} project={{ id: props.project.id, path: props.project.path }} worktree={worktreeToDelete()} onClose={() => worktreeToDelete.set(null)} /> : null}
     </>
   );
 }

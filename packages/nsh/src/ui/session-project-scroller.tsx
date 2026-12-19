@@ -9,11 +9,12 @@ import type { SessionSidebarRow, SessionSidebarRowModel } from "@/components/ses
 import { sectionSpacingAfter } from "@/components/session/sidebar/sessionSidebarVirtualization";
 import { SESSION_TREE_BASE_PADDING_PX } from "@/components/session/sidebar/sessions/sessionTreeGeometry";
 import { FILE_TREE_INDENT_PX } from "@/components/views/files/fileTreeRow";
+import { traitsOf } from "@/lib/locations/traits";
 import { isChatCoveredByPage, useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../lib/i18n";
-import { select } from "../state/bind";
+import { memo, select } from "../state/bind";
 import { Button } from "./button";
 import { CollapsedSessionActivityIndicator } from "./collapsed-activity-indicator";
 import { useConfirmDialog } from "./confirm-dialog";
@@ -34,7 +35,7 @@ import { SessionTreeItem } from "./session-tree-item";
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchMore, SidebarSearchShowMore } from "./sidebar-conversation-row";
 import type { SidebarConversationRowProps } from "./sidebar-conversation-row";
 import { SidebarPageRow } from "./sidebar-page-row";
-import { SortableProjectItem } from "./sortable-items";
+import { SortableProjectItem, type ProjectPickerOption } from "./sortable-items";
 import { SortableSidebarSection } from "./sortable-sidebar-section";
 import type { SidebarBlockDragSource, SidebarBlockSortable } from "./sortable-sidebar-section";
 import { Spinner } from "./spinner";
@@ -103,6 +104,21 @@ export type SessionProjectScrollerActions = Omit<ReactProps["actions"], "renderP
 export type SessionProjectListProps = { model: SessionProjectScrollerModel; view: SessionProjectScrollerView; actions: SessionProjectScrollerActions; testID?: string };
 
 const PROJECTS = "projects";
+
+const isRowKind = <K extends SessionSidebarRow["kind"]>(row: SessionSidebarRow, kind: K): row is Row<K> => row.kind === kind;
+
+const liveRow = <K extends SessionSidebarRow["kind"]>(item: () => SessionSidebarRow, kind: K, initial: Row<K>) => computed<Row<K>>((previous) => {
+  const row = item();
+  return isRowKind(row, kind) && row.key === initial.key ? row : previous ?? initial;
+});
+
+const samePickerOptions = (previous: ProjectPickerOption[] | undefined, next: ProjectPickerOption[] | undefined) =>
+  previous === next || (previous !== undefined && next !== undefined && previous.length === next.length && previous.every((option, index) => {
+    const other = next[index];
+    return other !== undefined && option.id === other.id && option.projectLabel === other.projectLabel && option.projectDescription === other.projectDescription
+      && option.projectIcon === other.projectIcon && option.projectColor === other.projectColor
+      && option.projectIconImage === other.projectIconImage && option.projectIconBackground === other.projectIconBackground;
+  }));
 const MICRO = "text-[12px] leading-[17px]";
 const rowInset = (depth = 0, flat = false, detailed = false) => flat ? 10 : SESSION_TREE_BASE_PADDING_PX + depth * FILE_TREE_INDENT_PX + (detailed ? 4 : 20);
 
@@ -317,20 +333,14 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
 
   // Let each mounted session read the current group props without subscribing
   // its outer row to unrelated writes to the collection model.
-  const liveGroupProps = new Proxy(untracked(() => ({ ...props.model.groupProps })), {
-    get: (_, name) => Reflect.get(props.model.groupProps, name),
-    has: (_, name) => Reflect.has(props.model.groupProps, name),
-    ownKeys: () => untracked(() => Reflect.ownKeys(props.model.groupProps)),
-    // Native JSX copies descriptors; the copied getter must stay live.
-    getOwnPropertyDescriptor: (_, name) => untracked(() => {
-      const descriptor = Reflect.getOwnPropertyDescriptor(props.model.groupProps, name);
-      return descriptor && {
-        configurable: true,
-        enumerable: descriptor.enumerable,
-        get: () => Reflect.get(props.model.groupProps, name),
-      };
-    }),
-  });
+  const liveGroupProps = () => {
+    const live = untracked(() => ({ ...props.model.groupProps }));
+    for (const name of Object.keys(live)) {
+      Object.defineProperty(live, name, { configurable: true, enumerable: true, get: () => Reflect.get(props.model.groupProps, name) });
+    }
+    return live;
+  };
+  const indicator = (nodes: Row<"caption">["collapsedNodes"]) => nodes?.length ? <CollapsedSessionActivityIndicator nodes={nodes} /> : null;
   const renderListRow = (item: () => SessionSidebarRow) => {
     const key = computed(() => item().key);
     return () => {
@@ -341,7 +351,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
           const row = item();
           return row.kind === "session" && row.key === initial.key ? row : initial;
         };
-        return renderSession(session, liveGroupProps);
+        return renderSession(session, liveGroupProps());
       }
       if (initial.kind === "page") {
         const page = computed(() => props.model.pages?.get(initial.pageId));
@@ -350,14 +360,138 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
           return descriptor ? <SidebarPageRow page={descriptor} /> : null;
         };
       }
+      if (initial.kind === "project-header") return projectHeader(liveRow(item, "project-header", initial));
+      if (initial.kind === "group-header") return groupHeader(liveRow(item, "group-header", initial));
+      if (initial.kind === "folder-header") return folderHeader(liveRow(item, "folder-header", initial));
       return () => renderRow(item());
     };
+  };
+  const projectHeader = (row: () => Row<"project-header">, preview = false): JSX.Element => {
+    const { key } = untracked(row);
+    const project = computed(() => row().section.project);
+    const projectId = computed(() => project().id);
+    const path = computed(() => project().normalizedPath);
+    const label = computed(() => labelOf(project()));
+    const collapsed = computed(() => row().collapsed);
+    const sortGroup = computed(() => sortGroups().get(projectId()) ?? PROJECTS);
+    const registered = computed(() => !traitsOf(path()).foreignDisk);
+    const isRepo = computed(() => Boolean(props.model.projectRepoStatus.get(projectId())));
+    const pickerOptions = memo(() => props.model.singleProjectMode
+      ? (props.model.orderedPickerProjects ?? props.model.projectSections.map((section) => section.project)).map((item) => ({
+        id: item.id, projectLabel: labelOf(item), projectDescription: descriptionOf(item.normalizedPath), projectIcon: item.icon,
+        projectColor: item.color, projectIconImage: item.iconImage, projectIconBackground: item.iconBackground,
+      }))
+      : undefined, samePickerOptions);
+    const drag = preview ? undefined : sortableBlock(key);
+    const newSession = (lead: boolean) => {
+      selectProject(projectId());
+      const target: NonNullable<Parameters<typeof props.actions.openNewSessionDraft>[0]> = {
+        selectedProjectId: projectId(),
+        directoryOverride: path(),
+      };
+      if (lead) target.lead = true;
+      props.actions.openNewSessionDraft(target);
+    };
+    const newLead = () => newSession(true);
+    const newWorktree = () => {
+      selectProject(projectId(), false);
+      props.actions.openNewWorktreeDialog({ id: projectId(), path: path() });
+    };
+    const newFolder = () => {
+      if (!props.actions.createFolder) return;
+      if (collapsed()) props.actions.toggleProject(projectId());
+      const folder = props.actions.createFolder(path(), t("sessions.sidebar.folders.newFolderTitle"));
+      props.model.groupProps.startFolderRename(path(), folder);
+    };
+    const openFolder = () => {
+      void props.actions.revealProjectFolder?.(path()).catch(() => toast.error(t("sidebarFilesTree.toast.revealFailed")));
+    };
+    const manageWorktrees = () => props.actions.openWorktreesPage(projectId());
+    const manageSpaces = () => props.actions.openSpacesPage?.(projectId());
+    const openSourceBoard = () => props.actions.openProjectOnBoard?.(projectId());
+    const edit = () => props.actions.openProjectEditDialog(projectId());
+    const close = () => props.actions.removeProject(projectId());
+    return <SortableProjectItem id={projectId()} sortGroup={sortGroup()} sortable={drag}
+      disabled={!sortable() || (sortGroup() === PROJECTS && (!registered() || props.view.projectSortOrder !== "manual"))}
+      projectLabel={label()} projectDescription={descriptionOf(path())} projectDirectory={path()}
+      projectIcon={project().icon} projectColor={project().color} projectIconImage={project().iconImage} projectIconBackground={project().iconBackground}
+      isCollapsed={collapsed()} isRepo={isRepo()} hideDirectoryControls={props.view.hideDirectoryControls}
+      mobileVariant={props.view.mobileVariant} alwaysShowActions={props.view.alwaysShowActions}
+      statusIndicator={collapsed() ? (props.actions.renderProjectStatusIndicator?.(projectId(), row().section.groups) ?? indicator(row().collapsedNodes)) : null}
+      openSidebarMenuKey={props.model.state.openSidebarMenuKey} setOpenSidebarMenuKey={props.model.state.setOpenSidebarMenuKey}
+      projectPickerOptions={pickerOptions()}
+      onProjectSelect={props.model.singleProjectMode ? props.actions.setSingleProjectId : undefined}
+      onToggle={() => { if (!props.model.singleProjectMode) props.actions.toggleProject(projectId()); }}
+      onNewSession={() => newSession(false)} onNewLead={props.view.isVSCode ? undefined : newLead}
+      onNewWorktreeSession={newWorktree}
+      onManageWorktrees={registered() ? manageWorktrees : undefined}
+      onManageSpaces={registered() && !props.view.isVSCode && props.actions.openSpacesPage ? manageSpaces : undefined}
+      onOpenSourceBoard={registered() && props.actions.openProjectOnBoard ? openSourceBoard : undefined}
+      onNewFolder={newFolder} fileManager={props.actions.fileManager}
+      onOpenFolder={registered() && path() && props.actions.revealProjectFolder ? openFolder : undefined}
+      onRenameStart={registered() ? edit : undefined} onArchiveAll={() => void archiveAll(label(), row().section.groups)}
+      onClose={registered() ? close : undefined} showCreateButtons
+    />;
+  };
+  const groupHeader = (row: () => Row<"group-header">): JSX.Element => {
+    const isWork = computed(() => props.model.isWorktreeWork?.(row().group) === true);
+    const workRow = computed(() => props.model.worktreeWorkRow ?? WorktreeWorkRow);
+    const groupProps = liveGroupProps();
+    return () => {
+      if (!isWork()) return <SessionGroupSection {...groupProps} {...props.actions.group} group={row().group} groupKey={row().groupKey} projectId={row().projectId}
+        isEmpty={row().empty} visibleSessionCount={props.model.state.visibleSessionCountByGroup.get(row().groupKey)} editingId={props.model.state.editingId}
+        openSidebarMenuKey={props.model.state.openSidebarMenuKey} setOpenSidebarMenuKey={props.model.state.setOpenSidebarMenuKey} renderBody={false}
+      />;
+      const WorkRow = workRow();
+      return <WorkRow testID={id(untracked(row).key)}
+        group={row().group} groupKey={row().groupKey} projectId={row().projectId} depth={row().depth} detailed={row().detailed} mixed={row().mixed}
+        inPinnedZone={props.model.isPinnedZoneRow?.(row().key) ?? false} collapsed={row().collapsed} empty={row().empty} alwaysShowActions={props.view.alwaysShowActions}
+        mobileVariant={props.view.mobileVariant} onToggle={props.actions.group.onToggleCollapsedGroup} setSessionSwitcherOpen={props.actions.setSessionSwitcherOpen}
+      />;
+    };
+  };
+  const folderHeader = (row: () => Row<"folder-header">): JSX.Element => {
+    const rename = () => props.model.groupProps.folderRename;
+    const renaming = computed(() => rename()?.folderId === row().folder.id && rename()?.scopeKey === row().scopeKey);
+    const project = computed(() => row().mixed ? props.model.projectSections.find((section) => section.project.id === row().projectId)?.project : undefined);
+    const projectLabel = () => {
+      const owner = project();
+      return owner ? labelOf(owner) : undefined;
+    };
+    const directory = () => row().scopeDirectory ?? row().group.directory;
+    const remove = () => {
+      const { archived, deleteSessions, scopeKey, folder, subFolderCount, memberCount } = row();
+      if (archived) props.actions.deleteArchivedSessions?.(deleteSessions);
+      else if (!props.actions.confirmFolderDeletion) deleteFolder({ scopeKey, folderId: folder.id });
+      else folderDelete.set({ scopeKey, folderId: folder.id, folderName: folder.name, subFolderCount, sessionCount: memberCount });
+    };
+    const saveRename = () => {
+      const name = rename()?.draft.trim();
+      if (name) props.actions.renameFolder?.(row().scopeKey, row().folder.id, name);
+      props.model.groupProps.clearFolderRename();
+    };
+    const newSession = () => {
+      const { projectId, folder, group } = row();
+      selectProject(projectId);
+      props.actions.openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: directory(), targetFolderId: folder.id, target: group.draftTarget });
+    };
+    return <DroppableFolderWrapper folderId={row().folder.id} scopeKey={row().scopeKey} ownerKey={row().ownerKey} disabled={!row().dropEnabled}>
+      {(droppableRef: (node: ViewRef | null) => void, dropTarget: boolean) => <SessionSidebarFolderItem
+        activityNodes={row().activityNodes} folder={row().folder} displayName={row().displayName} sessions={row().nodes} memberCount={row().memberCount} depth={row().depth}
+        projectLabel={projectLabel()} canExpand={!row().empty} isCollapsed={row().collapsed} onToggle={() => props.actions.toggleFolder?.(row().folder.id)}
+        onRename={(name: string) => props.actions.renameFolder?.(row().scopeKey, row().folder.id, name)} onDelete={remove}
+        renderBody={false} groupDirectory={directory()} projectId={row().projectId} mobileVariant={props.view.mobileVariant}
+        alwaysShowActions={props.view.alwaysShowActions} isRenaming={renaming()} renameDraft={renaming() ? rename()?.draft : undefined}
+        onRenameDraftChange={props.model.groupProps.setFolderRenameDraft} onRenameSave={saveRename}
+        onRenameCancel={props.model.groupProps.clearFolderRename} droppableRef={droppableRef} isDropTarget={dropTarget}
+        onNewSession={newSession} archivedBucket={row().archived}
+      />}
+    </DroppableFolderWrapper>;
   };
   const renderRow = (row: SessionSidebarRow, preview = false): JSX.Element => {
     const { model, view, actions } = props;
     const mobile = view.mobileVariant;
     const rowId = id(row.key);
-    const indicator = (nodes: Row<"caption">["collapsedNodes"]) => nodes?.length ? <CollapsedSessionActivityIndicator nodes={nodes} /> : null;
     const sortableSection = (label: string, header: JSX.Element) => {
       const sectionId = sectionIdOfRow(row);
       if (sectionId === null || !model.savedSectionIds?.has(sectionId)) return header;
@@ -382,87 +516,9 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
           }}
         />,
       ));
-      case "project-header": {
-        const project = row.section.project;
-        const label = labelOf(project);
-        const sortGroup = sortGroups().get(project.id) ?? PROJECTS;
-        const newSession = (lead = false) => {
-          selectProject(project.id);
-          const target: NonNullable<Parameters<typeof actions.openNewSessionDraft>[0]> = {
-            selectedProjectId: project.id,
-            directoryOverride: project.normalizedPath,
-          };
-          if (lead) target.lead = true;
-          actions.openNewSessionDraft(target);
-        };
-        return <SortableProjectItem id={project.id} sortGroup={sortGroup} sortable={preview ? undefined : sortableBlock(row.key)}
-          disabled={!sortable() || (sortGroup === PROJECTS && view.projectSortOrder !== "manual")}
-          projectLabel={label} projectDescription={descriptionOf(project.normalizedPath)} projectDirectory={project.normalizedPath}
-          projectIcon={project.icon} projectColor={project.color} projectIconImage={project.iconImage} projectIconBackground={project.iconBackground}
-          isCollapsed={row.collapsed} isRepo={Boolean(model.projectRepoStatus.get(project.id))} hideDirectoryControls={view.hideDirectoryControls}
-          mobileVariant={mobile} alwaysShowActions={view.alwaysShowActions}
-          statusIndicator={row.collapsed ? (actions.renderProjectStatusIndicator?.(project.id, row.section.groups) ?? indicator(row.collapsedNodes)) : null}
-          openSidebarMenuKey={model.state.openSidebarMenuKey} setOpenSidebarMenuKey={model.state.setOpenSidebarMenuKey}
-          projectPickerOptions={model.singleProjectMode ? (model.orderedPickerProjects ?? model.projectSections.map(({ project }) => project)).map((item) => ({
-            id: item.id, projectLabel: labelOf(item), projectDescription: descriptionOf(item.normalizedPath), projectIcon: item.icon,
-            projectColor: item.color, projectIconImage: item.iconImage, projectIconBackground: item.iconBackground,
-          })) : undefined}
-          onProjectSelect={model.singleProjectMode ? actions.setSingleProjectId : undefined}
-          onToggle={() => { if (!model.singleProjectMode) actions.toggleProject(project.id); }}
-          onNewSession={() => newSession()} onNewLead={view.isVSCode ? undefined : () => newSession(true)}
-          onNewWorktreeSession={() => { selectProject(project.id, false); actions.openNewWorktreeDialog({ id: project.id, path: project.normalizedPath }); }}
-          onManageWorktrees={() => actions.openWorktreesPage(project.id)} onManageSpaces={!view.isVSCode && actions.openSpacesPage ? () => actions.openSpacesPage?.(project.id) : undefined}
-          onOpenSourceBoard={actions.openProjectOnBoard ? () => actions.openProjectOnBoard?.(project.id) : undefined}
-          onNewFolder={() => {
-            if (!actions.createFolder) return;
-            if (row.collapsed) actions.toggleProject(project.id);
-            const folder = actions.createFolder(project.normalizedPath, t("sessions.sidebar.folders.newFolderTitle"));
-            model.groupProps.startFolderRename(project.normalizedPath, folder);
-          }} fileManager={actions.fileManager}
-          onOpenFolder={project.normalizedPath && actions.revealProjectFolder ? () => {
-            void actions.revealProjectFolder?.(project.normalizedPath).catch(() => toast.error(t("sidebarFilesTree.toast.revealFailed")));
-          } : undefined}
-          onRenameStart={() => actions.openProjectEditDialog(project.id)} onArchiveAll={() => void archiveAll(label, row.section.groups)}
-          onClose={() => actions.removeProject(project.id)} showCreateButtons
-        />;
-      }
-      case "group-header": {
-        const WorkRow = model.worktreeWorkRow ?? WorktreeWorkRow;
-        return model.isWorktreeWork?.(row.group) ? <WorkRow testID={rowId}
-          group={row.group} groupKey={row.groupKey} projectId={row.projectId} depth={row.depth} detailed={row.detailed} mixed={row.mixed}
-          inPinnedZone={model.isPinnedZoneRow?.(row.key) ?? false} collapsed={row.collapsed} empty={row.empty} alwaysShowActions={view.alwaysShowActions}
-          mobileVariant={mobile} onToggle={actions.group.onToggleCollapsedGroup} setSessionSwitcherOpen={actions.setSessionSwitcherOpen}
-        /> : <SessionGroupSection {...model.groupProps} {...actions.group} group={row.group} groupKey={row.groupKey} projectId={row.projectId}
-          isEmpty={row.empty} visibleSessionCount={model.state.visibleSessionCountByGroup.get(row.groupKey)} editingId={model.state.editingId}
-          openSidebarMenuKey={model.state.openSidebarMenuKey} setOpenSidebarMenuKey={model.state.setOpenSidebarMenuKey} renderBody={false}
-        />;
-      }
-      case "folder-header": {
-        const rename = model.groupProps.folderRename;
-        const renaming = rename?.folderId === row.folder.id && rename.scopeKey === row.scopeKey;
-        const project = row.mixed ? model.projectSections.find((section) => section.project.id === row.projectId)?.project : undefined;
-        return <DroppableFolderWrapper folderId={row.folder.id} scopeKey={row.scopeKey} ownerKey={row.ownerKey} disabled={!row.dropEnabled}>
-          {(droppableRef: (node: ViewRef | null) => void, dropTarget: boolean) => <SessionSidebarFolderItem
-            activityNodes={row.activityNodes} folder={row.folder} displayName={row.displayName} sessions={row.nodes} memberCount={row.memberCount} depth={row.depth}
-            projectLabel={project ? labelOf(project) : undefined} canExpand={!row.empty} isCollapsed={row.collapsed} onToggle={() => actions.toggleFolder?.(row.folder.id)}
-            onRename={(name: string) => actions.renameFolder?.(row.scopeKey, row.folder.id, name)} onDelete={() => {
-              if (row.archived) actions.deleteArchivedSessions?.(row.deleteSessions);
-              else if (!actions.confirmFolderDeletion) deleteFolder({ scopeKey: row.scopeKey, folderId: row.folder.id });
-              else folderDelete.set({ scopeKey: row.scopeKey, folderId: row.folder.id, folderName: row.folder.name, subFolderCount: row.subFolderCount, sessionCount: row.memberCount });
-            }} renderBody={false} groupDirectory={row.scopeDirectory ?? row.group.directory} projectId={row.projectId} mobileVariant={mobile}
-            alwaysShowActions={view.alwaysShowActions} isRenaming={renaming} renameDraft={renaming ? rename.draft : undefined}
-            onRenameDraftChange={model.groupProps.setFolderRenameDraft} onRenameSave={() => {
-              const name = rename?.draft.trim();
-              if (name) actions.renameFolder?.(row.scopeKey, row.folder.id, name);
-              model.groupProps.clearFolderRename();
-            }} onRenameCancel={model.groupProps.clearFolderRename} droppableRef={droppableRef} isDropTarget={dropTarget}
-            onNewSession={() => {
-              selectProject(row.projectId);
-              actions.openNewSessionDraft({ selectedProjectId: row.projectId, directoryOverride: row.scopeDirectory ?? row.group.directory, targetFolderId: row.folder.id, target: row.group.draftTarget });
-            }} archivedBucket={row.archived}
-          />}
-        </DroppableFolderWrapper>;
-      }
+      case "project-header": return projectHeader(() => row, preview);
+      case "group-header": return groupHeader(() => row);
+      case "folder-header": return folderHeader(() => row);
       case "session": return renderSession(() => row, model.groupProps);
       case "search-result": return <SidebarConversationRow {...(model.searchRow?.(row.result) ?? {})} result={row.result} context={row.context} search={model.search} />;
       case "search-archived-caption": return sticky(<SidebarSearchArchivedCaption />);

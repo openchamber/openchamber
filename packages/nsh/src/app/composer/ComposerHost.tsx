@@ -249,7 +249,7 @@ export function ComposerHost(props: ComposerHostProps) {
   const composerMode = signal<"normal" | "shell">("normal");
 
   // The draft's targets (draft-target-state.ts); the project root's branch and the target's changes come from git.
-  const { newDraft, target, current } = createDraftTargetState();
+  const { newDraft, target, current, refresh: refreshDraftTarget } = createDraftTargetState();
   const themeSystem = useHook(() => useContext(ThemeSystemContext));
   const theme = () => themeSystem()?.currentTheme ?? getDefaultTheme(colorScheme() === "dark");
   const targetDirectory = () => {
@@ -916,10 +916,10 @@ export function ComposerHost(props: ComposerHostProps) {
     }
     const directory = props.directory;
     if (directory === seeded) return;
-    const opening = seeded === null;
+    const before = seeded;
     seeded = directory;
     untracked(() => {
-      if (opening && draftHoldsTarget(useSessionUIStore.getState().newSessionDraft)) return;
+      if (draftHoldsTarget(useSessionUIStore.getState().newSessionDraft, before)) return;
       seedDraftDirectory(current(), directory);
     });
   });
@@ -999,9 +999,8 @@ export function ComposerHost(props: ComposerHostProps) {
       onDirectoryChange: (directory: string) => announce(selectDraftDirectory(current(), directory)),
       theme: theme(),
       projectDisplayLabel: getProjectDisplayLabel,
-      onCreateQuickWorktree: () => {
-        void createDraftQuickWorktree();
-      },
+      onRefreshTarget: refreshDraftTarget,
+      onCreateQuickWorktree: () => void createDraftQuickWorktree(),
       shortcuts: {
         projectPicker: shortcut("open_draft_project_picker"),
         worktreePicker: shortcut("open_draft_worktree_picker"),

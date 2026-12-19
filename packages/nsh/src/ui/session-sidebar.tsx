@@ -1,5 +1,5 @@
-import { effect, signal, Text, View } from "nsh";
-import type { InputRef } from "nsh";
+import { effect, signal, Text, untracked, View } from "nsh";
+import type { InputRef, JSX } from "nsh";
 
 import type { ContentSearchStatus } from "@/hooks/useConversationSearch";
 import type { ProjectEntry } from "@/lib/api/types";
@@ -54,7 +54,7 @@ type SidebarActions = Pick<CollectionActions, "setActiveProjectIdOnly" | "setSes
   openWorktreesPage: (id: string) => void;
   openSettings: () => void;
   closeMainSurfaces: () => void;
-  openWorktreeDraft: (path: string, preserveDirectoryOverride: true) => void;
+  openWorktreeDraft: (path: string, projectId?: string) => void;
   saveProject: (projectId: string, data: Parameters<Edit["onSave"]>[0]) => void;
 };
 
@@ -79,7 +79,10 @@ export type SessionSidebarProps = {
   actions?: Partial<SidebarActions>;
   search?: SearchState;
   header?: Pick<Header, "sessionDisplay" | "sectionsManagerOpen" | "openSectionsManager" | "closeSectionsManager" | "sectionsManager" | "canAddSidebarSection" | "editSection" | "hasUnreadSession" | "markAllSessionsViewed">;
-  worktreeDialog?: Omit<Worktree, "onWorktreeCreated">;
+  worktreeDialog?: Omit<Worktree, "onWorktreeCreated" | "onOpenChange"> & {
+    onOpenChange: (open: boolean, project?: Worktree["project"]) => void;
+    render?: (props: Worktree) => JSX.Element;
+  };
   update?: Omit<UpdateDialogProps, "open" | "onOpenChange"> & { available: boolean; checkForUpdates: () => Promise<UpdateCheck> };
   projectEdit?: Omit<Edit, "open" | "onOpenChange" | "project" | "onSave">;
   pinList?: Parameters<typeof NewPinListDialog>[0];
@@ -188,6 +191,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
   effect(() => !props.phone && visible() ? props.registerSearchEffects?.(searchInput, resetSearch) : undefined);
   effect(() => !isVSCode() && visible() ? props.registerShortcuts?.({ collapseAll, expandAll }) : undefined);
 
+  const WorktreeDialog = untracked(() => props.worktreeDialog?.render) ?? NewWorktreeDialog;
   const closeSwitcher = () => {
     if (mobile()) props.actions?.setSessionSwitcherOpen?.(false);
   };
@@ -195,8 +199,8 @@ export function SessionSidebar(props: SessionSidebarProps) {
     closeSwitcher();
     props.actions?.openSettings?.();
   };
-  const setWorktreeOpen = (open: boolean) => {
-    if (props.worktreeDialog) props.worktreeDialog.onOpenChange(open);
+  const setWorktreeOpen = (open: boolean, project?: Worktree["project"]) => {
+    if (props.worktreeDialog) props.worktreeDialog.onOpenChange(open, project);
     else localWorktreeOpen.set(open);
   };
   const openUpdate = async () => {
@@ -278,7 +282,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
         setActiveProjectIdOnly: props.actions?.setActiveProjectIdOnly ?? noop,
         setSessionSwitcherOpen: props.actions?.setSessionSwitcherOpen ?? noop,
         openNewSessionDraft: props.actions?.openNewSessionDraft ?? noop,
-        openNewWorktreeDialog: () => setWorktreeOpen(true),
+        openNewWorktreeDialog: (project: { id: string; path: string }) => setWorktreeOpen(true, project),
         openWorktreesPage: (id: string) => {
           closeSwitcher();
           props.actions?.openWorktreesPage?.(id);
@@ -341,6 +345,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
       }}
       <ProjectEditDialog
         {...props.projectEdit}
+        support={props.projectEdit?.support}
         open={editingProject() !== null}
         project={editingProject()}
         onOpenChange={(open: boolean) => { if (!open) editingProjectId.set(null); }}
@@ -349,14 +354,15 @@ export function SessionSidebar(props: SessionSidebarProps) {
           if (project) props.actions?.saveProject?.(project.id, data);
         }}
       />
-      <NewWorktreeDialog
+      <WorktreeDialog
         {...props.worktreeDialog}
+        project={props.worktreeDialog?.project}
         open={props.worktreeDialog?.open ?? localWorktreeOpen()}
-        onOpenChange={setWorktreeOpen}
-        onWorktreeCreated={(path: string) => {
+        onOpenChange={(open: boolean) => setWorktreeOpen(open)}
+        onWorktreeCreated={(path: string, project: { id: string }) => {
           props.actions?.closeMainSurfaces?.();
           closeSwitcher();
-          props.actions?.openWorktreeDraft?.(path, true);
+          props.actions?.openWorktreeDraft?.(path, project.id);
         }}
       />
       {props.pinList ? <NewPinListDialog {...props.pinList} /> : null}

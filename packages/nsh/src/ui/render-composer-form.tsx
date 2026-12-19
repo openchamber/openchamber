@@ -1,7 +1,8 @@
-import { cleanup, computed, effect, platform, safeAreaInsets, signal, Text, View, windowSize } from "nsh";
+import { cleanup, computed, effect, platform, safeAreaInsets, signal, Text, untracked, View, windowSize } from "nsh";
 import type { JSX, ViewProps, ViewRef } from "nsh";
 import { MAX_MOBILE_COMPOSER_LINES, MAX_VISIBLE_COMPOSER_LINES } from "@/components/chat/composer/input/composerInputLimits";
 
+import { liveProps } from "../app/live-props";
 import { t } from "../lib/i18n";
 import type { createMobileComposerShell, MobileComposerHolders } from "../mobile/composer-shell";
 import type { Attachment } from "./composer/attachments";
@@ -171,6 +172,7 @@ function ComposerForm(props: ComposerFormProps) {
   const canQueueFollowUp = () => !props.pendingFirstSend && props.hasContent && Boolean(props.sessionId)
     && !props.isBtwActive && !props.isPageWaiting && props.inputMode === "normal"
     && Boolean(props.sessionBusy || props.autoReviewRunning) && !props.localCommand;
+  const showsDraftTargets = computed(() => !props.mobileComment && Boolean(props.draftTargets));
   const canSend = () => props.canSend && !(props.draftTargets?.showSelectors && props.unavailableDraftMachine);
   const hideDocks = () => Boolean(props.newSessionDraftOpen || props.isBtwActive || props.isBtwPanelVisible || props.historySearchOpen);
   const radius = () => `${props.radius}px`;
@@ -221,7 +223,13 @@ function ComposerForm(props: ComposerFormProps) {
         )}
       </If>
       <View class={`relative mx-auto w-full overflow-visible ${expanded() ? "flex min-h-0 flex-1 flex-col" : ""}`} style={column()}>
-        {!props.mobileComment && props.draftTargets ? <ComposerDraftTargets {...props.draftTargets} isVSCode={props.isVSCode} isMobile={props.isMobile} testID={id("targets")} /> : null}
+        {() => {
+          let targets = showsDraftTargets() ? untracked(() => props.draftTargets) : undefined;
+          if (!targets) return null;
+          const first = targets;
+          const live = liveProps(() => (targets = props.draftTargets ?? targets) ?? first);
+          return <ComposerDraftTargets {...live} isVSCode={props.isVSCode} isMobile={props.isMobile} testID={id("targets")} />;
+        }}
         {() => {
           const session = selection();
           return session ? (

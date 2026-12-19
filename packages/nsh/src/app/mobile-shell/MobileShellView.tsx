@@ -37,6 +37,8 @@ import { SavedPlanView } from "../../ui/saved-plan-view";
 import { useKnowledgeOwner } from "../context-panel/surfaces";
 import { ReceivedPagePanel } from "../../ui/received-page-panel";
 import { ScheduledTasksView } from "../../ui/scheduled-tasks-dialog";
+import { ProjectPicker, WorktreeCreator } from "../projects/lazy-dialogs";
+import { MobileProjectEditHost } from "../projects/mobile-project-edit-host";
 import { SourceBoardHost } from "../shell/source-board";
 import { UsageStatsView } from "../../ui/usage-stats-view";
 import { ThemeBackdrop } from "../../ui/theme-backdrop";
@@ -273,6 +275,9 @@ export function MobileShellView(props: MobileShellViewProps) {
         canMarkAllRead={sessions.canMarkAllRead()} markAllRead={sessions.markAllRead} onSearchQueryChange={sessions.onSearchQueryChange}
         onListActive={sessions.onListActive} subscribeDirectoryRequest={sessions.subscribeDirectoryRequest}
         sidebarProps={sessions.sidebarProps()} listProps={sessions.listProps()}
+        renderProjectPicker={(picker) => <ProjectPicker {...picker} testID={id("add-project")} />}
+        renderWorktreeDialog={(dialog) => <WorktreeCreator {...dialog} testID={id("new-worktree")} />}
+        renderProjectEdit={(project, onClose) => <MobileProjectEditHost testID={id("project-edit")} project={project} onClose={onClose} />}
         renderDeleteWorktree={(target, onClose) => <MobileDeleteWorktreeHost testID={id("delete-worktree")} project={target.project} worktree={target.worktree} onClose={onClose} />} />
       {drawer()}
       {() => { const value = plan(); return value ? selectedPlan(value) : null; }}

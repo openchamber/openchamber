@@ -3,11 +3,12 @@ import type { ImageAsset, JSX } from "nsh";
 
 import type { DraftTargetProject } from "@/components/chat/composer/state/useDraftTarget";
 import { splitRelativePath } from "@/components/ui/commandPaletteMatches";
-import { isHexColor } from "@/lib/colorPresets";
+import { resolveProjectColor } from "@/lib/projectGlyphs";
 import type { Theme } from "@/types/theme";
 
 import { icons } from "./icons";
 import type { IconName } from "./icon";
+import { projectGlyph, ProjectPicture } from "./project-picture";
 
 export type ProjectIconProps = {
   project: DraftTargetProject;
@@ -31,11 +32,9 @@ export function ProjectIcon(props: ProjectIconProps) {
   const fallback = () => {
     const { project, projectIconName, projectIconColor } = props;
     const chat = project.kind === "chat";
-    const preset = project.icon ? projectIconName : null;
+    const preset = project.icon ? projectIconName ?? projectGlyph(project.icon) : null;
     const name = chat ? "chat-4" : preset ?? "folder";
-    const color = chat ? undefined : projectIconColor ?? (
-      project.color && isHexColor(project.color) ? project.color : undefined
-    );
+    const color = chat ? undefined : projectIconColor ?? resolveProjectColor(project.color) ?? undefined;
     return (
       <Image
         testID={project.iconImage ? undefined : props.testID}
@@ -58,7 +57,7 @@ export function ProjectIcon(props: ProjectIconProps) {
         class={`relative flex-row items-center justify-center overflow-hidden rounded-[3px] ${ICON_SIZE}`}
         style={{ backgroundColor: project.iconBackground || undefined }}
       >
-        {src ? <UploadedIcon src={src} fallback={fallback} /> : fallback()}
+        {src ? <UploadedIcon src={src} fallback={fallback} /> : <ProjectPicture project={project} fallback={fallback()} />}
       </View>
     );
   };

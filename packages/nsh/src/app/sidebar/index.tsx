@@ -6,6 +6,7 @@ import { closePinListRequest, createPinListWithSection, useSidebarSectionsUiStor
 import type { ProjectEntry } from "@/lib/api/types";
 import { normalizePath } from "@/lib/pathNormalization";
 import type { SearchScope } from "@/lib/search/omniQuery";
+import { useEnterpriseMode } from "@/stores/useEnterprisePolicyStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useLeadAvatarPicks } from "@/sync/lead-avatar-picks";
@@ -22,6 +23,8 @@ import { useHook } from "../../state/hooks/use-hook";
 import { shallow } from "../../state/zustand-shallow";
 import { LeadAppearanceHost, type LeadAppearanceRequest } from "../../ui/lead-appearance";
 import { SessionSidebar, type SessionSidebarProps } from "../../ui/session-sidebar";
+import { WorktreeCreator } from "../projects/lazy-dialogs";
+import { projectSettingsSupport } from "../projects/project-settings-support";
 import { sidebarActions } from "./actions";
 import type { DraftOptions } from "./actions";
 import { sidebarCollection, type SidebarProject } from "./collection";
@@ -66,6 +69,8 @@ export function SidebarScreen(props: SidebarScreenProps) {
   const activeProjectId = select(useProjectsStore, (state) => state.activeProjectId);
   const isSessionsLoading = select(useSessionUIStore, (state) => state.isLoading);
   const newWorktreeDialogOpen = select(useUIStore, (state) => state.isNewWorktreeDialogOpen);
+  const newWorktreeProject = select(useUIStore, (state) => state.newWorktreeDialogProject);
+  const enterpriseMode = useHook(() => useEnterpriseMode());
   const newFolderRequest = select(useNewFolderRequest, (state) => state.request);
 
   const native = signal<SidebarNative | null>(props.native ?? null);
@@ -180,8 +185,11 @@ export function SidebarScreen(props: SidebarScreenProps) {
         folder={{ request: newFolderRequest(), closeNewFolderRequest }}
         worktreeDialog={{
           open: newWorktreeDialogOpen(),
-          onOpenChange: (open: boolean) => useUIStore.getState().setNewWorktreeDialogOpen(open),
+          project: newWorktreeProject() ?? undefined,
+          onOpenChange: (open, project) => useUIStore.getState().setNewWorktreeDialogOpen(open, project),
+          render: (dialog) => <WorktreeCreator {...dialog} />,
         }}
+        projectEdit={{ support: projectSettingsSupport(enterpriseMode()) }}
         pinList={{
           pinListRequest: pinListRequest(),
           closePinListRequest,

@@ -1,5 +1,5 @@
-import { computed, effect, platform, Scroll, signal, Text, View } from "nsh";
-import type { InputRef, JSX, KeyEvent, ScrollRef } from "nsh";
+import { computed, effect, keymap, platform, Scroll, signal, Text, untracked, View } from "nsh";
+import type { InputRef, JSX, ScrollRef } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 
 import type { ExistingRepositorySummary } from "@/components/session/useExistingRepositorySummary";
@@ -52,72 +52,11 @@ import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel"
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
+import type { CloneRecovery, CloneSelection, DirectoryExplorerDialogProps } from "./directory-explorer-dialog.types";
 
-type OpenCodeProject = ReturnType<typeof useOpenCodeProjects>[number];
+export type * from "./directory-explorer-dialog.types";
 
 type PlaceIcon = "home" | "folder-6" | "git-branch" | "history";
-
-type CloneSelection = Parameters<typeof runGitClone>[0]["selection"];
-
-export type CloneRecovery = {
-  entry: GitActionRecovery | undefined;
-  blocked: boolean;
-  start: () => { onOperation: Parameters<typeof runGitClone>[0]["onOperation"]; finish: () => void } | null;
-  refresh: () => Promise<void>;
-  cancel: () => Promise<void>;
-};
-
-export type RunGitClone = (args: {
-  remoteUrl: string;
-  destinationPath: string;
-  gitIdentityId: string | undefined;
-  providerAccount: GitIdentityProfile["account"] | undefined;
-  selection: CloneSelection;
-  signal: AbortSignal;
-  onOperation: Parameters<typeof runGitClone>[0]["onOperation"];
-}) => Promise<{ status: "cloned" | "cancelled" | "setup-required" }>;
-
-export type FileSystemAccess = {
-  canRequestAccess: boolean;
-  requestAccess: (path: string) => Promise<{ success: boolean; path?: string; error?: string }>;
-  startAccessing: (path: string) => Promise<{ success: boolean; error?: string }>;
-};
-
-export type GitIdentities = {
-  profiles: GitIdentityProfile[];
-  globalIdentity: GitIdentityProfile | null;
-  defaultGitIdentityId: string | null;
-};
-
-export type DirectoryExplorerDialogProps = {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onProjectAdded?: (project: { id: string; path: string }) => void;
-  homeDirectory?: string;
-  resolveFilesystemHome?: () => Promise<string | null>;
-  isMobile?: boolean;
-  vscodeRuntime?: boolean;
-  openCodeProjects?: readonly OpenCodeProject[];
-  sourceControlIdentities?: readonly SourceControlIdentity[];
-  refreshAccounts?: () => void;
-  connectedAccountIds?: (identity: SourceControlIdentity) => string[] | null;
-  gitIdentities?: GitIdentities;
-  loadGitIdentities?: () => void;
-  existingRepository?: (directory: string, enabled: boolean) => ExistingRepositorySummary | null;
-  identityApplicability?: (identity: GitIdentityProfile, remote: RemoteTraits, instanceSshHosts: ReturnType<typeof instanceSshHostsFrom>) => IdentityApplicability;
-  applyIdentityToRepository?: (args: { directory: string; remoteName: string | null; identity: GitIdentityProfile }) => Promise<{ status: string; reason?: string }>;
-  cloneRecovery?: CloneRecovery;
-  runGitClone?: RunGitClone;
-  fileSystemAccess?: FileSystemAccess;
-  mobileAppActions?: { openChanges: () => void } | null;
-  directoryPickerLabel?: string;
-  submitModifierLabel?: string;
-  compareDirectoryNames?: (left: string, right: string) => number;
-  formatPathForDisplay?: (path: string, home: string) => string;
-  formatDirectoryName?: (path: string, home: string) => string;
-  formatProjectLabel?: (label: string) => string;
-  testID?: string;
-};
 
 type BrowseEntry = { name: string; path: string };
 
@@ -193,7 +132,7 @@ const PLACE_ICONS = {
 };
 
 export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
-  const runtimeKey = () => getRuntimeKey();
+  const runtimeKey = () => props.runtimeKey ?? getRuntimeKey();
   const isMobile = () => props.isMobile === true;
   const isVSCode = () => props.vscodeRuntime === true;
   const projects = select(useProjectsStore, (state) => state.projects);
@@ -453,11 +392,19 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
       (browseErrorReason() !== "os-permission" && browseErrorReason() !== "invalid-response" && browseErrorReason() !== "unknown")) &&
     (selectionPaths().length > 0 || (!isOpenCodeView() && !isAlreadyAdded() && Boolean(submitTarget())));
 
-  const existingRepository = () =>
-    props.existingRepository?.(
-      targetPath(),
-      props.open && view() === "folder" && !isVSCode() && !isAlreadyAdded() && !shouldCreateTarget() && selectionPaths().length === 0,
-    ) ?? null;
+  const readsRepository = computed(() =>
+    props.open && view() === "folder" && !isVSCode() && !isAlreadyAdded() && !shouldCreateTarget() && selectionPaths().length === 0,
+  );
+  const probedDirectory = computed(targetPath);
+  const probesClone = computed(() => props.open && isCloneMode());
+  effect(() => {
+    const probe = { directory: probedDirectory(), repository: readsRepository(), clone: probesClone() };
+    untracked(() => props.onProbeChange?.(probe));
+  });
+  const existingRepository = () => {
+    const summary = props.existingRepository;
+    return summary && readsRepository() && summary.directory === targetPath() ? summary : null;
+  };
   effect(() => {
     if (existingRepository() && !isVSCode()) props.refreshAccounts?.();
   });
@@ -709,23 +656,34 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
   };
 
   const spaceSelects = () => hasTrailingPathSeparator(resolvedQuery()) && !isCloneMode();
-  const handlePathKey = ({ key, modifiers }: KeyEvent) => {
-    if (pathComposing() || modifiers.altGraph) return;
-    const apple = platform.os === "macos" || platform.os === "ios";
-    const primary = apple ? modifiers.platform && !modifiers.control : modifiers.control && !modifiers.platform;
-    if (key === "ArrowUp" && primary) browseUp();
-    else if (key === "ArrowDown" || (key === "n" && modifiers.control && !modifiers.alt && !modifiers.platform)) moveHighlight(1);
-    else if (key === "ArrowUp" || (key === "p" && modifiers.control && !modifiers.alt && !modifiers.platform)) moveHighlight(-1);
-    else if (key === "Enter" && primary) void finalizeSelection(submitTarget());
-    else if (key === "Enter") {
-      const row = highlightedRow();
-      if (row && !isLoading()) browseToEntry(row);
-    } else if (key === " " && spaceSelects()) {
-      const row = highlightedRow();
-      if (canSelect() && row && !row.added) togglePathSelection(row.path);
-    }
+  const openHighlighted = () => {
+    const row = highlightedRow();
+    if (row && !isLoading()) browseToEntry(row);
   };
-  const pathKeys = ["ctrl+n", "ctrl+p", "up", "down", "mod+up", "enter", "mod+enter"] as const;
+  const toggleHighlighted = () => {
+    const row = highlightedRow();
+    if (canSelect() && row && !row.added) togglePathSelection(row.path);
+  };
+  const pathKeysActive = computed(() => props.open && pathFocused() && !pathComposing());
+  const primaryKey = platform.os === "macos" || platform.os === "ios" ? "mod" : "ctrl";
+  effect(() => {
+    if (!pathKeysActive()) return;
+    const down = () => moveHighlight(1);
+    const up = () => moveHighlight(-1);
+    return keymap.bind({ down, up, "ctrl+n": down, "ctrl+p": up }, { forFocus: true, when: "always", overFocused: true, repeat: true });
+  });
+  effect(() => {
+    if (!pathKeysActive()) return;
+    return keymap.bind({
+      enter: openHighlighted,
+      [`${primaryKey}+up`]: browseUp,
+      [`${primaryKey}+enter`]: () => void finalizeSelection(submitTarget()),
+    }, { forFocus: true, when: "always", overFocused: true });
+  });
+  effect(() => {
+    if (!pathKeysActive() || !spaceSelects()) return;
+    return keymap.bind("space", toggleHighlighted, { forFocus: true, when: "always", overFocused: true });
+  });
 
   const showHiddenToggle = () => (
     <Tooltip side="top" content={<Text>{t("directoryExplorerDialog.toggle.showHidden")}</Text>}>
@@ -759,7 +717,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
 
   const existingRepositoryIdentity = () => (view() === "folder" && existingRepository() ? renderIdentityPicker("max-w-48") : null);
 
-  const FIELD_CLASS = "h-8 flex-row items-center gap-0.5 rounded-md bg-surface-elevated px-0.5";
+  const FIELD_CLASS = "h-8 flex-row items-center gap-0.5 rounded-md bg-surface-elevated px-0.5 inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
   const FIELD_INPUT_CLASS = "min-w-0 flex-1 font-mono";
 
   const fieldsSection = () =>
@@ -822,8 +780,6 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
                 const next = normalizeSeparators(value);
                 query.set(next.includes("/") ? resolveBrowseQuery(next, browsedFolder()) : next);
               }}
-              captureKeys={pathComposing() ? "none" : spaceSelects() ? [...pathKeys, "space"] : pathKeys}
-              onKeyDown={handlePathKey}
               onCompositionChange={({ composing }) => pathComposing.set(composing)}
               onFocus={() => pathFocused.set(true)}
               onBlur={() => {
@@ -854,7 +810,7 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
           accessibilityLabel={t("directoryExplorerDialog.browse.selectForAdd")}
           accessibilityState={{ pressed: selected }}
           onPress={() => togglePathSelection(path)}
-          class={`flex shrink-0 text-muted-foreground transition-colors hover:text-foreground ${isMobile() ? "-my-3 -ms-2.5 px-2.5 py-3" : ""}`}
+          class={`shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-foreground ${isMobile() ? "h-11 w-9 -ms-2.5" : ""}`}
         >
           {selected ? <Icon name="checkbox" class="size-4 text-primary" /> : <Icon name="checkbox-blank" class="size-4" />}
         </View>

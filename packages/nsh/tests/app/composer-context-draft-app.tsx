@@ -288,7 +288,7 @@ const renderControls = () => (
     <Button testID="hold-repository" label="Hold repository check" onPress={() => { holdRepository = true; }} />
     <Button testID="resolve-repository" label="Finish repository check" onPress={() => finishRepository()} />
     <Button testID="start-worktree" label="Start Quick worktree" onPress={() => {
-      void createDraftQuickWorktree({
+      void createDraftQuickWorktree(null, {
         isRepository: async () => {
           if (!holdRepository) return true;
           holdRepository = false;

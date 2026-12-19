@@ -1,8 +1,9 @@
 import { computed, Image, signal, View } from "nsh";
 
-import { isHexColor } from "@/lib/colorPresets";
+import { resolveProjectColor } from "@/lib/projectGlyphs";
 
 import { icons, type IconName } from "./icons";
+import { projectGlyph, ProjectPicture } from "./project-picture";
 
 type MobileProjectIconProject = {
   id: string;
@@ -22,7 +23,7 @@ export type MobileProjectIconProps = {
 };
 
 export function resolveMobileProjectIconTint(projectColor: string | null | undefined, iconColor: string | null | undefined) {
-  return iconColor ?? (projectColor && isHexColor(projectColor) ? projectColor : null);
+  return iconColor ?? resolveProjectColor(projectColor) ?? null;
 }
 
 type ImageSource = { url: string; id: string; version: number };
@@ -58,14 +59,15 @@ export function MobileProjectIcon(props: MobileProjectIconProps) {
 
     const tint = resolveMobileProjectIconTint(props.project.color, props.iconColor);
     const size = medium ? "size-5" : "size-3.5";
-    return (
+    const glyph = (
       <Image
         testID={partId("glyph")}
-        src={icons[props.iconName ?? "folder-6"]}
+        src={icons[props.iconName ?? projectGlyph(props.project.icon) ?? "folder-6"]}
         class={`${size} shrink-0 tint-current text-muted-foreground`}
         style={{ tintColor: tint ?? undefined }}
       />
     );
+    return props.project.iconImage && !props.iconImageUrl ? <ProjectPicture project={props.project} fallback={glyph} /> : glyph;
   };
 
   return () => (props.size ?? "md") === "md" ? (

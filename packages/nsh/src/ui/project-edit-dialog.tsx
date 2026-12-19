@@ -11,12 +11,14 @@ import { useHook } from "../state/hooks/use-hook";
 import { Dialog, DialogContent } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { ProjectSettingsPanel } from "./project-settings-panel";
+import type { ProjectSettingsSupport } from "./project-settings-panel";
 
 export type ProjectEditDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   project: ProjectEntry | null;
   onSave: (data: ProjectIdentitySaveData) => void | Promise<void>;
+  support?: ProjectSettingsSupport;
   testID?: string;
 };
 
@@ -43,6 +45,7 @@ export function ProjectEditDialog(props: ProjectEditDialogProps) {
     if (!initialProject) return null;
     return (
       <ProjectSettingsPanel
+        {...props.support}
         frame="dialog"
         project={props.project ?? initialProject}
         onIdentitySave={props.onSave}

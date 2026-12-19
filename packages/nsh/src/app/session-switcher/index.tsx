@@ -29,6 +29,7 @@ import {
   toggleReasoningTraces,
 } from "@/lib/paletteCommands";
 import { restartOpenCodeWithFeedback } from "@/lib/restartOpenCode";
+import { machineProjectInView } from "@/lib/worktrees/machineProjectInView";
 import { GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS } from "@/hooks/useGlobalSessionsPolling";
 import { useSettingsRuntimeContext } from "@/hooks/useSettingsRuntimeContext";
 import { useTabletLayout } from "@/lib/device";
@@ -269,7 +270,7 @@ function paletteCommands(isMobile: boolean, overviewAvailable: boolean): Palette
       ui().setSessionSwitcherOpen(false);
       snapshot(useSessionUIStore).openNewSessionDraft();
     },
-    createWorktreeSession: createDraftQuickWorktree,
+    createWorktreeSession: () => createDraftQuickWorktree(machineProjectInView()),
     openNewWorktreeDialog,
     openOrToggleLeadDraft: () => openOrToggleLeadDraft(),
   }).flatMap(withIcon);

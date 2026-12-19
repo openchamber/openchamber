@@ -28,7 +28,7 @@ import { SourceBoardView } from "../../ui/source-board-view";
 import type { SourceBoardProps } from "../../ui/source-board-view";
 import { useSourceBoardBody } from "./source-board-body";
 import type { SourceBoardActiveInput } from "./source-board-body";
-import { SourceBoardWorktreeDialog } from "./source-board-worktree";
+import { NewWorktreeDialogHost } from "../worktrees/new-worktree-host";
 
 const openIntegrationsSettings = () => {
   const ui = useUIStore.getState();
@@ -190,7 +190,7 @@ export function SourceBoardHost(props: { open: boolean; mobile?: { sessionDirect
         onListWidthChange={(width) => useSourceBoardStore.getState().setListWidth(width)}
         onSearchRef={(ref) => { search = ref; }}
         onWorktreeCreated={(path) => useSessionUIStore.getState().openNewSessionDraft({ directoryOverride: path, preserveDirectoryOverride: true })}
-        renderWorktreeDialog={(dialogProps) => <SourceBoardWorktreeDialog {...dialogProps} />}
+        renderWorktreeDialog={(dialogProps) => <NewWorktreeDialogHost {...dialogProps} />}
         projects={scope().projects}
         project={scope().project}
         onSelectProject={(projectId) => {

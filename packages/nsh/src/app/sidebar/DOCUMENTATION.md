@@ -90,6 +90,17 @@ the bounded fallback releases the load for an empty or hidden sidebar.
   lineage, then `runSessionSubtreeAction` with its toasts and Undo.
   `collection.ts` also saves a dragged section or a project dragged inside a
   custom section (`saveSidebarSections`), as React's scroller does on drop.
+- `worktree-lists.ts` picks each project's worktrees. The native list shows until
+  the app's own discovery (`app/worktrees/worktree-topology.ts`) has published one;
+  from then on the published list wins, since it carries titles and pins and changes
+  as soon as a worktree is created or deleted.
+- `project-actions.ts` answers the project menu and the status rows as React's
+  `SessionProjectScroller` does: Archive all, Issues and PRs, Spaces, show in the
+  file manager (only when the server is this machine), folder access and trust.
+- Project, group, folder and chat rows in `ui/session-project-scroller.tsx` read their
+  row through an accessor (`liveRow`) and are never built again while their key stays.
+  The list changes on every session update; a rebuilt row takes its open menu, its
+  rename field and the pointer state with it.
 - `worktree-work.tsx` draws worktree, Space and machine works as React's
   `WorktreeWorkRow`, with `useWorktreeWork`, the tracker opener and the
   project's folders; `index.tsx` mounts the New folder dialog its menu asks

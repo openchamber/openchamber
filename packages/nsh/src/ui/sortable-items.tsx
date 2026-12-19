@@ -1,7 +1,8 @@
-import { Clipboard, Image, platform, signal, Text, View } from "nsh";
+import { Clipboard, computed, Image, platform, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { FileManager } from "@/lib/api/files-api";
+import { resolveProjectColor } from "@/lib/projectGlyphs";
 
 import { t, translate } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
@@ -11,6 +12,7 @@ import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { icons } from "./icons";
 import type { IconName } from "./icon";
+import { projectGlyph, ProjectPicture } from "./project-picture";
 import { SortableSidebarBlock } from "./sortable-sidebar-section";
 import type { SidebarBlockSortable } from "./sortable-sidebar-section";
 import { toast } from "./toast";
@@ -93,8 +95,8 @@ async function clipboardCopy(value: string): Promise<{ ok: boolean }> {
 function ProjectIcon(props: ProjectIdentityProps & ProjectIdentityResolvers & { hidden?: boolean; class?: string }) {
   return () => {
     if (props.hidden) return null;
-    const resolved = props.projectIcon ? props.resolveProjectIcon?.(props.projectIcon) ?? null : null;
-    const tint = props.resolveProjectColor?.(props.projectColor) ?? null;
+    const resolved = props.projectIcon ? props.resolveProjectIcon?.(props.projectIcon) ?? projectGlyph(props.projectIcon) : null;
+    const tint = (props.resolveProjectColor ?? resolveProjectColor)(props.projectColor) ?? null;
     const glyph = (extra: string) => (
       <Image
         src={icons[resolved ?? "folder"]}
@@ -110,7 +112,7 @@ function ProjectIcon(props: ProjectIdentityProps & ProjectIdentityResolvers & { 
         class={`size-3.5 items-center justify-center overflow-hidden rounded-[3px] ${props.class ?? ""}`}
         style={props.projectIconBackground ? { backgroundColor: props.projectIconBackground } : undefined}
       >
-        {src ? <Image src={src} accessibilityElementsHidden class="size-full" /> : glyph("")}
+        {src ? <Image src={src} accessibilityElementsHidden class="size-full" /> : <ProjectPicture project={{ id: props.id, iconImage: props.projectIconImage }} fallback={glyph("")} />}
       </View>
     );
   };
@@ -290,20 +292,17 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
     />
   );
 
-  return () => {
-    const create = props.showCreateButtons !== false;
-    const controls = !props.hideDirectoryControls;
-    const always = props.alwaysShowActions;
-    const showWorktreeAction = create && props.isRepo && controls && Boolean(props.onNewWorktreeSession);
-    const showMenuButton = controls && always;
-    const reserve = always ? (props.isRepo && controls ? "pe-20" : "pe-14") : "";
-    const coveredFade = !always && revealed() ? "opacity-0" : "";
-    const hoverAction = always || revealed() ? "opacity-100" : "opacity-0 pointer-events-none";
-    const isProjectPicker = Boolean(props.projectPickerOptions && props.onProjectSelect);
-    const directory = props.projectDirectory;
-    const onNewWorktreeSession = props.onNewWorktreeSession;
+  const create = () => props.showCreateButtons !== false;
+  const controls = () => !props.hideDirectoryControls;
+  const always = () => props.alwaysShowActions;
+  const coveredFade = () => (!always() && revealed() ? "opacity-0" : "");
+  const hoverAction = () => (always() || revealed() ? "opacity-100" : "opacity-0 pointer-events-none");
+  const reserve = () => (always() ? (props.isRepo && controls() ? "pe-20" : "pe-14") : "");
+  const isProjectPicker = computed(() => Boolean(props.projectPickerOptions && props.onProjectSelect));
+  const inBlock = computed(() => Boolean(props.sortable));
 
-    const toggleButton = isProjectPicker ? (
+  return () => {
+    const toggleButton = isProjectPicker() ? (
       <DropdownMenu
         testID={part(id, "picker")}
         align="start"
@@ -313,11 +312,11 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
             testID={part(id, "toggle")}
             role="button"
             accessibilityLabel={t("sessions.sidebar.project.selectAria", { project: props.projectLabel })}
-            class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-md ${reserve}`}
+            class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-md ${reserve()}`}
           >
             {identity({})}
-            <Icon name="arrow-down-s" class={`h-3.5 w-3.5 shrink-0 text-muted-foreground ${coveredFade}`} />
-            {directory ? <DirectoryActionIndicator directory={directory} class={`ms-auto ${coveredFade}`} /> : null}
+            <Icon name="arrow-down-s" class={`h-3.5 w-3.5 shrink-0 text-muted-foreground ${coveredFade()}`} />
+            {props.projectDirectory ? <DirectoryActionIndicator directory={props.projectDirectory} class={`ms-auto ${coveredFade()}`} /> : null}
           </View>
         }
       >
@@ -348,22 +347,22 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
           accessibilityLabel={props.projectLabel}
           accessibilityState={{ expanded: !props.isCollapsed }}
           onPress={() => props.onToggle()}
-          class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring ${reserve}`}
+          class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring ${reserve()}`}
         >
-          {identity({ isCollapsed: props.isCollapsed, alwaysShowActions: always, keepIconWithCollapse: props.mobileVariant })}
+          {identity({ isCollapsed: props.isCollapsed, alwaysShowActions: always(), keepIconWithCollapse: props.mobileVariant })}
           {props.folderMissing ? (
             <View
               testID={part(id, "folder-missing")}
               role="image"
               accessibilityLabel={t("sessions.sidebar.project.folderMissing")}
               tooltip={<Text>{t("sessions.sidebar.project.folderMissing")}</Text>}
-              class={`shrink-0 items-center text-status-warning ${coveredFade}`}
+              class={`shrink-0 items-center text-status-warning ${coveredFade()}`}
             >
               <Icon name="alert" class="h-3 w-3" />
             </View>
           ) : null}
-          {props.statusIndicator ? <View class={`ms-1 shrink-0 items-center ${coveredFade}`}>{props.statusIndicator}</View> : null}
-          {directory ? <DirectoryActionIndicator directory={directory} class={`ms-auto ${coveredFade}`} /> : null}
+          {props.statusIndicator ? <View class={`ms-1 shrink-0 items-center ${coveredFade()}`}>{props.statusIndicator}</View> : null}
+          {props.projectDirectory ? <DirectoryActionIndicator directory={props.projectDirectory} class={`ms-auto ${coveredFade()}`} /> : null}
         </View>
       </Tooltip>
     );
@@ -379,21 +378,21 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
       >
         <View class="relative flex-row items-center gap-1 py-1 ps-4 pe-3.5">
           {toggleButton}
-          <View class={`absolute inset-y-0 z-10 flex-row items-center gap-1 ${create ? "end-7" : "end-0.5"}`}>
-            {showWorktreeAction && onNewWorktreeSession ? (
+          <View class={`absolute inset-y-0 z-10 flex-row items-center gap-1 ${create() ? "end-7" : "end-0.5"}`}>
+            {create() && props.isRepo && controls() && props.onNewWorktreeSession ? (
               <Tooltip content={<Text>{t("sessions.sidebar.project.actions.newWorktreeEllipsis")}</Text>} side="bottom" sideOffset={4}>
                 <View
                   testID={part(id, "new-worktree")}
                   role="button"
                   accessibilityLabel={t("sessions.sidebar.project.actions.newWorktree")}
-                  onPress={() => onNewWorktreeSession()}
-                  class={`${ICON_BUTTON} ${hoverAction}`}
+                  onPress={() => props.onNewWorktreeSession?.()}
+                  class={`${ICON_BUTTON} ${hoverAction()}`}
                 >
                   <Icon name="worktree" class="h-3.5 w-3.5" />
                 </View>
               </Tooltip>
             ) : null}
-            {controls ? (
+            {controls() ? (
               <DropdownMenu
                 testID={part(id, "menu")}
                 open={isMenuOpen()}
@@ -405,7 +404,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
                     testID={part(id, "menu-button")}
                     role="button"
                     accessibilityLabel={t("sessions.sidebar.project.actions.projectMenu")}
-                    class={`${ICON_BUTTON} ${isMenuOpen() ? "opacity-100" : hoverAction} ${showMenuButton || props.mobileVariant ? "" : "hidden"}`}
+                    class={`${ICON_BUTTON} ${isMenuOpen() ? "opacity-100" : hoverAction()} ${(controls() && always()) || props.mobileVariant ? "" : "hidden"}`}
                   >
                     <Icon name="more-2" class="h-3 w-3" />
                   </View>
@@ -415,8 +414,8 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
               </DropdownMenu>
             ) : null}
           </View>
-          {create && props.onNewSession ? (
-            <NewSessionMenu testID={part(id, "add")} onNewSession={props.onNewSession} onNewLead={controls ? props.onNewLead : undefined}>
+          {create() && props.onNewSession ? (
+            <NewSessionMenu testID={part(id, "add")} onNewSession={props.onNewSession} onNewLead={controls() ? props.onNewLead : undefined}>
               <Tooltip
                 content={<Text>{props.isRepo ? t("sessions.sidebar.project.actions.newDraftSession") : t("sessions.sidebar.project.actions.newSession")}</Text>}
                 side="bottom"
@@ -427,7 +426,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
                   role="button"
                   accessibilityLabel={props.isRepo ? t("sessions.sidebar.project.actions.newDraftSession") : t("sessions.sidebar.project.actions.newSession")}
                   onPress={() => props.onNewSession()}
-                  class={`${ICON_BUTTON} ${hoverAction}`}
+                  class={`${ICON_BUTTON} ${hoverAction()}`}
                 >
                   <Icon name="add" class="h-4 w-4" />
                 </View>
@@ -455,13 +454,14 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
         {props.children}
       </>
     );
-    if (props.sortable) {
+    const sortable = untracked(() => props.sortable);
+    if (inBlock() && sortable) {
       return (
         <SortableSidebarBlock
           testID={id}
           class="relative"
           disabled={props.disabled === true}
-          sortable={props.sortable}
+          sortable={sortable}
           source={(element) => ({ id: props.id, type: "project", sortGroup: props.sortGroup ?? "projects", rowKey: `project:${props.id}:header`, element })}
         >
           {body}

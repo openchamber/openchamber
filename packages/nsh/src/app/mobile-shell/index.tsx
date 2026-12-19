@@ -9,6 +9,8 @@ import { panelContentDirectory } from "@/lib/spaces/space-creation-requests";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { draftSessionMetadata } from "@/sync/draft-session-metadata";
 
+import { followActiveProject } from "../projects/follow-active-project";
+import { useWorktreeTopology } from "../worktrees/worktree-topology";
 import { isLinkIdentifier, requestMessageFocus } from "../../chat/message-focus";
 import { parseDeepLink, sessionDeepLinkTarget } from "../../desktop/links";
 import { sessions as listed, status, transcript as live } from "../../sources/desktop-data";
@@ -69,6 +71,9 @@ export function MobileShell(props: MobileShellProps) {
     firstConnect = false;
     restore.begin();
   })));
+
+  followActiveProject();
+  useHook(() => useWorktreeTopology());
 
   const draftState = select(useSessionUIStore, (state) => state.newSessionDraft);
   const draft = () => Boolean(draftState()?.open);
@@ -141,7 +146,6 @@ export function MobileShell(props: MobileShellProps) {
         liveSessionTitle={draft() ? null : liveTitle()}
         onSessionsDrawerVisibilityChange={platform.os === "web" ? sessionsDrawerVisible.set : undefined}
         onSelectSession={openSession}
-        onProjectChange={(_id, path) => Data.switchProject(path || null)}
         settingsPages={SETTINGS_PAGE_REGISTRY}
         // Made again only when it switches between the draft and the chat, and the draft screen only
         // for a new draft: as in the test build's AppRoot, rebuilding on every draft or transcript

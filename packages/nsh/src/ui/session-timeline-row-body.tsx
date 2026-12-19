@@ -1,12 +1,14 @@
 import { computed, Image, signal, Text, untracked, View } from "nsh";
 import type { JSX, TextStyle, ViewStyle } from "nsh";
 
+import { resolveProjectColor } from "@/lib/projectGlyphs";
 import { rowPlaceIcon, type RowPlaceMark } from "@/components/session/sidebar/sessions/rowPlace";
 
 import { direction, getInlineStartSide } from "../lib/i18n";
 import { cx } from "./class-names";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
+import { projectGlyph, ProjectPicture } from "./project-picture";
 import { SidebarRowMarkTooltip as RowMarkTooltip } from "./sidebar-row-mark-tooltip";
 
 export type TimelineRowProject = {
@@ -149,8 +151,8 @@ function PlaceTooltipSlot(props: { mark: RowPlaceMark; class: string; testID?: s
 export function TimelineProjectIcon(props: TimelineProjectIconProps) {
   return () => {
     const { project, label } = props;
-    const iconName = props.iconName ?? null;
-    const iconColor = props.iconColor ?? null;
+    const iconName = props.iconName ?? projectGlyph(project.icon);
+    const iconColor = props.iconColor ?? resolveProjectColor(project.color) ?? null;
     const glyph = (
       <Image
         src={icons[iconName ?? "folder"]}
@@ -164,9 +166,10 @@ export function TimelineProjectIcon(props: TimelineProjectIconProps) {
       ? "h-3 w-3 shrink-0 flex-row items-center justify-center overflow-hidden rounded-[3px]"
       : "h-3 w-3 shrink-0 flex-row items-center justify-center";
     const markStyle = project.iconImage && project.iconBackground ? { backgroundColor: project.iconBackground } : undefined;
-    const content = project.iconImage && props.iconImageSrc
+    const image = props.iconImageSrc
       ? <Image src={props.iconImageSrc} class="h-full w-full" style={{ objectFit: "contain" }} />
-      : glyph;
+      : <ProjectPicture project={project} fallback={glyph} />;
+    const content = project.iconImage ? image : glyph;
     if (!label) {
       return <View testID={props.testID} class={markClass} style={markStyle}>{content}</View>;
     }

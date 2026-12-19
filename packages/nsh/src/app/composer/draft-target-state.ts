@@ -8,6 +8,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { t } from "../../lib/i18n";
 import { select, snapshot } from "../../state/bind";
 import { deriveDraftTarget, type DraftTarget, type DraftTargetInput } from "../draft/draft-target";
+import { draftTargetRefresh } from "./draft-target-refresh";
 
 const inputOf = (
   configured: { projects: DraftTargetInput["projects"]; activeProjectId: string | null },
@@ -30,5 +31,6 @@ export function createDraftTargetState() {
     { newSessionDraft: newDraft(), availableWorktreesByProject: worktrees() },
   )));
   const current = (): DraftTarget => deriveDraftTarget(inputOf(snapshot(useProjectsStore), snapshot(useSessionUIStore)));
-  return { newDraft, target, current };
+  const refresh = draftTargetRefresh(target, () => newDraft().open);
+  return { newDraft, target, current, refresh };
 }

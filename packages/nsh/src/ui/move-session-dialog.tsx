@@ -4,9 +4,9 @@ import { normalizePath } from "@/lib/pathNormalization";
 import type { Session } from "@/lib/opencode/model";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
+import { ProjectPicker } from "../app/projects/lazy-dialogs";
 import { t } from "../lib/i18n";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog/dialog";
-import { DirectoryExplorerDialog } from "./directory-explorer-dialog";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 
@@ -89,7 +89,7 @@ export function MoveSessionDialog(props: MoveSessionDialogProps) {
         </DialogContent>
       </Dialog>
       {choosingFolder() ? (
-        <DirectoryExplorerDialog
+        <ProjectPicker
           open
           onOpenChange={choosingFolder.set}
           onProjectAdded={(project: { path: string }) => {
