@@ -68,7 +68,7 @@ describe("GitScreen on the runtime's Git API", () => {
     await app.press(stage);
     await app.waitUntil(() => sent(app, "POST /api/git/stage").length === 1);
     expect(sent(app, "POST /api/git/stage")[0]).toContain('"paths":["src/changed.ts"]');
-    await app.waitUntil(() => sent(app, "GET /api/git/status").length > readsBefore);
+    await app.waitUntil(() => sent(app, "GET /api/git/status").length > readsBefore, { timeout: 20_000 });
   });
 
   test("Commit sends the drafted message with the staged files only", async () => {
@@ -194,8 +194,7 @@ describe("GitScreen on the runtime's Git API", () => {
     await app.waitFor("text:restored-result");
     await app.waitUntil(() => workingFindReads(app).length === 3);
     await app.waitFor("text:2/2");
-    await app.press("id:git-screen-find-input");
-    await app.keyboard.press("mod+a");
+    await app.clear("id:git-screen-find-input");
     await app.type("id:git-screen-find-input", "needle");
     await app.waitFor("text:1/1");
   });

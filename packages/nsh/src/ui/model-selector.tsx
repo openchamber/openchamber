@@ -67,7 +67,7 @@ export type ModelSelectorProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 
 const EFFORT_TONE_CLASS = {
   default: "text-muted-foreground",
@@ -296,7 +296,7 @@ export function ModelSelector(props: ModelSelectorProps) {
         class={cx(dropdownTriggerVariants({ size: "mobile" }), "max-w-full self-start", props.class)}
       >
         <DropdownTriggerEdges />
-        <View class="min-w-0 flex-row items-center gap-2">
+        <View class="min-w-0 shrink flex-row items-center gap-2">
           {displayReady() ? mark("h-3.5 w-3.5 shrink-0", "h-3.5 w-3.5 shrink-0", "h-3 w-3 text-muted-foreground") : (
             <>
               {pendingMark("h-3.5 w-3.5")}
@@ -304,7 +304,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             </>
           )}
           {displayReady() ? (
-            <Text testID={part(props.testID, "label")} class={cx(META, "truncate font-medium text-foreground")}>{triggerLabel()}</Text>
+            <Text testID={part(props.testID, "label")} class={cx(META, "min-w-0 shrink truncate font-medium text-foreground")}>{triggerLabel()}</Text>
           ) : null}
         </View>
         <Icon testID={part(props.testID, "chevron")} name="arrow-down-s" class="h-3 w-3 shrink-0 text-muted-foreground" />

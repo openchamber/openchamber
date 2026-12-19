@@ -1,5 +1,6 @@
 import { signal, Text, View } from "nsh";
 
+import { trackedRemote } from "@/components/views/git/gitPublishTargets";
 import type { GitPublishContext, GitPublishTargets } from "@/lib/boundGitNetworkOperation";
 import { effectiveRepositoryBinding } from "@/lib/source-control/types";
 
@@ -33,11 +34,11 @@ function RawValue(props: { value: string; placeholder: string }) {
 export function PublishDialog(props: PublishDialogProps) {
   const remotes = () => effectiveRepositoryBinding(props.context.bindingRead).remotes;
   const initialRemotes = remotes();
-  const trackedRemote = initialRemotes.find((remote) => props.context.status.tracking?.startsWith(`${remote.name}/`));
-  const pushRemote = signal(trackedRemote?.name ?? (initialRemotes.length === 1 ? initialRemotes[0].name : ""));
+  const tracked = trackedRemote(initialRemotes, props.context.status.tracking ?? "");
+  const pushRemote = signal(tracked?.name ?? (initialRemotes.length === 1 ? initialRemotes[0].name : ""));
   const pushBranch = signal(props.context.status.current);
-  const fetchRemote = signal(trackedRemote?.name ?? "");
-  const fetchBranch = signal(trackedRemote ? props.context.status.tracking?.slice(trackedRemote.name.length + 1) ?? "" : "");
+  const fetchRemote = signal(tracked?.name ?? "");
+  const fetchBranch = signal(tracked ? props.context.status.tracking?.slice(tracked.name.length + 1) ?? "" : "");
   const isSync = () => props.context.action === "sync";
   const remoteBranches = (name: string) => props.context.branches.all
     .filter((ref) => ref.startsWith(`remotes/${name}/`))

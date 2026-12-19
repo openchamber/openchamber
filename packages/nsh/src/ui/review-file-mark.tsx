@@ -4,6 +4,7 @@ import type { ChangeRequestReview } from "@/components/review/useChangeRequestRe
 import type { ReviewPerson } from "@/lib/source-control/types";
 
 import { t } from "../lib/i18n";
+import { ChangeReviewContext } from "./change-review";
 import { Icon } from "./icon";
 import { ReviewAvatar } from "./review-cards";
 import { TooltipContent } from "./tooltip";
@@ -17,9 +18,11 @@ export type ReviewFileMarkProps = {
 const MAX_AVATARS = 3;
 
 export function ReviewFileMark(props: ReviewFileMarkProps) {
-  const unavailable = () => props.review?.readFailed === true && !props.review.state;
+  const shared = ChangeReviewContext();
+  const review = () => props.review === undefined ? shared() : props.review;
+  const unavailable = () => review()?.readFailed === true && !review()?.state;
   const mark = computed(() => {
-    const state = props.review?.state;
+    const state = review()?.state;
     const path = props.path;
     const people = new Map<string, ReviewPerson | null>();
     let count = 0;

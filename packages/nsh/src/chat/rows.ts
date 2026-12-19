@@ -1,6 +1,7 @@
 import type { MessageShell, PartShell } from "openchamber-native";
 import { z } from "zod";
 
+import type { TurnChangedFile } from "@/components/chat/lib/turns/types";
 import { assistantErrorNotice } from "@/lib/messages/assistantError";
 
 import { readBackgroundShellIDFromMetadata } from "@/lib/opencode/background-shell";
@@ -64,7 +65,7 @@ export type Row =
       agent: string;
       durationMs: number | null;
       error: { text: string; responseBody?: string } | null;
-      changedPaths: string[];
+      changedFiles: TurnChangedFile[];
     };
 
 export type Summary = ActivityCounts;
@@ -344,7 +345,7 @@ export function turnRows(
       agent: last.agent?.trim() ?? "",
       durationMs: turnDurationMs(turn, last),
       error: turnError(last),
-      changedPaths: summarizeChanges(items.flatMap(({ part }) => (part?.kind === "tool" ? [part] : [])), states).paths,
+      changedFiles: summarizeChanges(items.flatMap(({ part }) => (part?.kind === "tool" ? [part] : [])), states).files,
     });
   }
   return rows;

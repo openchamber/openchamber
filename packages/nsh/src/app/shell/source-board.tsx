@@ -138,7 +138,7 @@ function SourceBoardActiveBinding(props: {
   return null;
 }
 
-export function SourceBoardHost(props: { open: boolean; mobile?: { sessionDirectory: string | null; onLeave: () => void; onClose: () => void } }) {
+export function SourceBoardHost(props: { open: boolean; mobile?: { sessionDirectory: string | null; onLeave: () => void; onClose: () => void; openChanges: () => void } }) {
   const scope = useHook(() => {
     useBoardRevalidation(props.open);
     return useSourceBoardScope(props.mobile?.sessionDirectory ?? null, Boolean(props.mobile && props.open));
@@ -150,12 +150,16 @@ export function SourceBoardHost(props: { open: boolean; mobile?: { sessionDirect
   let search: InputRef | undefined;
   const focusSearch = () => { if (props.open) search?.focus(); };
   const celebrate = (volleys: number) => triggerFireworks({ kind: "merge", volleys });
+  const openMobileChanges = () => {
+    props.mobile?.onLeave();
+    props.mobile?.openChanges();
+  };
   const inputs = computed<SourceBoardActiveInput[]>(() => {
     const current = scope();
     const { tab, directory, allRepositories, containerId } = current;
     if (!tab) return [];
     const scopeKey = `${tab}:${tab === "repository" ? `${allRepositories ? "all:" : ""}${directory}` : containerId ?? ""}`;
-    return [{ scope: current, tab, scopeKey, repositoryKind: repositoryKind(), isMobile: Boolean(props.mobile), onScreen: props.open, focusSearch, celebrate }];
+    return [{ scope: current, tab, scopeKey, repositoryKind: repositoryKind(), isMobile: Boolean(props.mobile), openMobileChanges: props.mobile && openMobileChanges, onScreen: props.open, focusSearch, celebrate }];
   });
   const activeBoard = computed(() => {
     const read = active();

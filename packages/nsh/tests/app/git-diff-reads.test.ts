@@ -27,9 +27,9 @@ const reader = (diffs: (contextLines: number | undefined) => string, calls: stri
   };
   return localDiffReader(() => git, () => undefined);
 };
-const request = (options: { contextMode?: "patch" | "full"; hunkEligible?: boolean; staged?: boolean } = {}) => {
-  const { contextMode = "patch", hunkEligible = true, staged = false } = options;
-  return { directory: DIRECTORY, file: FILE, staged, contextMode, contextLines: contextMode === "full" ? 10000 : 3, hunkEligible, contentRevision: 0 };
+const request = (options: { contextMode?: "patch" | "full"; hunkEligible?: boolean; staged?: boolean; knownPatch?: { patch: string } } = {}) => {
+  const { contextMode = "patch", hunkEligible = true, staged = false, knownPatch = null } = options;
+  return { directory: DIRECTORY, file: FILE, staged, contextMode, contextLines: contextMode === "full" ? 10000 : 3, hunkEligible, contentRevision: 0, knownPatch };
 };
 
 describe("the Git panel's local diff reads", () => {
@@ -56,6 +56,20 @@ describe("the Git panel's local diff reads", () => {
     expect(result.data).toMatchObject({ contextMode: "full", patch: whole("a") });
     expect(result.data.fileDiff?.isPartial).toBe(false);
     expect(result.hunks?.patchAt(1)).toBe(`${header("a")}${SECOND}`);
+  });
+
+  test("a patch the row already read is not read again: the whole file takes one read, going back takes none", async () => {
+    const calls: string[] = [];
+    const read = reader((lines) => lines === 3 ? NORMAL : whole("a"), calls);
+    const knownPatch = { patch: NORMAL };
+    const full = await read(request({ contextMode: "full", knownPatch }), signal);
+    if ("failure" in full) throw new Error("the read failed");
+    expect(calls).toEqual([`${DIRECTORY}:src/a.ts:false:10000:src/old.ts`]);
+    expect(full.hunks?.patchAt(1)).toBe(`${header("a")}${SECOND}`);
+    const back = await read(request({ knownPatch }), signal);
+    if ("failure" in back) throw new Error("the read failed");
+    expect(calls.length).toBe(1);
+    expect(back.data).toMatchObject({ contextMode: "patch", patch: NORMAL });
   });
 
   test("a file that changed between the two reads is refused, not given hunks of another version", async () => {

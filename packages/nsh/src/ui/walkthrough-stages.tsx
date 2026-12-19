@@ -42,7 +42,7 @@ export function WalkthroughStages(props: WalkthroughStagesProps) {
                 <View testID={id("pending")} class="size-1.5 rounded-full bg-surface-muted" />
               )}
             </View>
-            <Text class={`min-w-0 shrink text-start text-[12.5px] leading-[18px] antialiased ${textColor()}`}>
+            <Text class={`min-w-0 shrink text-start text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] antialiased ${textColor()}`}>
               {t(label)}
             </Text>
           </View>

@@ -136,8 +136,8 @@ export function MobileDiffDetail(props: MobileDiffDetailProps) {
       return (
         <View testID={part(props.testID, "error")} class="flex h-full items-center justify-center px-6">
           <View class="flex max-w-sm flex-col items-center gap-3">
-            <Text class="text-center text-[13.5px] leading-[20px] font-semibold text-foreground">{t("mobile.changes.diffDetail.loadFailed")}</Text>
-            <Text class="text-center text-[12.5px] leading-[18px] text-muted-foreground">{props.error}</Text>
+            <Text class="text-center text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-semibold text-foreground">{t("mobile.changes.diffDetail.loadFailed")}</Text>
+            <Text class="text-center text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground">{props.error}</Text>
             <Button testID={part(props.testID, "retry")} size="sm" variant="outline" onPress={() => props.onRetry?.()} label={t("diffView.actions.retry")} />
           </View>
         </View>
@@ -223,7 +223,7 @@ export function MobileDiffDetail(props: MobileDiffDetailProps) {
               </Text>
             ) : null}
             {location() && props.subtitle ? (
-              <Text accessibilityElementsHidden class="shrink-0 text-[12px] leading-[17px] text-muted-foreground opacity-60">
+              <Text accessibilityElementsHidden class="shrink-0 text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground opacity-60">
                 ·
               </Text>
             ) : null}

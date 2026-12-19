@@ -181,7 +181,7 @@ export function Transcript(props: {
     };
   };
   const follow = createEndFollow({
-    read: readEnd,
+    read: (replyKey) => readEnd(replyKey).catch(() => null),
     scrollTo: (offset) => list?.scrollToOffset({ offset, animated: false }),
     scrollToEnd: () => list?.scrollToEnd({ animated: false }),
     streamingReply: () => untracked(store.rows).findLast((row) => row.kind === "text" && row.live)?.key ?? null,
@@ -578,6 +578,7 @@ export function Transcript(props: {
               </Each>
             )}</If>
             <If when={asFooter(row())}>{(r) => <FooterRow row={r} directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
+              turn={() => ({ sessionId: store.session()?.id ?? null, turnId: store.rows().at(-1)?.turnId === r().turnId ? undefined : r().turnId })}
               actions={props.renderActions?.(r, () => hovered()?.kind === "answer" && hovered()?.turn === r().turnId)} />}</If>
           </View>
         </View>

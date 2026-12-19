@@ -1,4 +1,4 @@
-import { effect, keymap, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, keymap, signal, Text, untracked, View, windowSize } from "nsh";
 import type { InputRef } from "nsh";
 import { Input } from "nsh/base";
 
@@ -71,9 +71,10 @@ export function DiffFindBar(props: DiffFindBarProps) {
   const inputRef = signal<InputRef | null>(null);
   const focused = signal(false);
   const composing = signal(false);
+  const focusRequest = computed(() => props.focusNonce ?? 0);
   effect(() => {
     const input = inputRef();
-    if (input && (props.focusNonce ?? 0) > 0) {
+    if (input && focusRequest() > 0) {
       input.focus();
       input.setSelection(0, untracked(() => props.query.length));
     }

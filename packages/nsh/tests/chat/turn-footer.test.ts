@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 import type { MessageShell, PartShell } from "openchamber-native";
 
+import { summarizeChanges } from "../../src/chat/activity-summary";
 import { splitTurns, turnRows } from "../../src/chat/rows";
 import type { Row } from "../../src/chat/rows";
 import { formatTurnDuration } from "../../src/lib/timeFormat";
@@ -48,10 +49,13 @@ test("a reply without its own variant takes the turn's first one", () => {
   expect(row?.variant).toBe("max");
 });
 
-test("a turn that ended in an error, or has no prompt, shows no duration", () => {
+test("a turn that ended in an error shows no duration", () => {
   expect(footer([prompt("u1", 0), reply("a1", { completed: undefined, finish: "error", error: JSON.stringify({ type: "UnknownError", message: "boom" }) })]))
     .toMatchObject({ durationMs: null, timestamp: 1_000 });
-  expect(footer([reply("a1", {})])?.durationMs).toBeNull();
+});
+
+test("a reply with no prompt before it belongs to no turn and has no footer, as in React", () => {
+  expect(footer([reply("a1", {})])).toBeUndefined();
 });
 
 test("a failed reply without text shows its error and the provider response", () => {
@@ -71,4 +75,16 @@ test("the footer names the model as the catalog does, and a model with variants 
   expect(turnFooterModel(catalog, "anthropic", "claude-sonnet-5-5", null)).toEqual({ name: "Claude Sonnet 5.5", variant: "Default" });
   expect(turnFooterModel(catalog, "anthropic", "claude-haiku-5-5", "high")).toEqual({ name: "Claude Haiku 5.5", variant: undefined });
   expect(turnFooterModel(catalog, "other", "my-custom-model", null).variant).toBeUndefined();
+});
+
+test("a changed file counts its edits across the turn, and shows no counts when one edit does not say", () => {
+  const edit = (id: string): PartShell => ({ ...text("a1"), id, kind: "tool", tool: "edit", status: "completed" });
+  const files = new Map(Object.entries({
+    one: [{ file: "src/a.ts", additions: 2, deletions: 1 }],
+    two: [{ file: "src/a.ts", additions: 3, deletions: 0 }, { file: "src/b.ts" }],
+  }));
+  const states = (id: string) => JSON.stringify({ metadata: { files: files.get(id) } });
+  expect(summarizeChanges([edit("one"), edit("two")], states).files).toEqual([
+    { file: "src/a.ts", additions: 5, deletions: 1 }, { file: "src/b.ts" },
+  ]);
 });

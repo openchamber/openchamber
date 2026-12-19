@@ -5,9 +5,9 @@ import { useSourceControlProviderRegistry } from "@/lib/source-control/providers
 import { useSourceControlAuthStore } from "@/stores/useSourceControlAuthStore";
 import { refreshTrackers } from "@/stores/useTrackerAuthStore";
 
-export function refreshIntegrationRegistries(runtimeEpoch: () => number): void {
+export function refreshIntegrationRegistries(connection: () => number | string | null): void {
   effect(() => {
-    runtimeEpoch();
+    if (connection() === null) return;
     untracked(() => {
       const apis = getRegisteredRuntimeAPIs();
       if (apis?.sourceControl) {

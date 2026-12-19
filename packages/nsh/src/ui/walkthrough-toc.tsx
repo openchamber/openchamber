@@ -1,6 +1,6 @@
 import { computed, effect, signal, Text, View } from "nsh";
 import type { ViewRef } from "nsh";
-import { summarizeHunkFiles } from "@/lib/walkthrough/model";
+import { summarizeHunkFiles, walkthroughFileIdentity } from "@/lib/walkthrough/model";
 import type { WalkthroughStopView, WalkthroughView } from "@/lib/walkthrough/model";
 import type { WalkthroughChapterIcon } from "@/lib/walkthrough/types";
 
@@ -32,9 +32,9 @@ const CHAPTER_ICONS = {
   gear: "settings-3",
 } satisfies Record<WalkthroughChapterIcon, IconName>;
 
-const MICRO = "text-[12px] leading-[17px]";
-const META = "text-[12.5px] leading-[18px]";
-const UI_LABEL = "text-[13.5px] leading-[20px]";
+const MICRO = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const UI_LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 
 function TocStop(props: {
   stopView: WalkthroughStopView;
@@ -49,7 +49,7 @@ function TocStop(props: {
   const files = computed(() => summarizeHunkFiles(props.stopView.hunks));
   const allReviewed = () => {
     const list = files();
-    return list.length > 0 && Boolean(props.reviewedPaths) && list.every((file) => props.reviewedPaths?.has(file.path));
+    return list.length > 0 && props.stopView.hunks.every((hunk) => props.reviewedPaths?.has(walkthroughFileIdentity(hunk)));
   };
   const done = () => allReviewed() || props.isVisited;
   const node = signal<ViewRef | null>(null);

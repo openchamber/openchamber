@@ -45,12 +45,14 @@ export function useGitFind(
       setReveal((before) => ({ scopeKey, match: { key: filePath.slice(prefix.length), nonce: (before?.match.nonce ?? 0) + 1 }, mounted }));
     },
   });
-  const { registerViewer, openOnWord, claimFind } = surface;
+  const { registerViewer, openOnWord, claimFind, scrollToLocation } = surface;
   return {
     bar: { find, focusNonce: surface.focusNonce, onOpen: () => claimFind("surface") },
     reveal: visible && find.isOpen && reveal?.scopeKey === scopeKey
       && find.currentMatch?.filePath === `${prefix}${reveal.match.key}` ? reveal : null,
     registerViewer: useCallback((key: string, viewer: PierreDiffViewerHandle | null) => registerViewer(`${prefix}${key}`, viewer), [prefix, registerViewer]),
+    claimFind,
+    scrollToLocation: useCallback((target: Parameters<typeof scrollToLocation>[0]) => scrollToLocation({ ...target, filePath: `${prefix}${target.filePath}` }), [prefix, scrollToLocation]),
     openOnWord: useCallback((key: string, request: DiffFindWordRequest) => openOnWord(`${prefix}${key}`, request), [openOnWord, prefix]),
     onFullContextChange: useCallback((key: string, full: boolean) => setFullContext((previous) => {
       const scoped = `${prefix}${key}`;

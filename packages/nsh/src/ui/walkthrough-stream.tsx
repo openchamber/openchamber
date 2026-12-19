@@ -1,16 +1,18 @@
 import { cleanup, computed, effect, Image, signal, Text, untracked, View } from "nsh";
-import type { Bounds, ScrollEvent, ViewRef } from "nsh";
+import type { Bounds, JSX, ScrollEvent, ViewRef } from "nsh";
 
 import { stopElementId } from "@/components/views/walkthrough/stopElementId";
 import type { DiffFindWordRequest, PierreDiffViewerHandle } from "@/components/views/PierreDiffViewer";
 import type { WalkthroughFindRevealRequest } from "@/components/views/walkthrough/useWalkthroughFind";
 import type { DiffCommentOrigin } from "@/lib/diffCommentOrigin";
-import { groupHunksByFile, summarizeHunkFiles } from "@/lib/walkthrough/model";
+import { groupHunksByFile, hasReadableName, walkthroughFileIdentity } from "@/lib/walkthrough/model";
 import type { WalkthroughStopView, WalkthroughView } from "@/lib/walkthrough/model";
 import type { WalkthroughHunk } from "@/lib/walkthrough/types";
 import type { ChangeRequestReview } from "@/components/review/useChangeRequestReview";
+import { diffDraftFileKey } from "@/stores/useInlineCommentDraftStore";
 
 import { t } from "../lib/i18n";
+import { ChangeReviewContext } from "./change-review";
 import { ChangedPathLabel } from "./changed-path-label";
 import { cx } from "./class-names";
 import { FileReviewedButton } from "./file-reviewed-button";
@@ -19,6 +21,7 @@ import { icons } from "./icons";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip } from "./tooltip";
 import { useWholeFileComment } from "./use-whole-file-comment";
+import { WalkthroughFileKeyContext } from "./walkthrough-comment-file";
 import { WalkthroughHunkRun } from "./walkthrough-hunk-run";
 import { WholeFileCommentButton } from "./whole-file-comment-button";
 
@@ -31,6 +34,7 @@ export interface WalkthroughStreamProps {
   renderSideBySide: boolean;
   wrapLines: boolean;
   commentOrigin?: DiffCommentOrigin;
+  commentDirectory?: string;
   changeRequestReview?: ChangeRequestReview | null;
   summary?: string;
   revealRequest?: WalkthroughFindRevealRequest | null;
@@ -47,9 +51,9 @@ export interface WalkthroughStreamProps {
 }
 
 const UNCOVERED_STOP_ID = "__uncovered__";
-const LABEL = "text-[13.5px] leading-[20px]";
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 const EMPTY_STOPS: ReadonlySet<string> = new Set();
 const EMPTY_OVERRIDES: ReadonlyMap<string, { path: string; expanded: boolean }> = new Map();
 const part = (root: string | undefined, name: string) => root ? `${root}-${name}` : undefined;
@@ -93,7 +97,7 @@ function StopHeader(props: {
           <View class={cx("h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5", MICRO, allReviewed() ? "bg-status-success/15 text-status-success" : "bg-tile-inset text-muted-foreground")}>
             {allReviewed() ? <Image src={icons.check} class="size-3 tint-current" accessibilityElementsHidden /> : <Text>{String(props.stopView.position)}</Text>}
           </View>
-          <Text role="header" accessibilityLevel={3} class={cx("min-w-0 truncate text-[14px] leading-[20px] font-semibold", allReviewed() ? "text-muted-foreground" : "text-foreground")}>{stop().title}</Text>
+          <Text role="header" accessibilityLevel={3} class={cx("min-w-0 truncate text-[14px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-semibold", allReviewed() ? "text-muted-foreground" : "text-foreground")}>{stop().title}</Text>
         </View>
         {stop().importance !== "normal" ? (
           <Tooltip
@@ -158,7 +162,6 @@ function FileRun(props: {
   const comment = useWholeFileComment({
     get fileLabel() { return props.run.path; },
     get origin() { return props.stream.commentOrigin; },
-    get review() { return props.stream.changeRequestReview; },
   });
   return (
     <View testID={props.testID}>
@@ -203,6 +206,21 @@ function FileRun(props: {
   );
 }
 
+function FileCommentScope(props: { hunk: WalkthroughHunk; directory?: string; review?: ChangeRequestReview | null; children: JSX.Element }) {
+  const readable = () => hasReadableName(props.hunk);
+  const fileKey = () => {
+    const { directory, hunk } = props;
+    return directory && (hunk.fileKey !== undefined || !hunk.path.includes("\\"))
+      ? diffDraftFileKey(directory, readable() ? hunk.path : hunk.fileKey ?? hunk.path, readable())
+      : null;
+  };
+  return (
+    <WalkthroughFileKeyContext.Provider value={fileKey}>
+      <ChangeReviewContext.Provider value={() => readable() ? props.review ?? null : null}>{props.children}</ChangeReviewContext.Provider>
+    </WalkthroughFileKeyContext.Provider>
+  );
+}
+
 export function WalkthroughStream(props: WalkthroughStreamProps) {
   const uncoveredOpen = signal(false);
   const local = signal({
@@ -242,10 +260,12 @@ export function WalkthroughStream(props: WalkthroughStreamProps) {
     if (files.size !== state.files.size) local.set({ ...state, files });
     props.onToggleFileReviewed?.(path);
   };
+  let revealed: { request: WalkthroughStreamProps["revealRequest"]; walkthrough: WalkthroughStreamProps["view"]["walkthrough"] } | null = null;
   effect(() => {
     const request = props.revealRequest;
-    void props.view.walkthrough;
-    if (!request) return;
+    const walkthrough = props.view.walkthrough;
+    if (!request || (revealed?.request === request && revealed.walkthrough === walkthrough)) return;
+    revealed = { request, walkthrough };
     untracked(() => {
       if (request.stopId === UNCOVERED_STOP_ID) uncoveredOpen.set(true);
       else expandStop(request.stopId);
@@ -297,30 +317,31 @@ export function WalkthroughStream(props: WalkthroughStreamProps) {
 
   const uncovered = computed(() => groupHunksByFile(props.view.uncoveredHunks));
   const uncoveredCount = () => props.unreviewedOnly
-    ? uncovered().reduce((count, run) => props.reviewedPaths?.has(run.path) ? count : count + run.hunks.length, 0)
+    ? uncovered().reduce((count, run) => props.reviewedPaths?.has(run.identity) ? count : count + run.hunks.length, 0)
     : props.view.uncoveredHunks.length;
-  const routine = computed(() => new Map(props.view.walkthrough.routine?.map(({ path, note }) => [path, note])));
   const runs = (id: string, entries: ReturnType<typeof groupHunksByFile>, testID?: string) => entries.map((run, index) => {
     const runKey = `${id}::${index}::${run.hunks.map((hunk) => hunk.id).join(",")}`;
-    const reviewed = () => props.reviewedPaths?.has(run.path) ?? false;
+    const reviewed = computed(() => props.reviewedPaths?.has(run.identity) ?? false);
+    const hidden = computed(() => props.unreviewedOnly === true && reviewed());
     const expanded = () => current().files.get(runKey)?.expanded ?? !reviewed();
-    const note = id === UNCOVERED_STOP_ID && entries.findIndex((entry) => entry.path === run.path) === index;
-    return () => props.unreviewedOnly && reviewed() ? null : (
-      <FileRun
+    const note = id === UNCOVERED_STOP_ID && entries.findIndex((entry) => entry.identity === run.identity) === index;
+    return () => hidden() ? null : (
+      <FileCommentScope hunk={run.hunks[0]} directory={props.commentDirectory} review={props.changeRequestReview}><FileRun
         stream={props}
         run={run}
         runKey={runKey}
         reviewed={reviewed()}
         expanded={expanded()}
-        note={note ? routine().get(run.path) : undefined}
-        onExpand={() => overrideFile(runKey, run.path, !expanded())}
-        onReview={props.onToggleFileReviewed ? () => toggleReview(run.path) : undefined}
+        note={note ? props.view.routineNotes?.get(run.identity) : undefined}
+        onExpand={() => overrideFile(runKey, run.identity, !expanded())}
+        onReview={props.onToggleFileReviewed ? () => toggleReview(run.identity) : undefined}
         testID={part(testID, `file-${index}`)}
-      />
+      /></FileCommentScope>
     );
   });
 
   return (
+    <ChangeReviewContext.Provider value={() => props.changeRequestReview ?? null}>
     <View testID={props.testID} class="min-h-0 flex-1" onWheel={release} onTouchStartCapture={release} onKeyDown={release}>
       <ScrollableOverlay
         outerClass="min-h-0 flex-1"
@@ -333,10 +354,10 @@ export function WalkthroughStream(props: WalkthroughStreamProps) {
         {props.view.stops.map((stopView) => {
           const id = stopView.stop.id;
           const testID = part(props.testID, stopElementId(id));
-          const files = summarizeHunkFiles(stopView.hunks);
+          const files = [...new Set(stopView.hunks.map(walkthroughFileIdentity))];
           const entries = groupHunksByFile(stopView.hunks);
-          const collapsed = () => collapsedStops().has(id);
-          const reviewedCount = () => files.reduce((count, file) => count + Number(props.reviewedPaths?.has(file.path) ?? false), 0);
+          const collapsed = computed(() => collapsedStops().has(id));
+          const reviewedCount = () => files.reduce((count, file) => count + Number(props.reviewedPaths?.has(file) ?? false), 0);
           return (
             <View
               testID={testID}
@@ -374,5 +395,6 @@ export function WalkthroughStream(props: WalkthroughStreamProps) {
         ) : null}
       </ScrollableOverlay>
     </View>
+    </ChangeReviewContext.Provider>
   );
 }

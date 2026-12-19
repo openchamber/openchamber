@@ -11,6 +11,7 @@ import { STAGED_ORIGIN, WORKING_ORIGIN } from "@/components/views/git/workingCom
 import type { DiffData } from "@/components/views/diffView/types";
 import type { GitStatus } from "@/lib/api/types";
 import type { ProjectRepository } from "@/lib/projectRepositories";
+import { captureRuntimeInstance } from "@/lib/runtime-switch";
 
 import { focusedField } from "../host/focus";
 import { t, translate } from "../lib/i18n";
@@ -28,6 +29,7 @@ import { dialogOpen } from "./dialog/open-dialogs";
 import { GitDiffFindBar } from "./git-diff-find-bar";
 import { GitSidebarColumn } from "./git-sidebar-column";
 import { Icon } from "./icon";
+import { liveProps, whileShown } from "./live-props";
 import { MultiFileDiffEntry } from "./multi-file-diff-entry";
 import type { MultiFileDiffEntryProps } from "./multi-file-diff-entry";
 import { RepositoryListEnd, RepositoryRow } from "./repository-rows";
@@ -99,6 +101,7 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
   let pending: string | null = null;
   let focusedRequest: UnifiedWorkingChangesBodyProps["focusRequest"] = null;
   let wantedRequest: UnifiedWorkingChangesBodyProps["focusRequest"] = null;
+  let foundRequest: UnifiedWorkingChangesBodyProps["findRequest"];
   const id = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
   const confirmation = useConfirmDialog({ cancel: t("dialog.common.actions.cancel") }, id("confirm"));
   const isReviewed = (entry: WorkingEntry) => props.isReviewed?.(entry) ?? false;
@@ -148,17 +151,23 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
     return byDirectory;
   };
   const revertAll = async (paths = revertPaths()) => {
-    for (const [repository, files] of paths) await props.onRevertAll(repository, Array.from(files));
+    const { onRevertAll } = props;
+    const isCurrentVisit = captureRuntimeInstance();
+    for (const [repository, files] of paths) {
+      if (!isCurrentVisit()) return;
+      await onRevertAll(repository, Array.from(files));
+    }
   };
   const requestRevertAll = async () => {
     const paths = revertPaths();
     const count = Array.from(paths.values()).reduce((size, entries) => size + entries.size, 0);
     if (!count) return;
+    const isCurrentVisit = captureRuntimeInstance();
     const active = props.repositories?.active;
     const message = active
       ? t(count === 1 ? "gitView.repositories.revertAllInDescriptionSingle" : "gitView.repositories.revertAllInDescriptionPlural", { count, name: active.label })
       : t(count === 1 ? "gitView.changes.revertAllDescriptionSingle" : "gitView.changes.revertAllDescriptionPlural", { count });
-    if (await confirmation.confirm({ title: t("gitView.changes.revertAllDialogTitle"), message, action: t("gitView.changes.revertAll"), destructive: true })) {
+    if (await confirmation.confirm({ title: t("gitView.changes.revertAllDialogTitle"), message, action: t("gitView.changes.revertAll"), destructive: true }) && isCurrentVisit()) {
       await revertAll(paths);
     }
   };
@@ -275,7 +284,8 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
   });
   effect(() => {
     const request = props.findRequest;
-    if (!request || !props.visible) return;
+    if (!request || !props.visible || foundRequest === request) return;
+    foundRequest = request;
     untracked(() => {
       const { repository, section, path } = request.entry;
       const group = props.groups.find((candidate) => candidate.repository === repository && candidate.section === section);
@@ -358,50 +368,62 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
     ? `${group.repository.slice(props.projectRoot.length + 1)}/${path}`
     : undefined;
   const editorOpening = (group: WorkingChangesGroup, path: string) => props.openingEditor?.repository === group.repository && props.openingEditor.path === path;
-  const renderRepository = (row: ProjectRepository, index: number, groups: WorkingChangesGroup[]) => {
-    const unstaged = props.groups.find((group) => group.repository === row.directory && !staged(group) && group.entries.length > 0);
-    const shown = new Set(groups.flatMap((group) => group.entries.map((entry) => entry.path)));
+  const renderRepository = (row: () => ProjectRepository, index: () => number, groups: () => WorkingChangesGroup[]) => {
+    const unstaged = computed(() => props.groups.find((group) => group.repository === row().directory && !staged(group) && group.entries.length > 0));
+    const shownCount = () => new Set(groups().flatMap((group) => group.entries.map((entry) => entry.path))).size;
     return (
       <RepositoryRow
-        testID={id(`repo-${index}`)} repository={row} shownCount={shown.size}
-        expanded={!collapsedRepositories().has(row.directory)} follows={index > 0}
-        onToggle={() => collapsedRepositories.update((before) => toggle(before, row.directory))}
-        onActivate={props.repositories?.onActivate ?? noop}
-        onStageAll={unstaged ? () => unstaged.onActionAll(unstaged.entries.map((entry) => entry.path)) : undefined}
+        testID={id(`repo-${index()}`)} repository={row()} shownCount={shownCount()}
+        expanded={!collapsedRepositories().has(row().directory)} follows={index() > 0}
+        onToggle={() => collapsedRepositories.update((before) => toggle(before, row().directory))}
+        onActivate={(directory: string) => props.repositories?.onActivate(directory)}
+        onStageAll={unstaged() ? () => {
+          const group = unstaged();
+          group?.onActionAll(group.entries.map((entry) => entry.path));
+        } : undefined}
       />
     );
   };
-  const renderGroup = (group: WorkingChangesGroup, nested: boolean) => {
-    const closed = collapsedGroups().has(group.id);
+  const renderGroup = (group: () => WorkingChangesGroup, nested: () => boolean) => {
+    const groupId = untracked(group).id;
+    const closed = () => collapsedGroups().has(groupId);
     return (
-      <View class={`select-none flex-row items-center gap-1.5 ${nested ? "h-7 ps-5 pe-2.5" : "h-8 px-2.5"}`}>
-        <StageActionButton symbol={group.actionSymbol} label={group.actionAllLabel} tooltip={group.actionAllLabel} onClick={() => group.onActionAll(group.entries.map((file) => file.path))} />
-        <View testID={id(`${group.id}-group`)} role="button" accessibilityLabel={group.title} accessibilityState={{ expanded: !closed }}
+      <View class={`select-none flex-row items-center gap-1.5 ${nested() ? "h-7 ps-5 pe-2.5" : "h-8 px-2.5"}`}>
+        <StageActionButton symbol={group().actionSymbol} label={group().actionAllLabel} tooltip={group().actionAllLabel} onClick={() => group().onActionAll(group().entries.map((file) => file.path))} />
+        <View testID={id(`${groupId}-group`)} role="button" accessibilityLabel={group().title} accessibilityState={{ expanded: !closed() }}
           class="min-w-0 flex-row items-center gap-1.5 rounded px-1 py-0.5 hover:bg-interactive-hover focus-visible:bg-interactive-hover"
-          onPress={() => collapsedGroups.update((before) => toggle(before, group.id))}>
-          <Text class={nested ? `${MICRO} font-medium text-muted-foreground` : "text-[13.5px] leading-[20px] font-semibold text-foreground"}>{group.title}</Text>
-          <Text class={`${MICRO} tabular-nums text-muted-foreground`}>{new NumberFormat().format(group.entries.length)}</Text>
-          <Icon name={closed ? "arrow-right-s" : "arrow-down-s"} class="size-3.5 text-muted-foreground" />
+          onPress={() => collapsedGroups.update((before) => toggle(before, groupId))}>
+          <Text class={nested() ? `${MICRO} font-medium text-muted-foreground` : "text-[13.5px] leading-[20px] font-semibold text-foreground"}>{group().title}</Text>
+          <Text class={`${MICRO} tabular-nums text-muted-foreground`}>{new NumberFormat().format(group().entries.length)}</Text>
+          <Icon name={closed() ? "arrow-right-s" : "arrow-down-s"} class="size-3.5 text-muted-foreground" />
         </View>
       </View>
     );
   };
-  const renderRow = (group: WorkingChangesGroup, file: StatusFile, near: boolean) => {
-    const entry = entryOf(group, file.path);
+  const shownFile = (group: () => WorkingChangesGroup, file: () => StatusFile) => computed(
+    () => toWorkingFileEntry(file(), group().statsScope, props.diffStatsOf(group().repository)),
+    { equals: (before, next) => JSON.stringify(before) === JSON.stringify(next) },
+  );
+  const renderRow = (group: () => WorkingChangesGroup, file: () => StatusFile, near: boolean) => {
+    const entry = untracked(() => entryOf(group(), file().path));
+    const { id: groupId, repository } = untracked(group);
+    const { path } = entry;
     const key = workingEntryKey(entry);
-    const expanded = props.expandedKeys.has(key);
+    const expanded = () => props.expandedKeys.has(key);
+    const fileEntry = shownFile(group, file);
     return (
-      <Each of={[key]}>{() => <WorkingChangeRow testID={id(key)} groupId={group.id} staged={staged(group)}
-        file={toWorkingFileEntry(file, group.statsScope, props.diffStatsOf(group.repository))}
-        directory={group.repository} commentLabel={commentLabel(group, file.path)}
-        visible={expanded && props.visible} layout={props.getLayoutForFile(file.path)} wrapLines={props.diffWrapLines}
-        hideWhitespace={props.diffHideWhitespace} isExpanded={expanded} awaitsLineCounts={props.linesOwed?.has(group.repository) ?? false}
-        isOpeningInEditor={editorOpening(group, file.path)} contentRevision={props.contentRevisionOf(group.repository, file.path)}
-        isReviewed={isReviewed(entry)} actionSymbol={group.actionSymbol} actionLabel={group.getActionLabel(file.path)}
-        showRevert={group.showRevertActions !== false} isReverting={group.reverting?.paths.has(file.path) ?? false}
-        registerSectionRef={(path: string, node: ViewRef | null) => register(sectionEntryKey(group.id, path), node)}
-        observeRow={props.observeRow ?? (ownObserver() ? observeRows() : undefined)} initiallyNear={near} actions={rowActions} {...props.entryActions?.(entry)}
-      />}</Each>
+      <WorkingChangeRow testID={id(key)} groupId={groupId} staged={staged(group())}
+        file={fileEntry()}
+        directory={repository} commentLabel={commentLabel(group(), path)}
+        visible={expanded() && props.visible} layout={props.getLayoutForFile(path)} wrapLines={props.diffWrapLines}
+        hideWhitespace={props.diffHideWhitespace} isExpanded={expanded()} awaitsLineCounts={props.linesOwed?.has(repository) ?? false}
+        isOpeningInEditor={editorOpening(group(), path)} contentRevision={props.contentRevisionOf(repository, path)}
+        isReviewed={isReviewed(entry)} actionSymbol={group().actionSymbol} actionLabel={group().getActionLabel(path)}
+        showRevert={group().showRevertActions !== false} isReverting={group().reverting?.paths.has(path) ?? false}
+        registerSectionRef={(_path: string, node: ViewRef | null) => register(sectionEntryKey(groupId, path), node)}
+        observeRow={props.observeRow ?? (ownObserver() ? observeRows() : undefined)} initiallyNear={near} actions={rowActions}
+        {...liveProps<FileActions>(() => props.entryActions?.(entry) ?? {})}
+      />
     );
   };
   const renderRevertAll = () => {
@@ -417,98 +439,113 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
       </View>
     );
   };
-  const renderWideEntry = (group: WorkingChangesGroup, file: StatusFile) => {
-    const entry = entryOf(group, file.path);
-    const reverting = group.reverting?.paths.has(file.path) ?? false;
-    const act = props.repositories?.onAction;
+  const renderWideEntry = (group: () => WorkingChangesGroup, file: () => StatusFile) => {
+    const entry = untracked(() => entryOf(group(), file().path));
+    const { repository } = untracked(group);
+    const { path } = entry;
+    const reverting = () => group().reverting?.paths.has(path) ?? false;
+    const fileEntry = shownFile(group, file);
+    const revert = () => (
+      <Tooltip side="top" content={<Text>{t("gitView.changes.revertFileConfirm")}</Text>}>
+        <Button testID={id("wide-revert")} size="icon" variant="ghost" disabled={reverting()} class="size-6 shrink-0 rounded text-muted-foreground hover:bg-interactive-hover hover:text-status-error"
+          accessibilityLabel={t("gitView.changes.revertFileAria", { path })} onPress={() => void requestRevertFile(group(), path)}>
+          {reverting() ? <Spinner class="size-3.5" /> : <Icon name="arrow-go-back" class="size-3.5" />}
+        </Button>
+      </Tooltip>
+    );
     return (
-      <Each of={[workingEntryKey(entry)]}>{() => <MultiFileDiffEntry testID={id("wide-entry")} visible={props.visible} directory={group.repository}
-        file={toWorkingFileEntry(file, group.statsScope, props.diffStatsOf(group.repository))}
-        layout={props.getLayoutForFile(file.path)} wrapLines={props.diffWrapLines} hideWhitespace={props.diffHideWhitespace}
-        isSelected={false} isExpanded isMounted={(props.settledWide ?? props.isWide) && !props.linesOwed?.has(group.repository)} singleFile
+      <MultiFileDiffEntry testID={id("wide-entry")} visible={props.visible} directory={repository}
+        file={fileEntry()}
+        layout={props.getLayoutForFile(path)} wrapLines={props.diffWrapLines} hideWhitespace={props.diffHideWhitespace}
+        isSelected={false} isExpanded isMounted={(props.settledWide ?? props.isWide) && !props.linesOwed?.has(repository)} singleFile
         onSelect={noop} onExpandedChange={noop} registerSectionRef={noop} showOpenInEditorAction
-        isOpeningInEditor={editorOpening(group, file.path)}
-        onOpenInEditor={(path: string, data: DiffData | null) => props.onOpenInEditor(group.repository, path, data, staged(group))}
-        staged={staged(group)} commentOrigin={staged(group) ? STAGED_ORIGIN : WORKING_ORIGIN} commentLabel={commentLabel(group, file.path)}
-        hunkActionsEnabled onHunkAction={act ? (_path: string, action: Parameters<RepositoryListing["onAction"]>[1]) => act(group.repository, action) : undefined}
-        contentRevision={props.contentRevisionOf(group.repository, file.path)} isReviewed={isReviewed(entry)}
+        isOpeningInEditor={editorOpening(group(), path)}
+        onOpenInEditor={(_path: string, data: DiffData | null) => props.onOpenInEditor(repository, path, data, staged(group()))}
+        staged={staged(group())} commentOrigin={staged(group()) ? STAGED_ORIGIN : WORKING_ORIGIN} commentLabel={commentLabel(group(), path)}
+        hunkActionsEnabled onHunkAction={props.repositories ? (_path: string, action: Parameters<RepositoryListing["onAction"]>[1]) => props.repositories?.onAction(repository, action) : undefined}
+        contentRevision={props.contentRevisionOf(repository, path)} isReviewed={isReviewed(entry)}
         onToggleReviewed={(_path: string, data: DiffData | null) => mark(entry, data)}
-        {...props.entryActions?.(entry)}
+        {...liveProps<FileActions>(() => props.entryActions?.(entry) ?? {})}
         trailingAction={(
-          <StageActionButton symbol={group.actionSymbol} label={group.getActionLabel(file.path)}
-            tooltip={t(group.actionSymbol === "+" ? "contextTooltips.git.stageFile" : "contextTooltips.git.unstageFile")}
-            onClick={() => group.onActionFile(file.path)} />
+          <StageActionButton symbol={group().actionSymbol} label={group().getActionLabel(path)}
+            tooltip={t(group().actionSymbol === "+" ? "contextTooltips.git.stageFile" : "contextTooltips.git.unstageFile")}
+            onClick={() => group().onActionFile(path)} />
         )}
-        extraFileActions={group.showRevertActions !== false ? (
-          <Tooltip side="top" content={<Text>{t("gitView.changes.revertFileConfirm")}</Text>}>
-            <Button testID={id("wide-revert")} size="icon" variant="ghost" disabled={reverting} class="size-6 shrink-0 rounded text-muted-foreground hover:bg-interactive-hover hover:text-status-error"
-              accessibilityLabel={t("gitView.changes.revertFileAria", { path: file.path })} onPress={() => void requestRevertFile(group, file.path)}>
-              {reverting ? <Spinner class="size-3.5" /> : <Icon name="arrow-go-back" class="size-3.5" />}
-            </Button>
-          </Tooltip>
-        ) : null}
-      />}</Each>
+        extraFileActions={group().showRevertActions !== false ? revert() : null}
+      />
     );
   };
-  const allReviewed = () => props.unreviewedOnly && visibleGroups().length === 0;
+  const allReviewed = computed(() => props.unreviewedOnly && visibleGroups().length === 0);
+  const hasListing = computed(() => Boolean(props.repositories));
   const reviewedNote = (listed = false) => (
     <View testID={id("all-reviewed")} class={listed ? "px-6 py-6" : "flex-1 items-center justify-center px-6"}>
       <Text class={`${META} text-center text-muted-foreground`}>{t("diffView.reviewed.allReviewed")}</Text>
     </View>
   );
-  const renderWide = () => {
+  const wideGroups = computed<ChangesGroupConfig[]>(() => visibleGroups().map((group) => ({
+    ...group,
+    onViewDiff: (path: string) => props.onSelectEntry(entryOf(group, path)),
+    review: { isReviewed: (path: string) => isReviewed(entryOf(group, path)), onToggle: (path: string) => mark(entryOf(group, path), null) },
+  })));
+  const wideRepositoryRows = computed(() => {
     const listing = props.repositories;
-    const selection = resolvedSelection();
-    const groups = visibleGroups();
-    const activeGroup = selection ? groups.find((group) => group.repository === selection.repository && group.section === selection.section) : undefined;
-    const activeFile = activeGroup?.entries.find((file) => file.path === selection?.path);
+    if (!listing) return undefined;
     const before = new Map<string, ChangesPanelExtraRow[]>();
     let after: ChangesPanelExtraRow[] = [];
-    if (listing) {
-      blocks().forEach((block, index) => {
-        if (block.row) after.push({ key: `repository:${block.repository}`, node: renderRepository(block.row, index, block.groups) });
-        const first = block.groups[0];
-        if (first) {
-          before.set(first.id, after);
-          after = [];
-        }
-      });
-      after.push({ key: "repositories-end", node: <RepositoryListEnd listing={listing} testID={id("repositories-end")} /> });
-    }
-    const sidebarGroups = groups.map((group) => ({
-      ...group,
-      onViewDiff: (path: string) => props.onSelectEntry(entryOf(group, path)),
-      review: { isReviewed: (path: string) => isReviewed(entryOf(group, path)), onToggle: (path: string) => mark(entryOf(group, path), null) },
-    }));
-    return (
-      <View testID={id("wide")} class="min-h-0 flex-1 flex-row overflow-hidden" accessibilityState={{ busy: props.hasPendingIndexMutation }}>
-        <GitSidebarColumn>
-          <View class="min-h-0 flex-1 overflow-hidden ps-1.5 pt-1">
-            <ChangesPanel
-              testID={id("sidebar")} groups={sidebarGroups} hiddenGroups={new Set(groups.filter((group) => collapsedRepositories().has(group.repository)).map((group) => group.id))}
-              rowsBefore={listing ? before : undefined} rowsAfter={listing ? after : undefined}
-              revertIn={listing ? listing.active : undefined} diffStats={props.diffStatsOf(props.activeRepository ?? props.scopeDirectory)}
-              revertingPaths={emptySet} isRevertingAll={isRevertingAll()}
-              onRevertAll={props.unreviewedOnly ? undefined : () => revertAll()}
-              onRevertDirectory={(paths: string[], group: ChangesGroupConfig) => props.onRevertDirectory(group.repository ?? props.scopeDirectory, paths)}
-              memoryKey={`changes:${props.runtimeKey ?? ""}:${props.scopeDirectory}`} memoryReady
-              selectedKey={selection ? workingEntryKey(selection) : null} alwaysTree nestedInRepositories={Boolean(listing)}
-              headerBackgroundClassName="bg-oc-panel-card" scrollSurface="var(--background)" changesTree={props.changesTree}
-            />
-          </View>
-          <View class="shrink-0 border-t border-edge-muted bg-oc-panel-card px-3">{props.commitSlot}</View>
-        </GitSidebarColumn>
-        <View class="min-w-0 flex-1 flex-col overflow-hidden bg-oc-panel-card">
-          {activeGroup && activeFile ? <ScrollableOverlay outerClass="flex-1 min-h-0" disableHorizontal>{renderWideEntry(activeGroup, activeFile)}</ScrollableOverlay> : allReviewed() ? reviewedNote() : null}
-        </View>
-      </View>
-    );
+    blocks().forEach((block, index) => {
+      const { row } = block;
+      if (row) after.push({ key: `repository:${block.repository}`, node: renderRepository(() => row, () => index, () => block.groups) });
+      const first = block.groups[0];
+      if (first) {
+        before.set(first.id, after);
+        after = [];
+      }
+    });
+    after.push({ key: "repositories-end", node: <RepositoryListEnd listing={listing} testID={id("repositories-end")} /> });
+    return { before, after };
+  });
+  const wideShown = computed(() => {
+    const selection = resolvedSelection();
+    const group = selection ? visibleGroups().find((item) => item.repository === selection.repository && item.section === selection.section) : undefined;
+    const file = group?.entries.find((item) => item.path === selection?.path);
+    return group && file ? { group, file } : null;
+  });
+  const wideKey = computed(() => {
+    const shown = wideShown();
+    return shown ? workingEntryKey(entryOf(shown.group, shown.file.path)) : null;
+  });
+  const wideEntry = () => {
+    const shown = wideKey() === null ? null : untracked(wideShown);
+    if (!shown) return allReviewed() ? reviewedNote() : null;
+    const current = whileShown(shown, wideShown);
+    return <ScrollableOverlay outerClass="flex-1 min-h-0" disableHorizontal>{renderWideEntry(() => current().group, () => current().file)}</ScrollableOverlay>;
   };
-  const renderNarrow = () => {
-    const listing = props.repositories;
+  const renderWide = () => (
+    <View testID={id("wide")} class="min-h-0 flex-1 flex-row overflow-hidden" accessibilityState={{ busy: props.hasPendingIndexMutation }}>
+      <GitSidebarColumn>
+        <View class="min-h-0 flex-1 overflow-hidden ps-1.5 pt-1">
+          <ChangesPanel
+            testID={id("sidebar")} groups={wideGroups()} hiddenGroups={new Set(visibleGroups().filter((group) => collapsedRepositories().has(group.repository)).map((group) => group.id))}
+            rowsBefore={wideRepositoryRows()?.before} rowsAfter={wideRepositoryRows()?.after}
+            revertIn={props.repositories?.active} diffStats={props.diffStatsOf(props.activeRepository ?? props.scopeDirectory)}
+            revertingPaths={emptySet} isRevertingAll={isRevertingAll()}
+            onRevertAll={props.unreviewedOnly ? undefined : () => revertAll()}
+            onRevertDirectory={(paths: string[], group: ChangesGroupConfig) => props.onRevertDirectory(group.repository ?? props.scopeDirectory, paths)}
+            memoryKey={`changes:${props.runtimeKey ?? ""}:${props.scopeDirectory}`} memoryReady
+            selectedKey={wideKey()} alwaysTree nestedInRepositories={hasListing()}
+            headerBackgroundClassName="bg-oc-panel-card" scrollSurface="var(--background)" changesTree={props.changesTree}
+          />
+        </View>
+        <View class="shrink-0 border-t border-edge-muted bg-oc-panel-card px-3">{props.commitSlot}</View>
+      </GitSidebarColumn>
+      <View class="min-w-0 flex-1 flex-col overflow-hidden bg-oc-panel-card">{wideEntry}</View>
+    </View>
+  );
+  const narrowBlocks = computed(() => {
     const groups = visibleGroups();
+    const listing = hasListing();
     const stagedRepositories = new Set(groups.filter(staged).map((group) => group.repository));
-    const noHeader = (group: WorkingChangesGroup) => Boolean(listing) && !staged(group) && !stagedRepositories.has(group.repository);
+    const noHeader = (group: WorkingChangesGroup) => listing && !staged(group) && !stagedRepositories.has(group.repository);
     const hidden = (group: WorkingChangesGroup) => collapsedRepositories().has(group.repository) || (!noHeader(group) && collapsedGroups().has(group.id));
     let rowCount = 0;
     let minimum = 0;
@@ -521,46 +558,76 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
     }
     const limit = Math.max(props.rowLimit ?? rowCount, minimum);
     let shown = 0;
-    return (
-      <View testID={id("narrow")} class="min-h-0 flex-1 flex-col overflow-hidden" accessibilityState={{ busy: props.hasPendingIndexMutation }}>
-        {allReviewed() && !listing ? reviewedNote() : (
-          <ScrollableOverlay testID={id("scroll")} ref={scroller.set} outerClass="min-h-0 flex-1" class="pb-3" disableHorizontal onScroll={onScroll}>
-            <View onLayout={onContentLayout}>
-              <View class="h-1" accessibilityElementsHidden />
-              {blocks().map((block, index) => (
-                <View>
-                  {block.row ? <View class="px-2.5">{renderRepository(block.row, index, block.groups)}</View> : null}
-                  {collapsedRepositories().has(block.repository) ? null : block.groups.map((group) => (
-                    <View class="mb-1">
-                      {noHeader(group) ? null : renderGroup(group, Boolean(block.row))}
-                      {hidden(group) ? null : group.entries.slice(0, Math.max(0, limit - shown)).map((file) => {
-                        shown += 1;
-                        return renderRow(group, file, shown <= 40);
-                      })}
-                    </View>
-                  ))}
-                </View>
-              ))}
-              {listing && allReviewed() ? reviewedNote(true) : null}
-              {listing ? <View class="px-2.5"><RepositoryListEnd listing={listing} testID={id("repositories-end")} /></View> : null}
-              {renderRevertAll()}
-            </View>
-          </ScrollableOverlay>
-        )}
-        <View class="shrink-0 border-t border-edge-muted bg-oc-panel-card px-4">{props.commitSlot}</View>
-      </View>
-    );
+    return blocks().map((block) => ({
+      ...block,
+      shownGroups: collapsedRepositories().has(block.repository) ? [] : block.groups.map((group) => ({
+        group,
+        hasHeader: !noHeader(group),
+        files: hidden(group) ? [] : group.entries.slice(0, Math.max(0, limit - shown)).map((file) => {
+          shown += 1;
+          return { file, near: shown <= 40 };
+        }),
+      })),
+    }));
+  });
+  const keepScroller = (node: ScrollRef) => {
+    if (node !== untracked(scroller)) scrollTop = 0;
+    scroller.set(node);
   };
+  const renderNarrow = () => (
+    <View testID={id("narrow")} class="min-h-0 flex-1 flex-col overflow-hidden" accessibilityState={{ busy: props.hasPendingIndexMutation }}>
+      <If when={!allReviewed() || hasListing()} else={reviewedNote()}>
+        <ScrollableOverlay testID={id("scroll")} ref={keepScroller} outerClass="min-h-0 flex-1" class="pb-3" disableHorizontal onScroll={onScroll}>
+          <View onLayout={onContentLayout}>
+            <View class="h-1" accessibilityElementsHidden />
+            <Each of={narrowBlocks()} key={(block) => block.repository}>
+              {(block, index) => (
+                <View>
+                  <If when={block().row}>
+                    {(row) => <View class="px-2.5">{renderRepository(row, index, () => block().groups)}</View>}
+                  </If>
+                  <Each of={block().shownGroups} key={(item) => item.group.id}>
+                    {(item) => (
+                      <View class="mb-1">
+                        <If when={item().hasHeader}>{renderGroup(() => item().group, () => block().row !== null)}</If>
+                        <Each of={item().files} key={(row) => row.file.path}>
+                          {(row) => renderRow(() => item().group, () => row().file, untracked(row).near)}
+                        </Each>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </Each>
+            <If when={hasListing() && allReviewed()}>{reviewedNote(true)}</If>
+            <If when={props.repositories}>
+              {(listing) => <View class="px-2.5"><RepositoryListEnd listing={listing()} testID={id("repositories-end")} /></View>}
+            </If>
+            {renderRevertAll}
+          </View>
+        </ScrollableOverlay>
+      </If>
+      <View class="shrink-0 border-t border-edge-muted bg-oc-panel-card px-4">{props.commitSlot}</View>
+    </View>
+  );
+  const hasFind = computed(() => props.find !== undefined);
+  const findBar = () => {
+    const find = hasFind() ? untracked(() => props.find) : undefined;
+    return find ? <GitDiffFindBar {...liveProps(whileShown(find, () => props.find))} visible={props.visible} /> : null;
+  };
+  const hasChanges = computed(() => props.groups.some((group) => group.entries.length > 0));
+  const isWide = computed(() => props.isWide);
   return () => {
-    const listing = props.repositories;
-    if (props.groups.every((group) => group.entries.length === 0)) {
-      if (!listing) return <View testID={props.testID} class="min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4">{props.emptySlot}</View>;
+    if (!hasChanges()) {
+      if (!hasListing()) return <View testID={props.testID} class="min-h-0 flex-1 flex-col overflow-hidden px-4 pb-4">{props.emptySlot}</View>;
       return (
         <ScrollableOverlay frameTestID={props.testID} outerClass="min-h-0 flex-1" class="px-4 pb-4" disableHorizontal>
           <View class="mx-auto w-full max-w-md pt-1">
-            {blocks().map((block, index) => block.row ? renderRepository(block.row, index, block.groups) : null)}
+            <Each of={blocks()} key={(block) => block.repository}>
+              {(block, index) => <If when={block().row}>{(row) => renderRepository(row, index, () => block().groups)}</If>}
+            </Each>
             {props.emptySlot}
-            <RepositoryListEnd listing={listing} testID={id("repositories-end")} />
+            <If when={props.repositories}>{(listing) => <RepositoryListEnd listing={listing()} testID={id("repositories-end")} />}</If>
           </View>
         </ScrollableOverlay>
       );
@@ -570,8 +637,8 @@ export function UnifiedWorkingChangesBody(props: UnifiedWorkingChangesBodyProps)
         {confirmation.dialog}
         <View testID={props.testID} ref={(ref) => { root = ref; }} focusable
           class="relative min-h-0 flex-1 flex-col overflow-hidden">
-          {props.find ? <GitDiffFindBar {...props.find} visible={props.visible} /> : null}
-          {props.isWide ? renderWide() : renderNarrow()}
+          {findBar}
+          {isWide() ? renderWide() : renderNarrow()}
         </View>
       </>
     );

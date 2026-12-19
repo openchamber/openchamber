@@ -211,6 +211,7 @@ export function MobileShellView(props: MobileShellViewProps) {
         sessionDirectory: props.sessionId ? (props.workspaceDirectory === undefined ? props.directory : props.workspaceDirectory) : null,
         onLeave: leave,
         onClose: closeSurface,
+        openChanges: () => openChanges(),
       }} />;
       case "settings": return <SettingsApp pages={props.settingsPages} testID={id("settings")} mobile={{
         initialMobileStage: settingsStage(), registerBackHandler: (handler) => { settingsBack = handler; },

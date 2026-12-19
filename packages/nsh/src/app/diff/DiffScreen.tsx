@@ -1,4 +1,7 @@
 import { untracked, windowSize } from "nsh";
+import type { ViewRef } from "nsh";
+
+import { createRef } from "react";
 
 import type { FileEntry } from "@/components/views/diffView/types";
 import { getRuntimeKey } from "@/lib/runtime-switch";
@@ -11,8 +14,10 @@ import { useGitStore } from "@/stores/useGitStore";
 import { useHook } from "../../state/hooks/use-hook";
 import { EMPTY_COMPARISON_DIFF } from "../../ui/diff-data";
 import { DiffView } from "../../ui/diff-view";
-import { hunkApplier, localDiffReader } from "../git/diff-reads";
+import { ChangeReviewContext } from "../../ui/change-review";
+import { hunkApplier, storeDiffReader } from "../git/diff-reads";
 import { useDiffScreenData } from "./diff-screen-data";
+import { createDiffScroller } from "./diff-scroller";
 
 export type DiffScreenProps = {
   tab: () => ContextPanelTab;
@@ -30,18 +35,22 @@ export function DiffScreen(props: DiffScreenProps) {
       mode: "diff", targetPath: tab.targetPath, targetDirectory: tab.targetDirectory, stagedDiff: scope === "staged", diffScope: scope,
     });
   };
+  const scroller = createDiffScroller();
+  const rootRef = createRef<ViewRef>();
+  let focusedRow: string | null = null;
   const data = useHook(() => useDiffScreenData({
     targetDirectory: props.tab().targetDirectory,
+    targetFilePath: props.tab().targetPath,
     visible: props.visible(),
     diffScope: scopeOfTab(),
     screenWidth: windowSize().width,
     onDiffScopeChange: changeScope,
+    scroller,
+    rootRef,
+    focusedFile: () => focusedRow,
   }));
 
-  const readLocalDiff = localDiffReader(
-    () => data().git ?? null,
-    (target) => void useGitStore.getState().fetchStatus(target, data().git),
-  );
+  const readLocalDiff = storeDiffReader(() => data().git ?? null);
   const applyHunk = hunkApplier(() => data().git ?? null, getRuntimeKey, async (target, path) => {
     sessionEvents.requestGitRefresh({ directory: target, paths: [path] });
     await useGitStore.getState().fetchStatus(target, data().git);
@@ -56,8 +65,12 @@ export function DiffScreen(props: DiffScreenProps) {
     const scope = d.activeDiffScope;
     return {
       layout: d.layoutFor(file),
-      staged: d.stagedOf(),
-      contentRevision: d.workingTreeRevision + (d.fileDiffRefreshNonce.get(file.path) ?? 0),
+      staged: d.stagedOf(file.path),
+      contentRevision: d.contentRevisionOf(file.path),
+      registerViewerRef: d.find.registerViewer,
+      onFindWordRequest: d.find.openOnWord,
+      onFullContextChange: d.find.onFullContextChange,
+      findReveal: d.find.reveal?.match ?? null,
       comparisonDiff: comparisonScope() ? d.comparisonDiffData.get(file.path) ?? EMPTY_COMPARISON_DIFF : undefined,
       commentOrigin: d.commentOrigin,
       onRetryComparisonDiff: d.handleRetryComparisonDiff,
@@ -66,12 +79,20 @@ export function DiffScreen(props: DiffScreenProps) {
       showOpenInEditorAction: scope !== "turn" && !d.foreign && !(scope === "pr" && d.comparisons.selectedPr?.linked),
       isOpeningInEditor: d.openingEditorFilePath === file.path,
       onOpenInEditor: d.handleOpenInEditor,
-      onToggleReviewed: d.toggleReviewed,
+      onToggleReviewed: d.toggleReviewedAndAdvance,
       readLocalDiff,
       applyHunk,
     };
   };
 
+  const findBar = () => {
+    const { find, focusNonce } = data().find.bar;
+    return {
+      testID: props.testID ? `${props.testID}-find` : undefined,
+      isOpen: find.isOpen, query: find.query, onQueryChange: find.setQuery, total: find.matches.length, currentIndex: find.currentIndex,
+      isSearching: find.isSearching, failedCount: find.failedCount, focusNonce, onNext: find.next, onPrevious: find.previous, onClose: find.close,
+    };
+  };
   const reviewSubmit = () => {
     const { changeRequestReview: review, reviewProvider: provider } = data().comparisons;
     return review && provider ? { review, provider } : null;
@@ -80,6 +101,7 @@ export function DiffScreen(props: DiffScreenProps) {
   const c = () => data().comparisons;
   const effective = () => data().effectiveDirectory ?? null;
   return (
+    <ChangeReviewContext.Provider value={() => c().changeRequestReview ?? null}>
       <DiffView
         testID={props.testID}
         directory={props.tab().targetDirectory}
@@ -140,6 +162,26 @@ export function DiffScreen(props: DiffScreenProps) {
         showWalkthroughButton={d().showWalkthroughButton}
         openWalkthrough={d().openWalkthrough}
         treeMode={d().isTreeMode}
+        selectedFile={d().isTreeMode ? d().treeSelectedPath : undefined}
+        onSelectFile={d().onSelectFile}
+        unreviewedOnly={d().unreviewedOnly}
+        onChangeUnreviewedOnly={d().setUnreviewedOnly}
+        mountedFiles={d().mountedFiles}
+        pinnedFiles={d().pinnedFiles}
+        nearFiles={scroller.near()}
+        onRootRef={(node: ViewRef) => { rootRef.current = node; }}
+        onScrollRef={scroller.setNode}
+        onScroll={scroller.setScroll}
+        onViewportHeight={scroller.setHeight}
+        onReaderInput={scroller.readerInput}
+        onRowFocus={(path: string, focused: boolean) => {
+          if (focused) focusedRow = path;
+          else if (focusedRow === path) focusedRow = null;
+        }}
+        onRowLayout={(path, bounds) => {
+          scroller.setRow(path, bounds);
+          d().onRowLayout(path, bounds);
+        }}
         expandedFiles={d().expandedFiles}
         onExpand={d().onExpand}
         onExpandAll={d().onExpandAll}
@@ -147,6 +189,8 @@ export function DiffScreen(props: DiffScreenProps) {
         reviewedPaths={d().reviewedPaths}
         onToggleReviewed={d().toggleReviewed}
         entryProps={entryProps}
+        find={findBar()}
       />
+    </ChangeReviewContext.Provider>
   );
 }

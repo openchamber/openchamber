@@ -1,4 +1,4 @@
-import { effect, inputModality, keymap, platform, signal, Text, View, windowSize } from "nsh";
+import { effect, inputModality, keymap, platform, signal, Text, untracked, View, windowSize } from "nsh";
 
 import type { GitRemote } from "@/lib/api/types";
 
@@ -180,44 +180,47 @@ export function SyncActions(props: SyncActionsProps) {
           <Text>{t("gitView.sync.pullRebase")}</Text>
         </DropdownMenuItem>
         <DropdownMenuSeparator testID={id("separator")} />
-        {remotes().map((remote) => (
-          <DropdownMenuItem testID={id(`fetch-${remote.name}`)} onSelect={() => props.onFetch(remote)}>
-            <View class="w-full flex-row items-center gap-2">
-              <Icon name="download" class={MENU_ICON} />
-              <View class="min-w-0 flex-1">
-                <Text testID={id(`fetch-label-${remote.name}`)} class="text-[13.5px] leading-[20px] text-foreground">
-                  {t("gitView.sync.fetchFromRemote", { name: remote.name })}
-                </Text>
-                <Text testID={id(`fetch-url-${remote.name}`)} class="truncate text-[12.5px] leading-[18px] text-muted-foreground">
-                  {remote.fetchUrl}
-                </Text>
+        <Each of={remotes()} key={(remote) => remote.name}>{(current) => {
+          const { name } = untracked(current);
+          return (
+            <DropdownMenuItem testID={id(`fetch-${name}`)} onSelect={() => props.onFetch(current())}>
+              <View class="w-full flex-row items-center gap-2">
+                <Icon name="download" class={MENU_ICON} />
+                <View class="min-w-0 flex-1">
+                  <Text testID={id(`fetch-label-${name}`)} class="text-[13.5px] leading-[20px] text-foreground">
+                    {t("gitView.sync.fetchFromRemote", { name })}
+                  </Text>
+                  <Text testID={id(`fetch-url-${name}`)} class="truncate text-[12.5px] leading-[18px] text-muted-foreground">
+                    {current().fetchUrl}
+                  </Text>
+                </View>
+                {props.onRemoveRemote && name !== props.trackingRemoteName ? (
+                  <Tooltip
+                    testID={id(`remove-tooltip-${name}`)}
+                    sideOffset={8}
+                    content={<Text>{t("gitView.header.removeRemoteTitle", { name })}</Text>}
+                  >
+                    <View focusable={false} onPress={busy() ? ignorePress : undefined}>
+                      <Button
+                        testID={id(`remove-${name}`)}
+                        variant="destructive"
+                        size="xs"
+                        class="h-6 w-6 px-0"
+                        disabled={busy()}
+                        onPress={() => props.onRemoveRemote?.(current())}
+                        accessibilityLabel={t("gitView.header.removeRemoteAria", { name })}
+                      >
+                        {props.removingRemoteName === name
+                          ? <Spinner testID={id(`remove-spinner-${name}`)} class="size-3.5" />
+                          : <Icon name="close" class="size-3.5" />}
+                      </Button>
+                    </View>
+                  </Tooltip>
+                ) : null}
               </View>
-              {props.onRemoveRemote && remote.name !== props.trackingRemoteName ? (
-                <Tooltip
-                  testID={id(`remove-tooltip-${remote.name}`)}
-                  sideOffset={8}
-                  content={<Text>{t("gitView.header.removeRemoteTitle", { name: remote.name })}</Text>}
-                >
-                  <View focusable={false} onPress={busy() ? ignorePress : undefined}>
-                    <Button
-                      testID={id(`remove-${remote.name}`)}
-                      variant="destructive"
-                      size="xs"
-                      class="h-6 w-6 px-0"
-                      disabled={busy()}
-                      onPress={() => props.onRemoveRemote?.(remote)}
-                      accessibilityLabel={t("gitView.header.removeRemoteAria", { name: remote.name })}
-                    >
-                      {props.removingRemoteName === remote.name
-                        ? <Spinner testID={id(`remove-spinner-${remote.name}`)} class="size-3.5" />
-                        : <Icon name="close" class="size-3.5" />}
-                    </Button>
-                  </View>
-                </Tooltip>
-              ) : null}
-            </View>
-          </DropdownMenuItem>
-        ))}
+            </DropdownMenuItem>
+          );
+        }}</Each>
       </DropdownMenu>
     </View>
   );

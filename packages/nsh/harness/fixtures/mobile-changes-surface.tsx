@@ -11,7 +11,6 @@ function ChangesFrame({ state }: { state: ChangesState }) {
   const { directory, isGitRepo, status, ...props } = changesInputs(state);
   const reviewed = signal<ReadonlySet<string>>(new Set());
   const loaded = signal(false);
-  let openDiff = (_directory: string, _path: string, _staged: boolean) => {};
   const record = (name: string, ...args: unknown[]) => probe(`${id}:${name}:${JSON.stringify(args)}`)();
   const model: MobileChangesModel = {
     isGitRepo, loadingStatus: state.scenario === "checking", status: isGitRepo ? status : null,
@@ -27,15 +26,11 @@ function ChangesFrame({ state }: { state: ChangesState }) {
           getActionLabel: (path) => `Stage ${path}`,
           onActionFile: (path) => record("stage", directory, path),
           onActionAll: (paths) => record("stage-all", directory, paths),
-          onViewDiff: (path) => openDiff(directory, path, false),
+          onViewDiff: (path) => record("open", directory, path),
           onRevertFile: (path) => record("revert", directory, path),
           showRevertActions: true,
           repository: directory,
         }] : [];
-      },
-      shownGroups: (onlyUnreviewed) => {
-        const groups = model.working?.groups ?? [];
-        return onlyUnreviewed ? groups.map((group) => ({ ...group, entries: group.entries.filter((file) => !reviewed().has(file.path)) })).filter((group) => group.entries.length) : groups;
       },
       panel: { diffStats: status.diffStats, revertingPaths: new Set(), onRevertAll: () => record("revert-all", directory) },
       detail: () => ({ diff: loaded() ? fixtureDiff : null }),
@@ -47,13 +42,8 @@ function ChangesFrame({ state }: { state: ChangesState }) {
       toggleReviewed: (entry) => {
         record("review", entry.repository, entry.path);
         reviewed.set(new Set([...reviewed(), entry.path]));
-        return null;
       },
       filesIn: (target) => target === directory ? status.files : [],
-      onOpenDiffChange: (callback) => {
-        openDiff = callback;
-        return () => { openDiff = () => {}; };
-      },
     },
   };
   return (

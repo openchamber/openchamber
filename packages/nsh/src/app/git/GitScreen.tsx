@@ -10,7 +10,8 @@ import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
 import { useWorkingReviewedFiles } from "@/components/views/git/useWorkingReviewedFiles";
 import { entryOf } from "@/components/views/git/workingChangeGroups";
 import { workingEntryKey } from "@/components/views/git/workingEntry";
-import { getConflictDetails } from "@/lib/gitApi";
+import { getConflictDetails, getGitUnpushedBranchCounts } from "@/lib/gitApi";
+import { getRecentBranches, rememberRecentBranch } from "@/components/views/git/recentBranches";
 import { findFileRepository } from "@/lib/nestedRepositories";
 import { findRepoFile, toAbsoluteFilePath } from "@/lib/path-utils";
 import { loadMagicPrompts } from "@/lib/magicPrompts";
@@ -34,7 +35,7 @@ import type { StashesDialogProps } from "../../ui/stashes-dialog";
 import type { UnifiedReviewScopeViewProps } from "../../ui/unified-review-scope-view";
 import type { UnifiedWorkingChangesBodyProps, WorkingFileStepping } from "../../ui/unified-working-changes-body";
 import { useWorkingHeaderControls } from "../../ui/use-working-header-controls";
-import { hunkApplier, localDiffReader, pathUnavailableReason } from "./diff-reads";
+import { hunkApplier, storeDiffReader, pathUnavailableReason } from "./diff-reads";
 import { useReviewScope } from "./review-scope";
 import { useWorkingGitFind } from "./working-find";
 
@@ -66,7 +67,9 @@ export function GitScreen(props: GitScreenProps) {
     confirm: confirmation.confirm,
   }));
 
+  const scopeShort = signal(false);
   const headerControls = useWorkingHeaderControls({
+    get hideScopeCount() { return scopeShort(); },
     get workingCount() { return model().totalWorkingFileCount; },
     get stagedCount() { return model().stagedCount; },
     get turnCount() { return model().lastTurnCount; },
@@ -126,10 +129,7 @@ export function GitScreen(props: GitScreenProps) {
   };
 
   const nestedGit = computed(() => model().git);
-  const readLocalDiff = localDiffReader(
-    () => model().git ?? null,
-    (target) => void useGitStore.getState().fetchStatus(target, model().git),
-  );
+  const readLocalDiff = storeDiffReader(() => model().git ?? null);
   const applyHunk = hunkApplier(() => model().git ?? null, getRuntimeKey, async (target, path) => {
     sessionEvents.requestGitRefresh({ directory: target, paths: [path] });
     await useGitStore.getState().fetchStatus(target, model().git);
@@ -315,6 +315,7 @@ export function GitScreen(props: GitScreenProps) {
         onChooseSyncTargets: m.headerActions.onChooseSyncTargets,
         onRemoveRemote: m.headerActions.onRemoveRemote,
         removingRemoteName: m.removingRemoteName,
+        branchMemory: { getRecentBranches, rememberRecentBranch, getGitUnpushedBranchCounts },
         onCheckoutBranch: m.headerActions.onCheckoutBranch,
         onCreateBranch: m.headerActions.onCreateBranch,
         onRenameBranch: m.headerActions.onRenameBranch,
@@ -331,6 +332,8 @@ export function GitScreen(props: GitScreenProps) {
         onOpenUpdateBranch: m.canShowBranchWorkflows ? m.headerActions.onOpenUpdateBranch : undefined,
         onOpenReintegrateCommits: m.integrateCommitsProps || m.integrateConflicts.conflicts.length > 0 ? m.headerActions.onOpenReintegrateCommits : undefined,
         scopeControl: headerControls.scopeControl,
+        scopeText: String(m.totalWorkingFileCount),
+        onScopeShortChange: scopeShort.set,
         trailingControls: headerControls.trailingControls,
         onStartReview: m.showWorkingReviewAction ? m.headerActions.onStartReview : undefined,
         reviewSubmitting: m.reviewFlowSubmitting,

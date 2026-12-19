@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { computed, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { GitSidebarColumn } from "./git-sidebar-column";
@@ -20,30 +20,28 @@ const present = (node: JSX.Element) => node !== null && node !== undefined && no
 
 export function ReviewScopeDrillPane(props: ReviewScopeDrillPaneProps) {
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
+  const isWide = computed(() => props.isWide);
+  const hasHeader = computed(() => present(props.header));
+  const isEmpty = computed(() => present(props.emptyOrError));
+  const drilled = computed(() => props.drilled && hasHeader());
+  const tree = () => isEmpty() ? null : props.renderFileTree();
+  const file = () => isEmpty() ? props.emptyOrError : props.renderSelectedFile();
+  const accordion = () => isEmpty() ? props.emptyOrError : props.renderAccordion();
   return () => {
-    const header = present(props.header) ? props.header : null;
-    const emptyOrError = present(props.emptyOrError) ? props.emptyOrError : null;
-    if (props.isWide) {
+    if (isWide()) {
       return (
         <View testID={props.testID} class="min-h-0 flex-1 flex-row overflow-hidden">
-          <GitSidebarColumn>
-            {props.drilled && header ? (
-              <>
-                {header}
-                {emptyOrError ? null : props.renderFileTree()}
-              </>
-            ) : props.list}
-          </GitSidebarColumn>
+          <GitSidebarColumn>{() => drilled() ? <>{props.header}{tree}</> : props.list}</GitSidebarColumn>
           <View testID={part("detail")} class="min-w-0 flex-1 flex-col overflow-hidden">
-            {header ? (emptyOrError ?? props.renderSelectedFile()) : props.selectPrompt}
+            {() => hasHeader() ? file : props.selectPrompt}
           </View>
         </View>
       );
     }
-    return props.drilled && header ? (
+    return drilled() ? (
       <View testID={props.testID} class="min-h-0 flex-1 flex-col overflow-hidden">
-        {header}
-        {emptyOrError ?? props.renderAccordion()}
+        {props.header}
+        {accordion}
       </View>
     ) : props.list;
   };

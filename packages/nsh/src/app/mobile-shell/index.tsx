@@ -17,9 +17,9 @@ import { sessions as listed, status, transcript as live } from "../../sources/de
 import { readableServer } from "../../state/connection-bridge";
 import { followFilesystemHome } from "../../sources/filesystem-home";
 import { bridgePackagesUi } from "../../state/app-bridges";
-import { select } from "../../state/bind";
+import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
-import { subscribeRuntimeEndpointChanged } from "../../state/runtime-switch";
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from "../../state/runtime-switch";
 import { MobileToaster } from "../../ui/mobile-toaster";
 import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
 import { SpacePreparing } from "../../ui/space-preparing";
@@ -30,6 +30,7 @@ import { DraftScreen } from "../draft/DraftScreen";
 import { BoundEditor } from "../files";
 import { installPluginPaneHost } from "../guests";
 import { lastSessionRestore } from "../last-session-restore";
+import { refreshIntegrationRegistries } from "../settings-pages/integration-registries";
 import { SETTINGS_PAGE_REGISTRY } from "../settings-pages/pages";
 import { SpaceAccessDialogHost } from "../spaces/space-access-dialog-host";
 import { connectSpacesJourney } from "../spaces/spaces-journey";
@@ -63,6 +64,7 @@ export function MobileShell(props: MobileShellProps) {
   followFilesystemHome();
   useHook(() => useRoutingSync());
   connectSpacesJourney();
+  refreshIntegrationRegistries(memo(() => readableServer() === null ? null : getRuntimeKey()));
   syncSessionList(() => readableServer() !== null);
   useHook(() => useAgentMemorySync(useDirectoryStore((state) => state.currentDirectory) || null));
   const restore = lastSessionRestore();

@@ -4,6 +4,7 @@ import type { JSX, ViewRef } from "nsh";
 import type { DiffViewMode } from "@/components/chat/message/types";
 import type { ContextExpansionRequest, DiffFindWordRequest, DiffHunkActions, PierreDiffViewerHandle } from "@/components/views/PierreDiffViewer";
 import { DEFAULT_CONTEXT_DIFF_LINES, FULL_CONTEXT_DIFF_LINES, LARGE_DIFF_CHANGED_LINES } from "@/components/views/diffView/diffContextLines";
+import { keepSameDiff } from "@/components/views/diffView/diffData";
 import type { ComparisonDiffResult, DiffContextMode, DiffData, DiffFindReveal, DiffLoadFailure, FileEntry } from "@/components/views/diffView/types";
 import type { HunkBusyState, HunkDiffAction } from "@/components/views/git/HunkActions";
 import { describeChange, isConflictedStatusFile } from "@/components/views/git/changeStatus";
@@ -28,6 +29,7 @@ import { FileTypeIcon } from "./file-type-icon";
 import { HunkActions } from "./hunk-actions";
 import { Icon } from "./icon";
 import { InlineDiffViewer } from "./inline-diff-viewer";
+import { whileShown } from "./live-props";
 import { NestedRepositoryChanges } from "./nested-repository-changes";
 import type { NestedRepositoryChangesProps } from "./nested-repository-changes";
 import { ReviewFileMark } from "./review-file-mark";
@@ -44,8 +46,10 @@ type LocalDiffRequest = {
   contextLines: number;
   hunkEligible: boolean;
   contentRevision: number;
+  knownPatch: CanonicalHunks["source"] | null;
 };
 type CanonicalHunks = {
+  source: { patch: string; submodule?: DiffData["submodule"] };
   anchors: DiffHunkActions["anchors"];
   patchAt: (index: number) => string | null;
 };
@@ -135,7 +139,7 @@ type ReadState = {
 };
 
 export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
-  const context = signal<{ request: ContextExpansionRequest; side: string; version: string; comparison: MultiFileDiffEntryProps["comparisonDiff"] } | null>(null);
+  const context = signal<{ request: ContextExpansionRequest; side: string } | null>(null);
   const forcedLarge = signal<{ source?: ComparisonDiffResult } | null>(null);
   const fullRead = signal<{ source: ComparisonDiffResult; result: ComparisonDiffResult } | null>(null);
   const approvedFull = signal<ComparisonDiffResult | null>(null);
@@ -161,19 +165,21 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
 
   const visible = () => props.visible !== false;
   const staged = () => props.staged === true;
-  const hunkEligible = () => Boolean(props.hunkActionsEnabled && !props.readOnlyActions && !props.initialDiffData && !props.comparisonDiff && !hasFileVersionsDiff(props.file.path)
-    && !isConflictedStatusFile(props.file));
+  const rangeDiff = computed(() => props.comparisonDiff);
+  const loadsFullRange = computed(() => props.loadFullComparisonDiff !== undefined);
+  const hunkEligible = computed(() => Boolean(props.hunkActionsEnabled && !props.readOnlyActions && !props.initialDiffData && !rangeDiff() && !hasFileVersionsDiff(props.file.path)
+    && !isConflictedStatusFile(props.file)));
   const side = computed(() => JSON.stringify([getRuntimeKey(), props.directory, props.file.path, staged()]));
   const version = computed(() => JSON.stringify([fileDiffRevision(props.file, props.contentRevision ?? 0), retryNonce()]));
   const cacheVersion = version();
   const pendingContext = () => {
     const held = context();
-    return held?.side === side() && held.version === version() && held.comparison === props.comparisonDiff ? held.request : null;
+    return held?.side === side() ? held.request : null;
   };
   const requestContext = (request: ContextExpansionRequest) => {
-    context.set({ request, side: side(), version: version(), comparison: props.comparisonDiff });
+    context.set({ request, side: side() });
   };
-  const expandsContext = () => props.fullContext === true || pendingContext() !== null;
+  const expandsContext = computed(() => props.fullContext === true || pendingContext() !== null);
   const mode = (): DiffContextMode => props.loadFullFiles || expandsContext() ? "full" : "patch";
   const scope = () => JSON.stringify([side(), version(), mode()]);
   const comparison = () => {
@@ -221,12 +227,12 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     if (forced?.source?.status === "loading" && source && source.status !== "loading") forcedLarge.set({ source });
   });
   effect(() => {
-    const source = props.comparisonDiff;
-    const load = props.loadFullComparisonDiff;
+    const source = rangeDiff();
+    const load = loadsFullRange() ? untracked(() => props.loadFullComparisonDiff) : undefined;
     if (!expandsContext() || !source || !load || fullRead()?.source === source) return;
     if (source.status !== "ready" && !(source.status === "large" && rangeApproved())) return;
     let live = true;
-    const path = props.file.path;
+    const path = untracked(() => props.file.path);
     const runtimeKey = getRuntimeKey();
     void load(path).then((result) => {
       if (!live || runtimeKey !== getRuntimeKey()) return;
@@ -243,18 +249,30 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     });
     return () => { live = false; };
   });
-  effect(() => {
+  const fullPath = computed(() => {
     const current = comparison();
-    const showsFull = current !== props.comparisonDiff && current?.status !== "loading" && !waitingForFullApproval();
-    const readsFull = props.loadFullFiles || (props.comparisonDiff ? showsFull && expandsContext() : expandsContext());
-    const notify = props.onFullContextChange;
-    const path = props.file.path;
-    if (!readsFull || !notify) return;
-    notify(path, true);
-    return () => notify(path, false);
+    const showsFull = current !== rangeDiff() && current?.status !== "loading" && !waitingForFullApproval();
+    const readsFull = props.loadFullFiles || (rangeDiff() ? showsFull && expandsContext() : expandsContext());
+    return readsFull && props.onFullContextChange ? props.file.path : null;
+  });
+  effect(() => {
+    const path = fullPath();
+    if (path === null) return;
+    untracked(() => props.onFullContextChange?.(path, true));
+    return () => untracked(() => props.onFullContextChange?.(path, false));
   });
 
-  effect(() => {
+  const wantedRead = computed(() => {
+    const desired = mode();
+    const local = shownLocal();
+    const eligible = hunkEligible();
+    const initialCacheMatches = !local && !staged() && props.cachedDiff?.contextMode === desired && version() === cacheVersion;
+    const alreadyRead = local?.version === version() && local.mode === desired;
+    if (!visible() || !props.isExpanded || !props.isMounted || !props.directory || props.initialDiffData || rangeDiff()
+      || localFailure()?.scope === scope() || alreadyRead || (initialCacheMatches && !eligible)) return null;
+    return JSON.stringify([scope(), eligible]);
+  });
+  const readWanted = () => {
     const read = props.readLocalDiff;
     const file = props.file;
     const directory = props.directory;
@@ -262,16 +280,8 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     const requestScope = scope();
     const requestSide = side();
     const requestVersion = version();
-    const local = shownLocal();
     const eligible = hunkEligible();
-    const initialCacheMatches = !local && !staged() && props.cachedDiff?.contextMode === desired && requestVersion === cacheVersion;
-    const alreadyRead = local?.version === requestVersion && local.mode === desired;
-    if (!visible() || !props.isExpanded || !props.isMounted || !directory || props.initialDiffData || props.comparisonDiff
-      || localFailure()?.scope === requestScope || alreadyRead || (initialCacheMatches && !eligible)) {
-      fetching.set(false);
-      return;
-    }
-    if (!read) {
+    if (!read || !directory) {
       fetching.set(false);
       localFailure.set({ scope: requestScope, failure: { kind: "error", message: t("diffView.unavailable.missingTitle") } });
       return;
@@ -289,11 +299,14 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     void read({
       directory, file, staged: staged(), contextMode: desired, hunkEligible: eligible,
       contextLines: desired === "full" ? FULL_CONTEXT_DIFF_LINES : DEFAULT_CONTEXT_DIFF_LINES,
-      contentRevision: props.contentRevision ?? 0,
+      contentRevision: props.contentRevision ?? 0, knownPatch: untracked(availableHunks)?.source ?? null,
     }, controller.signal).then((result) => {
       if (!live()) return;
       if ("failure" in result) localFailure.set({ scope: requestScope, failure: result.failure });
-      else localRead.set({ side: requestSide, version: requestVersion, mode: desired, data: result.data, hunks: result.hunks });
+      else {
+        const shown = untracked(shownLocal)?.data ?? null;
+        localRead.set({ side: requestSide, version: requestVersion, mode: desired, data: keepSameDiff(shown, result.data), hunks: result.hunks });
+      }
       fetching.set(false);
     }, (error: Error) => {
       if (!live()) return;
@@ -304,12 +317,17 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
       controller.abort();
       clearTimeout(timeout);
     };
+  };
+  effect(() => {
+    if (wantedRead() !== null) return untracked(readWanted);
+    fetching.set(false);
   });
 
+  const keepsMounted = computed(() => Boolean(wholeFileComment().isOpen || props.isOpeningInEditor || wholeFileComment().cards
+    || unsavedComment() || (pendingContext() && data()?.contextMode !== "full") || hunkBusy()));
   effect(() => {
-    const keep = Boolean(wholeFileComment().isOpen || props.isOpeningInEditor || wholeFileComment().cards
-      || unsavedComment() || (pendingContext() && data()?.contextMode !== "full") || hunkBusy());
-    props.retentionRef?.(keep);
+    const keep = keepsMounted();
+    untracked(() => props.retentionRef?.(keep));
   });
   effect(() => {
     const path = props.file.path;
@@ -374,11 +392,11 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     }
   };
   const hunkActions = (): NativeHunkActions | undefined => {
-    const hunks = availableHunks();
+    const hunks = hunkEligible() ? shownLocal()?.hunks : undefined;
     if (!hunks?.anchors.length) return undefined;
     return {
       anchors: hunks.anchors,
-      render: (index, revealed) => <HunkActions testID={part(props.testID, `hunk-${index}`)} index={index} revealed={revealed} staged={staged()} busyHunk={hunkBusy()} disabled={loading() || Boolean(failure())} onAction={applyHunk} />,
+      render: (index, revealed) => <HunkActions testID={part(props.testID, `hunk-${index}`)} index={index} revealed={revealed} staged={staged()} busyHunk={hunkBusy()} disabled={loading() || !availableHunks() || Boolean(failure())} onAction={applyHunk} />,
     };
   };
   const setLayout = (layout: DiffViewMode) => {
@@ -386,8 +404,9 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     writeLayout(props.file.path, layout === "side-by-side" ? "side-by-side" : "inline");
   };
   const armActions = () => actionsArmed.set(true);
-  const actionsPinned = () => Boolean(wholeFileComment().isOpen || props.isOpeningInEditor);
-  const reviewAtEnd = () => Boolean(props.onToggleReviewed && (props.isReviewed || props.hasTouchOnlyPointer));
+  const actionsPinned = computed(() => Boolean(wholeFileComment().isOpen || props.isOpeningInEditor));
+  const hoverActions = computed(() => !props.hasTouchOnlyPointer && (actionsArmed() || actionsPinned()));
+  const reviewAtEnd = computed(() => Boolean(props.onToggleReviewed && (props.isReviewed || props.hasTouchOnlyPointer)));
   const reviewShortcut = select(useUIStore, (state) => props.onToggleReviewed
     ? getEffectiveShortcutCombo("diff_review_next_file", state.shortcutOverrides)
     : undefined);
@@ -408,15 +427,24 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
     </>
   );
 
-  const body = () => {
-    const problem = failure();
+  const largeRead = computed(() => {
     const current = comparison();
+    return current?.status === "large" ? current : null;
+  });
+  const changedLines = () => largeRead()?.changedLines ?? props.file.insertions + props.file.deletions;
+  const isLarge = computed(() => largeRead() !== null || changedLines() > LARGE_DIFF_CHANGED_LINES);
+  const renameOnly = computed(() => {
     const diff = data();
-    const large = current?.status === "large" ? current : null;
-    const changed = large?.changedLines ?? props.file.insertions + props.file.deletions;
-    const isLarge = large !== null || changed > LARGE_DIFF_CHANGED_LINES;
-    const renameOnly = Boolean(diff && props.file.previousPath && !diff.isBinary && !diff.submodule && diff.fileDiff?.hunks.length === 0);
-    if (problem?.kind === "error") return <Notice testID={part(props.testID, "error")} title={t("diffView.state.failedToLoadDiff")} message={problem.message} action={t("diffView.actions.retry")} actionID={part(props.testID, "retry")} onAction={() => current ? props.onRetryComparisonDiff?.() : invalidate()} />;
+    return Boolean(diff && props.file.previousPath && !diff.isBinary && !diff.submodule && diff.fileDiff?.hunks.length === 0);
+  });
+  const opened = computed(() => props.isExpanded);
+  const viewed = computed(() => props.isMounted && !renameOnly() && (renderLarge() || !isLarge()) ? data() : null);
+  const hasViewed = computed(() => viewed() !== null);
+  const notice = () => {
+    const problem = failure();
+    const diff = data();
+    const large = largeRead();
+    if (problem?.kind === "error") return <Notice testID={part(props.testID, "error")} title={t("diffView.state.failedToLoadDiff")} message={problem.message} action={t("diffView.actions.retry")} actionID={part(props.testID, "retry")} onAction={() => comparison() ? props.onRetryComparisonDiff?.() : invalidate()} />;
     if (problem?.kind === "unavailable") {
       if (problem.reason === "nested_repository") return <NestedRepositoryChanges directory={toAbsolutePath(props.directory, props.file.path)} revision={props.contentRevision ?? 0} renderSideBySide={props.layout === "side-by-side"} wrapLines={props.wrapLines} hideWhitespace={props.hideWhitespace ?? false} findKeyPrefix={props.file.path} registerViewerRef={props.registerViewerRef} onFindWordRequest={props.onFindWordRequest} findReveal={props.findReveal}
         git={props.nestedRepository?.git} runtimeKey={props.nestedRepository?.runtimeKey} unavailableReason={props.nestedRepository?.unavailableReason} addProject={props.nestedRepository?.addProject} openNewSessionDraft={props.nestedRepository?.openNewSessionDraft} />;
@@ -429,20 +457,26 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
       forcedLarge.set({ source: props.comparisonDiff });
       if (large && large !== props.comparisonDiff) approvedFull.set(large);
     };
-    if ((diff || large) && isLarge && !renderLarge()) return <Notice testID={part(props.testID, "large")} title={large?.contextMode === "full" ? t("diffView.state.largeFile") : changed > LARGE_DIFF_CHANGED_LINES ? t("diffView.state.largeDiff", { count: changed }) : t("diffView.state.largeDiffLongLines")} message={t("diffView.state.largeDiffDescription")} action={t("diffView.actions.renderAnyway")} actionID={part(props.testID, "render-anyway")} onAction={approve} />;
-    if (renameOnly) return <Text testID={part(props.testID, "rename")} class="px-4 py-3 text-[12.5px] leading-[18px] text-muted-foreground">{t("diffView.change.renamedFrom", { from: props.file.previousPath ?? "" })}</Text>;
-    return diff ? (
+    if ((diff || large) && isLarge() && !renderLarge()) return <Notice testID={part(props.testID, "large")} title={large?.contextMode === "full" ? t("diffView.state.largeFile") : changedLines() > LARGE_DIFF_CHANGED_LINES ? t("diffView.state.largeDiff", { count: changedLines() }) : t("diffView.state.largeDiffLongLines")} message={t("diffView.state.largeDiffDescription")} action={t("diffView.actions.renderAnyway")} actionID={part(props.testID, "render-anyway")} onAction={approve} />;
+    if (renameOnly()) return <Text testID={part(props.testID, "rename")} class="px-4 py-3 text-[12.5px] leading-[18px] text-muted-foreground">{t("diffView.change.renamedFrom", { from: props.file.previousPath ?? "" })}</Text>;
+    return null;
+  };
+  const body = () => {
+    const initial = hasViewed() ? untracked(viewed) : null;
+    if (!initial) return null;
+    const diff = whileShown(initial, viewed);
+    return (
       <View testID={part(props.testID, "viewer")}>
-        <InlineDiffViewer filePath={props.file.path} diff={diff} commentLabel={props.commentLabel} commentOrigin={props.commentOrigin}
+        <InlineDiffViewer filePath={props.file.path} diff={diff()} commentLabel={props.commentLabel} commentOrigin={props.commentOrigin}
           staged={staged()} renderSideBySide={props.layout === "side-by-side"} wrapLines={props.wrapLines} hideWhitespace={props.hideWhitespace ?? false}
           suspended={props.suspendHiddenViewer ? !visible() && !props.zoneClosing && !unsavedComment() : undefined}
           hunkActions={hunkActions()} onExpandContextRequest={canLoadFull() ? requestContext : undefined}
-          pendingContextExpansion={pendingContext()} contextLoading={pendingContext() !== null && diff.contextMode !== "full"}
+          pendingContextExpansion={pendingContext()} contextLoading={pendingContext() !== null && diff().contextMode !== "full" && failure() === null}
           viewerRef={viewerNode.set}
           onFindWordRequest={(request: DiffFindWordRequest) => props.onFindWordRequest?.(props.file.path, request)}
           onUnsavedCommentChange={unsavedComment.set} />
       </View>
-    ) : null;
+    );
   };
 
   return (
@@ -472,7 +506,7 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
             {formatDiffTotals(props.file.insertions, props.file.deletions)}
             {props.hasTouchOnlyPointer ? fileActions() : null}
           </View>
-          {!props.hasTouchOnlyPointer && (actionsArmed() || actionsPinned()) ? (
+          {hoverActions() ? (
             <View class={`absolute inset-y-0 z-10 flex-row items-center gap-2 bg-oc-panel-card ps-1 ${reviewAtEnd() && props.trailingAction ? "end-19" : reviewAtEnd() || props.trailingAction ? "end-11" : "end-0 pe-3"} ${actionsPinned() ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-visible:pointer-events-auto group-focus-visible:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"}`}>
               {props.isExpanded ? <View class="absolute inset-0 bg-surface-elevated/90" accessibilityElementsHidden /> : null}
               <View class="absolute inset-0 bg-interactive-hover/50 opacity-0 group-hover:opacity-100" accessibilityElementsHidden />
@@ -485,7 +519,7 @@ export function MultiFileDiffEntry(props: MultiFileDiffEntryProps) {
         {wholeFileComment().editor}
       </View>
       {wholeFileComment().cards}
-      {props.isExpanded ? <View class="relative overflow-hidden bg-background">{body()}</View> : null}
+      {opened() ? <View class="relative overflow-hidden bg-background">{notice}{body}</View> : null}
       {discard.dialog}
     </View>
   );

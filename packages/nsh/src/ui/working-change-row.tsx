@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { ViewRef } from "nsh";
 import type { DiffData, FileEntry } from "@/components/views/diffView/types";
 import type { HunkDiffAction } from "@/components/views/git/HunkActions";
@@ -76,7 +76,7 @@ export function WorkingChangeRow(props: WorkingChangeRowProps) {
   let focusHeaderOnMount = false;
   let release: ReturnType<typeof setTimeout> | undefined;
   const path = () => props.file.path;
-  const live = () => !pressed() && (props.isExpanded || everExpanded() || near() || focused() || keepEntry());
+  const live = computed(() => !pressed() && (props.isExpanded || everExpanded() || near() || focused() || keepEntry()));
   const part = (suffix: string) => props.testID ? `${props.testID}-${suffix}` : undefined;
   const headerTestID = () => workingFileHeaderTestId(props.commentLabel ?? path(), props.staged);
 

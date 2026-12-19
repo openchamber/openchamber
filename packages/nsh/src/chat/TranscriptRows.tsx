@@ -672,7 +672,7 @@ export function TextRow(props: {
   );
 }
 
-export function FooterRow(props: { row: () => Of<"footer">; directory?: () => string; actions?: JSX.Element }) {
+export function FooterRow(props: { row: () => Of<"footer">; directory?: () => string; turn?: () => { sessionId: string | null; turnId?: string }; actions?: JSX.Element }) {
   const providers = select(useConfigStore, (state) => state.providers);
   const model = () => {
     const row = props.row();
@@ -707,7 +707,7 @@ export function FooterRow(props: { row: () => Of<"footer">; directory?: () => st
           </View>
           {props.actions}
         </View>
-        <FooterChangedFiles paths={() => props.row().changedPaths} directory={props.directory} />
+        <FooterChangedFiles files={() => props.row().changedFiles} directory={props.directory} turn={props.turn} />
       </View>
     </>
   );

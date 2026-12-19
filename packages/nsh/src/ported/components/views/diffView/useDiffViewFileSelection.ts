@@ -29,7 +29,7 @@ interface DiffViewFileSelectionOptions {
   cancelPendingScrollAlignment: () => void;
   setDisplayFile: SetState<string | null>;
   setDisplayFileStaged: SetState<boolean>;
-  diffScrollRef: RefObject<ScrollRef | null>;
+  diffScrollRef: RefObject<Pick<ScrollRef, "scrollTo"> | null>;
   rootRef: RefObject<ViewRef | null>;
   shouldPinAfterAlignRef: RefObject<boolean>;
   pendingScrollTargetRef: RefObject<string | null>;

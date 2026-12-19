@@ -1,9 +1,12 @@
-import { cleanup, computed, effect, signal, Text, View } from "nsh";
-import type { JSX, ViewRef } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import type { Bounds, JSX, ViewRef } from "nsh";
 
+import { STACKED_DIFF_WINDOW_THRESHOLD } from "@/components/views/diffView/stackedDiffWindowThreshold";
 import type { FileEntry } from "@/components/views/diffView/types";
 
-export const STACKED_DIFF_WINDOW_THRESHOLD = 40;
+import { liveProps } from "./live-props";
+
+export { STACKED_DIFF_WINDOW_THRESHOLD };
 
 export type StackedEntryHandles = {
   retentionRef: (keep: boolean | null) => void;
@@ -20,6 +23,8 @@ export type StackedDiffWindowProps = {
   onLiveChange?: (path: string, live: boolean) => void;
   renderEntry: (file: FileEntry, handles: StackedEntryHandles) => JSX.Element;
   nearFiles?: ReadonlySet<string>;
+  onRowLayout?: (path: string, bounds: Bounds | null) => void;
+  onRowFocus?: (path: string, focused: boolean) => void;
   testID?: string;
 };
 
@@ -33,6 +38,8 @@ type StackedDiffRowProps = {
   onActivate: StackedDiffWindowProps["onActivate"];
   onLiveChange?: StackedDiffWindowProps["onLiveChange"];
   renderEntry: StackedDiffWindowProps["renderEntry"];
+  onRowLayout?: StackedDiffWindowProps["onRowLayout"];
+  onRowFocus?: StackedDiffWindowProps["onRowFocus"];
   testID?: string;
 };
 
@@ -40,7 +47,7 @@ const EMPTY: ReadonlySet<string> = new Set();
 
 export function StackedDiffWindow(props: StackedDiffWindowProps) {
   return (
-    <Each of={props.files} key={(file) => file.path}>
+    <Each of={props.files} key={(file) => JSON.stringify([file.path, file.previousPath])}>
       {(file, index) => (
         <StackedDiffRow
           testID={props.testID ? `${props.testID}-row-${index()}` : undefined}
@@ -52,6 +59,8 @@ export function StackedDiffWindow(props: StackedDiffWindowProps) {
           registerPlaceholder={props.registerPlaceholder}
           onActivate={props.onActivate}
           onLiveChange={props.onLiveChange}
+          onRowLayout={props.onRowLayout}
+          onRowFocus={props.onRowFocus}
           renderEntry={props.renderEntry}
         />
       )}
@@ -62,6 +71,7 @@ export function StackedDiffWindow(props: StackedDiffWindowProps) {
 function StackedDiffRow(props: StackedDiffRowProps) {
   const focused = signal(false);
   const keepEntry = signal(false);
+  const file = liveProps(() => props.file);
   let requestedFocus = false;
   let placeholder: ViewRef | null = null;
   let registered: string | null = null;
@@ -79,15 +89,19 @@ function StackedDiffRow(props: StackedDiffRowProps) {
 
   const live = computed(() => !props.windowed || focused() || props.near || props.keepMounted || keepEntry());
 
+  const livePath = computed(() => props.windowed && live() ? props.file.path : null);
   effect(() => {
-    const report = props.onLiveChange;
-    if (!props.windowed || !live() || !report) return undefined;
-    report(props.file.path, true);
-    return () => report(props.file.path, false);
+    const path = livePath();
+    if (path === null) return undefined;
+    untracked(() => props.onLiveChange?.(path, true));
+    return () => untracked(() => props.onLiveChange?.(path, false));
   });
 
   cleanup(() => {
-    if (registered !== null) props.registerPlaceholder(registered, null);
+    if (registered === null) return;
+    props.registerPlaceholder(registered, null);
+    props.onRowLayout?.(registered, null);
+    if (untracked(focused)) props.onRowFocus?.(registered, false);
   });
 
   const setRow = (node: ViewRef) => {
@@ -105,10 +119,17 @@ function StackedDiffRow(props: StackedDiffRowProps) {
       ref={setRow}
       testID={props.testID}
       class="w-full"
-      onFocusIn={() => focused.set(true)}
-      onFocusOut={() => focused.set(false)}
+      onLayout={(event) => props.onRowLayout?.(props.file.path, event.bounds)}
+      onFocusIn={() => {
+        focused.set(true);
+        props.onRowFocus?.(props.file.path, true);
+      }}
+      onFocusOut={() => {
+        focused.set(false);
+        props.onRowFocus?.(props.file.path, false);
+      }}
     >
-      {() => live() ? props.renderEntry(props.file, handles) : (
+      {() => live() ? untracked(() => props.renderEntry)(file, handles) : (
         <>
           <View
             ref={(node: ViewRef) => { placeholder = node; }}

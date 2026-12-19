@@ -1,5 +1,5 @@
-import { cleanup, effect, keymap, signal, Text, View } from "nsh";
-import type { JSX, ScrollRef, ViewRef } from "nsh";
+import { cleanup, computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import type { Bounds, JSX, ScrollEvent, ScrollRef, ViewRef } from "nsh";
 
 import type { DiffScope, DiffViewProps as ReactDiffViewProps, FileEntry } from "@/components/views/diffView/types";
 import { branchRefLabel } from "@/components/views/git/baseBranch";
@@ -18,6 +18,7 @@ import { DiffViewToolbar, useDiffToolbarFit } from "./diff-view-toolbar";
 import { GitRepositoryUnreadableState } from "./git-repository-unreadable-state";
 import { Icon } from "./icon";
 import { MultiFileDiffEntry, type MultiFileDiffEntryProps } from "./multi-file-diff-entry";
+import { liveProps, whileShown } from "./live-props";
 import { NestedRepoPicker } from "./nested-repo-picker";
 import { PullRequestComparisonSelector } from "./pull-request-comparison-selector";
 import { ReviewFlowDialog } from "./review-flow-dialog";
@@ -69,7 +70,7 @@ export type DiffViewProps = ReactDiffViewProps & {
   onFileTreeWidthChange?: (width: number) => void;
   treeProps?: Partial<Parameters<typeof FileTree>[0]>;
   selectedFile?: string | null;
-  onSelectFile?: (path: string) => void;
+  onSelectFile?: (path: string, reveal: boolean) => void;
   expandedFiles?: ReadonlySet<string>;
   mountedFiles?: ReadonlySet<string>;
   pinnedFiles?: ReadonlySet<string>;
@@ -79,6 +80,14 @@ export type DiffViewProps = ReactDiffViewProps & {
   onLiveChange?: (path: string, live: boolean) => void;
   registerPlaceholder?: (path: string, node: ViewRef | null) => void;
   onScrollRef?: (ref: ScrollRef) => void;
+  onScroll?: (event: ScrollEvent) => void;
+  onViewportHeight?: (height: number) => void;
+  onRowLayout?: (path: string, bounds: Bounds | null) => void;
+  onRowFocus?: (path: string, focused: boolean) => void;
+  onReaderInput?: () => void;
+  onRootRef?: (node: ViewRef) => void;
+  unreviewedOnly?: boolean;
+  onChangeUnreviewedOnly?: (value: boolean) => void;
   reviewedPaths?: ReadonlySet<string>;
   onToggleReviewed?: Parameters<typeof FileTree>[0]["onToggleReviewed"];
   entryProps?: (file: FileEntry) => Partial<EntryProps>;
@@ -89,6 +98,7 @@ const META = "text-[12.5px] leading-[18px]";
 const LABEL = "text-[13.5px] leading-[20px]";
 const CENTER = "min-w-0 flex-1 items-center justify-center text-muted-foreground";
 const EMPTY_PATHS = new Set<string>();
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
 function FitLabel(props: { children: (fit: ReturnType<typeof useDiffToolbarFit>) => JSX.Element }) {
   const fit = useDiffToolbarFit();
@@ -97,7 +107,12 @@ function FitLabel(props: { children: (fit: ReturnType<typeof useDiffToolbarFit>)
 
 export function DiffView(props: DiffViewProps = {}) {
   const scopeState = signal<DiffScope>(props.diffScope === null ? props.isVSCode ? "working" : "branch" : props.diffScope ?? "all");
-  const unreviewed = signal(false);
+  const unreviewedState = signal(false);
+  const unreviewed = () => props.unreviewedOnly ?? unreviewedState();
+  const changeUnreviewed = (value: boolean) => {
+    unreviewedState.set(value);
+    props.onChangeUnreviewedOnly?.(value);
+  };
   const expanded = signal<ReadonlySet<string>>(EMPTY_PATHS);
   const selected = signal<string | null>(props.targetFilePath ?? null);
   const sidebarWidth = signal(props.fileTreeWidth ?? 240);
@@ -107,13 +122,15 @@ export function DiffView(props: DiffViewProps = {}) {
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const directory = () => props.effectiveDirectory === undefined ? props.directory ?? null : props.effectiveDirectory;
   const scope = () => scopeState();
-  const files = () => props.changedFiles ?? [];
+  const files = computed(() => props.changedFiles ?? []);
   const reviewed = () => props.reviewedPaths ?? EMPTY_PATHS;
   const openPaths = () => props.expandedFiles ?? expanded();
   const visible = () => unreviewed() ? files().filter((file) => !reviewed().has(file.path)) : [...files()];
-  const inTree = () => props.treeMode === true && !props.isMobileLayout;
-  const showSidebar = () => props.wide === true && !props.isMobileLayout && !props.hideStackedFileSidebar;
-  const displayFile = () => visible().find(({ path }) => path === (props.selectedFile ?? selected())) ?? visible()[0];
+  const inTree = computed(() => props.treeMode === true && !props.isMobileLayout);
+  const showSidebar = computed(() => props.wide === true && !props.isMobileLayout && !props.hideStackedFileSidebar);
+  const displayFile = () => props.selectedFile === undefined
+    ? visible().find(({ path }) => path === selected()) ?? visible()[0]
+    : visible().find(({ path }) => path === props.selectedFile);
   const comparisonScope = () => scope() === "branch" || scope() === "commit" || scope() === "pr";
   const state = (): DiffViewContentState => props.contentState ?? { kind: "ready" };
 
@@ -151,7 +168,7 @@ export function DiffView(props: DiffViewProps = {}) {
   const select = (path: string, reveal: boolean) => {
     selected.set(path);
     if (reveal && !inTree() && !openPaths().has(path)) activate(path, true);
-    props.onSelectFile?.(path);
+    props.onSelectFile?.(path, reveal);
   };
   const expandAll = () => {
     const open = openPaths().size === 0;
@@ -176,21 +193,23 @@ export function DiffView(props: DiffViewProps = {}) {
     </View>
   );
   const entry = (file: FileEntry, single: boolean, handles?: StackedEntryHandles) => {
-    const effective = directory();
+    const effective = untracked(directory);
     if (!effective) return null;
-    const input = props.entryProps?.(file);
+    const input = computed<Partial<EntryProps>>(() => props.entryProps?.(file) ?? {});
     const isExpanded = () => single || openPaths().has(file.path);
-    const foreign = Boolean(props.directory);
-    const reveal = input?.findReveal;
+    const reveal = () => {
+      const found = input().findReveal;
+      return props.find?.isOpen && found && isFindRevealFor(file.path, found.key) ? found : null;
+    };
     return (
       <MultiFileDiffEntry
-        {...input}
+        {...liveProps(input)}
         {...handles}
         testID={id(`entry-${file.path}`)}
         file={file}
-        directory={effective}
+        directory={directory() ?? effective}
         visible={props.visible !== false && isExpanded()}
-        layout={input?.layout ?? "inline"}
+        layout={input().layout ?? "inline"}
         wrapLines={props.toolbar?.diffWrapLines ?? false}
         hideWhitespace={props.toolbar?.diffHideWhitespace}
         isSelected={false}
@@ -198,14 +217,14 @@ export function DiffView(props: DiffViewProps = {}) {
         isMounted={single || (props.mountedFiles?.has(file.path) ?? isExpanded()) || props.pinnedFiles?.has(file.path) === true}
         onSelect={(path: string) => select(path, false)}
         onExpandedChange={activate}
-        registerSectionRef={input?.registerSectionRef ?? (() => {})}
-        findReveal={props.find?.isOpen && reveal && isFindRevealFor(file.path, reveal.key) ? reveal : null}
-        showOpenInEditorAction={input?.showOpenInEditorAction ?? (props.showOpenInEditorAction && scope() !== "turn" && !foreign)}
+        registerSectionRef={input().registerSectionRef ?? (() => {})}
+        findReveal={reveal()}
+        showOpenInEditorAction={input().showOpenInEditorAction ?? (props.showOpenInEditorAction && scope() !== "turn" && !props.directory)}
         readOnlyActions={comparisonScope()}
         hunkActionsEnabled={scope() === "all" || scope() === "working" || scope() === "staged"}
-        comparisonDiff={comparisonScope() ? input?.comparisonDiff ?? EMPTY_COMPARISON_DIFF : undefined}
+        comparisonDiff={comparisonScope() ? input().comparisonDiff ?? EMPTY_COMPARISON_DIFF : undefined}
         isReviewed={reviewed().has(file.path)}
-        onToggleReviewed={input?.onToggleReviewed ?? props.onToggleReviewed}
+        onToggleReviewed={input().onToggleReviewed ?? props.onToggleReviewed}
       />
     );
   };
@@ -244,12 +263,22 @@ export function DiffView(props: DiffViewProps = {}) {
           <FileList testID={id("files")} changedFiles={visible()} selectedFile={null} onSelectFile={(path: string) => select(path, true)} reviewedPaths={reviewed()} />
         </View>
       ) : null}
-      <View class="relative min-w-0 min-h-0 h-full flex-1">
-        {props.find?.isOpen ? <DiffFindBar {...props.find} /> : null}
-        <ScrollableOverlay ref={props.onScrollRef} outerClass="min-h-0 h-full" contentClass="pb-16" disableHorizontal>
+      <View
+        class="relative min-w-0 min-h-0 h-full flex-1"
+        onLayout={(event) => props.onViewportHeight?.(event.bounds.size.height)}
+        onWheel={() => props.onReaderInput?.()}
+        onTouchStartCapture={() => props.onReaderInput?.()}
+        onFocusIn={() => props.onReaderInput?.()}
+        onKeyDown={(event) => { if (SCROLL_KEYS.has(event.key)) props.onReaderInput?.(); }}
+      >
+        {findBar}
+        <ScrollableOverlay ref={props.onScrollRef} onScroll={props.onScroll} outerClass="min-h-0 h-full" contentClass="pb-16" disableHorizontal>
           {inTree() ? (() => {
-            const current = displayFile();
-            return current ? entry(current, true) : null;
+            const path = displayFile()?.path;
+            const current = path === undefined ? undefined : untracked(displayFile);
+            if (!current) return null;
+            const shown = whileShown(current, () => visible().find((file) => file.path === current.path));
+            return entry(liveProps(shown), true);
           }) : (
             <StackedDiffWindow
               files={visible()}
@@ -260,6 +289,8 @@ export function DiffView(props: DiffViewProps = {}) {
               registerPlaceholder={props.registerPlaceholder ?? (() => {})}
               onActivate={activate}
               onLiveChange={props.onLiveChange}
+              onRowLayout={props.onRowLayout}
+              onRowFocus={props.onRowFocus}
               renderEntry={(file: FileEntry, handles: StackedEntryHandles) => entry(file, false, handles)}
             />
           )}
@@ -268,7 +299,14 @@ export function DiffView(props: DiffViewProps = {}) {
     </View>
   );
 
+  const findOpen = computed(() => props.find?.isOpen === true);
+  const findBar = () => {
+    const find = findOpen() ? untracked(() => props.find) : undefined;
+    return find ? <DiffFindBar {...liveProps(whileShown(find, () => props.find))} /> : null;
+  };
+  const isListing = computed(() => Boolean(directory()) && state().kind === "ready" && visible().length > 0);
   const content = () => {
+    if (isListing()) return stack();
     if (!directory()) return message(t("diffView.state.selectSessionDirectory"));
     const view = state();
     switch (view.kind) {
@@ -306,7 +344,7 @@ export function DiffView(props: DiffViewProps = {}) {
             : scope() === "branch" && base ? t("diffView.branch.empty", { base: branchRefLabel(base) })
             : t("diffView.state.cleanWorkingTree"));
         }
-        return visible().length > 0 ? stack() : message(t("diffView.reviewed.allReviewed"));
+        return message(t("diffView.reviewed.allReviewed"));
       }
     }
   };
@@ -339,6 +377,8 @@ export function DiffView(props: DiffViewProps = {}) {
     );
   };
 
+  const offersReview = computed(() => files().length > 0 && props.showReviewAction === true);
+  const offersWalkthrough = computed(() => files().length > 0 && props.showWalkthroughButton === true);
   const toolbar = () => (
     <DiffViewToolbar
       {...props.toolbar}
@@ -356,11 +396,11 @@ export function DiffView(props: DiffViewProps = {}) {
       showWalkthroughButton={props.showWalkthroughButton === true && files().length > 0}
       openWalkthrough={props.openWalkthrough ?? (() => {})}
     >
-      {props.repositoryPicker ? <NestedRepoPicker {...props.repositoryPicker} /> : null}
+      <If when={props.repositoryPicker}>{(picker) => <NestedRepoPicker {...liveProps(picker)} />}</If>
       {!props.isMobile && !props.directory ? scopeSelector() : null}
-      {scope() === "branch" && props.branchComparison ? <BranchComparisonSelector {...props.branchComparison} /> : null}
-      {scope() === "commit" && props.commitComparison ? <CommitComparisonSelector {...props.commitComparison} /> : null}
-      {scope() === "pr" && props.pullRequestComparison ? <PullRequestComparisonSelector {...props.pullRequestComparison} /> : null}
+      <If when={scope() === "branch" ? props.branchComparison : undefined}>{(comparison) => <BranchComparisonSelector {...liveProps(comparison)} />}</If>
+      <If when={scope() === "commit" ? props.commitComparison : undefined}>{(comparison) => <CommitComparisonSelector {...liveProps(comparison)} />}</If>
+      <If when={scope() === "pr" ? props.pullRequestComparison : undefined}>{(comparison) => <PullRequestComparisonSelector {...liveProps(comparison)} />}</If>
       {scope() === "pr" && props.prRefresh ? (
         <Tooltip side="bottom" sideOffset={6} content={t("session.githubIssuePicker.actions.refresh")}>
           <Button testID={id("refresh")} variant="ghost" size="sm" disabled={props.prRefresh.loading} accessibilityLabel={t("session.githubIssuePicker.actions.refresh")} onPress={props.prRefresh.refresh}>
@@ -368,17 +408,17 @@ export function DiffView(props: DiffViewProps = {}) {
           </Button>
         </Tooltip>
       ) : null}
-      {files().length > 0 ? <UnreviewedFilesToggle testID={id("unreviewed")} compact enabled={unreviewed()} onChange={unreviewed.set} /> : null}
+      {files().length > 0 ? <UnreviewedFilesToggle testID={id("unreviewed")} compact enabled={unreviewed()} onChange={changeUnreviewed} /> : null}
       {visible().length > 0 ? <FitLabel>{(fit) => (
-        <Tooltip side="bottom" sideOffset={6} content={openPaths().size > 0 ? t("contextTooltips.diff.collapseAll") : t("contextTooltips.diff.expandAll")}>
-          <Button testID={id("expand-all")} variant="ghost" size="sm" class="ms-auto h-7 gap-1 px-1.5 text-muted-foreground hover:text-foreground" onPress={expandAll}>
+        <Tooltip side="bottom" sideOffset={6} triggerClass="ms-auto shrink-0" content={openPaths().size > 0 ? t("contextTooltips.diff.collapseAll") : t("contextTooltips.diff.expandAll")}>
+          <Button testID={id("expand-all")} variant="ghost" size="sm" class="h-7 gap-1 px-1.5 text-muted-foreground hover:text-foreground" onPress={expandAll}>
             <Icon name="expand-up-down" class="size-4" />
             {fit().compact ? null : <Text class={LABEL}>{openPaths().size > 0 ? t("diffView.actions.collapseAll") : t("diffView.actions.expandAll")}</Text>}
           </Button>
         </Tooltip>
       )}</FitLabel> : null}
-      {props.reviewSubmit ? <ReviewSubmitButton {...props.reviewSubmit} /> : null}
-      {files().length > 0 && props.showReviewAction ? <FitLabel>{(fit) => (
+      <If when={props.reviewSubmit}>{(submit) => <ReviewSubmitButton {...liveProps(submit)} />}</If>
+      {offersReview() ? <FitLabel>{(fit) => (
         <Tooltip side="bottom" sideOffset={6} content={t("contextTooltips.diff.review")}>
           <Button testID={id("review")} size="sm" variant="outline" disabled={props.reviewFlow?.submitting}
             class={`h-7 gap-1.5 ${fit().compact ? "px-1.5" : "px-2"}`}
@@ -388,7 +428,7 @@ export function DiffView(props: DiffViewProps = {}) {
           </Button>
         </Tooltip>
       )}</FitLabel> : null}
-      {files().length > 0 && props.showWalkthroughButton ? <FitLabel>{(fit) => fit().walkthroughInMenu ? null : (
+      {offersWalkthrough() ? <FitLabel>{(fit) => fit().walkthroughInMenu ? null : (
         <Tooltip side="bottom" sideOffset={6} content={t("contextTooltips.diff.walkthrough")}>
           <Button testID={id("walkthrough")} size="sm" variant="outline" class={`h-7 gap-1.5 ${fit().compactWalkthrough ? "px-1.5" : "px-2"}`}
             accessibilityLabel={t("walkthrough.action.open")} onPress={props.openWalkthrough}>
@@ -401,7 +441,7 @@ export function DiffView(props: DiffViewProps = {}) {
   );
 
   return (
-    <View testID={props.testID} class="h-full min-h-0 overflow-hidden bg-background" onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)}>
+    <View testID={props.testID} ref={(node) => props.onRootRef?.(node)} focusable={Boolean(props.onRootRef)} class="h-full min-h-0 overflow-hidden bg-background" onFocusIn={() => focused.set(true)} onFocusOut={() => focused.set(false)}>
       {toolbar()}
       <ReviewFlowDialog
         open={reviewOpen()}

@@ -4,7 +4,9 @@ import { DEFAULT_CONTEXT_DIFF_LINES } from "@/components/views/diffView/diffCont
 import type { GitPathUnavailableReason } from "@/lib/api/git-path-diff";
 import type { GitAPI } from "@/lib/api/types";
 import { extractHunkPatch, getPatchHunkAnchors, haveMatchingPatchVersions } from "@/lib/diff/patchFileDiff";
+import { getRuntimeKey } from "@/lib/runtime-switch";
 import { hasFileVersionsDiff } from "@/lib/toolHelpers";
+import { useGitStore } from "@/stores/useGitStore";
 
 import { t } from "../../lib/i18n";
 import { createTextDiffDataFromPatch } from "../../ui/diff-data";
@@ -37,11 +39,37 @@ export function hunkApplier(
   };
 }
 
+export function storeDiffReader(git: () => GitAPI | null): LocalDiffReader {
+  const store = useGitStore.getState;
+  const read = localDiffReader(git, (directory) => {
+    const api = git();
+    if (api) void store().fetchStatus(directory, api, { force: true, silent: true });
+  });
+  return async (request, signal) => {
+    if (request.staged) return read(request, signal);
+    const { directory, file } = request;
+    const runtimeKey = getRuntimeKey();
+    const end = store().beginDiffRead(directory, file.path);
+    signal.addEventListener("abort", end, { once: true });
+    try {
+      const result = await read(request, signal);
+      if ("data" in result && hasFileVersionsDiff(file.path) && !signal.aborted && runtimeKey === getRuntimeKey()) {
+        store().setDiff(directory, file.path, { ...result.data, submodule: result.data.submodule ?? null }, runtimeKey);
+      }
+      return result;
+    } finally {
+      signal.removeEventListener("abort", end);
+      end();
+    }
+  };
+}
+
 export function localDiffReader(git: () => Pick<GitAPI, "getGitDiff" | "getGitFileDiff"> | null, onPathMissing: (directory: string) => void): LocalDiffReader {
   return async (request) => {
     const api = git();
     const { directory, file, staged } = request;
-    if (!api?.getGitDiff || !api.getGitFileDiff) throw new Error("Git diff is unavailable on this runtime");
+    const getGitDiff = api?.getGitDiff;
+    if (!getGitDiff || !api.getGitFileDiff) throw new Error("Git diff is unavailable on this runtime");
     try {
       if (hasFileVersionsDiff(file.path)) {
         const response = await api.getGitFileDiff(directory, { path: file.path, staged, previousPath: file.previousPath });
@@ -56,20 +84,20 @@ export function localDiffReader(git: () => Pick<GitAPI, "getGitDiff" | "getGitFi
         };
       }
       const readsWholeFile = request.contextMode === "full";
+      const known = request.knownPatch;
+      const readPatch = (contextLines: number) => getGitDiff(directory, { path: file.path, staged, contextLines, previousPath: file.previousPath });
       const [response, normal] = await Promise.all([
-        api.getGitDiff(directory, { path: file.path, staged, contextLines: request.contextLines, previousPath: file.previousPath }),
-        request.hunkEligible && readsWholeFile
-          ? api.getGitDiff(directory, { path: file.path, staged, contextLines: DEFAULT_CONTEXT_DIFF_LINES, previousPath: file.previousPath })
-          : null,
+        known && !readsWholeFile ? { diff: known.patch, submodule: known.submodule } : readPatch(request.contextLines),
+        request.hunkEligible && readsWholeFile ? known?.patch ?? readPatch(DEFAULT_CONTEXT_DIFF_LINES).then((result) => result.diff) : null,
       ]);
-      const patch = normal?.diff ?? response.diff;
-      if (normal && /^@@\s/m.test(patch) && response.diff !== patch && !haveMatchingPatchVersions(response.diff, patch)) {
+      const patch = normal ?? response.diff;
+      if (normal !== null && /^@@\s/m.test(patch) && response.diff !== patch && !haveMatchingPatchVersions(response.diff, patch)) {
         throw new Error(t("diffView.hunk.unavailable"));
       }
       return {
         data: { ...createTextDiffDataFromPatch(file.path, response.diff, request.contextMode), submodule: response.submodule },
         hunks: request.hunkEligible
-          ? { anchors: getPatchHunkAnchors(patch), patchAt: (index) => extractHunkPatch(patch, index) }
+          ? { source: { patch, submodule: response.submodule }, anchors: getPatchHunkAnchors(patch), patchAt: (index) => extractHunkPatch(patch, index) }
           : undefined,
       };
     } catch (error) {

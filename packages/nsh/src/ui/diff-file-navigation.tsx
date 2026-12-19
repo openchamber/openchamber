@@ -1,7 +1,7 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
-import type { buildDiffTreeRows } from "@/components/views/diffFileTree";
+import { buildDiffTreeRows } from "@/components/views/diffFileTree";
 import type { DiffData, FileEntry } from "@/components/views/diffView/types";
 import { FILE_TREE_BASE_PADDING_PX, FILE_TREE_INDENT_PX } from "@/components/views/files/fileTreeRow";
 import { describeChange } from "@/components/views/git/changeStatus";
@@ -93,11 +93,12 @@ export function FileTree(props: FileTreeProps) {
   const disclosure = createFileTreeDisclosure<DiffNavigationRow>({
     pathOf: (row) => (row.kind === "directory" ? row.path : row.file.path),
   });
+  const allRows = computed((): readonly DiffNavigationRow[] => props.expandedRows ?? buildDiffTreeRows([...props.changedFiles], new Set()));
   const rows = computed(() => {
     const visible: DiffNavigationRow[] = [];
     const hidden = collapsed();
     let hiddenDepth: number | null = null;
-    for (const row of props.expandedRows ?? []) {
+    for (const row of allRows()) {
       if (hiddenDepth !== null && row.depth > hiddenDepth) continue;
       hiddenDepth = row.kind === "directory" && hidden.has(row.path) ? row.depth : null;
       visible.push(row);

@@ -1,6 +1,6 @@
 import React from "react";
 
-import { obviousPublishTargets } from "@/components/views/git/gitPublishTargets";
+import { obviousPublishTargets, trackedRemote } from "@/components/views/git/gitPublishTargets";
 import type { ContributorDestinationCandidate } from "@/components/views/git/contributorDestination";
 import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
 import {
@@ -51,7 +51,8 @@ export function useGitPublishChooser({ directory, branch, chooseContributor, con
       setContext(null);
       resolve?.(null);
     };
-    const unsubscribe = subscribeRuntimeEndpointWillChange(() => {
+    const unsubscribe = subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+      if (runtimeKey === previousRuntimeKey) return;
       runtimeChanges.current += 1;
       dismiss();
     });
@@ -62,17 +63,18 @@ export function useGitPublishChooser({ directory, branch, chooseContributor, con
     };
   }, [directory, branch]);
 
-  const prepare = async (action: 'push' | 'sync', options: { beforeCommit?: boolean; forceChoose?: boolean; onOperation?: Parameters<typeof runPreparedGitPublish>[0]['onOperation'] } = {}) => {
+  const prepare = async (action: 'push' | 'sync', options: { beforeCommit?: boolean; forceChoose?: boolean; onOperation?: Parameters<typeof runPreparedGitPublish>[0]['onOperation']; isCurrentVisit?: () => boolean } = {}) => {
     if (!directory) throw new BoundGitNetworkOperationError('binding-required');
     const capturedRuntime = getRuntimeKey();
     const capturedRuntimeChanges = runtimeChanges.current;
     const capturedBranchChanges = branchChanges.current.get(directory) ?? 0;
     const assertCurrent = () => {
-      if (getRuntimeKey() !== capturedRuntime) throw new BoundGitNetworkOperationError('stale-runtime');
+      if (getRuntimeKey() !== capturedRuntime || options.isCurrentVisit?.() === false) throw new BoundGitNetworkOperationError('stale-runtime');
       if (detached.current || runtimeChanges.current !== capturedRuntimeChanges || (branchChanges.current.get(directory) ?? 0) !== capturedBranchChanges) {
         throw new BoundGitNetworkOperationError('publish-selection-stale');
       }
     };
+    assertCurrent();
     const provenance = runtime.isVSCode ? { kind: 'ordinary' as const } : await git.listContributorDestinations(directory);
     assertCurrent();
     if (provenance.kind === 'contributor') {
@@ -94,7 +96,7 @@ export function useGitPublishChooser({ directory, branch, chooseContributor, con
         if (action === 'sync') {
           const binding = await sourceControl.repositoryBinding(directory);
           assertCurrent();
-          const remote = effectiveRepositoryBinding(binding).remotes.find((entry) => current.tracking?.startsWith(`${entry.name}/`));
+          const remote = trackedRemote(effectiveRepositoryBinding(binding).remotes, current.tracking ?? "");
           return runContributorAwareSync({
             directory, remoteName: remote?.name ?? '', status: current, git, sourceControl,
             choose: chooseContributor, onOperation: options.onOperation,
@@ -102,8 +104,9 @@ export function useGitPublishChooser({ directory, branch, chooseContributor, con
         } else {
           await runContributorAwarePush({
             directory, branch: current.current, remoteName: '', git, sourceControl,
-            choose: chooseContributor, onOperation: options.onOperation,
+            choose: chooseContributor, onOperation: options.onOperation, isCurrentVisit: options.isCurrentVisit,
           });
+          assertCurrent();
           return null;
         }
       };
@@ -118,8 +121,8 @@ export function useGitPublishChooser({ directory, branch, chooseContributor, con
     } else {
       selection = await prepareGitPublish({
         action, directory, git, sourceControl,
+        assertCurrent,
         choose: (next) => {
-          assertCurrent();
           const obvious = options.forceChoose ? null : obviousPublishTargets(next);
           if (obvious) return Promise.resolve(obvious);
           return new Promise<GitPublishTargets | null>((resolve) => {
@@ -135,7 +138,7 @@ export function useGitPublishChooser({ directory, branch, chooseContributor, con
     return async () => {
       assertCurrent();
       confirmed.current = null;
-      const operation = await runPreparedGitPublish({ selection, git, sourceControl, allowNewCommit: options.beforeCommit, assertCurrent, onOperation: options.onOperation });
+      const operation = await runPreparedGitPublish({ selection, git, sourceControl, allowNewCommit: options.beforeCommit, assertCurrent, onOperation: options.onOperation, isCurrentVisit: options.isCurrentVisit });
       assertCurrent();
       const current = await readGitPublishContext({ action, directory, git, sourceControl }).catch(() => null);
       assertCurrent();

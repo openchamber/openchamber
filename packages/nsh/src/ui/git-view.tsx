@@ -1,4 +1,4 @@
-import { computed, signal, Text, View } from "nsh";
+import { computed, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewProps } from "nsh";
 import type { ComponentProps } from "react";
 
@@ -36,6 +36,7 @@ import { GitOperationStatus } from "./git-operation-status";
 import { GitRepositoryUnreadableState } from "./git-repository-unreadable-state";
 import { InProgressOperationBanner } from "./in-progress-operation-banner";
 import { IntegrateCommitsDialog } from "./integrate-commits-dialog";
+import { liveProps, whileShown } from "./live-props";
 import { NestedRepoResolutionStates } from "./nested-repo-resolution-states";
 import { PublishDialog } from "./publish-dialog";
 import { RepositoryPickList } from "./repository-rows";
@@ -162,24 +163,36 @@ function GitmojiPicker(props: GitmojiPickerState & { testID?: string }) {
   );
 }
 
-function WorkingScope(props: { scope: Extract<ReadyScope, { kind: "working" }>; visible: boolean }) {
+type WorkingScopeState = Extract<ReadyScope, { kind: "working" }>;
+
+function WorkingScope(props: { scope: WorkingScopeState; visible: boolean }) {
+  const hasChanges = computed(() => Boolean(props.scope.workingChanges));
+  const hasCommit = computed(() => Boolean(props.scope.commit));
+  const header = liveProps(() => props.scope.header);
+  const commitSection = () => {
+    const commit = hasCommit() ? untracked(() => props.scope.commit) : undefined;
+    return commit ? <CommitSection {...liveProps(whileShown(commit, () => props.scope.commit))} /> : null;
+  };
   return (
     <>
-      <GitHeader {...props.scope.header} />
+      <GitHeader {...header} />
       {props.scope.operationStatus ? <GitOperationStatus {...props.scope.operationStatus} className="mx-4 mt-3" /> : null}
       {props.scope.inProgressOperation ? <InProgressOperationBanner {...props.scope.inProgressOperation} /> : null}
-      {props.scope.workingChanges ? (
-        <UnifiedWorkingChangesBody
-          {...props.scope.workingChanges}
-          visible={props.visible}
-          commitSlot={props.scope.commit ? <CommitSection {...props.scope.commit} /> : null}
-          emptySlot={<GitEmptyState onOpenStashes={props.scope.onOpenStashes} />}
-        />
-      ) : (
-        <View class="min-h-0 flex-1 overflow-hidden px-4 pb-4">
-          <GitEmptyState onOpenStashes={props.scope.onOpenStashes} />
-        </View>
-      )}
+      {() => {
+        const changes = hasChanges() ? untracked(() => props.scope.workingChanges) : undefined;
+        return changes ? (
+          <UnifiedWorkingChangesBody
+            {...liveProps(whileShown(changes, () => props.scope.workingChanges))}
+            visible={props.visible}
+            commitSlot={commitSection()}
+            emptySlot={<GitEmptyState onOpenStashes={props.scope.onOpenStashes} />}
+          />
+        ) : (
+          <View class="min-h-0 flex-1 overflow-hidden px-4 pb-4">
+            <GitEmptyState onOpenStashes={props.scope.onOpenStashes} />
+          </View>
+        );
+      }}
     </>
   );
 }
@@ -187,24 +200,32 @@ function WorkingScope(props: { scope: Extract<ReadyScope, { kind: "working" }>; 
 function ReadyGitView(props: { view: GitViewReadyState; visible: boolean; testID?: string; onDiffScopeChange: GitViewProps["onDiffScopeChange"] }) {
   const branch = () => props.view.updateBranch;
   const integration = () => branch()?.integration;
+  const working = computed(() => props.view.scope.kind === "working");
+  const shownScope = () => {
+    working();
+    const initial = untracked(() => props.view.scope);
+    if (initial.kind === "working") {
+      const scope = whileShown<WorkingScopeState>(initial, () => props.view.scope.kind === "working" ? props.view.scope : null);
+      return <WorkingScope scope={scope()} visible={props.visible} />;
+    }
+    const review = whileShown(initial.props, () => props.view.scope.kind === "review" ? props.view.scope.props : null);
+    return (
+      <UnifiedReviewScopeView
+        {...liveProps(review)}
+        visible={props.visible}
+        onScopeChange={(scope: Parameters<NonNullable<GitViewProps["onDiffScopeChange"]>>[0], options?: { remember?: boolean }) => {
+          review().onScopeChange(scope, options);
+          props.onDiffScopeChange?.(scope);
+        }}
+      />
+    );
+  };
   return (
     <>
-      {props.view.scope.kind === "working" ? (
-        <WorkingScope scope={props.view.scope} visible={props.visible} />
-      ) : (
-        <UnifiedReviewScopeView
-          {...props.view.scope.props}
-          visible={props.visible}
-          onScopeChange={(scope: Parameters<NonNullable<GitViewProps["onDiffScopeChange"]>>[0], options?: { remember?: boolean }) => {
-            if (props.view.scope.kind !== "review") return;
-            props.view.scope.props.onScopeChange(scope, options);
-            props.onDiffScopeChange?.(scope);
-          }}
-        />
-      )}
-      {props.view.repositoryConfiguration ? <RepositoryConfigurationDialog {...props.view.repositoryConfiguration} /> : null}
-      {props.view.reviewFlow ? <ReviewFlowDialog {...props.view.reviewFlow} /> : null}
-      {branch() ? (
+      {shownScope}
+      <If when={props.view.repositoryConfiguration}>{(state) => <RepositoryConfigurationDialog {...liveProps(state)} />}</If>
+      <If when={props.view.reviewFlow}>{(state) => <ReviewFlowDialog {...liveProps(state)} />}</If>
+      <If when={Boolean(branch())}>
         <Dialog open={branch()?.open ?? false} onOpenChange={(open) => {
           const update = branch();
           if (update && (open || !update.operating)) update.onOpenChange(open);
@@ -229,23 +250,24 @@ function ReadyGitView(props: { view: GitViewReadyState; visible: boolean; testID
             }}
           </DialogContent>
         </Dialog>
-      ) : null}
-      {props.view.integrateCommits ? <IntegrateCommitsDialog {...props.view.integrateCommits} /> : null}
-      {props.view.stashes ? <StashesDialog {...props.view.stashes} /> : null}
-      {props.view.gitmojiPicker ? <GitmojiPicker {...props.view.gitmojiPicker} testID={props.testID ? `${props.testID}-gitmoji` : undefined} /> : null}
-      {props.view.publish ? <PublishDialog {...props.view.publish} /> : null}
+      </If>
+      <If when={props.view.integrateCommits}>{(state) => <IntegrateCommitsDialog {...liveProps(state)} />}</If>
+      <If when={props.view.stashes}>{(state) => <StashesDialog {...liveProps(state)} />}</If>
+      <If when={props.view.gitmojiPicker}>{(state) => <GitmojiPicker {...liveProps(state)} testID={props.testID ? `${props.testID}-gitmoji` : undefined} />}</If>
+      <If when={props.view.publish}>{(state) => <PublishDialog {...liveProps(state)} />}</If>
       {props.view.publishConfirmation}
-      {props.view.contributorDestination ? <ContributorDestinationDialog {...props.view.contributorDestination} /> : null}
-      {props.view.conflict ? <ConflictDialog {...props.view.conflict} /> : null}
-      {props.view.dirtyBranchSwitch ? <DirtyBranchSwitchDialog {...props.view.dirtyBranchSwitch} /> : null}
-      {props.view.stashRetry ? <StashDialog {...props.view.stashRetry} /> : null}
+      <If when={props.view.contributorDestination}>{(state) => <ContributorDestinationDialog {...liveProps(state)} />}</If>
+      <If when={props.view.conflict}>{(state) => <ConflictDialog {...liveProps(state)} />}</If>
+      <If when={props.view.dirtyBranchSwitch}>{(state) => <DirtyBranchSwitchDialog {...liveProps(state)} />}</If>
+      <If when={props.view.stashRetry}>{(state) => <StashDialog {...liveProps(state)} />}</If>
     </>
   );
 }
 
 function GitViewContent(props: GitViewProps) {
+  const ready = computed(() => props.view?.kind === "ready");
   return () => {
-    const view = props.view;
+    const view = ready() ? untracked(() => props.view) : props.view;
     switch (view?.kind) {
       case "preparing-space":
         return <SpacePreparing />;
@@ -289,8 +311,10 @@ function GitViewContent(props: GitViewProps) {
             <Text class={`${META} mt-2 text-muted-foreground`}>{t("gitView.empty.worktreeFeaturesUnavailable")}</Text>
           ) : undefined}
         />;
-      case "ready":
-        return <ReadyGitView view={view} visible={props.isActive} testID={props.testID} onDiffScopeChange={props.onDiffScopeChange} />;
+      case "ready": {
+        const current = whileShown<GitViewReadyState>(view, () => props.view?.kind === "ready" ? props.view : null);
+        return <ReadyGitView view={current()} visible={props.isActive} testID={props.testID} onDiffScopeChange={props.onDiffScopeChange} />;
+      }
       default:
         return (
           <View class="h-full justify-center px-4 text-center">

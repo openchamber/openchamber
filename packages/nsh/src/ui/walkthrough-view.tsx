@@ -31,11 +31,13 @@ import { DropdownTrigger } from "./dropdown-trigger/dropdown-trigger";
 import { GitRepositoryUnreadableState } from "./git-repository-unreadable-state";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
+import { whileShown } from "./live-props";
 import { NestedRepoPicker } from "./nested-repo-picker";
 import { NestedRepoResolutionStates } from "./nested-repo-resolution-states";
 import { PullRequestComparisonSelector } from "./pull-request-comparison-selector";
 import { ReviewSubmitButton } from "./review-submit-button";
 import { Spinner } from "./spinner";
+import { toolbarFit } from "./toolbar-fit";
 import { Tooltip } from "./tooltip";
 import { UnreviewedFilesToggle } from "./unreviewed-files-toggle";
 import { WalkthroughBlocker } from "./walkthrough-blocker";
@@ -51,10 +53,11 @@ type BranchComparison = ReturnType<typeof useBranchComparisonBase>;
 type CommitComparison = ReturnType<typeof useCommitComparison>;
 type PullRequestComparison = ReturnType<typeof usePullRequestComparison>;
 type ReviewedFiles = ReturnType<typeof useWalkthroughReviewedFiles>;
-type WalkthroughFind = ReturnType<typeof useWalkthroughFind>;
+type WalkthroughFind = Pick<ReturnType<typeof useWalkthroughFind>, "find" | "revealRequest" | "focusNonce" | "registerViewer" | "openOnWord">;
 type ReviewInput = { directory: string; target: WalkthroughTarget; visible: boolean; needsSourceSelection: boolean; revision: string };
 type ComparisonInput = { directory: string; currentBranch: string | null; visible: boolean; branch: boolean; commit: boolean; pr: boolean };
-type HeaderFit = "full" | "compact" | "tight" | "minimal" | "narrow";
+const HEADER_FIT_RANKS = ["full", "compact", "tight", "minimal", "narrow"] as const;
+type HeaderFit = (typeof HEADER_FIT_RANKS)[number];
 
 export type WalkthroughViewProps = {
   directory: string;
@@ -78,6 +81,7 @@ export type WalkthroughViewProps = {
   reviewedFiles?: ReviewedFiles;
   find?: WalkthroughFind;
   showReviewedFiles?: (show: boolean) => void;
+  commentDirectory?: string;
   commentOrigin?: ReturnType<typeof diffCommentOriginFromTarget>;
   panelDirectory?: string;
   inPanelHeader?: boolean;
@@ -96,7 +100,7 @@ const TOC_MIN_PANEL_WIDTH = 720;
 const TOC_MIN_WIDTH = 180;
 const EMPTY_PATHS = new Set<string>();
 const CENTER = "flex-1 items-center justify-center gap-3 p-8";
-const META = "text-center text-[12.5px] leading-[18px] text-muted-foreground";
+const META = "text-center text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] text-muted-foreground";
 
 const scopeLabel = (scope: WalkthroughWorkingTreeScope) => t(scope === "all" ? "walkthrough.scope.all" : scope === "staged" ? "walkthrough.scope.staged" : "walkthrough.scope.working");
 
@@ -145,7 +149,7 @@ export function WalkthroughView(props: WalkthroughViewProps) {
   const storedTocWidth = select(useUIStore, (state) => state.walkthroughTocWidth);
   const sideBySide = select(useUIStore, (state) => state.diffLayoutPreference === "side-by-side");
   const wrapLines = select(useUIStore, (state) => state.diffWrapLines);
-  const showToc = () => panelWidth() === 0 || panelWidth() >= TOC_MIN_PANEL_WIDTH;
+  const showToc = computed(() => panelWidth() === 0 || panelWidth() >= TOC_MIN_PANEL_WIDTH);
   const maxTocWidth = () => Math.max(TOC_MIN_WIDTH, (panelWidth() || TOC_MIN_PANEL_WIDTH) * 0.5);
   const tocWidth = () => Math.min(Math.max(storedTocWidth(), TOC_MIN_WIDTH), maxTocWidth());
   const scope = signal<WalkthroughWorkingTreeScope>("all");
@@ -169,11 +173,10 @@ export function WalkthroughView(props: WalkthroughViewProps) {
     const base = props.branchComparison?.base;
     return base && props.currentBranch ? { kind: "branch", baseRef: base, headRef: props.currentBranch } : null;
   });
-  const commitScope = () => isChoosing("commit") || props.requestedTarget?.source.kind === "commit";
+  const commitScope = computed(() => isChoosing("commit") || props.requestedTarget?.source.kind === "commit");
   const commitHash = () => props.commitComparison?.selectedCommit?.hash ?? (props.requestedTarget?.source.kind === "commit" ? props.requestedTarget.source.hash : null);
-  const prScope = () => isChoosing("pr") || props.requestedTarget?.source.kind === "pr";
-  const prUnavailable = () => prScope() && props.prComparison?.diffUnavailable === true;
-  const branchScope = () => isChoosing("branch") || target().source.kind === "branch";
+  const prScope = computed(() => isChoosing("pr") || props.requestedTarget?.source.kind === "pr");
+  const prUnavailable = computed(() => prScope() && props.prComparison?.diffUnavailable === true);
   const branchNeedsBase = () => isChoosing("branch") || (target().source.kind === "branch" && branchSource() === null);
   const commitNeedsSelection = () => isChoosing("commit") || (commitScope() && !commitHash());
   const prNeedsSelection = () => prScope() && !props.prComparison?.selectedSource;
@@ -186,6 +189,7 @@ export function WalkthroughView(props: WalkthroughViewProps) {
     if (props.requestedTarget?.source.kind === "branch") return { source: branchSource() ?? props.requestedTarget.source };
     return props.requestedTarget ?? { source: { kind: "working-tree", scope: scope() } };
   });
+  const branchScope = computed(() => isChoosing("branch") || target().source.kind === "branch");
   const request = (value: WalkthroughTarget) => {
     props.requestTarget?.(directory(), value);
     pendingSource.set(null);
@@ -259,14 +263,26 @@ export function WalkthroughView(props: WalkthroughViewProps) {
     props.showReviewedFiles?.(!enabled);
   };
 
-  const rankFit = () => ["full", "compact", "tight", "minimal", "narrow"].indexOf(props.headerFit ?? "full");
-  const showOptions = () => rankFit() < 2;
-  const showSteps = () => rankFit() < 3;
-  const showLabels = () => rankFit() === 0;
+  const fit = toolbarFit(HEADER_FIT_RANKS.length - 1, () => {
+    const review = props.review;
+    return JSON.stringify([
+      choice(), props.branchComparison?.base, commitHash(), props.prComparison?.selectedSource?.number, showToc(), Boolean(review), Boolean(review?.view), Boolean(review?.blocked),
+      review?.isGenerating, review?.activeLanguage, Boolean(props.comparisonReview?.review),
+    ]);
+  });
+  const rankFit = () => props.headerFit ? HEADER_FIT_RANKS.indexOf(props.headerFit) : fit.step();
+  const showOptions = computed(() => rankFit() < 2);
+  const showSteps = computed(() => rankFit() < 3);
+  const showLabels = computed(() => rankFit() === 0);
 
-  const header = (review: WalkthroughReview | undefined) => (
+  const hasView = computed(() => Boolean(props.review?.view));
+  const canChooseModel = computed(() => Boolean(props.review?.view || props.review?.blocked));
+  const canGenerate = computed(() => canChooseModel() || props.review?.isGenerating === true);
+  const hasPr = computed(() => Boolean(props.prComparison?.selectedSource));
+  const header = () => (
     <ContextPanelHeaderToolbar>
-      <View testID={part("header")} class={cx("min-w-0 flex-row items-center gap-2 overflow-hidden", props.inPanelHeader ? "flex-1 py-1 pe-1" : "shrink-0 border-b border-oc-edge px-3 py-2")}>
+      <View testID={part("header")} class={cx("min-w-0 flex-row overflow-hidden", props.inPanelHeader ? "flex-1" : "shrink-0 border-b border-oc-edge")} onLayout={({ bounds }) => fit.onAvailable(bounds.size.width)}>
+      <View class={cx("grow flex-row items-center gap-2", fit.isLast() ? "min-w-0 shrink" : "shrink-0", props.inPanelHeader ? "py-1 pe-1" : "px-3 py-2")} onLayout={({ bounds }) => fit.onContent(bounds.size.width)}>
         {props.repository?.repositoryOptions ? (
           <View class="shrink-0">
             <NestedRepoPicker repositories={props.repository.repositoryOptions} selectedRepository={props.repository.gitDirectory} repositoryRoot={root()}
@@ -289,44 +305,43 @@ export function WalkthroughView(props: WalkthroughViewProps) {
           </DropdownMenuRadioGroup>
         </DropdownMenu>
         {branchScope() ? (
-          <View class="min-w-0 shrink">
+          <View class="min-w-0 max-w-48 shrink">
             <BranchComparisonSelector branches={props.branches ?? []} defaultBranches={props.defaultBranches} primaryRemote={props.readContext?.primaryRemote}
               currentBranch={props.currentBranch ?? null} base={props.branchComparison?.base ?? null} automatic={props.branchComparison?.source !== "chosen"} onSelect={setBase} onSelectAutomatic={clearBase} />
           </View>
         ) : null}
         {commitScope() ? (
-          <View class="min-w-0 shrink">
+          <View class="min-w-0 max-w-48 shrink">
             <CommitComparisonSelector commits={props.commitComparison?.commits ?? []} selectedHash={commitHash()}
               loading={props.commitComparison?.loading ?? false} error={props.commitComparison?.error ?? null}
               onSelect={(commit) => props.commitComparison?.select(commit)} onRefresh={() => void props.commitComparison?.refresh()} />
           </View>
         ) : null}
-        {prScope() && !prUnavailable() && props.prComparison ? <View class="min-w-0 shrink"><PullRequestComparisonSelector comparison={props.prComparison} /></View> : null}
+        <If when={prScope() && !prUnavailable() ? props.prComparison : undefined}>{(comparison) => <View class="min-w-0 max-w-48 shrink"><PullRequestComparisonSelector comparison={comparison()} /></View>}</If>
         <View class="ms-auto shrink-0 flex-row items-center gap-1">
-          {showOptions() && prScope() && props.prComparison?.selectedSource && !prUnavailable() ? <HeaderAction label={t("contextPanel.mode.diff")} title={t("contextTooltips.walkthrough.openChanges")} icon="arrow-left-right" onPress={openChanges} showLabel={showLabels()} testID={part("changes")} /> : null}
+          {showOptions() && prScope() && hasPr() && !prUnavailable() ? <HeaderAction label={t("contextPanel.mode.diff")} title={t("contextTooltips.walkthrough.openChanges")} icon="arrow-left-right" onPress={openChanges} showLabel={showLabels()} testID={part("changes")} /> : null}
           {showOptions() ? <HeaderAction label={t("walkthrough.help.guide")} icon="question" onPress={() => void openUrl("https://docs.openchamber.dev/walkthrough/")} testID={part("guide")} /> : null}
-          {review && showOptions() ? <WalkthroughExportMenu review={review} /> : null}
-          {review && (review.view || review.blocked) && showOptions() ? <><WalkthroughLanguagePicker review={review} class="max-w-40" /><WalkthroughModelPicker review={review} class="h-7 min-w-0 max-w-48" /></> : null}
-          {review?.view ? (
-            <>
-              {showSteps() ? <HeaderAction label={t("walkthrough.action.previous")} icon="arrow-right-s" iconClass="rotate-180 rtl:rotate-0" onPress={() => review.step(-1)} testID={part("previous")} /> : null}
-              {!showToc() ? <WalkthroughStepMenu review={review} view={review.view} /> : null}
-              {showSteps() ? <HeaderAction label={t("walkthrough.action.next")} icon="arrow-right-s" iconClass="rtl:rotate-180" onPress={() => review.step(1)} testID={part("next")} /> : null}
-            </>
-          ) : null}
+          <If when={showOptions() ? props.review : undefined}>{(review) => <WalkthroughExportMenu review={review()} />}</If>
+          <If when={canChooseModel() && showOptions() ? props.review : undefined}>{(review) => <><WalkthroughLanguagePicker review={review()} class="max-w-40" /><WalkthroughModelPicker review={review()} class="h-7 min-w-0 max-w-48" /></>}</If>
+          <If when={hasView()}>
+              {showSteps() ? <HeaderAction label={t("walkthrough.action.previous")} icon="arrow-right-s" iconClass="rotate-180 rtl:rotate-0" onPress={() => props.review?.step(-1)} testID={part("previous")} /> : null}
+              <If when={showToc() ? null : reading()}>{(shown) => <WalkthroughStepMenu review={shown().review} view={shown().view} />}</If>
+              {showSteps() ? <HeaderAction label={t("walkthrough.action.next")} icon="arrow-right-s" iconClass="rtl:rotate-180" onPress={() => props.review?.step(1)} testID={part("next")} /> : null}
+          </If>
           {props.comparisonReview?.review && props.comparisonReview.provider ? <ReviewSubmitButton review={props.comparisonReview.review} provider={props.comparisonReview.provider} labelClass={showLabels() ? undefined : "hidden"} /> : null}
-          {review && !prUnavailable() && (review.view || review.blocked || review.isGenerating) && showSteps() ? <WalkthroughGenerateButton review={review} hasView={Boolean(review.view)} labelClass={showLabels() ? undefined : "hidden"} /> : null}
-          {review?.view ? <UnreviewedFilesToggle compact enabled={unreviewed()} onChange={toggleUnreviewed} testID={part("unreviewed")} /> : null}
-          {review && !showOptions() ? (
+          <If when={canGenerate() && !prUnavailable() && showSteps() ? props.review : undefined}>{(review) => <WalkthroughGenerateButton review={review()} hasView={hasView()} labelClass={showLabels() ? undefined : "hidden"} />}</If>
+          {hasView() ? <UnreviewedFilesToggle compact enabled={unreviewed()} onChange={toggleUnreviewed} testID={part("unreviewed")} /> : null}
+          <If when={showOptions() ? undefined : props.review}>{(review) => (
             <Popover open={moreOpen()} onOpenChange={({ open }) => moreOpen.set(open)} placement="bottom" align="end" offset={4}
               popupClass={`${DROPDOWN_MENU_POPUP_CLASS} w-64 p-3`}
               trigger={<Button variant="ghost" size="sm" accessibilityLabel={t("walkthrough.options.moreAria")} testID={part("more")}><Icon name="more" class="size-4" /></Button>}>
               <View accessibilityLabel={t("walkthrough.options.title")} role="dialog">
-                <WalkthroughOptions review={review} hasView={Boolean(review.view)} onOpenChanges={prScope() && props.prComparison?.selectedSource ? openChanges : undefined} allStopsCollapsed={props.reviewedFiles?.allStopsCollapsed ?? false} onToggleAllStopsCollapsed={props.reviewedFiles?.toggleAllStopsCollapsed} onActed={() => moreOpen.set(false)} />
+                <WalkthroughOptions review={review()} hasView={hasView()} onOpenChanges={prScope() && props.prComparison?.selectedSource ? openChanges : undefined} allStopsCollapsed={props.reviewedFiles?.allStopsCollapsed ?? false} onToggleAllStopsCollapsed={props.reviewedFiles?.toggleAllStopsCollapsed} onActed={() => moreOpen.set(false)} />
               </View>
             </Popover>
-          ) : null}
+          )}</If>
         </View>
+      </View>
       </View>
     </ContextPanelHeaderToolbar>
   );
@@ -342,26 +357,45 @@ export function WalkthroughView(props: WalkthroughViewProps) {
     if (!review) return null;
     if (review.blocked) return <WalkthroughBlocker reason={review.blocked.reason} model={review.blocked.model} requiredChars={review.blocked.requiredChars} availableChars={review.blocked.availableChars} onRetry={review.retry} onModelSaved={review.switchToSavedModel} />;
     if (review.showStages) return <View class={CENTER}><WalkthroughStages progress={review.stageProgress} /></View>;
-    const view = review.view;
-    if (!view) return <WalkthroughEmptyState review={review} />;
-    const files = props.reviewedFiles;
-    const find = props.find;
-    const reviewed = files?.reviewedPaths ?? EMPTY_PATHS;
-    const total = files?.totalFileCount ?? 0;
+    return review.view ? null : <WalkthroughEmptyState review={review} />;
+  };
+  const reading = computed(() => {
+    const review = props.review;
+    if (!review?.view || review.blocked || review.showStages) return null;
+    return prUnavailable() || prNeedsSelection() || commitNeedsSelection() || branchNeedsBase() ? null : { review, view: review.view };
+  });
+  const isReading = computed(() => reading() !== null);
+  const findOpen = computed(() => props.find?.find.isOpen === true);
+  const findBar = () => {
+    const open = findOpen() ? untracked(() => props.find) : undefined;
+    if (!open) return null;
+    const surface = whileShown(open, () => props.find);
+    const find = () => surface().find;
+    return <DiffFindBar query={find().query} onQueryChange={(query) => find().setQuery(query)} total={find().matches.length} currentIndex={find().currentIndex} isSearching={find().isSearching} failedCount={find().failedCount} onNext={() => find().next()} onPrevious={() => find().previous()} onClose={() => find().close()} focusNonce={surface().focusNonce} />;
+  };
+  const content = () => {
+    const initial = isReading() ? untracked(reading) : null;
+    if (!initial) return body(props.review);
+    const current = whileShown(initial, reading);
+    const review = () => current().review;
+    const view = () => current().view;
+    const files = () => props.reviewedFiles;
+    const reviewed = () => files()?.reviewedPaths ?? EMPTY_PATHS;
+    const total = () => files()?.totalFileCount ?? 0;
     return (
       <>
         {showToc() ? (
           <>
-            <WalkthroughToc view={view} activeStopId={review.activeStopId} visitedStopIds={review.visitedStopIds} reviewedPaths={reviewed} totalFileCount={total} onSelectStop={review.handleSelectStop} width={tocWidth()} />
+            <WalkthroughToc view={view()} activeStopId={review().activeStopId} visitedStopIds={review().visitedStopIds} reviewedPaths={reviewed()} totalFileCount={total()} onSelectStop={(id) => review().handleSelectStop(id)} width={tocWidth()} />
             <TocResize width={tocWidth()} max={maxTocWidth()} ltr={direction() === "ltr"} onWidth={(width) => snapshot(useUIStore).setWalkthroughTocWidth(width)} testID={part("resize")} />
           </>
         ) : null}
         <View class="relative min-h-0 min-w-0 flex-1 flex-col">
-          {find?.find.isOpen ? <DiffFindBar query={find.find.query} onQueryChange={find.find.setQuery} total={find.find.matches.length} currentIndex={find.find.currentIndex} isSearching={find.find.isSearching} failedCount={find.find.failedCount} onNext={find.find.next} onPrevious={find.find.previous} onClose={find.find.close} focusNonce={find.focusNonce} /> : null}
-          <WalkthroughStream view={view} unreviewedOnly={unreviewed()} allFilesReviewed={total > 0 && reviewed.size === total} activeStopId={review.activeStopId} scrollToStopId={review.scrollToStopId}
-            onActiveStopChange={review.handleActiveStopChange} onScrollHandled={review.clearScrollRequest} renderSideBySide={sideBySide()} wrapLines={wrapLines()} commentOrigin={props.commentOrigin} changeRequestReview={props.comparisonReview?.review}
-            summary={showToc() ? undefined : view.walkthrough.focus} revealRequest={find?.revealRequest} reviewedPaths={reviewed} onToggleFileReviewed={files?.toggleFileReviewed}
-            collapsedStopIds={files?.collapsedStopIds} onToggleStopCollapsed={files?.toggleStopCollapsed} onExpandStop={files?.expandStop} registerFindViewerRef={find?.registerViewer} onFindWordRequest={find?.openOnWord} />
+          {findBar}
+          <WalkthroughStream view={view()} unreviewedOnly={unreviewed()} allFilesReviewed={total() > 0 && reviewed().size === total()} activeStopId={review().activeStopId} scrollToStopId={review().scrollToStopId}
+            onActiveStopChange={(id) => review().handleActiveStopChange(id)} onScrollHandled={() => review().clearScrollRequest()} renderSideBySide={sideBySide()} wrapLines={wrapLines()} commentOrigin={props.commentOrigin} commentDirectory={props.commentDirectory} changeRequestReview={props.comparisonReview?.review}
+            summary={showToc() ? undefined : view().walkthrough.focus} revealRequest={props.find?.revealRequest} reviewedPaths={reviewed()} onToggleFileReviewed={files()?.toggleFileReviewed}
+            collapsedStopIds={files()?.collapsedStopIds} onToggleStopCollapsed={files()?.toggleStopCollapsed} onExpandStop={files()?.expandStop} registerFindViewerRef={props.find?.registerViewer} onFindWordRequest={props.find?.openOnWord} />
         </View>
       </>
     );
@@ -372,9 +406,9 @@ export function WalkthroughView(props: WalkthroughViewProps) {
       {props.repository?.unreadable ? <GitRepositoryUnreadableState directory={props.repository.unreadable.directory} message={props.repository.unreadable.message} />
         : props.repository?.rootIsGitRepo === false && props.repository.isGitRepo !== true ? <NestedRepoResolutionStates root={root()} rootIsGitRepo={props.repository.rootIsGitRepo} resolvedIsGitRepo={props.repository.isGitRepo} nestedRepos={props.repository.nestedRepos} onRetryDiscovery={() => { if (root()) props.onRetryDiscovery?.(root()); }} />
         : <>
-          {header(props.review)}
-          {!prUnavailable() && props.review ? <WalkthroughBanners review={props.review} view={props.review.view} /> : null}
-          <View class={cx("min-h-0 flex-1", showToc() ? "flex-row" : "flex-col")}>{body(props.review)}</View>
+          {header()}
+          <If when={prUnavailable() ? undefined : props.review}>{(review) => <WalkthroughBanners review={review()} view={review().view} />}</If>
+          <View class={cx("min-h-0 flex-1", showToc() ? "flex-row" : "flex-col")}>{content}</View>
         </>}
     </View>
   );

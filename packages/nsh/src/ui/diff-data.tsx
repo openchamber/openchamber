@@ -11,6 +11,7 @@ export {
   createComparisonDiffFromVersions,
   createTextDiffDataFromPatch,
   diffDataToFileDiff,
+  findDataToFileDiff,
   findPayloadRevision,
   getFirstChangedModifiedLine,
   isFindRevealFor,

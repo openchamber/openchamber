@@ -55,13 +55,13 @@ export function MobileComparisonFileList(props: MobileComparisonFileListProps) {
             class="min-h-11 w-full flex-row items-center gap-2 rounded-md px-2 text-start active:bg-interactive-hover"
           >
             <Text
-              class={`w-4 shrink-0 text-center text-[12px] leading-[17px] font-semibold uppercase ${statusColorClass(file.status)}`}
+              class={`w-4 shrink-0 text-center text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px] font-semibold uppercase ${statusColorClass(file.status)}`}
               accessibilityLabel={statusLabel(file.status)}
             >
               {file.status}
             </Text>
             <FileTypeIcon filePath={file.path} class="size-3.5 shrink-0" />
-            <ChangedPathLabel path={file.path} from={file.previousPath} nameFirst class="flex-1 text-[13.5px] leading-[20px]" />
+            <ChangedPathLabel path={file.path} from={file.previousPath} nameFirst class="flex-1 text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]" />
             {file.insertions > 0 || file.deletions > 0 ? <ChangeStats insertions={file.insertions} deletions={file.deletions} hideZero /> : null}
           </View>
         ))}

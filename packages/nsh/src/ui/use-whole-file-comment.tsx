@@ -8,6 +8,7 @@ import type { DiffCommentOrigin } from "@/lib/diffCommentOrigin";
 
 import { t } from "../lib/i18n";
 import { memo } from "../state/bind";
+import { ChangeReviewContext } from "./change-review";
 import { InlineCommentCard } from "./inline-comment-card";
 import { InlineCommentInput } from "./inline-comment-input";
 import { InlineCommentsContext } from "./inline-comments";
@@ -63,6 +64,8 @@ function unattachedController(options: ControllerOptions): Controller {
 }
 
 export function useWholeFileComment(options: WholeFileCommentOptions) {
+  const shared = ChangeReviewContext();
+  const currentReview = () => (options.review === undefined ? shared() : options.review) ?? null;
   const controllerOptions: ControllerOptions = {
     get source() { return options.source ?? "diff"; },
     get fileLabel() { return options.fileLabel; },
@@ -87,7 +90,7 @@ export function useWholeFileComment(options: WholeFileCommentOptions) {
     else controller.setSelection(WHOLE_FILE_RANGE);
   };
   const shown = computed(() => {
-    const review = options.review ?? null;
+    const review = currentReview();
     const fileLabel = options.fileLabel;
     return {
       drafts: controller.drafts.filter((draft) => isWholeFileComment(draft) && draft.id !== controller.editingDraftId),
@@ -102,7 +105,7 @@ export function useWholeFileComment(options: WholeFileCommentOptions) {
   });
   const isOpen = memo(() => controller.selection !== null);
   const cards = (): JSX.Element => {
-    const review = options.review ?? null;
+    const review = currentReview();
     const fileLabel = options.fileLabel;
     const { drafts, reviewDrafts, reviewThreads, threadsUnavailable } = shown();
     return (
@@ -127,11 +130,12 @@ export function useWholeFileComment(options: WholeFileCommentOptions) {
     );
   };
   const editor = (): JSX.Element => {
-    const review = options.review;
+    const review = currentReview();
     const reviewField = review?.fileComments && review.canWrite && controller.editingDraftId === null ? {
       add: async (text: string) => {
-        const added = await review.addComment({ path: options.fileLabel }, text);
-        if (added) controller.cancel();
+        const path = options.fileLabel;
+        const added = await review.addComment({ path }, text);
+        if (added && untracked(() => options.fileLabel) === path) controller.cancel();
         return added;
       },
     } : undefined;

@@ -65,15 +65,17 @@ export function ReviewSubmitForm(props: ReviewSubmitFormProps) {
 
   const send = async (kind: ReviewVerdict | "votes") => {
     if (busy() || !canSubmit()) return;
+    const { review, onDone } = props;
     busy.set(kind);
     const message = body();
-    const sent = await props.review.submit(kind === "votes" ? { votes: votes(), publishDrafts: true, body: message } : { verdict: kind, body: message });
+    const sent = await review.submit(kind === "votes" ? { votes: votes(), publishDrafts: true, body: message } : { verdict: kind, body: message });
     busy.set(null);
-    if (sent) props.onDone();
+    if (sent) onDone();
   };
 
   const discard = async () => {
-    if (busy() || !props.review.canWrite) return;
+    const { review, onDone } = props;
+    if (busy() || !review.canWrite) return;
     const drafts = count();
     const confirmed = await confirmation.confirm({
       title: t("review.discard.title"),
@@ -83,9 +85,9 @@ export function ReviewSubmitForm(props: ReviewSubmitFormProps) {
     });
     if (!confirmed) return;
     busy.set("discard");
-    const discarded = await props.review.discard();
+    const discarded = await review.discard();
     busy.set(null);
-    if (discarded) props.onDone();
+    if (discarded) onDone();
   };
 
   const sendLabel = () => (count() > 1 ? t("review.submit.send.other", { count: count() }) : t("review.submit.send.one"));

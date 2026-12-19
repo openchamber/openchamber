@@ -8,6 +8,7 @@ import { useBranchComparisonBase } from "@/hooks/useBranchComparisonBase";
 import { useBranchPullRequestRequest } from "@/hooks/useBranchPullRequestRequest";
 import { useCommitComparison } from "@/hooks/useCommitComparison";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
+import { useKeybind } from "@/hooks/useKeybind";
 import { useNestedGitDirectory } from "@/hooks/useNestedGitDirectory";
 import { usePullRequestComparison } from "@/hooks/usePullRequestComparison";
 import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
@@ -17,11 +18,16 @@ import { useRepositoryBinding } from "@/lib/source-control/repository-binding";
 import type { WalkthroughTarget } from "@/lib/walkthrough/types";
 import { useGitBaseBranchStore } from "@/stores/useGitBaseBranchStore";
 import { useGitBranches, useGitStatus, useGitStore, useIsGitRepo } from "@/stores/useGitStore";
+import { useUIStore } from "@/stores/useUIStore";
 import { useWalkthroughStore } from "@/stores/useWalkthroughStore";
 
+import { focusedField } from "../../host/focus";
+import { useWalkthroughFind } from "../../ported/components/views/walkthrough/useWalkthroughFind";
 import { useHook } from "../../state/hooks/use-hook";
 import { useInContextPanelHeader } from "../../ui/context-panel-header-slot";
+import { dialogOpen } from "../../ui/dialog/open-dialogs";
 import { WalkthroughView } from "../../ui/walkthrough-view";
+import { useGitFindSearch } from "../git/use-git-find-search";
 
 type ViewProps = Parameters<typeof WalkthroughView>[0];
 type CompareInput = Parameters<NonNullable<ViewProps["onCompare"]>>[0];
@@ -33,7 +39,7 @@ const setChanged = <T,>(store: { (): T | null; set: (value: T) => void }, value:
 
 const WORKING_TREE: WalkthroughTarget = { source: { kind: "working-tree", scope: "all" } };
 
-function useWalkthroughData(root: string, visible: boolean, compare: CompareInput | null, reviewInput: ReviewInput | null) {
+function useWalkthroughData(root: string, visible: boolean, compare: CompareInput | null, reviewInput: ReviewInput | null, unreviewedOnly: boolean) {
   const { sourceControl, git } = useRuntimeAPIs();
   const panelDirectory = useEffectiveDirectory() ?? root;
   const repository = useNestedGitDirectory(root || null, { enabled: visible, recheckOnOpen: true });
@@ -77,13 +83,20 @@ function useWalkthroughData(root: string, visible: boolean, compare: CompareInpu
     directory, target, visible: Boolean(input?.visible), needsSourceSelection: input?.needsSourceSelection ?? true, revision: input?.revision ?? "",
   });
   const reviewedFiles = useWalkthroughReviewedFiles({ directory, source: target.source, result: review.entry.result, view: review.view });
-  const commentOrigin = React.useMemo(() => diffCommentOriginFromTarget(target), [target]);
+  const renderSideBySide = useUIStore((state) => state.diffLayoutPreference === "side-by-side");
+  const findVisible = visible && Boolean(input?.visible && review.view);
+  const find = useWalkthroughFind({
+    view: review.view, hiddenPaths: unreviewedOnly ? reviewedFiles.reviewedPaths : undefined, renderSideBySide, visible: findVisible,
+    selectStop: review.handleSelectStop, markStopActive: review.handleActiveStopChange, useSearch: useGitFindSearch,
+  });
+  useKeybind("find_in_file", () => findVisible && !focusedField() && !dialogOpen() ? find.claimFind("surface") : false);
+  const commentOrigin = React.useMemo(() => diffCommentOriginFromTarget(target, directory), [directory, target]);
 
   return {
     panelDirectory, repository: { ...repository, isGitRepo }, runtimeKey, currentBranch,
     branches: branches?.all ?? [], defaultBranches: branches?.defaultBranches, readContext,
     branchComparison, commitComparison, prComparison, changeRequestTerm, offersChangeRequests,
-    requestedTarget, requestTarget, clearRequestedTarget, review: input ? review : undefined, comparisonReview, reviewedFiles, commentOrigin,
+    requestedTarget, requestTarget, clearRequestedTarget, review: input ? review : undefined, comparisonReview, reviewedFiles, commentOrigin, commentDirectory: directory, find,
     onSelectRepository: (rootDirectory: string, repo: string) => selectNestedRepo(rootDirectory, repo),
     onRetryDiscovery: (rootDirectory: string) => void ensureNestedRepos(rootDirectory, { force: true }),
     onSelectBase: setBaseOverride,
@@ -100,7 +113,8 @@ export type WalkthroughScreenProps = {
 export function WalkthroughScreen(props: WalkthroughScreenProps) {
   const compare = signal<CompareInput | null>(null);
   const reviewInput = signal<ReviewInput | null>(null);
-  const data = useHook(() => useWalkthroughData(props.directory(), props.visible(), compare(), reviewInput()));
+  const unreviewedOnly = signal(false);
+  const data = useHook(() => useWalkthroughData(props.directory(), props.visible(), compare(), reviewInput(), unreviewedOnly()));
   const d = () => data();
   const inPanelHeader = useInContextPanelHeader();
   return (
@@ -128,6 +142,9 @@ export function WalkthroughScreen(props: WalkthroughScreenProps) {
       comparisonReview={d().comparisonReview}
       reviewedFiles={d().reviewedFiles}
       commentOrigin={d().commentOrigin}
+      commentDirectory={d().commentDirectory}
+      find={d().find}
+      showReviewedFiles={(show: boolean) => unreviewedOnly.set(!show)}
       onCompare={(input: CompareInput) => setChanged(compare, input)}
       onReview={(input: ReviewInput) => setChanged(reviewInput, input)}
       onSelectRepository={d().onSelectRepository}

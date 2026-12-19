@@ -1,6 +1,8 @@
 import { effect, platform, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 
+import { captureRuntimeInstance } from "@/lib/runtime-switch";
+
 import { direction, t } from "../lib/i18n";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
@@ -46,34 +48,38 @@ export function DirtyBranchSwitchDialog(props: DirtyBranchSwitchDialogProps) {
     if (!isProcessing()) props.onOpenChange(open);
   };
 
-  const run = async (action: PendingAction, perform: () => Promise<void>) => {
+  const run = async (action: PendingAction, perform: (isCurrentRuntime: () => boolean) => Promise<void>) => {
     if (isProcessing()) return;
     pendingAction.set(action);
+    const isCurrentRuntime = captureRuntimeInstance();
     try {
-      await perform();
+      await perform(isCurrentRuntime);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("gitView.dirtySwitch.actionFailed"));
+      if (isCurrentRuntime()) toast.error(error instanceof Error ? error.message : t("gitView.dirtySwitch.actionFailed"));
     } finally {
       pendingAction.set(null);
     }
   };
 
-  const generate = () => void run("generate", async () => {
+  const generate = () => void run("generate", async (isCurrentRuntime) => {
     const generated = await props.onGenerateMessage();
-    if (generated) commitMessage.set(generated);
+    if (generated && isCurrentRuntime()) commitMessage.set(generated);
   });
 
-  const commit = () => void run("commit", async () => {
+  const commit = () => void run("commit", async (isCurrentRuntime) => {
+    const { onGenerateMessage, onCommitAndSwitch } = props;
+    const pushes = pushAfter();
     let message = commitMessage().trim();
     if (!message) {
-      message = (await props.onGenerateMessage()).trim();
+      message = (await onGenerateMessage()).trim();
+      if (!isCurrentRuntime()) return;
       if (!message) {
         toast.error(t("gitView.toast.enterCommitMessage"));
         return;
       }
       commitMessage.set(message);
     }
-    await props.onCommitAndSwitch(message, pushAfter());
+    await onCommitAndSwitch(message, pushes);
   });
 
   const revert = () => void run("revert", () => props.onRevertAndSwitch());

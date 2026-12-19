@@ -30,8 +30,8 @@ export type CommitComparisonSelectorProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
-const LABEL = "text-[13.5px] leading-[20px]";
+const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 const ROW_HEIGHT = 50;
 const COMMAND_NAVIGATION = { ...DROPDOWN_NAVIGATION_KEYS, "ctrl+j": "down", "ctrl+k": "up" } as const;
 

@@ -1,14 +1,14 @@
 import type { Accessor } from "nsh";
 import React from "react";
 
-import { resolveFindDiff } from "@/components/views/diffFind/useDiffFind";
 import type { DiffFindSource } from "@/components/views/diffFind/useDiffFind";
 import type { DiffData, DiffScope } from "@/components/views/diffView/types";
 import { useDiffReviewedFiles } from "@/components/views/diffView/useDiffReviewedFiles";
 import { useDiffViewComparisons } from "@/components/views/diffView/useDiffViewComparisons";
 import { useDiffViewEditor } from "@/components/views/diffView/useDiffViewEditor";
+import { useTurnChipNavigation } from "@/components/views/git/useTurnChipNavigation";
 import { useLastTurnDiff } from "@/components/views/useLastTurnDiff";
-import { useCommentJumpComparison } from "@/hooks/useReviewScopeCommentJump";
+import { useAnswerCommentJump, useCommentJumpComparison } from "@/hooks/useReviewScopeCommentJump";
 import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
 import { useSelectedTurnDiff } from "@/hooks/useSelectedTurnDiff";
 import { useI18n } from "@/lib/i18n";
@@ -24,7 +24,8 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import type { useGitViewModel } from "../../ported/components/views/useGitViewModel";
 import { useHook } from "../../state/hooks/use-hook";
 import type { UnifiedReviewScopeViewProps } from "../../ui/unified-review-scope-view";
-import { comparisonResultDiffData, diffDataToFileDiff, findPayloadRevision } from "../../ui/diff-data";
+import { findPayloadRevision } from "../../ui/diff-data";
+import { comparisonFindDiff, turnFindDiff } from "./find-sources";
 import { useGitFind } from "./git-find";
 
 type Model = ReturnType<typeof useGitViewModel>;
@@ -36,6 +37,9 @@ type ReviewInput = {
   effectiveDirectory: string | undefined;
   activeDiffScope: ReviewScope;
   onScopeChange: (scope: PendingDiffScope, options?: { remember?: boolean }) => void;
+  rootIsGitRepo: boolean | null;
+  nestedRepos: Model["nestedRepos"];
+  repositoryOptions: string[] | undefined;
 };
 
 const COMMIT_PAGE_SIZE = 50;
@@ -45,7 +49,7 @@ export const keepUnchangedPaths = (previous: ReadonlySet<string>, next: Readonly
   previous.size === next.size && [...next].every((path) => previous.has(path)) ? previous : next;
 
 function useReviewScopeData(input: ReviewInput) {
-  const { visible, isWide, rootDirectory, effectiveDirectory, activeDiffScope, onScopeChange } = input;
+  const { visible, isWide, rootDirectory, effectiveDirectory, activeDiffScope, onScopeChange, rootIsGitRepo, nestedRepos, repositoryOptions } = input;
   const { t } = useI18n();
   const { git, files, sourceControl } = useRuntimeAPIs();
   const status = useGitStatus(effectiveDirectory ?? null);
@@ -126,22 +130,43 @@ function useReviewScopeData(input: ReviewInput) {
       layout: fileLayouts[path] ?? diffLayout,
       revision: JSON.stringify([hideWhitespace, full, turn ? findPayloadRevision(turnDiff) : comparisonPathRevisions?.get(path)]),
       load: async () => {
-        if (turn) return resolveFindDiff(turnDiff ? diffDataToFileDiff(path, turnDiff) : null, hideWhitespace);
-        const cached = !full && comparison ? comparisonResultDiffData(path, comparison) : null;
-        if (cached) return resolveFindDiff(diffDataToFileDiff(path, cached), hideWhitespace);
-        const result = full && loadFullComparisonDiff ? await loadFullComparisonDiff(path) : await fetchComparisonDiffEntry(path);
-        if (result.status === "error") throw new Error(result.message);
-        const data = comparisonResultDiffData(path, result);
-        return resolveFindDiff(data ? diffDataToFileDiff(path, data) : null, hideWhitespace);
+        if (turn) return turnFindDiff(path, turnDiff, hideWhitespace);
+        return comparisonFindDiff({ path, full, shown: comparison, read: fetchComparisonDiffEntry, readFull: loadFullComparisonDiff, hideWhitespace });
       },
     };
   }), [changedFiles, comparisonDiffData, comparisonPathRevisions, diffLayout, fetchComparisonDiffEntry, fileLayouts, hideWhitespace, lastTurnDiffData, loadFullComparisonDiff, turn]);
   const find = useGitFind(buildSources, visible && changedFiles.length > 0,
     JSON.stringify([runtimeKey, effectiveDirectory, activeDiffScope, turn ? [turnSessionId, turnId] : comparisonRangeKey]));
   const match = find.reveal?.match;
-  const revealRequest = React.useMemo(() => find.reveal
+  const findRequest = React.useMemo(() => find.reveal
     ? { path: find.reveal.match.key, nonce: find.reveal.match.nonce, mounted: find.reveal.mounted }
     : undefined, [find.reveal]);
+  const [fileRequest, setFileRequest] = React.useState<{ path: string; nonce: number; after: typeof findRequest } | null>(null);
+  const findRequestRef = React.useRef(findRequest);
+  findRequestRef.current = findRequest;
+  const revealFile = React.useCallback((path: string) => setFileRequest((previous) => (
+    { path, nonce: (previous?.nonce ?? 0) + 1, after: findRequestRef.current }
+  )), []);
+  const revealRequest = fileRequest && fileRequest.after === findRequest ? fileRequest : findRequest;
+  useTurnChipNavigation({
+    visible, isTurnScope: turn, currentSessionId, turnDiffSettled: comparisons.turnDiffSettled, lastTurnDiffs: comparisons.lastTurnDiffs,
+    rootDirectory, effectiveDirectory, rootIsGitRepo, nestedRepos, repositoryOptions, files, git, reveal: revealFile,
+  });
+
+  const [filesShown, setFilesShown] = React.useState(false);
+  const [drillRequest, setDrillRequest] = React.useState<{ commitHash: string | null; nonce: number }>();
+  const showsWholeFile = useAnswerCommentJump({
+    commentJump, scope: activeDiffScope, directory: effectiveDirectory, branch: comparisons.currentBranch, branchBaseMissing: comparisons.shownBaseMissing,
+    statusLoaded: status != null, hideWhitespace, commentOrigin: comparisons.commentOrigin,
+    comparison: { key: comparisonRangeKey, files: comparisons.comparison.files, error: comparisons.comparison.error },
+    changedFiles, filesShown, comparisonEntry: (path) => comparisonDiffData.get(path),
+    withheldPullRequest: comparisons.prComparison.diffUnavailable ? comparisons.selectedPr?.number ?? null : null,
+    openComparison: (origin) => {
+      if (origin.kind !== "commit" && origin.kind !== "change-request") return;
+      setDrillRequest((previous) => ({ commitHash: origin.kind === "commit" ? origin.hash : null, nonce: (previous?.nonce ?? 0) + 1 }));
+    },
+    revealFile, scrollToLocation: find.scrollToLocation,
+  });
 
   const prDescriptor = useSourceControlProvider(comparisons.prComparison.provider);
   const { openingEditorFilePath, handleOpenInEditor, handleRetryComparisonDiff } = useDiffViewEditor({
@@ -191,6 +216,7 @@ function useReviewScopeData(input: ReviewInput) {
 
   return {
     comparisons,
+    git,
     onOpenWalkthrough: openWalkthrough,
     selectedTurn: { turnId: turnId ?? null, reset: resetSelectedTurn },
     latestTurnFileCount,
@@ -208,6 +234,11 @@ function useReviewScopeData(input: ReviewInput) {
     find: changedFiles.length > 0 ? find.bar : undefined,
     findRevealKey: match?.key ?? null,
     revealRequest,
+    drillRequest,
+    onFilesShownChange: setFilesShown,
+    showsWholeFile,
+    onLeaveCommentJump: commentJump.leave,
+    onFinishCommentJump: commentJump.done,
     entryActions: (path: string) => ({
       registerViewerRef: find.registerViewer,
       onFindWordRequest: find.openOnWord,
@@ -227,6 +258,9 @@ export function useReviewScope(model: Accessor<Model>, active: () => boolean): A
       effectiveDirectory: m.gitDirectory ?? m.currentDirectory,
       activeDiffScope: m.activeScope === "working" ? "turn" : m.activeScope,
       onScopeChange: m.handleScopeChange,
+      rootIsGitRepo: m.rootIsGitRepo,
+      nestedRepos: m.nestedRepos,
+      repositoryOptions: m.pickerRepositories ?? m.repositoryOptions ?? undefined,
     };
   };
   const data = useHook(() => useReviewScopeData(input()));

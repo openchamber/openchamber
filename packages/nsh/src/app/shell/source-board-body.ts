@@ -79,6 +79,7 @@ export type SourceBoardActiveInput = {
   scopeKey: string;
   repositoryKind: RepositoryReferenceKind | undefined;
   isMobile: boolean;
+  openMobileChanges?: () => void;
   onScreen: boolean;
   focusSearch: () => void;
   celebrate: (volleys: number) => void;
@@ -130,7 +131,7 @@ function useCapabilities(context: SourceControlReadContext | null, sourceControl
   return state && state.context === context ? state.capabilities : null;
 }
 
-function openPullLink(props: SourceBoardPullLinksProps, surface: "diff" | "walkthrough") {
+function openPullLink(props: SourceBoardPullLinksProps, surface: "diff" | "walkthrough", openMobileChanges: (() => void) | undefined) {
   const { pull, project, repository, context, projectOwnsDirectory, currentDirectory, revision, writeAccess } = props;
   rememberReviewWriteAccess(context, { owner: pull.sourceRepo.owner, name: pull.sourceRepo.repo }, pull.number, writeAccess);
   const source: PullRequestSource = {
@@ -138,13 +139,21 @@ function openPullLink(props: SourceBoardPullLinksProps, surface: "diff" | "walkt
     ...(revision ? { revision } : {}),
     linked: context.linked,
   };
-  const { panelDirectory, targetDirectory, requestDirectory } = resolvePullLinkTarget({
+  const target = resolvePullLinkTarget({
     projectPath: project.path,
     repository,
     currentDirectory: currentDirectory ?? null,
     owned: Boolean(currentDirectory && projectOwnsDirectory(currentDirectory)),
   });
   const ui = useUIStore.getState();
+  if (openMobileChanges) {
+    if (target.mobileDirectory === currentDirectory) ui.closeMainSurfaces();
+    else useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.path });
+    usePullRequestSelectionStore.getState().requestDiff(target.mobileRequestDirectory, source, target.mobileRepository);
+    openMobileChanges();
+    return;
+  }
+  const { panelDirectory, targetDirectory, requestDirectory } = target;
   if (currentDirectory) ui.closeMainSurfaces();
   else useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.path });
   if (surface === "diff") {
@@ -185,7 +194,7 @@ export function nativeReferenceBrowser(browser: ReturnType<typeof useReferenceBr
 }
 
 export function useSourceBoardBody({
-  scope, tab, scopeKey, repositoryKind, isMobile, onScreen, focusSearch, celebrate,
+  scope, tab, scopeKey, repositoryKind, isMobile, openMobileChanges, onScreen, focusSearch, celebrate,
 }: SourceBoardActiveInput): ActiveBoard {
   const { t } = useI18n();
   const { sourceControl, trackers } = useRuntimeAPIs();
@@ -391,14 +400,14 @@ export function useSourceBoardBody({
     async (target, number, request) => { await useChangeRequestContextStore.getState().ensure(sourceControl, target, number, request); },
     [sourceControl],
   );
-  const review = useChangeRequestReview(!isMobile && openPull && context && actionProject && !pinnedDiscoveryFailed ? {
+  const review = useChangeRequestReview(openPull && context && actionProject && !pinnedDiscoveryFailed ? {
     context, provider: context.provider, project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo },
     number: openPull.number, headSha: openPull.headSha, directory: context.directory ?? actionProject.path, writeAccess,
   } : null);
   const diffServing = useChangeRequestDiffServing(readContext?.provider);
-  const pullLinkProps = !isMobile && previewPull && actionProject && readContext ? {
+  const pullLinkProps = previewPull && actionProject && readContext ? {
     pull: previewPull, project: actionProject, repository: tab === "repository" ? readFolder : null,
-    context: readContext, projectOwnsDirectory, currentDirectory, writeAccess,
+    context: readContext, projectOwnsDirectory, currentDirectory, writeAccess, mobile: isMobile,
   } : undefined;
   const reviewDraftProps = pullLinkProps && context ? { ...pullLinkProps, context } : undefined;
 
@@ -480,7 +489,7 @@ export function useSourceBoardBody({
       ? { ...editorAPI, pull: previewPull, detail: browser.repositoryDetail, context, onChanged: refreshRepositoryItem } : undefined,
     reviewDraft: reviewDraftProps ? {
       ...reviewDraftProps, draftCount: reviewDraftCount(review), draftAuthor: review?.state?.draft?.comments[0]?.author?.login,
-      openPull: (surface) => openPullLink(reviewDraftProps, surface),
+      openPull: (surface) => openPullLink(reviewDraftProps, surface, openMobileChanges),
     } : undefined,
     trackerReply: trackerReplyItem ? {
       item: trackerReplyItem, descriptor: browser.trackerDescriptor, onRefresh: browser.refreshTrackerDetail,
@@ -493,7 +502,7 @@ export function useSourceBoardBody({
     } : undefined,
     pullLinks: pullLinkProps ? {
       ...pullLinkProps, revision: browser.previewRevision, diffServing,
-      openPull: (surface) => openPullLink({ ...pullLinkProps, revision: browser.previewRevision }, surface),
+      openPull: (surface) => openPullLink({ ...pullLinkProps, revision: browser.previewRevision }, surface, openMobileChanges),
     } : undefined,
   };
   const nativeBrowser = nativeReferenceBrowser(browser, focusSearch);

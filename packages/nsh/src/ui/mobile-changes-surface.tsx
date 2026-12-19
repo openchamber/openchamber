@@ -31,7 +31,7 @@ import type { ChangesMode, ChangesRoute, MobileChangesInitialDiff } from "@/hook
 import type { GitStatus } from "@/lib/api/types";
 import type { DiffCommentOrigin } from "@/lib/diffCommentOrigin";
 import { findFileRepository } from "@/lib/nestedRepositories";
-import { isFilePathWithinDirectory, isSameRepoFile, toAbsoluteFilePath } from "@/lib/path-utils";
+import { toAbsoluteFilePath } from "@/lib/path-utils";
 import { normalizePath } from "@/lib/pathNormalization";
 import { changeRequestCopy } from "@/lib/source-control/changeRequestCopy";
 import type { WalkthroughTarget } from "@/lib/walkthrough/types";
@@ -46,7 +46,6 @@ import { CommitSection } from "./commit-section";
 import { ConflictDialog } from "./conflict-dialog";
 import { ContributorDestinationDialog } from "./contributor-destination-dialog";
 import { DirtyBranchSwitchDialog } from "./dirty-branch-switch-dialog";
-import { isStagedStatusFile, isWorkingStatusFile } from "./diff-data";
 import { DropdownMenu, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "./dropdown-menu/dropdown-menu";
 import { DropdownTriggerEdges, dropdownTriggerVariants } from "./dropdown-trigger/dropdown-trigger";
 import { BranchSelector } from "./git-branch-selector";
@@ -56,11 +55,13 @@ import { GitPanelSyncActions } from "./git-panel-sync-actions";
 import { GitRepositoryUnreadableState } from "./git-repository-unreadable-state";
 import { icons } from "./icons";
 import { Icon } from "./icon";
+import { liveProps } from "./live-props";
 import { InProgressOperationBanner } from "./in-progress-operation-banner";
 import { MobileComparisonFileList } from "./mobile-comparison-file-list";
 import { MobileChangesState, MobileCleanState, MobileDiffDetail } from "./mobile-diff-detail";
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from "./mobile-header/mobile-header";
 import { MobileWalkthroughScreen } from "./mobile-walkthrough-screen";
+import type { MobileWalkthroughScreenProps } from "./mobile-walkthrough-screen";
 import { NestedRepoResolutionStates } from "./nested-repo-resolution-states";
 import { PublishDialog } from "./publish-dialog";
 import { PullRequestComparisonSelector } from "./pull-request-comparison-selector";
@@ -80,7 +81,6 @@ type FileList = ComponentProps<typeof ReactFileList>["files"];
 type Review = ComponentProps<typeof ReactReviewSubmit>;
 type Detail = ComponentProps<typeof ReactDetail>;
 type Expansion = NonNullable<Detail["pendingContextExpansion"]>;
-type FinishStatus = { files: GitStatus["files"] } | { error: string };
 
 type Comparison = {
   key: string | null;
@@ -89,8 +89,6 @@ type Comparison = {
   loading?: boolean;
   revision?: string | number;
   refresh: () => void;
-  loadDiff: (path: string, signal: AbortSignal) => Promise<ComparisonDiff>;
-  fullDiff?: (path: string, signal: AbortSignal) => Promise<MobileDiffData>;
   commentOrigin?: DiffCommentOrigin;
   reviewed: ReadonlySet<string>;
   toggleReview: (path: string) => void;
@@ -98,11 +96,29 @@ type Comparison = {
 type Turn = {
   files: FileList;
   data: ReadonlyMap<string, MobileDiffData>;
+  loaded?: boolean;
   settled: boolean;
   error?: string | null;
   reviewed: ReadonlySet<string>;
   toggleReview: (path: string) => void;
   retry: () => void;
+};
+type ComparisonDetail = {
+  diff: ComparisonDiff;
+  full: MobileDiffData | null;
+  expansion: Expansion | null;
+  expand: (request: Expansion) => void;
+  retry: () => void;
+};
+type SurfaceNavigation = {
+  mode: ChangesMode;
+  route: ChangesRoute;
+  turnId?: string;
+  turnPending: boolean;
+  unreviewedOnly: boolean;
+  setUnreviewedOnly: (enabled: boolean) => void;
+  changeMode: (mode: ChangesMode) => void;
+  setRoute: (route: ChangesRoute) => void;
 };
 type WorkingDetail = {
   diff: MobileDiffData | null;
@@ -118,13 +134,13 @@ type Working = {
     after?: readonly { key: string; node: JSX.Element }[];
   };
   hasRepositoryRows?: boolean;
-  shownGroups?: (onlyUnreviewed: boolean) => Panel["groups"];
+  shownGroups?: Panel["groups"];
   detail?: (entry: WorkingEntry) => WorkingDetail;
+  detailVersion?: (entry: WorkingEntry) => number;
   readDiff?: (entry: WorkingEntry, signal: AbortSignal) => Promise<void>;
   isReviewed?: (entry: WorkingEntry) => boolean;
-  toggleReviewed?: (entry: WorkingEntry) => WorkingEntry | null;
+  toggleReviewed?: (entry: WorkingEntry) => void;
   filesIn: (directory: string) => GitStatus["files"];
-  onOpenDiffChange?: (callback: (directory: string, path: string, staged: boolean) => void) => () => void;
 };
 export type MobileChangesModel = {
   runtimeKey?: string;
@@ -132,6 +148,8 @@ export type MobileChangesModel = {
   isGitRepo?: boolean | null;
   loadingStatus?: boolean;
   status?: GitStatus | null;
+  navigation?: SurfaceNavigation;
+  detail?: ComparisonDetail;
   working?: Working;
   turn?: Turn;
   comparison?: Comparison;
@@ -158,16 +176,13 @@ export type MobileChangesModel = {
   review?: Review;
   reviewFlow?: Pick<ComponentProps<typeof ReactReviewFlow>, "submitting" | "onConfirm">;
   walkthroughTarget?: WalkthroughTarget | null;
-  commentTarget?: { path: string; sourceKey: string; targetLine?: Detail["targetLine"]; needsFullContext?: boolean };
+  commentTarget?: { path: string; sourceKey: string; targetLine: Detail["targetLine"] };
+  renderWalkthrough?: (screen: MobileWalkthroughScreenProps) => JSX.Element;
   commentUnavailablePath?: string;
   onCommentTargetReached?: () => void;
   clearCommentTargets?: () => void;
-  onModeChange?: (mode: ChangesMode) => void;
-  onTurnRequest?: (request: MobileChangesInitialDiff | null) => void;
   onActivate?: (directory: string) => void;
   onRetryDiscovery?: () => void;
-  readStatus?: (directory: string, signal: AbortSignal) => Promise<FinishStatus>;
-  openFile?: (path: string, signal: AbortSignal) => Promise<boolean>;
 };
 
 export type MobileChangesSurfaceProps = {
@@ -185,14 +200,13 @@ export type MobileChangesSurfaceProps = {
   testID?: string;
 };
 type PaneProps = MobileChangesSurfaceProps & { rootDirectory: string; repository: MobileChangesRepository };
-type Navigation = { owner: string; mode: ChangesMode; route: ChangesRoute; turnId?: string };
+type Navigation = { owner: string; mode: ChangesMode; route: ChangesRoute };
 const LIST: ChangesRoute = { type: "list" };
 const EMPTY_REPOSITORY: MobileChangesRepository = {
   gitDirectory: null, rootIsGitRepo: null, nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoriesKnown: false, unreadable: null,
 };
 const switchedCommits = new WeakSet<MobileChangesCommitRequest>();
 const shownCommits = new WeakSet<MobileChangesCommitRequest>();
-const takenTurns = new WeakSet<MobileChangesInitialDiff>();
 const part = (root: string | undefined, name: string) => root ? `${root}-${name}` : undefined;
 
 export function MobileChangesSurface(props: MobileChangesSurfaceProps) {
@@ -205,7 +219,7 @@ export function MobileChangesSurface(props: MobileChangesSurfaceProps) {
   effect(() => {
     const request = props.initialCommit;
     const directory = root();
-    if (!request || !directory || switchedCommits.has(request)) return;
+    if (untracked(() => props.model?.navigation) || !request || !directory || switchedCommits.has(request)) return;
     const target = commitRequestRepository(directory, request);
     if (target) {
       switchedCommits.add(request);
@@ -219,41 +233,41 @@ export function MobileChangesPane(props: PaneProps) {
   const model = () => props.model;
   const owner = () => JSON.stringify([model()?.runtimeKey, props.rootDirectory]);
   const directory = () => props.repository.gitDirectory ?? props.rootDirectory;
-  const visible = () => props.visible !== false && !props.closing;
+  const visible = computed(() => props.visible !== false && !props.closing);
   const navigation = signal<Navigation>({ owner: owner(), mode: "working", route: LIST });
-  const mode = () => navigation().owner === owner() ? navigation().mode : "working";
-  const route = () => navigation().owner === owner() ? navigation().route : LIST;
-  const unreviewed = signal(false);
+  const hosted = () => model()?.navigation;
+  const mode = computed(() => hosted()?.mode ?? (navigation().owner === owner() ? navigation().mode : "working"));
+  const route = computed(() => hosted()?.route ?? (navigation().owner === owner() ? navigation().route : LIST));
+  const turnId = computed(() => hosted()?.turnId);
+  const turnPending = () => hosted()?.turnPending === true;
+  const ownUnreviewed = signal(false);
+  const unreviewed = () => hosted()?.unreviewedOnly ?? ownUnreviewed();
+  const setUnreviewed = (enabled: boolean) => (hosted()?.setUnreviewedOnly ?? ownUnreviewed.set)(enabled);
   const modeOpen = signal(false);
   const configuring = signal(false);
   const reviewOpen = signal(false);
   const retry = signal(0);
-  const turnRequest = signal<MobileChangesInitialDiff | null>(null);
   const working = () => model()?.working;
   const comparison = () => model()?.comparison;
   const turn = () => model()?.turn;
   const branch = () => model()?.status?.current ?? null;
   const groups = () => working()?.groups ?? [];
-  const shownGroups = () => working()?.shownGroups?.(unreviewed()) ?? groups();
-  const allWorkingReviewed = () => groups().length > 0 && shownGroups().length === 0;
+  const shownGroups = () => working()?.shownGroups ?? groups();
+  const allWorkingReviewed = computed(() => groups().length > 0 && shownGroups().length === 0);
   const comparisonData = () => mode() === "turn" ? turn() : comparison();
   const listKey = () => mode() === "working" ? `${owner()}|working` : mode() === "turn" ? `${owner()}|turn|${model()?.sessionId ?? ""}` : comparison()?.key ? `${owner()}|${comparison()?.key}` : null;
   const listReady = () => mode() === "working" || (mode() === "turn" ? turn()?.settled === true : comparison()?.files != null);
-  const go = (next: ChangesRoute) => navigation.set({ ...navigation(), owner: owner(), mode: mode(), route: next });
-  const changeMode = (next: ChangesMode, turnId?: string) => {
-    navigation.set({ owner: owner(), mode: next, route: LIST, turnId });
+  const go = (next: ChangesRoute) => {
+    const host = hosted();
+    if (host) host.setRoute(next);
+    else navigation.set({ ...navigation(), owner: owner(), mode: mode(), route: next });
+  };
+  const chooseMode = (next: ChangesMode) => {
     modeOpen.set(false);
-    model()?.onModeChange?.(next);
-  };
-  const clearTurn = () => {
-    turnRequest.set(null);
-    model()?.onTurnRequest?.(null);
-  };
-  const chooseMode = (next: ChangesMode) => { clearTurn(); model()?.clearCommentTargets?.(); changeMode(next); };
-  const activate = (target: string) => (model()?.onActivate ?? props.repository.activate)?.(target);
-  const openWorking = (repository: string, path: string, staged: boolean) => {
-    changeMode("working");
-    go({ type: "diff", repository, path, staged });
+    model()?.clearCommentTargets?.();
+    const host = hosted();
+    if (host) host.changeMode(next);
+    else navigation.set({ owner: owner(), mode: next, route: LIST });
   };
   const repositories = () => [...(props.repository.rootIsGitRepo && props.rootDirectory ? [props.rootDirectory] : []), ...(props.repository.repositoryOptions ?? [])];
   const location = (path: string) => {
@@ -279,127 +293,33 @@ export function MobileChangesPane(props: PaneProps) {
   };
 
   effect(() => {
-    const register = working()?.onOpenDiffChange;
-    return register?.(openWorking);
-  });
-  effect(() => {
     const request = props.initialDiff;
-    if (!request?.path) return;
+    if (untracked(hosted) || !request?.path || request.scope === "turn") return;
     untracked(() => {
-      if (request.scope === "turn") {
-        if (takenTurns.has(request)) return;
-        takenTurns.add(request);
-        turnRequest.set(request);
-        changeMode("turn", request.turnId);
-        model()?.onTurnRequest?.(request);
-      } else {
-        clearTurn();
-        changeMode("working");
-        go({ type: "diff", path: request.path, staged: request.staged });
-      }
+      chooseMode("working");
+      go({ type: "diff", path: request.path, staged: request.staged });
     });
   });
   effect(() => {
     const request = props.initialCommit;
-    if (!request || shownCommits.has(request) || !commitRequestShown(directory(), request)) return;
+    if (untracked(hosted) || !request || shownCommits.has(request) || !commitRequestShown(directory(), request)) return;
     shownCommits.add(request);
     untracked(() => chooseMode("commit"));
   });
-  effect(() => {
-    const request = turnRequest();
-    if (!request || !visible() || !turn()?.settled || !props.repository.repositoriesKnown) return;
-    const requestRoot = props.rootDirectory;
-    const panelSession = model()?.sessionId;
-    const sourceDir = request.directory || requestRoot;
-    const absolute = toAbsoluteFilePath(sourceDir, request.path);
-    const match = turn()?.files.filter((file) => isSameRepoFile(absolute, sourceDir, file.path)).sort((a, b) => a.path.length - b.path.length)[0];
-    if (match) {
-      untracked(() => {
-        turnRequest.set(null);
-        go({ type: "turn", path: match.path });
-      });
-      return;
-    }
-    const current = model();
-    const holder = findFileRepository(absolute, repositories());
-    const controller = new AbortController();
-    const valid = () => !controller.signal.aborted && untracked(() => visible() && model()?.sessionId === panelSession && props.rootDirectory === requestRoot && turnRequest() === request);
-    void (async () => {
-      const read = holder ? await current?.readStatus?.(holder, controller.signal).catch(() => undefined) : null;
-      if (!valid()) return;
-      const candidates = read && "files" in read ? read.files : [];
-      const entry = candidates.filter((file) => holder && isSameRepoFile(absolute, holder, file.path)).sort((a, b) => a.path.length - b.path.length)[0];
-      if (entry && holder) {
-        activate(holder);
-        clearTurn();
-        openWorking(holder, entry.path, isStagedStatusFile(entry) && !isWorkingStatusFile(entry));
-        return;
-      }
-      if ((!holder || read && "files" in read) && isFilePathWithinDirectory(absolute, sourceDir)) {
-        await current?.openFile?.(absolute, controller.signal).catch(() => false);
-      }
-      if (valid()) chooseMode("working");
-    })();
-    return () => controller.abort();
-  });
-  effect(() => {
-    if (visible()) return;
-    untracked(() => {
-      modeOpen.set(false);
-      if (turnRequest()) clearTurn();
-    });
-  });
-  effect(() => {
-    if (mode() === "branch" && model()?.branchBase?.unavailable) untracked(() => chooseMode("working"));
-  });
-  effect(() => {
-    const target = model()?.commentTarget;
-    const key = comparison()?.key;
-    if (visible() && target && target.sourceKey === key) untracked(() => go({ type: "comparison", path: target.path, sourceKey: target.sourceKey }));
-  });
-  effect(() => {
-    const current = route();
-    if (current.type === "comparison" && comparison()?.key !== current.sourceKey) untracked(() => go(LIST));
+  effect(() => { if (!visible()) modeOpen.set(false); });
+  const hasDiff = computed(() => Boolean(workingDetail()?.diff));
+  const detailVersion = computed(() => {
+    const entry = detailEntry();
+    return entry ? working()?.detailVersion?.(entry) : undefined;
   });
   effect(() => {
     const entry = detailEntry();
     const read = workingRead();
     retry();
-    if (!entry || !hasWorkingFile() || !visible() || !read || untracked(() => !!workingDetail()?.diff)) return;
+    detailVersion();
+    if (!entry || !hasWorkingFile() || !visible() || !read || hasDiff()) return;
     const controller = new AbortController();
-    void read(entry, controller.signal).catch(() => undefined);
-    return () => controller.abort();
-  });
-
-  const diff = signal<ComparisonDiff>({ status: "loading" });
-  const full = signal<MobileDiffData | null>(null);
-  const expansion = signal<Expansion | null>(null);
-  effect(() => {
-    const current = route();
-    const source = comparison();
-    retry();
-    if (!visible() || current.type !== "comparison" || !source || current.sourceKey !== source.key) return;
-    const controller = new AbortController();
-    diff.set({ status: "loading" });
-    full.set(null);
-    expansion.set(null);
-    void source.loadDiff(current.path, controller.signal).then((value) => {
-      if (!controller.signal.aborted) diff.set(value);
-    }, (failure) => {
-      if (!controller.signal.aborted) diff.set({ status: "error", message: failure instanceof Error ? failure.message : t("diffView.state.failedToLoadDiff") });
-    });
-    return () => controller.abort();
-  });
-  effect(() => {
-    const current = route();
-    const source = comparison();
-    const target = model()?.commentTarget;
-    if (!visible() || current.type !== "comparison" || !source?.fullDiff || diff().status !== "ready" || full()
-      || !(expansion() || (target?.needsFullContext && target.path === current.path))) return;
-    const controller = new AbortController();
-    void source.fullDiff(current.path, controller.signal).then((value) => {
-      if (!controller.signal.aborted) full.set(value);
-    }, () => { if (!controller.signal.aborted) expansion.set(null); });
+    void untracked(() => read(entry, controller.signal)).catch(() => undefined);
     return () => controller.abort();
   });
 
@@ -409,7 +329,7 @@ export function MobileChangesPane(props: PaneProps) {
     if (pick === "pr") return template(changeRequestCopy("session.githubIntegration.tabs.pullRequests", model()?.prTerm ?? "pullRequest"));
     return t(pick === "branch" ? "diffView.scope.branch" : "commitComparison.mode");
   };
-  const activeModeLabel = () => mode() === "turn" && navigation().turnId ? t("diffView.scope.earlierTurn") : modeLabel(mode());
+  const activeModeLabel = () => mode() === "turn" && turnId() ? t("diffView.scope.earlierTurn") : modeLabel(mode());
   const sourceLabel = () => {
     const data = model();
     if (mode() === "branch" && data?.branchBase?.base) return branchRefLabel(data.branchBase.base);
@@ -478,8 +398,8 @@ export function MobileChangesPane(props: PaneProps) {
       );
     }
     if (state?.error) return failed(state.error, () => mode() === "turn" ? turn()?.retry() : comparison()?.refresh());
-    if (mode() === "turn" && !state && !data?.sessionId && !turnRequest()) return <MobileChangesState message={t("diffView.state.noLastTurnChanges")} />;
-    if (!state?.files || mode() === "turn" && (!turn()?.settled || turnRequest())) return loading();
+    if (mode() === "turn" && !state && !data?.sessionId && !turnPending()) return <MobileChangesState message={t("diffView.state.noLastTurnChanges")} />;
+    if (!state?.files || mode() === "turn" && (!(turn()?.loaded ?? turn()?.settled) || turnPending())) return loading();
     if (!state.files.length) {
       if (mode() === "turn") return <MobileChangesState message={t("diffView.state.noLastTurnChanges")} />;
       return <MobileChangesState icon={mode() === "branch"} message={mode() === "branch" ? t("diffView.branch.empty", { base: sourceLabel() ?? "" }) : t(mode() === "commit" ? "commitComparison.emptyDiff" : "walkthrough.blocked.emptyDiff.description")} />;
@@ -503,7 +423,7 @@ export function MobileChangesPane(props: PaneProps) {
             <ChangesPanel {...state.panel} groups={shownGroups()} isMobile headerBackgroundClassName="bg-transparent" rowsBefore={rows?.before} rowsAfter={rows?.after} onRevertAll={unreviewed() ? undefined : state.panel.onRevertAll} memoryKey={listKey()} memoryReady={listReady()} />
           )}
         </View>
-        {model()?.isGitRepo && model()?.commit ? (
+        {offersCommit() ? (
           <View class="shrink-0 border-t border-edge-muted bg-background px-4 py-3">
             {commitSection()}
           </View>
@@ -511,17 +431,17 @@ export function MobileChangesPane(props: PaneProps) {
       </View>
     );
   };
-  const commitSection = () => {
-    const commit = model()?.commit;
-    return commit ? <CommitSection {...commit} isMobile /> : null;
-  };
+  const offersCommit = computed(() => Boolean(model()?.isGitRepo && model()?.commit));
+  const commitSection = () => <If when={model()?.commit}>{(commit) => <CommitSection {...liveProps(commit)} isMobile />}</If>;
   const comparisonSelector = () => {
     if (!visible()) return null;
-    const data = model();
-    if (mode() === "branch" && data?.branchBase) return <BranchComparisonSelector mobile {...data.branchBase} />;
-    if (mode() === "commit" && data?.commitBase) return <CommitComparisonSelector mobile {...data.commitBase} />;
-    if (mode() === "pr" && data?.pullRequestBase) return <PullRequestComparisonSelector mobile comparison={data.pullRequestBase} />;
-    return null;
+    return (
+      <>
+        <If when={mode() === "branch" ? model()?.branchBase : undefined}>{(base) => <BranchComparisonSelector mobile {...liveProps(base)} />}</If>
+        <If when={mode() === "commit" ? model()?.commitBase : undefined}>{(base) => <CommitComparisonSelector mobile {...liveProps(base)} />}</If>
+        <If when={mode() === "pr" ? model()?.pullRequestBase : undefined}>{(base) => <PullRequestComparisonSelector mobile comparison={base()} />}</If>
+      </>
+    );
   };
   const reviewSubmit = () => {
     const review = model()?.review;
@@ -543,11 +463,11 @@ export function MobileChangesPane(props: PaneProps) {
           <Icon name="arrow-down-s" class="size-4" accessibilityElementsHidden />
         </Button>}
       >
-        <DropdownMenuRadioGroup value={mode() === "turn" && navigation().turnId ? "historical-turn" : mode()} onValueChange={(value) => {
+        <DropdownMenuRadioGroup value={mode() === "turn" && turnId() ? "historical-turn" : mode()} onValueChange={(value) => {
           if (value === "working" || value === "turn" || value === "branch" || value === "commit" || value === "pr") chooseMode(value);
         }}>
           <DropdownMenuRadioItem testID={part(props.testID, "mode-working")} value="working" label={modeLabel("working")} class="min-h-8" />
-          {mode() === "turn" && navigation().turnId ? <DropdownMenuRadioItem value="historical-turn" label={t("diffView.scope.earlierTurn")} /> : null}
+          {mode() === "turn" && turnId() ? <DropdownMenuRadioItem value="historical-turn" label={t("diffView.scope.earlierTurn")} /> : null}
           {(["turn", "branch", "commit", "pr"] as const).map((scope) =>
             scope === "branch" && !isBranchScopeAvailable(branch(), model()?.branchBase?.base ?? null) ? null : (
               <DropdownMenuRadioItem testID={part(props.testID, `mode-${scope}`)} value={scope} label={modeLabel(scope)} class="min-h-8" />
@@ -555,7 +475,7 @@ export function MobileChangesPane(props: PaneProps) {
         </DropdownMenuRadioGroup>
       </DropdownMenu>
       {repoName()}
-      {(mode() === "working" ? groups().length > 0 : !!comparisonData()?.files?.length) ? <UnreviewedFilesToggle enabled={unreviewed()} onChange={unreviewed.set} /> : null}
+      {(mode() === "working" ? groups().length > 0 : !!comparisonData()?.files?.length) ? <UnreviewedFilesToggle enabled={unreviewed()} onChange={setUnreviewed} /> : null}
       {comparisonSelector()}
       {visible() && mode() === "pr" && model()?.prNumber ? (
         <Button variant="ghost" size="sm" disabled={comparison()?.loading} accessibilityLabel={t("session.githubIssuePicker.actions.refresh")} onPress={() => comparison()?.refresh()}><Icon name="refresh" accessibilityElementsHidden /></Button>
@@ -582,7 +502,7 @@ export function MobileChangesPane(props: PaneProps) {
     if (!directory()) return listState(<MobileChangesState message={t("gitView.empty.selectSessionOrDirectory")} />);
     if (repo.unreadable) return listState(<GitRepositoryUnreadableState directory={repo.unreadable.directory} message={repo.unreadable.message} />);
     if (repo.rootIsGitRepo === false && data?.isGitRepo !== true && !working()?.hasRepositoryRows) {
-      return listState(turnRequest() && !turn()?.error ? loading() : <NestedRepoResolutionStates root={props.rootDirectory} rootIsGitRepo={repo.rootIsGitRepo} resolvedIsGitRepo={data?.isGitRepo ?? null} nestedRepos={repo.nestedRepos} onRetryDiscovery={() => data?.onRetryDiscovery?.()} />);
+      return listState(turnPending() && !turn()?.error ? loading() : <NestedRepoResolutionStates root={props.rootDirectory} rootIsGitRepo={repo.rootIsGitRepo} resolvedIsGitRepo={data?.isGitRepo ?? null} nestedRepos={repo.nestedRepos} onRetryDiscovery={() => data?.onRetryDiscovery?.()} />);
     }
     if (data?.loadingStatus && data.isGitRepo == null) return listState(<MobileChangesState loading message={t("gitView.loading.checkingRepository")} />);
     if (data?.commentUnavailablePath) return <MobileDiffDetail path={data.commentUnavailablePath} diff={null} fileExists unavailableReason="nested_repository" onBack={() => data.clearCommentTargets?.()} />;
@@ -596,45 +516,44 @@ export function MobileChangesPane(props: PaneProps) {
         fileExists={!entry || !!file} error={detail?.error} unavailableReason={detail?.unavailableReason}
         commentLabel={entry && relativeRoot ? `${relativeRoot}/${entry.path}` : undefined}
         isReviewed={entry ? working()?.isReviewed?.(entry) : false}
-        onToggleReviewed={entry ? () => {
-          const next = working()?.toggleReviewed?.(entry);
-          if (unreviewed() && next) openWorking(next.repository, next.path, next.section === "staged");
-          else if (unreviewed()) go(LIST);
-        } : undefined}
+        onToggleReviewed={entry ? () => working()?.toggleReviewed?.(entry) : undefined}
         onBack={() => go(LIST)} onRetry={() => retry.update((value) => value + 1)}
       />;
     }
-    if (current.type === "walkthrough" && data?.walkthroughTarget) return <MobileWalkthroughScreen
-      directory={directory()} target={data.walkthroughTarget} visible={visible()}
-      subtitle={[working()?.headerName, activeModeLabel(), sourceLabel()].filter(Boolean).join(" · ")}
-      revision={String(comparison()?.revision ?? "")} onBack={() => go(LIST)}
-    />;
+    if (current.type === "walkthrough" && data?.walkthroughTarget) {
+      const target = data.walkthroughTarget;
+      const screen: MobileWalkthroughScreenProps = {
+        get directory() { return directory(); },
+        get target() { return walkthroughTarget() ?? target; },
+        get visible() { return visible(); },
+        get subtitle() { return [working()?.headerName, activeModeLabel(), sourceLabel()].filter(Boolean).join(" · "); },
+        get revision() { return String(comparison()?.revision ?? ""); },
+        onBack: () => go(LIST),
+      };
+      return data.renderWalkthrough?.(screen) ?? <MobileWalkthroughScreen {...screen} />;
+    }
     if (current.type === "turn" || current.type === "comparison" && comparison()?.key === current.sourceKey) {
       const state = comparisonData();
-      const comparisonDiff = diff();
+      const detail = data?.detail;
+      const compared = detail?.diff;
       const isTurn = current.type === "turn";
       const file = state?.files?.find((item) => item.path === current.path);
-      const review = () => {
-        state?.toggleReview(current.path);
-        if (!unreviewed()) return;
-        const next = state?.files?.find((file) => file.path !== current.path && !state.reviewed.has(file.path));
-        go(next ? { ...current, path: next.path } : LIST);
-      };
+      const target = data?.commentTarget;
       return <MobileDiffDetail
         path={current.path} previousPath={file?.previousPath}
         subtitle={[activeModeLabel(), sourceLabel()].filter(Boolean).join(" · ")}
-        diff={isTurn ? turn()?.data.get(current.path) ?? null : full() ?? (comparisonDiff.status === "ready" ? comparisonDiff.diff : null)}
+        diff={isTurn ? turn()?.data.get(current.path) ?? null : detail?.full ?? (compared?.status === "ready" ? compared.diff : null)}
         fileExists={isTurn ? !!file : !state?.files || !!file}
         commentOrigin={isTurn ? undefined : comparison()?.commentOrigin}
-        targetLine={data?.commentTarget?.path === current.path ? data.commentTarget.targetLine : null}
+        targetLine={!isTurn && target?.path === current.path && target.sourceKey === comparison()?.key ? target.targetLine : null}
         onTargetReached={data?.onCommentTargetReached}
-        error={isTurn ? null : comparison()?.error ?? (comparisonDiff.status === "error" ? comparisonDiff.message : null)}
+        error={isTurn ? null : comparison()?.error ?? (compared?.status === "error" ? compared.message : null)}
         isReviewed={state?.reviewed.has(current.path)}
-        onToggleReviewed={state?.files ? review : undefined}
+        onToggleReviewed={state?.files ? () => state.toggleReview(current.path) : undefined}
         onBack={() => { data?.clearCommentTargets?.(); go(LIST); }}
-        onRetry={() => { if (comparison()?.error) comparison()?.refresh(); retry.update((value) => value + 1); }}
-        onExpandContextRequest={!isTurn && comparisonDiff.status === "ready" ? expansion.set : undefined}
-        pendingContextExpansion={expansion()} contextLoading={expansion() !== null && !full()}
+        onRetry={detail?.retry}
+        onExpandContextRequest={!isTurn && compared?.status === "ready" ? detail?.expand : undefined}
+        pendingContextExpansion={isTurn ? null : detail?.expansion} contextLoading={!isTurn && !!detail?.expansion && !detail.full}
       />;
     }
     return (

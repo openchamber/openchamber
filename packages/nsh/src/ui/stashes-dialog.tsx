@@ -1,6 +1,7 @@
 import { batch, cleanup, computed, effect, platform, signal, Text, View, windowSize } from "nsh";
 import { AlertDialog } from "nsh/base";
 
+import type { GitStashHashActions } from "@/lib/api/gitStash";
 import type { GitAPI, GitStashEntry } from "@/lib/api/types";
 import { rankByQuery } from "@/lib/search/fuzzySearch";
 
@@ -56,6 +57,7 @@ async function confirmDrop(stash: GitStashEntry): Promise<boolean> {
 
 export function StashesDialog(props: StashesDialogProps) {
   const stashes = signal<GitStashEntry[]>([]);
+  const hashActions = signal<GitStashHashActions>({ available: true });
   const fileCounts = signal<Record<string, number>>({});
   const loading = signal(false);
   const query = signal("");
@@ -74,11 +76,12 @@ export function StashesDialog(props: StashesDialogProps) {
     const current = () => active && version === loadVersion && props.directory === directory && props.git === git;
     loading.set(true);
     try {
-      const { stashes: entries } = await git.listGitStashes(directory);
+      const { stashes: entries, hashActions: allowed } = await git.listGitStashes(directory);
       if (current()) {
         batch(() => {
           fileCounts.set({});
           stashes.set(entries);
+          hashActions.set(allowed ?? { available: true });
         });
       }
     } catch (error) {
@@ -98,6 +101,7 @@ export function StashesDialog(props: StashesDialogProps) {
       listedGit = git;
       batch(() => {
         stashes.set([]);
+        hashActions.set({ available: true });
         fileCounts.set({});
         loading.set(false);
       });
@@ -120,6 +124,15 @@ export function StashesDialog(props: StashesDialogProps) {
 
   const filtered = computed(() => rankByQuery(stashes(), query(), (stash) => [stash.message, stash.ref, stash.relativeTime]));
   const ready = () => Boolean(props.directory && props.git) && operation() === null;
+  const offers = (stash: GitStashEntry, kind: StashAction) => STASH_COMMIT_HASH.test(stash.hash) && (kind === "apply" || hashActions().available);
+  const unavailable = () => {
+    const actions = hashActions();
+    if (actions.available || stashes().length === 0) return null;
+    if (actions.reason === "multiple-stashes") return t("gitView.stashes.hashActions.multipleStashes");
+    return actions.reason === "git-too-old"
+      ? t("gitView.stashes.hashActions.gitTooOld", { version: actions.version ?? "" })
+      : t("gitView.stashes.hashActions.gitVersionUnknown");
+  };
   const canCreate = () => ready() && props.hasUncommittedChanges;
   const refresh = async (directory: string, git: StashesGit, affectsIndex: boolean) => {
     if (active && props.open && props.directory === directory && props.git === git) await load(directory, git);
@@ -149,7 +162,7 @@ export function StashesDialog(props: StashesDialogProps) {
 
   const act = async (stash: GitStashEntry, kind: StashAction) => {
     const { directory, git } = props;
-    if (!directory || !git || !ready() || confirming || !STASH_COMMIT_HASH.test(stash.hash)) return;
+    if (!directory || !git || !ready() || confirming || !offers(stash, kind)) return;
     const action = ACTIONS[kind];
     const reportError = (message?: string) => {
       if (active) toast.error(message ?? t(action.failed));
@@ -243,6 +256,7 @@ export function StashesDialog(props: StashesDialogProps) {
             <Icon name="search" class="size-3.5 text-muted-foreground" />
           </View>
         </View>
+        {unavailable() ? <Text testID={id("hash-actions")} class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">{unavailable() ?? ""}</Text> : null}
         <ScrollableOverlay frameTestID={id("list")} fillContainer={false} outerClass="shrink" class="shrink" disableHorizontal>
           {loading() ? (
             <View testID={id("loading")} class="items-center justify-center py-10 text-muted-foreground">
@@ -283,7 +297,8 @@ export function StashesDialog(props: StashesDialogProps) {
                       kind={kind}
                       testID={rowId(kind)}
                       busy={operation() === `${kind}:${stash.ref}`}
-                      disabled={!ready() || !STASH_COMMIT_HASH.test(stash.hash)}
+                      disabled={!ready() || !offers(stash, kind)}
+                      hint={kind === "apply" ? undefined : unavailable() ?? undefined}
                       onPress={() => void act(stash, kind)}
                     />
                   ))}
@@ -297,7 +312,7 @@ export function StashesDialog(props: StashesDialogProps) {
   );
 }
 
-function StashActionButton(props: { kind: StashAction; testID?: string; busy: boolean; disabled: boolean; onPress: () => void }) {
+function StashActionButton(props: { kind: StashAction; testID?: string; busy: boolean; disabled: boolean; hint?: string; onPress: () => void }) {
   const touch = platform.idiom === "phone" || platform.idiom === "pad";
   const longPress = touch ? longPressTooltip() : undefined;
   const label = () => t(`gitView.stashes.actions.${props.kind}`);
@@ -307,6 +322,7 @@ function StashActionButton(props: { kind: StashAction; testID?: string; busy: bo
       testID={props.testID}
       role="button"
       accessibilityLabel={label()}
+      accessibilityHint={props.hint}
       accessibilityState={{ busy: props.busy, disabled: props.disabled }}
       disabled={props.disabled}
       delayLongPress={LONG_PRESS_DELAY}

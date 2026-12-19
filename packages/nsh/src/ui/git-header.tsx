@@ -1,4 +1,4 @@
-import { openUrl, signal, Text, View } from "nsh";
+import { computed, effect, openUrl, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { hasUncommittedTrackedChanges } from "@/components/views/git/changeStatus";
@@ -25,14 +25,19 @@ import { cx } from "./class-names";
 import { ContextPanelHeaderToolbar, useInContextPanelHeader } from "./context-panel-header-slot";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./dropdown-menu/dropdown-menu";
 import { BranchSelector } from "./git-branch-selector";
+import type { BranchSelectorProps } from "./git-branch-selector";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
+import { whileShown } from "./live-props";
 import { NestedRepoPicker } from "./nested-repo-picker";
 import { ProviderIcon } from "./provider-icon";
 import { SpaceApplyButton } from "./space-apply-button";
 import { SyncActions } from "./sync-actions";
+import { toolbarFit } from "./toolbar-fit";
 import { TooltipContent, useWebHeaderTooltip } from "./tooltip";
 import { WorktreeBranchDisplay } from "./worktree-branch-display";
+
+const PANEL_FIT_STEPS = 5;
 
 type SyncAction = "fetch" | "pull" | "sync" | "publish" | null;
 
@@ -121,91 +126,92 @@ export type IdentityDropdownProps = {
 
 export function IdentityDropdown(props: IdentityDropdownProps) {
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
-  return () => {
-    const iconOnly = props.iconOnly ?? false;
-    const quiet = props.quiet ?? false;
-    const attention = props.attention ?? null;
-    const disabled = props.isApplying || props.identities.length === 0;
-    const active = props.activeProfile;
-    const tooltipText = attention ?? (iconOnly && active ? identityDisplayName(active, t) : t("gitView.header.identityTooltip"));
+  const iconOnly = () => props.iconOnly ?? false;
+  const quiet = () => props.quiet ?? false;
+  const attention = () => props.attention ?? null;
+  const active = () => props.activeProfile;
+  const activeName = () => {
+    const profile = active();
+    return profile ? identityDisplayName(profile, t) : null;
+  };
+  const tooltipText = () => attention() ?? (iconOnly() ? activeName() : null) ?? t("gitView.header.identityTooltip");
+  const item = (profile: () => GitIdentityProfile, index: () => number) => {
+    const fit = computed(() => props.applicability?.(profile()) ?? { applicable: true as const });
+    const detail = () => {
+      const applicability = fit();
+      return applicability.applicable ? profile().userEmail || t("gitView.identity.systemNoAuthor") : props.describeApplicability?.(applicability) ?? "";
+    };
     return (
-      <View class="min-w-0 flex-row" tooltip={tip(tooltipText)}>
-        <DropdownMenu
-          testID={part("menu")}
-          align={props.menuAlign ?? "end"}
-          contentClass="w-64"
-          onOpenChange={(open) => { if (open) props.onOpen?.(); }}
-          trigger={(
-            <Button
-              testID={props.testID}
-              variant="ghost"
-              size="sm"
-              class={cx(
-                "min-w-0 max-w-[15rem] justify-start gap-1.5 px-2 py-1 text-[13.5px] leading-[20px]",
-                !quiet && identityColorClass(active?.color),
-                props.triggerClass ?? props.triggerClassName,
-              )}
-              disabled={disabled}
-              accessibilityLabel={t("gitView.header.identityTooltip")}
-            >
-              {props.isApplying ? (
-                <Icon name="loader-4" class="size-4 animate-spin" />
-              ) : (
-                <IdentityIcon
-                  icon={active?.icon}
-                  colorToken={active?.color}
-                  quiet={quiet}
-                  providers={props.sourceControlProviders}
-                  class={cx("size-4", quiet && "text-muted-foreground")}
-                />
-              )}
-              {!iconOnly ? (
-                <Text class="git-identity-label min-w-0 flex-1 truncate text-start">
-                  {active ? identityDisplayName(active, t) : t("gitView.header.noIdentity")}
-                </Text>
-              ) : null}
-              {attention ? <Icon name="close-circle" class="size-3.5 shrink-0 text-status-error" /> : null}
-              <Icon name="arrow-down-s" class="size-4 opacity-60" />
-            </Button>
-          )}
-        >
-          {props.identities.length === 0 ? (
-            <View class="px-2 py-1.5">
-              <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("gitView.header.noProfiles")}</Text>
-            </View>
-          ) : (
-            props.identities.map((profile, index) => {
-              const selected = active?.id === profile.id;
-              const fit = props.applicability?.(profile) ?? { applicable: true as const };
-              return (
-                <DropdownMenuItem testID={part(`identity-${index}`)} disabled={!fit.applicable} onSelect={() => props.onSelect(profile)}>
-                  <View class="min-w-0 flex-1 flex-row items-center gap-2">
-                    <IdentityIcon icon={profile.icon} colorToken={profile.color} providers={props.sourceControlProviders} class="size-4 shrink-0" />
-                    <View class="min-w-0 flex-1 flex-col">
-                      <Text class="text-[13.5px] leading-[20px] text-foreground">{identityDisplayName(profile, t)}</Text>
-                      <Text class="text-[12.5px] leading-[18px] text-muted-foreground">
-                        {!fit.applicable ? props.describeApplicability?.(fit) ?? "" : profile.userEmail || t("gitView.identity.systemNoAuthor")}
-                      </Text>
-                    </View>
-                    {selected ? <Icon name="check" class="size-4 shrink-0 text-foreground" /> : null}
-                  </View>
-                </DropdownMenuItem>
-              );
-            })
-          )}
-          {props.onConfigure ? (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem testID={part("configure")} onSelect={props.onConfigure}>
-                <Icon name="settings-3" class="size-4" />
-                <Text>{t("gitView.context.configure")}</Text>
-              </DropdownMenuItem>
-            </>
-          ) : null}
-        </DropdownMenu>
-      </View>
+      <DropdownMenuItem testID={part(`identity-${index()}`)} disabled={!fit().applicable} onSelect={() => props.onSelect(profile())}>
+        <View class="min-w-0 flex-1 flex-row items-center gap-2">
+          <IdentityIcon icon={profile().icon} colorToken={profile().color} providers={props.sourceControlProviders} class="size-4 shrink-0" />
+          <View class="min-w-0 flex-1 flex-col">
+            <Text class="text-[13.5px] leading-[20px] text-foreground">{identityDisplayName(profile(), t)}</Text>
+            <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{detail()}</Text>
+          </View>
+          <If when={active()?.id === profile().id}><Icon name="check" class="size-4 shrink-0 text-foreground" /></If>
+        </View>
+      </DropdownMenuItem>
     );
   };
+  return (
+    <View class="min-w-0 flex-row" tooltip={tip(tooltipText())}>
+      <DropdownMenu
+        testID={part("menu")}
+        align={props.menuAlign ?? "end"}
+        contentClass="w-64"
+        onOpenChange={(open) => { if (open) props.onOpen?.(); }}
+        trigger={(
+          <Button
+            testID={props.testID}
+            variant="ghost"
+            size="sm"
+            class={cx(
+              "min-w-0 max-w-[15rem] justify-start gap-1.5 px-2 py-1 text-[13.5px] leading-[20px]",
+              !quiet() && identityColorClass(active()?.color),
+              props.triggerClass ?? props.triggerClassName,
+            )}
+            disabled={props.isApplying || props.identities.length === 0}
+            accessibilityLabel={t("gitView.header.identityTooltip")}
+          >
+            <If
+              when={props.isApplying}
+              else={(
+                <IdentityIcon
+                  icon={active()?.icon}
+                  colorToken={active()?.color}
+                  quiet={quiet()}
+                  providers={props.sourceControlProviders}
+                  class={cx("size-4", quiet() && "text-muted-foreground")}
+                />
+              )}
+            >
+              <Icon name="loader-4" class="size-4 animate-spin" />
+            </If>
+            <If when={!iconOnly()}>
+              <Text class="git-identity-label min-w-0 flex-1 truncate text-start">{activeName() ?? t("gitView.header.noIdentity")}</Text>
+            </If>
+            <If when={attention()}><Icon name="close-circle" class="size-3.5 shrink-0 text-status-error" /></If>
+            <Icon name="arrow-down-s" class="size-4 opacity-60" />
+          </Button>
+        )}
+      >
+        <If when={props.identities.length === 0}>
+          <View class="px-2 py-1.5">
+            <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("gitView.header.noProfiles")}</Text>
+          </View>
+        </If>
+        <Each of={props.identities} key={(profile) => profile.id}>{(profile, index) => item(profile, index)}</Each>
+        <If when={Boolean(props.onConfigure)}>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem testID={part("configure")} onSelect={() => props.onConfigure?.()}>
+            <Icon name="settings-3" class="size-4" />
+            <Text>{t("gitView.context.configure")}</Text>
+          </DropdownMenuItem>
+        </If>
+      </DropdownMenu>
+    </View>
+  );
 }
 
 function UpstreamStatusPill(props: { comparison: NonNullable<GitStatus["upstreamComparison"]>; trackingBranch: string | null; testID?: string }) {
@@ -253,6 +259,7 @@ export type GitHeaderProps = {
   onChooseSyncTargets: () => void;
   onRemoveRemote: (remote: GitRemote) => void;
   removingRemoteName: string | null;
+  branchMemory?: Pick<BranchSelectorProps, "getRecentBranches" | "rememberRecentBranch" | "getGitUnpushedBranchCounts">;
   onCheckoutBranch: (branch: string) => void;
   onCreateBranch: (name: string) => Promise<void>;
   onRenameBranch?: (oldName: string, newName: string) => Promise<void>;
@@ -269,6 +276,8 @@ export type GitHeaderProps = {
   onOpenUpdateBranch?: () => void;
   onOpenReintegrateCommits?: () => void;
   scopeControl?: JSX.Element;
+  scopeText?: string;
+  onScopeShortChange?: (short: boolean) => void;
   trailingControls?: JSX.Element;
   onStartReview?: () => void;
   reviewSubmitting?: boolean;
@@ -295,293 +304,321 @@ export type GitHeaderProps = {
 
 export function GitHeader(props: GitHeaderProps) {
   const reviewHint = useWebHeaderTooltip();
-  const inPanelSlot = useInContextPanelHeader();
-  const inPanelHeader = () => inPanelSlot;
-  const repositoryMenuOpen = signal(false);
-  const toolbarWidth = signal(Infinity);
-  const compactReviewActions = () => toolbarWidth() <= 572;
+  const inPanel = useInContextPanelHeader();
+  const fit = toolbarFit(PANEL_FIT_STEPS, () => JSON.stringify([
+    props.repositoryName, props.status?.ahead, props.status?.behind, props.status?.tracking, props.scopeText, Boolean(props.onStartReview), Boolean(props.onOpenWalkthrough),
+  ]));
+  const compactReviewActions = () => fit.step() >= 1;
+  effect(() => props.onScopeShortChange?.(fit.isLast()));
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
-
-  return () => {
-    const status = props.status;
-    if (!status) return null;
-    const inPanel = inPanelHeader();
-    const providers = props.sourceControlProviders ?? [];
-    const descriptorOf = lookupOf(providers);
-    const repositoryLink = repositoryLinkFromRemotes(
+  const providers = computed(() => props.sourceControlProviders ?? []);
+  const descriptorOf = computed(() => lookupOf(providers()));
+  const repositoryLink = computed(() => {
+    const link = repositoryLinkFromRemotes(
       props.remotes,
-      [...(props.sourceControlIdentities ?? []), ...defaultSourceControlIdentities(providers)],
-      providers,
+      [...(props.sourceControlIdentities ?? []), ...defaultSourceControlIdentities(providers())],
+      providers(),
     );
-    const repositoryDescriptor = repositoryLink ? descriptorOf(repositoryLink.provider) : null;
-    const pullRequestDescriptor = descriptorOf(props.pullRequestProvider);
-    const hasReviewItems = Boolean(props.onStartReview || props.onOpenWalkthrough);
-    const hasFoldedReviewItems = hasReviewItems && (!inPanel || props.reviewInMenu === true);
-    const hasRepositoryViewItems = Boolean(props.onOpenStashes || props.onOpenUpdateBranch || props.onOpenReintegrateCommits || hasFoldedReviewItems);
-    const reviewSubmitting = props.reviewSubmitting ?? false;
-    const openExternal = (url: string) => (props.onOpenExternalUrl ? props.onOpenExternalUrl(url) : void openUrl(url));
+    return link ? { url: link.url, provider: link.provider, descriptor: descriptorOf()(link.provider) } : null;
+  });
+  const pullRequestDescriptor = computed(() => descriptorOf()(props.pullRequestProvider));
+  const hasReviewItems = () => Boolean(props.onStartReview || props.onOpenWalkthrough);
+  const hasFoldedReviewItems = () => hasReviewItems() && (!inPanel || props.reviewInMenu === true || fit.step() >= 4);
+  const hasWorkflowItems = () => Boolean(props.onOpenStashes || props.onOpenUpdateBranch || props.onOpenReintegrateCommits);
+  const reviewSubmitting = () => props.reviewSubmitting ?? false;
+  const openRepository = () => {
+    const url = repositoryLink()?.url;
+    if (!url) return;
+    if (props.onOpenExternalUrl) props.onOpenExternalUrl(url);
+    else void openUrl(url);
+  };
+  const hasStatus = computed(() => props.status !== null);
 
-    const managementButtons = (
-      <View class="shrink-0 flex-row items-center gap-1">
-        {hasRepositoryViewItems || repositoryLink || hasReviewItems ? (
-          <View class="flex-row" tooltip={tip(t("gitView.header.repositoryViews"))}>
-            <DropdownMenu
-              testID={part("repository-menu")}
-              align="end"
-              onOpenChange={(open) => repositoryMenuOpen.set(open)}
-              trigger={(
-                <Button testID={part("repository-views")} variant="ghost" size="sm" class="w-7 px-0" accessibilityLabel={t("gitView.header.repositoryViews")}>
-                  <Icon name="more-fill" class="size-4" />
-                </Button>
-              )}
-            >
-              {props.onOpenStashes ? (
-                <DropdownMenuItem testID={part("stashes")} onSelect={props.onOpenStashes}>
-                  <Icon name="archive-stack" class="size-4" />
-                  <Text>{t("gitView.stashes.title")}</Text>
+  const repositoryViews = () => (
+    <View class="shrink-0 flex-row items-center gap-1">
+      <If when={hasWorkflowItems() || hasReviewItems() || repositoryLink() !== null}>
+        <View class="flex-row" tooltip={tip(t("gitView.header.repositoryViews"))}>
+          <DropdownMenu
+            testID={part("repository-menu")}
+            align="end"
+            trigger={(
+              <Button testID={part("repository-views")} variant="ghost" size="sm" class="w-7 px-0" accessibilityLabel={t("gitView.header.repositoryViews")}>
+                <Icon name="more-fill" class="size-4" />
+              </Button>
+            )}
+          >
+            <If when={Boolean(props.onOpenStashes)}>
+              <DropdownMenuItem testID={part("stashes")} onSelect={() => props.onOpenStashes?.()}>
+                <Icon name="archive-stack" class="size-4" />
+                <Text>{t("gitView.stashes.title")}</Text>
+              </DropdownMenuItem>
+            </If>
+            <If when={Boolean(props.onOpenUpdateBranch)}>
+              <DropdownMenuItem testID={part("update-branch")} onSelect={() => props.onOpenUpdateBranch?.()}>
+                <Icon name="git-merge" class="size-4" />
+                <Text>{t("gitView.header.updateBranch")}</Text>
+              </DropdownMenuItem>
+            </If>
+            <If when={Boolean(props.onOpenReintegrateCommits)}>
+              <DropdownMenuItem testID={part("reintegrate")} onSelect={() => props.onOpenReintegrateCommits?.()}>
+                <Icon name="split-cells-horizontal" class="size-4" />
+                <Text>{t("gitView.integrate.title")}</Text>
+              </DropdownMenuItem>
+            </If>
+            <If when={hasFoldedReviewItems()}>
+              <If when={hasWorkflowItems()}><DropdownMenuSeparator /></If>
+              <If when={Boolean(props.onStartReview)}>
+                <DropdownMenuItem testID={part("review-item")} disabled={reviewSubmitting()} onSelect={() => props.onStartReview?.()}>
+                  <Icon name={reviewSubmitting() ? "loader-4" : "search-eye"} class={cx("size-4", reviewSubmitting() && "animate-spin")} />
+                  <Text>{t("chat.work.reviewHint.aiReview")}</Text>
                 </DropdownMenuItem>
-              ) : null}
-              {props.onOpenUpdateBranch ? (
-                <DropdownMenuItem testID={part("update-branch")} onSelect={props.onOpenUpdateBranch}>
-                  <Icon name="git-merge" class="size-4" />
-                  <Text>{t("gitView.header.updateBranch")}</Text>
+              </If>
+              <If when={Boolean(props.onOpenWalkthrough)}>
+                <DropdownMenuItem testID={part("walkthrough-item")} onSelect={() => props.onOpenWalkthrough?.()}>
+                  <Icon name="route" class="size-4" />
+                  <Text>{t("walkthrough.action.open")}</Text>
                 </DropdownMenuItem>
-              ) : null}
-              {props.onOpenReintegrateCommits ? (
-                <DropdownMenuItem testID={part("reintegrate")} onSelect={props.onOpenReintegrateCommits}>
-                  <Icon name="split-cells-horizontal" class="size-4" />
-                  <Text>{t("gitView.integrate.title")}</Text>
-                </DropdownMenuItem>
-              ) : null}
-              {hasFoldedReviewItems ? (
+              </If>
+            </If>
+            <If when={repositoryLink()}>
+              {(link) => (
                 <>
-                  {props.onOpenStashes || props.onOpenUpdateBranch || props.onOpenReintegrateCommits ? <DropdownMenuSeparator /> : null}
-                  {props.onStartReview ? (
-                    <DropdownMenuItem testID={part("review-item")} disabled={reviewSubmitting} onSelect={props.onStartReview}>
-                      <Icon name={reviewSubmitting ? "loader-4" : "search-eye"} class={cx("size-4", reviewSubmitting && "animate-spin")} />
-                      <Text>{t("chat.work.reviewHint.aiReview")}</Text>
-                    </DropdownMenuItem>
-                  ) : null}
-                  {props.onOpenWalkthrough ? (
-                    <DropdownMenuItem testID={part("walkthrough-item")} onSelect={props.onOpenWalkthrough}>
-                      <Icon name="route" class="size-4" />
-                      <Text>{t("walkthrough.action.open")}</Text>
-                    </DropdownMenuItem>
-                  ) : null}
-                </>
-              ) : null}
-              {repositoryLink ? (
-                <>
-                  {hasRepositoryViewItems ? <DropdownMenuSeparator /> : null}
-                  <DropdownMenuItem testID={part("open-repository")} onSelect={() => openExternal(repositoryLink.url)}>
-                    {repositoryDescriptor ? <ProviderIcon descriptor={repositoryDescriptor} className="size-4" /> : null}
-                    <Text>{t("gitView.header.openRepository", { provider: repositoryDescriptor?.label ?? repositoryLink.provider })}</Text>
+                  <If when={hasWorkflowItems() || hasFoldedReviewItems()}><DropdownMenuSeparator /></If>
+                  <DropdownMenuItem testID={part("open-repository")} onSelect={openRepository}>
+                    <ProviderIcon descriptor={link().descriptor} className="size-4" />
+                    <Text>{t("gitView.header.openRepository", { provider: link().descriptor.label })}</Text>
                   </DropdownMenuItem>
                 </>
-              ) : null}
-            </DropdownMenu>
-          </View>
-        ) : null}
-      </View>
-    );
+              )}
+            </If>
+          </DropdownMenu>
+        </View>
+      </If>
+    </View>
+  );
 
-    const inlineReviewButtons = inPanel && hasReviewItems ? (
-      <>
-        {props.onStartReview ? (
+  const inlineReviewButtons = () => (
+    <If when={hasReviewItems() && fit.step() < 4}>
+      <If when={Boolean(props.onStartReview)}>
+        <Button
+          testID={part("review")}
+          onFocus={reviewHint.events.onFocus}
+          onBlur={reviewHint.events.onBlur}
+          tooltip={<TooltipContent side="bottom" sideOffset={6} open={reviewHint.open() || undefined}><Text>{t("contextTooltips.diff.review")}</Text></TooltipContent>}
+          variant="outline"
+          size="sm"
+          onPress={() => props.onStartReview?.()}
+          disabled={reviewSubmitting()}
+          class={compactReviewActions() ? "size-7 shrink-0 px-0" : "h-7 shrink-0 gap-1.5 px-2"}
+          accessibilityLabel={t("diffView.actions.reviewAria")}
+        >
+          <Icon name={reviewSubmitting() ? "loader-4" : "search-eye"} class={reviewSubmitting() ? "size-4 animate-spin" : "size-4 text-primary-text"} />
+          <If when={!compactReviewActions()}><Text class="text-[13.5px] leading-[20px]">{t("chat.work.reviewHint.aiReview")}</Text></If>
+        </Button>
+      </If>
+      <If when={Boolean(props.onOpenWalkthrough)}>
+        <View class="shrink-0 flex-row" tooltip={tip(t("contextTooltips.diff.walkthrough"), { side: "bottom", sideOffset: 6 })}>
           <Button
-            testID={part("review")}
-            onFocus={reviewHint.events.onFocus}
-            onBlur={reviewHint.events.onBlur}
-            tooltip={<TooltipContent side="bottom" sideOffset={6} open={reviewHint.open() || undefined}><Text>{t("contextTooltips.diff.review")}</Text></TooltipContent>}
+            testID={part("walkthrough")}
             variant="outline"
             size="sm"
-            onPress={props.onStartReview}
-            disabled={reviewSubmitting}
+            onPress={() => props.onOpenWalkthrough?.()}
             class={compactReviewActions() ? "size-7 shrink-0 px-0" : "h-7 shrink-0 gap-1.5 px-2"}
-            accessibilityLabel={t("diffView.actions.reviewAria")}
+            accessibilityLabel={t("walkthrough.action.open")}
           >
-            {reviewSubmitting ? <Icon name="loader-4" class="size-4 animate-spin" /> : <Icon name="search-eye" class="size-4 text-primary-text" />}
-            {compactReviewActions() ? null : <Text class="text-[13.5px] leading-[20px]">{t("chat.work.reviewHint.aiReview")}</Text>}
+            <Icon name="route" class="size-4" />
+            <If when={!compactReviewActions()}><Text class="text-[13.5px] leading-[20px]">{t("walkthrough.action.open")}</Text></If>
           </Button>
-        ) : null}
-        {props.onOpenWalkthrough ? (
-          <View class="shrink-0 flex-row" tooltip={tip(t("contextTooltips.diff.walkthrough"), { side: "bottom", sideOffset: 6 })}>
-            <Button
-              testID={part("walkthrough")}
-              variant="outline"
-              size="sm"
-              onPress={props.onOpenWalkthrough}
-              class={compactReviewActions() ? "size-7 shrink-0 px-0" : "h-7 shrink-0 gap-1.5 px-2"}
-              accessibilityLabel={t("walkthrough.action.open")}
-            >
-              <Icon name="route" class="size-4" />
-              {compactReviewActions() ? null : <Text class="text-[13.5px] leading-[20px]">{t("walkthrough.action.open")}</Text>}
+        </View>
+      </If>
+    </If>
+  );
+
+  const shownPullRequest = computed(() => {
+    const pullRequest = props.pullRequest;
+    if (!pullRequest || !props.onOpenPullRequest) return null;
+    const checks = props.prChecks;
+    const stack = props.pullRequestStack;
+    const visualState = prVisualStateOf({
+      state: pullRequest.state, draft: pullRequest.draft, checksState: checks?.state,
+      mergeable: pullRequest.mergeable, mergeableState: pullRequest.mergeableState,
+    });
+    return {
+      label: formatChangeRequestLabel(pullRequestDescriptor(), pullRequest.number),
+      color: visualState ? PR_COLOR_CLASS[visualState] : undefined,
+      checks: checks ? checks.state === "success" ? "bg-status-success" : checks.state === "failure" ? "bg-status-error" : "bg-status-warning" : null,
+      position: stack ? stack.layers.findIndex((layer) => layer.number === pullRequest.number) + 1 : 0,
+      size: stack?.layers.length ?? 0,
+    };
+  });
+  const pullRequestChip = () => (
+    <If when={shownPullRequest()}>
+      {(shown) => (
+        <View class="shrink-0">
+          <View
+            class="flex-row"
+            tooltip={tip(translate(changeRequestCopy("gitView.header.openPullRequest", pullRequestDescriptor().terminology.changeRequest)))}
+          >
+            <Button testID={part("pull-request")} variant="ghost" size="sm" onPress={() => props.onOpenPullRequest?.()} class="gap-1.5 px-2 text-[12px] leading-[17px]">
+              <Icon name="git-pull-request" class={cx("size-3.5", shown().color)} />
+              <Text class="tabular-nums text-foreground/80">{shown().label}</Text>
+              <If when={shown().position > 0}>
+                <View class="flex-row items-center gap-0.5 text-muted-foreground">
+                  <Icon name="stack" class="size-3" />
+                  <Text class="tabular-nums">{t("stacks.preview.position", { position: shown().position, size: shown().size })}</Text>
+                </View>
+              </If>
+              <If when={shown().checks}>{(checks) => <View accessibilityElementsHidden class={cx("h-1.5 w-1.5 rounded-full", checks())} />}</If>
             </Button>
           </View>
-        ) : null}
-      </>
-    ) : null;
+        </View>
+      )}
+    </If>
+  );
 
-    const pullRequest = props.pullRequest;
-    const prChecks = props.prChecks;
-    const prChecksClass = prChecks
-      ? prChecks.state === "success" ? "bg-status-success" : prChecks.state === "failure" ? "bg-status-error" : "bg-status-warning"
-      : null;
-    const prVisualState = pullRequest
-      ? prVisualStateOf({
-        state: pullRequest.state,
-        draft: pullRequest.draft,
-        checksState: prChecks?.state,
-        mergeable: pullRequest.mergeable,
-        mergeableState: pullRequest.mergeableState,
-      })
-      : null;
-    const stack = props.pullRequestStack;
-    const stackPosition = pullRequest && stack ? stack.layers.findIndex((layer) => layer.number === pullRequest.number) + 1 : 0;
-    const onOpenPullRequest = props.onOpenPullRequest;
+  const syncButtons = (status: () => GitStatus) => (
+    <View class="shrink-0">
+      <If when={!props.isolated}>
+        <SyncActions
+          testID={part("sync")}
+          syncAction={props.syncAction}
+          remotes={props.remotes}
+          onFetch={(remote: GitRemote) => props.onFetch(remote)}
+          onPull={(remote: GitRemote) => props.onPull(remote)}
+          onSync={(remote: GitRemote) => props.onSync(remote)}
+          onPublish={() => props.onPublish()}
+          onChooseSyncTargets={() => props.onChooseSyncTargets()}
+          currentBranch={status().current}
+          hasTracking={Boolean(status().tracking)}
+          onRemoveRemote={(remote: GitRemote) => props.onRemoveRemote(remote)}
+          removingRemoteName={props.removingRemoteName}
+          disabled={props.operationBlocked === true}
+          iconOnly
+          aheadCount={status().ahead}
+          density={fit.step() >= 3 ? "tight" : fit.step() >= 2 ? "compact" : "full"}
+          behindCount={status().behind}
+          trackingRemoteName={status().tracking?.split("/")[0]}
+          trackingBranch={status().tracking}
+          hasUncommittedChanges={hasUncommittedTrackedChanges(status().files)}
+          choosesPushDestination={props.choosesPushDestination ?? false}
+        />
+      </If>
+    </View>
+  );
 
-    const prChip = pullRequest && onOpenPullRequest ? (
-      <View
-        class="flex-row"
-        tooltip={tip(translate(changeRequestCopy("gitView.header.openPullRequest", pullRequestDescriptor.terminology.changeRequest)))}
-      >
-        <Button testID={part("pull-request")} variant="ghost" size="sm" onPress={onOpenPullRequest} class="gap-1.5 px-2 text-[12px] leading-[17px]">
-          <Icon name="git-pull-request" class={cx("size-3.5", prVisualState ? PR_COLOR_CLASS[prVisualState] : undefined)} />
-          <Text class="tabular-nums text-foreground/80">{formatChangeRequestLabel(pullRequestDescriptor, pullRequest.number)}</Text>
-          {stack && stackPosition > 0 ? (
-            <View class="flex-row items-center gap-0.5 text-muted-foreground">
-              <Icon name="stack" class="size-3" />
-              <Text class="tabular-nums">{t("stacks.preview.position", { position: stackPosition, size: stack.layers.length })}</Text>
-            </View>
-          ) : null}
-          {prChecksClass ? <View accessibilityElementsHidden class={cx("h-1.5 w-1.5 rounded-full", prChecksClass)} /> : null}
-        </Button>
-      </View>
-    ) : null;
+  const upstreamPill = (status: () => GitStatus) => (
+    <If when={status().upstreamComparison}>
+      {(comparison) => (
+        <View class="min-w-0 shrink">
+          <UpstreamStatusPill testID={part("upstream")} comparison={comparison()} trackingBranch={status().tracking} />
+        </View>
+      )}
+    </If>
+  );
 
-    const syncButtons = props.isolated ? null : (
-      <SyncActions
-        testID={part("sync")}
-        syncAction={props.syncAction}
-        remotes={props.remotes}
-        onFetch={props.onFetch}
-        onPull={props.onPull}
-        onSync={props.onSync}
-        onPublish={props.onPublish}
-        onChooseSyncTargets={props.onChooseSyncTargets}
-        currentBranch={status.current}
-        hasTracking={Boolean(status.tracking)}
-        onRemoveRemote={props.onRemoveRemote}
-        removingRemoteName={props.removingRemoteName}
-        disabled={props.operationBlocked === true}
-        iconOnly
-        aheadCount={status.ahead}
-        behindCount={status.behind}
-        trackingRemoteName={status.tracking?.split("/")[0]}
-        trackingBranch={status.tracking}
-        hasUncommittedChanges={hasUncommittedTrackedChanges(status.files)}
-        choosesPushDestination={props.choosesPushDestination ?? false}
-      />
-    );
+  const identityControl = () => (
+    <IdentityDropdown
+      testID={part("identity")}
+      iconOnly
+      activeProfile={props.activeIdentityProfile}
+      identities={props.availableIdentities}
+      onSelect={(profile: GitIdentityProfile) => props.onSelectIdentity(profile)}
+      isApplying={props.isApplyingIdentity}
+      attention={props.identityAttention ?? null}
+      onConfigure={props.onConfigureRepository}
+      onOpen={() => props.onIdentityMenuOpen?.()}
+      applicability={props.identityApplicability}
+      describeApplicability={props.describeIdentityApplicability}
+      sourceControlProviders={providers()}
+    />
+  );
 
-    const upstreamStatusPill = status.upstreamComparison ? (
-      <UpstreamStatusPill testID={part("upstream")} comparison={status.upstreamComparison} trackingBranch={status.tracking} />
-    ) : null;
-
-    const identityControl = (
-      <IdentityDropdown
-        testID={part("identity")}
-        iconOnly
-        activeProfile={props.activeIdentityProfile}
-        identities={props.availableIdentities}
-        onSelect={props.onSelectIdentity}
-        isApplying={props.isApplyingIdentity}
-        attention={props.identityAttention ?? null}
-        onConfigure={props.onConfigureRepository}
-        onOpen={props.onIdentityMenuOpen}
-        applicability={props.identityApplicability}
-        describeApplicability={props.describeIdentityApplicability}
-        sourceControlProviders={providers}
-      />
-    );
-
-    const repositoryOptions = props.repositoryOptions;
-    const onSelectRepository = props.onSelectRepository;
-    const showRepositoryPicker = Boolean(repositoryOptions && repositoryOptions.length > 1 && onSelectRepository);
-    const branchControls = (
-      <View testID={part("pickers")} class="min-w-0 flex-1 flex-row items-center gap-1">
-        {showRepositoryPicker && repositoryOptions && onSelectRepository ? (
-          <NestedRepoPicker
-            repositories={repositoryOptions}
-            selectedRepository={props.directory}
-            onSelectRepository={onSelectRepository}
-            repositoryRoot={props.repositoryRoot ?? undefined}
-          />
-        ) : null}
-        {props.isWorktreeMode && !props.deviceIsMobile ? (
-          <WorktreeBranchDisplay testID={part("worktree-branch")} currentBranch={status.current} onRename={props.onRenameBranch} />
-        ) : (
+  const showRepositoryPicker = computed(() => (props.repositoryOptions?.length ?? 0) > 1 && Boolean(props.onSelectRepository));
+  const branchControls = (status: () => GitStatus) => (
+    <View testID={part("pickers")} class="min-w-0 flex-1 flex-row items-center gap-1">
+      <If when={showRepositoryPicker()}>
+        <NestedRepoPicker
+          repositories={props.repositoryOptions ?? []}
+          selectedRepository={props.directory}
+          onSelectRepository={(directory: string) => props.onSelectRepository?.(directory)}
+          repositoryRoot={props.repositoryRoot ?? undefined}
+        />
+      </If>
+      <If
+        when={props.isWorktreeMode && !props.deviceIsMobile}
+        else={(
           <BranchSelector
             directory={props.directory}
-            currentBranch={status.current}
+            currentBranch={status().current}
             localBranches={props.localBranches}
             remoteBranches={props.remoteBranches}
             branchInfo={props.branchInfo}
-            currentBranchAhead={status.ahead}
-            onCheckout={props.onCheckoutBranch}
-            onCreate={props.onCreateBranch}
-            switchBlockedNotice={(status.files?.length ?? 0) > 0 ? t("gitView.branch.switchBlockedNotice") : null}
+            currentBranchAhead={status().ahead}
+            onCheckout={(branch: string) => props.onCheckoutBranch(branch)}
+            onCreate={(name: string) => props.onCreateBranch(name)}
+            getRecentBranches={props.branchMemory?.getRecentBranches}
+            rememberRecentBranch={props.branchMemory?.rememberRecentBranch}
+            getGitUnpushedBranchCounts={props.branchMemory?.getGitUnpushedBranchCounts}
+            switchBlockedNotice={(status().files?.length ?? 0) > 0 ? t("gitView.branch.switchBlockedNotice") : null}
           />
         )}
-        {!showRepositoryPicker && props.repositoryName ? (
-          <Text
-            testID={part("repository")}
-            class="min-w-0 shrink-[100] truncate text-[13.5px] leading-[20px] text-muted-foreground"
-            style={{ writingDirection: "ltr" }}
-          >
-            {props.repositoryName}
-          </Text>
-        ) : null}
-      </View>
-    );
+      >
+        <WorktreeBranchDisplay testID={part("worktree-branch")} currentBranch={status().current} onRename={props.onRenameBranch} />
+      </If>
+      <If when={!showRepositoryPicker() && props.repositoryName}>
+        <Text
+          testID={part("repository")}
+          class="min-w-0 shrink-[100] truncate text-[13.5px] leading-[20px] text-muted-foreground"
+          style={{ writingDirection: "ltr" }}
+        >
+          {props.repositoryName}
+        </Text>
+      </If>
+    </View>
+  );
 
+  return () => {
+    const initial = hasStatus() ? untracked(() => props.status) : null;
+    if (!initial) return null;
+    const status = whileShown<GitStatus>(initial, () => props.status);
     if (inPanel) {
       return (
         <>
           <ContextPanelHeaderToolbar>
-            <View class="min-w-0 flex-1 flex-row items-center gap-1.5 pe-1" onLayout={({ bounds }) => toolbarWidth.set(bounds.size.width)}>
-              {props.scopeControl}
-              <View class="min-w-0 flex-1" />
-              <SpaceApplyButton directory={props.directory} />
-              {inlineReviewButtons}
-              {managementButtons}
-              <View class="shrink-0">{syncButtons}</View>
-              {props.trailingControls}
+            <View class="min-w-0 flex-1 flex-row overflow-hidden" onLayout={({ bounds }) => fit.onAvailable(bounds.size.width)}>
+              <View class={cx("grow flex-row items-center gap-1.5 pe-1", fit.isLast() ? "min-w-0 shrink" : "shrink-0")} onLayout={({ bounds }) => fit.onContent(bounds.size.width)}>
+                {props.scopeControl}
+                <View class="min-w-0 flex-1" />
+                <SpaceApplyButton directory={props.directory} compact={fit.step() >= 2} />
+                {inlineReviewButtons()}
+                {repositoryViews()}
+                {syncButtons(status)}
+                {props.trailingControls}
+              </View>
             </View>
           </ContextPanelHeaderToolbar>
           <View testID={props.testID} class="h-10 min-w-0 flex-row items-center gap-1 px-3">
-            <View class="shrink-0">{identityControl}</View>
-            <View class="min-w-0 flex-1 flex-row items-center">{branchControls}</View>
-            {prChip ? <View class="shrink-0">{prChip}</View> : null}
-            {upstreamStatusPill ? <View class="min-w-0 shrink">{upstreamStatusPill}</View> : null}
+            <View class="shrink-0">{identityControl()}</View>
+            <View class="min-w-0 flex-1 flex-row items-center">{branchControls(status)}</View>
+            {pullRequestChip()}
+            {upstreamPill(status)}
           </View>
         </>
       );
     }
-
     return (
       <View testID={props.testID} class="bg-transparent px-3 py-2">
         <View class="min-w-0 flex-row items-center justify-between gap-2">
-          {branchControls}
-          <View class="shrink-0 flex-row items-center gap-1">{identityControl}</View>
+          {branchControls(status)}
+          <View class="shrink-0 flex-row items-center gap-1">{identityControl()}</View>
         </View>
         <View testID={part("actions")} class="mt-3 h-8 min-w-0 flex-row items-center gap-2">
-          {prChip ? <View class="shrink-0">{prChip}</View> : null}
+          {pullRequestChip()}
           <View class="min-w-0 flex-1" />
-          {upstreamStatusPill ? <View class="min-w-0 shrink">{upstreamStatusPill}</View> : null}
+          {upstreamPill(status)}
           <SpaceApplyButton directory={props.directory} />
-          {managementButtons}
-          <View class="shrink-0">{syncButtons}</View>
+          {repositoryViews()}
+          {syncButtons(status)}
         </View>
       </View>
     );

@@ -14,6 +14,7 @@ import {
   normalizeToolName,
   opencodeNamespaceTool,
 } from "@/lib/opencode/tools";
+import type { TurnChangedFile } from "@/components/chat/lib/turns/types";
 import { getRelativeFilePath, normalizeFilePath, toAbsoluteFilePath } from "@/lib/path-utils";
 
 import { t } from "../lib/i18n";
@@ -138,10 +139,10 @@ const canonicalPath = (path: string): string => {
 const keyOf = (canonical: string) => (/^([A-Za-z]:\/|\/\/)/.test(canonical) ? canonical.toLowerCase() : canonical);
 
 type FileChangeRecord = { path: string; additions: number; deletions: number; complete: boolean };
-type ChangeSummary = { additions: number; deletions: number; hasCompleteDiff: boolean; paths: string[] };
+type ChangeSummary = { additions: number; deletions: number; hasCompleteDiff: boolean; files: TurnChangedFile[] };
 
 export function summarizeChanges(tools: readonly PartShell[], states: ToolStates): ChangeSummary {
-  const summary: ChangeSummary = { additions: 0, deletions: 0, hasCompleteDiff: true, paths: [] };
+  const summary: ChangeSummary = { additions: 0, deletions: 0, hasCompleteDiff: true, files: [] };
   const changedFiles = new Map<string, FileChangeRecord>();
   for (const part of tools) {
     const tool = part.tool ?? "";
@@ -220,7 +221,9 @@ export function summarizeChanges(tools: readonly PartShell[], states: ToolStates
     summary.additions += callAdditions;
     summary.deletions += callDeletions;
   }
-  summary.paths = Array.from(changedFiles.values(), (record) => record.path);
+  summary.files = Array.from(changedFiles.values(), ({ path, additions, deletions, complete }) => (
+    complete ? { file: path, additions, deletions } : { file: path }
+  ));
   return summary;
 }
 
@@ -252,10 +255,10 @@ export function summarizeActivity(parts: readonly PartShell[], states: ToolState
     else counts.commands += 1;
   }
   const changes = summarizeChanges(tools, states);
-  const pending = pendingFileCount(tools, changes.paths, states);
+  const pending = pendingFileCount(tools, changes.files.map(({ file }) => file), states);
   return {
     ...counts,
-    files: changes.paths.length + pending,
+    files: changes.files.length + pending,
     additions: changes.additions,
     deletions: changes.deletions,
     countsComplete: pending === 0 && changes.hasCompleteDiff,

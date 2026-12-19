@@ -57,6 +57,7 @@ export type WorkingHeaderControlsOptions = {
   workingCount: number;
   stagedCount: number;
   turnCount: number | null;
+  hideScopeCount?: boolean;
   showBranchOption: boolean;
   changeRequestTerm: ChangeRequestTerm;
   onScopeChange: (scope: PendingDiffScope) => void;
@@ -88,6 +89,7 @@ export function useWorkingHeaderControls(options: WorkingHeaderControlsOptions):
       branchCount={null}
       commitCount={null}
       prCount={null}
+      hideTriggerCount={options.hideScopeCount}
       showCommitOption
       showBranchOption={options.showBranchOption}
       hideStagedOption

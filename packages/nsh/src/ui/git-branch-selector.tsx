@@ -49,9 +49,9 @@ export interface BranchSelectorProps {
 type BranchEntry = CommandListItem & { section?: "recent" | "local" | "remote" };
 type CreateControl = "name" | "confirm" | "cancel";
 
-const CAPTION = "text-[12px] leading-[17px]";
-const LABEL = "text-[13.5px] leading-[20px]";
-const META = "text-[12.5px] leading-[18px]";
+const CAPTION = "text-[12px] leading-[17px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]";
 const COUNT = new NumberFormat("en", { useGrouping: false });
 
 function BlockedNotice(props: { notice: string; mobile?: boolean; testID?: string }) {
@@ -97,7 +97,7 @@ export function BranchSelector(props: BranchSelectorProps) {
   const composing = signal(false);
   const pinnedHeight = signal(0);
   const recentBranches = signal<string[]>([]);
-  const creating = () => pendingCreate() || props.creating === true;
+  const creating = computed(() => pendingCreate() || props.creating === true);
   const sanitizedName = computed(() => sanitizeBranchNameInput(newBranchName()));
   const filteredLocal = computed(() => rankByQuery(props.localBranches, search(), branch => [branch]));
   const filteredRemote = computed(() => rankByQuery(props.remoteBranches, search(), branch => [branch]));

@@ -1,14 +1,16 @@
 import { untracked } from "nsh";
 
-import { useInlineCommentController } from "@/components/comments/useInlineCommentController";
+import { useInlineCommentController, WalkthroughCommentFileContext } from "@/components/comments/useInlineCommentController";
 
 import { memo } from "../../state/bind";
-import { useHook } from "../../state/hooks/use-hook";
+import { provide, useHook } from "../../state/hooks/use-hook";
 import type { InlineComments, InlineCommentsHost, InlineCommentsOptions } from "../../ui/inline-comments";
+import { WalkthroughFileKeyContext } from "../../ui/walkthrough-comment-file";
 
 export const inlineCommentsHost: InlineCommentsHost = <TRange extends { start: number; end: number }>(
   options: InlineCommentsOptions<TRange>,
 ): InlineComments<TRange> => {
+  const fileKey = WalkthroughFileKeyContext();
   const controller = useHook(() => useInlineCommentController<TRange>({
     source: options.source,
     fileLabel: options.fileLabel,
@@ -20,7 +22,7 @@ export const inlineCommentsHost: InlineCommentsHost = <TRange extends { start: n
     fromDraftRange: options.fromDraftRange,
     lineSource: options.lineSource,
     onSelectionMoved: options.onSelectionMoved,
-  }));
+  }), [provide(WalkthroughCommentFileContext, fileKey)]);
   const drafts = memo(() => controller().drafts);
   const selection = memo(() => controller().selection);
   const commentText = memo(() => controller().commentText);

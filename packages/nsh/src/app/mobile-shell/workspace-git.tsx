@@ -2,36 +2,46 @@ import { signal } from "nsh";
 
 import type { useCommitCelebration as ReactCommitCelebration } from "@/components/views/git/useCommitCelebration";
 import { hasUncommittedTrackedChanges } from "@/components/views/git/changeStatus";
-import { useRepositoryChangeGroups } from "@/components/views/git/useRepositoryChangeGroups";
+import { getRecentBranches, rememberRecentBranch } from "@/components/views/git/recentBranches";
 import { useIsContributorWorktree } from "@/hooks/useIsContributorWorktree";
 import { useProjectRepositories } from "@/hooks/useProjectRepositories";
 import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
-import { getConflictDetails, stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from "@/lib/gitApi";
+import { getConflictDetails, getGitUnpushedBranchCounts, stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from "@/lib/gitApi";
 import { loadMagicPrompts } from "@/lib/magicPrompts";
-import { useGitLoadingStatus, useGitStatus, useIsGitRepo, useStaleClearedSelections } from "@/stores/useGitStore";
+import { useGitLoadingStatus, useGitStatus, useGitStore, useIsGitRepo } from "@/stores/useGitStore";
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch";
 import { workingEntryKey } from "@/components/views/git/workingEntry";
+import { usePullRequestSelectionStore } from "@/stores/usePullRequestSelectionStore";
 import { useInputStore } from "@/sync/input-store";
-import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { t } from "../../lib/i18n";
 import { useCommitCelebration } from "../../ported/components/views/git/useCommitCelebration";
 import { useGitViewModel } from "../../ported/components/views/useGitViewModel";
+import { memo, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
+import { ChangeReviewContext } from "../../ui/change-review";
 import { useConfirmDialog } from "../../ui/confirm-dialog";
 import { MobileChangesSurface } from "../../ui/mobile-changes-surface";
 import type { MobileChangesModel, MobileChangesSurfaceProps } from "../../ui/mobile-changes-surface";
-import { useMobileWorkingChanges } from "../../ui/use-mobile-working-changes";
+import { useMobileAppActions } from "../../ui/mobile-app-scope";
 import type { MobileGitOperations } from "../../ui/use-mobile-working-changes";
 import { pathUnavailableReason } from "../git/diff-reads";
+import { useWorkspaceChanges, workingDiffKey } from "./workspace-changes";
+import { MobileWorkspaceWalkthrough } from "./workspace-walkthrough";
 
 type Working = NonNullable<MobileChangesModel["working"]>;
-type OpenDiff = Parameters<NonNullable<Working["onOpenDiffChange"]>>[0];
 type Detail = ReturnType<NonNullable<Working["detail"]>>;
 
 export function MobileWorkspaceGit(props: MobileChangesSurfaceProps & { sessionId: string | null }) {
   const root = () => props.rootDirectory ?? "";
-  const repo = useHook(() => useProjectRepositories(root() || null, { visible: props.visible === true }));
+  const discovered = useHook(() => useProjectRepositories(root() || null, { visible: props.visible === true }));
+  const requested = useHook(() => usePullRequestSelectionStore((state) => root() ? state.changesRepositories.get(root()) : undefined));
+  const repo = memo(() => {
+    const own = discovered();
+    const picked = requested();
+    return picked && own.repositoryOptions?.includes(picked) ? { ...own, gitDirectory: picked } : own;
+  });
+  const mobileActions = useMobileAppActions();
   const directory = () => repo().gitDirectory ?? root();
   const choosesPushDestination = useHook(() => useIsContributorWorktree(directory()));
   const fireworks = useCommitCelebration();
@@ -53,24 +63,24 @@ export function MobileWorkspaceGit(props: MobileChangesSurfaceProps & { sessionI
   const status = useHook(() => useGitStatus(directory() || null));
   const isGitRepo = useHook(() => useIsGitRepo(directory() || null));
   const loadingStatus = useHook(() => useGitLoadingStatus(directory() || null));
-  const staleCleared = useHook(() => useStaleClearedSelections(root() || null));
-  const detail = signal<{ key: string; result: Detail } | null>(null);
-  let openDiff: OpenDiff | undefined;
-  const requestDiff: OpenDiff = (directory, path, staged) => {
-    detail.set(null);
-    openDiff?.(directory, path, staged);
+  const unread = signal<{ key: string; result: Detail } | null>(null);
+  const gitState = (repository: string) => track(useGitStore).directories.get(repository);
+  const activate = (path: string) => {
+    usePullRequestSelectionStore.getState().clearChangesRepository(root());
+    repo().activate(path);
   };
-  const activate = (path: string) => repo().activate(path);
+  const openFiles = () => mobileActions()?.openFiles();
   const operations: MobileGitOperations = {
     stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles,
     revertGitFile: (path, file, options) => git().revertGitFile(path, file, options),
     refresh: async (path) => repo().refresh(path),
   };
-  const working = useHook(() => useMobileWorkingChanges({
-    repository: repo(), rootDirectory: root(), activeDirectory: directory(),
-    activeStatus: status(), onOpenDiff: requestDiff, onActivate: activate,
-    git: operations, useRepositoryChangeGroups, staleCleared: staleCleared(),
+  const changes = useHook(() => useWorkspaceChanges({
+    rootDirectory: root(), repository: repo(), visible: props.visible === true, closing: props.closing === true,
+    initialDiff: props.initialDiff, initialCommit: props.initialCommit,
+    operations, onActivate: activate, openFiles,
   }));
+  const working = () => changes().working;
   const filesIn: Working["filesIn"] = (path) => repo().repositories.find((item) => item.directory === path)?.files ?? [];
   const setPendingInputText = useInputStore.getState().setPendingInputText;
   const setPendingSyntheticParts = useInputStore.getState().setPendingSyntheticParts;
@@ -90,6 +100,7 @@ export function MobileWorkspaceGit(props: MobileChangesSurfaceProps & { sessionI
         remoteBranches: m.remoteBranches,
         branchInfo: m.branches?.branches,
         currentBranchAhead: current?.ahead,
+        getRecentBranches, rememberRecentBranch, getGitUnpushedBranchCounts,
         onCheckout: m.headerActions.onCheckoutBranch,
         onCreate: m.headerActions.onCreateBranch,
         disabled: loadingStatus(),
@@ -136,9 +147,46 @@ export function MobileWorkspaceGit(props: MobileChangesSurfaceProps & { sessionI
         choosesPushDestination: choosesPushDestination(),
       };
     },
-    get walkthroughTarget(): MobileChangesModel["walkthroughTarget"] {
-      return status()?.files?.length ? { source: { kind: "working-tree", scope: "all" } } : null;
+    get navigation() { return changes().navigation; },
+    get detail() { return changes().detail; },
+    get walkthroughTarget() { return changes().walkthroughTarget; },
+    renderWalkthrough: (screen) => <MobileWorkspaceWalkthrough {...screen} />,
+    get turn() {
+      const { turn, turnFiles, turnDiffData, turnSessionId, review } = changes();
+      return {
+        files: turnFiles, data: turnDiffData, loaded: turn.loaded || !turnSessionId, settled: turn.settled, error: turn.error, retry: turn.retry,
+        reviewed: review.comparisonReviewedPaths, toggleReview: review.toggleComparisonReview,
+      };
     },
+    get comparison() {
+      const { comparison, comparisonFiles, comparisonRevision, commentOrigin, navigation, review } = changes();
+      return {
+        key: comparison.key, files: comparisonFiles, error: comparison.error, loading: comparison.loading,
+        revision: JSON.stringify([comparisonRevision, navigation.mode === "pr" ? comparison.revision : 0]),
+        refresh: () => void comparison.refresh(), commentOrigin,
+        reviewed: review.comparisonReviewedPaths, toggleReview: review.toggleComparisonReview,
+      };
+    },
+    get branchBase() { return changes().branchBase; },
+    get commitBase() { return changes().commitBase; },
+    get pullRequestBase() { return changes().prComparison; },
+    get prNumber() { return changes().selectedPr?.number ?? null; },
+    get prTerm() { return changes().changeRequestTerm; },
+    get prProvider() { return changes().prComparison.provider; },
+    get prUnavailable() { return changes().prComparison.diffUnavailable; },
+    get prLoading() { return changes().prComparison.loading; },
+    get prError() { return changes().prComparison.error; },
+    get review() {
+      const { comparisonReview: { review, provider }, walkthroughTarget } = changes();
+      return review && provider ? { review, provider, className: walkthroughTarget ? undefined : "ms-auto" } : undefined;
+    },
+    get commentTarget() {
+      const target = changes().comments.commentTarget;
+      return target ? { path: target.path, sourceKey: target.sourceKey, targetLine: { line: target.line, side: target.side, nonce: target.nonce } } : undefined;
+    },
+    get commentUnavailablePath() { return changes().comments.unavailablePath ?? undefined; },
+    onCommentTargetReached: () => changes().comments.onTargetReached(),
+    clearCommentTargets: () => changes().comments.clearCommentTargets(),
     get reviewFlow() {
       const m = panel();
       return { submitting: m.reviewFlowSubmitting, onConfirm: m.handleStartReviewFlow };
@@ -224,14 +272,16 @@ export function MobileWorkspaceGit(props: MobileChangesSurfaceProps & { sessionI
         };
       },
       filesIn,
-      onOpenDiffChange: (callback) => {
-        openDiff = callback;
-        return () => { openDiff = undefined; };
-      },
+      get shownGroups() { return changes().review.shownChangeGroups; },
+      isReviewed: (entry) => changes().review.isWorkingReviewed(entry),
+      toggleReviewed: (entry) => changes().review.toggleWorkingReview(entry),
       detail: (entry) => {
-        const current = detail();
-        return current?.key === workingEntryKey(entry) ? current.result : { diff: null };
+        const diff = gitState(entry.repository)?.diffCache.get(workingDiffKey(entry.path, entry.section === "staged"));
+        if (diff) return { diff };
+        const failed = unread();
+        return failed?.key === workingEntryKey(entry) ? failed.result : { diff: null };
       },
+      detailVersion: (entry) => gitState(entry.repository)?.lastStatusChange ?? 0,
       // React's MobileChangesSurface reads the file's two versions (getGitFileDiff) and lets the viewer
       // diff them, not git's -U3 patch: the sheet then shows React's context and expands in place.
       readDiff: async (entry, abort) => {
@@ -240,24 +290,35 @@ export function MobileWorkspaceGit(props: MobileChangesSurfaceProps & { sessionI
         const file = repository?.files.find((item) => item.path === entry.path);
         if (!file) return;
         const staged = entry.section === "staged";
+        const cacheKey = workingDiffKey(file.path, staged);
+        const runtimeKey = getRuntimeKey();
         const currentRuntime = captureRuntimeInstance();
-        const settle = (result: Detail) => {
-          if (!abort.aborted && currentRuntime()) detail.set({ key, result });
-        };
-        detail.set(null);
+        const live = () => !abort.aborted && currentRuntime();
+        const fail = (result: Detail) => { if (live()) unread.set({ key, result }); };
+        unread.set(null);
         const api = git();
         if (!api?.getGitFileDiff) {
-          settle({ diff: null, error: "Diff is unavailable on this runtime" });
+          fail({ diff: null, error: "Diff is unavailable on this runtime" });
           return;
         }
+        const store = useGitStore.getState;
+        const endRead = store().beginDiffRead(entry.repository, cacheKey);
+        abort.addEventListener("abort", endRead, { once: true });
         try {
           const response = await api.getGitFileDiff(entry.repository, { path: file.path, staged: staged || undefined, previousPath: file.previousPath });
-          settle({ diff: { original: response.original ?? "", modified: response.modified ?? "", isBinary: response.isBinary, submodule: response.submodule } });
+          if (live()) {
+            store().setDiff(entry.repository, cacheKey, {
+              original: response.original ?? "", modified: response.modified ?? "", isBinary: response.isBinary, submodule: response.submodule,
+            }, runtimeKey);
+          }
         } catch (error) {
           const reason = error instanceof Error ? pathUnavailableReason(error) : undefined;
-          if (reason === "path_not_found") void repo().refresh(entry.repository);
-          if (reason) settle({ diff: null, unavailableReason: reason === "path_not_found" ? undefined : reason });
-          else settle({ diff: null, error: error instanceof Error ? error.message : String(error) });
+          if (reason === "path_not_found" && live()) void repo().refresh(entry.repository);
+          if (reason && reason !== "path_not_found") fail({ diff: null, unavailableReason: reason });
+          else fail({ diff: null, error: error instanceof Error ? error.message : String(error) });
+        } finally {
+          abort.removeEventListener("abort", endRead);
+          endRead();
         }
       },
     },
@@ -284,9 +345,9 @@ export function MobileWorkspaceGit(props: MobileChangesSurfaceProps & { sessionI
       };
     },
   };
-  return <MobileChangesSurface
+  return <ChangeReviewContext.Provider value={() => changes().comparisonReview.review}><MobileChangesSurface
     rootDirectory={root()} repository={repo()} model={model} visible={props.visible}
     closing={props.closing} initialDiff={props.initialDiff} initialCommit={props.initialCommit}
     onNavigatedToChat={props.onNavigatedToChat} spacePreparing={props.spacePreparing} testID={props.testID}
-  />;
+  /></ChangeReviewContext.Provider>;
 }

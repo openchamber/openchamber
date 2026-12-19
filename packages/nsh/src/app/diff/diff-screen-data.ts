@@ -1,11 +1,17 @@
 import React from "react";
+import type { ViewRef } from "nsh";
 
 import { useReviewFlowStart } from "@/components/session/useReviewFlowStart";
-import type { DiffScope, FileEntry } from "@/components/views/diffView/types";
+import { buildDiffTreeRows } from "@/components/views/diffFileTree";
+import type { DiffScrollAnchor } from "@/components/views/diffScrollAnchor";
+import type { DiffScope } from "@/components/views/diffView/types";
 import { useDiffReviewedFiles } from "@/components/views/diffView/useDiffReviewedFiles";
 import { useDiffViewComparisons } from "@/components/views/diffView/useDiffViewComparisons";
 import { useDiffViewEditor } from "@/components/views/diffView/useDiffViewEditor";
+import { useDiffViewNavigation } from "@/components/views/diffView/useDiffViewNavigation";
+import { useDiffViewTurnNavigation } from "@/components/views/diffView/useDiffViewTurnNavigation";
 import { useLastTurnDiff } from "@/components/views/useLastTurnDiff";
+import { useKeybinds } from "@/hooks/useKeybind";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { useNestedGitDirectory } from "@/hooks/useNestedGitDirectory";
 import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
@@ -22,19 +28,37 @@ import { useUIStore } from "@/stores/useUIStore";
 import { useWalkthroughStore } from "@/stores/useWalkthroughStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { focusedField } from "../../host/focus";
+import { useChangedFileStepping } from "../../ported/components/views/diffView/useChangedFileStepping";
+import type { ChangedFileFocus } from "../../ported/components/views/diffView/useChangedFileStepping";
+import { useDiffViewFileSelection } from "../../ported/components/views/diffView/useDiffViewFileSelection";
 import { useDiffViewRefresh } from "../../ported/components/views/diffView/useDiffViewRefresh";
+import { useDiffViewScrollAlignment } from "../../ported/components/views/diffView/useDiffViewScrollAlignment";
+import { useDiffViewStackedViewport } from "../../ported/components/views/diffView/useDiffViewStackedViewport";
+import { useReadingAnchor } from "../../ported/hooks/useReadingAnchor";
+import { dialogOpen } from "../../ui/dialog/open-dialogs";
+import { isFindRevealFor } from "../../ui/diff-data";
 import type { DiffViewContentState } from "../../ui/diff-view";
+import { useChangesFind } from "./changes-find";
+import type { DiffScroller } from "./diff-scroller";
 
 export type DiffScreenInput = {
   targetDirectory: string | null;
+  targetFilePath: string | null;
   visible: boolean;
   diffScope: DiffScope | null;
   screenWidth: number;
   onDiffScopeChange: (scope: PendingDiffScope) => void;
+  scroller: DiffScroller;
+  rootRef: React.RefObject<ViewRef | null>;
+  focusedFile: () => string | null;
 };
 
 const NO_PATHS: ReadonlySet<string> = new Set();
-const SIDE_BY_SIDE_MIN_WIDTH = 1100;
+const NO_ANCHOR = () => null;
+const KEEP_POSITION = () => {};
+
+type SteppingHandlers = Parameters<Parameters<typeof useChangedFileStepping>[0]["bindShortcuts"]>[0];
 
 const toggled = (previous: ReadonlySet<string>, path: string, on: boolean): ReadonlySet<string> => {
   if (previous.has(path) === on) return previous;
@@ -45,7 +69,7 @@ const toggled = (previous: ReadonlySet<string>, path: string, on: boolean): Read
 };
 
 export function useDiffScreenData(input: DiffScreenInput) {
-  const { targetDirectory, visible, diffScope, screenWidth, onDiffScopeChange } = input;
+  const { targetDirectory, targetFilePath, visible, diffScope, screenWidth, onDiffScopeChange, scroller, rootRef, focusedFile } = input;
   const { t } = useI18n();
   const { git, files, sourceControl } = useRuntimeAPIs();
   const panelDirectory = useEffectiveDirectory();
@@ -68,6 +92,10 @@ export function useDiffScreenData(input: DiffScreenInput) {
   const fetchBranches = useGitStore((state) => state.fetchBranches);
   const clearDiffCache = useGitStore((state) => state.clearDiffCache);
   const setDiff = useGitStore((state) => state.setDiff);
+  const pendingDiffFile = useUIStore((state) => state.pendingDiffFile);
+  const pendingDiffStaged = useUIStore((state) => state.pendingDiffStaged);
+  const pendingDiffScope = useUIStore((state) => state.pendingDiffScope);
+  const setPendingDiffFile = useUIStore((state) => state.setPendingDiffFile);
   const pendingTurnDiffFile = useUIStore((state) => state.pendingTurnDiffFile);
   const setPendingTurnDiffFile = useUIStore((state) => state.setPendingTurnDiffFile);
   const diffLayoutPreference = useUIStore((state) => state.diffLayoutPreference);
@@ -89,10 +117,33 @@ export function useDiffScreenData(input: DiffScreenInput) {
   React.useEffect(() => {
     if (diffScope !== null) setActiveDiffScope(diffScope);
   }, [diffScope]);
-  const [expandedFiles, setExpandedFiles] = React.useState<ReadonlySet<string>>(NO_PATHS);
+  const [displayFile, setDisplayFile] = React.useState<string | null>(null);
+  const [displayFileStaged, setDisplayFileStaged] = React.useState(false);
+  const [unreviewedOnly, setUnreviewedOnly] = React.useState(false);
+  const [reviewRevealPath, setReviewRevealPath] = React.useState<string | null>(null);
+  const [pinnedStackedTarget, setPinnedStackedTarget] = React.useState<string | null>(null);
+  const [expandedFiles, setExpandedFiles] = React.useState<Set<string>>(() => new Set());
+  const [mountedStackedFiles, setMountedStackedFiles] = React.useState<Set<string>>(() => new Set());
+  const [scrollRequestNonce, setScrollRequestNonce] = React.useState(0);
   const [liveRows, setLiveRows] = React.useState<ReadonlySet<string>>(NO_PATHS);
   const [fileDiffRefreshNonce, setFileDiffRefreshNonce] = React.useState<Map<string, number>>(() => new Map());
   const [workingTreeRevision, setWorkingTreeRevision] = React.useState(0);
+
+  const scrollerRef = React.useRef(scroller.alignment);
+  const pendingScrollTargetRef = React.useRef<string | null>(null);
+  const pendingScrollFrameRef = React.useRef<number | null>(null);
+  const shouldPinAfterAlignRef = React.useRef(false);
+  const lastScrollAnchorRef = React.useRef<DiffScrollAnchor | null>(null);
+  const cancelPendingScrollAlignment = React.useCallback(() => {
+    pendingScrollTargetRef.current = null;
+    shouldPinAfterAlignRef.current = false;
+    setPinnedStackedTarget(null);
+    if (pendingScrollFrameRef.current !== null) cancelAnimationFrame(pendingScrollFrameRef.current);
+    pendingScrollFrameRef.current = null;
+  }, []);
+  const expandStackedFile = React.useCallback((path: string) => {
+    setExpandedFiles((previous) => (previous.has(path) ? previous : new Set(previous).add(path)));
+  }, []);
 
   const { turnId, turnSessionId, reset: resetSelectedTurn } = useSelectedTurnDiff({
     visible, isTurnScope: activeDiffScope === "turn", currentSessionId, request: pendingTurnDiffFile,
@@ -108,48 +159,147 @@ export function useDiffScreenData(input: DiffScreenInput) {
     expandedFiles, liveStackedFiles: isTreeMode ? undefined : liveRows, t,
   });
   const {
-    turnDiffLoaded, turnDiffError, retryTurnDiff, lastTurnDiffData, turnFileCount, workingFileCount, stagedFileCount,
+    lastTurnDiffs, turnDiffLoaded, turnDiffSettled, turnDiffError, retryTurnDiff, lastTurnDiffData, turnFileCount, workingFileCount, stagedFileCount,
     currentBranch, prComparison, pullRequestContext, selectedPr, prChangeRequestTerm, commitComparison, selectedCommitHash,
     qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, showBranchOption, setComparisonRetryRevision,
     commentOrigin, comparison, commitFiles, commitFilesError, branchFiles, branchFilesError, loadFullComparisonDiff,
-    comparisonDiffData, branchFileCount, changedFiles,
+    comparisonDiffData, branchFileCount, changedFiles, changedFilePathsKey,
   } = comparisons;
   const filesReady = activeDiffScope === "turn"
     ? turnDiffLoaded
     : activeDiffScope === "branch" || activeDiffScope === "commit" || activeDiffScope === "pr"
       ? comparison.files !== null
       : status !== null;
+  const handleReviewedChangeRef = React.useRef<(path: string, reviewed: boolean) => void>(() => {});
   const { reviewedPaths, toggleReviewed } = useDiffReviewedFiles({
     runtimeKey, directory: effectiveDirectory, activeDiffScope, changedFiles, filesReady, qualifiedBranchBase, currentBranch,
     selectedCommitHash, selectedPr, turnSessionId, turnId, comparisonFiles: comparison.files, lastTurnDiffData,
-    onReviewedChange: (path, reviewed) => setExpandedFiles((previous) => toggled(previous, path, !reviewed)),
+    onReviewedChange: (path, reviewed) => handleReviewedChangeRef.current(path, reviewed),
   });
+  const visibleFiles = React.useMemo(
+    () => unreviewedOnly ? changedFiles.filter((file) => !reviewedPaths.has(file.path)) : changedFiles,
+    [changedFiles, reviewedPaths, unreviewedOnly],
+  );
+  const treeFileOrder = React.useMemo(
+    () => isTreeMode ? buildDiffTreeRows(visibleFiles, new Set()).flatMap((row) => row.kind === "file" ? [row.file] : []) : [],
+    [isTreeMode, visibleFiles],
+  );
+  const expandRequestedFile = React.useCallback((path: string) => {
+    setReviewRevealPath(path);
+    expandStackedFile(path);
+  }, [expandStackedFile]);
+  if (reviewRevealPath && filesReady) {
+    if (reviewedPaths.has(reviewRevealPath)) setUnreviewedOnly(false);
+    setReviewRevealPath(null);
+  }
+
+  const {
+    registerSectionRef, updateViewport, handleStackedEntryExpandedChange, handleExpandOrCollapseAll, getLayoutForFile,
+    currentLayoutForAllFiles,
+  } = useDiffViewStackedViewport({
+    effectiveDirectory, activeDiffScope, setExpandedFiles, setMountedStackedFiles, expandedFiles, lastScrollAnchorRef,
+    diffFileLayout, diffLayoutPreference, screenWidth, changedFilePathsKey, changedFiles, stackedDefaultCollapsedAll: true,
+    visible, cancelPendingScrollAlignment, reviewedPaths,
+  });
+  handleReviewedChangeRef.current = (path, reviewed) => handleStackedEntryExpandedChange(path, !reviewed);
+  React.useEffect(() => scroller.onChange(updateViewport), [scroller, updateViewport]);
 
   useDiffViewRefresh({
     visible, effectiveDirectory, setActiveDirectory, ensureStatus, git, runtimeKey,
-    captureScrollAnchor: () => null, restoreScrollAnchor: () => {}, clearDiffCache, setFileDiffRefreshNonce,
+    captureScrollAnchor: NO_ANCHOR, restoreScrollAnchor: KEEP_POSITION, clearDiffCache, setFileDiffRefreshNonce,
     setWorkingTreeRevision, fetchStatus, fileDiffRefreshNonce, onGitRefreshHint: sessionEvents.onGitRefreshHint,
+  });
+
+  useReadingAnchor(visible && !isTreeMode ? scroller.anchor : null);
+
+  const branchBaseKey = branchBaseSource === "chosen" ? qualifiedBranchBase : branchBaseSource && "automatic";
+  const comparisonSelection = activeDiffScope === "pr" ? selectedPr
+    : activeDiffScope === "commit" ? selectedCommitHash
+    : activeDiffScope === "branch" ? branchBaseKey : null;
+  useDiffViewNavigation({
+    visible, activeDiffScope, pendingDiffScope, pendingDiffFile, setActiveDiffScope, setDisplayFile, setDisplayFileStaged,
+    pendingDiffStaged, setPendingDiffFile, shouldPinAfterAlignRef, pendingScrollTargetRef, expandStackedFile: expandRequestedFile,
+    setScrollRequestNonce, targetFilePath,
+  });
+  useDiffViewTurnNavigation({
+    visible, activeDiffScope, setActiveDiffScope, setDisplayFile, setDisplayFileStaged, shouldPinAfterAlignRef,
+    pendingScrollTargetRef, expandStackedFile: expandRequestedFile, setScrollRequestNonce, pendingTurnDiffFile, diffScope,
+    panelSessionId: currentSessionId, setPendingTurnDiffFile, turnDiffSettled, rootDirectory, lastTurnDiffs, onDiffScopeChange,
+    effectiveDirectory, repositoriesKnown: nested.repositoriesKnown, rootIsGitRepo: nested.rootIsGitRepo,
+    nestedRepos: nested.nestedRepos, repositoryOptions: nested.repositoryOptions, selectNestedRepo, fetchStatus, git, changedFiles, files,
+  });
+  React.useEffect(() => {
+    if (!displayFile || changedFiles.some((file) => file.path === displayFile)) return;
+    setDisplayFile(null);
+    setDisplayFileStaged(false);
+  }, [changedFiles, displayFile]);
+  const { scrollToFile } = useDiffViewScrollAlignment({
+    getFileSection: scroller.section, diffScrollRef: scrollerRef, pendingScrollTargetRef, shouldPinAfterAlignRef,
+    setPinnedStackedTarget, pendingScrollFrameRef, scrollRequestNonce,
+    requestContextKey: `${effectiveDirectory ?? ""}\0${activeDiffScope}`,
+    comparisonKey: status && comparisonSelection ? JSON.stringify(comparisonSelection) : null,
+    visible, pinSelectedFileHeaderToTopOnNavigate: true,
   });
 
   const forcedStaged = activeDiffScope === "staged" ? true : activeDiffScope === "working" ? false : null;
   const { handleHeaderLayoutChange, openingEditorFilePath, handleOpenInEditor, handleRetryComparisonDiff } = useDiffViewEditor({
-    setDiffLayoutForAllFiles, rootDirectory, effectiveDirectory, git, activeDiffStaged: forcedStaged ?? false, setDiff, files,
+    setDiffLayoutForAllFiles, rootDirectory, effectiveDirectory, git, activeDiffStaged: forcedStaged ?? displayFileStaged, setDiff, files,
     openContextFileAtLine, setComparisonRetryRevision,
   });
   const { submitting, start: startReviewFlow } = useReviewFlowStart(currentSessionId, rootDirectory, () => {});
 
-  const layoutFor = (file: FileEntry): "inline" | "side-by-side" => {
-    const override = diffFileLayout[file.path];
-    if (override) return override;
-    if (diffLayoutPreference === "inline") return "inline";
-    if (diffLayoutPreference === "side-by-side") return "side-by-side";
-    return file.isNew || screenWidth < SIDE_BY_SIDE_MIN_WIDTH ? "inline" : "side-by-side";
+  const steppingHandlers = React.useRef<SteppingHandlers | null>(null);
+  const bindShortcuts = React.useCallback((handlers: SteppingHandlers) => {
+    steppingHandlers.current = handlers;
+    return () => { if (steppingHandlers.current === handlers) steppingHandlers.current = null; };
+  }, []);
+  const readFocus = (): ChangedFileFocus => {
+    const path = focusedFile();
+    return {
+      editing: focusedField() !== null,
+      inDialog: dialogOpen(),
+      surface: path ? "own" : undefined,
+      reviewFile: path ? { path, staged: forcedStaged ?? false } : undefined,
+    };
   };
-  const currentLayoutForAllFiles: "inline" | "side-by-side" | null = changedFiles.length === 0
-    ? null
-    : changedFiles.every((file) => layoutFor(file) === "side-by-side") ? "side-by-side" : "inline";
+  useKeybinds({
+    diff_next_file: (event) => steppingHandlers.current?.diff_next_file(event) ?? undefined,
+    diff_previous_file: (event) => steppingHandlers.current?.diff_previous_file(event) ?? undefined,
+    diff_review_next_file: (event) => steppingHandlers.current?.diff_review_next_file(event) ?? undefined,
+  });
+  const diffScrollRef = React.useRef({ scrollTo: () => scroller.scrollToTop() });
+  const { treeSelectedFile, handleSelectFileAndScroll, getFileStaged, handleSelectFile, toggleReviewedAndAdvance } = useDiffViewFileSelection({
+    isTreeMode, unreviewedOnly, changedFiles: visibleFiles, treeFileOrder, displayFile, expandedFiles, expandStackedFile,
+    cancelPendingScrollAlignment, setDisplayFile, setDisplayFileStaged, diffScrollRef, rootRef, shouldPinAfterAlignRef,
+    pendingScrollTargetRef, setScrollRequestNonce, scrollToFile, visible, forcedStaged, displayFileStaged, reviewedPaths,
+    toggleReviewed, useFileStepping: (options) => useChangedFileStepping({ ...options, readFocus, bindShortcuts }),
+  });
 
-  const stagedOf = () => forcedStaged ?? false;
+  const contentRevisionOf = React.useCallback(
+    (path: string) => workingTreeRevision + (fileDiffRefreshNonce.get(path) ?? 0),
+    [fileDiffRefreshNonce, workingTreeRevision],
+  );
+  const find = useChangesFind({
+    visible, runtimeKey, directory: effectiveDirectory, git, scope: activeDiffScope, files: changedFiles, comparisons,
+    turn: JSON.stringify([turnSessionId, turnId]), hideWhitespace: diffHideWhitespace, stagedOf: getFileStaged, layoutFor: getLayoutForFile, contentRevisionOf,
+  });
+  const foundMatch = find.reveal?.match ?? null;
+  const revealFoundFile = React.useRef<(key: string) => void>(() => {});
+  revealFoundFile.current = (key) => {
+    const path = changedFiles.find((file) => isFindRevealFor(file.path, key))?.path ?? key;
+    if (unreviewedOnly && reviewedPaths.has(path)) setUnreviewedOnly(false);
+    if (isTreeMode && path !== displayFile) {
+      setDisplayFile(path);
+      setDisplayFileStaged(activeDiffScope === "staged");
+    }
+    cancelPendingScrollAlignment();
+    expandStackedFile(path);
+    scrollToFile(path);
+  };
+  React.useEffect(() => {
+    if (foundMatch) revealFoundFile.current(foundMatch.key);
+  }, [foundMatch]);
+  useKeybinds({ find_in_file: () => visible && !focusedField() && !dialogOpen() ? find.claimFind("surface") : false });
 
   const contentState = ((): DiffViewContentState => {
     if (activeDiffScope !== "turn" && nested.unreadable) return { kind: "git-unreadable", directory: nested.unreadable.directory, message: nested.unreadable.message };
@@ -210,12 +360,17 @@ export function useDiffScreenData(input: DiffScreenInput) {
 
   return {
     foreign, panelDirectory, rootDirectory, effectiveDirectory, nested, binding, runtimeKey, git, isMobile, isMobileLayout, isTreeMode,
-    activeDiffScope, chooseScope, comparisons, contentState, changedFiles, reviewedPaths, toggleReviewed,
+    activeDiffScope, chooseScope, comparisons, contentState, changedFiles, reviewedPaths, toggleReviewed, toggleReviewedAndAdvance,
+    unreviewedOnly, setUnreviewedOnly, treeSelectedPath: treeSelectedFile?.path ?? null,
+    onSelectFile: (path: string, reveal: boolean) => (reveal ? handleSelectFileAndScroll(path) : handleSelectFile(path)),
+    mountedFiles: mountedStackedFiles,
+    pinnedFiles: React.useMemo<ReadonlySet<string>>(() => pinnedStackedTarget ? new Set([pinnedStackedTarget]) : NO_PATHS, [pinnedStackedTarget]),
+    onRowLayout: registerSectionRef,
     expandedFiles,
-    onExpand: (path: string, open: boolean) => setExpandedFiles((previous) => toggled(previous, path, open)),
-    onExpandAll: (open: boolean) => setExpandedFiles(open ? new Set(changedFiles.map(({ path }) => path)) : NO_PATHS),
+    onExpand: handleStackedEntryExpandedChange,
+    onExpandAll: handleExpandOrCollapseAll,
     onLiveChange: (path: string, live: boolean) => setLiveRows((previous) => toggled(previous, path, live)),
-    layoutFor, currentLayoutForAllFiles, stagedOf, workingTreeRevision, fileDiffRefreshNonce,
+    layoutFor: getLayoutForFile, currentLayoutForAllFiles, stagedOf: getFileStaged, contentRevisionOf, find,
     comparisonDiffData, lastTurnDiffData, loadFullComparisonDiff, commentOrigin, handleRetryComparisonDiff,
     openingEditorFilePath, handleOpenInEditor,
     toolbar: {

@@ -123,7 +123,7 @@ export function useDiffViewStackedViewport(options: DiffViewStackedViewportOptio
     if (diffLayoutPreference !== "dynamic") return diffLayoutPreference;
     return file.isNew || screenWidth < SIDE_BY_SIDE_MIN_WIDTH ? "inline" : "side-by-side";
   }, [diffFileLayout, diffLayoutPreference, screenWidth]);
-  const currentLayoutForAllFiles = changedFiles.length === 0 ? null
+  const currentLayoutForAllFiles: Layout | null = changedFiles.length === 0 ? null
     : changedFiles.every((file) => getLayoutForFile(file) === "side-by-side") ? "side-by-side" : "inline";
 
   const handleStackedEntryExpandedChange = useCallback((path: string, expanded: boolean) => {
