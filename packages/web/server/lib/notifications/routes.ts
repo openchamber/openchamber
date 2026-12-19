@@ -4,6 +4,8 @@ import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js
 import type { createPushRuntime } from './push-runtime.js';
 import type { createSessionRuntime } from '../opencode/session-runtime.js';
 import { wantsOwnState } from '../upstreams/own-origin.js';
+import { requestedDirectories } from '../upstreams/forwarder.js';
+import { isUnderNodesRoot } from '../nodes/paths.js';
 import type { IncomingHttpHeaders } from 'node:http';
 
 interface NotificationRequest {
@@ -26,7 +28,7 @@ interface NotificationResponse extends SseWriter {
   destroyed: boolean;
 }
 
-type NotificationRouteHandler = (req: NotificationRequest, res: NotificationResponse) => void | Promise<void>;
+type NotificationRouteHandler = (req: NotificationRequest, res: NotificationResponse, next: () => void) => void | Promise<void>;
 type SessionRuntime = ReturnType<typeof createSessionRuntime>;
 type PushRuntime = ReturnType<typeof createPushRuntime>;
 
@@ -375,10 +377,12 @@ export const registerNotificationRoutes = (app: {
     });
   });
 
-  app.get('/api/sessions/status', async (req, res) => {
+  app.get('/api/sessions/status', async (req, res, next) => {
+    const url = new URL(req.originalUrl ?? req.url ?? '/', 'http://localhost');
+    if (requestedDirectories(req, url).some(isUnderNodesRoot)) return next();
     await ensureSessionWatcher();
     const ownOnly = isRemoteSession !== undefined && await wantsOwnState(req);
-    const machines = new URL(req.originalUrl ?? req.url ?? '/', 'http://localhost').searchParams.get('machines');
+    const machines = url.searchParams.get('machines');
     const selected = machines === null ? null : new Set(machines.split(','));
     const own = <Entry,>(records: Record<string, Entry>) => {
       if (!ownOnly && !selected) return records;

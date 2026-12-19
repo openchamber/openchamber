@@ -134,6 +134,17 @@ describe('routing', () => {
     expect(url.searchParams.get('path')).toBe('/Users/me/project/src');
   });
 
+  it('names the machine that answered a status read, over whatever the machine itself says', async () => {
+    const snapshot = { sessions: {}, pending: {}, complete: true, serverTime: 0 };
+    machine.answer = () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...snapshot, machine: OTHER }) });
+    try {
+      const answer = await send('/api/sessions/status', { headers: { 'x-opencode-directory': key('/srv/repo') } });
+      expect(answer.json()).toEqual({ ...snapshot, machine: NODE });
+    } finally {
+      machine.answer = null;
+    }
+  });
+
   it('translates the directory header and sends it URI-encoded', async () => {
     await send('/api/config', { headers: { 'x-opencode-directory': encodeURIComponent(key('/srv/a b')), 'x-opencode-directory-encoding': 'uri' } });
     const [seen] = machine.seen;

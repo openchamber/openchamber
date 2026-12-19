@@ -124,6 +124,9 @@ export const adaptSessionAnswer = (nodeId: string, project: (record: JsonValue) 
   return adapt(payload);
 };
 
+const STATUS_SNAPSHOT = /^\/api\/sessions\/status\/?$/i;
+const nameMachine = (nodeId: string) => (payload: JsonValue): JsonValue => (isJsonObject(payload) ? { ...payload, machine: nodeId } : payload);
+
 const answerRewriter = (nodeId: string, pathname: string, logger: { warn?: (message: string) => void }) => {
   const rewritten = REWRITTEN_ANSWERS.find((entry) => entry.pattern.test(pathname));
   if (!rewritten) return null;
@@ -350,9 +353,12 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       }
       const pathname = updatePath ?? (method === 'GET' && url.pathname === '/api/openchamber/node/version' ? '/api/version' : machineReadPath(method, url.pathname));
       if (pathname === null) return answerFailure(res, 400, 'invalid_path', 'Invalid machine request path.');
+      const adaptJson = metadataSessionId ? adaptMetadata
+        : adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId, projectRecord)
+          : method === 'GET' && STATUS_SNAPSHOT.test(url.pathname) ? nameMachine(nodeId) : null;
       await forwarder.forward(req, res, nodeId, pathname, url.search, {
         body,
-        adaptJson: metadataSessionId ? adaptMetadata : adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId, projectRecord) : null,
+        adaptJson,
         rewriteAnswer: answerRewriter(nodeId, url.pathname, logger),
       });
     })().catch((error) => {
