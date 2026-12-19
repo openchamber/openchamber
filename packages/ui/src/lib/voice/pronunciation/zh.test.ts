@@ -24,7 +24,7 @@ test('reads Chinese years digit by digit and Korean irregular months', () => {
 
 test('reads speaker labels, acronyms and measurements without repeating the value', () => {
     for (const [rules, speaker, m, cpu, ms, percent] of [
-        [zh, '斯皮克', '艾姆', '西皮优', '毫秒', '百分之'],
+        [zh, undefined, 'M', 'CPU', '毫秒', '百分之'],
         [ja, 'スピーカー', 'エム', 'シーピーユー', 'ミリ秒', 'パーセント'],
         [ko, '스피커', '엠', '시피유', '밀리초', '퍼센트'],
     ] as const) {

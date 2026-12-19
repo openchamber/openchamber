@@ -50,6 +50,12 @@ describe('detectTextLanguage', () => {
     expect(detectTextLanguage(text).language).toBe(language);
   });
 
+  it('keeps a Chinese or Japanese voice for a short sentence made mostly of acronyms', () => {
+    expect(detectTextLanguage('使用 OpenAI API。').language).toBe('zh');
+    expect(detectTextLanguage('OpenAI API を使用').language).toBe('ja');
+    expect(detectTextLanguage('The API name 使用 means use here').language).toBe('en');
+  });
+
   it('falls back to English for text without letters', () => {
     expect(detectTextLanguage('1234 ... !!!').language).toBe('en');
     expect(detectTextLanguage('').language).toBe('en');

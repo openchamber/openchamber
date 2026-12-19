@@ -18,6 +18,13 @@ describe('sanitizeForTTS', () => {
         expect(sanitizeForTTS('Звук із частотою 22 050 Гц.')).toBe('Звук із частотою двадцять дві тисячі п’ятдесят герців.');
     });
 
+    test('keeps English acronyms and product names in Latin letters in Chinese prose', () => {
+        expect(sanitizeForTTS('可以用 API 调用 TTS 服务，HTTP 和 SQL 由 OpenAI 提供支持。'))
+            .toBe('可以用 API 调用 TTS 服务，HTTP 和 SQL 由 OpenAI 提供支持。');
+        expect(sanitizeForTTS('MCP 和 GitHub 在 M5 上，JSON 占 22%。')).toBe('MCP 和 GitHub 在 M-五 上，JSON 占 百分之 二十二。');
+        expect(sanitizeForTTS('Android 需要 16 GB RAM。')).toBe('安卓 需要 十六 吉字节 内存。');
+    });
+
     test('uses the local voice for a bare selection and the prose language for a reply', () => {
         expect(sanitizeForTTS('Die CPU braucht 1,5 ms.')).toContain('eins Komma fünf Millisekunden');
         expect(sanitizeForTTS('Время составляет 3 ms.')).toContain('три миллисекунды');
