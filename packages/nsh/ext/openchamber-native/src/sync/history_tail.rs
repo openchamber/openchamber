@@ -40,16 +40,17 @@ pub(super) struct ReadPlan {
     held: HashSet<String>,
     // None means ordinary refresh: any delivered held record can join.
     gap: Option<Option<String>>,
+    pub(super) stream: u64,
 }
 
 impl ReadPlan {
-    pub(super) fn new(transcript: &KitTranscript, covered: bool, coverage: &Coverage) -> Self {
+    pub(super) fn new(transcript: &KitTranscript, covered: bool, coverage: &Coverage, stream: u64) -> Self {
         let held = transcript.messages.iter().map(|message| message.id().to_owned()).collect();
         let gap = match coverage {
             Coverage::Fresh => None,
             Coverage::Gap(anchor) => Some(anchor.clone()),
         };
-        Self { covered, held, gap }
+        Self { covered, held, gap, stream }
     }
 
     fn joins(&self, messages: &[Message], discarded: &HashSet<String>) -> bool {
@@ -195,7 +196,7 @@ mod tests {
         coverage.mark_gap(&transcript, &mut gapped);
         transcript.messages.push(user("replayed"));
         coverage.mark_gap(&transcript, &mut gapped);
-        let plan = ReadPlan::new(&transcript, true, &coverage);
+        let plan = ReadPlan::new(&transcript, true, &coverage, 0);
         let mut window = Window { messages: vec![user("replayed"), user("fresh")], cursor: Some("extend".into()), records: 80 };
         assert_eq!(window.continuation(&plan), Some(("extend".into(), OLDER_PAGE_SIZE)));
         window.messages.insert(0, user("anchor"));
@@ -207,7 +208,7 @@ mod tests {
     #[test]
     fn when_the_refresh_budget_is_exhausted_the_old_window_is_replaced() {
         let mut transcript = KitTranscript { messages: vec![user("old")], ..KitTranscript::default() };
-        let plan = ReadPlan::new(&transcript, true, &Coverage::Fresh);
+        let plan = ReadPlan::new(&transcript, true, &Coverage::Fresh, 0);
         let messages = (0..MAX_REFRESH_RECORDS).map(|index| user(&format!("new_{index}"))).collect();
         let window = Window { messages, cursor: Some("fresh-boundary".into()), records: MAX_REFRESH_RECORDS };
         assert!(window.continuation(&plan).is_none());

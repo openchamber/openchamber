@@ -1,0 +1,405 @@
+//! Joins the text streamed while a history read is out to the text that read returns.
+
+use std::collections::{HashMap, HashSet};
+
+use nsh_core::time::Instant;
+use serde_json::Value;
+
+use super::{KitTranscript, Message, Side, Store, model, now_ms};
+
+type PartKey = (String, usize);
+
+#[derive(Default)]
+pub(super) struct StreamedText {
+    epoch: u64,
+    parts: HashMap<PartKey, Heard>,
+    reread: bool,
+}
+
+#[derive(Default)]
+struct Heard {
+    text: String,
+    ends: Vec<usize>,
+    from_start: bool,
+    joined: bool,
+    landed: bool,
+    snapshot: Option<String>,
+}
+
+enum Step {
+    Pass,
+    Append,
+    Extend,
+    Show(String),
+    Hold,
+}
+
+const UNALIGNED_OVERLAP: usize = 12;
+
+impl Heard {
+    fn push(&mut self, delta: &str) {
+        self.text.push_str(delta);
+        self.ends.push(self.text.len());
+    }
+
+    // external: OpenCode's deltas carry no offset, and a message read returns the text published so far.
+    fn join(&self) -> Option<String> {
+        let snapshot = self.snapshot.as_deref()?;
+        if self.from_start {
+            return (!snapshot.starts_with(&self.text)).then(|| self.text.clone());
+        }
+        if self.text.is_empty() { return None; }
+        let (shown, heard) = (snapshot.as_bytes(), self.text.as_bytes());
+        let mut overlap = 0;
+        for at in 0..shown.len() {
+            let rest = &shown[at..];
+            if rest.len() > heard.len() {
+                if rest.starts_with(heard) { return None; }
+            } else if heard.starts_with(rest) && (rest.len() >= UNALIGNED_OVERLAP || self.ends.contains(&rest.len())) {
+                overlap = rest.len();
+                break;
+            }
+        }
+        Some(format!("{snapshot}{}", &self.text[overlap..]))
+    }
+
+    fn settle(&mut self) -> Option<String> {
+        let full = self.join()?;
+        self.joined = true;
+        self.snapshot = None;
+        Some(full)
+    }
+}
+
+fn open_step(message: &Message) -> Option<&model::Assistant> {
+    match message {
+        Message::Assistant(step) if step.completed.is_none() && !step.has_error() => Some(step),
+        _ => None,
+    }
+}
+
+fn text_index(step: &model::Assistant, ordinal: usize) -> Option<usize> {
+    step.parts.iter().enumerate().filter(|(_, part)| matches!(part, model::Part::Text { .. })).nth(ordinal).map(|(index, _)| index)
+}
+
+fn edit_text(step: &mut model::Assistant, ordinal: usize, change: impl FnOnce(&mut String)) {
+    let Some(index) = text_index(step, ordinal) else { return };
+    step.parts.update(index, |part| if let model::Part::Text { text, .. } = part { change(text); });
+}
+
+fn find(transcript: &KitTranscript, id: &str) -> Option<usize> {
+    transcript.messages.iter().rposition(|message| matches!(message, Message::Assistant(step) if step.id == id))
+}
+
+fn text_at(transcript: &KitTranscript, at: usize, ordinal: usize) -> Option<(&str, bool)> {
+    let Message::Assistant(step) = &transcript.messages[at] else { return None };
+    match step.parts.get(text_index(step, ordinal)?)? {
+        model::Part::Text { text, completed } => Some((text, completed.get().is_some())),
+        _ => None,
+    }
+}
+
+impl StreamedText {
+    pub(super) fn epoch(&self) -> u64 { self.epoch }
+
+    pub(super) fn restart(&mut self) {
+        self.epoch += 1;
+        self.parts.clear();
+    }
+
+    pub(super) fn take_reread(&mut self) -> bool { std::mem::take(&mut self.reread) }
+
+    pub(super) fn follow(
+        &mut self,
+        transcript: &mut KitTranscript,
+        gapped: &mut Option<HashSet<String>>,
+        ready: bool,
+        ty: &str,
+        data: &Value,
+    ) -> (Option<usize>, bool) {
+        if data["sessionID"].as_str() != Some(transcript.session.as_str()) { return (None, false); }
+        match self.hear(transcript, ready, ty, data) {
+            Step::Pass => apply_event(transcript, gapped, ty, data),
+            Step::Append => (transcript.apply_from(ty, data, data["eventCreated"].as_i64().unwrap_or_else(now_ms)), false),
+            Step::Extend => (edit(transcript, data, |text| text.push_str(data["delta"].as_str().unwrap_or_default())), false),
+            Step::Show(next) => (edit(transcript, data, |text| *text = next), false),
+            Step::Hold => (None, false),
+        }
+    }
+
+    fn hear(&mut self, transcript: &KitTranscript, ready: bool, ty: &str, data: &Value) -> Step {
+        let Some(id) = data["assistantMessageID"].as_str() else { return Step::Pass };
+        if matches!(ty, "session.step.started" | "session.step.ended" | "session.step.failed") {
+            self.parts.retain(|(message, _), _| message != id);
+            return Step::Pass;
+        }
+        let Some(ordinal) = data["ordinal"].as_u64().and_then(|ordinal| usize::try_from(ordinal).ok()) else { return Step::Pass };
+        let shown = find(transcript, id).and_then(|at| text_at(transcript, at, ordinal));
+        let key = (id.to_owned(), ordinal);
+        match ty {
+            "session.text.started" => {
+                if shown.is_none_or(|(text, _)| text.is_empty()) {
+                    self.parts.insert(key, Heard { from_start: true, joined: true, ..Heard::default() });
+                }
+                Step::Pass
+            }
+            "session.text.ended" => {
+                if let Some(text) = data["text"].as_str() {
+                    self.parts.insert(key, Heard { text: text.to_owned(), from_start: true, joined: true, ..Heard::default() });
+                }
+                Step::Pass
+            }
+            "session.text.delta" => {
+                let heard = self.parts.entry(key).or_default();
+                heard.push(data["delta"].as_str().unwrap_or_default());
+                let Some((_, ended)) = shown else { return if ready { Step::Pass } else { Step::Hold } };
+                if ended { return Step::Pass; }
+                if heard.snapshot.is_some() { return heard.settle().map_or(Step::Hold, Step::Show); }
+                if heard.joined && heard.landed { Step::Extend } else if heard.joined { Step::Append } else if ready { Step::Pass } else { Step::Hold }
+            }
+            _ => Step::Pass,
+        }
+    }
+
+    pub(super) fn land(
+        &mut self,
+        transcript: &mut KitTranscript,
+        gapped: &mut Option<HashSet<String>>,
+        ready: bool,
+        epoch: u64,
+        messages: &mut [Message],
+    ) {
+        for message in messages {
+            let Some(step) = open_step(message) else { continue };
+            let id = step.id.clone();
+            if epoch != self.epoch {
+                gapped.get_or_insert_with(HashSet::new).insert(id);
+                self.reread = true;
+                continue;
+            }
+            let Some(ordinal) = step.parts.iter().filter(|part| matches!(part, model::Part::Text { .. })).count().checked_sub(1) else { continue };
+            let Some(model::Part::Text { text, completed }) = text_index(step, ordinal).and_then(|index| step.parts.get(index)) else { continue };
+            if completed.get().is_some() { continue; }
+            let at = find(transcript, &id);
+            let shown = at.and_then(|at| text_at(transcript, at, ordinal));
+            if shown.is_some_and(|(_, ended)| ended) { continue; }
+            let held_back = gapped.as_ref().is_some_and(|steps| steps.contains(&id));
+            let heard = self.parts.entry((id, ordinal)).or_default();
+            if shown.is_some() && !heard.landed && (heard.joined || ready && !held_back) { continue; }
+            heard.joined = false;
+            heard.landed = true;
+            heard.snapshot = Some(text.clone());
+            let Some(full) = heard.settle().or_else(|| heard.snapshot.clone()) else { continue };
+            if let Message::Assistant(step) = message { edit_text(step, ordinal, |text| full.clone_into(text)); }
+            if let Some(Message::Assistant(step)) = at.and_then(|at| transcript.messages.get_mut(at)) { edit_text(step, ordinal, |text| full.clone_into(text)); }
+        }
+    }
+}
+
+fn edit(transcript: &mut KitTranscript, data: &Value, change: impl FnOnce(&mut String)) -> Option<usize> {
+    let at = find(transcript, data["assistantMessageID"].as_str()?)?;
+    let ordinal = usize::try_from(data["ordinal"].as_u64()?).ok()?;
+    let Message::Assistant(step) = &mut transcript.messages[at] else { return None };
+    edit_text(step, ordinal, change);
+    Some(at)
+}
+
+impl Side {
+    pub(super) fn mark_gap(&mut self) {
+        self.coverage.mark_gap(&self.transcript, &mut self.gapped);
+        self.streamed.restart();
+    }
+}
+
+impl Store {
+    pub(super) fn mark_main_gap(&mut self) {
+        if let Some(transcript) = &self.transcript {
+            self.paging.coverage.mark_gap(transcript, &mut self.gapped);
+        }
+        self.paging.streamed.restart();
+    }
+
+    pub(super) fn stream_opened(&mut self) -> (bool, bool) {
+        let running = |ready: bool, transcript: &KitTranscript| ready && transcript.messages.iter().any(|message| open_step(message).is_some());
+        let open = self.transcript.as_ref().is_some_and(|transcript| running(self.history_ready, transcript));
+        if open { self.mark_main_gap(); } else { self.paging.streamed.restart(); }
+        let side = self.side.as_mut().is_some_and(|side| {
+            let open = running(side.history_ready, &side.transcript);
+            if open { side.mark_gap(); } else { side.streamed.restart(); }
+            open
+        });
+        (open, side)
+    }
+}
+
+/// Missing parts share a session-scoped recovery cooldown, like React's
+/// materialization requests. A completed step after a gap can still force a read.
+pub(super) fn admit_materialization_read(previous: &mut Option<Instant>, ty: &str, now: Instant) -> bool {
+    if !ty.ends_with(".delta") { return true; }
+    const COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
+    if previous.is_some_and(|at| now.saturating_duration_since(at) < COOLDOWN) { return false; }
+    *previous = Some(now);
+    true
+}
+
+pub(super) fn apply_event(
+    transcript: &mut KitTranscript,
+    gap: &mut Option<HashSet<String>>,
+    ty: &str,
+    data: &Value,
+) -> (Option<usize>, bool) {
+    if data["sessionID"].as_str() != Some(transcript.session.as_str()) {
+        return (None, false);
+    }
+    let text = ty == "session.text.delta";
+    let reasoning = ty == "session.reasoning.delta";
+    let raw_tool = ty == "session.tool.input.delta";
+    if (text || reasoning || raw_tool) && let Some(id) = data["assistantMessageID"].as_str() {
+        let owner = transcript.messages.iter().rev().find_map(|message| match message {
+            Message::Assistant(step) if step.id == id => Some(step),
+            _ => None,
+        });
+        let ordinal = data["ordinal"].as_u64().and_then(|value| usize::try_from(value).ok());
+        let has_part = owner.is_some_and(|step| {
+            if raw_tool {
+                return data["id"].as_str().is_some_and(|id| step.parts.iter().any(|part| matches!(part, model::Part::Tool(tool) if &*tool.id == id)));
+            }
+            let is_kind = |part: &model::Part| if text { matches!(part, model::Part::Text { .. }) } else { matches!(part, model::Part::Reasoning { .. }) };
+            ordinal.map_or_else(|| step.parts.last().is_some_and(is_kind), |ordinal| step.parts.iter().filter(|part| is_kind(part)).nth(ordinal).is_some())
+        });
+        if !has_part {
+            return (None, true);
+        }
+    }
+    let Some(gapped) = gap else {
+        return (transcript.apply_from(ty, data, now_ms()), false);
+    };
+    let applied = transcript.apply_caught_from(ty, data, now_ms(), gapped);
+    if gapped.is_empty() {
+        *gap = None;
+    }
+    applied
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KitTranscript, Message, StreamedText, model};
+    use crate::sync::rows;
+    use serde_json::{Value, json};
+    use std::collections::HashSet;
+
+    struct Chat { stream: StreamedText, transcript: KitTranscript, gapped: Option<HashSet<String>>, ready: bool, id: String }
+
+    impl Chat {
+        fn new(id: &str) -> Self {
+            let transcript = KitTranscript { session: "s".into(), ..KitTranscript::default() };
+            Self { stream: StreamedText::default(), transcript, gapped: None, ready: false, id: id.into() }
+        }
+
+        fn send(&mut self, ty: &str, extra: &Value) {
+            let mut data = json!({"sessionID": "s", "assistantMessageID": self.id, "ordinal": 0});
+            data.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            self.stream.follow(&mut self.transcript, &mut self.gapped, self.ready, ty, &data);
+        }
+
+        fn say(&mut self, delta: &str) { self.send("session.text.delta", &json!({"delta": delta})); }
+
+        fn land(&mut self, epoch: u64, text: &str) {
+            let page = json!({"id": self.id, "type": "assistant", "time": {"created": 1}, "content": [{"type": "text", "text": text}]});
+            let mut messages: Vec<Message> = vec![model::parse_message(&page).unwrap()];
+            self.stream.land(&mut self.transcript, &mut self.gapped, self.ready, epoch, &mut messages);
+            match self.gapped.as_mut() {
+                Some(steps) => self.transcript.merge_caught(messages, steps),
+                None => self.transcript.merge(messages),
+            }
+            self.ready = true;
+        }
+
+        fn text(&self) -> String { rows::text(self.transcript.messages.last().unwrap()) }
+    }
+
+    #[test]
+    fn a_reload_mid_answer_shows_one_whole_text_wherever_the_page_was_cut() {
+        let deltas = ["The ", "cat ", "and ", "the ", "cat ", "sat", ".\n\n", "The ", "end"];
+        for opened in 0..deltas.len() {
+            for cut in opened..=deltas.len() {
+                for landed in opened..=deltas.len() {
+                    let mut chat = Chat::new(&format!("msg_reload_{opened}_{cut}_{landed}"));
+                    for delta in &deltas[opened..landed] { chat.say(delta); }
+                    chat.land(0, &deltas[..cut].concat());
+                    for delta in &deltas[landed..] { chat.say(delta); }
+                    let shown = chat.text();
+                    let whole = deltas.concat();
+                    assert!(whole.starts_with(&shown), "{opened} {cut} {landed}: {shown:?}");
+                    chat.send("session.text.ended", &json!({"text": whole}));
+                    assert_eq!(chat.text(), whole);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn distinct_text_is_whole_before_the_answer_ends() {
+        let deltas: Vec<String> = (0..12).map(|at| format!("part {at}, ")).collect();
+        for cut in 0..deltas.len() {
+            for landed in 0..deltas.len() {
+                let mut chat = Chat::new(&format!("msg_distinct_{cut}_{landed}"));
+                for delta in &deltas[..landed] { chat.say(delta); }
+                chat.land(0, &deltas[..cut].concat());
+                for delta in &deltas[landed..] { chat.say(delta); }
+                assert_eq!(chat.text(), deltas.concat(), "{cut} {landed}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_read_before_the_stream_opened_waits_for_a_newer_one() {
+        let mut chat = Chat::new("msg_before_open");
+        let early = chat.stream.epoch();
+        chat.stream.restart();
+        chat.say("four ");
+        chat.land(early, "one two ");
+        assert!(chat.stream.take_reread());
+        chat.say("five ");
+        assert_eq!(chat.text(), "one two ");
+        chat.land(chat.stream.epoch(), "one two three four ");
+        chat.say("six");
+        assert_eq!(chat.text(), "one two three four five six");
+        assert!(!chat.stream.take_reread());
+    }
+
+    #[test]
+    fn a_dropped_stream_grows_again_after_its_page() {
+        let mut chat = Chat::new("msg_dropped");
+        chat.ready = true;
+        chat.send("session.step.started", &json!({}));
+        chat.send("session.text.started", &json!({}));
+        chat.say("one ");
+        chat.gapped = Some(chat.transcript.open_steps());
+        chat.stream.restart();
+        chat.say("three ");
+        assert_eq!(chat.text(), "one ");
+        chat.land(chat.stream.epoch(), "one two three ");
+        chat.say("four");
+        assert_eq!(chat.text(), "one two three four");
+    }
+
+    #[test]
+    fn a_line_expected_twice_before_a_drop_is_not_swallowed_after_it() {
+        let mut chat = Chat::new("msg_stale_mark");
+        chat.ready = true;
+        chat.send("session.step.started", &json!({}));
+        chat.send("session.text.started", &json!({}));
+        chat.say("Header");
+        chat.land(chat.stream.epoch(), "Header\n");
+        chat.gapped = Some(chat.transcript.open_steps());
+        chat.stream.restart();
+        chat.say("body");
+        chat.land(chat.stream.epoch(), "Header\nbody");
+        chat.say("\n");
+        chat.land(chat.stream.epoch(), "Header\nbody\nmore ");
+        chat.say("more ");
+        chat.say("end");
+        assert_eq!(chat.text(), "Header\nbody\nmore end");
+    }
+}

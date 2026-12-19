@@ -25,6 +25,7 @@ mod permissions;
 pub(crate) mod live;
 mod rows;
 mod session_events;
+mod streamed_text;
 mod text;
 mod timing;
 mod workspace;
@@ -51,6 +52,7 @@ pub use machines::Machines;
 use rows::Row;
 use history_page::{PageError, read_page, read_page_retrying};
 use history_tail::{Coverage, CursorUpdate, ReadPlan, Window, needs_read};
+use streamed_text::{StreamedText, admit_materialization_read};
 pub use text::MessageText;
 pub use workspace::Workspace;
 use timing::Timing;
@@ -212,6 +214,7 @@ struct HistoryPaging {
     tail_requested: u64,
     tail_applied: u64,
     missing_part_read_at: Option<Instant>,
+    streamed: StreamedText,
 }
 
 /// A session the engine follows beside the open one (a /btw fork the
@@ -223,6 +226,7 @@ struct Side {
     history_ready: bool,
     tail_applied: u64,
     missing_part_read_at: Option<Instant>,
+    streamed: StreamedText,
     transcript: KitTranscript,
     /// As [`Store::gapped`], for the side session's steps.
     gapped: Option<HashSet<String>>,
@@ -779,7 +783,7 @@ fn reread_side() {
     let Some((server, id, revision, ticket, plan)) = with_store(|store| {
         let side = store.side.as_ref()?;
         let id = side.transcript.session.clone();
-        let plan = ReadPlan::new(&side.transcript, side.history_ready, &side.coverage);
+        let plan = ReadPlan::new(&side.transcript, side.history_ready, &side.coverage, side.streamed.epoch());
         store.side_requested += 1;
         Some((store.server.clone(), id, store.side_revision, store.side_requested, plan))
     }).flatten() else { return };
@@ -793,6 +797,7 @@ fn reread_side() {
             Some(Err(error)) => fail(error),
             _ => {}
         }
+        if with_store(|store| store.side.as_mut().is_some_and(|side| side.streamed.take_reread())) == Some(true) { reread_side(); }
     });
 }
 
@@ -1220,12 +1225,8 @@ fn stale_boundary(newest: &mut HashMap<String, u64>, ty: &str, data: &Value) -> 
 fn mark_stream_gap() {
     with_store(|store| {
         store.mark_parked_gap(None);
-        if let Some(transcript) = &store.transcript {
-            store.paging.coverage.mark_gap(transcript, &mut store.gapped);
-        }
-        if let Some(side) = &mut store.side {
-            side.coverage.mark_gap(&side.transcript, &mut side.gapped);
-        }
+        store.mark_main_gap();
+        if let Some(side) = &mut store.side { side.mark_gap(); }
     });
 }
 
@@ -1274,6 +1275,10 @@ impl Drain {
                     mark_stream_gap();
                     self.recover = true;
                     self.relist = true;
+                } else {
+                    let (open, side) = with_store(Store::stream_opened).unwrap_or_default();
+                    self.recover_open |= open;
+                    self.recover_side |= side;
                 }
             }
             // Everything missed arrives as events, so the text a reply shows keeps growing.
@@ -1324,12 +1329,8 @@ impl Drain {
                     let side = store.side.as_ref().is_some_and(|slot| matches(&slot.transcript.session));
                     let parked: Vec<_> = store.directories.keys().filter(|id| matches(id)).cloned().collect();
                     for id in parked { store.mark_parked_gap(Some(&id)); }
-                    if open && let Some(t) = &store.transcript {
-                        store.paging.coverage.mark_gap(t, &mut store.gapped);
-                    }
-                    if side && let Some(slot) = &mut store.side {
-                        slot.coverage.mark_gap(&slot.transcript, &mut slot.gapped);
-                    }
+                    if open { store.mark_main_gap(); }
+                    if side && let Some(slot) = &mut store.side { slot.mark_gap(); }
                     (open, side)
                 }).unwrap_or_default();
                 if open {
@@ -1413,7 +1414,7 @@ impl Drain {
                 if ["assistantMessageID", "messageID"].into_iter().any(|key| data[key].as_str().is_some_and(|id| store.discarded_messages.contains(id) || store.revert_reload.as_ref().is_some_and(|ids| ids.contains(id)))) {
                     return (None, false);
                 }
-                let (at, reread) = apply_event(t, &mut store.gapped, ty, data);
+                let (at, reread) = store.paging.streamed.follow(t, &mut store.gapped, store.history_ready, ty, data);
                 (at, reread && admit_materialization_read(&mut store.paging.missing_part_read_at, ty, Instant::now()))
             })
             .unwrap_or((None, false));
@@ -1430,7 +1431,7 @@ impl Drain {
                 if ["assistantMessageID", "messageID"].into_iter().any(|key| data[key].as_str().is_some_and(|id| side.discarded.contains(id) || side.reload.as_ref().is_some_and(|ids| ids.contains(id)))) {
                     return (None, false);
                 }
-                let (at, reread) = apply_event(&mut side.transcript, &mut side.gapped, ty, data);
+                let (at, reread) = side.streamed.follow(&mut side.transcript, &mut side.gapped, side.history_ready, ty, data);
                 (at, reread && admit_materialization_read(&mut side.missing_part_read_at, ty, Instant::now()))
             })
             .unwrap_or((None, false));
@@ -1522,7 +1523,7 @@ impl Store {
     }
 
     fn main_read_plan(&self) -> Option<ReadPlan> {
-        Some(ReadPlan::new(self.transcript.as_ref()?, self.history_ready, &self.paging.coverage))
+        Some(ReadPlan::new(self.transcript.as_ref()?, self.history_ready, &self.paging.coverage, self.paging.streamed.epoch()))
     }
 
     fn drop_persisted_preview(&mut self) -> bool {
@@ -1550,9 +1551,12 @@ impl Store {
         if (self.history_ready && self.paging.tail_requested > ticket) || self.paging.tail_applied >= ticket {
             return Ok(false);
         }
-        let window = result.inspect_err(|error| self.paging.failure = Some(error.clone()))?;
+        let mut window = result.inspect_err(|error| self.paging.failure = Some(error.clone()))?;
         self.paging.failure = None;
         self.drop_persisted_preview();
+        if let Some(transcript) = self.transcript.as_mut() {
+            self.paging.streamed.land(transcript, &mut self.gapped, self.history_ready, plan.stream, &mut window.messages);
+        }
         self.paging.tail_applied = ticket;
         if self.revert_reload.is_some() {
             self.paging.older_cursor = window.cursor;
@@ -1630,8 +1634,9 @@ impl Store {
         if self.side_requested > ticket || side.tail_applied >= ticket {
             return Ok(false);
         }
-        let window = result?;
+        let mut window = result?;
         side.tail_applied = ticket;
+        side.streamed.land(&mut side.transcript, &mut side.gapped, side.history_ready, plan.stream, &mut window.messages);
         if let Some(mut obsolete) = side.reload.take() {
             for message in &window.messages { obsolete.remove(message.id()); }
             side.discarded.extend(obsolete);
@@ -1653,7 +1658,7 @@ impl Store {
     #[cfg(test)]
     fn apply_side_history(&mut self, session: &str, revision: u64, ticket: u64, result: Result<model::WireMessagePage, PageError>) -> Result<bool, PageError> {
         let side = self.side.as_ref().unwrap();
-        let plan = ReadPlan::new(&side.transcript, side.history_ready, &side.coverage);
+        let plan = ReadPlan::new(&side.transcript, side.history_ready, &side.coverage, side.streamed.epoch());
         self.apply_side_window(session, revision, ticket, plan, result.map(Window::from_tail))
     }
 
@@ -1824,55 +1829,6 @@ fn refresh_open_revert(reconnected: bool) {
     });
 }
 
-/// Missing parts share a session-scoped recovery cooldown, like React's
-/// materialization requests. A completed step after a gap can still force a read.
-fn admit_materialization_read(previous: &mut Option<Instant>, ty: &str, now: Instant) -> bool {
-    if !ty.ends_with(".delta") { return true; }
-    const COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
-    if previous.is_some_and(|at| now.saturating_duration_since(at) < COOLDOWN) { return false; }
-    *previous = Some(now);
-    true
-}
-
-fn apply_event(
-    transcript: &mut KitTranscript,
-    gap: &mut Option<HashSet<String>>,
-    ty: &str,
-    data: &Value,
-) -> (Option<usize>, bool) {
-    if data["sessionID"].as_str() != Some(transcript.session.as_str()) {
-        return (None, false);
-    }
-    let text = ty == "session.text.delta";
-    let reasoning = ty == "session.reasoning.delta";
-    let raw_tool = ty == "session.tool.input.delta";
-    if (text || reasoning || raw_tool) && let Some(id) = data["assistantMessageID"].as_str() {
-        let owner = transcript.messages.iter().rev().find_map(|message| match message {
-            Message::Assistant(step) if step.id == id => Some(step),
-            _ => None,
-        });
-        let ordinal = data["ordinal"].as_u64().and_then(|value| usize::try_from(value).ok());
-        let has_part = owner.is_some_and(|step| {
-            if raw_tool {
-                return data["id"].as_str().is_some_and(|id| step.parts.iter().any(|part| matches!(part, model::Part::Tool(tool) if &*tool.id == id)));
-            }
-            let is_kind = |part: &model::Part| if text { matches!(part, model::Part::Text { .. }) } else { matches!(part, model::Part::Reasoning { .. }) };
-            ordinal.map_or_else(|| step.parts.last().is_some_and(is_kind), |ordinal| step.parts.iter().filter(|part| is_kind(part)).nth(ordinal).is_some())
-        });
-        if !has_part {
-            return (None, true);
-        }
-    }
-    let Some(gapped) = gap else {
-        return (transcript.apply_from(ty, data, now_ms()), false);
-    };
-    let applied = transcript.apply_caught_from(ty, data, now_ms(), gapped);
-    if gapped.is_empty() {
-        *gap = None;
-    }
-    applied
-}
-
 fn reread_open_session() {
     let Some((server, session, revision, ticket, plan)) = with_store(|store| {
         let session = store.transcript.as_ref()?.session.clone();
@@ -1910,6 +1866,7 @@ fn reread_open_session() {
             }
             _ => {}
         }
+        if with_store(|store| store.paging.streamed.take_reread()) == Some(true) { reread_open_session(); }
     });
 }
 
@@ -1918,9 +1875,10 @@ mod tests {
     use super::history_page::PageError;
     use super::history_tail::{Coverage, CursorUpdate, ReadPlan, Window, needs_read};
     use super::{
-        Drain, HistoryPaging, Instant, KitTranscript, OLDER_PAGE_SIZE, OpenTranscript, STORE, Server, Store, TAIL_PAGE_SIZE, admit_materialization_read, apply_event, form_session, history_path, projected_revert_cut, revert_index, rows,
+        Drain, HistoryPaging, Instant, KitTranscript, OLDER_PAGE_SIZE, OpenTranscript, STORE, Server, Store, TAIL_PAGE_SIZE, form_session, history_path, projected_revert_cut, revert_index, rows,
         set_open_transcript, visible_end, with_store,
     };
+    use super::streamed_text::{admit_materialization_read, apply_event};
     use crate::transcript::source::SideSource;
     use crate::transcript::store::{Slot, store_of};
     use nsh_core::prelude::*;

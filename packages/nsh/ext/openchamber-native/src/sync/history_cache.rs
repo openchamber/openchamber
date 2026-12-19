@@ -258,6 +258,7 @@ impl Store {
         });
         if let Some(side) = &mut self.side {
             side.tail_applied = 0;
+            side.streamed.restart();
         }
         self.prune_history_cache(Instant::now());
     }

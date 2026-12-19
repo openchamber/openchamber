@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use opencode_kit::model::{Assistant, Message, Notice, NoticeKind, OptTimestamp, Part, Parts, ToolPayload, ToolStatus, Transcript};
 use serde_json::{Value, json};
 
-use crate::sync::{apply_event, rows::{project_suffix, text}};
+use crate::sync::{streamed_text::apply_event, rows::{project_suffix, text}};
 
 fn string<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap()
