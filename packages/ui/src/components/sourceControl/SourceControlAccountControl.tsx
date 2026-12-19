@@ -47,7 +47,7 @@ export const SourceControlAccountControl: React.FC<{ className?: string; identit
     if (!accountId || isSwitching) return;
     setIsSwitching(true);
     try {
-      setStatus(scopedIdentity, await sourceControl.authActivate(identity, accountId, scope));
+      setStatus(scopedIdentity, await sourceControl.authActivate(identity, accountId, scope), accountId);
     } catch (error) {
       console.error('Failed to switch source control account:', error);
     } finally {

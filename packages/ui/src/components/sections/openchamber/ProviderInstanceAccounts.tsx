@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { openExternalUrl } from '@/lib/url';
 import { useI18n } from '@/lib/i18n';
-import { getManagedCredentialSourceLabelKey } from '@/lib/source-control/identity';
+import { getManagedCredentialSourceLabelKey, isTransientSourceControlAuthStatus } from '@/lib/source-control/identity';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import type {
   SourceControlCapabilities,
@@ -89,6 +89,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
     return () => generation === runtimeGenerationRef.current && runtimeKey === getRuntimeKey();
   }, []);
   const status = authEntry?.status ?? null;
+  const statusReadFailed = isTransientSourceControlAuthStatus(status);
   const accounts = status?.accounts ?? [];
   const cli = status && 'cli' in status ? status.cli : undefined;
 
@@ -317,7 +318,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
     try {
       const nextStatus = await sourceControl.authActivate(identity, accountId);
       if (!isCurrentRuntime()) return;
-      setStatus(identity, nextStatus);
+      setStatus(identity, nextStatus, accountId);
       const instances = await refreshInstances(sourceControl, { force: true });
       if (!isCurrentRuntime()) return;
       if (instances.some((item) => item.provider === identity.provider && item.instance === identity.instance)) {
@@ -380,7 +381,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
     statusMessage = t(copy.tokenRejected, { provider });
   } else if (ownerProviderId) {
     statusMessage = t('settings.sourceControl.instance.otherProvider', { provider: ownerProvider.label });
-  } else if (operationFailed || capabilitiesFailed || status?.status === 'unreachable') {
+  } else if (operationFailed || capabilitiesFailed || statusReadFailed) {
     statusMessage = t(copy.operationFailed);
   } else if (accounts.length > 0) {
     statusMessage = null;
@@ -401,7 +402,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
             </div>
           ) : null}
         </div>
-        {capabilitiesFailed || status?.status === 'unreachable' ? (
+        {capabilitiesFailed || statusReadFailed ? (
           <Button size="sm" variant="outline" disabled={busy || authEntry?.isLoading} onClick={() => setCapabilitiesAttempt((attempt) => attempt + 1)}>
             {t('sessionAuth.error.retry')}
           </Button>

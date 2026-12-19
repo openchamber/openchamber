@@ -801,6 +801,12 @@ Invariants:
   line under the address names that provider by its descriptor's label.
 - An instance's async work is dropped when the runtime switches mid-flight
   (`captureRuntime`), so a late answer never writes into the next server's state.
+- A status read that got no answer (`unreachable`, `temporarily-unavailable`)
+  shows the error with Retry in the open block and never reads as "Not
+  connected" in the card header. Such an answer names no accounts, so the last
+  known ones stay listed for display; `connected` is false until a read succeeds.
+  After an activation the server has already saved the selection, so `setStatus`
+  takes the activated account id and moves the `current` mark to it.
 - The github.com device flow (`openchamber/GitHubComAccountSection.tsx`) shows
   only for a descriptor whose `instances.legacyFlow.kind` is
   `github-com-device`; the instance list under it, titled "Other instances",

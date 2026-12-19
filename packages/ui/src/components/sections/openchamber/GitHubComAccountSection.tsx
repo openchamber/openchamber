@@ -191,7 +191,7 @@ export const GitHubComAccountSection: React.FC = () => {
     try {
       if (!sourceControl) return;
       const nextStatus = await sourceControl.authActivate(GITHUB_SOURCE_CONTROL_IDENTITY, accountId);
-      if (isCurrentRuntime()) setStatus(GITHUB_SOURCE_CONTROL_IDENTITY, nextStatus);
+      if (isCurrentRuntime()) setStatus(GITHUB_SOURCE_CONTROL_IDENTITY, nextStatus, accountId);
     } catch (error) {
       if (isCurrentRuntime()) {
         console.error('Failed to switch GitHub account:', error);

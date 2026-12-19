@@ -112,12 +112,17 @@ describe('SourceControlProviderCard', () => {
   let cliDisabled = false;
   // A CLI switch the server keeps while the CLI cannot say whether its login exists.
   let cliUnanswered = false;
+  // The instance's host does not answer the status read, so the route names no accounts.
+  let hostUnanswered = false;
   // The instance the server lists before anything is added (GitLab's default).
   let listedDefault: SourceControlIdentity[] = [];
   // The provider the mounted card is for: the server lists instances per provider.
   let mountedProvider = 'gitlab';
 
   const statusFor = (identity: SourceControlIdentity): SourceControlAuthStatus => {
+    if (hostUnanswered) {
+      return { ...identity, status: 'temporarily-unavailable', connected: false, accounts: [], message: 'Host did not answer' };
+    }
     const current = savedInstances.has(identity.instance);
     const user = { ...identity, id: 'user-one', username: 'cli-user' };
     if (cliDisabled) {
@@ -259,6 +264,7 @@ describe('SourceControlProviderCard', () => {
     accountSource = 'cli';
     cliDisabled = false;
     cliUnanswered = false;
+    hostUnanswered = false;
     listedDefault = [{ provider: 'gitlab', instance: 'https://gitlab.com' }];
     useSourceControlAuthStore.getState().resetForRuntimeSwitch();
     registerRuntimeAPIs(apis);
@@ -620,6 +626,35 @@ describe('SourceControlProviderCard', () => {
 
       expect(cliDisabled).toBe(true);
       expect(buttonLabels()).toContain('Enable glab');
+    });
+
+    test('recovers through Retry on the open card after the host stops answering for a while', async () => {
+      savedInstances.add(firstInstance);
+      listedDefault = [];
+      await mount(gitlab);
+      const header = () => container.querySelector('button[aria-expanded]')?.textContent ?? '';
+      expect(header()).toContain('cli-user');
+      expect(buttonLabels()).not.toContain('Retry');
+
+      hostUnanswered = true;
+      await act(async () => {
+        await useSourceControlAuthStore.getState().refreshStatus(sourceControl, identityFor(firstInstance), { force: true });
+      });
+      expect(header()).toContain('Operation failed');
+      expect(container.textContent).not.toContain('Not connected');
+      // The account stays listed, and the header no longer presents it as connected.
+      expect(header()).not.toContain('cli-user');
+      expect(container.textContent).toContain('cli-user');
+
+      await click('Retry');
+      expect(container.textContent).toContain('cli-user');
+      expect(buttonLabels()).toContain('Retry');
+
+      hostUnanswered = false;
+      await click('Retry');
+      expect(header()).toContain('cli-user');
+      expect(container.textContent).not.toContain('Operation failed');
+      expect(buttonLabels()).not.toContain('Retry');
     });
 
     test('offers the CLI switch only for a provider whose descriptor names a CLI', async () => {

@@ -1,5 +1,5 @@
 import type { SourceControlProviderDescriptor } from './providers/descriptor';
-import type { GitRemote, PageResult, SourceControlAuthAccount, SourceControlBindingRead, SourceControlIdentity, SourceControlReadContext, SourceControlRepositoryRemote } from '@/lib/api/types';
+import type { GitRemote, PageResult, SourceControlAuthAccount, SourceControlAuthStatus, SourceControlBindingRead, SourceControlIdentity, SourceControlReadContext, SourceControlRepositoryRemote } from '@/lib/api/types';
 import { httpOriginOf, isConfirmedHttpInstanceOrigin } from './privateNetworkHost';
 
 export type AliasedGitRemote = GitRemote & Pick<SourceControlRepositoryRemote, 'sshHostName'>;
@@ -342,6 +342,9 @@ type ManagedAccountOption = {
   label: string;
   source: SourceControlAuthAccount['source'];
 };
+
+export const isTransientSourceControlAuthStatus = (status: SourceControlAuthStatus | null | undefined) =>
+  status?.status === 'unreachable' || status?.status === 'temporarily-unavailable';
 
 export const accountUsableByIdentity = (
   account: Pick<SourceControlAuthAccount, 'source' | 'current' | 'usable'>,
