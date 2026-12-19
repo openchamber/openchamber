@@ -18,8 +18,8 @@ export const rangeToMarkdown = (range: Range, plainText: string, selectionRange 
     return formatCodeSelectionMarkdown(plainText, 'diff');
   }
   const start = isElement(range.startContainer) ? range.startContainer : range.startContainer.parentElement;
-  // A collapsed range with selected text stands for a shadow selection the browser did not expose.
-  if (range.collapsed && trimSelectionValue(plainText)) {
+  const isUnexposedShadowSelection = range.collapsed && trimSelectionValue(plainText) !== '';
+  if (isUnexposedShadowSelection) {
     return start?.closest('[data-streamdown="code-block-body"][data-language="diff"]')
       ? formatCodeSelectionMarkdown(plainText, 'diff')
       : trimSelectionValue(plainText);

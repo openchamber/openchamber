@@ -23,7 +23,6 @@ const readComposedRange = (selection: Selection, shadowRoot: ShadowRoot): Static
     }
 };
 
-// WebKit and Firefox have no `ShadowRoot.getSelection()`.
 const composedRangeInShadowRoot = (shadowRoot: ShadowRoot): Range | null => {
     const selection = shadowRoot.ownerDocument.getSelection();
     if (!selection || !('getComposedRanges' in selection)) return null;

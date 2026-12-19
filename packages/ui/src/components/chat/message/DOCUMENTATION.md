@@ -276,9 +276,9 @@ scope is captured at the same time so later target changes cannot retarget it.
 
 A browser can expose a collapsed document range for text selected inside the
 diff's shadow root. The actual shadow range identifies the diff, and the
-browser's selected text supplies its line breaks and indentation. WebKit has no
-`ShadowRoot.getSelection()`, so the shadow range comes from the document
-selection's composed range there. When neither exposes it, the collapsed range
+browser's selected text supplies its line breaks and indentation. WebKit and
+Firefox have no `ShadowRoot.getSelection()`, so the shadow range comes from the
+document selection's composed range there. When neither exposes it, the collapsed range
 still points at the diff and the selected text is quoted as is.
 
 ### Why quote capture waits for commenting and not every selection change
