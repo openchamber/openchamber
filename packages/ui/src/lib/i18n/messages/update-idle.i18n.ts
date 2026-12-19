@@ -2,6 +2,7 @@
 export const updateIdleI18n = {
   en: {
     'updateDialog.actions.installWhenIdle': 'Install when idle',
+    'updateDialog.actions.installNow': 'Update now',
     'updateDialog.actions.cancelIdleInstall': 'Cancel',
     'updateDialog.idle.waiting': 'Waiting until nothing is running',
     'updateDialog.idle.countingOne': 'Installing in {seconds} second',
@@ -13,6 +14,7 @@ export const updateIdleI18n = {
   },
   de: {
     'updateDialog.actions.installWhenIdle': 'Installieren, sobald nichts läuft',
+    'updateDialog.actions.installNow': 'Jetzt aktualisieren',
     'updateDialog.actions.cancelIdleInstall': 'Abbrechen',
     'updateDialog.idle.waiting': 'Warten, bis nichts mehr läuft',
     'updateDialog.idle.countingOne': 'Installation in {seconds} Sekunde',
@@ -24,6 +26,7 @@ export const updateIdleI18n = {
   },
   fr: {
     'updateDialog.actions.installWhenIdle': 'Installer quand tout est au repos',
+    'updateDialog.actions.installNow': 'Mettre à jour maintenant',
     'updateDialog.actions.cancelIdleInstall': 'Annuler',
     'updateDialog.idle.waiting': 'En attente qu’il n’y ait plus rien en cours',
     'updateDialog.idle.countingOne': 'Installation dans {seconds} seconde',
@@ -35,6 +38,7 @@ export const updateIdleI18n = {
   },
   nl: {
     'updateDialog.actions.installWhenIdle': 'Installeren zodra er niets draait',
+    'updateDialog.actions.installNow': 'Nu updaten',
     'updateDialog.actions.cancelIdleInstall': 'Annuleren',
     'updateDialog.idle.waiting': 'Wachten tot er niets meer draait',
     'updateDialog.idle.countingOne': 'Installeren over {seconds} seconde',
@@ -46,6 +50,7 @@ export const updateIdleI18n = {
   },
   es: {
     'updateDialog.actions.installWhenIdle': 'Instalar cuando no haya nada en marcha',
+    'updateDialog.actions.installNow': 'Actualizar ahora',
     'updateDialog.actions.cancelIdleInstall': 'Cancelar',
     'updateDialog.idle.waiting': 'Esperando a que no quede nada en marcha',
     'updateDialog.idle.countingOne': 'Se instala en {seconds} segundo',
@@ -57,6 +62,7 @@ export const updateIdleI18n = {
   },
   ja: {
     'updateDialog.actions.installWhenIdle': '空いたらインストール',
+    'updateDialog.actions.installNow': '今すぐインストール',
     'updateDialog.actions.cancelIdleInstall': 'キャンセル',
     'updateDialog.idle.waiting': '何も実行中でなくなるまで待ちます',
     'updateDialog.idle.countingOne': '{seconds} 秒後にインストールします',
@@ -68,6 +74,7 @@ export const updateIdleI18n = {
   },
   'pt-BR': {
     'updateDialog.actions.installWhenIdle': 'Instalar quando estiver ocioso',
+    'updateDialog.actions.installNow': 'Atualizar agora',
     'updateDialog.actions.cancelIdleInstall': 'Cancelar',
     'updateDialog.idle.waiting': 'Esperando até não haver nada em execução',
     'updateDialog.idle.countingOne': 'Instalação em {seconds} segundo',
@@ -79,6 +86,7 @@ export const updateIdleI18n = {
   },
   uk: {
     'updateDialog.actions.installWhenIdle': 'Встановити, коли нічого не виконується',
+    'updateDialog.actions.installNow': 'Оновити зараз',
     'updateDialog.actions.cancelIdleInstall': 'Скасувати',
     'updateDialog.idle.waiting': 'Очікування, поки нічого не виконується',
     'updateDialog.idle.countingOne': 'Встановлення через {seconds} секунду',
@@ -90,6 +98,7 @@ export const updateIdleI18n = {
   },
   ko: {
     'updateDialog.actions.installWhenIdle': '한가할 때 설치',
+    'updateDialog.actions.installNow': '지금 업데이트',
     'updateDialog.actions.cancelIdleInstall': '취소',
     'updateDialog.idle.waiting': '아무것도 실행 중이 아닐 때까지 기다립니다',
     'updateDialog.idle.countingOne': '{seconds}초 후 설치합니다',
@@ -101,6 +110,7 @@ export const updateIdleI18n = {
   },
   pl: {
     'updateDialog.actions.installWhenIdle': 'Zainstaluj, gdy nic nie działa',
+    'updateDialog.actions.installNow': 'Zaktualizuj teraz',
     'updateDialog.actions.cancelIdleInstall': 'Anuluj',
     'updateDialog.idle.waiting': 'Czekam, aż nic nie będzie działać',
     'updateDialog.idle.countingOne': 'Instalacja za {seconds} sekundę',
@@ -112,6 +122,7 @@ export const updateIdleI18n = {
   },
   'zh-CN': {
     'updateDialog.actions.installWhenIdle': '空闲时安装',
+    'updateDialog.actions.installNow': '立即更新',
     'updateDialog.actions.cancelIdleInstall': '取消',
     'updateDialog.idle.waiting': '等到没有任何东西在运行',
     'updateDialog.idle.countingOne': '{seconds} 秒后安装',
@@ -123,6 +134,7 @@ export const updateIdleI18n = {
   },
   'zh-TW': {
     'updateDialog.actions.installWhenIdle': '空閒時安裝',
+    'updateDialog.actions.installNow': '立即更新',
     'updateDialog.actions.cancelIdleInstall': '取消',
     'updateDialog.idle.waiting': '等到沒有任何東西在執行',
     'updateDialog.idle.countingOne': '{seconds} 秒後安裝',
@@ -134,6 +146,7 @@ export const updateIdleI18n = {
   },
   tr: {
     'updateDialog.actions.installWhenIdle': 'Boşta olunca kur',
+    'updateDialog.actions.installNow': 'Şimdi güncelle',
     'updateDialog.actions.cancelIdleInstall': 'İptal',
     'updateDialog.idle.waiting': 'Hiçbir şey çalışmayana kadar bekleniyor',
     'updateDialog.idle.countingOne': 'Kurulum {seconds} saniye içinde',
@@ -145,6 +158,7 @@ export const updateIdleI18n = {
   },
   ar: {
     'updateDialog.actions.installWhenIdle': 'التثبيت عند الخمول',
+    'updateDialog.actions.installNow': 'التحديث الآن',
     'updateDialog.actions.cancelIdleInstall': 'إلغاء',
     'updateDialog.idle.waiting': 'الانتظار حتى لا يبقى شيء يعمل',
     'updateDialog.idle.countingOne': 'يبدأ التثبيت بعد {seconds} ثانية',
@@ -156,6 +170,7 @@ export const updateIdleI18n = {
   },
   he: {
     'updateDialog.actions.installWhenIdle': 'התקנה כשאין עבודה',
+    'updateDialog.actions.installNow': 'עדכן עכשיו',
     'updateDialog.actions.cancelIdleInstall': 'ביטול',
     'updateDialog.idle.waiting': 'ממתין עד ששום דבר לא רץ',
     'updateDialog.idle.countingOne': 'ההתקנה תתחיל בעוד {seconds} שנייה',
@@ -167,6 +182,7 @@ export const updateIdleI18n = {
   },
   it: {
     'updateDialog.actions.installWhenIdle': "Installa quando inattivo",
+    "updateDialog.actions.installNow": "Aggiorna ora",
     'updateDialog.actions.cancelIdleInstall': "Annulla",
     'updateDialog.idle.waiting': "In attesa che non ci sia nulla in esecuzione",
     'updateDialog.idle.countingOne': "Installazione tra {seconds} secondo",
@@ -178,6 +194,7 @@ export const updateIdleI18n = {
   },
   gl: {
     "updateDialog.actions.installWhenIdle": "Instalar cando non haxa nada en marcha",
+    "updateDialog.actions.installNow": "Actualizar agora",
     "updateDialog.actions.cancelIdleInstall": "Cancelar",
     "updateDialog.idle.waiting": "Agardando a que non quede nada en marcha",
     "updateDialog.idle.countingOne": "Instálase en {seconds} segundo",
