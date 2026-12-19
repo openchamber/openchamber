@@ -25,7 +25,7 @@ export type ToolPhase = "explore" | "edit" | "run" | "other";
 export type Row =
   | { kind: "user"; key: string; turnId: string; messageId: string; partIds: string[]; origin?: PromptOrigin; blank: boolean; files: PartShell[]; created: number; steering: boolean }
   | { kind: "fold"; key: string; turnId: string; open: boolean; live: boolean; summary: Summary; hidden: number }
-  | { kind: "group"; key: string; turnId: string; depth: number; open: boolean; live: boolean; summary: Summary; more?: { hidden: number; open: boolean }; reads?: Extract<Row, { kind: "tool" }>[] }
+  | { kind: "group"; key: string; turnId: string; depth: number; open: boolean; live: boolean; summary: Summary; more?: { hidden: number; open: boolean } }
   | { kind: "text"; key: string; turnId: string; depth: number; partId: string; live: boolean; finalizedContent?: string; opensAnswer?: boolean }
   | ({ kind: "page"; key: string; turnId: string; partId: string; providerId: string | null; modelId: string | null } & NonNullable<ReturnType<typeof readShownPage>>)
   | { kind: "reasoning"; key: string; turnId: string; depth: number; partId: string; open: boolean; inline: boolean; live: boolean; preview: string }
@@ -46,10 +46,11 @@ export type Row =
       hasDiff: boolean;
       expandable: boolean;
       open: boolean;
-      script?: { preview?: string; truncation: ReturnType<typeof executeOutputTruncation> };
+      script?: { truncation: ReturnType<typeof executeOutputTruncation> };
       /** React's tool description beside the title: the questions counter a question row carries. */
       questionCount?: number;
       mcpApps?: McpAppView[];
+      shellMessage?: true;
     }
   | {
       kind: "footer";
@@ -92,7 +93,9 @@ function isDrawn(part: PartShell, showReasoning: boolean): boolean {
   return isLive(part) || part.started == null || part.ended == null || part.ended >= part.started;
 }
 
-function toolPart(part: PartShell, states: ToolStates): ToolPart {
+type ToolPartShell = Pick<PartShell, "id" | "messageId" | "tool" | "status" | "started" | "ended">;
+
+export function toolPart(part: ToolPartShell, states: ToolStates): ToolPart {
   const details = readToolState(states, part.id);
   const input = details.input ?? {};
   const { metadata } = details;
@@ -246,7 +249,7 @@ export function turnRows(
 ): Row[] {
   const rows: Row[] = [];
   const turnId = turn.id;
-  if (turn.shell) return turn.shell.parts.filter((part) => part.kind === "tool").map((part) => toolRow(turnId, part, 0, expansion, states));
+  if (turn.shell) return turn.shell.parts.filter((part) => part.kind === "tool").map((part) => ({ ...toolRow(turnId, part, 0, expansion, states), shellMessage: true as const }));
   if (turn.opening) rows.push(noticeRow(turnId, turn.opening));
   if (turn.user && !turn.hiddenPrompt) {
     const texts = turn.user.parts.filter((part) => part.kind === "text" && hasText(part));
@@ -390,11 +393,7 @@ function groupRows(turnId: string, run: Run, expansion: Expansion, running: bool
   const all = !running || expansion.all?.has(key) === true;
   const hidden = run.items.length - LIVE_GROUP_ROWS;
   const more = running && open && hidden > 0 ? { hidden, open: all } : undefined;
-  const reads = !open && run.phase === "explore" ? parts
-    .filter((part) => part.kind === "tool" && part.tool === "read" && part.status === "completed")
-    .map((part) => toolRow(turnId, part, 0, expansion, states))
-    .filter((row): row is Extract<Row, { kind: "tool" }> => row.kind === "tool" && Boolean(row.target)) : undefined;
-  const rows: Row[] = [{ kind: "group", key, turnId, depth: 0, open, live: running, summary: summarizeActivity(parts, states), more, reads }];
+  const rows: Row[] = [{ kind: "group", key, turnId, depth: 0, open, live: running, summary: summarizeActivity(parts, states), more }];
   if (open) {
     for (const item of all ? run.items : run.items.slice(-LIVE_GROUP_ROWS)) {
       const row = itemRow(item, 1);
@@ -450,17 +449,14 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
     const { input, metadata } = readToolState(states, part.id);
     const description = toolDescription(tool, input, metadata);
     if (isExecuteTool(tool)) {
-      script = {
-        preview: description?.kind === "text" ? description.value : undefined,
-        truncation: open && part.status === "completed" ? executeOutputTruncation(metadata) : null,
-      };
+      script = { truncation: open && part.status === "completed" ? executeOutputTruncation(metadata) : null };
     } else if (description?.kind === "questions") {
       questionCount = description.count;
     } else if (description?.kind === "text" && (tool === "grep" || tool === "glob" || isTodoWriteTool(tool))) {
       target = description.value;
     }
   }
-  const timed = isShellTool(tool) || tool === "openchamber_image"
+  const timed = isShellTool(tool) || isExecuteTool(tool) || tool === "openchamber_image"
     || (isSubagentTool(tool) && readToolState(states, part.id).metadata?.status !== "running");
   const apps = part.kind === "tool" && part.status === "completed" && !isFileChangeTool(tool) && !isNavigationTool(tool) ? mcpAppViews(toolPart(part, states)) : [];
   return {

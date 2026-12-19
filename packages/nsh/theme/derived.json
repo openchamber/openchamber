@@ -7,6 +7,11 @@
     "The diff-* tokens read Pierre's diff variables (--diffs-bg, --diffs-fg, --diffs-addition-base, --diffs-deletion-base), which the token page sets from the theme's resolved code theme as useDiffThemeVars does; light and dark are Pierre's light-dark() steps (pierreDiffTint.ts and Pierre's own CSS)."
   ],
   "tokens": {
+    "tool-shell-command": "color-mix(in oklab, var(--syntax-function) 40%, var(--tools-title))",
+    "tool-shell-keyword": "color-mix(in oklab, var(--syntax-keyword) 40%, var(--tools-title))",
+    "tool-shell-string": "color-mix(in oklab, var(--syntax-string) 38%, var(--tools-title))",
+    "tool-shell-variable": "color-mix(in oklab, var(--syntax-variable) 38%, var(--tools-title))",
+    "tool-shell-flag": "color-mix(in oklab, var(--tools-title) 58%, var(--tools-description))",
     "edge-muted": "var(--oc-edge-muted)",
     "edge": "var(--oc-edge)",
     "edge-strong": "var(--oc-edge-strong)",

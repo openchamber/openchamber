@@ -323,7 +323,7 @@ export function TranscriptRowActions(props: {
     <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-w-0 shrink-0 flex-row items-center"}>
       {selecting ? null : (
         <View
-          class={cx("flex-row items-center gap-1.5", !shown() && "opacity-0")}
+          class={cx("flex-row items-center gap-1.5 transition-opacity duration-150", shown() ? "opacity-100" : "opacity-0")}
           accessibilityElementsHidden={!shown()}
           style={{ pointerEvents: shown() ? "auto" : "none" }}
           onFocusIn={() => focused.set(true)}

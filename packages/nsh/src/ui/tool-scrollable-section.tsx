@@ -11,6 +11,7 @@ export type ToolScrollableSectionProps = {
   outerClass?: string;
   disableHorizontal?: boolean;
   followKey?: string;
+  shadowSize?: number;
   testID?: string;
   ref?: (ref: ScrollRef) => void;
   onScrollShadowChange?: (state: ScrollShadowVisibility) => void;
@@ -74,7 +75,7 @@ export function ToolScrollableSection(props: ToolScrollableSectionProps) {
         }}
         fillContainer={false}
         useScrollShadow
-        scrollShadowSize={24}
+        scrollShadowSize={props.shadowSize ?? 24}
         disableHorizontal={props.disableHorizontal}
         onScroll={scrolled}
         onScrollShadowChange={props.onScrollShadowChange}

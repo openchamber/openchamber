@@ -1,4 +1,4 @@
-import { cleanup, effect, List, reduceMotion, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, List, reduceMotion, signal, untracked, View } from "nsh";
 import type { Accessor, JSX, ListRef, ScrollEvent, ViewRef, WheelEvent } from "nsh";
 import { Perf } from "openchamber-native";
 
@@ -21,6 +21,7 @@ import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
 import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
 import type { TranscriptTableExpansion } from "./part-text";
+import { createRowMotions } from "./row-motion";
 import { createEndFollow, type EndGeometry } from "./follow-end";
 import type { LiveUiBlocks } from "./live-ui-block";
 import { createUiBlockAnswers } from "./ui-block-answers";
@@ -155,6 +156,30 @@ export function Transcript(props: {
   let rowsEnd: ViewRef | undefined;
   let contentEnd: ViewRef | undefined;
   const cells = new Set<{ view: ViewRef; row: () => Row }>();
+  let viewportHeight = 0;
+  const motions = createRowMotions({
+    viewportHeight: () => viewportHeight || 1000,
+    place: async (afterKey) => {
+      const cell = [...cells].find((item) => untracked(item.row).key === afterKey);
+      if (!cell || !list) return null;
+      const [box, view] = await Promise.all([cell.view.measure(), list.measure()]);
+      if (!box || !view) return null;
+      return {
+        top: box.pagePosition.y + box.bounds.size.height,
+        viewportTop: view.pagePosition.y,
+        viewportBottom: view.pagePosition.y + view.bounds.size.height,
+      };
+    },
+  });
+  let shownSession: string | null = null;
+  cleanup(store.watchRows((previous, next, quiet) => {
+    const id = untracked(store.session)?.id ?? null;
+    const same = id === shownSession;
+    shownSession = id;
+    if (!same) motions.forget();
+    untracked(() => motions.plan(previous, next, same && !quiet && list !== undefined));
+  }));
+  cleanup(motions.finishAll);
   const startPadding = () => props.topInset ?? (history ? 0 : 48);
   const endPadding = () => props.tailReserve ?? TAIL_RESERVE;
   const readEnd = async (replyKey: string | null): Promise<EndGeometry | null> => {
@@ -206,6 +231,11 @@ export function Transcript(props: {
   const toggle = (row: Row & { open: boolean }, change: () => void) => {
     if (!row.open) follow.expand();
     change();
+  };
+  const toggleFold = (row: Extract<Row, { kind: "fold" | "group" }>) => {
+    if (row.kind === "group") motions.intendFold(row.key);
+    else motions.intendStill();
+    toggle(row, () => store.toggle(row));
   };
 
   // React's startPositionRestore: a jump lands on estimated heights, so the row is put
@@ -448,6 +478,57 @@ export function Transcript(props: {
     logScroll?.(event);
   };
 
+  const gutterClass = () => (props.gutterPx ? "" : props.gutter ?? "px-6");
+  const gutterStyle = () => (props.gutterPx ? { paddingHorizontal: props.gutterPx() } : undefined);
+  const drawRow = (row: () => Row) => (
+    <>
+      <If when={asUser(row())}>
+        {(r) => (
+          <UserRow
+            row={r}
+            directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
+            contexts={() => props.contextsOf?.(r().messageId) ?? NO_CONTEXTS}
+            search={store.search}
+            onExpand={follow.expand}
+            selected={() => props.isPromptSelected?.(r().messageId) ?? false}
+            selecting={props.promptSelectionMode}
+            onToggleSelection={() => props.onTogglePromptSelection?.(r().messageId)}
+            selection={props.selectionOf ? () => props.selectionOf?.({ kind: "prompt", messageId: r().messageId }) ?? null : undefined}
+            actions={props.renderActions?.(r, () => hovered()?.key === r().key)}
+          />
+        )}
+      </If>
+      <If when={asFold(row())}>{(r) => <FoldRow row={r} onToggle={() => toggleFold(r())} />}</If>
+      <If when={asGroup(row())}>{(r) => <GroupRow row={r} onToggle={() => toggleFold(r())} onMore={() => toggle({ ...r(), open: r().more?.open === true }, () => store.toggleGroupMore(r()))} />}</If>
+      <If when={asTool(row())}>{(r) => (
+        <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
+          sessionID={() => store.session()?.id ?? ""} onToggle={() => toggle(r(), () => store.toggle(r()))} />
+      )}</If>
+      <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
+      <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
+        selection={props.selectionOf && r().opensAnswer ? () => props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : undefined} />}</If>
+      <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} />}</If>
+      <If when={asPage(row())}>{(r) => (
+        <Each
+          of={[{ key: JSON.stringify([pageRuntimeGeneration(), store.session()?.id, r().key]), row: r() }]}
+          key={(page) => page.key}
+        >
+          {(page) => (
+            <PageRow
+              row={() => page().row}
+              sessionId={() => store.session()?.id ?? ""}
+              directory={() => store.session()?.directory || null}
+              revealNote={(view) => { void revealPageNote(page().row.key, view); }}
+            />
+          )}
+        </Each>
+      )}</If>
+      <If when={asFooter(row())}>{(r) => <FooterRow row={r} directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
+        turn={() => ({ sessionId: store.session()?.id ?? null, turnId: store.rows().at(-1)?.turnId === r().turnId ? undefined : r().turnId })}
+        actions={props.renderActions?.(r, () => hovered()?.kind === "answer" && hovered()?.turn === r().turnId)} />}</If>
+    </>
+  );
+
   // The opaque background lets Chromium scroll the list on the compositor
   // at 1x and keep LCD text (patches/nsh/web-compositor-scroll.md).
   return (
@@ -467,6 +548,7 @@ export function Transcript(props: {
       keptIndices={selection?.held()}
       onLayout={({ bounds }) => {
         if (props.expandTables) viewportWidth.set(bounds.size.width);
+        viewportHeight = bounds.size.height;
         follow.grew();
       }}
       ref={(node: ListRef) => {
@@ -511,78 +593,69 @@ export function Transcript(props: {
       class="flex-1 bg-background"
       contentStyle={{ paddingTop: startPadding(), paddingBottom: endPadding() }}
     >
-      {(row: () => Row) => (
-        <View
-          class={`w-full items-center ${props.gutterPx ? "" : props.gutter ?? "px-6"} ${props.rowClass ?? "bg-background"}`}
-          style={props.gutterPx ? { paddingHorizontal: props.gutterPx() } : undefined}
-        >
-          <View
-            testID={`transcript-row-${row().key}`}
-            ref={(node: ViewRef) => {
-              const cell = { view: node, row };
-              cells.add(cell);
-              cleanup(() => cells.delete(cell));
-            }}
-            onLayout={follow.grew}
-            class="w-full max-w-[720px]"
-            onMouseEnter={props.renderActions ? () => {
-              const current = row();
-              if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || (current.kind === "text" && current.depth === 0)) {
-                hovered.set({ key: current.key, turn: current.turnId, kind: current.kind === "user" ? "user" : "answer" });
-              }
-            } : undefined}
-            onMouseLeave={props.renderActions ? () => {
-              if (hovered()?.key === row().key) hovered.set(null);
-            } : undefined}
-          >
-            <If when={asUser(row())}>
-              {(r) => (
-                <UserRow
-                  row={r}
-                  directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
-                  contexts={() => props.contextsOf?.(r().messageId) ?? NO_CONTEXTS}
-                  search={store.search}
-                  onExpand={follow.expand}
-                  selected={() => props.isPromptSelected?.(r().messageId) ?? false}
-                  selecting={props.promptSelectionMode}
-                  onToggleSelection={() => props.onTogglePromptSelection?.(r().messageId)}
-                  selection={props.selectionOf ? () => props.selectionOf?.({ kind: "prompt", messageId: r().messageId }) ?? null : undefined}
-                  actions={props.renderActions?.(r, () => hovered()?.key === r().key)}
-                />
-              )}
-            </If>
-            <If when={asFold(row())}>{(r) => <FoldRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
-            <If when={asGroup(row())}>{(r) => <GroupRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} onMore={() => toggle({ ...r(), open: r().more?.open === true }, () => store.toggleGroupMore(r()))}
-              directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} />}</If>
-            <If when={asTool(row())}>{(r) => (
-              <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
-                sessionID={() => store.session()?.id ?? ""} onToggle={() => toggle(r(), () => store.toggle(r()))} />
-            )}</If>
-            <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
-            <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
-              selection={props.selectionOf && r().opensAnswer ? () => props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : undefined} />}</If>
-            <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} />}</If>
-            <If when={asPage(row())}>{(r) => (
-              <Each
-                of={[{ key: JSON.stringify([pageRuntimeGeneration(), store.session()?.id, r().key]), row: r() }]}
-                key={(page) => page.key}
+      {(row: () => Row) => {
+        let height = 0;
+        const withheld = () => motions.withheld(row().key);
+        effect(() => {
+          const { key } = row();
+          if (height > 0) untracked(() => motions.assumed(key, height));
+        });
+        const prompt = computed(() => {
+          const current = row();
+          if (current.kind !== "user") return null;
+          const cards = props.contextsOf?.(current.messageId) ?? NO_CONTEXTS;
+          return { row: current, parts: JSON.stringify([current.partIds, current.files.map((file) => file.id), cards.map(({ part }) => part.id)]) };
+        });
+        let shownPrompt: ReturnType<typeof prompt> = null;
+        effect(() => {
+          const before = shownPrompt;
+          const now = prompt();
+          shownPrompt = now;
+          if (before && now && before.row.key === now.row.key && before.parts !== now.parts) untracked(() => motions.regrow(now.row));
+        });
+        return (
+          <View class={`w-full ${props.rowClass ?? "bg-background"}`}>
+            <View class={`w-full items-center ${gutterClass()}`} style={[gutterStyle(), motions.styleOf(row().key)]}>
+              <View
+                testID={`transcript-row-${row().key}`}
+                ref={(node: ViewRef) => {
+                  const cell = { view: node, row };
+                  cells.add(cell);
+                  cleanup(() => cells.delete(cell));
+                }}
+                onLayout={({ bounds }) => {
+                  if (!untracked(withheld)) {
+                    height = bounds.size.height;
+                    motions.measured(untracked(row).key, height);
+                  }
+                  follow.grew();
+                }}
+                class="w-full max-w-[720px] shrink-0"
+                onMouseEnter={props.renderActions ? () => {
+                  const current = row();
+                  if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || (current.kind === "text" && current.depth === 0)) {
+                    hovered.set({ key: current.key, turn: current.turnId, kind: current.kind === "user" ? "user" : "answer" });
+                  }
+                } : undefined}
+                onMouseLeave={props.renderActions ? () => {
+                  if (hovered()?.key === row().key) hovered.set(null);
+                } : undefined}
               >
-                {(page) => (
-                  <PageRow
-                    row={() => page().row}
-                    sessionId={() => store.session()?.id ?? ""}
-                    directory={() => store.session()?.directory || null}
-                    revealNote={(view) => { void revealPageNote(page().row.key, view); }}
-                  />
-                )}
-              </Each>
-            )}</If>
-            <If when={asFooter(row())}>{(r) => <FooterRow row={r} directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
-              turn={() => ({ sessionId: store.session()?.id ?? null, turnId: store.rows().at(-1)?.turnId === r().turnId ? undefined : r().turnId })}
-              actions={props.renderActions?.(r, () => hovered()?.kind === "answer" && hovered()?.turn === r().turnId)} />}</If>
+                <If when={!withheld()}>{drawRow(row)}</If>
+              </View>
+            </View>
+            <Each of={motions.closingAfter(row().key)} key={(box) => box.key}>
+              {(box) => (
+                <View class={`w-full items-center ${gutterClass()}`} style={[gutterStyle(), { pointerEvents: "none" }, box().style()]} accessibilityElementsHidden>
+                  <Each of={box().rows} key={(left) => left.key}>
+                    {(left) => <View class="w-full max-w-[720px] shrink-0">{drawRow(left)}</View>}
+                  </Each>
+                </View>
+              )}
+            </Each>
           </View>
-        </View>
-      )}
+        );
+      }}
     </List>
     </View>
     </>

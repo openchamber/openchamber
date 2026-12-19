@@ -5,7 +5,10 @@ import type { ReasoningScroll } from "@/hooks/useReasoningBody";
 
 import { BlockBody } from "./block-line";
 import { MarkdownRenderer } from "./markdown-renderer";
+import { Disclosure } from "./motion/disclosure";
 import { ScrollableOverlay } from "./scrollable-overlay";
+
+export const REASONING_BODY_MS = 200;
 
 export type ReasoningBodyProps = {
   contentId: string;
@@ -53,41 +56,39 @@ export function ReasoningBody(props: ReasoningBodyProps) {
       testID={props.testID}
       nativeID={props.contentId}
       accessibilityElementsHidden={!props.expanded}
-      class={props.expanded ? "overflow-visible" : "h-0 overflow-hidden"}
     >
-      <BlockBody
-        onToggle={props.onToggle}
-        style={{ opacity: props.expanded ? 1 : 0, transform: [{ translateY: props.expanded ? 0 : -4 }] }}
-      >
-        <ScrollableOverlay
-          ref={(node) => {
-            scroller = node;
-          }}
-          fillContainer={false}
-          class={`p-0 ${props.maxHeightClassName ?? "max-h-80"}`}
-          useScrollShadow
-          scrollShadowSize={36}
-          onScroll={(event) => {
-            const state = scroll();
-            viewport = event.size.height;
-            const distanceToEnd = event.contentSize.height - event.size.height - event.offset.y;
-            if (distanceToEnd <= 2) state.followEnd = true;
-            else if (event.offset.y < state.top - 1) state.followEnd = false;
-            state.top = event.offset.y;
-          }}
-        >
-          <View onLayout={(event) => contentHeight.set(event.bounds.size.height)}>
-            <View testID={props.testID ? `${props.testID}-text` : undefined}>
-              <MarkdownRenderer content={props.text} messageId={props.blockId} isAnimated={false} isStreaming={props.streaming} variant={props.variant ?? "reasoning"} />
-            </View>
-            {props.actions ? (
-              <View testID={props.testID ? `${props.testID}-actions` : undefined} class="mt-2 mb-1 flex-row items-center justify-start gap-1.5">
-                <View class="flex-row items-center gap-1.5">{props.actions}</View>
+      <Disclosure id={props.contentId} open={props.expanded} easeMs={REASONING_BODY_MS} fade>
+        <BlockBody onToggle={props.onToggle}>
+          <ScrollableOverlay
+            ref={(node) => {
+              scroller = node;
+            }}
+            fillContainer={false}
+            class={`p-0 ${props.maxHeightClassName ?? "max-h-80"}`}
+            useScrollShadow
+            scrollShadowSize={36}
+            onScroll={(event) => {
+              const state = scroll();
+              viewport = event.size.height;
+              const distanceToEnd = event.contentSize.height - event.size.height - event.offset.y;
+              if (distanceToEnd <= 2) state.followEnd = true;
+              else if (event.offset.y < state.top - 1) state.followEnd = false;
+              state.top = event.offset.y;
+            }}
+          >
+            <View onLayout={(event) => contentHeight.set(event.bounds.size.height)}>
+              <View testID={props.testID ? `${props.testID}-text` : undefined}>
+                <MarkdownRenderer content={props.text} messageId={props.blockId} isAnimated={false} isStreaming={props.streaming} variant={props.variant ?? "reasoning"} />
               </View>
-            ) : null}
-          </View>
-        </ScrollableOverlay>
-      </BlockBody>
+              {props.actions ? (
+                <View testID={props.testID ? `${props.testID}-actions` : undefined} class="mt-2 mb-1 flex-row items-center justify-start gap-1.5">
+                  <View class="flex-row items-center gap-1.5">{props.actions}</View>
+                </View>
+              ) : null}
+            </View>
+          </ScrollableOverlay>
+        </BlockBody>
+      </Disclosure>
     </View>
   );
 }

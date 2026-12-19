@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { MarkdownVariant } from "@/components/chat/MarkdownRendererImpl";
@@ -43,7 +43,6 @@ export type ReasoningTimelineBlockProps = {
   reasoningMessageId?: string;
   presentation?: ReasoningPresentation;
   summaryOf?: (text: string) => string;
-  bodyExitMs?: number;
   onRowExpand?: (blockId: string) => void;
   testID?: string;
 };
@@ -60,12 +59,7 @@ export function ReasoningTimelineBlock(props: ReasoningTimelineBlockProps) {
     const current = expansion();
     return current.source === "auto" ? canAutoExpand() && current.expanded : current.expanded;
   };
-  const renderBody = signal(props.defaultExpanded === true || canAutoExpand());
   let handledReveal = 0;
-  let exitTimer: ReturnType<typeof setTimeout> | undefined;
-  cleanup(() => {
-    if (exitTimer) clearTimeout(exitTimer);
-  });
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
 
   effect(() => {
@@ -73,7 +67,6 @@ export function ReasoningTimelineBlock(props: ReasoningTimelineBlockProps) {
     if (request === 0 || request === handledReveal) return;
     handledReveal = request;
     expansion.set({ expanded: true, source: "user" });
-    renderBody.set(true);
   });
 
   effect(() => {
@@ -83,22 +76,8 @@ export function ReasoningTimelineBlock(props: ReasoningTimelineBlockProps) {
     expansion.set({ expanded: auto, source: "auto" });
   });
 
-  effect(() => {
-    if (exitTimer) {
-      clearTimeout(exitTimer);
-      exitTimer = undefined;
-    }
-    if (isExpanded() || props.isStreaming) {
-      renderBody.set(true);
-      return;
-    }
-    if (!renderBody()) return;
-    exitTimer = setTimeout(() => renderBody.set(false), props.bodyExitMs ?? 0);
-  });
-
   const toggle = () => {
     if (!isExpanded()) props.onRowExpand?.(props.blockId);
-    renderBody.set(true);
     expansion.set({ expanded: !isExpanded(), source: "user" });
   };
 
@@ -161,19 +140,17 @@ export function ReasoningTimelineBlock(props: ReasoningTimelineBlockProps) {
             )}
           </View>
         </View>
-        {renderBody() ? (
-          <ReasoningBody
-            contentId={`reasoning-content-${props.blockId}`}
-            blockId={props.blockId}
-            text={props.text}
-            expanded={isExpanded()}
-            streaming={props.isStreaming === true}
-            onToggle={toggle}
-            variant={props.presentation?.markdownVariant}
-            maxHeightClassName={props.presentation?.maxHeightClassName}
-            actions={props.actions}
-          />
-        ) : null}
+        <ReasoningBody
+          contentId={`reasoning-content-${props.blockId}`}
+          blockId={props.blockId}
+          text={props.text}
+          expanded={isExpanded()}
+          streaming={props.isStreaming === true}
+          onToggle={toggle}
+          variant={props.presentation?.markdownVariant}
+          maxHeightClassName={props.presentation?.maxHeightClassName}
+          actions={props.actions}
+        />
       </View>
     );
   };
@@ -186,7 +163,6 @@ export type ReasoningPartProps = {
   text?: string;
   revealRequest?: number;
   summaryOf?: (text: string) => string;
-  bodyExitMs?: number;
   onRowExpand?: (blockId: string) => void;
   testID?: string;
 };
@@ -219,7 +195,6 @@ export default function ReasoningPart(props: ReasoningPartProps) {
         revealRequest={props.revealRequest}
         reasoningMessageId={props.messageId}
         summaryOf={props.summaryOf}
-        bodyExitMs={props.bodyExitMs}
         onRowExpand={props.onRowExpand}
       />
     );

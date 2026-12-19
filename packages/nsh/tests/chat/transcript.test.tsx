@@ -46,10 +46,10 @@ test("a Script row keeps its command preview and shows truncation only for an op
   };
 
   expect(script(false, "completed", { truncated: true })).toMatchObject({
-    preview: "const count = 6000;", truncation: null,
+    truncation: null,
   });
   expect(script(true, "completed", { truncated: true, outputPath: "/tmp/report" })).toMatchObject({
-    preview: "const count = 6000;", truncation: { outputPath: "/tmp/report" },
+    truncation: { outputPath: "/tmp/report" },
   });
   expect(script(true, "completed", { truncated: true })?.truncation).toEqual({});
   expect(script(true, "completed", { outputPath: "/tmp/report" })?.truncation).toBeNull();
@@ -67,9 +67,9 @@ async function scrollToPrompt(app: App, prompt: string) {
 
 test("folding a finished turn hides its work and keeps the answer and footer", async () => {
   const app = await openChat();
-  await app.waitFor("text:Edit");
+  await app.waitFor("text:Edit File >> nth=0");
   await app.press("text:Worked ·");
-  await app.waitUntil(() => !app.texts().includes("Edit") && shown(app, "Готово."));
+  await app.waitUntil(() => !app.texts().includes("Edit File") && shown(app, "Готово."));
   expect(app.texts()).toContain("Worked ·");
   expect(app.texts()).toContain("Stream 20000CPS");
   expect(app.texts()).toContain("build");
@@ -105,27 +105,29 @@ test("a long prompt collapses to two lines with Show more and toggles; a short o
 
 test("the last turns open fully: groups, edits with their diffs, reasoning", async () => {
   const app = await openChat();
-  await app.waitUntil(() => app.texts().includes("Edit"), { timeout: 5000 });
+  await app.waitUntil(() => app.texts().includes("Edit File"), { timeout: 5000 });
   expect(app.texts()).toContain("+9");
   expect(app.texts()).toContain("−1");
   expect(app.texts()).toContain("Thinking");
-  expect(app.texts().filter((text) => text === "src/api/retry.ts").length).toBeGreaterThan(0);
+  // A path reads as its dimmed folder and its name.
+  expect(app.texts().join("")).toContain("src/api/retry.ts");
 });
 
 test("a fold closes and opens again", async () => {
   const app = await openChat();
-  await app.waitUntil(() => app.texts().includes("Edit"), { timeout: 5000 });
+  await app.waitUntil(() => app.texts().includes("Edit File"), { timeout: 5000 });
   await app.press("text:Worked ·");
-  await app.waitUntil(() => !app.texts().includes("Edit"), { timeout: 2000 });
+  await app.waitUntil(() => !app.texts().includes("Edit File"), { timeout: 2000 });
   await app.press("text:Worked ·");
-  await app.waitUntil(() => app.texts().includes("Edit"), { timeout: 2000 });
+  await app.waitUntil(() => app.texts().includes("Edit File"), { timeout: 2000 });
 });
 
 // The action rows click `text=Worked ·`: React draws the fold title as its own span, then the description
 // (React's TurnFoldView and activityDescriptionNodes). Two edits of one file are one changed file.
 test("a finished turn's fold reads as React's: Worked ·, the changed files with their counts, then the other work", async () => {
   const app = await openChat();
-  await app.waitFor("text:Worked ·");
+  await app.press("text:Worked ·");
+  await app.waitUntil(() => !app.texts().includes("Edit File"));
   expect(app.texts()).toContain("Changed 1 file");
   expect(app.texts()).toContain("+12");
   expect(app.texts()).toContain("−2");
@@ -143,11 +145,12 @@ test("a reasoning row is named for what pressing it does, as React's reasoning t
   const app = await openChat();
   await app.waitFor("label:Expand reasoning trace");
   expect(app.accessibility("label:Expand reasoning trace >> nth=0")?.expanded).toBe(false);
+  const opened = app.count("label:Collapse reasoning trace");
   await app.press("label:Expand reasoning trace >> nth=0");
-  await app.waitFor("label:Collapse reasoning trace");
-  expect(app.accessibility("label:Collapse reasoning trace")?.expanded).toBe(true);
-  await app.press("label:Collapse reasoning trace");
-  await app.waitUntil(() => !app.shows("label:Collapse reasoning trace"), { timeout: 2000 });
+  await app.waitUntil(() => app.count("label:Collapse reasoning trace") === opened + 1);
+  expect(app.accessibility("label:Collapse reasoning trace >> nth=0")?.expanded).toBe(true);
+  await app.press("label:Collapse reasoning trace >> nth=0");
+  await app.waitUntil(() => app.count("label:Collapse reasoning trace") === opened, { timeout: 2000 });
 });
 
 test("sending replays the recorded turn below the new prompt", async () => {

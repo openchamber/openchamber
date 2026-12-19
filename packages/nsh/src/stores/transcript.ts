@@ -77,6 +77,8 @@ export function createTranscriptStore(source: TranscriptSource) {
   const selection = signal("");
   const scrollRequest = signal<{ index: number; viewOffset?: number } | { end: true } | null>(null);
 
+  const rowsWatchers = new Set<(previous: readonly Row[], next: readonly Row[], quiet: boolean) => void>();
+  let quiet = false;
   let messages: MessageShell[] = [];
   let index = new Map<string, number>();
   let turns: Turn[] = [];
@@ -172,6 +174,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       promptIds.push(user.id);
     }
     batch(() => {
+      for (const watch of rowsWatchers) watch(rows(), next, quiet);
       list.set(snapshotOf(next, list().version, span));
       rows.set(next);
       if (!sameNumbers(heads, sticky())) sticky.set(heads);
@@ -453,6 +456,12 @@ export function createTranscriptStore(source: TranscriptSource) {
     idleOnServer: () => serverActive() === false,
     rows,
     list,
+    watchRows(watch: (previous: readonly Row[], next: readonly Row[], quiet: boolean) => void) {
+      rowsWatchers.add(watch);
+      return () => {
+        rowsWatchers.delete(watch);
+      };
+    },
     sticky,
     /** The prompts' message ids, oldest first; a new array only when they change. */
     prompts,
@@ -573,7 +582,9 @@ export function createTranscriptStore(source: TranscriptSource) {
       }
       open.set(next);
       groupAll.set(all);
+      quiet = true;
       refresh(new Set([turnId]));
+      quiet = false;
     },
     turnIds: () => turns.map((turn) => turn.id),
     send(session: string, message: TranscriptMessage) {
