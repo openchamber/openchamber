@@ -1,4 +1,5 @@
 import { View } from "nsh";
+import type { JSX } from "nsh";
 
 import { ContextPanelHeaderSlotProvider, createContextPanelHeaderSlot } from "./context-panel-header-slot";
 import { WorkflowsPanel } from "./workflows-panel";
@@ -7,6 +8,7 @@ export type MobileWorkflowsPanelProps = {
   directory: string | null;
   onLeave: () => void;
   workflowPanelProps?: Omit<Parameters<typeof WorkflowsPanel>[0], "directory" | "onLeave">;
+  renderPanel?: (panel: { directory: () => string | null; onLeave: () => void }) => JSX.Element;
   testID?: string;
 };
 
@@ -19,7 +21,9 @@ export function MobileWorkflowsPanel(props: MobileWorkflowsPanelProps) {
       </View>
       <View testID={props.testID ? `${props.testID}-body` : undefined} class="min-h-0 flex-1">
         <ContextPanelHeaderSlotProvider value={toolbar}>
-          <WorkflowsPanel {...props.workflowPanelProps} directory={props.directory} />
+          {props.renderPanel
+            ? props.renderPanel({ directory: () => props.directory, onLeave: () => props.onLeave() })
+            : <WorkflowsPanel {...props.workflowPanelProps} directory={props.directory} />}
         </ContextPanelHeaderSlotProvider>
       </View>
     </View>

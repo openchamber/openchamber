@@ -15,6 +15,7 @@ import { readSourceControlProvider } from "@/lib/source-control/providers/regist
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 import type { PartShell } from "openchamber-native";
+import { ChildOpensHere, openChildSession } from "../app/surfaces/open-child";
 import { phoneSurface } from "../host/phone-surface";
 import { t } from "../lib/i18n";
 import { formatTurnDuration } from "../lib/timeFormat";
@@ -36,7 +37,6 @@ import { resolveToolIcon, TOOL_ICON_CLASS } from "../ui/tool-presentation";
 import { FileTypeIcon } from "../ui/file-type-icon";
 import { isFileChangeTool, isPatchTool, isShellTool, isSubagentTool, isTodoWriteTool, subagentAgent, toolDescription } from "@/lib/opencode/tools";
 import { getToolMetadata } from "@/lib/toolHelpers";
-import { useSessionUIStore } from "@/sync/session-ui-store";
 import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPaths";
 import UserContextPart from "../ui/parts-user-context-part";
 
@@ -427,7 +427,6 @@ export function ToolRow(props: {
   sessionID?: () => string;
   directory: () => string;
   filePanelDirectory?: () => string;
-  openSession?: (sessionId: string, directory: string | null) => void;
   onToggle: () => void;
   compactRead?: boolean;
 }) {
@@ -442,10 +441,11 @@ export function ToolRow(props: {
     const id = metadata?.sessionID ?? metadata?.sessionId;
     return typeof id === "string" && id.trim() ? id : null;
   });
-  const openSubtask = (sessionId: string) => {
-    const directory = props.directory() || null;
-    if (props.openSession) props.openSession(sessionId, directory);
-    else if (directory) useSessionUIStore.getState().setCurrentSession(sessionId, directory);
+  const opensHere = ChildOpensHere();
+  const openSubtask = (sessionId: string, label: string) => {
+    const directory = props.directory();
+    if (opensHere) opensHere(sessionId);
+    else openChildSession(props.filePanelDirectory?.() || directory, sessionId, label, directory);
   };
   const fileTarget = computed(() => {
     if (!isFileChangeTool(row().tool)) return null;

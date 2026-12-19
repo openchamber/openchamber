@@ -1,11 +1,11 @@
 import { cleanup, computed } from "nsh";
-import { Data } from "openchamber-native";
 
 import { formatTelemetryDuration } from "@/components/chat/work-status/telemetry";
 import { useWorkflowAgentTrail } from "@/components/chat/workflows/workflowAgentTrail";
 import { useRunOrigin, useRunTimeLabel, useSessionTitles } from "@/components/chat/workflows/workflowRunLabels";
 import { useWorkflowAgentModel, useWorkflowAgentWait, workflowRunLook } from "@/components/chat/workflows/workflowRunPresentation";
 import { useHighlightedLines } from "@/components/code/useHighlightedLines";
+import { updateDesktopSettings } from "@/lib/persistence";
 import {
   answerWorkflowQuestion,
   deleteWorkflowRun,
@@ -16,7 +16,7 @@ import {
   startSavedWorkflow,
 } from "@/lib/workflows/api";
 import type { WorkflowRun, WorkflowRunState } from "@/lib/workflows/model";
-import { newWorkflowVisibleText } from "@/lib/workflows/newWorkflow";
+import { newWorkflowVisibleText, startNewWorkflowSession } from "@/lib/workflows/newWorkflow";
 import type { NewWorkflowPreset } from "@/lib/workflows/newWorkflow";
 import { beginDraftSubmission, ownsDraftSubmission, useWorkflowPanelStore } from "@/lib/workflows/panel";
 import type { WorkflowPanelScreen } from "@/lib/workflows/panel";
@@ -24,6 +24,8 @@ import { useWorkflowProjectScope } from "@/lib/workflows/project";
 import { useWorkflowRunDetail } from "@/lib/workflows/runDetail";
 import { useReloadSavedAfterSession, useSavedWorkflows, useSavedWorkflowsStore } from "@/lib/workflows/saved";
 import { runGroupOf, useProjectWorkflowRuns, useWorkflowRunsStore } from "@/lib/workflows/store";
+import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
+import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { select, track } from "../../state/bind";
@@ -35,10 +37,16 @@ import type { IconName } from "../../ui/icons";
 import type { SavedWorkflowPageProps, WorkflowRunLook } from "../../ui/saved-workflow-page";
 import type { WorkflowRunViewProps } from "../../ui/workflow-run-view";
 import { WorkflowsPanel } from "../../ui/workflows-panel";
-import { openChildInMainChat } from "./open-child";
+import { openChildSession } from "./open-child";
 import type { SurfaceProps } from "./types";
 
 const RUN_SCREEN: WorkflowPanelScreen = { kind: "run" };
+
+const enableProps = {
+  get allowedByPolicy() { return track(useEnterprisePolicyStore).workflows.enabled; },
+  updateDesktopSettings,
+  setAgentWorkflowToolEnabled: (enabled: boolean) => useUIStore.getState().setAgentWorkflowToolEnabled(enabled),
+};
 
 const panelActions = {
   select: (selectionKey: string, runId: string) => useWorkflowPanelStore.getState().select(selectionKey, runId),
@@ -53,19 +61,8 @@ const loadSavedWorkflows = async (directory: string) => {
   return useSavedWorkflowsStore.getState().byDirectory[directory] ?? [];
 };
 
-const startWriterSession: NonNullable<NewWorkflowFormProps["startNewWorkflowSession"]> = async (request, sender, labels) => {
-  const sessionId = await Data.start(
-    newWorkflowVisibleText(request, labels),
-    [],
-    sender.directory,
-    sender.agent ?? null,
-    `${sender.providerID}/${sender.modelID}`,
-    sender.variant ?? null,
-    null,
-  );
-  useSessionUIStore.getState().setCurrentSession(sessionId, sender.directory);
-  return sessionId;
-};
+const startWriterSession: NonNullable<NewWorkflowFormProps["startNewWorkflowSession"]> = (request, sender, labels, title) =>
+  startNewWorkflowSession(request, { ...sender, agent: sender.agent, variant: sender.variant }, newWorkflowVisibleText(request, labels), title);
 
 const removeRun = async (run: WorkflowRun) => {
   await deleteWorkflowRun(run);
@@ -93,16 +90,13 @@ const runLook = (state: WorkflowRunState): WorkflowRunLook | null => {
 
 const highlightScript = (source: string) => useHighlightedLines(source, "javascript");
 
-export function WorkflowsSurface(props: SurfaceProps) {
+export function WorkflowsSurface(props: SurfaceProps & { onLeave?: () => void }) {
   const sessionId = select(useSessionUIStore, (state) => state.currentSessionId);
   const scope = useHook(() => useWorkflowProjectScope(props.directory));
-  const reloadRuns = () => {
-    const current = scope();
-    if (current) void useWorkflowRunsStore.getState().loadDirectory(current.directories);
-  };
   const thenReloadRuns = <A extends unknown[], R>(action: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+    const started = scope();
     const result = await action(...args);
-    reloadRuns();
+    if (started) void useWorkflowRunsStore.getState().loadDirectory(started.directories);
     return result;
   };
   const startAndReload = thenReloadRuns(startSavedWorkflow);
@@ -123,7 +117,10 @@ export function WorkflowsSurface(props: SurfaceProps) {
   const writer = select(useWorkflowPanelStore, (state) => state.writerByScope[scopeKey()] ?? null);
   useHook(() => useReloadSavedAfterSession(writer(), savedDirectory()));
 
-  const openChild = (childId: string, _label: string, childDirectory: string) => openChildInMainChat(props.directory, childId, childDirectory);
+  const openChild = (childId: string, label: string, childDirectory: string) => {
+    openChildSession(props.directory, childId, label, childDirectory);
+    if (useUIStore.getState().isMobile) props.onLeave?.();
+  };
 
   const formProps = (form: string): Partial<NewWorkflowFormProps> => {
     return {
@@ -177,6 +174,7 @@ export function WorkflowsSurface(props: SurfaceProps) {
   return (
     <WorkflowsPanel
       testID={props.testID}
+      enableProps={enableProps}
       directory={props.directory}
       sessionId={sessionId()}
       savedDirectory={savedDirectory()}

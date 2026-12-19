@@ -118,7 +118,7 @@ export function removeWorktreeInBackground(
   options: WorktreeRemovalOptions,
   env: WorktreeRemovalEnv,
 ): Promise<boolean> {
-  const projectRef = () => options.project ?? currentProjectRefFor(worktree);
+  const projectRef = options.project ?? currentProjectRefFor(worktree);
   const removedToast = (toastId: string) => {
     toast.success(options.deleteRemoteBranch
       ? t("sessions.sidebar.sessionDialogs.worktree.removedWithRemote")
@@ -135,7 +135,7 @@ export function removeWorktreeInBackground(
       deleteRemoteBranch: options.deleteRemoteBranch,
       skipTeardown,
       discardChanges: options.discardChanges,
-      project: options.project,
+      project: projectRef,
       remoteName: options.remoteName,
     };
     try {
@@ -144,12 +144,12 @@ export function removeWorktreeInBackground(
         const keptIds = readSessions().map((session) => session.id);
         const kept = await moveWorktreeSessionsThenRemove({
           worktreePath: worktree.path,
-          projectDirectory: projectRef().path,
+          projectDirectory: projectRef.path,
           readSessions,
           removeWorktree: () => removeSelectedWorktree(worktree, removal, toastId),
         });
         if (!kept.removed) return false;
-        if (removalState.isCurrent()) leaveFinishedSessions(keptIds, { projectId: projectRef().id });
+        if (removalState.isCurrent()) leaveFinishedSessions(keptIds, { projectId: projectRef.id });
         removedToast(toastId);
         return true;
       }
@@ -160,7 +160,7 @@ export function removeWorktreeInBackground(
         archiveSessions: archiveSessionsForRemoval,
       });
       if (!result.removed) return false;
-      if (removalState.isCurrent()) leaveFinishedSessions(attemptSessionIds, { projectId: projectRef().id });
+      if (removalState.isCurrent()) leaveFinishedSessions(attemptSessionIds, { projectId: projectRef.id });
       removedToast(toastId);
       const { failedIds } = result.archive;
       if (failedIds.length > 0) {

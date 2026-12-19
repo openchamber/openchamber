@@ -176,12 +176,13 @@ function SecretField(props: { directory: string; name: string; webhook: WebhookV
   const editing = signal(false);
 
   const save = async () => {
+    const { actions, directory, name } = props;
     saving.set(true);
     try {
-      await props.actions.setWebhookSecret?.({ directory: props.directory, name: props.name, secret: draft().trim() });
+      await actions.setWebhookSecret?.({ directory, name, secret: draft().trim() });
       draft.set("");
       editing.set(false);
-      await props.actions.reloadSavedWorkflows?.(props.directory);
+      await actions.reloadSavedWorkflows?.(directory);
     } catch (error) {
       toast.error(t("workflows.panel.webhook.secretFailed"), { description: error instanceof Error ? error.message : undefined });
     } finally {
@@ -297,8 +298,9 @@ export function SavedWorkflowWebhook(props: SavedWorkflowWebhookProps) {
   const busy = signal(false);
 
   const rotate = async (webhook: WebhookView) => {
+    const { directory, name, rotateWebhook, reloadSavedWorkflows } = props;
     const confirmed = await confirm({
-      title: t("workflows.panel.webhook.rotateTitle", { name: props.name }),
+      title: t("workflows.panel.webhook.rotateTitle", { name }),
       message: webhook.github
         ? t("workflows.panel.webhook.rotateMessageGitHub", { repository: webhook.github })
         : t("workflows.panel.webhook.rotateMessage"),
@@ -307,9 +309,9 @@ export function SavedWorkflowWebhook(props: SavedWorkflowWebhookProps) {
     if (!confirmed) return;
     busy.set(true);
     try {
-      const result = await props.rotateWebhook?.({ directory: props.directory, name: props.name });
+      const result = await rotateWebhook?.({ directory, name });
       if (result?.githubError) toast.error(t("workflows.panel.webhook.githubFailed"), { description: result.githubError });
-      await props.reloadSavedWorkflows?.(props.directory);
+      await reloadSavedWorkflows?.(directory);
     } catch (error) {
       toast.error(t("workflows.panel.webhook.rotateFailed"), { description: error instanceof Error ? error.message : undefined });
     } finally {
@@ -318,11 +320,12 @@ export function SavedWorkflowWebhook(props: SavedWorkflowWebhookProps) {
   };
 
   const register = async () => {
+    const { directory, name, registerWebhookOnGitHub, reloadSavedWorkflows } = props;
     busy.set(true);
     try {
-      const registered = await props.registerWebhookOnGitHub?.({ directory: props.directory, name: props.name });
+      const registered = await registerWebhookOnGitHub?.({ directory, name });
       if (registered) toast.success(t("workflows.panel.webhook.githubDone", { repository: registered.repository }));
-      await props.reloadSavedWorkflows?.(props.directory);
+      await reloadSavedWorkflows?.(directory);
     } catch (error) {
       toast.error(t("workflows.panel.webhook.githubFailed"), { description: error instanceof Error ? error.message : undefined });
     } finally {

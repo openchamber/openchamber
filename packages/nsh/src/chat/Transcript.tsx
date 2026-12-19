@@ -555,7 +555,7 @@ export function Transcript(props: {
               directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} />}</If>
             <If when={asTool(row())}>{(r) => (
               <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
-                sessionID={() => store.session()?.id ?? ""} openSession={props.openSession} onToggle={() => toggle(r(), () => store.toggle(r()))} />
+                sessionID={() => store.session()?.id ?? ""} onToggle={() => toggle(r(), () => store.toggle(r()))} />
             )}</If>
             <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
             <If when={asText(row())}>{(r) => <TextRow row={r} phone={props.phone} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}

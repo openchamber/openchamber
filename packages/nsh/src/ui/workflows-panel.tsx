@@ -26,6 +26,7 @@ import { WorkflowRunView } from "./workflow-run-view";
 import type { WorkflowRunViewProps } from "./workflow-run-view";
 import { WorkflowsNavigator } from "./workflows-navigator";
 import { WorkflowsEmptyState, WorkflowsEnableState } from "./workflows-start-screens";
+import type { WorkflowsEnableStateProps } from "./workflows-start-screens";
 
 type PanelActions = {
   select: (selectionKey: string, runId: string) => void;
@@ -38,6 +39,7 @@ type PanelActions = {
 export type WorkflowsPanelProps = {
   directory: string | null;
   shown?: boolean;
+  enableProps?: Omit<WorkflowsEnableStateProps, "testID">;
   isMobile?: boolean;
   sessionId?: string | null;
   savedDirectory?: string | null;
@@ -299,5 +301,9 @@ export function WorkflowsPanel(props: WorkflowsPanelProps) {
   const shown = select(useUIStore, selectWorkflowsShown);
   return () => props.shown ?? shown()
     ? <WorkflowsPanelBody {...props} />
-    : <View testID={props.testID} class="h-full min-h-0"><WorkflowsEnableState /></View>;
+    : <View testID={props.testID} class="h-full min-h-0"><WorkflowsEnableState
+      allowedByPolicy={props.enableProps?.allowedByPolicy}
+      updateDesktopSettings={props.enableProps?.updateDesktopSettings}
+      setAgentWorkflowToolEnabled={props.enableProps?.setAgentWorkflowToolEnabled}
+    /></View>;
 }

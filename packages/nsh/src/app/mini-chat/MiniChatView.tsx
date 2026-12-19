@@ -12,6 +12,7 @@ import { ChatColumn } from "../chat/ChatColumn";
 import { sessionSwitcherSources, switcherNative } from "../session-switcher";
 import type { SwitcherNative } from "../session-switcher";
 import type { ChatComposerInput } from "../chat/ChatColumn";
+import { ChildOpensHere } from "../surfaces/open-child";
 import { findSession, isChatContext, resolveSessionPlace, samePlace, UNAVAILABLE_AFTER_MS } from "./mini-chat-data";
 import type { MiniChatData } from "./mini-chat-data";
 
@@ -107,14 +108,16 @@ export function MiniChatView(props: MiniChatViewProps & { data: MiniChatData }) 
           onSelectSession: (id) => sessionId.set(id),
         }}
         body={(
-          <ChatColumn
-            data={data}
-            testID={part(props.testID, "chat")}
-            sessionId={sessionId()}
-            directory={directory()}
-            openSession={(id) => sessionId.set(id)}
-            renderComposer={props.renderComposer}
-          />
+          <ChildOpensHere.Provider value={(id) => sessionId.set(id)}>
+            <ChatColumn
+              data={data}
+              testID={part(props.testID, "chat")}
+              sessionId={sessionId()}
+              directory={directory()}
+              openSession={(id) => sessionId.set(id)}
+              renderComposer={props.renderComposer}
+            />
+          </ChildOpensHere.Provider>
         )}
       />
     </View>

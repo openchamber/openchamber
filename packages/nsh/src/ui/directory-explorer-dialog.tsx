@@ -518,22 +518,25 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
   const finalizeSelection = async (target: string) => {
     const capturedRuntime = getRuntimeKey();
     if (isConfirming()) return;
-    if (isCloneMode() && (!canSubmitClone() || cloneController)) return;
-    const selectionToAdd = isCloneMode() ? [] : selectedPaths().filter((path) => Boolean(normalizeDirectoryPath(path)) && !addedProjectOf(path));
+    const clone = isCloneMode();
+    if (clone && (!canSubmitClone() || cloneController)) return;
+    const selectionToAdd = clone ? [] : selectedPaths().filter((path) => Boolean(normalizeDirectoryPath(path)) && !addedProjectOf(path));
     if (selectionToAdd.length === 0 && (!target || addedProjectOf(target))) return;
     let selectedTarget = target;
     let setupRequired = false;
     const store = snapshot(useProjectsStore);
+    const shouldCreateSelection = !clone && shouldCreateTarget() && normalizeDirectoryPath(target) === normalizeDirectoryPath(targetPath());
+    const [repository, identity] = [existingRepository(), selectedGitIdentity()];
+    const bindIdentity = !clone && identityChosen() ? props.applyIdentityToRepository : undefined;
 
     isAddingProject.set(true);
     try {
       const normalized = normalizeDirectoryPath(target);
-      if (selectionToAdd.length === 0 && !isCloneMode() && normalized && !realPaths().has(normalized)) {
+      if (selectionToAdd.length === 0 && !clone && normalized && !realPaths().has(normalized)) {
         const realPath = normalizeDirectoryPath((await opencodeClient.getDirectoryRealPaths([target])).get(target));
         if (realPath && addedProjectsByPath().has(realPath)) return;
       }
-      const shouldCreateSelection = !isCloneMode() && shouldCreateTarget() && normalizeDirectoryPath(target) === normalizeDirectoryPath(targetPath());
-      if (isCloneMode()) {
+      if (clone) {
         const remoteUrl = cloneRemoteUrl().trim();
         if (!remoteUrl) {
           toast.error(t("directoryExplorerDialog.toast.cloneUrlRequired"));
@@ -546,7 +549,6 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
         if (!recovery) return;
         const controller = new AbortController();
         cloneController = controller;
-        const identity = selectedGitIdentity();
         const result = await run({
           remoteUrl,
           destinationPath: target,
@@ -574,14 +576,9 @@ export function DirectoryExplorerDialog(props: DirectoryExplorerDialogProps) {
       }
       if (capturedRuntime !== getRuntimeKey()) return;
       const project = await store.addProject(selectedTarget);
-      if (!project) {
-        failedToAdd();
-        return;
-      }
-      const repository = existingRepository();
-      const identity = selectedGitIdentity();
-      if (!isCloneMode() && identityChosen() && identity && repository && repository.directory === selectedTarget && props.applyIdentityToRepository) {
-        const outcome = await props.applyIdentityToRepository({
+      if (!project) return failedToAdd();
+      if (bindIdentity && identity && repository && repository.directory === selectedTarget) {
+        const outcome = await bindIdentity({
           directory: project.path,
           remoteName: repository.primaryRemote?.name ?? null,
           identity,

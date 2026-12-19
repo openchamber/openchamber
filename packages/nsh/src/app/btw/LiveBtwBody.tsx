@@ -1,22 +1,20 @@
-import { cleanup, computed, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, signal, Text, untracked, View, windowSize } from "nsh";
+import type { JSX } from "nsh";
 import { Data } from "openchamber-native";
 
 import type { LastMessageState } from "@/components/chat/sessionErrorNoticeState";
 
 import { t } from "../../lib/i18n";
 import { Transcript } from "../../chat/Transcript";
-import { createTranscriptStore, type TranscriptStore } from "../../stores/transcript";
+import type { TranscriptStore } from "../../stores/transcript";
 import { FormCard } from "../../ui/form-card";
 import { Icon } from "../../ui/icon";
 import { PauseClock } from "../../ui/pause-clock";
 import { PermissionCard } from "../../ui/permission-card";
 import { SessionErrorNotice } from "../../ui/session-error-notice";
-import { effect } from "nsh";
 import { Spinner } from "../../ui/spinner";
 import { createBtwRequests, type BtwRequestCards } from "./btw-requests";
-import { btwTranscriptSource } from "./btw-state";
-
-const sideRevision = await Data.sideForms();
+import { claimSideSession, createSideTranscript } from "./side-session";
 
 const BODY_MAX = 520;
 const BODY_SHARE_OF_WINDOW = 0.55;
@@ -27,47 +25,28 @@ const BODY_SHARE_OF_WINDOW = 0.55;
  * its permission requests and forms come from `createBtwRequests`.
  */
 export function LiveBtwBody(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; testID?: string }) {
-  Data.followSide(props.sessionId);
-  const source = btwTranscriptSource(props.boundaryMessageID);
-  const store = createTranscriptStore({
-    ...source,
-    open: () => {
-      const opened = source.open();
-      // The old fork may still be open until the queued follow command reaches the native store.
-      if (opened.id !== props.sessionId) throw new Error("Waiting for the selected fork");
-      return opened;
-    },
-  });
-  // The native follow command can reach the data layer after the initial render.
-  // Its revision changes once the side session is available to open.
-  let opened = false;
-  effect(() => {
-    sideRevision();
-    if (opened) return;
-    untracked(() => {
-      try {
-        store.load();
-        opened = true;
-      } catch (error) {
-        console.warn("[btw] the fork's transcript did not open", error);
-      }
-    });
-  });
-  cleanup(() => {
-    store.dispose();
-    Data.closeSide();
-  });
+  const holds = claimSideSession(props.sessionId);
+  return () => holds() ? untracked(() => <SideMessages {...props} />) : null;
+}
+
+export function SideMessages(props: { sessionId: string; directory: string; boundaryMessageID: string | null; working: boolean; fill?: boolean; filePanelDirectory?: () => string; bar?: (busy: () => boolean) => JSX.Element; testID?: string }) {
+  const store = createSideTranscript(props.sessionId, props.boundaryMessageID);
   const requests = createBtwRequests(props.sessionId, props.directory);
   return (
-    <BtwMessages
-      testID={props.testID}
-      store={store}
-      requests={requests}
-      sessionId={props.sessionId}
-      directory={props.directory}
-      working={props.working}
-      refetch={async () => Data.followSide(props.sessionId)}
-    />
+    <>
+      <BtwMessages
+        testID={props.testID}
+        store={store}
+        requests={requests}
+        sessionId={props.sessionId}
+        directory={props.directory}
+        working={props.working}
+        fill={props.fill}
+        filePanelDirectory={props.filePanelDirectory}
+        refetch={async () => Data.followSide(props.sessionId)}
+      />
+      {props.bar?.(store.busy)}
+    </>
   );
 }
 
@@ -75,7 +54,8 @@ export function LiveBtwBody(props: { sessionId: string; directory: string; bound
  * React's BtwMessages: the fork's rows in a `Transcript`, at most `min(55vh, 520px)` tall and as
  * tall as its content below that, with React's list footer (the form and permission cards, the
  * error notice, the working row) as the list's own footer, so it scrolls with the rows and a tall
- * form's actions stay reachable. Until a row arrives it shows React's loading line.
+ * form's actions stay reachable. Until a row arrives it shows React's loading line. With `fill` it
+ * takes its host's height instead: a session's chat tab in the context panel.
  */
 export function BtwMessages(props: {
   store: TranscriptStore;
@@ -84,6 +64,8 @@ export function BtwMessages(props: {
   directory: string;
   working: boolean;
   refetch: () => Promise<void>;
+  fill?: boolean;
+  filePanelDirectory?: () => string;
   testID?: string;
 }) {
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
@@ -144,21 +126,22 @@ export function BtwMessages(props: {
   // Each branch is made untracked: the transcript reads its store as it is made, and those reads
   // must not make this branch again (only `empty` switches it).
   return () => empty() ? untracked(() => (
-    <View testID={part("loading")} class="flex-row items-center gap-2 px-4 py-4 text-muted-foreground">
+    <View testID={part("loading")} class={`flex-row items-center gap-2 px-4 py-4 text-muted-foreground ${props.fill ? "flex-1 justify-center" : ""}`}>
       <Icon name="loader-4" class="size-4 animate-spin" />
-      <Text class="text-sm">{t("chat.btw.loading")}</Text>
+      {props.fill ? null : <Text class="text-sm">{t("chat.btw.loading")}</Text>}
     </View>
   )) : untracked(() => (
-    <View testID={part("body")} class="relative w-full flex-col overflow-hidden px-3 py-1" style={{ height: height() }}>
+    <View testID={part("body")} class={`relative w-full flex-col overflow-hidden ${props.fill ? "min-h-0 flex-1" : "px-3 py-1"}`} style={{ height: props.fill ? undefined : height() }}>
       <Transcript
         store={store}
         testID={part("transcript")}
-        topInset={0}
+        topInset={props.fill ? 48 : 0}
         tailReserve={0}
-        gutter="px-0"
+        gutter={props.fill ? "px-4" : "px-0"}
         rowClass=""
         footer={footer}
         pinEnd
+        filePanelDirectory={props.filePanelDirectory}
         onContentHeight={contentHeight.set}
       />
     </View>

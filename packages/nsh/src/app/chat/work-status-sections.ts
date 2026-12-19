@@ -42,7 +42,7 @@ import { clearSessionGoal, setSessionGoal, setSessionGoalStatus } from "../goals
 import { observeGoalObjective } from "../goals/goal-objective";
 import { observeGoalCheckAvailable } from "../goals/goal-state";
 import { forgetHistoryWindow, readHistoryWindow } from "./history-window";
-import { openChildInMainChat } from "../surfaces/open-child";
+import { ChildOpensHere, openChildSession as openChild } from "../surfaces/open-child";
 
 export type WorkStatusSectionInputs = NonNullable<WorkStatusSectionListProps["sections"]>;
 export type SessionRecord = { info: Message; parts: Part[] };
@@ -153,8 +153,10 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
 
   const projectLabel = useHook(() => useSessionProjectLabel(scope.sessionId(), scope.directory()));
   const subagentRows = useHook(() => useSubagentRows(scope.sessionId(), scope.directory()));
-  const openChildSession = (childId: string, _label: string, childDirectory?: string) => {
-    openChildInMainChat(scope.directory(), childId, childDirectory);
+  const opensHere = ChildOpensHere();
+  const openChildSession = (childId: string, label: string, childDirectory?: string) => {
+    if (opensHere) opensHere(childId);
+    else openChild(scope.directory(), childId, label, childDirectory);
   };
   const todos = useHook(() => {
     useLoadSessionTodos(scope.sessionId(), scope.directory(), scope.visible());

@@ -39,6 +39,7 @@ import { ReceivedPagesSurface, SubagentsSurface, WorkflowsSurface } from "../sur
 import { guestTabsOf, keptGuestPanes, seenGuestTabs } from "./guest-panes";
 import { BrowserPanel } from "../browser";
 import { RegisterFileTabClose, type CloseFileTabs } from "../files/tab-close";
+import { ChatSurface } from "./chat-surface";
 import { modeLabel, modeTabs, tabTexts } from "./panel-state";
 import { ContextSurface, NotesSurface } from "./surfaces";
 import { BrowserTabIcon, browserFaviconFor, ChatTabIcon, GuestTabIcon, TrackerTabIcon } from "./tab-icons";
@@ -218,9 +219,19 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       visible: () => isOpen() && activeTab()?.mode === "walkthrough",
     }));
   };
+  const chatTab = memo(() => {
+    const tab = activeTab();
+    const sessionId = tab?.mode === "chat" ? getSessionIDFromDedupeKey(tab.dedupeKey) : null;
+    return sessionId ? { sessionId, directory: tab?.targetDirectory ?? directory() } : null;
+  }, (a, b) => a?.sessionId === b?.sessionId && a?.directory === b?.directory);
+  const chatContent = () => {
+    const chat = chatTab();
+    return chat ? untracked(() => <ChatSurface sessionId={chat.sessionId} directory={chat.directory} panelDirectory={directory} testID={props.testID ? `${props.testID}-chat` : undefined} />) : undefined;
+  };
   const retainedContent = () => {
     const tab = activeTab();
     switch (tab?.mode) {
+      case "chat": return chatContent();
       case "diff": return diffContent(tab.id, tab);
       case "walkthrough": return walkthroughContent();
       case "git": return props.git;

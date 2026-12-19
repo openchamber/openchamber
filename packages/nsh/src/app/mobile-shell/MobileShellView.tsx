@@ -45,6 +45,7 @@ import { ThemeBackdrop } from "../../ui/theme-backdrop";
 import { MultirunScreen } from "../multirun/MultirunScreen";
 import { SettingsApp } from "../settings";
 import type { SettingsPageRegistry } from "../settings/registry";
+import { WorkflowsSurface } from "../surfaces/workflows";
 import { syncGuestScope } from "../shell/guest-scope";
 import { OverviewHost } from "../shell/overview";
 import type { DraftOptions } from "../sidebar/actions";
@@ -251,6 +252,7 @@ export function MobileShellView(props: MobileShellViewProps) {
       directory={props.workspaceDirectory === undefined ? props.directory : props.workspaceDirectory} onOpenSession={props.onSelectSession}
       filesProps={{ files: props.workspaceFiles, draftSpace: props.workspaceDraftSpace, renderEditor: props.renderWorkspaceEditor }}
       renderChanges={props.renderWorkspaceChanges} renderTerminal={props.renderWorkspaceTerminal}
+      workflowsProps={{ renderPanel: ({ directory, onLeave }) => <WorkflowsSurface directory={directory()} onLeave={onLeave} /> }}
       guestTabs={guestTabs()} clearGuestBadge={(guestId) => snapshot(useGuestBadgeStore).clearBadge(guestId)}
       notesProps={knowledge()}
       statusProps={{ sessionId: props.sessionId, directory: props.directory }} /></ErrorBoundary>;

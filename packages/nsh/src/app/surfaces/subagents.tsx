@@ -15,7 +15,7 @@ import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { SubagentsPanel } from "../../ui/subagents-panel";
 import type { SubagentPanelDetails } from "../../ui/subagents-panel";
-import { openChildInMainChat } from "./open-child";
+import { openChildSession } from "./open-child";
 import type { SurfaceProps } from "./types";
 
 const NO_FORMS: FormRequest[] = [];
@@ -56,7 +56,7 @@ export function SubagentsSurface(props: SurfaceProps) {
       directory={props.directory}
       rows={rows()}
       detailsBySession={details()}
-      openChildSession={(childId: string, _label: string, childDirectory?: string) => openChildInMainChat(props.directory, childId, childDirectory)}
+      openChildSession={(childId: string, label: string, childDirectory?: string) => openChildSession(props.directory, childId, label, childDirectory)}
       rowPresentation={{
         subagentRowLook,
         subagentElapsedMs,
