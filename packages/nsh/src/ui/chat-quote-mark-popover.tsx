@@ -18,6 +18,7 @@ const PLACE_BELOW_THRESHOLD_PX = 140;
 const MAX_FIELD_HEIGHT_PX = 160;
 
 const ACTION_CLASS = "size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-interactive-hover hover:text-foreground";
+const DICTATION_BUTTON_CLASS = "size-8 shrink-0 items-center justify-center rounded-full hover:bg-interactive-hover focus-visible:bg-interactive-hover";
 const GLASS = `relative bg-oc-glass-popover text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW}`;
 
 export type QuoteAnchorRect = { left: number; top: number; width: number; height: number; bottom: number };
@@ -89,7 +90,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
               panelKey={fieldKey}
               showFailureToast={false}
               onTranscript={(text: string) => draft.set(appendInlineText(draft(), text))}
-              buttonClassName="rounded-full focus-visible:bg-interactive-hover"
+              buttonClassName={DICTATION_BUTTON_CLASS}
             />
           </View>
         ) : null}
@@ -111,7 +112,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
           )}
           style={{ maxHeight: MAX_FIELD_HEIGHT_PX }}
         />
-        <View class="mb-0.5 flex-row items-center gap-1 self-end">
+        <View class="mb-0.5 flex-row items-center gap-2 self-end">
           {props.emojiPicker ?? null}
           {dictating() ? null : (
             <InlineDictationButton
@@ -119,7 +120,7 @@ export function ChatQuoteMarkPopover(props: ChatQuoteMarkPopoverProps) {
               panelKey={fieldKey}
               showFailureToast={false}
               onTranscript={(text: string) => draft.set(appendInlineText(draft(), text))}
-              buttonClassName="rounded-full focus-visible:bg-interactive-hover"
+              buttonClassName={DICTATION_BUTTON_CLASS}
             />
           )}
           <Tooltip content={<Text>{t("chat.textSelection.comment.save")}</Text>}>
