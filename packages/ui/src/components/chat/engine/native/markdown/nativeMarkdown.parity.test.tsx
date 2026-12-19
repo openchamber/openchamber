@@ -415,11 +415,12 @@ test('a tapped file link on the phone looks up its short path only after the tap
   window.__OPENCHAMBER_SURFACE__ = 'mobile';
   const view = new Native.NativeMarkdownView({ messageId: 'tapped-link', directory, theme }, hub);
   const fetched = spyOn(globalThis, 'fetch');
-  const fileRequests = () => fetched.mock.calls.map(([request]) => String(request instanceof Request ? request.url : request)).filter((url) => /\/api\/fs\/(?:stat|find-by-name)/.test(url));
+  let earlierCalls = 0;
+  const fileRequests = () => fetched.mock.calls.slice(earlierCalls).map(([request]) => String(request instanceof Request ? request.url : request)).filter((url) => /\/api\/fs\/(?:stat|find-by-name)/.test(url));
   try {
     nativeHost.replaceChildren(view.element);
     useUIStore.setState({ pendingFileFocusPath: null });
-    fetched.mockClear();
+    earlierCalls = fetched.mock.calls.length;
     await act(async () => {
       portals.render(<Providers><IslandHost hub={hub} /></Providers>);
       view.update('Read [intro](scripts/intro.md) first.', false);
