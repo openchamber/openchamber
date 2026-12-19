@@ -132,7 +132,7 @@ It is already a dependency, but importing it into the chat's eager graph adds 87
 
 ## Ownership
 
-`nativeNotifications.ts` removes the Android and iOS apps' delivered banners for sessions the user has seen, without waiting for the server's clearing push. The desktop shell clears its own through Electron IPC (`desktop.ts`); a browser has no delivered list. `notification-store.ts` checks `nativeSessionBannersAvailable` before it computes any session ids, so web, desktop, VS Code and hosted mobile do no native-only work.
+`nativeNotifications.ts` removes the Android and iOS apps' delivered banners for sessions the user has seen, without waiting for the server's clearing push. The desktop shell clears its own through Electron IPC (`macDesktop.ts`); a browser has no delivered list. `notification-store.ts` checks `nativeSessionBannersAvailable` before it computes any session ids, so web, desktop, VS Code and hosted mobile do no native-only work.
 
 ## Invariants
 
@@ -342,3 +342,7 @@ A connect link may carry request headers for an instance behind an auth proxy (`
 `desktopRuntime.ts` reads Electron shell identity and the native alpha-channel
 capability from the preload globals. Shared theme rendering uses that capability
 without importing desktop settings or transport code.
+
+`macDesktop.ts` owns the calls only the macOS shell answers: clearing a
+session's delivered notifications and the check behind the titlebar height
+report.
