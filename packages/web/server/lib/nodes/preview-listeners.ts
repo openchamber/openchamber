@@ -7,7 +7,6 @@ import { isLoopbackHostHeader } from '../security/client-address.js';
 import { DEV_TUNNEL_PATH } from '../upstreams/sockets.js';
 import type { SocketTarget, UpstreamSocket } from './upstream-socket.js';
 
-export const PREVIEW_HOSTNAME = 'openchamber-preview.localhost';
 export const PREVIEW_IDLE_MS = 60_000;
 
 const FORWARDING_HEADERS = new Set(['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip']);
