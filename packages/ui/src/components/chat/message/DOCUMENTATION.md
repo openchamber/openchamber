@@ -272,6 +272,15 @@ The editor mounts and focuses inside the tap's synchronous call stack because
 iOS raises the soft keyboard only during that gesture. The visible composer's
 scope is captured at the same time so later target changes cannot retarget it.
 
+### Why rendered diff quotes use the selection's text
+
+A browser can expose a collapsed document range for text selected inside the
+diff's shadow root. The actual shadow range identifies the diff, and the
+browser's selected text supplies its line breaks and indentation. WebKit and
+Firefox have no `ShadowRoot.getSelection()`, so the shadow range comes from the
+document selection's composed range there. When neither exposes it, the collapsed range
+still points at the diff and the selected text is quoted as is.
+
 ### Why quote capture waits for commenting and not every selection change
 
 Anchoring reads the full message text. Capturing when the user commits to a

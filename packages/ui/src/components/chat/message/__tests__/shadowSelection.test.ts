@@ -80,6 +80,37 @@ describe('resolveShadowSelectionRange', () => {
     expect(resolveShadowSelectionRange(documentRange, 'line one')).toBeNull();
   });
 
+  // The engines without `ShadowRoot.getSelection()`: the argument each one reads.
+  const composedRangeReaders = {
+    'the root, throwing on options': (argument: ShadowRoot | { shadowRoots: ShadowRoot[] }) => {
+      if ('shadowRoots' in argument) throw new TypeError('not a ShadowRoot');
+      return argument;
+    },
+    'only the options': (argument: ShadowRoot | { shadowRoots: ShadowRoot[] }) => (
+      'shadowRoots' in argument ? argument.shadowRoots[0] : undefined
+    ),
+  };
+
+  for (const [name, readRoot] of Object.entries(composedRangeReaders)) {
+    test(`recovers the selection from a composed range when the browser reads ${name}`, () => {
+      const { shadow, range, documentRange } = stageShadowSelection('line one');
+      Object.defineProperty(shadow, 'getSelection', { value: undefined });
+      let selected = range;
+      Object.defineProperty(document.getSelection(), 'getComposedRanges', {
+        value: (argument: ShadowRoot | { shadowRoots: ShadowRoot[] }) => (
+          [readRoot(argument) === selected.startContainer.getRootNode() ? selected : documentRange]
+        ),
+      });
+
+      const resolved = resolveShadowSelectionRange(documentRange, 'line one');
+      expect(resolved?.startContainer).toBe(range.startContainer);
+      expect(resolved?.toString()).toBe('line one');
+
+      selected = stageShadowSelection('line one').range;
+      expect(resolveShadowSelectionRange(documentRange, 'line one')).toBeNull();
+    });
+  }
+
   test('leaves an ordinary text selection alone', () => {
     const paragraph = document.createElement('p');
     paragraph.textContent = 'plain message text';
