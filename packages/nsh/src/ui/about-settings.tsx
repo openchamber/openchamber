@@ -291,7 +291,7 @@ export function AboutSettings(props: AboutSettingsProps) {
             </View>
             <InstanceServiceUrls info={props.instanceServiceUrls} openExternalUrl={external} />
           </View>
-          {channelControl ? <View class="items-center">{channelControl}</View> : null}
+          {channelControl ? <View class="flex-row justify-center">{channelControl}</View> : null}
           <View class="flex-row justify-center">
             {!current.available && !current.error ? checkButton : null}
             {offer ? <Button testID={part("update")} size="sm" variant="default" disabled={needsNewerCode(current.info)} onPress={() => updateOpen.set(true)}>
