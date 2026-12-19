@@ -13,6 +13,7 @@ import { toggleSessionWork } from './sessionWorkToggle';
 type SessionRowWorkInput = {
   node: SessionNode;
   ownsWork: boolean;
+  pinnedWithWorktree: boolean;
   archivedBucket: boolean;
   groupDirectory: string | null | undefined;
   pinnedSessionIds: Set<string>;
@@ -23,6 +24,7 @@ type SessionRowWorkInput = {
 export function useSessionRowWork({
   node,
   ownsWork,
+  pinnedWithWorktree,
   archivedBucket,
   groupDirectory,
   pinnedSessionIds,
@@ -36,7 +38,7 @@ export function useSessionRowWork({
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const ownsTrackableWork = sessionWorkEnabled && ownsWork && !archivedBucket && !node.session.parentID && !isChatDirectoryPath(node.session.directory);
   const pinBlocksWork = ownsTrackableWork && !pinnedInWork
-    && isSessionPinned(pinnedSessionIds, normalizePath(node.session.directory ?? null) ?? normalizePath(groupDirectory ?? null), node.session.id);
+    && (pinnedWithWorktree || isSessionPinned(pinnedSessionIds, normalizePath(node.session.directory ?? null) ?? normalizePath(groupDirectory ?? null), node.session.id));
   const canTrackWork = ownsTrackableWork && !pinBlocksWork;
   const workSessionsInWork = React.useMemo(
     () => (canTrackWork ? collectSessionWorkInWork(node) : []),

@@ -5,6 +5,7 @@ import type { SessionNodeItemProps } from './SessionNodeItem';
 import type { RowPlace, SessionNode } from '../types';
 import { listedChildren } from '../listedChildren';
 import type { SessionSidebarRenderContext } from '../sessionSidebarRowModel';
+import { isSameWorktreePin } from './sessionNodeItemMemo';
 import type { SessionNodeRenderExtras } from './sessionNodeItemUtils';
 import { useSessionActions } from './useSessionActions';
 import { collectParentIdDescendantIds } from './sessionSubtreeActions';
@@ -39,6 +40,7 @@ type SessionTreeItemRenderProps = Context & Pick<SessionNodeItemProps,
   | 'openSidebarMenuKey'
   | 'mobileVariant'
   | 'alwaysShowActions'
+  | 'worktreePin'
 > & {
   node: SessionNode;
   pinnedSessionIds: Set<string>;
@@ -67,6 +69,7 @@ function SessionTreeItemComponent({
   node,
   depth = 0,
   ownsWork = true,
+  worktreePin,
   groupDirectory,
   projectId,
   folderOwnerKey,
@@ -172,6 +175,7 @@ function SessionTreeItemComponent({
       node={node}
       depth={depth}
       ownsWork={ownsWork}
+      worktreePin={worktreePin}
       groupDirectory={groupDirectory}
       projectId={projectId}
       folderOwnerKey={folderOwnerKey}
@@ -256,6 +260,7 @@ const areSessionTreeItemPropsEqual = (prev: SessionTreeItemProps, next: SessionT
   if ((prev.secondaryMeta?.branchLabel ?? null) !== (next.secondaryMeta?.branchLabel ?? null)) return false;
   if ((prev.secondaryMeta?.machineName ?? null) !== (next.secondaryMeta?.machineName ?? null)) return false;
   if ((prev.secondaryMeta?.place ?? null) !== (next.secondaryMeta?.place ?? null)) return false;
+  if (!isSameWorktreePin(prev.worktreePin, next.worktreePin)) return false;
   const scalarKeys = [
     'depth', 'ownsWork', 'groupDirectory', 'projectId', 'folderOwnerKey', 'ownerProjectId', 'selectionScopeKey', 'archivedBucket',
     'renderContext', 'detailed', 'repeat', 'rowKey', 'dragKey', 'renderChildren',

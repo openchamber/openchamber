@@ -205,6 +205,7 @@ export const sidebarSectionReadsLiveState = (filter: SidebarSectionFilter): bool
 
 export type SidebarWorkFacts = {
   kind: Exclude<SidebarSectionKind, 'scheduled' | 'lead'>;
+  inWorktree: boolean;
   lead: boolean;
   scheduled: boolean;
   projectId: string | null;
@@ -269,7 +270,7 @@ const matchesLink = (link: SidebarSectionLink, facts: SidebarWorkFacts): boolean
 const matchesKind = (kind: SidebarSectionKind, facts: SidebarWorkFacts): boolean => {
   if (kind === 'scheduled') return facts.scheduled;
   if (kind === 'lead') return facts.lead;
-  return kind === facts.kind;
+  return kind === facts.kind || (kind === 'worktree' && facts.inWorktree);
 };
 
 export const matchesSidebarSectionFilter = (filter: SidebarSectionFilter, facts: SidebarWorkFacts, now: number): boolean => {

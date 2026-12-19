@@ -98,7 +98,8 @@ const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext) => {
 
 export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext): SidebarWorkFacts => {
   const { all, top } = collectWorkSessions(ref, context);
-  const worktree = ref.kind === 'group' ? ref.group.worktree : null;
+  const group = ref.kind === 'group' ? ref.group : ref.originGroup;
+  const worktree = group?.worktree;
   const root = ref.kind === 'session' ? context.sessionById.get(ref.rootSessionId) ?? null : null;
   const machinePlan = ref.projectId === null ? undefined : context.machinePlans?.get(ref.projectId);
   const workNode = nodeIdOfLocation(root?.directory ?? (ref.kind === 'group' ? ref.group.directory : null));
@@ -116,13 +117,14 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
   if (ref.kind === 'group') kind = ref.group.space ? 'space' : 'worktree';
   else if (context.runKeyBySessionId.has(ref.rootSessionId)) kind = 'run';
   const pins = new Set<string>();
-  if (worktree?.pinnedAt !== undefined) pins.add(worktree.pinList ?? DEFAULT_PIN_LIST);
+  if (worktree?.pinnedAt !== undefined && (!root || recordFacts(root).pin === null)) pins.add(worktree.pinList ?? DEFAULT_PIN_LIST);
   const pinnedRecords = ref.kind === 'group' ? topFacts : [root].flatMap((session) => (session ? [recordFacts(session)] : []));
   for (const facts of pinnedRecords) {
     if (facts.pin !== null) pins.add(facts.pin);
   }
   return {
     kind,
+    inWorktree: kind === 'worktree' || (ref.kind === 'session' && ref.originGroup !== undefined),
     lead: topFacts.some((facts) => facts.lead),
     scheduled: topFacts.some((facts) => facts.scheduled),
     projectId: ref.projectId,
@@ -144,7 +146,7 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
     lastActivityAt: all.reduce((latest, session) => Math.max(latest, session.time.updated), 0),
     texts: [
       ...top.map((session) => session.title ?? ''),
-      ...(ref.kind === 'group' ? [ref.group.label, ref.group.branch ?? ''] : []),
+      ...(group ? [group.label, group.branch ?? ''] : []),
     ],
   };
 };

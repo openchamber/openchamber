@@ -60,7 +60,7 @@ import { MobileSessionGoalGlyph, MobileSessionPendingBadgeButtons, MobileSession
 import { MobileSessionRowActions, MobileSwipeActionsRow, ROW_ACTION_SLOT_WIDTH, ROW_ACTIONS_WIDTH } from '../MobileSessionSwipe';
 import { mobileSessionTitleClass } from '../mobileSessionTitle';
 import { usePendingRequests } from '../usePendingRequests';
-import { openMobileSession, renameMobileSession, runMobileSubtreeAction, selectMobileSession, toggleMobileSessionPin, toggleMobileSessionWork } from './mobileSessionActions';
+import { changeMobileWorktreePin, openMobileSession, renameMobileSession, runMobileSubtreeAction, selectMobileSession, toggleMobileSessionPin, toggleMobileSessionWork } from './mobileSessionActions';
 import type { MobileTreeGeometry } from './mobileSidebarGeometry';
 import { useMobileRowSwipe, useMobileSidebarActions, useMobileSidebarRowsStore } from './mobileSidebarState';
 import { MobileRowMenu } from './MobileRowMenu';
@@ -122,7 +122,7 @@ export const MobileSessionRow: React.FC<{
   const pinned = useSessionPinnedStore((state) => isSessionPinned(state.ids, directory || null, session.id));
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const ownsTrackableWork = sessionWorkEnabled && row.ownsWork && topLevel && !isChatDirectoryPath(directory);
-  const pinBlocksWork = ownsTrackableWork && pinned && !pinnedInWork;
+  const pinBlocksWork = ownsTrackableWork && (pinned || row.worktreePin !== undefined) && !pinnedInWork;
   const ownsWork = ownsTrackableWork && !pinBlocksWork;
   const sessionsInWork = React.useMemo(() => (ownsWork ? collectSessionWorkInWork(node) : []), [node, ownsWork]);
   const work = ownsWork
@@ -342,6 +342,12 @@ export const MobileSessionRow: React.FC<{
         <ContextMenuItem onClick={pin.onToggle}>
           <Icon name={pin.pinned ? 'unpin' : 'pushpin'} className="me-1 size-4" />
           {pin.pinned ? t('sessions.sidebar.session.menu.unpin') : t('sessions.sidebar.session.menu.pin')}
+        </ContextMenuItem>
+      ) : null}
+      {row.worktreePin ? (
+        <ContextMenuItem onClick={() => { if (row.worktreePin) changeMobileWorktreePin(row.worktreePin, t); }}>
+          <Icon name="unpin" className="me-1 size-4" />
+          {t('sessions.sidebar.work.menu.unpinWorktree')}
         </ContextMenuItem>
       ) : null}
       {work ? (

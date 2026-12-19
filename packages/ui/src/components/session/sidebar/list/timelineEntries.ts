@@ -2,7 +2,7 @@ import type { Session } from '@/lib/opencode/model';
 import type { SessionDraft } from '@/stores/useSessionDraftsStore';
 import type { SessionSidebarTimelineEntry, SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
 import { localDayStart, type TimelineActivity } from '../timelineDates';
-import { orderSidebarWorks, resolveWorkActivity, sessionWorkKey, type SidebarWorkIndex, type SidebarWorkRef, type WorktreeArchiveAnchors } from '../works/sidebarWorks';
+import { orderSidebarWorks, projectsSessionRows, resolveWorkActivity, sessionWorkKey, type SidebarWorkIndex, type SidebarWorkRef, type WorktreeArchiveAnchors } from '../works/sidebarWorks';
 
 const LEAD: TimelineActivity = { kind: 'lead' };
 const UNSTARTED: TimelineActivity = { kind: 'unstarted' };
@@ -13,10 +13,12 @@ export const buildTimelineEntries = ({
   archive,
   include,
   isExcluded,
+  sessionRows = false,
   isLiveSpace,
   orderValueOf,
   isPinned,
   rootDrafts,
+  sessionRowDrafts = [],
   toWorkEntries,
 }: {
   orderedSessions: readonly Session[];
@@ -24,18 +26,20 @@ export const buildTimelineEntries = ({
   archive: WorktreeArchiveAnchors;
   include: (session: Session) => boolean;
   isExcluded: (ref: SidebarWorkRef) => boolean;
+  sessionRows?: boolean;
   isLiveSpace: (ref: SidebarWorkRef) => boolean;
   orderValueOf: (session: Session) => number;
   isPinned: (session: Session) => boolean;
   rootDrafts: readonly { draft: SessionDraft; projectId: string }[];
+  sessionRowDrafts?: readonly SessionSidebarWorkEntry[];
   toWorkEntries: (refs: readonly SidebarWorkRef[]) => readonly SessionSidebarWorkEntry[];
 }): readonly SessionSidebarTimelineEntry[] => {
   const refs = orderSidebarWorks(orderedSessions, workIndex, include, archive.timelineAnchors).filter((ref) => !isExcluded(ref));
   const ordered = resolveWorkActivity({ orderedSessions, index: workIndex, include, orderValueOf, isPinned, archivedAt: archive.archivedAt });
   const activityByKey = new Map<string, TimelineActivity>(refs.map((ref) => [ref.key, ordered.get(ref.key) ?? UNSTARTED]));
   const seen = new Set(refs.map((ref) => ref.key));
-  const unstarted = workIndex.groupWorks.filter((ref) => !seen.has(ref.key) && !isExcluded(ref));
-  const isPinnedWorktree = (ref: SidebarWorkRef): boolean => ref.kind === 'group' && ref.group.worktree?.pinnedAt !== undefined;
+  const unstarted = workIndex.groupWorks.filter((ref) => !seen.has(ref.key) && !isExcluded(ref) && !projectsSessionRows(ref.group, sessionRows));
+  const isPinnedWorktree = (ref: SidebarWorkRef): boolean => (ref.kind === 'group' ? ref.group : ref.originGroup)?.worktree?.pinnedAt !== undefined;
   for (const ref of unstarted) activityByKey.set(ref.key, isLiveSpace(ref) ? LEAD : UNSTARTED);
   refs.unshift(...unstarted.filter(isLiveSpace));
   refs.push(...unstarted.filter((ref) => !isLiveSpace(ref)));
@@ -47,6 +51,7 @@ export const buildTimelineEntries = ({
   };
   const entries = [
     ...rootDrafts.map(({ draft, projectId }): SessionSidebarWorkEntry => ({ kind: 'draft', draft, projectId })),
+    ...sessionRowDrafts,
     ...toWorkEntries([...refs.filter(isPinnedWorktree), ...refs.filter((ref) => !isPinnedWorktree(ref))]),
   ].map(withActivity);
   return byDay(entries);

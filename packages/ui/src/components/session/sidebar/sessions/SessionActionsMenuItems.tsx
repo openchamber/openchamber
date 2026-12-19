@@ -60,7 +60,9 @@ import {
   type StartSessionWorktreeMenuLoadArgs,
   type StartSessionWorktreeMenuLoadResult,
 } from '../sessionWorktreeMenu';
+import type { WorktreePin } from '../types';
 import { normalizePath } from '../utils';
+import { saveWorktreePin } from '../works/worktreePin';
 import { getWorkFolderScope } from './sessionFolderIdentity';
 import { isSplitByComputer, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { machineCheckoutScopesOf as machineCheckoutScopesOfNodes } from '../list/machineProjects';
@@ -88,6 +90,7 @@ type SessionActionsMenuItemsProps = {
   slots: SessionMenuSlots;
   archived: boolean;
   pinned: boolean;
+  worktreePin?: WorktreePin;
   work: SessionMenuWork | null;
   projectId: string | null;
   currentWorktree: WorktreeMetadata | null;
@@ -110,6 +113,7 @@ export function SessionActionsMenuItems({
   slots,
   archived,
   pinned,
+  worktreePin,
   work,
   projectId,
   currentWorktree,
@@ -589,6 +593,18 @@ export function SessionActionsMenuItems({
             .catch(() => toast.error(t('sessions.sidebar.session.pin.unpinFailed')));
         }}
       />
+      {worktreePin ? (
+        <PinToMenu
+          slots={slots}
+          label={t('sessions.sidebar.work.menu.pinWorktreeTo')}
+          unpinLabel={t('sessions.sidebar.work.menu.unpinWorktree')}
+          current={worktreePin.list}
+          triggerClassName="[&>svg]:me-1"
+          itemClassName="[&>svg]:me-1"
+          onPin={(list) => { void saveWorktreePin(worktreePin.directory, true, list, t); }}
+          onUnpin={() => { void saveWorktreePin(worktreePin.directory, false, null, t); }}
+        />
+      ) : null}
       {directory && !archived && folders ? renderFolderMenu(folders, directory) : null}
       <SessionReadMenuItem sessionId={session.id} Item={Item} className="[&>svg]:me-1" iconClassName="me-1 h-4 w-4" showShortcut={!touch} />
       {canKeepWarm ? (

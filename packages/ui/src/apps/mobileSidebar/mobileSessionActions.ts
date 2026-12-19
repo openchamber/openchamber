@@ -13,6 +13,8 @@ import { setSessionPinList } from '@/sync/session-pins';
 import { getSessionPinList } from '@/lib/sessionPins';
 import { DEFAULT_PIN_LIST } from '@/lib/sidebarSections';
 import { requestPinTo } from '@/components/session/sidebar/sections/sectionActions';
+import type { WorktreePin } from '@/components/session/sidebar/types';
+import { saveWorktreePin } from '@/components/session/sidebar/works/worktreePin';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { nestedLineageProject } from '@/sync/session-admission';
 import { getSessionDirectory } from '../mobileSessionFields';
@@ -80,6 +82,16 @@ export const toggleMobileSessionPin = (session: Session, pinned: boolean, t: Tra
     current: pinned ? getSessionPinList(session) ?? DEFAULT_PIN_LIST : null,
     pin: (list) => { setSessionPinList(target, true, list).catch(() => toast.error(t('sessions.sidebar.session.pin.pinFailed'))); },
     unpin: () => { setSessionPinList(target, false, null).catch(() => toast.error(t('sessions.sidebar.session.pin.unpinFailed'))); },
+  });
+};
+
+export const changeMobileWorktreePin = (pin: WorktreePin, t: Translate): void => {
+  requestPinTo({
+    title: t('sessions.sidebar.work.menu.pinWorktreeTo'),
+    unpinLabel: t('sessions.sidebar.work.menu.unpinWorktree'),
+    current: pin.list,
+    pin: (list) => { void saveWorktreePin(pin.directory, true, list, t); },
+    unpin: () => { void saveWorktreePin(pin.directory, false, null, t); },
   });
 };
 
