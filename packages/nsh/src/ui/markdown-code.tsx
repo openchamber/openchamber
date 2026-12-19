@@ -179,7 +179,7 @@ function MarkdownCodeBlock(props: MarkdownCodeProps & { command: RenderedCommand
           style={{ direction: "ltr" }}
         >
           <View
-            class={`min-h-8 w-full flex-row items-center justify-between border-b border-border/70 py-1.5 ps-3 ${runButton ? "pe-[116px]" : "pe-[84px]"} text-[13px] leading-[23px] text-surface-foreground`}
+            class={`min-h-8 w-full flex-row items-center justify-between border-b border-border/70 py-1.5 ps-3 ${runButton ? "pe-[116px]" : "pe-[84px]"} text-[13px] leading-[17.33px] text-surface-foreground`}
           >
             <Text class="font-mono lowercase">{headerLabel()}</Text>
           </View>
