@@ -2,6 +2,7 @@ import { effect, untracked } from "nsh";
 import { getDeferredSafeStorage } from "@/stores/utils/safeStorage";
 
 import { locale, t } from "../lib/i18n";
+import { Icon } from "./icon";
 import { toast, toasterOf } from "./toast";
 
 export type MobileAppUpdateToastProps = {
@@ -43,6 +44,7 @@ export function MobileAppUpdateToast(props: MobileAppUpdateToastProps = {}) {
         id: TOAST_ID,
         description: t("mobileUpdate.toast.available.description", { version }),
         duration: Infinity,
+        icon: <Icon name="download" class="size-4 text-muted-foreground" />,
         action: {
           label: t("mobileUpdate.toast.actions.download"),
           onClick: () => {

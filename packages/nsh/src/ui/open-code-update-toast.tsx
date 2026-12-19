@@ -9,6 +9,8 @@ import { getDeferredSafeStorage } from "@/stores/utils/safeStorage";
 
 import { locale, t } from "../lib/i18n";
 import { select } from "../state/bind";
+import { Icon } from "./icon";
+import { Spinner } from "./spinner";
 import { toast, toasterOf } from "./toast";
 
 const UPDATE_TOAST_ID = "opencode-update-available";
@@ -59,6 +61,7 @@ export function OpenCodeUpdateToast(props: OpenCodeUpdateToastProps) {
       id: UPGRADE_TOAST_ID,
       description: t("opencodeUpdate.toast.upgrading.description"),
       duration: Infinity,
+      icon: <Spinner class="size-4 text-muted-foreground" />,
     });
 
     const fallback = t("opencodeUpdate.toast.failed.description");
@@ -71,6 +74,7 @@ export function OpenCodeUpdateToast(props: OpenCodeUpdateToastProps) {
           ? t("opencodeUpdate.toast.updated.descriptionWithVersion", { version })
           : t("opencodeUpdate.toast.updated.description"),
         duration: Infinity,
+        icon: <Icon name="check" class="size-4 text-status-success" />,
         action: { label: t("opencodeUpdate.toast.actions.reload"), onClick: reloadOpenCode },
       });
     } catch (error) {

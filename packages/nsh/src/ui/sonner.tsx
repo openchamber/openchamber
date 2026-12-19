@@ -111,15 +111,21 @@ function ToastItem(props: {
   const close = () => {
     dismissToast(props.entry.id, props.toasterId);
   };
-  const icon = (): JSX.Element => {
+  const iconGlyph = (): JSX.Element | null => {
     const kind = content().kind;
+    if (content().icon) return content().icon;
+    if (kind === "loading") return <Spinner class="size-5" />;
     if (kind === "default") return null;
+    return <Image src={ICONS[kind].src} class={`size-5 tint-current ${ICONS[kind].class}`} />;
+  };
+  const icon = (): JSX.Element => {
+    if (!content().icon && content().kind === "default") return null;
     return (
       <View
         testID={id ? `${id}-icon` : undefined}
         class={`relative me-0.5 w-5 shrink-0 items-center justify-center text-muted-foreground ${banner() ? "h-9" : "h-6"}`}
       >
-        {kind === "loading" ? <Spinner class="size-5" /> : <Image src={ICONS[kind].src} class={`size-5 tint-current ${ICONS[kind].class}`} />}
+        {iconGlyph()}
       </View>
     );
   };

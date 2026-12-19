@@ -1,5 +1,5 @@
 import { Clipboard, signal } from "nsh";
-import type { Signal } from "nsh";
+import type { JSX, Signal } from "nsh";
 import { ToastManager } from "nsh/base";
 import type { ToastEntry } from "nsh/base";
 
@@ -12,6 +12,7 @@ export type ToastButton = { label: string; onClick: () => void };
 export type ToastOptions = {
   id?: string;
   description?: string;
+  icon?: JSX.Element;
   action?: ToastButton;
   cancel?: ToastButton;
   duration?: number;
@@ -24,6 +25,7 @@ export type ToastContent = {
   kind: ToastKind;
   title: string;
   description?: string;
+  icon?: JSX.Element;
   action?: ToastButton;
   cancel?: ToastButton;
   duration: number;
@@ -125,6 +127,7 @@ function show(kind: ToastKind, title: string, options: ToastOptions = {}, timed 
       kind,
       title,
       description: options.description,
+      icon: options.icon,
       action: options.action,
       cancel: options.cancel,
       duration,
