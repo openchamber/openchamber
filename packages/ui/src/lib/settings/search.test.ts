@@ -133,6 +133,16 @@ describe('settings search', () => {
     expect(found({ ...runtimeCtx, routingAvailable: true, isVSCode: true })).toBe(false);
   });
 
+  test('indexes the Gemini model picker only on servers that offer it', () => {
+    const ctx = { ...runtimeCtx, geminiModelAvailable: true };
+    const found = (runtimeCtx: typeof ctx) => buildSettingsSearchResults({
+      query: 'gemini decision 2', runtimeCtx, t: (key) => ukDict[key], getPageTitle: (page) => page,
+    }).some((result) => result.id === 'providers.classification.geminiModel');
+    expect(found(ctx)).toBe(true);
+    expect(found({ ...ctx, geminiModelAvailable: false })).toBe(false);
+    expect(found({ ...ctx, enterpriseMode: true })).toBe(false);
+  });
+
   test('uses the subscribed voice settings snapshot when one is supplied', () => {
     const voiceSettings = {
       showMessageTTSButtons: true,

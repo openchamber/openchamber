@@ -29,7 +29,14 @@ const fetchSpy = spyOn(globalThis, 'fetch');
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
-const { useRoutingStore } = await import('@/stores/useRoutingStore');
+const { routingStoreForMachine, useRoutingStore } = await import('@/stores/useRoutingStore');
+const { parseNodeMarks, useNodesStore } = await import('@/lib/locations/nodes-store');
+const { selectSettingsTarget, useSettingsTarget } = await import('@/lib/settings/machine-target');
+const { useSettingsRuntimeContext } = await import('@/hooks/useSettingsRuntimeContext');
+const { useSettingsSearchAvailability } = await import('@/lib/settings/search-availability');
+const { buildSettingsSearchResults } = await import('@/lib/settings/search');
+const { testClassifier } = await import('@/lib/routing/routingApi');
+const { ClassificationTarget, useClassificationTarget } = await import('./classification-target');
 const { ClassificationProvidersPage } = await import('./ClassificationProvidersPage');
 
 afterAll(() => {
@@ -54,10 +61,10 @@ const customEndpointPutSchema = z.object({
   format: z.literal('decisions').optional(),
 });
 
-const waitForRoutingLoad = (): Promise<void> => {
-  if (useRoutingStore.getState().loaded) return Promise.resolve();
+const waitForRoutingLoad = (store = useRoutingStore): Promise<void> => {
+  if (store.getState().loaded) return Promise.resolve();
   return new Promise((resolve) => {
-    const unsubscribe = useRoutingStore.subscribe((state) => {
+    const unsubscribe = store.subscribe((state) => {
       if (state.loaded) {
         unsubscribe();
         resolve();
@@ -80,12 +87,21 @@ const setInputValue = (input: HTMLInputElement, value: string) => {
 };
 
 /** Renders the page with Gemini usable or not and returns its text and container. */
-const renderPage = async (geminiUsable: boolean) => {
+const renderPage = async (geminiUsable: boolean, options?: { model: 'gemini-decision-1' | 'gemini-decision-2' }) => {
+  const putModels: unknown[] = [];
+  let model = options?.model;
   fetchSpy.mockImplementation(async (input, init) => {
     const request = new Request(input instanceof Request ? input : new URL(input, window.location.href), init);
     const pathname = new URL(request.url).pathname;
-    if (pathname === '/api/routing' && request.method === 'GET') {
+    const savingModel = pathname === '/api/routing/classifier/gemini/model' && request.method === 'PUT';
+    if (savingModel) {
+      const body: unknown = await request.json();
+      putModels.push(body);
+      model = z.object({ model: z.enum(['gemini-decision-1', 'gemini-decision-2']) }).parse(body).model;
+    }
+    if (savingModel || (pathname === '/api/routing' && request.method === 'GET')) {
       return Response.json({
+        geminiModel: model,
         available: true,
         autoReady: false,
         jevAvailable: true,
@@ -118,9 +134,18 @@ const renderPage = async (geminiUsable: boolean) => {
   await act(async () => { await loaded; });
   const text = container.textContent ?? '';
   const keyField = container.querySelector('input[aria-label="Gemini API key"]');
+  const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Gemini decision model"] button'));
+  const selectedBefore = buttons.find((button) => button.getAttribute('aria-pressed') === 'true')?.textContent;
+  if (options) {
+    const next = waitForNextStoreUpdate();
+    const button = buttons.find((item) => item.textContent === 'Decision 2');
+    if (!button) throw new Error('Decision 2 is missing');
+    await act(async () => { button.click(); await next; });
+  }
+  const selectedAfter = buttons.find((button) => button.getAttribute('aria-pressed') === 'true')?.textContent;
   await act(async () => root.unmount());
   container.remove();
-  return { text, keyField };
+  return { text, keyField, selectedBefore, selectedAfter, putModels };
 };
 
 const FREE_TIER = 'On Google\'s free tier, Google may use the requests to improve its products.';
@@ -140,6 +165,137 @@ test('shows what Gemini is and the free-tier note before a key is saved', async 
   expect(text).toContain(FREE_TIER);
   expect(text).toContain('No Gemini key here');
   expect(keyField).not.toBeNull();
+});
+
+test('switches the Gemini decision model without changing the provider or key', async () => {
+  const result = await renderPage(true, { model: 'gemini-decision-1' });
+  expect(result.selectedBefore).toBe('Decision 1');
+  expect(result.selectedAfter).toBe('Decision 2');
+  expect(result.putModels).toEqual([{ model: 'gemini-decision-2' }]);
+});
+
+const geminiRoutingState = (geminiModel?: string) => ({
+  available: true,
+  autoReady: false,
+  jevAvailable: true,
+  tokenPresent: false,
+  geminiKeyPresent: true,
+  geminiModel,
+  jevSource: 'zen-free',
+  config: null,
+  builtins: [],
+  classification: { selected: 'gemini', effective: 'gemini', sources: sources.map((id) => ({ id, usable: id === 'off' || id === 'gemini' })) },
+});
+
+for (const late of [false, true]) test(`drops the old model's test ${late ? 'reply that arrives after' : 'result on'} a model switch`, async () => {
+  let model = 'gemini-decision-1';
+  let resolveReply: (response: Response) => void = () => {};
+  const reply = new Promise<Response>((resolve) => { resolveReply = resolve; });
+  fetchSpy.mockImplementation(async (input, init) => {
+    const request = new Request(input instanceof Request ? input : new URL(input, window.location.href), init);
+    const pathname = new URL(request.url).pathname;
+    if (pathname === '/api/routing/classifier/test') return (await reply).clone();
+    if (pathname === '/api/routing/classifier/gemini/model') model = 'gemini-decision-2';
+    if (pathname.startsWith('/api/routing')) return Response.json(geminiRoutingState(model));
+    if (pathname === '/api/session') return Response.json({ data: [], cursor: { previous: null, next: null } });
+    return Response.json({}, { status: 404 });
+  });
+  const answer = () => act(async () => {
+    const sameReply = testClassifier();
+    resolveReply(Response.json({ ok: true, source: 'gemini', model: 'gemini-decision-1', ms: 42 }));
+    await sameReply;
+  });
+
+  useRoutingStore.getState().resetForRuntime();
+  const loaded = waitForRoutingLoad();
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(<I18nProvider><ClassificationProvidersPage titleLeading={null} onOpenProvider={() => {}} /></I18nProvider>);
+  });
+  await act(async () => { await loaded; });
+  const button = (label: string) => Array.from(container.querySelectorAll('button')).find((item) => item.textContent?.trim() === label);
+  const status = () => container.querySelector('[role="status"]')?.textContent;
+
+  await act(async () => { button('Test')!.click(); });
+  if (!late) {
+    await answer();
+    expect(status()).toContain('gemini-decision-1');
+  }
+  const saved = waitForNextStoreUpdate();
+  await act(async () => { button('Decision 2')!.click(); await saved; });
+  if (late) await answer();
+  expect(button('Decision 2')?.getAttribute('aria-pressed')).toBe('true');
+  expect(status()).toBe('');
+  expect(button('Test')?.disabled).toBe(false);
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+const machine = '123456abcdef';
+const skewCases: Array<{ name: string; hub?: string; remote?: string; remoteEnterprise?: boolean; found: boolean }> = [
+  { name: 'an older machine behind a newer server', hub: 'gemini-decision-1', found: false },
+  { name: 'a newer machine behind an older server', remote: 'gemini-decision-2', found: true },
+  { name: 'a machine in enterprise mode', hub: 'gemini-decision-1', remote: 'gemini-decision-1', remoteEnterprise: true, found: false },
+];
+
+for (const { name, hub, remote, remoteEnterprise = false, found } of skewCases) test(`search offers the Gemini model choice exactly when the page shows it: ${name}`, async () => {
+  fetchSpy.mockImplementation(async (input, init) => {
+    const request = new Request(input instanceof Request ? input : new URL(input, window.location.href), init);
+    const pathname = new URL(request.url).pathname;
+    if (pathname === '/api/routing') return Response.json(geminiRoutingState(hub));
+    if (pathname === '/api/config/machine-classification') return Response.json({ ...geminiRoutingState(remote), enterpriseMode: remoteEnterprise });
+    if (pathname === '/api/session') return Response.json({ data: [], cursor: { previous: null, next: null } });
+    return Response.json({}, { status: 404 });
+  });
+  const marks = parseNodeMarks([{ id: machine, state: 'complete', conflicts: 0, reach: 'online', projects: [] }]);
+  if (!marks?.length) throw new Error('Machine fixture is invalid');
+
+  let results: string[] = [];
+  const Search = () => {
+    const runtimeCtx = useSettingsSearchAvailability(useSettingsRuntimeContext(false, false), true);
+    results = buildSettingsSearchResults({ query: 'gemini decision 2', runtimeCtx, t: (key) => key, getPageTitle: (page) => page }).map((result) => result.id);
+    return null;
+  };
+  const ProvidersTarget = () => {
+    const target = useSettingsTarget('opencode');
+    return (
+      <ClassificationTarget.Provider value={useClassificationTarget(target.machine, target.routeDirectory)}>
+        <ClassificationProvidersPage titleLeading={null} onOpenProvider={() => {}} />
+      </ClassificationTarget.Provider>
+    );
+  };
+
+  const previousNodes = useNodesStore.getState();
+  useRoutingStore.getState().resetForRuntime();
+  const store = routingStoreForMachine(machine);
+  store.getState().resetForRuntime();
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    previousNodes.applyMarks(marks);
+    selectSettingsTarget('opencode', machine, null);
+    const loaded = waitForRoutingLoad(store);
+    // Another Settings page is open: only the search asks for the machine's state.
+    await act(async () => { root.render(<I18nProvider><Search /></I18nProvider>); });
+    await act(async () => { await loaded; });
+    expect(results.includes('providers.classification.geminiModel')).toBe(found);
+
+    await act(async () => { root.render(<I18nProvider><Search /><ProvidersTarget /></I18nProvider>); });
+    expect(container.querySelector('[data-settings-item="providers.classification.geminiModel"]') !== null).toBe(found);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    selectSettingsTarget('opencode', null, null);
+    useNodesStore.setState(previousNodes);
+  }
+});
+
+test('hides the model choice on an older server', async () => {
+  expect((await renderPage(true)).selectedBefore).toBeUndefined();
 });
 
 test('saves and tests custom endpoint format, mapping System One back to absence', async () => {

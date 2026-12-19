@@ -29,7 +29,9 @@ export const VERCEL_JEV_API_URL = 'https://ai-gateway.vercel.sh/typesafe/v1/syst
 export const VERCEL_JEV_MODEL = 'typesafe-ai/jev';
 
 export const GEMINI_DECISIONS_API_URL = 'https://generativelanguage.googleapis.com/v1beta/decisions';
-export const GEMINI_DECISIONS_MODEL = 'gemini-decision-1';
+export const GEMINI_DECISION_MODELS = ['gemini-decision-1', 'gemini-decision-2'] as const;
+export type GeminiDecisionModel = (typeof GEMINI_DECISION_MODELS)[number];
+export const GEMINI_DECISIONS_MODEL = GEMINI_DECISION_MODELS[0];
 
 export const JEV_TIMEOUT_MS = 4000;
 

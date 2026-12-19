@@ -44,6 +44,8 @@ const makeRuntime = ({
     writeCustomEndpoint: vi.fn(async () => undefined),
     clearCustomEndpoint: vi.fn(async () => undefined),
     readGeminiKey: vi.fn(async () => geminiKey),
+    readGeminiModel: vi.fn(async () => 'gemini-decision-1'),
+    writeGeminiModel: vi.fn(async () => undefined),
     writeGeminiKey: vi.fn(async () => undefined),
     clearGeminiKey: vi.fn(async () => undefined),
   };
@@ -954,6 +956,8 @@ describe('classifier pick', () => {
   it('refuses a Gemini key and the Gemini pick in enterprise mode, and keeps a saved one unused', async () => {
     const { runtime, store, jev } = makeRuntime({ enterprise: true, classifierSource: 'gemini', geminiKey: 'own-g', answers: {} });
     await expect(runtime.setGeminiKey('g-secret')).rejects.toMatchObject({ status: 403 });
+    await expect(runtime.setGeminiModel('gemini-decision-2')).rejects.toMatchObject({ status: 403 });
+    expect(store.writeGeminiModel).not.toHaveBeenCalled();
     await expect(runtime.setClassifierSource('gemini')).rejects.toMatchObject({ status: 403 });
     expect(store.writeGeminiKey).not.toHaveBeenCalled();
     expect(store.writeClassifierSource).not.toHaveBeenCalled();
