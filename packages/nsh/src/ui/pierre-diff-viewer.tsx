@@ -153,6 +153,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
   const ch = () => 0.602 * fontSize();
   // React aligns separator labels with the code column; the row is full width.
   const separatorInset = () => 18 + 7 * ch();
+  const expandSeparatorStyle = () => TOUCH ? separatorStyle() : { paddingLeft: separatorInset() - 22 };
   const hunkActions = () => (props.hideWhitespace ? undefined : props.hunkActions);
   const changeList = memo(() => {
     const current = changes();
@@ -276,21 +277,15 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
       const current = source();
       const hidden = current.kind === "patch" ? current.diff.hunks[gap]?.collapsedBefore ?? 0 : 0;
       const label = hidden > 0 ? unmodifiedLines(hidden) : "";
-      const icon = () => {
-        if (!expandOnDemand() || (separatorHover() !== gap && !expandLoading())) return null;
-        return <Icon name={expandLoading() ? "loader-4" : gap === 0 ? "arrow-up-s" : "expand-up-down"} class={`size-3.5 text-muted-foreground ${expandLoading() ? "animate-spin" : ""}`} />;
-      };
       return expandOnDemand() ? (
-        <View testID={testID} role="button" accessibilityLabel={label || t("diffView.actions.expandAll")} class={SEPARATOR_BUTTON_CLASS} style={TOUCH ? separatorStyle() : { paddingLeft: separatorInset() }} onPress={() => requestExpansion(gap)}>
-          {TOUCH ? (
-            expandLoading() ? (
-              <Icon name="loader-4" class="size-3.5 animate-spin text-muted-foreground" />
-            ) : gap === 0 ? (
-              <Text class="w-3.5 shrink-0 text-center text-[12px] leading-none text-muted-foreground">{"\u2191"}</Text>
-            ) : (
-              <Icon name="expand-up-down" class="size-3.5 text-muted-foreground" />
-            )
-          ) : icon()}
+        <View testID={testID} role="button" accessibilityLabel={label || t("diffView.actions.expandAll")} class={SEPARATOR_BUTTON_CLASS} style={expandSeparatorStyle()} onPress={() => requestExpansion(gap)}>
+          {expandLoading() ? (
+            <Icon name="loader-4" class="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+          ) : gap === 0 ? (
+            <Text accessibilityElementsHidden class="w-3.5 shrink-0 text-center text-[12px] leading-none text-muted-foreground">{"\u2191"}</Text>
+          ) : (
+            <Icon name="expand-up-down" class="size-3.5 shrink-0 text-muted-foreground" />
+          )}
           <Text class={LABEL_CLASS} style={LABEL_STYLE}>{label}</Text>
         </View>
       ) : (
@@ -313,8 +308,8 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
     const testID = part(`gap-${gap}`);
     if (lines <= EXPANSION_LINES) {
       return (
-        <View testID={testID} role="button" accessibilityLabel={label} class={SEPARATOR_BUTTON_CLASS} style={TOUCH ? separatorStyle() : { paddingLeft: separatorInset() }} onPress={() => expand(gap, "all")}>
-          {() => TOUCH || separatorHover() === gap ? <Icon name={first ? "arrow-up-s" : last ? "arrow-down-s" : "expand-up-down"} class="size-3.5 text-muted-foreground" /> : null}
+        <View testID={testID} role="button" accessibilityLabel={label} class={SEPARATOR_BUTTON_CLASS} style={expandSeparatorStyle()} onPress={() => expand(gap, "all")}>
+          <Icon name={first ? "arrow-up-s" : last ? "arrow-down-s" : "expand-up-down"} class="size-3.5 shrink-0 text-muted-foreground" />
           <Text class={LABEL_CLASS} style={LABEL_STYLE}>{label}</Text>
         </View>
       );
