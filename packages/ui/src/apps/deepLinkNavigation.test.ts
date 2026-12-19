@@ -147,6 +147,64 @@ test('a tap on a cold start connects its own server instead of waiting for the l
   expect(opened).toEqual(['ses-b']);
 });
 
+test('a held tap keeps the identity the app resolved it to, not the one in the push', async () => {
+  const opened: string[] = [];
+  let activeServer: string | null = 'srv-new';
+  const queue = createDeepLinkQueue<DeepLinkIntent>((intent) => {
+    if (intent.type === 'session') opened.push(intent.sessionId);
+    return true;
+  }, ({ serverId }) => activeServer !== null && activeServer !== serverId, () => ({ serverId: 'srv-new', instanceId: 'machine-1' }));
+  const switchToServer = async (): Promise<SavedInstanceSwitchOutcome> => 'active';
+  const heldOldPush = async () => {
+    await queue.setReady('offline', switchToServer);
+    const intent = notificationTapIntent({ serverId: 'srv-old', instanceId: 'machine-1', sessionId: 'ses-a' });
+    if (!intent) throw new Error('no intent');
+    await queue.apply(intent);
+  };
+
+  await heldOldPush();
+  await queue.setReady('connected', switchToServer);
+  expect(opened).toEqual(['ses-a']);
+
+  await heldOldPush();
+  activeServer = 'srv-b';
+  await queue.setReady('connected', switchToServer);
+  expect(opened).toEqual(['ses-a']);
+});
+
+test('a tap held for the active server opens unless the app then connects to a server known to be another one', async () => {
+  const opened: string[] = [];
+  let activeServer: string | null = 'srv-a';
+  const queue = createDeepLinkQueue<DeepLinkIntent>((intent) => {
+    if (intent.type === 'session') opened.push(intent.sessionId);
+    return true;
+  }, ({ serverId }) => activeServer !== null && activeServer !== serverId);
+  const switchToServer = async (): Promise<SavedInstanceSwitchOutcome> => 'active';
+  const heldTapFromA = async () => {
+    await queue.setReady('offline', switchToServer);
+    const intent = notificationTapIntent({ serverId: 'srv-a', sessionId: 'ses-a' });
+    if (!intent) throw new Error('no intent');
+    await queue.apply(intent);
+    expect(queue.hasPendingSession()).toBe(true);
+  };
+
+  await heldTapFromA();
+  activeServer = 'srv-b';
+  await queue.setReady('connected', switchToServer);
+  expect(opened).toEqual([]);
+  expect(queue.hasPendingSession()).toBe(false);
+
+  await heldTapFromA();
+  activeServer = 'srv-a';
+  await queue.setReady('connected', switchToServer);
+  expect(opened).toEqual(['ses-a']);
+
+  await heldTapFromA();
+  activeServer = null;
+  await queue.setReady('connected', switchToServer);
+  expect(opened).toEqual(['ses-a', 'ses-a']);
+});
+
 test('the Dictate quick action asks only the draft it opens to record', () => {
   useInputStore.setState({ pendingDraftDictation: null });
   openShortcutSession({ type: 'shortcut-new-session' });
