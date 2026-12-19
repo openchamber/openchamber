@@ -98,11 +98,11 @@ export function ConversationResultRow(props: ConversationResultRowProps) {
           >
             <View class="flex-row w-full min-w-0 items-center gap-1.5">
               {props.leading}
-              <Text testID={id ? `${id}-title` : undefined} class="min-w-0 flex-1 truncate text-start text-[13.5px] leading-[20px]">
+              <Text testID={id ? `${id}-title` : undefined} class="min-w-0 flex-1 truncate text-start text-[13.5px] leading-[20px] pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">
                 <MatchHighlight segments={matchSegments(result.title, result.titleRanges)} />
               </Text>
               {age ? (
-                <Text testID={id ? `${id}-age` : undefined} class="shrink-0 text-[12px] leading-[17px] tabular-nums text-muted-foreground">
+                <Text testID={id ? `${id}-age` : undefined} class="shrink-0 text-[12px] leading-[17px] tabular-nums text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]">
                   {age}
                 </Text>
               ) : null}
@@ -110,11 +110,11 @@ export function ConversationResultRow(props: ConversationResultRowProps) {
             <SearchMetaList
               testID={id ? `${id}-meta` : undefined}
               items={props.contextItems ?? []}
-              class={cx("mt-px text-muted-foreground", mobile ? "text-[12.5px] leading-[18px]" : "text-[12px] leading-[17px]")}
+              class={cx("mt-px text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]", mobile ? "text-[12.5px] leading-[18px]" : "text-[12px] leading-[17px]")}
             />
           </View>
           {excerpt ? (
-            <View class={cx("flex-row min-w-0 gap-1.5 text-[12.5px] leading-[18px] text-muted-foreground", mobile ? "items-start" : "items-baseline")}>
+            <View class={cx("flex-row min-w-0 gap-1.5 text-[12.5px] leading-[18px] text-muted-foreground pointer-coarse:text-[16px] pointer-coarse:leading-[23px]", mobile ? "items-start" : "items-baseline")}>
               <View
                 testID={id ? `${id}-excerpt-action` : undefined}
                 role="button"
