@@ -349,6 +349,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
           outerClass={cx("-mx-1 w-auto", props.className ?? "mt-1.5")}
           class="px-1 py-0.5"
           fillContainer={false}
+          reserveScrollbar={false}
         >
           <View class="flex-row gap-1.5">{tiles}</View>
         </ScrollableOverlay>
