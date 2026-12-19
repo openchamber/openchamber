@@ -906,7 +906,7 @@ describe('notification project through the trigger runtime', () => {
     vi.unstubAllGlobals();
   });
 
-  it('names the project of the session record, not the active project', async () => {
+  it('names the project of the session, on this server or on a machine, not the active project', async () => {
     const settings = {
       nativeNotificationsEnabled: true,
       notificationMode: 'always',
@@ -939,6 +939,7 @@ describe('notification project through the trigger runtime', () => {
       resolveGitBinaryForSpawn: () => 'git',
     });
     const emitDesktopNotification = vi.fn(() => true);
+    const machineFetch = async () => Response.json({ data: { id: 'ses_remote', title: 'Remote work', parentID: null, location: { directory: '/home/me/notes' } } });
     const runtime = createNotificationTriggerRuntime({
       readSettingsFromDisk,
       readSessionMetadata: async () => ({}),
@@ -955,16 +956,20 @@ describe('notification project through the trigger runtime', () => {
       isAnyInteractiveClientVisible: () => true,
       buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
       getOpenCodeAuthHeaders: () => ({}),
+      openRemoteFetch: (remoteKey) => (remoteKey === 'node:0123456789ab' ? machineFetch : null),
+      nameRemoteProject: async (remoteKey, directory) => (remoteKey === 'node:0123456789ab' && directory === '/home/me/notes' ? 'Notes' : 'unexpected'),
     });
 
     await runtime.maybeSendPushForTrigger(stepStarted('ses_b', 'msg_b'));
     await runtime.maybeSendPushForTrigger(turnEnded('ses_b'));
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_remote'), { spaceId: 'node:0123456789ab' });
 
-    expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+    expect(emitDesktopNotification).toHaveBeenCalledTimes(2);
     expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({
       kind: 'ready',
       title: 'Project B · Session B',
     });
+    expect(emitDesktopNotification.mock.calls[1][0].title).toBe('Notes · Remote work');
   });
 });
 
