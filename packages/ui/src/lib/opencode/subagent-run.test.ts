@@ -151,7 +151,8 @@ describe("subagent calls that went to the background", () => {
       ...call({}),
       state: { status: "error", input: { sessionID: "ses_child" }, error: "Subagent denied", time: { start: 6, end: 7 } },
     }
-    const records = [{ info: { ...assistant, finish: "tool-calls" }, parts: [failed] }, { info: report(), parts: [] }]
+    const calling: AssistantMessage = { ...assistant, finish: "tool-calls" }
+    const records = [{ info: calling, parts: [failed] }, { info: report(), parts: [] }]
     const { messages, reports } = projectSubagentHistory(records, () => 5)
     expect(messages.map(({ info }) => info.id)).toEqual(["msg_assistant", "msg_report"])
     expect(reports.has("ses_child")).toBe(false)

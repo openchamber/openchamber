@@ -255,7 +255,8 @@ test('a subagent the user stopped reads as stopped, not failed, and offers no st
 
 test('only the follow-up the user stopped reads as stopped, not a later one that failed', async () => {
   const stoppedAt = Date.now();
-  const clock = spyOn(Date, 'now').mockReturnValue(stoppedAt);
+  const clock = spyOn(Date, 'now');
+  clock.mockReturnValue(stoppedAt);
   const noteID = ascendingId('msg');
   clock.mockRestore();
   const followUp = (start: number, end: number): ToolPartData => ({
