@@ -182,7 +182,11 @@ triggers the permission guidance.
 
 ### Why a repeated package-manager detection runs no command
 
-The probes run with `spawnSync`, and the server answers no request while one runs. Every update check asks for the package manager: 3 s after each page load, then on a timer (hourly by default), and on each check the user starts. `detectPackageManager()` answers from the first detection, and only `detectPackageManagerDetails()` repeats the detection's global-root probes. With npm each repeat took 0.75 to 0.95 s, long enough for a delete made then to be lost when the page reloaded.
+The probes run with `spawnSync`, and the server answers no request while one runs. Every update check asks for the package manager: 3 s after each page load, then on a timer (hourly by default), and on each check the user starts. `detectPackageManager()` answers these checks from the first detection. With npm each repeat took 0.75 to 0.95 s, long enough for a delete made then to be lost when the page reloaded.
+
+`POST /api/openchamber/update-install` asks `detectPackageManagerDetails()`, which returns a copy of the same first detection. The global root and the resolved executable in it are a snapshot for the update log. `getUpdateCommand()` resolves the executable again and `getNpmUpdatePermissionError()` checks the directories again at install time, so the install takes only the package manager name from the first detection.
+
+The first detection after the server starts still runs its probes synchronously.
 
 ### Why DO_NOT_TRACK drops the install ID and keeps the update check
 
