@@ -1,4 +1,5 @@
 import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
+import { pageWindow } from '@/lib/pageWindow';
 import { isCapacitorApp } from '@/lib/platform';
 
 export type HostedSurface = 'desktop' | 'mobile';
@@ -19,7 +20,7 @@ const isTouchOrCoarsePointer = (): boolean => {
 
 const hasSurfaceUrlOverride = (): boolean => {
   if (typeof window === 'undefined') return false;
-  const override = new URLSearchParams(window.location.search).get('surface');
+  const override = new URLSearchParams(pageWindow().location.search).get('surface');
   return override === 'mobile' || override === 'desktop';
 };
 
@@ -51,7 +52,7 @@ const detectHostedSurface = (): HostedSurface => {
     return explicitSurface;
   }
 
-  const override = new URLSearchParams(window.location.search).get('surface');
+  const override = new URLSearchParams(pageWindow().location.search).get('surface');
   if (override === 'mobile' || override === 'desktop') {
     return override;
   }
@@ -86,7 +87,7 @@ export const watchHostedSurfaceViewport = (): (() => void) => {
       const desired: HostedSurface = isPhoneViewport() ? 'mobile' : 'desktop';
       if (stamped && stamped !== desired) {
         window.__OPENCHAMBER_SURFACE__ = undefined;
-        window.location.reload();
+        pageWindow().location.reload();
       }
     }, SURFACE_SWITCH_DEBOUNCE_MS);
   };

@@ -61,7 +61,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../ui/dialo
 import { RevertedMessagesStrip } from "../../ui/reverted-messages-strip";
 import { TranscriptRowActions } from "../../ui/assistant-turn-action-buttons";
 import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
-import { ComposerSlot } from "../../ui/composer-slot";
+import { ComposerSlot } from "../connection/connected-composer-slot";
 import { copyMessageLink } from "../../ui/copy-message-link-button";
 import type { FloatingPanelClearance } from "../../ui/composer-floating-panel";
 import { LeadDigestRow } from "../../ui/lead-digest-row";

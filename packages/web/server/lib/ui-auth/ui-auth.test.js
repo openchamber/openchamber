@@ -99,6 +99,23 @@ describe('ui auth client credential seam', () => {
     });
   });
 
+  it('a refusal clears only the session cookie the request sent', async () => {
+    const createUiAuth = await loadCreateUiAuth();
+    const auth = createUiAuth({ password: 'secret' });
+    const refuse = async (cookie) => {
+      const res = createResponse();
+      await auth.requireAuth({ method: 'GET', headers: { host: 'localhost:3000', accept: 'application/json', cookie } }, res, () => {});
+      expect(res.statusCode).toBe(401);
+      return res.getHeader('set-cookie');
+    };
+    try {
+      expect(await refuse(undefined)).toBeUndefined();
+      expect(await refuse('oc_ui_session_3000=ended')).toEqual([expect.stringMatching(/^oc_ui_session_3000=;.*Max-Age=0/)]);
+    } finally {
+      auth.dispose();
+    }
+  });
+
   it('does not accept bearer client credentials for UI-session-only auth', async () => {
     const createUiAuth = await loadCreateUiAuth();
     const auth = createUiAuth({

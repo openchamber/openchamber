@@ -20,7 +20,8 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { useSessions } from "@/sync/sync-context";
 
 import { t } from "../../lib/i18n";
-import { sessions as nativeSessions, status } from "../../sources/desktop-data";
+import { sessions as nativeSessions } from "../../sources/desktop-data";
+import { readableServer } from "../../state/connection-bridge";
 import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { captureRuntimeInstance } from "../../state/runtime-switch";
@@ -51,14 +52,10 @@ export function ContextSurface(props: { visible: boolean }) {
     return page ? [page.session] : sessions();
   };
   const working = memo(() => nativeSessions().items.find((row) => row.id === sessionId())?.busy === true);
-  const connection = memo(() => {
-    const state = status();
-    return state.state === "open" ? state.server : null;
-  });
   effect(() => {
     const id = sessionId();
     const dir = directory();
-    const connected = connection();
+    const connected = readableServer();
     const busy = working();
     if (!id || !dir || !props.visible || !connected) return;
     if (busy && untracked(current)) return;

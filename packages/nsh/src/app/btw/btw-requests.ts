@@ -12,7 +12,7 @@ import type { FormRequest, PermissionRequest } from "@/lib/opencode/model";
 import { isFormRequestNotFoundError } from "@/sync/form-request-error";
 
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
-import { status } from "../../sources/desktop-data";
+import { chatActionUnavailable } from "../connection/action-availability";
 import type { FormCardProps } from "../../ui/form-card";
 import type { PermissionCardProps } from "../../ui/permission-card";
 
@@ -51,7 +51,7 @@ export type BtwRequestCards = {
  * the fork's forms appears or settles (`Data.sideForms`). A failed read keeps the forms already shown.
  */
 export function createBtwRequests(sessionId: string, directory: string): BtwRequestCards {
-  const offline = () => status().state !== "open";
+  const offline = chatActionUnavailable;
   const permissions = () => sideAsks().items
     .filter((ask) => ask.session === sessionId)
     .map((ask) => ({

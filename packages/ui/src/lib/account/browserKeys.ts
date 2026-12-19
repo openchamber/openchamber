@@ -10,6 +10,8 @@ import {
 } from '@openchamber/account-core';
 import { z } from 'zod';
 
+import { pageWindow } from '@/lib/pageWindow';
+
 const DATABASE = 'openchamber-account-browser-keys';
 const DATABASE_VERSION = 1;
 const STORE = 'keys';
@@ -90,7 +92,7 @@ const run = async <T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
   });
 };
 
-const currentOrigin = () => window.location.origin;
+const currentOrigin = () => pageWindow().location.origin;
 
 const recordId = (accountId: string) => `${currentOrigin()}\n${accountId}`;
 

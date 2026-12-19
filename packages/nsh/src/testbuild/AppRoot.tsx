@@ -20,6 +20,7 @@ import { AppShell } from "../app/shell";
 import { hasWebSessionRoute, watchWebSessionRoute } from "../app/web-session-route";
 import { isLinkIdentifier, requestMessageFocus } from "../chat/message-focus";
 import { sessions as listed, status, transcript as live } from "../sources/desktop-data";
+import { readableServer } from "../state/connection-bridge";
 import { followFilesystemHome } from "../sources/filesystem-home";
 import { desktopBridgeFor } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
@@ -83,7 +84,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   effect(() => subscribeRuntimeEndpointChanged(() => runtimeEpoch.update((count) => count + 1)));
   refreshIntegrationRegistries(runtimeEpoch);
   connectSpacesJourney();
-  syncSessionList(() => status().state === "open");
+  syncSessionList(() => readableServer() !== null);
   useHook(() => useAgentMemorySync(useDirectoryStore((state) => state.currentDirectory) || null));
 
   // The new-session draft lives where React keeps it (useSessionUIStore.newSessionDraft), so every

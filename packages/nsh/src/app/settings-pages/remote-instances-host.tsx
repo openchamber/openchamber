@@ -25,6 +25,7 @@ import { matchSidebarHubProject } from "@/lib/locations/matchSidebarHubProject";
 import { MachineRequestError, removeMachine, retryMachine, updateMachine } from "@/lib/locations/nodes-api";
 import type { Machine } from "@/lib/locations/nodes-api";
 import { useNodesStore } from "@/lib/locations/nodes-store";
+import { pageWindow } from "@/lib/pageWindow";
 import { normalizePath } from "@/lib/pathNormalization";
 import { captureRuntimeInstance } from "@/lib/runtime-switch";
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
@@ -174,7 +175,7 @@ function rowProps(t: Accessor<ReturnType<typeof useI18n>["t"]>): (machine: Machi
       hubDetails: hub ? machineDetails(hub, translate) : null,
       notice: machineNotice(machine),
       projects: hub ? visibleProjects(hub) : [],
-      canOpenHere: direct?.url ? browserCanOpen(direct.url, globalThis.location?.hostname ?? "") : false,
+      canOpenHere: direct?.url ? browserCanOpen(direct.url, pageWindow().location?.hostname ?? "") : false,
       machineError: machineErrorText(translate, machine?.errorCode, machine?.error ?? null),
       requestErrorText: (failure) => machineRequestErrorText(translate, failure, "settings.machines.requestFailed"),
       retryMachine,

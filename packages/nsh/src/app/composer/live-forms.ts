@@ -13,7 +13,8 @@ import { sessionOfNativeRow } from "../../ported/components/session/sidebar/nati
 import { isBtwSession } from "@/lib/sessionBtwMetadata";
 import { areRequestArraysReferentiallyEqual, collectScopedBlockingRequests, computeSubtreeIds } from "@/sync/scoped-blocking-requests";
 import { LOCATION_SCOPED_FORM_SESSION_ID as globalId } from "@/sync/location-scoped-forms";
-import { sessions, status } from "../../sources/desktop-data";
+import { chatActionUnavailable } from "../connection/action-availability";
+import { sessions } from "../../sources/desktop-data";
 import { memo, select } from "../../state/bind";
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
 import type { FormDockProps } from "../../ui/form-dock";
@@ -173,7 +174,7 @@ export function liveForms(session: () => string | null, location: () => string, 
     isFromSubagent: id => id !== globalId && id !== session(),
     drafts, testID: "composer-live-form",
     get forms() { return forms(); }, get recovered() { return recovered(); },
-    get runtimeKey() { return scope().key; }, get offline() { return status().state !== "open"; },
+    get runtimeKey() { return scope().key; }, get offline() { return chatActionUnavailable(); },
     replyToForm: settle, cancelForm: (id, formId) => settle(id, formId),
     failureOf: (error, operation, recovered) => {
       if (!recovered && isFormRequestNotFoundError(error)) return { kind: "missing" };

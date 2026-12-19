@@ -502,13 +502,13 @@ export const createUiAuth = ({
 
   const clearSessionCookie = (req: Request, res: Response, reported = false) => {
     const secure = isSecureRequest(req);
-    const header = buildCookie({
-      name: sessionCookieNameForRequest(req, cookieName),
-      value: '',
-      maxAge: 0,
-      secure,
-    });
-    res.setHeader('Set-Cookie', [header, ...endedSessionCookies(req, secure, reported)]);
+    const name = sessionCookieNameForRequest(req, cookieName);
+    const sent = parseCookies(req.headers.cookie)[name] !== undefined;
+    const cleared = [
+      ...(sent ? [buildCookie({ name, value: '', maxAge: 0, secure })] : []),
+      ...endedSessionCookies(req, secure, reported),
+    ];
+    if (cleared.length > 0) res.setHeader('Set-Cookie', cleared);
   };
 
   const verifyPassword = (candidate: string) => {

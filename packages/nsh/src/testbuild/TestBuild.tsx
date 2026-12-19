@@ -144,14 +144,16 @@ export async function rememberProject(project: string): Promise<void> {
   if (saved) await Storage.setItem(CONNECTION_KEY, JSON.stringify({ ...saved, project }));
 }
 
-export function createConnectedRuntimeGate(readStatus: () => Status, onOpen?: (status: Status) => void): () => boolean {
+const streamOpen = (current: Status) => current.state === "open";
+
+export function createConnectedRuntimeGate(readStatus: () => Status, onOpen?: (status: Status) => void, isReady: (status: Status) => boolean = streamOpen): () => boolean {
   const opened = signal(false);
   let runtimeSetupScheduled = false;
 
   return () => {
     if (runtimeSetupScheduled) return opened();
     const current = readStatus();
-    if (current.state !== "open") return false;
+    if (!isReady(current)) return false;
     runtimeSetupScheduled = true;
     // packages/ui's stores read the server as soon as they load, which in NSH is before the
     // connection opens; the runtime switch they listen for makes them read it again, as
@@ -170,15 +172,23 @@ export function createConnectedRuntimeGate(readStatus: () => Status, onOpen?: (s
   };
 }
 
-/** The app mounts once the connection's runtime has been installed. */
-export const everConnected = createConnectedRuntimeGate(status, ({ server, project }) => {
-  // Read the connected project's session list alongside the deep link. The
-  // route still owns admission to the URL's session and its history.
+// Read the connected project's session list alongside the deep link. The
+// route still owns admission to the URL's session and its history.
+export function previewConnectedProject({ server, project }: Status): void {
   const directory = normalizePath(project);
   if (hasWebSessionRoute() && directory) {
     void loadSelectedSidebarPreview(server, directory).catch(() => {});
   }
-});
+}
+
+/**
+ * The app mounts once the connection's runtime has been installed. A browser page knows its server
+ * from its address, so it goes on at once, as React's: the sign-in gate, the outage screen and the
+ * app itself show what the server answers, and nothing waits for the event stream.
+ */
+export const everConnected = platform.os === "web"
+  ? createConnectedRuntimeGate(status, undefined, (current) => current.server !== "")
+  : createConnectedRuntimeGate(status, previewConnectedProject);
 
 /** The connection was asked for but never opened (the server is down or refused it). */
 export function connectionFailed(): boolean {

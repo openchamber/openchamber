@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, signal, Storage, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, Image, signal, Storage, Text, untracked, View } from "nsh";
 import type { InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 
@@ -6,7 +6,7 @@ import { failedCheckState, initialGateState } from "@/components/auth/sessionAut
 
 import { t } from "../lib/i18n";
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
-import { AccountSignIn } from "./account-sign-in";
+import { AccountSignIn, type AccountSignInProps } from "./account-sign-in";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { DesktopHostSwitcherInline } from "./desktop-host-switcher-inline";
@@ -39,6 +39,7 @@ export type SessionAuthHost = {
   passkeyStatus?: (signal: AbortSignal) => Promise<GatePasskeyStatus>;
   authenticatePasskey?: (trustDevice: boolean, signal: AbortSignal) => Promise<void>;
   registerPasskey?: (signal: AbortSignal) => Promise<void>;
+  AccountSignIn?: (props: Pick<AccountSignInProps, "reported" | "tunnel">) => JSX.Element;
 };
 
 type ShellProps = { children?: JSX.Element; testID?: string };
@@ -100,6 +101,7 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
   const error = signal("");
   const retryAfter = signal<number | undefined>(undefined);
   const tunnel = signal(false);
+  const HostAccountSignIn = untracked(() => props.auth?.AccountSignIn) ?? AccountSignIn;
   const account = signal<Extract<GateStatus, { kind: "locked" }>["accountLogin"]>(undefined);
   const passkeys = signal(NO_PASSKEYS);
   const action = signal<"auth" | "register" | null>(null);
@@ -381,34 +383,41 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
             {error() ? <Text testID={part(props.testID, "password-error")} class={`${META} text-destructive`}>{error()}</Text> : null}
           </View>
         ) : null}
-        <AccountSignIn reported={account()} tunnel={tunnel()} />
+        <HostAccountSignIn reported={account()} tunnel={tunnel()} />
         {props.auth?.showHostSwitcher ? <HostSwitcher /> : null}
       </View>
     </AuthShell>
   );
 
+  const screen = computed(() => {
+    const current = state();
+    if (current !== "authenticated") return current;
+    return props.auth?.skipAuth || homeChecked() || props.auth?.homeReady?.() ? current : "pending";
+  });
+  const expired = computed(() => !props.auth?.skipAuth && props.auth?.sessionState?.() === "expired");
+  const expiredBanner = () => expired() ? (
+    <View class="absolute inset-x-0 top-16 z-[200] flex-row justify-center px-4 pointer-events-none">
+      <View role="alert" class={`pointer-events-auto flex-row items-center gap-3 rounded-lg bg-oc-glass-popover px-3 py-2 ${FLOATING_SHADOW}`}>
+        <Image src={icons.lock} accessibilityElementsHidden class="size-4 shrink-0 tint-current text-status-error" />
+        <Text class="text-[13.5px] leading-[20px] text-foreground">{t("sessionAuth.expired.banner")}</Text>
+        <Button testID={part(props.testID, "login")} size="xs" variant="outline" label={t("sessionAuth.expired.loginAction")} onPress={() => void check()} />
+      </View>
+    </View>
+  ) : null;
+
   const render = () => {
-    if (state() === "locked") return locked();
-    if (state() === "error" || state() === "rate-limited") {
-      return <ErrorScreen testID={props.testID} rateLimited={state() === "rate-limited"} retryAfter={retryAfter()} showHostSwitcher={props.auth?.showHostSwitcher === true} onRetry={() => { resetRetry(); void check(); }} />;
+    const current = screen();
+    if (current === "locked") return locked();
+    if (current === "error" || current === "rate-limited") {
+      return <ErrorScreen testID={props.testID} rateLimited={current === "rate-limited"} retryAfter={retryAfter()} showHostSwitcher={props.auth?.showHostSwitcher === true} onRetry={() => { resetRetry(); void check(); }} />;
     }
-    if (state() === "pending" || (!props.auth?.skipAuth && !homeChecked() && !props.auth?.homeReady?.())) {
-      return <View testID={props.testID} class="w-full flex-1 bg-background" />;
-    }
+    if (current === "pending") return <View testID={props.testID} class="w-full flex-1 bg-background" />;
     return (
       <View testID={props.testID} class="w-full flex-1">
         {props.children}
-        {!props.auth?.skipAuth && props.auth?.sessionState?.() === "expired" ? (
-          <View class="absolute inset-x-0 top-16 z-[200] flex-row justify-center px-4 pointer-events-none">
-            <View role="alert" class={`pointer-events-auto flex-row items-center gap-3 rounded-lg bg-oc-glass-popover px-3 py-2 ${FLOATING_SHADOW}`}>
-              <Image src={icons.lock} accessibilityElementsHidden class="size-4 shrink-0 tint-current text-status-error" />
-              <Text class="text-[13.5px] leading-[20px] text-foreground">{t("sessionAuth.expired.banner")}</Text>
-              <Button testID={part(props.testID, "login")} size="xs" variant="outline" label={t("sessionAuth.expired.loginAction")} onPress={() => void check()} />
-            </View>
-          </View>
-        ) : null}
+        {expiredBanner}
       </View>
     );
   };
-  return <>{render()}</>;
+  return <>{render}</>;
 }

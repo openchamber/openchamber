@@ -1,6 +1,7 @@
 import { computed, effect, signal } from "nsh";
 import { readFilesystemHomeInfo } from "@/lib/filesystemHomeInfo";
 import { chatRootsForHome, type ChatRoots } from "@/lib/chatDirectoryRoots";
+import { readableServer } from "../state/connection-bridge";
 import { status } from "./desktop-data";
 
 const snapshot = signal<{ server: string; home: string; roots: ChatRoots } | null>(null);
@@ -9,15 +10,17 @@ export const filesystemHome = computed(() => {
   return last?.server === status().server ? last : null;
 });
 
+export async function readFilesystemHome(server: string, isCurrent: () => boolean = () => true): Promise<void> {
+  const info = await readFilesystemHomeInfo(fetch);
+  if (isCurrent()) snapshot.set({ server, home: info.home, roots: chatRootsForHome(info) });
+}
+
 export function followFilesystemHome(): void {
-  const connected = computed(() => status().state === "open" ? status().server : null);
   effect(() => {
-    const server = connected();
+    const server = readableServer();
     if (!server) return;
     let active = true;
-    void readFilesystemHomeInfo(fetch).then(info => {
-      if (active) snapshot.set({ server, home: info.home, roots: chatRootsForHome(info) });
-    }).catch(() => undefined);
+    void readFilesystemHome(server, () => active).catch(() => undefined);
     return () => { active = false; };
   });
 }

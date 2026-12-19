@@ -8,6 +8,7 @@ import { isBtwSession } from "@/lib/sessionBtwMetadata";
 
 import { loadSelectedSidebarPreview } from "./startup-preview";
 import { status } from "../../sources/desktop-data";
+import { readableServer } from "../../state/connection-bridge";
 import { isNativeChatDirectory, sessionOfNativeRow } from "../../ported/components/session/sidebar/nativeSidebarLists";
 import { isSessionlessWorkflowAgent, resolveSessionNestingParentId } from "./session-lineage";
 
@@ -75,12 +76,8 @@ export async function workspaceNative(): Promise<SidebarNative> {
   const [sessions, git, archived, opencodeProjects] = await Promise.all([
     Workspace.sessions(), Workspace.git(), Workspace.archivedSessions(), Workspace.opencodeProjects(),
   ]);
-  const connection = computed(() => {
-    const current = status();
-    return current.state === "open" ? current.server : null;
-  });
   return {
-    connection, sessions, git, archived, opencodeProjects,
+    connection: readableServer, sessions, git, archived, opencodeProjects,
     selectedDirectory: () => status().project || null,
     loadPreview: (directory) => loadSelectedSidebarPreview(status().server, directory),
     loadSessions: (directories) => Workspace.loadSidebarSessions(directories),

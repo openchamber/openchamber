@@ -14,6 +14,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { status } from "../sources/desktop-data";
 import { select } from "../state/bind";
+import { initializeWithRetries } from "./connection/startup-initialization";
 
 function activateColdProjectCatalog(): void {
   const sameRuntime = captureRuntimeInstance();
@@ -55,6 +56,7 @@ function activateColdProjectCatalog(): void {
 let booted = false;
 export function bootLikeReact(): void {
   activateColdProjectCatalog();
+  if (!booted || !useConfigStore.getState().isInitialized) void initializeWithRetries();
   if (booted) return;
   booted = true;
   void useEnterprisePolicyStore.getState().load();
@@ -62,6 +64,7 @@ export function bootLikeReact(): void {
   // NSH knows no drafts at all, so the sidebar cannot list them and the composer shows no "N drafts" chip.
   let stopSessionDrafts = subscribeSessionDraftsSync(getRuntimeKey());
   subscribeRuntimeEndpointChanged(() => {
+    void initializeWithRetries();
     const policy = useEnterprisePolicyStore.getState();
     policy.resetForRuntime();
     void policy.load();
@@ -75,11 +78,4 @@ export function bootLikeReact(): void {
       startTypographyWatcher();
     })
     .catch((error: unknown) => console.error("[test build] appearance init failed:", error));
-  const initialize = async (attempt: number): Promise<void> => {
-    await useConfigStore.getState().initializeApp();
-    if (useConfigStore.getState().isInitialized || attempt >= 10) return;
-    await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 4000)));
-    await initialize(attempt + 1);
-  };
-  void initialize(0).catch((error: unknown) => console.error("[test build] config init failed:", error));
 }

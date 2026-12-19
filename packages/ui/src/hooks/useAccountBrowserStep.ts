@@ -2,17 +2,19 @@ import React from 'react';
 
 import { forgetBrowserKeys } from '@/lib/account/browserKeys';
 import { BROWSER_STEP_PARAM, cancelBrowserStep, checkBrowserStep, isTerminalProblem, type BrowserStepView } from '@/lib/account/browserLogin';
+import { pageWindow } from '@/lib/pageWindow';
 import { everyDelay } from '@/lib/timing/everyDelay';
 
 const POLL_MS = 3_000;
 
-const stepRequested = () => new URLSearchParams(globalThis.window?.location?.search ?? '').get(BROWSER_STEP_PARAM) === 'browser';
+const stepRequested = () => new URLSearchParams(globalThis.window ? pageWindow().location?.search ?? '' : '').get(BROWSER_STEP_PARAM) === 'browser';
 
 const dropStepParam = () => {
-  const url = new URL(window.location.href);
+  const url = new URL(pageWindow().location.href);
   if (!url.searchParams.has(BROWSER_STEP_PARAM)) return;
   url.searchParams.delete(BROWSER_STEP_PARAM);
-  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  const { history } = pageWindow();
+  history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`);
 };
 
 export type AccountBrowserStep = {
@@ -36,7 +38,7 @@ export const useAccountBrowserStep = (browserRemoved: boolean, offered: boolean)
       const next = await checkBrowserStep();
       if (started !== generation.current) return;
       if (next.kind === 'done') {
-        window.location.assign(next.returnPath);
+        pageWindow().location.assign(next.returnPath);
         return;
       }
       if (isTerminalProblem(next)) dropStepParam();

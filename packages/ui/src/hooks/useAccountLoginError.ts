@@ -1,16 +1,19 @@
 import React from 'react';
 
+import { pageWindow } from '@/lib/pageWindow';
+
 const ERROR_PARAM = 'account_login_error';
 
-const readError = () => new URLSearchParams(globalThis.window?.location?.search ?? '').get(ERROR_PARAM);
+const readError = () => new URLSearchParams(globalThis.window ? pageWindow().location?.search ?? '' : '').get(ERROR_PARAM);
 
 export const useAccountLoginError = (): string | null => {
   const [error] = React.useState(readError);
   React.useEffect(() => {
     if (!error) return;
-    const url = new URL(window.location.href);
+    const { history, location } = pageWindow();
+    const url = new URL(location.href);
     url.searchParams.delete(ERROR_PARAM);
-    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }, [error]);
   return error;
 };

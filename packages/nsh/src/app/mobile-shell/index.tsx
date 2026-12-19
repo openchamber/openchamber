@@ -11,6 +11,7 @@ import { draftSessionMetadata } from "@/sync/draft-session-metadata";
 import { isLinkIdentifier, requestMessageFocus } from "../../chat/message-focus";
 import { parseDeepLink, sessionDeepLinkTarget } from "../../desktop/links";
 import { sessions as listed, status, transcript as live } from "../../sources/desktop-data";
+import { readableServer } from "../../state/connection-bridge";
 import { followFilesystemHome } from "../../sources/filesystem-home";
 import { bridgePackagesUi } from "../../state/app-bridges";
 import { select } from "../../state/bind";
@@ -57,7 +58,7 @@ export function MobileShell(props: MobileShellProps) {
   followFilesystemHome();
   useHook(() => useRoutingSync());
   connectSpacesJourney();
-  syncSessionList(() => status().state === "open");
+  syncSessionList(() => readableServer() !== null);
   useHook(() => useAgentMemorySync(useDirectoryStore((state) => state.currentDirectory) || null));
   const restore = lastSessionRestore();
   let firstConnect = true;

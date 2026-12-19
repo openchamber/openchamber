@@ -294,6 +294,13 @@ impl Data {
         });
     }
 
+    /// Asks the server again now instead of after the streams' waits: signing
+    /// in made it answer. Streams that are up stay as they are.
+    pub fn reconnect(_cx: &mut ModuleCx) {
+        Server::wake_reconnects();
+        control_sync::RETRY.notify_one();
+    }
+
     /// The connection's state.
     pub fn status(_cx: &mut ModuleCx) -> Signal<Status> {
         global::<Status>()

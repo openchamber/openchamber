@@ -3,7 +3,7 @@ import { Text, View } from "nsh";
 import type { AccountBrowserStep as BrowserStep } from "@/hooks/useAccountBrowserStep";
 import { getRuntimeApiBaseUrl } from "@/lib/runtime-switch";
 
-import { AccountBrowserStep } from "./account-browser-step";
+import { AccountBrowserStep, type AccountBrowserStepProps } from "./account-browser-step";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { t } from "../lib/i18n";
@@ -27,6 +27,9 @@ export type AccountSignInProps = {
   tunnel: boolean;
   status?: AccountLoginStatus;
   isDesktopShell?: boolean;
+  ownServer?: boolean;
+  qrDataUrl?: AccountBrowserStepProps["qrDataUrl"];
+  problemMessageKey?: AccountBrowserStepProps["problemMessageKey"];
   loginError?: string | null;
   browserStep?: BrowserStep;
   browserStepTerminal?: boolean;
@@ -38,13 +41,13 @@ export type AccountSignInProps = {
 
 export function AccountSignIn(props: AccountSignInProps) {
   const status = () => props.status ?? { available: false, browserRemoved: false };
-  const offered = () => status().available && !(props.isDesktopShell ?? false) && !getRuntimeApiBaseUrl();
+  const offered = () => status().available && !(props.isDesktopShell ?? false) && (props.ownServer ?? !getRuntimeApiBaseUrl());
   const partID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
 
   return () => {
     if (!offered()) return null;
     const step = props.browserStep;
-    if (step?.view && !props.browserStepTerminal) return <AccountBrowserStep step={step} tunnel={props.tunnel} />;
+    if (step?.view && !props.browserStepTerminal) return <AccountBrowserStep step={step} tunnel={props.tunnel} qrDataUrl={props.qrDataUrl} problemMessageKey={props.problemMessageKey} testID={partID("step")} />;
 
     const error = props.loginError ?? null;
     const problem = step?.view?.kind === "problem" ? (props.problemMessage ?? null) : null;

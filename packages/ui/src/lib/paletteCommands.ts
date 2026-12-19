@@ -1,6 +1,7 @@
 import { toast } from '@/components/ui';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
+import { pageWindow } from '@/lib/pageWindow';
 import { openParallelComposer } from '@/lib/multirun/openParallelComposer';
 import { copySessionId, copySessionLink } from '@/lib/sessionClipboard';
 import { showOpenCodeStatus } from '@/lib/openCodeStatus';
@@ -51,7 +52,7 @@ export const openOverview: PaletteCommand = () => {
 };
 
 export const reloadUi: PaletteCommand = () => {
-  window.location.reload();
+  pageWindow().location.reload();
 };
 
 export const openArchive: PaletteCommand = () => {

@@ -10,6 +10,7 @@ import { runUpdaterProbe } from "./src/desktop/updater-probe";
 import { emitToPackagesUi } from "./src/host/window";
 import { direction, initializeLocale } from "./src/lib/i18n";
 import { MobileChat } from "./src/mobile/MobileChat";
+import { ConnectedApp } from "./src/app/connection/connected-app";
 import { loadSurface } from "./src/app/load-surface";
 import { currentTitleBar, titleBarChrome, windowControlsSide, windowDragEnabled } from "./src/host/title-bar";
 import { SELECTION_KEY } from "./src/perf/selection-probe";
@@ -98,10 +99,10 @@ export function Shell() {
       ) : phoneSurface() ? (
         (() => {
           const MobileShell = mobileShell()?.MobileShell;
-          return MobileShell ? <MobileShell /> : <DiscoveringScreen />;
+          return MobileShell ? <ConnectedApp><MobileShell /></ConnectedApp> : <DiscoveringScreen />;
         })()
       ) : (
-        <AppRoot onShowWired={() => page.set("wired")} />
+        <ConnectedApp><AppRoot onShowWired={() => page.set("wired")} /></ConnectedApp>
       )}
     </View>
   );

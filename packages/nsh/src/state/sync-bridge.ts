@@ -8,6 +8,7 @@ import { ChildStoreManager, type DirectoryStore } from "@/sync/child-store";
 import { SessionMessageLoader } from "@/sync/session-message-loader";
 import { SyncContext, SyncRuntimeContext, type SyncRuntime, type SyncSystem } from "@/sync/sync-runtime-context";
 import { provide, provideToEveryHook, useHook } from "./hooks/use-hook";
+import { streamReconnects } from "./connection-bridge";
 import { getRuntimeKey } from "./runtime-switch";
 
 export type SyncSource = {
@@ -82,7 +83,7 @@ function toSession(row: SessionRow, directory: string): Session {
 // orphaned turn), and the live list carries the same flag. So a session the server did not list as
 // active is idle until its row or its live flag changes after the snapshot.
 type ActiveSnapshot = { active: ReadonlySet<string>; rows: ReadonlyMap<string, SessionRow>; live: ReadonlyMap<string, boolean> };
-type MirroredDirectory = { rows: Map<string, Mirrored>; status: Map<string, SessionStatus>; snapshot?: ActiveSnapshot; reading?: boolean; stale: Set<string> };
+type MirroredDirectory = { rows: Map<string, Mirrored>; status: Map<string, SessionStatus>; snapshot?: ActiveSnapshot; reading?: boolean; read: number; stale: Set<string> };
 
 const staleBusy = signal<ReadonlySet<string>>(new Set());
 /** Sessions whose native busy flag the server's active sessions contradict (see ActiveSnapshot): the
@@ -181,18 +182,24 @@ export function bridgeSync(source: SyncSource): SyncRuntime {
   };
   const latest = new Map<string, DirectorySessions>();
   let liveNow: ReadonlyMap<string, boolean> = new Map();
-  const readActive = (directory: string, known: MirroredDirectory) => {
-    if (known.reading || known.snapshot) return;
+  const readActive = (directory: string, known: MirroredDirectory, again = false) => {
+    if (!again && (known.reading || known.snapshot)) return;
     known.reading = true;
+    const read = ++known.read;
     void opencodeClient.getActiveSessionStatuses(directory).then((statuses) => {
+      if (read !== known.read) return;
       known.reading = false;
       const entry = latest.get(directory);
       if (!statuses || !entry) return;
       known.snapshot = { active: new Set(Object.keys(statuses)), rows: new Map(entry.items.map((row) => [row.id, row])), live: new Map(liveNow) };
       mirror(childStores, entry, known, liveNow);
       publishStale();
-    }, () => { known.reading = false; });
+    }, () => { if (read === known.read) known.reading = false; });
   };
+  effect(() => {
+    if (!streamReconnects()) return;
+    untracked(() => { for (const [directory, known] of mirrored) readActive(directory, known, true); });
+  });
   effect(() => {
     const { entries } = source.sessions();
     void streamingNow();
@@ -203,7 +210,7 @@ export function bridgeSync(source: SyncSource): SyncRuntime {
         if (!entry.directory) continue;
         let known = mirrored.get(entry.directory);
         if (!known) {
-          known = { rows: new Map(), status: new Map(), stale: new Set() };
+          known = { rows: new Map(), status: new Map(), stale: new Set(), read: 0 };
           mirrored.set(entry.directory, known);
         }
         latest.set(entry.directory, entry);

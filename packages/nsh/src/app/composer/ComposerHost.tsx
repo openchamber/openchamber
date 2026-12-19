@@ -18,7 +18,6 @@ import { formatShortcutForDisplay } from "@/lib/shortcuts/bindings";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { traitsOf } from "@/lib/locations/traits";
 import { getDefaultTheme } from "@/lib/theme/themes";
-import { isChatActionUnavailable } from "@/components/connection/connectionRecovery";
 import { captureChatDirectoryCleanup, getChatsRoot, subscribeChatsRoot } from "@/lib/chatDirectories";
 import { opencodeClient } from "@/lib/opencode/client";
 import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity";
@@ -69,7 +68,8 @@ import { useProjectsInSidebarOrder } from "../../ported/components/session/sideb
 import { focusContextPanelOwner } from "../../host/context-panel-window";
 import { t, template } from "../../lib/i18n";
 import { translateUi } from "../../lib/i18n/ui-translate";
-import { sessions as listed, status as connectionStatus } from "../../sources/desktop-data";
+import { chatActionUnavailable } from "../connection/action-availability";
+import { sessions as listed } from "../../sources/desktop-data";
 import { promptAttachment } from "../../sources/live-source";
 import { select, snapshot } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -410,7 +410,7 @@ export function ComposerHost(props: ComposerHostProps) {
 
   const chatDraftId = computed(() => props.draft && newDraft().target === "chat" ? defaultsDraftId() : null);
   const prepareTypedChat = (text: string) => {
-    if (chatDraftId() === null || !text.trim() || starting() || isChatActionUnavailable()) return;
+    if (chatDraftId() === null || !text.trim() || starting() || untracked(chatActionUnavailable)) return;
     // A failed background preparation does not block editing. Send can retry and report the error.
     void useSessionUIStore.getState().prepareChatDraftDirectory().catch(noop);
   };
@@ -1636,7 +1636,7 @@ export function ComposerHost(props: ComposerHostProps) {
     permissionDock: {
       get permissions() { return permissions(); },
       isFromSubagent: id => id !== props.sessionId,
-      get offline() { return connectionStatus().state !== "open"; },
+      get offline() { return chatActionUnavailable(); },
       shortcutHints: (permission) => {
         const shortcuts = permissionActions(permission.sessionID, permission.id)?.shortcuts;
         return shortcuts ? {

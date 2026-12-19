@@ -7,7 +7,7 @@ import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { useUIStore } from "@/stores/useUIStore";
 import { filesystemHome } from "../../sources/filesystem-home";
 import { t } from "../../lib/i18n";
-import { status } from "../../sources/desktop-data";
+import { chatActionUnavailable } from "../../app/connection/action-availability";
 import { select } from "../../state/bind";
 
 export type PermissionReply = "once" | "always" | "reject";
@@ -29,7 +29,7 @@ export function livePermissionActions() {
   return (session: string, id: string): PermissionActionsState | null => {
     const ask = asks().items.find((item) => item.session === session && item.id === id);
     if (!ask) return null;
-    const offline = status().state !== "open";
+    const offline = chatActionUnavailable();
     const patterns = describeSavePatterns(ask.action, ask.save).map((pattern) => formatPathForDisplay(pattern, filesystemHome()?.home));
     const label = (patterns: string) => t("chat.permissionCard.alwaysAllowPatterns", { patterns });
     const always = !canSavePermission(ask.save) ? null : patterns.length ? {

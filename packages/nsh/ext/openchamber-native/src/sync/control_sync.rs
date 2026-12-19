@@ -1,4 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
+use std::future::{Future, poll_fn};
+use std::task::Poll;
 use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
@@ -9,6 +11,7 @@ use nsh_core::prelude::timer;
 #[cfg(not(target_arch = "wasm32"))]
 use opencode_kit::client::PreviewAbort;
 use opencode_kit::client::Server;
+use tokio::sync::Notify;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::mpsc;
 
@@ -19,6 +22,16 @@ use crate::routes::ControlEvents;
 use crate::routes::{Client, Query};
 
 use super::{Workspace, list_sessions, with_store, workspace};
+
+/// Ends the follower's wait before its next attempt (`Data.reconnect`). `notify_one` keeps the wake
+/// for a follower whose attempt is still being refused when the sign-in lands.
+pub(super) static RETRY: Notify = Notify::const_new();
+
+async fn wait_or_retry(wait: Duration) {
+    let mut retry = std::pin::pin!(RETRY.notified());
+    let mut elapsed = std::pin::pin!(timer(wait));
+    poll_fn(|cx| if retry.as_mut().poll(cx).is_ready() { Poll::Ready(()) } else { elapsed.as_mut().poll(cx) }).await;
+}
 
 /// The control events the follower acts on; the stream's others are read past.
 fn followed(kind: &str) -> bool {
@@ -127,9 +140,6 @@ impl Dirty {
 /// server's heartbeat allows (`STREAM_IDLE` natively, 75 s) is dropped and opened again.
 #[cfg(target_arch = "wasm32")]
 pub(super) async fn follow(server: Server) {
-    use std::future::{Future, poll_fn};
-    use std::task::Poll;
-
     const IDLE: Duration = Duration::from_secs(75);
     let headers = [("Accept".to_owned(), "text/event-stream".to_owned())];
     let mut delay = Duration::from_secs(1);
@@ -177,7 +187,7 @@ pub(super) async fn follow(server: Server) {
         if ready_at.is_some_and(|ready| js_sys::Date::now() - ready >= 5_000.0) {
             delay = Duration::from_secs(1);
         }
-        timer(if refused { Duration::from_secs(30) } else { delay }).await;
+        wait_or_retry(if refused { Duration::from_secs(30) } else { delay }).await;
         delay = (delay * 2).min(Duration::from_secs(30));
     }
 }
@@ -222,7 +232,7 @@ pub(super) async fn follow(server: Server) {
             delay = Duration::from_secs(1);
         }
         let refused = matches!(result, Ok(Err(crate::routes::Error::ControlStatus(status))) if (400..500).contains(&status) && status != 408 && status != 429);
-        timer(if refused { Duration::from_secs(30) } else { delay }).await;
+        wait_or_retry(if refused { Duration::from_secs(30) } else { delay }).await;
         delay = (delay * 2).min(Duration::from_secs(30));
     }
 }

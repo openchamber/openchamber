@@ -1,0 +1,11 @@
+# Start, sign-in and reconnect
+
+`ConnectedApp` wraps the app once the server is known and follows React's `App` from there.
+
+- **Web.** The page mounts without waiting for the event stream. `SessionAuthGate` asks for the password, passkey or account, `OpenCodeCompatibilityGate` follows, then the app. Desktop and phone keep waiting for the stream's first `open` (`createConnectedRuntimeGate`) and have neither gate.
+- **Startup.** `startup-initialization.ts` loads the config with React's retries (`retry-rounds.ts`); when all fail, the recovery screen takes over.
+- **Stream state.** `state/connection-bridge.ts` writes the native stream's state into `useConfigStore`, as React's sync context does for its own stream. Lists read from `readableServer`, which is open before the stream is and closed only while a connection that was up is broken. A return reads again what the gap could have missed.
+- **Lost server.** `server-outage.tsx` shows the screen or the composer notice. "Offline" for sends, forms and permissions is React's verdict (`action-availability.ts`), never the raw stream state.
+- **After a sign-in** `Data.reconnect` wakes the native streams, which were refused and are waiting for their next attempt.
+
+The web build's JavaScript runs in a blank frame of the page: `window.location` there is `about:blank` with the origin `"null"`. Shared code that needs the page's address, history or a reload uses `pageWindow()` (`@/lib/pageWindow`).

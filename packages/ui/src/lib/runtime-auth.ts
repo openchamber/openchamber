@@ -1,3 +1,4 @@
+import { pageWindow } from '@/lib/pageWindow';
 import { getActiveRelayTunnel } from '@/lib/relay/runtime-tunnel';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { z } from 'zod';
@@ -570,7 +571,8 @@ export const hasSameOriginTunnelSession = async (sessionUrl: string): Promise<bo
   const { signal } = runtimeAuthRequests;
   try {
     if (await getRuntimeAuthCredential()) return false;
-    if (new URL(sessionUrl, window.location.href).origin !== window.location.origin) return false;
+    const { href, origin } = pageWindow().location;
+    if (new URL(sessionUrl, href).origin !== origin) return false;
     const response = await fetch(sessionUrl, {
       credentials: 'same-origin',
       mode: 'same-origin',

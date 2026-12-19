@@ -10,7 +10,6 @@ import { useConfigStore } from "@/stores/useConfigStore";
 
 import { locale, t, translate } from "../lib/i18n";
 import { composerFooterClasses } from "./composer-footer.states";
-import { ConnectionNoticeHost } from "./connection-notice-host";
 import { DictationStatusControls } from "./dictation-status-controls";
 import { FormDock } from "./form-dock";
 import { MessageSelectionBar } from "./message-selection-bar";
@@ -38,6 +37,7 @@ export type ComposerSlotProps = Omit<ComponentProps<typeof ReactComposerSlot>,
   renderChatInput?: (props: InputSlotProps) => JSX.Element;
   pinned?: boolean;
   connectionUnavailable?: boolean;
+  connectionNotice?: JSX.Element;
   floatingPanelClearance?: number;
   draftBottomPadding?: number;
   inputColumnStyle?: ViewProps["style"];
@@ -176,7 +176,7 @@ export function ComposerSlot(props: ComposerSlotProps) {
       style={draftCentered() ? { paddingBottom: props.draftBottomPadding ?? windowSize().height * 0.06 } : undefined}
     >
       {props.showRiders ? <ComposerRiders {...props} /> : null}
-      {connectionHost() ? <ConnectionNoticeHost /> : null}
+      {connectionHost() ? props.connectionNotice ?? null : null}
       {selectionVisible() && props.currentSessionId ? (
         <View class="mx-auto w-full max-w-[768px] px-4 pb-4" style={props.inputColumnStyle}>
           <MessageSelectionBar

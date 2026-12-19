@@ -1,0 +1,102 @@
+import { cleanup, computed, effect, platform, signal, untracked, View } from "nsh";
+import type { JSX } from "nsh";
+
+import { startConnectionRecoveryWatch } from "@/components/connection/watchConnectionRecovery";
+import { runCompatibilityCheck, takeCompatibilityCheck } from "@/components/update/openCodeCompatibilityCheck";
+import { recoverOpenCode } from "@/lib/opencode/compatibility";
+import { pageWindow } from "@/lib/pageWindow";
+import { useServerAvailabilityStore } from "@/lib/serverAvailability";
+import { fetchConnectedServerVersion, isServerBeforeOpenCode2 } from "@/lib/serverCompatibility";
+import { fetchStartupDiagnostics, getInitRecoveryDescriptionKey, type StartupDiagnostics } from "@/lib/startupDiagnostics";
+import { useConfigStore } from "@/stores/useConfigStore";
+
+import { status } from "../../sources/desktop-data";
+import { select } from "../../state/bind";
+import { followNativeConnection } from "../../state/connection-bridge";
+import { captureRuntimeInstance } from "../../state/runtime-switch";
+import { previewConnectedProject } from "../../testbuild/TestBuild";
+import { InitializationRecovery } from "../../ui/initialization-recovery";
+import { OpenCodeCompatibilityGate } from "../../ui/open-code-compatibility-gate";
+import { SessionAuthGate } from "../../ui/session-auth-gate";
+import { ServerOutage } from "./server-outage";
+import { initRetryExhausted, retryInitialization } from "./startup-initialization";
+import { webSessionAuth } from "./web-session-auth";
+
+const CATALOG_RETRY_MS = 2000;
+const CATALOG_MAX_RETRIES = 15;
+const DIAGNOSTICS_TIMEOUT_MS = 5000;
+
+function retryCatalogs() {
+  const missing = select(useConfigStore, (state) => state.isConnected && !(state.providersLoaded && state.agentsLoaded));
+  effect(() => {
+    if (!missing()) return;
+    const attempt = async () => {
+      const { providersLoaded, loadProviders, loadAgents } = useConfigStore.getState();
+      if (!providersLoaded) await loadProviders({ source: "startupRecovery" });
+      if (!useConfigStore.getState().agentsLoaded) await loadAgents({ source: "startupRecovery" });
+    };
+    const run = () => void attempt().catch(() => undefined);
+    untracked(run);
+    let retries = 0;
+    const timer = setInterval(() => {
+      retries += 1;
+      if (retries >= CATALOG_MAX_RETRIES) clearInterval(timer);
+      else run();
+    }, CATALOG_RETRY_MS);
+    return () => clearInterval(timer);
+  });
+}
+
+function LiveInitializationRecovery() {
+  const diagnostics = signal<StartupDiagnostics | null>(null);
+  const outdatedServerVersion = signal<string | null>(null);
+  const failure = select(useConfigStore, (state) => state.lastInitFailure);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), DIAGNOSTICS_TIMEOUT_MS);
+  const sameRuntime = captureRuntimeInstance();
+  const current = () => !controller.signal.aborted && sameRuntime();
+  cleanup(() => { clearTimeout(timeout); controller.abort(); });
+  void fetchStartupDiagnostics(controller.signal).then((result) => { if (current()) diagnostics.set(result); }, () => undefined);
+  void fetchConnectedServerVersion(controller.signal).then((version) => {
+    if (current()) outdatedServerVersion.set(version && isServerBeforeOpenCode2(version) ? version : null);
+  }, () => undefined);
+  return (
+    <InitializationRecovery
+      testID="init-recovery"
+      recovery={{
+        descriptionKey: getInitRecoveryDescriptionKey(diagnostics(), failure()),
+        diagnostics: diagnostics(),
+        failureMessage: failure()?.message ?? null,
+        outdatedServerVersion: outdatedServerVersion(),
+      }}
+      retry={retryInitialization}
+    />
+  );
+}
+
+function StartedApp(props: { children?: JSX.Element }) {
+  followNativeConnection();
+  retryCatalogs();
+  if (platform.os === "web") previewConnectedProject(untracked(status));
+  const initialized = select(useConfigStore, (state) => state.isInitialized);
+  const unavailable = select(useServerAvailabilityStore, (state) => state.unavailable !== null);
+  const recovering = computed(() => initRetryExhausted() && !initialized() && !unavailable());
+  return <>{() => recovering() ? <LiveInitializationRecovery /> : props.children}</>;
+}
+
+export function ConnectedApp(props: { children?: JSX.Element }) {
+  cleanup(startConnectionRecoveryWatch());
+  const auth = platform.os === "web" ? webSessionAuth() : null;
+  return (
+    <View class="relative flex-1">
+      {auth ? (
+        <SessionAuthGate auth={auth} testID="session-auth">
+          <OpenCodeCompatibilityGate host={{ takeCompatibilityCheck, runCompatibilityCheck, recoverOpenCode, reload: () => pageWindow().location.reload() }} testID="opencode-compatibility">
+            <StartedApp>{props.children}</StartedApp>
+          </OpenCodeCompatibilityGate>
+        </SessionAuthGate>
+      ) : <StartedApp>{props.children}</StartedApp>}
+      <ServerOutage />
+    </View>
+  );
+}
