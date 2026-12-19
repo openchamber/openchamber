@@ -20,10 +20,12 @@ export function createSessionFolder(directory: () => string | null) {
     return useFolderMissing(current && locationOf(current).kind !== "space" ? current : undefined, probeSessionLocation);
   });
   return {
-    reportSendFailure(error: Error, hasAttachments: boolean) {
+    sendFailureReporter() {
       const { tracked, markMissing } = untracked(folder);
-      if (tracked && isLocationNotFoundError(error)) markMissing();
-      else reportSendFailure(error, hasAttachments);
+      return (error: Error, hasAttachments: boolean) => {
+        if (tracked && isLocationNotFoundError(error)) markMissing();
+        else reportSendFailure(error, hasAttachments);
+      };
     },
     holdsSend(): boolean {
       const { missing, confirmed, clearSendMark, recheck } = folder();

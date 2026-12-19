@@ -13,6 +13,7 @@ import { waitForPendingRevert } from "@/sync/session-actions";
 import { getRuntimeKey } from "../state/runtime-switch";
 import { sessionStorage } from "../state/storage";
 import type { ContextRecord, LoadContexts } from "./message-contexts";
+import { stagedReverts } from "./staged-reverts";
 
 export type UiBlockReplyTarget = { sessionId: string; messageId: string; directory: string; block: string };
 
@@ -105,7 +106,8 @@ export function createUiBlockAnswers(input: {
     async send(target, answer, text) {
       const runtimeKey = getRuntimeKey();
       await waitForPendingRevert(target.sessionId, target.directory);
-      if (untracked(input.revert)) await opencodeClient.commitRevert(target.sessionId, target.directory);
+      const shown = untracked(input.sessionId) === target.sessionId;
+      if (shown ? untracked(input.revert) : untracked(stagedReverts).has(target.sessionId)) await opencodeClient.commitRevert(target.sessionId, target.directory);
       await opencodeClient.resumeWithSyntheticInput({
         runtimeKey,
         id: stableReplyInputId(

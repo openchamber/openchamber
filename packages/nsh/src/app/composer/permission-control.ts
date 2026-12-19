@@ -95,6 +95,7 @@ export function createPermissionControl(input: PermissionControlInput) {
     return sessionId ? sessionModeOf(input.rows(), sessionId, pending()) : draftState().permissionMode ?? defaultMode();
   };
   const shown = (): PermissionMode => (lock() ? "ask" : displayedPermissionMode(mode(), safetyAvailable(), allowedModes()));
+  const scopeSession = () => input.btw?.()?.forkId ?? input.sessionId();
   // React: Boolean(permissionScopeSessionId || newSessionDraftOpen) — an open session cycles too.
   const interactive = () => Boolean(input.sessionId()) || input.draft();
 
@@ -119,7 +120,7 @@ export function createPermissionControl(input: PermissionControlInput) {
     // mode() but has no writer for; writing the parent's metadata instead would be wrong.
     if (btw && !btw.forkId) return;
     cyclePermissionMode({
-      permissionScopeSessionId: input.sessionId(),
+      permissionScopeSessionId: scopeSession(),
       newSessionDraftOpen: input.draft(),
       currentMode: mode(),
       safetyAvailable: safetyAvailable(),
@@ -142,11 +143,11 @@ export function createPermissionControl(input: PermissionControlInput) {
     }
     const runtimeKey = getRuntimeKey();
     const draftId = draftState().draftId;
-    const sessionId = input.sessionId();
+    const sessionId = scopeSession();
     const directory = effectiveDirectory();
     const ownsScope = () => runtimeKey === getRuntimeKey() && interactive()
       && effectiveDirectory() === directory
-      && (sessionId ? input.sessionId() === sessionId : draftState().open && draftState().draftId === draftId);
+      && (sessionId ? scopeSession() === sessionId : draftState().open && draftState().draftId === draftId);
     void handleLockedPermissionModeClick({
       lock: current,
       effectiveDirectory: directory,

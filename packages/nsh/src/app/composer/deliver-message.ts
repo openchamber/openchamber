@@ -7,10 +7,10 @@ import type { QueuedMessage } from "@/stores/messageQueueStore";
 import type { SyntheticContextPart } from "@/sync/input-store";
 
 import { contextItems, type ComposerContext } from "./composer-context";
-import { readOutgoingText } from "./outgoing-text";
+import { readOutgoingText, type OutgoingAgents } from "./outgoing-text";
 import { sendPrompt } from "./prompt-send";
 import { promptFile } from "./queued-files";
-import type { SendPicks } from "./send-parts";
+import type { ModelPair, SendPicks } from "./send-parts";
 import { readSlashRoute, sendSlashCommand } from "./slash-command-send";
 import type { TrackedSend } from "./unconfirmed-sends";
 
@@ -25,6 +25,8 @@ export async function deliverMessage(send: {
   files: PromptAttachment[];
   queued?: readonly QueuedMessage[];
   picks: SendPicks;
+  agents: OutgoingAgents;
+  shownModel: ModelPair | null;
   createdIn?: string;
   synthetic: readonly Pick<SyntheticContextPart, "id" | "text">[];
   delivery?: "steer";
@@ -32,7 +34,7 @@ export async function deliverMessage(send: {
   onLeaving?: () => void | Promise<void>;
 }): Promise<"command" | "prompt"> {
   const { context, isCurrent, assertRuntime, sessionId, directory, picks, synthetic, unconfirmed, delivery, queued = [] } = send;
-  const typed = await readOutgoingText(send.text, send.confirmedMentions ?? [], directory);
+  const typed = await readOutgoingText(send.text, send.confirmedMentions ?? [], directory, send.agents);
   assertRuntime();
   const text = [...queued.map((item) => item.text), typed.text].filter((part) => part.trim()).join("\n\n");
   const slash = await readSlashRoute(text, directory);
@@ -48,7 +50,7 @@ export async function deliverMessage(send: {
   assertRuntime();
   const files = [...queued.flatMap((item) => (item.attachments ?? []).map(promptFile)), ...send.files];
   const route = {
-    runtimeKey: context.runtimeKey, isCurrent, sessionId, directory, files, agent: picks.agent, model: picks.model, variant: picks.variant, createdIn: send.createdIn,
+    runtimeKey: context.runtimeKey, isCurrent, sessionId, directory, files, agent: picks.agent, model: picks.model, variant: picks.variant, shownModel: send.shownModel, createdIn: send.createdIn,
     context: items, delivery, skills, onContextAdmitted: context.delivered, onLeaving: send.onLeaving ?? unconfirmed?.progress.requestLeaving,
   };
   if (slash?.kind === "command") {

@@ -20,6 +20,7 @@ import { takeComposerContext } from "./composer-context";
 import { deliverMessage } from "./deliver-message";
 import { holdPendingParts, takePendingParts } from "./held-parts";
 import { prepareMentionAttachments } from "./mention-attachments";
+import { currentModel } from "./send-parts";
 import { trackSend } from "./unconfirmed-sends";
 
 export type ComposerTargets = {
@@ -34,8 +35,8 @@ export type SessionPromptHost = ComposerTargets & {
   sessionKey: (id: string) => string;
   directory: () => string;
   recordHistory: (runtimeKey: string, sessionId: string, directory: string, text: string, attachments: ComposerMessage["attachments"]) => void;
-  reportSendFailure: (error: Error, hasAttachments: boolean) => void;
-  leaveShell: () => void;
+  sendFailureReporter: () => (error: Error, hasAttachments: boolean) => void;
+  leaveShell: (sendKey: string) => void;
   giveBack: (messages: readonly QueuedMessage[]) => void;
   onSent: (result: { sessionId: string; started: boolean; directory: string }) => void;
 };
@@ -73,6 +74,7 @@ export function createSessionPrompt(host: SessionPromptHost) {
     const sendKey = host.sessionKey(id);
     const { token, owner } = drafts.sentAlongside(sendKey);
     const unconfirmed = trackSend(host.draftIdentity(), message);
+    const reportSendFailure = host.sendFailureReporter();
     const directory = host.directory();
     const { assertRuntime } = runtimeGuard();
     void waitForPendingRevert(id, directory)
@@ -85,13 +87,13 @@ export function createSessionPrompt(host: SessionPromptHost) {
         assertRuntime();
       })
       .then(() => {
-        host.leaveShell();
+        host.leaveShell(sendKey);
         host.onSent({ sessionId: id, started: false, directory });
       })
       .catch((error: Error) => {
         if (!drafts.failed(sendKey, message, null, token, owner)) return;
-        host.leaveShell();
-        host.reportSendFailure(error, message.attachments.length > 0);
+        host.leaveShell(sendKey);
+        reportSendFailure(error, message.attachments.length > 0);
       })
       .finally(() => {
         drafts.settled(owner, token);
@@ -100,13 +102,16 @@ export function createSessionPrompt(host: SessionPromptHost) {
   };
 
   const prompt = (id: string, typed: ComposerMessage | null, options: PromptOptions = {}): void => {
-    const agentNames = useConfigStore.getState().agents.map((agent) => agent.name);
+    const { agents } = useConfigStore.getState();
+    const agentNames = agents.map((agent) => agent.name);
+    const reportSendFailure = host.sendFailureReporter();
     const message = typed ?? NOTHING;
     const sendKey = host.sessionKey(id);
     const sending = typed ? drafts.sentAlongside(sendKey) : null;
     const identity = host.draftIdentity();
     const unconfirmed = typed ? trackSend(identity, typed) : null;
     const picks = { ...choices.picks(id), ...(!typed && options.queued?.sendConfig && queuedPicks(options.queued.sendConfig)) };
+    const shownModel = !typed && options.queued?.sendConfig ? options.queued.sendConfig : currentModel();
     const directory = host.directory();
     const context = takeComposerContext(typed ? host.inlineTarget() : null, typed ? host.referenceTarget() : null, message.text);
     const synthetic = typed ? takePendingParts() : [];
@@ -143,7 +148,7 @@ export function createSessionPrompt(host: SessionPromptHost) {
       assertRuntime();
       const notes = (goal ?? armed)?.synthetic ?? [];
       const route = await deliverMessage({
-        context, isCurrent, assertRuntime, sessionId: id, directory: directory || null, text: message.text, confirmedMentions: message.confirmedMentions,
+        context, isCurrent, assertRuntime, sessionId: id, directory: directory || null, text: message.text, confirmedMentions: message.confirmedMentions, agents, shownModel,
         files, queued: taken, picks, synthetic: [...synthetic, ...notes.map((note) => ({ text: note }))], delivery: options.delivery, unconfirmed,
       });
       if (options.deferred?.length && isCurrent()) void deferQuestionsAfterSend(options.deferred, { route, sessionId: id });
@@ -164,7 +169,7 @@ export function createSessionPrompt(host: SessionPromptHost) {
         if (takeFailed) {
           console.warn("[queue] queued messages were not taken for sending", error);
           toast.error(t("chat.queuedMessage.toast.takeFailed"));
-        } else host.reportSendFailure(error, message.attachments.length > 0 || taken.some((item) => item.attachments?.length));
+        } else reportSendFailure(error, message.attachments.length > 0 || taken.some((item) => item.attachments?.length));
         holdPendingParts(identity, synthetic);
         context.restore(null, restored !== null && !hasMessage(restored));
       })

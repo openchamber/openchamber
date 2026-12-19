@@ -6,7 +6,7 @@ import { commitSessionRevert, findLiveSession } from "@/sync/session-actions";
 import { parseLeadingSlash } from "@/sync/slash-invocation";
 import { resolveSlashRoute } from "@/sync/slash-route";
 
-import { filePart, pickedSelection, selectionAfterCreate, sendTarget } from "./send-parts";
+import { currentModel, filePart, pickedSelection, selectionAfterCreate, sendTarget, type ModelPair } from "./send-parts";
 
 type SlashCommandSend = {
   runtimeKey: string;
@@ -18,6 +18,7 @@ type SlashCommandSend = {
   agent: string | null;
   model: string | null;
   variant: string | null;
+  shownModel?: ModelPair | null;
   createdIn?: string;
   context?: SyntheticContextInput[];
   delivery?: "steer";
@@ -48,7 +49,7 @@ export async function readSlashRoute(text: string, directory: string | null) {
  */
 export async function sendSlashCommand(input: SlashCommandSend): Promise<void> {
   const selection = input.createdIn === undefined ? pickedSelection(input) : selectionAfterCreate(input, input.createdIn);
-  const target = sendTarget(input.model);
+  const target = sendTarget(input.model, input.shownModel === undefined ? currentModel() : input.shownModel);
   const parts = input.files.map(filePart);
   const files = target ? await filesForModel(target, parts, input.directory, input.isCurrent) : parts;
   assertCurrent(input.isCurrent);

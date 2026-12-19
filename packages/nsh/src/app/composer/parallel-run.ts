@@ -16,6 +16,7 @@ import { useEffect } from "react";
 import { promptAttachment } from "../../sources/live-source";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
+import { getRuntimeKey } from "../../state/runtime-switch";
 import { dataUrlOf, type Attachment } from "../../ui/composer/attachments";
 import type { ComposerApi } from "../../ui/composer/Composer";
 import type { BranchSelectorState } from "../../ui/multirun-branch-selector";
@@ -23,13 +24,16 @@ import type { ParallelComposerStripProps } from "../../ui/parallel-composer-stri
 
 export { openParallelComposer };
 
-export type ParallelRunInput = {
+type RunEditor = Pick<ComposerApi, "text" | "attachments">;
+
+export type ParallelRunInput<Editor extends RunEditor> = {
   enabled: boolean;
   draftOpen: () => boolean;
   projectId: () => string | null;
-  editor: () => ComposerApi | null;
-  setText: (editor: ComposerApi, text: string) => void;
-  clear: (editor: ComposerApi) => void;
+  draftId: () => number;
+  editor: () => Editor | null;
+  setText: (editor: Editor, text: string) => void;
+  clear: (editor: Editor) => void;
   reportFailure: (error: unknown) => void;
 };
 
@@ -79,10 +83,13 @@ function useProjectBranches(directory: string | null): BranchSelectorState {
   };
 }
 
-export function createParallelRun(input: ParallelRunInput) {
+export function createParallelRun<Editor extends RunEditor>(input: ParallelRunInput<Editor>) {
   const pendingMessage = signal<{ text: string; clear: boolean } | null>(null);
   const preparing = signal(false);
   const holdsFiles = signal(false);
+
+  const launchedDraft = () => JSON.stringify([getRuntimeKey(), input.draftOpen(), input.draftId(), input.editor()?.text()]);
+  let launched: string | null = null;
 
   const readText = () => untracked(pendingMessage)?.text ?? untracked(input.editor)?.text() ?? "";
   const setMessage = (text: string, options?: { otherDraft?: boolean }) =>
@@ -93,7 +100,9 @@ export function createParallelRun(input: ParallelRunInput) {
     if (!editor || !message) return;
     untracked(() => {
       pendingMessage.set(null);
-      if (message.clear) input.clear(editor);
+      if (message.clear) {
+        if (launched === launchedDraft()) input.clear(editor);
+      }
       else input.setText(editor, message.text);
     });
   });
@@ -131,12 +140,16 @@ export function createParallelRun(input: ParallelRunInput) {
   const launchWithFiles = async (attachments: readonly Attachment[]) => {
     preparing.set(true);
     holdsFiles.set(true);
+    const target = () => untracked(() => JSON.stringify([getRuntimeKey(), input.draftOpen(), input.draftId(), input.projectId()]));
+    const launchedFor = target();
     const ids = new Set<string>();
     try {
       const files = await Promise.all(attachments.map(inputFileOf));
+      if (target() !== launchedFor) return;
       for (const file of files) ids.add(file.id);
       const store = useInputStore.getState();
       store.setAttachedFiles([...store.attachedFiles, ...files]);
+      launched = untracked(launchedDraft);
       await untracked(parallel).launch();
     } catch (error) {
       input.reportFailure(error);
@@ -153,7 +166,10 @@ export function createParallelRun(input: ParallelRunInput) {
     if (!editor || untracked(launching) || !untracked(parallel).isActive) return;
     const attachments = editor.attachments();
     if (attachments.length > 0) void launchWithFiles(attachments);
-    else void untracked(parallel).launch().catch(input.reportFailure);
+    else {
+      launched = untracked(launchedDraft);
+      void untracked(parallel).launch().catch(input.reportFailure);
+    }
   };
 
   return {

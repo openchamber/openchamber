@@ -6,6 +6,7 @@ import { useConfigStore } from "@/stores/useConfigStore";
 import { selectAvailableSkillsForDirectory, useSkillsStore } from "@/stores/useSkillsStore";
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 
+export type OutgoingAgents = ReturnType<typeof useConfigStore.getState>["agents"];
 export type OutgoingText = { text: string; agentMention?: string; skills: string[] };
 
 async function skillsIn(text: string, directory: string | null): Promise<string[]> {
@@ -15,9 +16,9 @@ async function skillsIn(text: string, directory: string | null): Promise<string[
   return collectInlineSkillMentions(text, known());
 }
 
-export async function readOutgoingText(raw: string, confirmedMentions: Iterable<string>, directory: string | null): Promise<OutgoingText> {
+export async function readOutgoingText(raw: string, confirmedMentions: Iterable<string>, directory: string | null, known: OutgoingAgents): Promise<OutgoingText> {
   const dismissed = new Set(confirmedMentions);
-  const agents = useConfigStore.getState().agents.filter((agent) => !isMentionDismissed(agent.name.toLowerCase(), dismissed));
+  const agents = known.filter((agent) => !isMentionDismissed(agent.name.toLowerCase(), dismissed));
   const { sanitizedText, mention } = parseAgentMentions(withoutShareLinkKeys(raw.replace(/^\n+|\n+$/g, "")), agents);
   const skills = await skillsIn(sanitizedText, directory);
   const text = await useSnippetsStore.getState().expandText(sanitizedText).catch((error: Error) => {

@@ -98,7 +98,8 @@ export function createMessageQueue(host: MessageQueueHost) {
     const picks = choices.picks(id);
     const sendConfig = sendConfigOf(picks);
     if (!queue || !sendConfig) return false;
-    const agentNames = useConfigStore.getState().agents.map((agent) => agent.name);
+    const { agents } = useConfigStore.getState();
+    const agentNames = agents.map((agent) => agent.name);
     const from = origin();
     const sendKey = host.sessionKey(id);
     const { token, owner } = drafts.sentAlongside(sendKey);
@@ -114,7 +115,7 @@ export function createMessageQueue(host: MessageQueueHost) {
       assertRuntime();
       const mentioned = await prepareMentionAttachments(message, queue.directory, agentNames, assertRuntime);
       files.push(...mentioned.map((file) => queuedFile(file, true)));
-      const { text, agentMention, skills } = await readOutgoingText(message.text, message.confirmedMentions ?? [], queue.directory);
+      const { text, agentMention, skills } = await readOutgoingText(message.text, message.confirmedMentions ?? [], queue.directory, agents);
       assertRuntime();
       const attachments = await attachedFilesForModel({ providerID: sendConfig.providerID, modelID: sendConfig.modelID }, files, queue.directory, isCurrent);
       const captured: QueuedContextPart[] = (await contextItems(context))

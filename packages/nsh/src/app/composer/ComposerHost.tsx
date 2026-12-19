@@ -92,7 +92,7 @@ import { createComposerAutocomplete } from "./composer-autocomplete";
 import { deliverMessage } from "./deliver-message";
 import { holdFirstSend, isFirstSendPending } from "./first-sends";
 import { removeUnusedChatFolder, type PreparedChat } from "./prepared-chat";
-import { pickedSelection } from "./send-parts";
+import { currentModel, pickedSelection } from "./send-parts";
 import { createBtwSelection, picksOfBtw } from "./btw-selection";
 import { createMissingAttachments } from "./missing-attachments";
 import { flushOnLeaving } from "./flush-on-leaving";
@@ -558,7 +558,7 @@ export function ComposerHost(props: ComposerHostProps) {
 
   const start = (message: ComposerMessage) => {
     const shellSend = untracked(composerMode) === "shell";
-    const agentNames = snapshot(useConfigStore).agents.map((agent) => agent.name);
+    const { agents } = snapshot(useConfigStore), shownModel = currentModel(), agentNames = agents.map((agent) => agent.name);
     const directory = targetDirectory();
     const sentDraft = snapshot(useSessionUIStore).newSessionDraft;
     const draftKey = key();
@@ -682,11 +682,11 @@ export function ComposerHost(props: ComposerHostProps) {
         if (shellSend) {
           await onLeaving();
           await opencodeClient.shellSession({ runtimeKey: context.runtimeKey, sessionId: id, directory: resolved, command: message.text });
-          if (sameRuntime()) composerMode.set("normal");
+          if (untracked(key) === createdKey) composerMode.set("normal");
         } else {
           if (goal) await goal.save(id, resolved);
           assertRuntime();
-          await deliverMessage({ context, isCurrent: current, assertRuntime, sessionId: id, directory: resolved, text: message.text, files, picks: selection, createdIn: resolved, synthetic: [...pendingParts, ...(goal?.synthetic ?? []).map((text) => ({ text }))], confirmedMentions: message.confirmedMentions, unconfirmed, onLeaving });
+          await deliverMessage({ context, isCurrent: current, assertRuntime, sessionId: id, directory: resolved, text: message.text, files, picks: selection, createdIn: resolved, synthetic: [...pendingParts, ...(goal?.synthetic ?? []).map((text) => ({ text }))], confirmedMentions: message.confirmedMentions, agents, shownModel, unconfirmed, onLeaving });
         }
       })
       .catch((error: Error) => {
@@ -733,8 +733,8 @@ export function ComposerHost(props: ComposerHostProps) {
     key, isShell: () => composerMode() === "shell", isShown: (from) => mounted && key() === from,
     waiting: requests.waitingOnSend,
     recordHistory: promptHistory.record,
-    reportSendFailure: sessionFolder.reportSendFailure,
-    leaveShell: () => composerMode.set("normal"),
+    sendFailureReporter: sessionFolder.sendFailureReporter,
+    leaveShell: (from) => { if (untracked(key) === from) composerMode.set("normal"); },
     onSent: (result) => props.onSent?.(result),
   });
   const restWaits = () => !props.draft && !btwActive() && queue.sendable().length > 0;
@@ -1092,7 +1092,7 @@ export function ComposerHost(props: ComposerHostProps) {
   const parallelRun = createParallelRun({
     enabled: !IS_MOBILE,
     draftOpen: () => props.draft && newDraft().open && newDraft().target !== "chat",
-    projectId: () => newDraft().selectedProjectId ?? null,
+    projectId: () => newDraft().selectedProjectId ?? null, draftId: () => newDraft().draftId,
     editor: api,
     setText: setEditorText,
     clear: (editor) => {

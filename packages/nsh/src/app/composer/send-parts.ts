@@ -3,7 +3,7 @@ import type { PromptAttachment } from "openchamber-native";
 import { isAutoModel } from "@/lib/routing/autoModel";
 import { selectCatalogLoadedForDirectory, selectConfigAgentsForDirectory, useConfigStore } from "@/stores/useConfigStore";
 
-type ModelPair = { providerID: string; modelID: string };
+export type ModelPair = { providerID: string; modelID: string };
 
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -45,9 +45,11 @@ export function selectionAfterCreate(picks: SendPicks, directory: string) {
   return { model: model && isAutoModel(model.providerID, model.id) ? model : undefined, agent: unlisted ? agent : undefined };
 }
 
-export function sendTarget(model: string | null): ModelPair | null {
-  const picked = splitModel(model);
-  if (picked) return picked;
+export function sendTarget(model: string | null, shownModel: ModelPair | null): ModelPair | null {
+  return splitModel(model) ?? shownModel;
+}
+
+export function currentModel(): ModelPair | null {
   const { currentProviderId, currentModelId } = useConfigStore.getState();
   return currentProviderId && currentModelId ? { providerID: currentProviderId, modelID: currentModelId } : null;
 }
