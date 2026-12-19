@@ -225,6 +225,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
   const isCurrentRuntime = () => !runtimeChanged && getRuntimeKey() === runtimeKey;
   useSessionRetentionRunStore.setState({ isRunning: true });
   let releaseChildren: (() => void) | null = null;
+  let reachedCandidates = false;
   try {
     await useGlobalSessionsStore.getState().loadSessions();
     if (!isCurrentRuntime()) return { ...result, skippedReason: 'runtime-changed' };
@@ -234,6 +235,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
     releaseChildren = await holdEveryChild();
     if (!isCurrentRuntime()) return { ...result, skippedReason: 'runtime-changed' };
     if (!releaseChildren) throw new Error('Session retention requires a complete session list');
+    reachedCandidates = true;
     const candidateIds = buildSessionRetentionCandidates({
       sessions: [...useGlobalSessionsStore.getState().entityById.values()],
       currentSessionId: useSessionUIStore.getState().currentSessionId,
@@ -308,7 +310,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
     return result;
   } finally {
     releaseChildren?.();
-    if (isCurrentRuntime()) {
+    if (reachedCandidates && isCurrentRuntime()) {
       const ranAt = Date.now();
       settings.setAutoDeleteLastRunAt(ranAt);
       if (settings.autoDeleteEnabled) recordRetentionRun({ ranAt, absences, cutoffDays: settings.autoDeleteAfterDays });
