@@ -133,6 +133,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const openChatLink = useOpenChatLink(directory);
   const guestAttachTarget = useComposerTarget();
   const openFile = useOpenMarkdownFile();
+  const openTapped = useOpenTappedMarkdownFile();
   const media = useMarkdownMedia();
   const openLinksInBrowserPanel = useUIStore((state) => state.openLinksInBrowserPanel);
   const text = markdownLinkText(node);
@@ -150,7 +151,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     const assets = media?.documentAssets;
     if (assets && openMarkdownDocumentLink(event, assets)) return;
-    activateMarkdownHref(event, href, text, path, presentation, { openFile, openChatLink, revealPath, t, guestAttachTarget }, Boolean(assets));
+    activateMarkdownHref(event, href, text, path, presentation, { openFile, openTapped, openChatLink, revealPath, t, guestAttachTarget }, Boolean(assets));
   };
   if (attachment) {
     ensureFileTypeSymbol(attachment.iconId);

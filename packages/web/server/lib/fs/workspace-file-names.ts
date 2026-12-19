@@ -14,8 +14,8 @@ interface WorkspaceFileNameIndexOptions {
 
 interface WorkspaceListing {
   loadedAt: number;
-  pending: Promise<Map<string, string[]> | null> | null;
-  byName: Map<string, string[]> | null;
+  pending: Promise<string[] | null> | null;
+  paths: string[] | null;
 }
 
 const DEFAULT_TTL_MS = 30_000;
@@ -72,30 +72,19 @@ export const createWorkspaceFileNameIndex = ({
     child.on('error', () => finish(null));
   });
 
-  const buildIndex = (output: string | null) => {
-    if (output === null) return null;
-    const byName = new Map<string, string[]>();
-    for (const relative of output.split('\0')) {
-      if (!relative) continue;
-      const name = nodePath.posix.basename(relative);
-      const list = byName.get(name);
-      if (!list) byName.set(name, [relative]);
-      else if (list.length < MAX_MATCHES && !list.includes(relative)) list.push(relative);
-    }
-    return byName;
-  };
+  const buildPaths = (output: string | null) => (output === null ? null : output.split('\0').filter(Boolean));
 
   const load = (directory: string) => {
     const existing = workspaces.get(directory);
     if (existing?.pending) return existing.pending;
-    if (existing && now() - existing.loadedAt < ttlMs) return Promise.resolve(existing.byName);
+    if (existing && now() - existing.loadedAt < ttlMs) return Promise.resolve(existing.paths);
     const pending = listFiles(directory).then((output) => {
-      const byName = buildIndex(output);
-      workspaces.set(directory, { loadedAt: now(), pending: null, byName });
-      return byName;
+      const paths = buildPaths(output);
+      workspaces.set(directory, { loadedAt: now(), pending: null, paths });
+      return paths;
     });
     workspaces.delete(directory);
-    workspaces.set(directory, { loadedAt: 0, pending, byName: null });
+    workspaces.set(directory, { loadedAt: 0, pending, paths: null });
     while (workspaces.size > MAX_WORKSPACES) {
       const oldest = workspaces.keys().next();
       if (oldest.done) break;
@@ -105,8 +94,15 @@ export const createWorkspaceFileNameIndex = ({
   };
 
   const find = async (directory: string, name: string) => {
-    const byName = await load(directory);
-    return (byName?.get(name) ?? []).map((relative) => nodePath.join(directory, relative));
+    const paths = await load(directory);
+    const suffix = `/${name}`;
+    const matches = new Set<string>();
+    for (const relative of paths ?? []) {
+      if (relative !== name && !relative.endsWith(suffix)) continue;
+      matches.add(relative);
+      if (matches.size === MAX_MATCHES) break;
+    }
+    return Array.from(matches, (relative) => nodePath.join(directory, relative));
   };
 
   return { find };

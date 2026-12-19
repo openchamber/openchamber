@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { fileReferenceExists } from './fileReferenceStat';
+import { fileReferenceExists, isLookupableFilePath } from './fileReferenceStat';
 
 const originalFetch = globalThis.fetch;
 
@@ -81,5 +81,31 @@ describe('fileReferenceExists directory scoping (issue 3019)', () => {
 
     expect(warm).toBe(true);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('isLookupableFilePath', () => {
+  test('sends the short forms agents write to the name index', () => {
+    expect(isLookupableFilePath('intro.md')).toBe(true);
+    expect(isLookupableFilePath('scripts/intro.md')).toBe(true);
+    expect(isLookupableFilePath('packages/ui/src/main.tsx')).toBe(true);
+  });
+
+  test('leaves absolute paths out, since the index only holds workspace files', () => {
+    expect(isLookupableFilePath('/etc/intro.md')).toBe(false);
+    expect(isLookupableFilePath('~/notes/intro.md')).toBe(false);
+    expect(isLookupableFilePath('C:/work/intro.md')).toBe(false);
+    expect(isLookupableFilePath('C:\\work\\intro.md')).toBe(false);
+    expect(isLookupableFilePath('\\\\server\\share\\intro.md')).toBe(false);
+  });
+
+  test('leaves out values the name index refuses, so the miss stays a plain miss', () => {
+    expect(isLookupableFilePath('docs\\intro.md')).toBe(false);
+    expect(isLookupableFilePath('C:intro.md')).toBe(false);
+    expect(isLookupableFilePath('scripts/a:b.md')).toBe(false);
+    expect(isLookupableFilePath('app/[id]/page.tsx')).toBe(false);
+    expect(isLookupableFilePath('scripts/../intro.md')).toBe(false);
+    expect(isLookupableFilePath('scripts//intro.md')).toBe(false);
+    expect(isLookupableFilePath(`${'a'.repeat(256)}.md`)).toBe(false);
   });
 });
