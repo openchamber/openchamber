@@ -137,8 +137,22 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   drop seconds after an hour to fit row metadata and localize complete unit text.
 - AI rename checks eligibility only while its controls are open and requires the
   small model; unavailable configuration disables it with an explanation.
+- The Lead appearance picker offers a pack selector only when an extension pack
+  is available. Choosing a pack only changes which symbols are listed. The
+  face changes on a symbol, a color or Shuffle, so looking through packs never
+  loses the saved pick.
+- A pack without `tint` shows its images in their own colors and hides the
+  color controls. Picking and shuffling there keep the saved color.
+- The color controls are also hidden while the saved icon is unavailable,
+  because a save always writes the icon and the color together.
 
 ## Decisions
+
+### Why a lead image leaves an empty slot while it loads
+
+Drawing the built-in bot until the catalog and the image arrive would show
+another face for a moment on every start. The bot appears only once the icon
+is known to be missing or its image failed.
 
 ### Why the branch picker explicitly focuses its input
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseGuestIconRef } from '@openchamber/sdk';
 import { BRIEF_MAX_LENGTH, briefFill, briefForDisplay, changeStrands, holdsStrandsSection, readBriefDocument, writeBriefDocument } from './brief-document.js';
 import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
 import type { AppliedDigest, LeadDigest } from './metadata.js';
@@ -35,6 +36,7 @@ export interface LeadActionDependencies {
   strategy: (sessionId: string, directory: string, enabled: boolean, digest?: LeadDigest, compact?: boolean) => Promise<Projection>;
   getSession: (sessionId: string) => Promise<LeadSession | null>;
   updateMetadata: (sessionId: string, decide: MetadataDecider, directory: string) => Promise<{ changed: boolean }>;
+  hasAvailableIcon: (extensionId: string, packId: string, iconId: string) => Promise<boolean>;
   briefs: Pick<LeadBriefStore, 'pathOf' | 'read' | 'write'>;
   handOver: (sessionId: string, leadId: string) => Promise<{ sessionId: string; leadId: string }>;
   createError: (message: string, status: number) => Error;
@@ -79,7 +81,7 @@ const answerInputSchema = z.object({
 const avatarInputSchema = z.object({
   sessionId: z.string().min(1),
   at: z.number().finite(),
-  icon: z.enum(LEAD_BOT_KEYS),
+  icon: z.string(),
   color: z.union([z.enum(LEAD_COLOR_KEYS), z.string().regex(LEAD_HEX_COLOR).transform((hex) => hex.toLowerCase())]).nullable(),
 });
 const digestInputSchema = z.object({ questions: sectionInputSchema, tracks: sectionInputSchema, news: sectionInputSchema, suggestions: sectionInputSchema });
@@ -122,7 +124,7 @@ const applyEdits = (body: string, edits: readonly z.infer<typeof editSchema>[]):
   return { body: result };
 };
 
-export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
+export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
   const oneBriefWriteAtATime = createOneAtATime();
   const requireLead = async (sessionId: string | null) => {
     if (!sessionId) throw createError('Call this from the lead session itself', 400);
@@ -276,9 +278,19 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
   const avatar = async (input: LeadActionInput, contextSessionId: string | null) => {
     if (contextSessionId) throw createError("Only the user picks a lead's face", 403);
     const parsed = avatarInputSchema.safeParse(input);
-    if (!parsed.success) throw createError(`sessionId, at, icon (one of ${LEAD_BOT_KEYS.join(', ')}) and color (one of ${LEAD_COLOR_KEYS.join(', ')}, a #rrggbb color or null) are required`, 400);
+    if (!parsed.success) throw createError(`sessionId, at, icon and color (one of ${LEAD_COLOR_KEYS.join(', ')}, a #rrggbb color or null) are required`, 400);
     const { sessionId: id, at, icon, color } = parsed.data;
+    const reference = parseGuestIconRef(icon);
+    if (!reference && !LEAD_BOT_KEYS.some((key) => key === icon)) {
+      throw createError('Choose a built-in icon or an icon from an extension pack.', 400);
+    }
     const session = await requireLead(id);
+    if (reference) {
+      const available = await hasAvailableIcon(reference.extensionId, reference.packId, reference.iconId).catch(() => {
+        throw createError('The extension icon catalog is unavailable. Nothing was saved.', 503);
+      });
+      if (!available) throw createError('This extension icon is unavailable for leads. Nothing was saved.', 400);
+    }
     const outcome = { written: false };
     await updateMetadata(session.id, (current) => {
       if (readLead(current)?.at !== at) return null;

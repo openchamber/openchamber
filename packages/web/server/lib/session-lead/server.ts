@@ -47,6 +47,7 @@ interface SessionLeadServerOptions extends OverviewSources, TeamSources, Pick<Se
   dataDir: string;
   readSessionMetadata: (sessionId: string, options: { directory: string }) => Promise<SessionMetadata | null | undefined>;
   updateMetadata: LeadActionDependencies['updateMetadata'];
+  hasAvailableIcon: LeadActionDependencies['hasAvailableIcon'];
   readPool: LeadActionDependencies['readPool'];
   resolveSessionDirectory: (sessionId: string) => Promise<string | null>;
   syncBriefEntry: (sessionId: string, directory: string, brief: string) => Promise<boolean>;
@@ -63,6 +64,7 @@ export const createSessionLeadServer = ({
   dataDir,
   readSessionMetadata,
   updateMetadata,
+  hasAvailableIcon,
   resolveSessionDirectory,
   syncBriefEntry,
   executeControl,
@@ -276,6 +278,7 @@ export const createSessionLeadServer = ({
       return { id: sessionId, directory, metadata: await readSessionMetadata(sessionId, { directory }) };
     },
     updateMetadata,
+    hasAvailableIcon,
     briefs,
     handOver: handover.handOver,
     createError,

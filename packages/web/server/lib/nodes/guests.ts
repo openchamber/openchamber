@@ -3,7 +3,7 @@ import {
   GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX, isOpenChamberLocale,
   GUEST_GENERATE_TIMEOUT_MS, GUEST_GENERATE_PROMPT_MAX, GUEST_GENERATE_SYSTEM_MAX, GUEST_GENERATE_OUTPUT_TOKENS_MAX,
 } from '@openchamber/sdk';
-import { actionsSchema, commandsSchema, guestBlockArgNamesSchema, guestMessageSchema, guestProviderLogosSchema, guestToolsSchema } from '@openchamber/sdk/schemas';
+import { actionsSchema, commandsSchema, guestBlockArgNamesSchema, guestIconPacksSchema, guestMessageSchema, guestProviderLogosSchema, guestToolsSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { JsonValue } from '../event-stream/contracts.js';
@@ -73,6 +73,7 @@ const guestSchema = z.object({
   tools: guestToolsSchema.optional().catch(undefined),
   toolLinkSettings: z.record(z.string().regex(GUEST_ID), z.string().min(1).max(2_000)).optional().catch(undefined),
   providerLogos: guestProviderLogosSchema.optional().catch(undefined),
+  iconPacks: guestIconPacksSchema.optional().catch(undefined),
   blocks: z.array(blockSchema).max(GUEST_BLOCKS_MAX).optional().catch(undefined),
   capabilities: z.object({ requested: z.array(text).max(64), granted: z.array(text).max(64) }),
 }).transform((guest) => (guest.entry ? guest : { ...guest, links: undefined }));

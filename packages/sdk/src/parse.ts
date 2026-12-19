@@ -7,6 +7,8 @@ import { sourceControlCapabilitiesSchema } from './source-control-capabilities.t
 import { GUEST_URL_SCHEMES_MAX, isApprovableOrigin, isAppUrlScheme, isHttpsOrigin } from './external-addresses.ts';
 import { OPENCHAMBER_ENGINE_PATTERN } from './host-version.ts';
 import { inspectManifestDocument, type HostTooOld } from './manifest-document.ts';
+import { GUEST_ICON_PACKS_MAX } from './icon-packs.ts';
+import { guestProviderLogosSchema, iconPackPath } from './icon-schemas.ts';
 import {
   DECLARED_GUEST_CAPABILITIES,
   GUEST_ACTIONS_MAX,
@@ -30,7 +32,6 @@ import {
   hasGuestPage,
   isGuestFilesystemPattern,
   isGuestIcon,
-  isGuestProviderLogoPath,
   isSafeAssetPath,
   resolveIntegrationAuth,
   type ServicePermissions,
@@ -476,12 +477,6 @@ const commandSchema = z.object({
 export const commandsSchema = z.array(commandSchema).min(1).max(GUEST_COMMANDS_MAX)
   .refine((commands) => uniqueBy(commands, (command) => command.name), { message: 'command names must be unique' });
 
-export const guestProviderLogosSchema = z.record(z.string().refine(isOpenCodeProviderId), z.string().trim().refine(isGuestProviderLogoPath))
-  .refine((logos) => {
-    const count = Object.keys(logos).length;
-    return count >= 1 && count <= GUEST_PROVIDER_LOGOS_MAX;
-  });
-
 const fileEditorSchema = z.object({
   id: z.string().trim().regex(PANEL_ID),
   title: z.string().trim().min(1).max(GUEST_FILE_EDITOR_TITLE_MAX),
@@ -592,6 +587,8 @@ const contributesSchema = z.object({
   commands: commandsSchema.optional(),
   tools: guestToolsSchema.optional(),
   providerLogos: guestProviderLogosSchema.optional(),
+  iconPacks: z.array(iconPackPath.regex(/\.json$/i)).min(1).max(GUEST_ICON_PACKS_MAX)
+    .refine((paths) => new Set(paths).size === paths.length, 'Icon pack paths must be unique').optional(),
   fileEditors: fileEditorsSchema.optional(),
   sourceControl: sourceControlSchema.optional(),
   sessionEvents: z.object({
@@ -793,7 +790,7 @@ export const openChamberManifestSchema = z.object({
     ctx.addIssue({
       code: 'custom',
       path: ['panel'],
-      message: `${needsRuntime.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; an extension without either may only declare tools and provider logos.`,
+      message: `${needsRuntime.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; an extension without either may only declare tools, provider logos and icon packs.`,
     });
   }),
 });
@@ -949,6 +946,9 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
     return fail('invalid-tools', issue.code === 'custom' && segments.includes('card')
       ? `${fieldPath(issue.path)}: ${issue.message}`
       : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`);
+  }
+  if (path.startsWith('contributes.iconPacks')) {
+    return fail('invalid-icon-packs', `contributes.iconPacks lists 1 to ${GUEST_ICON_PACKS_MAX} distinct JSON paths inside the package.`);
   }
   if (path.startsWith('contributes.providerLogos')) {
     return fail(

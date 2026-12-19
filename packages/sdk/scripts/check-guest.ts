@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
-import { access, readFile, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { access, readFile, realpath, stat } from 'node:fs/promises';
+import { dirname, join, posix, resolve, sep } from 'node:path';
 
-import { GUEST_PROVIDER_LOGO_BYTES_MAX } from '../dist/index.js';
-import { parseManifestJson } from '../dist/schemas.js';
+import { GUEST_ICON_PACK_IMAGE_BYTES_MAX, GUEST_ICON_PACK_IMAGE_SIDE_MAX, GUEST_ICON_PACK_MANIFEST_BYTES_MAX, GUEST_PROVIDER_LOGO_BYTES_MAX } from '../dist/index.js';
+import { guestIconPacksSchema, parseManifestJson } from '../dist/schemas.js';
+import { iconPackPath, isIconPngHeader } from '../dist/icon-schemas.js';
 
 const root = resolve(process.argv[2] ?? '.');
 const problems: string[] = [];
@@ -51,6 +52,49 @@ const checkProviderLogo = async (logo: string): Promise<void> => {
   if (size === 0 || size > GUEST_PROVIDER_LOGO_BYTES_MAX) problems.push(`${logo} must be 1 byte to 1 MB.`);
 };
 
+const checkIconPacks = async (paths: string[]): Promise<void> => {
+  const base = await realpath(root);
+  const checkedFile = async (file: string, limit: number) => {
+    const path = await realpath(join(base, file));
+    if (!path.startsWith(base + sep)) throw new Error(`${file} leaves the extension folder.`);
+    const info = await stat(path);
+    if (!info.isFile() || !info.size || info.size > limit) throw new Error(`${file} must be a file of 1 to ${limit} bytes.`);
+    return path;
+  };
+  const manifests: unknown[] = [];
+  for (const file of paths) {
+    try {
+      const path = await checkedFile(file, GUEST_ICON_PACK_MANIFEST_BYTES_MAX);
+      manifests.push(JSON.parse(await readFile(path, 'utf8')));
+    } catch (error) {
+      problems.push(`${file}: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+  }
+  const packs = guestIconPacksSchema.safeParse(manifests);
+  if (!packs.success) {
+    const issue = packs.error.issues[0];
+    problems.push(`${paths[Number(issue.path[0])] ?? 'iconPacks'}: ${issue.message}`);
+    return;
+  }
+  for (const [index, pack] of packs.data.entries()) {
+    const images = new Set([...Object.values(pack.icons), ...Object.values(pack.details ?? {})]);
+    for (const image of images) {
+      const file = posix.join(posix.dirname(paths[index]), image);
+      if (!iconPackPath.safeParse(file).success) {
+        problems.push(`${file} exceeds 500 characters or 16 directories from the package root.`);
+        continue;
+      }
+      try {
+        const png = await readFile(await checkedFile(file, GUEST_ICON_PACK_IMAGE_BYTES_MAX));
+        if (!isIconPngHeader(png)) problems.push(`${file} must be a PNG of at most ${GUEST_ICON_PACK_IMAGE_SIDE_MAX}x${GUEST_ICON_PACK_IMAGE_SIDE_MAX} pixels.`);
+      } catch (error) {
+        problems.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+};
+
 const manifestPath = join(root, 'package.json');
 if (!await exists(manifestPath)) {
   console.error(`No package.json in ${root}.`);
@@ -64,6 +108,7 @@ if (!parsed.ok) {
 const { contributes } = parsed.manifest;
 await Promise.all(pagesIn(JSON.stringify(contributes)).map(checkPage));
 if (contributes.service) await checkService(contributes.service.entry);
+if (contributes.iconPacks) await checkIconPacks(contributes.iconPacks);
 await Promise.all([...new Set(Object.values(contributes.providerLogos ?? {}))].map(checkProviderLogo));
 if (problems.length > 0) {
   for (const problem of problems) console.error(problem);

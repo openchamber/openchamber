@@ -7,8 +7,11 @@ const sortedUnique = (values: string[]) => [...new Set(values)].sort();
 
 type ServiceScope = NonNullable<CapabilityScope['service']>;
 type OptionalScope<T> = T | null | undefined;
+type ScopedContributions = Pick<OpenChamberManifest['contributes'],
+  'filesystem' | 'origins' | 'urlSchemes' | 'integration' | 'service' | 'sourceControl' | 'sessionEvents'
+  | 'notifications' | 'tracker' | 'quota' | 'mentions' | 'sessionControl' | 'links' | 'waits'>;
 
-export const guestGrantScope = (guest: Partial<OpenChamberManifest['contributes']>) => {
+export const guestGrantScope = (guest: ScopedContributions) => {
   const scope: CapabilityScope = {};
   if (Array.isArray(guest.filesystem) && guest.filesystem.length > 0) {
     scope.filesystem = sortedUnique(guest.filesystem);

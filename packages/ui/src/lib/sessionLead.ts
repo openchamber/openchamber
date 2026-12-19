@@ -139,9 +139,11 @@ export const isLeadSession = (session: Session | null | undefined): boolean => r
 
 export const getLeadMarkAt = (session: Session | null | undefined): number | null => readSessionLead(session)?.at ?? null;
 
-export const getLeadAvatar = (session: Session | null | undefined): LeadAvatar | null => {
+export type SessionLeadAvatar = LeadAvatar & { at: number; directory: string };
+
+export const getLeadAvatar = (session: Session | null | undefined): SessionLeadAvatar | null => {
   const lead = readSessionLead(session);
-  return lead ? resolveLeadAvatar(lead.at, lead.avatar) : null;
+  return lead && session ? { ...resolveLeadAvatar(lead.at, lead.avatar), at: lead.at, directory: session.directory } : null;
 };
 
 export const answeredQuestionKey = ({ id, at }: Pick<LeadQuestion, 'id' | 'at'>): string => `${id}@${at}`;

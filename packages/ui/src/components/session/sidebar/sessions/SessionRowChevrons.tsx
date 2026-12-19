@@ -3,7 +3,7 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
 import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
-import type { LeadAvatar } from '@/lib/leadAvatar';
+import type { SessionLeadAvatar } from '@/lib/sessionLead';
 
 type SessionRowChevronProps = {
   expanded: boolean;
@@ -68,7 +68,7 @@ export function SessionLeadToggle({ expanded, onToggle }: SessionRowChevronProps
   );
 }
 
-export function SessionLeadSlot({ sessionId, avatar, chevron, alwaysShowActions }: { sessionId: string; avatar: LeadAvatar; chevron: React.ReactNode | null; alwaysShowActions: boolean }): React.ReactNode {
+export function SessionLeadSlot({ sessionId, avatar, chevron, alwaysShowActions }: { sessionId: string; avatar: SessionLeadAvatar; chevron: React.ReactNode | null; alwaysShowActions: boolean }): React.ReactNode {
   const { t } = useI18n();
   const flag = <LeadAvatarIcon sessionId={sessionId} avatar={avatar} className="h-3.5 w-3.5" role="img" aria-label={t('sessions.sidebar.session.leadMark')} aria-hidden={false} />;
   if (!chevron) return <span className="inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center">{flag}</span>;

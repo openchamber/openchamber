@@ -40,14 +40,23 @@ describe('lead avatar', () => {
     expect(resolveLeadAvatar(1, undefined)).toEqual(derived);
   });
 
-  test('shuffle always lands on another pair with a theme color', () => {
+  test('built-in shuffle reaches each of the other 119 pairs', () => {
     const current = derivedLeadAvatar(42);
-    for (const roll of [0, 0.25, 0.5, 0.999999, 1]) {
-      const next = shuffledLeadAvatar(current, () => roll);
-      expect(next.icon !== current.icon || next.color !== current.color).toBe(true);
+    const seen = new Set<string>();
+    for (let index = 0; index < 119; index++) {
+      const next = shuffledLeadAvatar(current, () => (index + 0.5) / 119, LEAD_BOT_KEYS, true);
+      expect(next).not.toEqual(current);
       expect(LEAD_COLOR_KEYS).toContain(next.color);
+      seen.add(`${next.icon}:${next.color}`);
     }
-    const muted = { icon: 'cat' as const, color: null };
-    expect(LEAD_COLOR_KEYS).toContain(shuffledLeadAvatar(muted, () => 0).color);
+    expect(seen.size).toBe(119);
+    expect(LEAD_COLOR_KEYS).toContain(shuffledLeadAvatar({ icon: 'cat', color: null }, () => 0, LEAD_BOT_KEYS, true).color);
+  });
+
+  test('shuffle in a full-color pack changes the icon only and stays put when it is alone', () => {
+    const current = { icon: 'x:y:one', color: '#334455' };
+    expect(shuffledLeadAvatar(current, () => 0.99, ['x:y:one', 'x:y:two'], false)).toEqual({ icon: 'x:y:two', color: '#334455' });
+    expect(shuffledLeadAvatar(current, () => 0.99, ['x:y:one'], false)).toEqual(current);
+    expect(shuffledLeadAvatar({ icon: 'cat', color: null }, () => 0, ['x:y:one'], false)).toEqual({ icon: 'x:y:one', color: null });
   });
 });

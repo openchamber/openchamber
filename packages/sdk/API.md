@@ -395,11 +395,33 @@ Copy leaves the toast open, reports success on the button, and shows a retryable
 
 Arguments default to strings. List the names your frame reads with `JSON.parse` in `jsonArgs`, for example `"args": ["title", "spec"], "jsonArgs": ["spec"]`. The names must be unique and already in `args`, which still sets the positional order. Only those arguments accept unquoted JSON values. The host serializes those values to JSON text and passes any string as written, so `onBlock` still receives `Record<string, string>`. A CSV argument stays string-only. Hosts without `jsonArgs` support reject the new manifest field; set `engines.openchamber` to the first release you support that accepts it.
 
+### Lead icon packs
+
+Set `"iconPacks": ["pixel/icon-pack.json", "mono/icon-pack.json"]` under `openchamber.contributes` in `package.json`. List 1 to 8 distinct JSON files relative to the extension root. Keep the extension identity and omit both runtime entries for a resource-only extension. Icon packs request no capabilities.
+
+Each JSON file holds one pack. This example reads `mono/icons/cat.png` and `mono/details/cat.png` when saved as `mono/icon-pack.json`.
+
+```json
+{
+  "id": "mono",
+  "name": "Monochrome",
+  "tint": true,
+  "icons": { "cat": "icons/cat.png" },
+  "details": { "cat": "details/cat.png" }
+}
+```
+
+With `tint: true` each icon is a mask painted in the color the user picks for the lead, and an optional `details` image with the same key is drawn over it in its own colors. Without `tint` the PNGs keep their own colors, the color controls are hidden and `details` is not drawn. Every `details` key must exist in `icons`. The picker shows the icons in the order of the file and uses the icon ID as the label.
+
+Each pack has a unique ID within its extension and 1 to 256 icons. Pack and icon IDs start with an ASCII letter or digit and allow letters, digits, dots, underscores and hyphens up to 128 characters. Keep IDs stable across updates. A saved pick uses `extensionId:packId:iconId`. Each JSON file fits in 128 KiB and each PNG in 1 MiB and 512x512 pixels. Symbols are drawn at 14 to 26 CSS pixels, so 64x64 to 128x128 is enough. Unknown keys in the JSON file are ignored.
+
+Keep each JSON and PNG path within 500 characters and 16 directories, counting from the extension root. Use relative paths with `/` separators. Start paths with an ASCII letter or digit. Names may contain ASCII letters, digits, underscores, hyphens and dots, with no leading dot on any file or directory.
+
 ### Background actions
 
 `contributes.actions[].mode` accepts `"open"` or `"background"`. Omitted mode keeps the existing panel/dialog routing and `onItem` delivery. Background actions load `background.entry` when declared, otherwise `panel.entry`. They never use separate attach-dialog HTML. They run on web, desktop and the phone, including connections through the private relay; VS Code does not load extensions. On the phone an open-mode action needs `panel.mobile: true`, a background action does not.
 
-`contributes.background` is `{ entry: "<package-local .html>" }`. It starts on demand for an action or command and adds no visible UI. With a background entry, `panel.entry` may be omitted: there is no rail icon, attach picker, or full-screen page, but background actions, slash commands, storage and granted APIs work. Identity remains in `panel.id/name/icon`. Open-mode actions, `page: true`, and enabled `attach` require `panel.entry`; a page with its own `entry` does not; invalid combinations fail as `invalid-panel`. Without either entry, the extension may declare only `tools` and `providerLogos`. Invalid background paths or a missing entry field fail as `invalid-background`.
+`contributes.background` is `{ entry: "<package-local .html>" }`. It starts on demand for an action or command and adds no visible UI. With a background entry, `panel.entry` may be omitted: there is no rail icon, attach picker, or full-screen page, but background actions, slash commands, storage and granted APIs work. Identity remains in `panel.id/name/icon`. Open-mode actions, `page: true`, and enabled `attach` require `panel.entry`; a page with its own `entry` does not; invalid combinations fail as `invalid-panel`. `tools`, `providerLogos` and `iconPacks` work without either entry. Invalid background paths or a missing entry field fail as `invalid-background`.
 
 When both entries exist, the visible panel cannot register the slash-command resolver: the hidden background entry handles `onResolve` and receives `surface: "background"`. Existing panel-only commands retain their current behavior. Clicking an attached chip from a background-only extension shows a no-panel notice; its browser action remains available.
 
@@ -629,7 +651,8 @@ Used by the OpenChamber host and by tools that validate packages. Guests rarely 
 | `engines.openchamber` | Optional minimum host version. `X.Y.Z` and `>=X.Y.Z` both mean at least `X.Y.Z`. |
 | `id`, `name`, `icon`  | Beside `contributes`. Older packages keep them in `panel`, and that still works. `id` is kebab-case                                                                                                                                                                           |
 | `icon`                | Remixicon kebab name (`window`) **or** package `.svg` path. Remixicon needs no file. An `.svg` path must exist on disk or install fails (`invalid-manifest`). No URLs/absolute paths |
-| `panel.entry` | Optional visible-panel HTML path inside the package. No `..`, absolute path, or URL. Its scripts must be built. Omitting it removes the rail icon and visible views; `background.entry` can still run code. With neither entry, only `tools` and `providerLogos` plus package identity/version/engines are allowed. `hasGuestPage` means a visible panel, not background execution |
+| `panel.entry` | Optional visible-panel HTML path inside the package. No `..`, absolute path, or URL. Its scripts must be built. Omitting it removes the rail icon and visible views. `background.entry` can still run code. `hasGuestPage` means a visible panel. |
+| `iconPacks` | Optional list of 1 to 8 distinct package JSON paths for [Lead icon packs](#lead-icon-packs). Invalid lists fail as `invalid-icon-packs`. |
 | `panel.mobile` | Optional `true`. Shows the panel on the phone, as a tab of the workspace drawer, with its live-screen dock and attach. Lay the page out for about 360px wide and touch (`ready.device` says the form factor). Absent: the phone shows no panel, attach or open-mode action, and a link or chip that would open it keeps its usual meaning or says the extension does not open on the phone. `page: true` follows it; the page object takes its own `mobile: true` |
 | `background.entry` | Optional package-local `.html` path. Loaded on demand for background actions and slash commands, preferred over `panel.entry` for these calls. Adds no rail icon. The file and its built scripts must exist. Malformed declarations are `invalid-background` |
 | `attach`              | `true` / `"panel"` → + menu opens rail (on the phone, the extension's workspace tab); `"dialog"` → host window (full screen on the phone); omit/`false` → off menus. The phone lists it only with `panel.mobile: true`. Object form `{ "mode": "panel" \| "dialog", "entry"?: "panel/attach.html" }`: `entry` (dialog only, same path rules as `panel.entry`, must exist with built scripts) is the page the dialog loads instead of `panel.entry` |

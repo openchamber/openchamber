@@ -2,9 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import type { JsonValue } from '@openchamber/sdk';
 
 import { browserProviderGuests } from './browser-providers.ts';
+import { compileLeadIconPacks } from './lead-icon-packs.ts';
 import { parseGuestCatalogJson, parseInstalledGuestJson } from './parse.ts';
 import { mayGuestShowOnPhone } from './phone.ts';
 import { enabledGuestSurfaces } from './surfaces.ts';
+import { resolveLeadAvatar } from '@/lib/leadAvatar';
+import { findLeadIcon } from '@/lib/leadIconPack';
 
 /** The readable rows, or null when any row was not readable. */
 const readGuests = (json: string) => {
@@ -13,6 +16,42 @@ const readGuests = (json: string) => {
 };
 
 describe('parseGuestCatalogJson', () => {
+  test('approved icon packs keep their stable references across catalog disappearance and return', () => {
+    const guest = { id: 'hello', name: 'Hello', icon: 'window', revision: 3, capabilities: { requested: ['marks'], granted: ['marks'] } };
+    const manifest = {
+      id: 'Pixel',
+      name: 'Pixel',
+      tint: true,
+      icons: { cat: 'art/cat.png', constructor: 'art/constructor.png' },
+      details: { cat: 'art/cat-white.png' },
+    };
+    const approved = { ...guest, iconPacks: [manifest] };
+    const [readable, duplicate, disabled, unapproved] = readGuests(JSON.stringify({ guests: [
+      approved,
+      { ...approved, iconPacks: [manifest, manifest] },
+      { ...approved, enabled: false },
+      { ...approved, capabilities: { requested: ['marks'], granted: [] } },
+    ] })) ?? [];
+    if (!readable || !duplicate || !disabled || !unapproved) throw new Error('Icon pack fixtures did not parse');
+    expect(readable.iconPacks).toEqual([manifest]);
+    expect(duplicate.iconPacks).toBeUndefined();
+
+    const node = '123456789abc';
+    const avatar = resolveLeadAvatar(1, { icon: 'hello:Pixel:cat', color: '#0e8294' });
+    for (const absent of [disabled, unapproved]) {
+      expect(findLeadIcon(compileLeadIconPacks([absent], node), avatar.icon)).toBeNull();
+    }
+    expect(findLeadIcon(compileLeadIconPacks([readable], node), avatar.icon)).toMatchObject({
+      pack: { id: 'hello:Pixel', name: 'Pixel', tint: true },
+      asset: {
+        kind: 'png',
+        src: { path: '/api/guests/hello/art/cat.png', query: 'v=.3&node=123456789abc' },
+        details: { path: '/api/guests/hello/art/cat-white.png' },
+      },
+    });
+    expect(findLeadIcon(compileLeadIconPacks([readable], node), 'hello:Pixel:constructor')?.asset).toMatchObject({ kind: 'png', details: undefined });
+  });
+
   test('preserves tool input declarations and drops invalid input options without losing the result card', () => {
     const guest = { id: 'recipe', name: 'Recipes', icon: 'code-box', capabilities: { requested: [], granted: [] } };
     const card = { match: 'recipe_run', output: 'card', card: { title: '{output.title}' } };

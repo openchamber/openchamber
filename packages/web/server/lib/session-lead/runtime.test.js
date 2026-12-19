@@ -97,7 +97,7 @@ describe('lead digest input', () => {
 });
 
 describe('lead actions', () => {
-  const setup = async (metadata = LEAD, stored = metadata) => {
+  const setup = async (metadata = LEAD, stored = metadata, hasAvailableIcon = async () => false) => {
     const briefs = createLeadBriefStore({ dataDir: await dataDir() });
     const writes = [];
     const state = { stored };
@@ -113,6 +113,7 @@ describe('lead actions', () => {
     const actions = createLeadActions({
       getSession: async (id) => ({ id, directory: '/repo', metadata: state.stored === stored ? metadata : state.stored }),
       updateMetadata,
+      hasAvailableIcon,
       briefs,
       handOver,
       createError,
@@ -412,6 +413,38 @@ describe('lead actions', () => {
     const { actions, updateMetadata } = await setup({});
     await expect(actions.execute('lead.avatar', { sessionId: 'ses_plain', at: 1, icon: 'cat', color: null }, null)).rejects.toMatchObject({ status: 409 });
     expect(updateMetadata).not.toHaveBeenCalled();
+  });
+
+  it('saves an available extension icon and keeps the choice when the pack becomes unavailable', async () => {
+    let enabled = true;
+    const { actions, state, writes } = await setup(LEAD, LEAD, async (extensionId, packId, iconId) =>
+      enabled && extensionId === 'pokechamber' && packId === 'color' && iconId === 'Pikachu');
+    const pick = (icon, at = 1) => actions.execute('lead.avatar', { sessionId: 'ses_lead', at, icon, color: null }, null);
+    const icon = 'pokechamber:color:Pikachu';
+
+    await expect(pick(icon, 2)).rejects.toMatchObject({ status: 409 });
+    await expect(pick('pokechamber:color:Other')).rejects.toMatchObject({ status: 400 });
+    await expect(pick('pokechamber:color:../Pikachu')).rejects.toMatchObject({ status: 400 });
+    expect(writes).toHaveLength(0);
+    await expect(pick(icon)).resolves.toEqual({ sessionId: 'ses_lead', avatar: { icon, color: null } });
+    expect(readLead(state.stored).avatar).toEqual({ icon, color: 'none' });
+
+    enabled = false;
+    await expect(pick(icon)).rejects.toMatchObject({ status: 400 });
+    expect(writes).toHaveLength(1);
+    expect(readLead(state.stored).avatar).toEqual({ icon, color: 'none' });
+  });
+
+  it('keeps the saved avatar if the extension catalog cannot be read', async () => {
+    const avatar = { icon: 'pokechamber:color:Pikachu', color: 'none' };
+    const marked = { openchamber: { lead: { at: 1, avatar } } };
+    const { actions, state, writes } = await setup(marked, marked, async () => { throw new Error('unreadable catalog'); });
+    const pick = (icon) => actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon, color: null }, null);
+
+    await expect(pick('pokechamber:mono:Squirtle')).rejects.toMatchObject({ status: 503 });
+    expect(writes).toHaveLength(0);
+    expect(readLead(state.stored).avatar).toEqual(avatar);
+    await expect(pick('cat')).resolves.toMatchObject({ avatar: { icon: 'cat' } });
   });
 
   it('offers the same bots and colors as the UI, and stores no color the way the UI reads it', () => {

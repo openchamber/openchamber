@@ -14,16 +14,16 @@ import type { z } from 'zod';
 
 import { GuestServiceError, proxyGuestServiceRequest } from '../guests/service.js';
 import { BrowserControlError } from './broker.js';
-import type { GuestCapability, OpenChamberContributes, ServiceContribution } from '@openchamber/sdk';
+import type { GuestCapability, ServiceContribution } from '@openchamber/sdk';
 import type { BrowserControlOptions, BrowserControlParameters, createBrowserControlBroker } from './broker.js';
 
-export interface BrowserProviderGuest extends Omit<OpenChamberContributes, 'panel'> {
+export type BrowserProviderGuest = Parameters<typeof requestedGuestCapabilities>[0] & {
   id: string;
   name: string;
   packageRoot: string;
   enabled?: boolean;
   capabilityGrants: GuestCapability[];
-}
+};
 
 export interface BrowserProviderReset {
   guestId: string;
