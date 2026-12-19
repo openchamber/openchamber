@@ -233,7 +233,11 @@ export function useComposerQueueActions({
             availableSkills.map((skill) => skill.name),
         );
         const skillNames = collectInlineSkillMentions(sanitizedText, availableSkillNames);
-        const textToQueue = await useSnippetsStore.getState().expandText(sanitizedText).catch((error) => {
+        const expandSnippetText = async (text: string) => {
+            if (!isQueueRuntime()) return text;
+            return useSnippetsStore.getState().expandText(text, queueTarget.directory);
+        };
+        const textToQueue = await expandSnippetText(sanitizedText).catch((error) => {
             console.warn('[queue] Failed to expand snippets, queueing original text:', error);
             return sanitizedText;
         });
@@ -243,7 +247,7 @@ export function useComposerQueueActions({
         const drafts = draftTarget ? consumeDrafts(draftTarget) : [];
         const linked = referencesLinkedIn(messageToQueue, connectedComposerReferences(linkedReferences));
         const linkedToQueue = await withRegisteredSharedPages(withReferencesFromText(linked, referenceLinksIn(messageToQueue)));
-        const expandedDrafts = await expandCommentSnippets(drafts, useSnippetsStore.getState().expandText);
+        const expandedDrafts = await expandCommentSnippets(drafts, expandSnippetText);
         if (!isQueueRuntime()) {
             if (draftTarget && drafts.length > 0) useInlineCommentDraftStore.getState().restoreDrafts(draftTarget, drafts);
             if (syntheticParts.length > 0) holdForDraft(chatDraftIdentity, { goal: null, synthetic: withContextIds(syntheticParts) });

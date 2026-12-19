@@ -77,6 +77,7 @@ let replySpy: ReturnType<typeof spyOn>;
 const sentCalls: SentCall[] = [];
 const takenRows = new Set<string>();
 const queuedDrafts: Array<string | null | undefined> = [];
+const restoredQueuedCalls: Array<{ count: number; runtimeKey: string }> = [];
 const replyCalls: Array<{ sessionID: string; requestID: string; reply: string }> = [];
 
 const sendHandlers: ComposerSendHandlers = {
@@ -91,6 +92,7 @@ type ProbeProps = {
     queuedMessages?: QueuedMessage[];
     waitForPendingAttachments?: () => Promise<boolean>;
     sessionId?: string;
+    directory?: string;
     filesToSend?: string[];
     spaceTarget?: SpaceTarget | null;
 };
@@ -101,6 +103,7 @@ function Probe({
     queuedMessages = [],
     waitForPendingAttachments,
     sessionId = PARENT_ID,
+    directory = DIR,
     filesToSend = [],
     spaceTarget = null,
 }: ProbeProps) {
@@ -115,12 +118,12 @@ function Probe({
     });
     const runtimeKey = getRuntimeKey();
     const identity = React.useMemo(
-        () => ({ runtimeKey, directory: DIR, sessionId }),
-        [runtimeKey, sessionId],
+        () => ({ runtimeKey, directory, sessionId }),
+        [directory, runtimeKey, sessionId],
     );
     const target = React.useMemo(
-        () => ({ runtimeKey, directory: DIR, sessionId }),
-        [runtimeKey, sessionId],
+        () => ({ runtimeKey, directory, sessionId }),
+        [directory, runtimeKey, sessionId],
     );
 
     submission = useComposerSubmission({
@@ -265,7 +268,7 @@ function Probe({
             sanitizeAttachmentsForSend: (attachments) => [...(attachments ?? [])],
         },
         referenceDrafts: { updateLinkedReferencesFor: () => {} },
-        queueActions: { restoreQueuedToDraft: () => {} },
+        queueActions: { restoreQueuedToDraft: (messages, key) => { restoredQueuedCalls.push({ count: messages.length, runtimeKey: key }); } },
     });
     sendHandlers.handleSubmitRef.current = submission.handleSubmit;
     return null;
@@ -286,6 +289,7 @@ beforeEach(() => {
     takenRows.clear();
     sendHandlers.preparationsRef.current.clear();
     queuedDrafts.length = 0;
+    restoredQueuedCalls.length = 0;
     replyCalls.length = 0;
 
     useConfigStore.setState({ isConnected: true, hasEverConnected: true });
@@ -623,6 +627,73 @@ describe('useComposerSubmission overlapping send (#8939)', () => {
             await act(async () => { await command; });
         } finally {
             useSessionUIStore.setState({ handleSlashUndo });
+        }
+    });
+    test('expands snippets against the owning column directory instead of the main chat directory', async () => {
+        const { useSnippetsStore } = await import('@/stores/useSnippetsStore');
+        const mainDir = '/repo-main';
+        const sideDir = '/nodes/f0f00f5875a1/home/dev/side';
+        const priorSessionDir = useSessionUIStore.getState().currentSessionDirectory;
+        const expandCalls: Array<{ text: string; directory?: string | null }> = [];
+        const expandSpy = spyOn(useSnippetsStore.getState(), 'expandText').mockImplementation(async (text, directory) => {
+            expandCalls.push({ text, directory });
+            return directory === sideDir ? 'expanded from side' : 'expanded from main';
+        });
+        try {
+            useSessionUIStore.setState({ currentSessionDirectory: mainDir });
+            renderProbe({ text: '#deploy', sessionPhase: 'idle', directory: sideDir });
+            await act(async () => { await submission.handleSubmit(); });
+
+            expect(expandCalls).toEqual([{ text: '#deploy', directory: sideDir }]);
+            expect(sentCalls.map(({ content }) => content)).toEqual(['expanded from side']);
+        } finally {
+            expandSpy.mockRestore();
+            useSessionUIStore.setState({ currentSessionDirectory: priorSessionDir });
+        }
+    });
+    test('does not post subsequent snippet expansions to a new server when runtime switches mid-expansion', async () => {
+        const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+        const originalFetch = globalThis.fetch;
+        const firstExpand = deferred<Response>();
+        const postedUrls: string[] = [];
+        let calls = 0;
+        globalThis.fetch = async (input, init) => {
+            const req = new Request(input, init);
+            if (req.url.includes('/api/config/snippets/expand')) {
+                postedUrls.push(req.url);
+                calls += 1;
+                if (calls === 1) return firstExpand.promise;
+                return Response.json({ text: 'expanded on B' });
+            }
+            return new Response(null, { status: 404 });
+        };
+        try {
+            switchRuntimeEndpoint({ apiBaseUrl: 'https://server-a.example', runtimeKey: 'host:server-a' });
+            renderProbe({
+                text: '#prompt-snip',
+                sessionPhase: 'idle',
+                queuedMessages: [{
+                    id: 'q1',
+                    content: '#queued-snip',
+                    text: '#queued-snip',
+                    createdAt: 1,
+                }],
+            });
+            let submitPromise!: Promise<void>;
+            await act(async () => { submitPromise = submission.handleSubmit(); });
+            expect(postedUrls).toHaveLength(1);
+            expect(new URL(postedUrls[0]).origin).toBe('https://server-a.example');
+
+            switchRuntimeEndpoint({ apiBaseUrl: 'https://server-b.example', runtimeKey: 'host:server-b' });
+            firstExpand.resolve(Response.json({ text: 'expanded on A' }));
+            await act(async () => { await submitPromise; });
+
+            expect(postedUrls.filter((url) => new URL(url).origin === 'https://server-b.example')).toEqual([]);
+            expect(sentCalls).toEqual([]);
+            expect(restoredQueuedCalls).toEqual([{ count: 1, runtimeKey: 'host:server-a' }]);
+        } finally {
+            globalThis.fetch = originalFetch;
+            switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: 'url:default' });
         }
     });
 });

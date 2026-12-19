@@ -346,6 +346,7 @@ export function renderComposerForm({
                         onCommandSelect={handleCommandSelect}
                         onSkillSelect={handleSkillSelect}
                         onSnippetSelect={handleSnippetSelect}
+                        snippetDirectory={(isBtwActive ? btwPanel.btwDirectory : null) ?? currentSessionDirectoryForSync ?? currentDirectory ?? null}
                         snippetDraftText={snippetDraftText}
                         onSnippetDraftSaved={handleSnippetDraftSaved}
                         onFileSelect={handleFileSelect}
