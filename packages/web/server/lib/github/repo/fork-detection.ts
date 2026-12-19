@@ -1,4 +1,4 @@
-import { resolveGitHubRepoFromDirectory } from './index.js';
+import { canonicalRepository, resolveGitHubRepoFromDirectory } from './index.js';
 import { getOctokitCacheIdentity } from '../octokit.js';
 import type { Octokit } from '@octokit/rest';
 import type { GitHubRepository } from './index.js';
@@ -11,6 +11,7 @@ export interface RepoNetworkOptions {
 
 export interface NetworkRepository extends GitHubRepository {
   source: 'origin' | 'upstream';
+  renamedFrom?: Pick<GitHubRepository, 'owner' | 'repo'>;
 }
 
 const REPO_METADATA_TTL_MS = 5 * 60_000;
@@ -98,8 +99,12 @@ export async function resolveRepoNetwork(octokit: Octokit, directory: string, re
   }
   if (!metadata) return [{ ...repo, source: 'origin' }];
 
-  const result: NetworkRepository[] = [{ ...repo, source: 'origin' }];
-  const seenKeys = new Set([normalizeRepoKey(repo.owner, repo.repo, repo.host)]);
+  const canonical = canonicalRepository(repo, metadata);
+  const origin: NetworkRepository = canonical === repo
+    ? { ...repo, source: 'origin' }
+    : { ...canonical, source: 'origin', renamedFrom: { owner: repo.owner, repo: repo.repo } };
+  const result: NetworkRepository[] = [origin];
+  const seenKeys = new Set([normalizeRepoKey(canonical.owner, canonical.repo, repo.host)]);
 
   const parent = metadata?.parent;
   if (parent?.owner?.login && parent?.name) {
@@ -131,7 +136,7 @@ export async function resolveRepoNetwork(octokit: Octokit, directory: string, re
     }
   }
 
-  if (result.length === 1) return null;
+  if (result.length === 1 && !origin.renamedFrom) return null;
 
   return result;
 }

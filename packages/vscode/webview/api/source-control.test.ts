@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hostMessage, location } from './hostMessage.fixture';
 import { beforeEach, describe, test } from 'node:test';
 import type { SourceControlReadContext, SourceControlRepositoryRemote } from '@openchamber/ui/lib/api/types';
 
@@ -6,7 +7,7 @@ const listeners = new EventTarget();
 const messages: Array<{ id: string; type: string; payload?: unknown }> = [];
 Object.defineProperty(globalThis, 'window', {
   configurable: true,
-  value: { addEventListener: listeners.addEventListener.bind(listeners) },
+  value: { location, addEventListener: listeners.addEventListener.bind(listeners) },
 });
 Object.defineProperty(globalThis, 'acquireVsCodeApi', {
   configurable: true,
@@ -18,9 +19,7 @@ Object.defineProperty(globalThis, 'acquireVsCodeApi', {
 });
 
 const respond = <Data>(request: { id: string; type: string }, data: Data): void => {
-  listeners.dispatchEvent(new MessageEvent('message', {
-    data: { id: request.id, type: request.type, success: true, data },
-  }));
+  listeners.dispatchEvent(hostMessage({ id: request.id, type: request.type, success: true, data }));
 };
 
 // The bridge announces `webview:ready` once, before its first request. It is

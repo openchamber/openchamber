@@ -1,4 +1,6 @@
 import type { Theme, ThemeBackground, ThemeEdge, ThemeParts, ThemeShadow, ThemeStateVariant } from '@/types/theme';
+import { colorAlpha, opaqueColor } from './color';
+import { themes } from './themes';
 
 const POSITIONS = {
   center: 'center', top: 'center top', bottom: 'center bottom', left: 'left center', right: 'right center',
@@ -50,16 +52,16 @@ function partRules(parts: ThemeParts): Rule[] {
     if (list.length > 0) rules.push([selector, list]);
   };
   add(part('header'), [['background-color', parts.header?.background]]);
-  add(part('icon-rail'), [['background-color', parts.iconRail?.background]]);
   add(part('chat'), [['background-color', parts.chat?.background]]);
-  add(part('context-panel'), [['background-color', parts.contextPanel?.background]]);
-  add(part('sidebar'), [
-    ['background-color', parts.sidebar?.background],
-    ['border-inline-end', parts.sidebar?.edge ? edgeLine(parts.sidebar.edge) : undefined],
-  ]);
+  const panel = parts.contextPanel?.background;
+  if (panel) {
+    // The card paints the tint once. Nested canvas fills must not stack its alpha.
+    add(part('context-panel'), [['background-color', panel], ['--background', colorAlpha(panel) === 1 ? panel : 'transparent']]);
+  }
+  add(part('sidebar'), [['background-color', parts.sidebar?.background]]);
 
   const workStatus = parts.workStatus?.background;
-  add(part('work-status'), [['background-color', workStatus]]);
+  add(part('work-status'), [['background-color', workStatus], ['--oc-status-fill', workStatus]]);
   if (workStatus) add(`${part('work-status')} .oc-glass-panel`, [['background-color', 'transparent'], ['backdrop-filter', 'none']]);
 
   const message = parts.userMessage;
@@ -127,9 +129,23 @@ function lookRules(theme: Theme, look: ThemeStateVariant & { background?: Partia
     if (variables.length > 0) rules.push(['', variables]);
   }
   const variables = look.background ? backgroundVariables(look.background) : [];
+  if (look.windowTint) {
+    const alpha = colorAlpha(look.windowTint) ?? 1;
+    rules.push(['.oc-workspace', [
+      `--oc-window-tint: ${look.windowTint};`,
+      `--oc-shell-base: color-mix(in srgb, ${opaqueColor(look.windowTint)} ${alpha * 100}%, var(--oc-shell-default));`,
+    ]]);
+  }
+  if (paintsBackdrop(look.background)) {
+    rules.push([`.oc-chat-frame .oc-status-column${part('work-status')}`, [
+      'background-color: color-mix(in srgb, var(--oc-status-fill, var(--background)) 40%, transparent) !important;',
+    ]]);
+  }
   if (variables.length > 0) rules.push(['', variables]);
-  if (paintsBackdrop(look.background) || look.parts?.chat?.background) {
-    rules.push(['.chat-scroll-fade', ['display: none !important;']]);
+  const customCanvas = paintsBackdrop(look.background) || look.parts?.chat?.background;
+  if (customCanvas) rules.push(['.chat-scroll-fade', ['display: none !important;']]);
+  if (customCanvas || colorAlpha((look.colors ?? theme.colors).surface.background) !== 1) {
+    rules.push(['.oc-chat-frame', ['--oc-transcript-fill: transparent;']]);
   }
   if (look.parts) rules.push(...partRules(look.parts));
   return rules;
@@ -146,6 +162,16 @@ const attribute = (name: string, value: string) => `[${name}=${JSON.stringify(va
 
 export function themeLookCss(theme: Theme, generate: (theme: Theme) => string): string {
   const blocks: string[] = [];
+  if (themes.includes(theme)) {
+    const activeTab = '.session-tabs-scroll [role="tab"][aria-selected="true"]';
+    blocks.push(`:root [data-left-sidebar] [data-session-row-box].oc-selected,
+:root ${activeTab} {
+  background-color: color-mix(in srgb, var(--surface-foreground) ${theme.metadata.variant === 'light' ? '7%' : '13%'}, transparent);
+  background-image: none;
+}`);
+    const title = theme.parts?.sessionRow?.selectedForeground;
+    if (title) blocks.push(`:root ${activeTab} { --interactive-selection-foreground: ${title}; }`);
+  }
   if (theme.corners !== undefined && theme.corners !== 1) blocks.push(`:root {\n  --oc-corners: ${theme.corners} !important;\n}`);
   const states = theme.states;
   const groups: Array<[string, Record<string, ThemeStateVariant | undefined> | undefined]> = [
@@ -155,9 +181,9 @@ export function themeLookCss(theme: Theme, generate: (theme: Theme) => string): 
   ];
   const variants = groups.flatMap(([name, group]) => Object.entries(group ?? {}).flatMap(([value, variant]) => variant ? [{ scope: attribute(name, value), variant }] : []));
   if (paintsBackdrop(theme.background) || variants.some(({ variant }) => paintsBackdrop(variant.background))) {
-    blocks.push(`:root ${part('backdrop')} {\n  background: ${BACKDROP} !important;\n}`);
+    blocks.push(`:root ${part('backdrop')} {\n  background: ${BACKDROP};\n}`);
   }
-  const base = scoped('', lookRules(theme, { background: theme.background, parts: theme.parts }, generate));
+  const base = scoped('', lookRules(theme, { windowTint: theme.windowTint, background: theme.background, parts: theme.parts }, generate));
   if (base) blocks.push(base);
   for (const { scope, variant } of variants) {
     const css = scoped(scope, lookRules(theme, variant, generate));

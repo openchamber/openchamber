@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { spawnDarwinLeasedProcess } from '../../web/server/lib/opencode/darwin-process-lease.js';
 
 type ProcessExit = { code: number | null; signal: NodeJS.Signals | null; error: Error | null };
 
@@ -41,12 +42,14 @@ const taskkillTree = (child: ChildProcess) => (pid: number) => new Promise<void>
 type OwnedProcessOptions = Pick<SpawnOptions, 'cwd' | 'env'> & {
   input?: string;
   stdinLeaseGraceMs?: number;
+  darwinLease?: boolean;
+  darwinDirect?: boolean;
 };
 
 export function spawnOwnedProcess(binary: string, args: string[], options: OwnedProcessOptions) {
-  const { stdinLeaseGraceMs, input, ...spawnOptions } = options;
+  const { stdinLeaseGraceMs, input, darwinLease, darwinDirect, ...spawnOptions } = options;
   const shared = { ...spawnOptions, windowsHide: true, detached: process.platform !== 'win32' };
-  const child = stdinLeaseGraceMs === undefined && input === undefined
+  const child = darwinLease ? spawnDarwinLeasedProcess(binary, args, spawnOptions) : stdinLeaseGraceMs === undefined && input === undefined
     ? spawn(binary, args, { ...shared, stdio: ['ignore', 'pipe', 'pipe'] })
     : spawn(binary, args, { ...shared, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stdin?.on('error', () => {});
@@ -69,8 +72,16 @@ export function spawnOwnedProcess(binary: string, args: string[], options: Owned
     if (termination) return termination;
     termination = (async () => {
       if (!child.pid) { await closed; return; }
+      if (darwinLease) {
+        child.stdin?.end();
+        if (!await waitForClose(3500)) throw new Error('Managed OpenCode lease did not close');
+        return;
+      }
       if (process.platform === 'win32') {
         await stopWindowsProcessTree(child, closed, { stdinLeaseGraceMs, killTree: taskkillTree(child) });
+      } else if (darwinDirect) {
+        if (isRunning(child)) child.kill('SIGTERM');
+        if (!await waitForClose(1500) && isRunning(child)) child.kill('SIGKILL');
       } else {
         signalGroup('SIGTERM');
         await waitForClose(1000);

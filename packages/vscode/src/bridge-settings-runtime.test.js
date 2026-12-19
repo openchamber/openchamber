@@ -90,6 +90,35 @@ test.skipIf(!settingsHome)('a VS Code read does not seed preferences while the s
   expect((await persistSettings({})).fontSize).toBe(120);
 });
 
+test.skipIf(!settingsHome)('a VS Code read migrates the old attachment preference and an unrelated save preserves it', async () => {
+  const file = path.join(settingsHome, '.config', 'openchamber', 'settings.json');
+  const preferences = path.join(path.dirname(file), 'preferences.json');
+  try {
+    for (const [legacy, mode] of [[true, 'pasted-images'], [false, 'none']]) {
+      await publishSettingsFile(file, '{}');
+      await publishSettingsFile(preferences, JSON.stringify({
+        version: 1, fields: { savePastedImagesAsFiles: { value: legacy, updatedAt: 42 } },
+      }));
+      expect(readSettings().attachmentSaveMode).toBe(mode);
+      await persistSettings({ fontSize: 123 });
+      expect(readSettings().attachmentSaveMode).toBe(mode);
+      const saved = JSON.parse(fs.readFileSync(preferences, 'utf8'));
+      expect(saved.fields.attachmentSaveMode).toEqual({ value: mode, updatedAt: 42 });
+      expect(saved.fields.savePastedImagesAsFiles).toEqual({ value: legacy, updatedAt: 42 });
+      const instance = JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect(instance).not.toHaveProperty('attachmentSaveMode');
+      expect(instance.savePastedImagesAsFiles).toBe(legacy);
+      await persistSettings({ attachmentSaveMode: 'all' });
+      expect(readSettings().attachmentSaveMode).toBe('all');
+      const rollback = JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect(rollback.savePastedImagesAsFiles).toBe(true);
+      expect(rollback).not.toHaveProperty('saveAllAttachmentsAsFiles');
+    }
+  } finally {
+    await rm(path.join(settingsHome, '.config'), { recursive: true, force: true });
+  }
+});
+
 test.skipIf(!settingsHome)('a VS Code read retains contextual migration and reports later blank recovery', async () => {
   const file = path.join(settingsHome, '.config', 'openchamber', 'settings.json');
   const preferences = path.join(path.dirname(file), 'preferences.json');

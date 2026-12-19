@@ -17,7 +17,9 @@ export const guestHostDevice = (mobile: boolean, tablet: boolean): HostDevice =>
 });
 
 export const guestHostFeatures = (frame: { deviceStorage: boolean; statusControls: boolean; headless: boolean }): NonNullable<HostReadyContext["features"]> => {
-  const features: NonNullable<HostReadyContext["features"]> = { openSessionAnchor: true, serviceBytes: true, urlSchemes: true, sessionLinks: true };
+  const features: NonNullable<HostReadyContext["features"]> = {
+    openSessionAnchor: true, serviceBytes: true, urlSchemes: true, sessionLinks: true, notify: true, opencodePluginOptions: true,
+  };
   if (frame.deviceStorage) features.deviceStorage = true;
   if (frame.statusControls) features.statusControls = true;
   if (!frame.headless) features.lateGenerateResults = true;

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createSessionGoalRuntime, normalizeMaxAutoTurns } from './runtime.js';
+import { readAuditTimeoutMs } from './audit-timeout.js';
 
 /**
  * The goal record — status, turns, token accounting — lives in
@@ -47,6 +48,7 @@ const makeRuntime = (overrides = {}) => {
     // Never the user's settings file: the classifier stays chosen, and with
     // no endpoint injected the small model checks, as on a fresh install.
     getChecker: () => 'classifier',
+    getAuditTimeoutMs: () => undefined,
     idleQuietMs: 1,
     kickoffQuietMs: 1,
     recheckMs: 1,
@@ -1316,6 +1318,14 @@ describe('session goal recovery after connecting', () => {
 });
 
 describe('session goal progress check', () => {
+  it('uses built-in check limits until Custom is selected and starts Custom at 60 seconds', () => {
+    expect(readAuditTimeoutMs({})).toBeUndefined();
+    expect(readAuditTimeoutMs({ sessionGoalAuditTimeout: 'default', sessionGoalAuditTimeoutSeconds: 360 })).toBeUndefined();
+    expect(readAuditTimeoutMs({ sessionGoalAuditTimeout: 'custom' })).toBe(60_000);
+    expect(readAuditTimeoutMs({ sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: 360 })).toBe(360_000);
+    expect(readAuditTimeoutMs({ sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: 3601 })).toBeUndefined();
+  });
+
   it('asks Jev when it is the checker and a provider answers, and settles on its word', async () => {
     quiet();
     const { calls } = v2OpenCode({ messages: [assistantRecord()] });
@@ -1325,8 +1335,9 @@ describe('session goal progress check', () => {
 
     await runTick(runtime);
 
-    const [request, endpoint] = jev.ask.mock.calls[0];
+    const [request, endpoint, options] = jev.ask.mock.calls[0];
     expect(endpoint).toBe(JEV_ENDPOINT);
+    expect(options.timeoutMs).toBeUndefined();
     expect(request.state).toEqual({ objective: 'Finish the task', answer: 'Done with step one.' });
     expect(Object.keys(request.questions)).toEqual(['all_done', 'remaining', 'needs_user']);
     expect(getSmallModelService).not.toHaveBeenCalled();
@@ -1460,7 +1471,7 @@ describe('session goal progress check', () => {
 
 describe('session goal recovery after an unchecked continuation', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
     quiet();
   });
 
@@ -1468,7 +1479,7 @@ describe('session goal recovery after an unchecked continuation', () => {
 
   // A checker that never answers, an OpenCode whose /prompt answers as
   // `onPrompt` says, and a goal store the runtime really writes to.
-  const setup = ({ messages, active = {}, goal = activeGoal(), onPrompt = () => Response.json({}), listed = null, onMessages = () => null, sessionRead }) => {
+  const setup = ({ messages, active = {}, auditTimeoutMs, ask, classifierEndpoint = () => ask ? JEV_ENDPOINT : null, goal = activeGoal(), onPrompt = () => Response.json({}), listed = null, onMessages = () => null, sessionRead }) => {
     const server = v2OpenCode({ messages, active: () => active.value ?? {}, sessionRead });
     const upstream = globalThis.fetch;
     const prompts = [];
@@ -1490,12 +1501,171 @@ describe('session goal recovery after an unchecked continuation', () => {
     const store = { goal };
     const seam = {
       readSessionMetadata: vi.fn(async () => ({ openchamber: { goal: store.goal } })),
-      persistSessionGoal: vi.fn(async (_sessionId, _directory, next) => { store.goal = next; }),
+      persistSessionGoal: vi.fn(async (_sessionId, _directory, next) => {
+        if (next.update) {
+          const updated = next.update({ openchamber: { goal: store.goal } });
+          if (updated) store.goal = updated;
+        } else {
+          store.goal = next;
+        }
+      }),
     };
     const generate = vi.fn(async () => ({ text: 'not the asked-for JSON' }));
-    const { runtime } = makeRuntime({ ...seam, getSmallModelService: async () => ({ generateSmallModelText: generate }) });
+    const { runtime } = makeRuntime({
+      ...seam,
+      getAuditTimeoutMs: () => auditTimeoutMs,
+      classifierEndpoint,
+      jev: ask ? { ask } : null,
+      getSmallModelService: async () => ({ generateSmallModelText: generate }),
+    });
     return { ...server, runtime, store, prompts, generate };
   };
+
+  it.each([undefined, 90_000])('hands the configured audit deadline %s to the evaluator request', async (auditTimeoutMs) => {
+    const test = setup({ messages: [assistantRecord()], auditTimeoutMs });
+    await test.runtime.notifyGoalChanged(SESSION_ID, '/repo', { openchamber: { goal: test.store.goal } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(test.generate).toHaveBeenCalledTimes(1);
+    const [options] = test.generate.mock.calls[0];
+    expect(options).not.toHaveProperty('noDeadline');
+    expect(options.timeoutMs).toBe(auditTimeoutMs);
+  });
+
+  it.each(['Jev', 'small model'])('accepts the %s audit at 330 seconds with a 360-second budget', async (checker) => {
+    const reply = Promise.withResolvers();
+    const ask = checker === 'Jev' ? vi.fn(() => reply.promise) : undefined;
+    const test = setup({ messages: [assistantRecord()], auditTimeoutMs: 360_000, ask });
+    test.generate.mockImplementation(() => reply.promise);
+
+    await test.runtime.notifyGoalChanged(SESSION_ID, '/repo', { openchamber: { goal: test.store.goal } });
+    await vi.advanceTimersByTimeAsync(330_001);
+    reply.resolve(ask ? jevSays({ all_done: 0.99 }) : { text: smallModelSays({ all_done: true }) });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(test.store.goal.status).toBe('complete');
+    if (ask) expect(ask).toHaveBeenCalledTimes(1);
+    expect(test.generate).toHaveBeenCalledTimes(ask ? 0 : 1);
+    expect(test.prompts).toHaveLength(0);
+  });
+
+  it('gives fallback only the time left after an early classifier failure', async () => {
+    const classifier = Promise.withResolvers();
+    const ask = vi.fn(() => classifier.promise);
+    const test = setup({ messages: [assistantRecord()], auditTimeoutMs: 360_000, ask });
+    test.generate.mockImplementation(({ signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    await test.runtime.notifyGoalChanged(SESSION_ID, '/repo', { openchamber: { goal: test.store.goal } });
+    await vi.advanceTimersByTimeAsync(330_001);
+    classifier.reject(new Error('upstream closed'));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(test.generate).toHaveBeenCalledTimes(1);
+    const [{ signal, timeoutMs }] = test.generate.mock.calls[0];
+    expect(timeoutMs).toBe(30_000);
+    expect(signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(signal.aborted).toBe(true);
+    expect(test.store.goal.auditFailStreak).toBe(1);
+  });
+
+  it('counts a classifier that spends the whole budget without starting fallback', async () => {
+    const ask = vi.fn((_request, _endpoint, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    const test = setup({ messages: [assistantRecord()], auditTimeoutMs: 360_000, ask });
+    await test.runtime.notifyGoalChanged(SESSION_ID, '/repo', { openchamber: { goal: test.store.goal } });
+    await vi.advanceTimersByTimeAsync(360_001);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(test.generate).not.toHaveBeenCalled();
+    expect(test.store.goal.auditFailStreak).toBe(1);
+  });
+
+  it('expires a stalled classifier endpoint lookup without starting either evaluator', async () => {
+    const lookup = Promise.withResolvers();
+    const classifierEndpoint = vi.fn(() => lookup.promise);
+    const ask = vi.fn();
+    const test = setup({ messages: [assistantRecord()], auditTimeoutMs: 1_000, ask, classifierEndpoint });
+    test.runtime.processPayload(idle());
+    await vi.advanceTimersByTimeAsync(1);
+    expect(classifierEndpoint).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(test.store.goal.auditFailStreak).toBe(1);
+    lookup.resolve(JEV_ENDPOINT);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ask).not.toHaveBeenCalled();
+    expect(test.generate).not.toHaveBeenCalled();
+  });
+
+  it('checks an edited goal while its earlier endpoint lookup is still pending', async () => {
+    const lookup = Promise.withResolvers();
+    const classifierEndpoint = vi.fn().mockReturnValueOnce(lookup.promise).mockResolvedValue(JEV_ENDPOINT);
+    const ask = vi.fn(async () => jevSays({ all_done: 0.99 }));
+    const test = setup({ messages: [assistantRecord()], auditTimeoutMs: 1_000, ask, classifierEndpoint });
+    test.runtime.processPayload(idle());
+    await vi.advanceTimersByTimeAsync(1);
+    expect(classifierEndpoint).toHaveBeenCalledTimes(1);
+
+    test.store.goal = { ...test.store.goal, objective: 'Revised objective', statusReason: 'resumed' };
+    await test.runtime.notifyGoalChanged(SESSION_ID, '/repo', { openchamber: { goal: test.store.goal } });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(test.store.goal).toMatchObject({ status: 'complete', auditFailStreak: 0 });
+    expect(ask.mock.calls[0][0].state.objective).toBe('Revised objective');
+
+    lookup.resolve(JEV_ENDPOINT);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(test.generate).not.toHaveBeenCalled();
+  });
+
+  it.each(['pause', 'stop', 'clear', 'edit'])('cancels a live classifier audit on %s before accepting it or falling back', async (action) => {
+    const pending = Promise.withResolvers();
+    const ask = vi.fn(() => pending.promise);
+    const test = setup({ messages: [assistantRecord()], auditTimeoutMs: 360_000, ask, goal: activeGoal({ turnsUsed: 1, auditFailStreak: 1 }) });
+    test.runtime.processPayload(idle());
+    await vi.advanceTimersByTimeAsync(1);
+    const [, , { signal }] = ask.mock.calls[0];
+    if (action === 'stop') {
+      test.runtime.processPayload({
+        type: 'session.idle',
+        properties: { sessionID: SESSION_ID, aborted: true, reason: 'user' },
+      });
+    } else {
+      test.store.goal = action === 'clear' ? null : {
+        ...test.store.goal,
+        ...(action === 'pause' ? { status: 'paused' } : { objective: 'Revised objective', statusReason: 'resumed' }),
+      };
+      await test.runtime.notifyGoalChanged(SESSION_ID, '/repo', { openchamber: { goal: test.store.goal } });
+    }
+    expect(signal.aborted).toBe(true);
+    // Even an upstream that returns a late result after cancellation cannot
+    // complete the edited goal or trigger fallback for the abandoned audit.
+    if (action === 'edit') pending.resolve(jevSays({ all_done: 0.99 }));
+    else pending.reject(new Error('cancelled'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(test.generate).not.toHaveBeenCalled();
+    expect(test.prompts).toHaveLength(0);
+    if (action === 'clear') expect(test.store.goal).toBeNull();
+    else expect(test.store.goal.auditFailStreak).toBe(1);
+    if (action === 'stop') expect(test.store.goal.status).toBe('paused');
+    expect(test.store.goal?.status).not.toBe('complete');
+  });
+
+  it('cancels small-model fallback on shutdown without counting it as unavailable', async () => {
+    const test = setup({ messages: [assistantRecord()], auditTimeoutMs: 360_000 });
+    test.generate.mockImplementation(({ signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }));
+    await test.runtime.notifyGoalChanged(SESSION_ID, '/repo', { openchamber: { goal: test.store.goal } });
+    await vi.advanceTimersByTimeAsync(1);
+    const [{ signal }] = test.generate.mock.calls[0];
+    test.runtime.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signal.aborted).toBe(true);
+    expect(test.generate).toHaveBeenCalledTimes(1);
+    expect(test.store.goal.auditFailStreak ?? 0).toBe(0);
+    expect(test.store.goal).toMatchObject({ status: 'active' });
+  });
 
   it('rechecks after a rejected continuation and settles without sending it again', async () => {
     const test = setup({
@@ -1753,5 +1923,121 @@ describe('session goal runtime', () => {
     );
     runtime.stop();
     warning.mockRestore();
+  });
+
+  describe('recoverActiveGoals transient failure retries', () => {
+    it('retries transient session-list failures with exponential backoff and arms goals once recovered', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const goal = activeGoal();
+      const seam = wired({ openchamber: { goal } });
+      let listAttempts = 0;
+      const fetchMock = vi.fn(async (input) => {
+        const url = new URL(input);
+        if (url.pathname === '/api/session') {
+          listAttempts += 1;
+          if (listAttempts === 1) return new Response('booting', { status: 503 });
+          if (listAttempts === 2) return Response.json({ unexpected: true });
+          return Response.json({
+            data: [{ id: 'ses_1', location: { directory: '/repo' }, metadata: { openchamber: { goal } } }],
+            cursor: {},
+          });
+        }
+        return Response.json({ data: {} });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const { runtime } = makeRuntime({
+        ...seam,
+        kickoffQuietMs: 500,
+      });
+
+      await runtime.recoverActiveGoals();
+      expect(listAttempts).toBe(1);
+      expect(runtime.hasLiveWork()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(listAttempts).toBe(2);
+      expect(runtime.hasLiveWork()).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(listAttempts).toBe(2);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(listAttempts).toBe(3);
+      expect(runtime.hasLiveWork()).toBe(true);
+
+      runtime.stop();
+      warn.mockRestore();
+    });
+
+    it('does not retry on an authoritative empty session list and stops retrying after max retries', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const seam = wired();
+
+      let emptyCalls = 0;
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        emptyCalls += 1;
+        return Response.json({ data: [], cursor: {} });
+      }));
+      const emptyRuntime = makeRuntime(seam).runtime;
+      await emptyRuntime.recoverActiveGoals();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(emptyCalls).toBe(1);
+      emptyRuntime.stop();
+
+      let failCalls = 0;
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        failCalls += 1;
+        return new Response('unavailable', { status: 503 });
+      }));
+      const boundedRuntime = makeRuntime(seam).runtime;
+      await boundedRuntime.recoverActiveGoals();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(failCalls).toBe(7);
+      boundedRuntime.stop();
+      warn.mockRestore();
+    });
+
+    it('discards an in-flight list on reconnect and cancels pending retries on disconnect and stop', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const seam = wired();
+      const signals = [];
+      let calls = 0;
+      const firstResponse = Promise.withResolvers();
+      vi.stubGlobal('fetch', vi.fn(async (_input, init) => {
+        calls += 1;
+        signals.push(init.signal);
+        if (calls === 1) return firstResponse.promise;
+        return new Response('unavailable', { status: 503 });
+      }));
+      const { runtime } = makeRuntime(seam);
+
+      const firstRecovery = runtime.recoverActiveGoals();
+      expect(calls).toBe(1);
+
+      await runtime.recoverActiveGoals();
+      expect(calls).toBe(2);
+      expect(signals[0].aborted).toBe(true);
+      firstResponse.resolve(Response.json({
+        data: [{ id: 'ses_1', location: { directory: '/repo' }, metadata: { openchamber: { goal: activeGoal() } } }],
+      }));
+      await firstRecovery;
+      expect(runtime.hasLiveWork()).toBe(false);
+
+      // Disconnect cancels pending retry cleanly.
+      runtime.cancelRecovery();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(calls).toBe(2);
+
+      // Stop also cancels pending retry.
+      await runtime.recoverActiveGoals();
+      expect(calls).toBe(3);
+      runtime.stop();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(calls).toBe(3);
+      warn.mockRestore();
+    });
   });
 });

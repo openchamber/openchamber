@@ -3,7 +3,9 @@ import { usageProjectKey } from './project-key.js';
 
 export const HISTORY_FILE_VERSION = 1;
 
-const count = z.number().finite().nonnegative();
+export const nonnegativeCount = (value: number): number => (Number.isFinite(value) && value > 0 ? value : 0);
+
+const count = z.number().finite().transform(nonnegativeCount);
 
 const tokensSchema = z.object({
   input: count,

@@ -81,6 +81,14 @@ test('a composer surface resolves the opaque fill over the transparent page vari
   expect(shellStyle.getPropertyValue('--surface-background').trim()).toBe('transparent');
   expect(style.getPropertyValue('--oc-composer-background').trim()).toBe('#f8f4ec');
   expect(style.backgroundColor).toBe('#f8f4ec');
+
+  for (const base of [light, dark]) {
+    applied(withSurface(base, { background: 'transparent', muted: 'transparent', elevated: 'transparent' }), true);
+    const untinted = window.getComputedStyle(composer);
+    expect(untinted.getPropertyValue('--oc-composer-background')).not.toContain('rgb(from transparent');
+    expect(untinted.getPropertyValue('--oc-composer-background')).toContain('Canvas');
+    expect(untinted.getPropertyValue('--oc-composer-foreground').trim()).toBe('CanvasText');
+  }
 });
 
 test('the sidebar composites against the transparent window, with the canvas painted only beside it', () => {
@@ -90,9 +98,11 @@ test('the sidebar composites against the transparent window, with the canvas pai
   const host = document.createElement('div');
   host.id = 'root';
   const row = document.createElement('div');
+  row.className = 'oc-workspace';
   const sidebar = document.createElement('div');
   sidebar.setAttribute('data-left-sidebar', '');
   const content = document.createElement('div');
+  content.setAttribute('data-page-scroll-lock', 'true');
   row.append(sidebar, content);
   host.append(row);
   document.body.append(host);

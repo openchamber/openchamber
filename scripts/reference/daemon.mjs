@@ -58,8 +58,6 @@ const readBody = (incoming) => new Promise((resolveBody, reject) => {
 })
 
 export const serve = async ({ max, idleMinutes, chrome }) => {
-  // A ticket the queue's wrapper claimed would be held for the daemon's whole life; the stand takes its own, briefly.
-  delete process.env.OPENCHAMBER_HEAVY_RUN_TICKET
   const files = paths()
   mkdirSync(files.home, { recursive: true, mode: 0o700 })
   await prepareStandTools()
@@ -74,11 +72,11 @@ export const serve = async ({ max, idleMinutes, chrome }) => {
   let pool = null
   let browser = null
   let releaseSlot = () => undefined
-  // A heavy-run slot only for the stand's heavy moments: the cold start with
+  // A stand slot only for the stand's heavy moments: the cold start with
   // Vite's warm-up, and starting a namespace. A warm stand reading holds none,
-  // so it never keeps the machine's queue waiting while it idles.
-  const heavy = async (label, run) => {
-    const release = await acquireSlot({ log, label })
+  // so it never keeps other stands waiting while it idles.
+  const heavy = async (run) => {
+    const release = await acquireSlot({ log })
     try { return await run() } finally { release() }
   }
   let control = null
@@ -219,7 +217,7 @@ export const serve = async ({ max, idleMinutes, chrome }) => {
   writeState(state)
 
   try {
-    releaseSlot = await acquireSlot({ log, label: "Reference stand" })
+    releaseSlot = await acquireSlot({ log })
     state.state = "starting"
     writeState(state)
     pool = createPool({ max, idleMs: idleMinutes * 60_000, logsDir: files.logs, log, heavy })

@@ -183,7 +183,7 @@ async function assertNaturalImagePreview(client, url) {
 
     assert.ok(metrics.column.width >= 240, `${image.filename}: the image column keeps room for its header, ${JSON.stringify(metrics.column)}`);
     assert.ok(metrics.title.width >= 80, `${image.filename}: the title keeps readable room, ${JSON.stringify(metrics.title)}`);
-    assert.equal(metrics.buttons.length, 2, `${image.filename}: download and close stay in the header`);
+    assert.equal(metrics.buttons.length, 6, `${image.filename}: zoom out, the percent, zoom in, Fit, download and close stay in the header`);
     for (const button of metrics.buttons) {
       assert.ok(button.width >= 20 && button.height >= 20, `${image.filename}: a header button is clipped, ${JSON.stringify(button)}`);
       assert.ok(button.left >= metrics.column.left - 0.5 && button.right <= metrics.column.right + 0.5, `${image.filename}: a header button overflows the column, ${JSON.stringify(button)}`);

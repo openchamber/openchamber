@@ -5,6 +5,7 @@ import { Window } from 'happy-dom';
 import type { Session } from '@/lib/opencode/model';
 import { openSession } from '@/lib/router/openSessionFromRoute';
 import { navigateFromNotification } from '@/lib/router/notificationNavigation';
+import { pushRouteEntry } from '@/lib/router/backGuard';
 import { applyVSCodeSessionNavigation, vscodeSessionNavigationSchema } from '@/apps/vscodeSessionNavigation';
 import { opencodeClient } from '@/lib/opencode/client';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -12,6 +13,14 @@ import { useBtwStore } from '@/stores/useBtwStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import {
+  cancelGuestPageLeave,
+  clearGuestPageDirty,
+  confirmGuestPageLeave,
+  setGuestPageDirty,
+  useGuestPageDirtyStore,
+} from '@/lib/guests/page-dirty';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useRouter } from './useRouter';
 
 const session = (id: string): Session => ({
@@ -26,9 +35,9 @@ const fork: Session = {
 };
 let dom: Window;
 let root: Root;
-let entries: string[];
+let entries: { href: string; state: unknown }[];
+let cursor: number;
 let restoreHistory: () => void;
-let replaceURL: (url: string) => void;
 const originals = new Map<string, PropertyDescriptor | undefined>();
 const Harness = () => { useRouter(); return null; };
 
@@ -51,19 +60,26 @@ beforeEach(() => {
   useBtwStore.setState({ byParent: {} });
   // Happy DOM reloads documents on Back instead of emitting same-document popstate.
   // Keep native URL writes and model only the history traversal for this test.
-  entries = [window.location.href];
+  entries = [{ href: window.location.href, state: window.history.state }];
+  cursor = 0;
   const push = window.history.pushState.bind(window.history);
   const replace = window.history.replaceState.bind(window.history);
   const pushSpy = spyOn(window.history, 'pushState').mockImplementation((state, unused, url) => {
     push(state, unused, url);
-    entries.push(window.location.href);
+    entries.splice(++cursor, entries.length, { href: window.location.href, state });
   });
   const replaceSpy = spyOn(window.history, 'replaceState').mockImplementation((state, unused, url) => {
     replace(state, unused, url);
-    entries[entries.length - 1] = window.location.href;
+    entries[cursor] = { href: window.location.href, state };
   });
-  replaceURL = (url) => replace({}, '', url);
-  restoreHistory = () => { pushSpy.mockRestore(); replaceSpy.mockRestore(); };
+  const goSpy = spyOn(window.history, 'go').mockImplementation((delta = 0) => {
+    const entry = entries[cursor + delta];
+    if (!entry) return;
+    cursor += delta;
+    replace(entry.state, '', entry.href);
+    window.dispatchEvent(new window.PopStateEvent('popstate', { state: entry.state }));
+  });
+  restoreHistory = () => { pushSpy.mockRestore(); replaceSpy.mockRestore(); goSpy.mockRestore(); };
   root = createRoot(document.createElement('div'));
 });
 
@@ -80,9 +96,7 @@ afterEach(async () => {
 
 const back = async () => {
   await act(async () => {
-    entries.pop();
-    replaceURL(entries[entries.length - 1]);
-    window.dispatchEvent(new window.PopStateEvent('popstate'));
+    window.history.go(-1);
   });
 };
 
@@ -159,7 +173,7 @@ for (const source of ['initial route', 'PWA notification']) {
     const loading = new Promise<typeof snapshot>((resolve) => { resolveLoading = resolve; });
     const load = spyOn(useGlobalSessionsStore.getState(), 'loadSessions').mockImplementation(() => loading);
     // Before the list loads, opening an unknown link reads its folder from the server.
-    const detail = spyOn(opencodeClient, 'getSession').mockResolvedValue(fork);
+    const detail = spyOn(opencodeClient, 'getSessionUnscoped').mockResolvedValue(fork);
     useGlobalSessionsStore.setState({ activeSessions: [], entityById: new Map(), hasLoaded: false, status: 'loading' });
     try {
       await act(async () => {
@@ -179,7 +193,7 @@ for (const source of ['initial route', 'PWA notification']) {
       });
       expect(useSessionUIStore.getState().currentSessionId).toBe('previous');
       expect(window.location.search).toBe('?session=previous');
-      expect(entries).toEqual(['http://localhost/?session=previous']);
+      expect(entries[cursor]?.href).toBe('http://localhost/?session=previous');
     } finally {
       resolveLoading(snapshot);
       load.mockRestore();
@@ -194,7 +208,7 @@ test('Settings opened while the initial session link is still loading stays open
   let resolveLoading!: (value: typeof snapshot) => void;
   const loading = new Promise<typeof snapshot>((resolve) => { resolveLoading = resolve; });
   const load = spyOn(useGlobalSessionsStore.getState(), 'loadSessions').mockImplementation(() => loading);
-  const detail = spyOn(opencodeClient, 'getSession').mockResolvedValue(session('fresh'));
+  const detail = spyOn(opencodeClient, 'getSessionUnscoped').mockResolvedValue(session('fresh'));
   useGlobalSessionsStore.setState({ hasLoaded: false, status: 'loading' });
   try {
     await act(async () => root.render(<Harness />));
@@ -239,3 +253,65 @@ test('the VS Code notification command selects the parent, expands its panel and
   expect(vscodeSessionNavigationSchema.safeParse({ sessionId: 42 }).success).toBe(false);
   expect(useSessionUIStore.getState().currentSessionId).toBe('parent');
 });
+
+test('session links from Back and notifications keep the dirty page open without asking', async () => {
+  window.history.replaceState({}, '', '/?session=parent');
+  window.history.pushState({}, '', '/?session=previous');
+  useUIStore.setState({ openGuestPageId: 'dirty-page' });
+  const token = Symbol('dirty-doc');
+  setGuestPageDirty(token, { guestId: 'dirty-page', runtimeKey: getRuntimeKey(), dirty: true, reason: 'Unsaved rules' });
+  try {
+    await act(async () => root.render(<Harness />));
+
+    await back();
+    expect(useSessionUIStore.getState().currentSessionId).toBe('parent');
+    expect(window.location.search).toBe('?session=parent');
+    expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+    await act(async () => {
+      expect(navigateFromNotification('http://localhost/?session=previous')).toBe(true);
+    });
+    expect(useUIStore.getState().openGuestPageId).toBe('dirty-page');
+    expect(useSessionUIStore.getState().currentSessionId).toBe('previous');
+    expect(window.location.search).toBe('?session=previous');
+    expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+  } finally {
+    clearGuestPageDirty(token);
+    cancelGuestPageLeave();
+    useUIStore.setState({ openGuestPageId: null });
+  }
+});
+
+for (const hasPosition of [true, false] as const) {
+  test(`Stay on Back preserves the workflow entry (position available: ${hasPosition})`, async () => {
+    const workflow = '/?workflowDir=%2Fproject&workflowRun=run';
+    window.history.replaceState({}, '', workflow);
+    if (hasPosition) pushRouteEntry({}, '/?session=previous');
+    else window.history.pushState({}, '', '/?session=previous');
+    useUIStore.setState({ openGuestPageId: 'dirty-page' });
+    const token = Symbol('dirty-doc');
+    setGuestPageDirty(token, { guestId: 'dirty-page', runtimeKey: getRuntimeKey(), dirty: true });
+    try {
+      await act(async () => root.render(<Harness />));
+      const originalEntries = entries.map(({ href }) => href);
+      const [destination, forward] = entries;
+      await back();
+      expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+      await act(async () => cancelGuestPageLeave());
+      expect(useUIStore.getState().openGuestPageId).toBe('dirty-page');
+      expect(window.location.search).toBe('?session=previous');
+      expect(entries.map(({ href }) => href)).toEqual(originalEntries);
+      expect(entries[0]).toBe(destination);
+      if (!hasPosition) expect(entries[1]).not.toBe(forward);
+      expect(cursor).toBe(1);
+
+      await back();
+      expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+      await act(async () => confirmGuestPageLeave());
+      expect(useUIStore.getState().openGuestPageId).toBeNull();
+    } finally {
+      clearGuestPageDirty(token);
+      cancelGuestPageLeave();
+      useUIStore.setState({ openGuestPageId: null });
+    }
+  });
+}

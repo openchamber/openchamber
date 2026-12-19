@@ -37,10 +37,12 @@ export function assistantRowInput(row: RenderRow, entry: RenderEntry, env: Timel
         ...messageRowInputs(entry.turn, state, message, {
             isLastTurn: entry.isLastTurn,
             nextEntryFirstMessage: entry.nextEntryFirstMessage,
+            footerMovesOn: entry.footerMovesOn,
             sessionIsWorking: isLive && env.sessionIsWorking,
             activeStreamingPhase: phase,
         }),
         reviewTransferDirection: env.reviewTransferDirection,
         slice: row.slice,
+        rollingPreview: row.rollingPreview,
     };
 }

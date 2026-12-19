@@ -199,7 +199,7 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
 - The panel exists on web and desktop, and on phones (hosted and native) as a
   Workflows tab of the right drawer, shown when the project has runs or saved
   workflows, with the same content and actions. Opening a run there
-  (`openWorkflowRunInPanel`) opens that tab; `MobileWorkflowsPanel` gives the
+  (`openWorkflowRunInPanel`) opens that tab; `MobileWorkspacePanel` gives the
   panel its own header row for the toolbar. A native push for a run without
   a session carries the sealed link `openchamber://workflow-run/<id>?dir=`. VS Code has no Workflows context panel or injected workflow
   tool. Where workflows are unavailable or turned off, a card renders that
@@ -221,6 +221,12 @@ Tool results and workflow events arrive independently, and loaded chat history
 can omit the proposing call. Reading only completed tool results can leave a
 pending run visible solely in the panel. The footer fills that gap from the
 authoritative session run list without duplicating calls already in the transcript.
+
+Operator approvals follow active operator links breadth first. The hierarchy
+index can rule out a childless root, but a move puts a child first in its new
+bucket while the active list keeps its position. Group that list once in its
+own order, then walk only the reachable branches. Each child still loads its
+own runs, including ones not yet present in the workflow store.
 
 ### Why the header drops labels in steps
 

@@ -2,3 +2,4 @@
 "SHORTCUT_NEW_SESSION_TITLE" = "Nuova sessione";
 "SHORTCUT_WAITING_TITLE" = "In attesa di me";
 "SHORTCUT_DICTATE_TITLE" = "Dettatura";
+"NSMicrophoneUsageDescription" = "OpenChamber usa il microfono per la dettatura e le conversazioni vocali. Le conversazioni continuano quando blocchi lo schermo.";

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 import { useUIStore } from '@/stores/useUIStore';
+import { DEFAULT_SELECTION_QUICK_REPLIES } from '@/lib/selectionQuickReplies';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import {
@@ -26,36 +27,67 @@ import { renderSettingsRegistrySnapshot, SETTINGS_REGISTRY_SNAPSHOT_PATHS } from
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..');
 
 describe('settings registry', () => {
-  test('round-trips custom selection approval text and clearing it without resetting omitted preferences', async () => {
+  test('round-trips selection quick replies and migrates the old approval text', async () => {
     const options = useUIStore.persist.getOptions();
     const original = useUIStore.getState();
     let saved: Parameters<NonNullable<typeof options.storage>['setItem']>[1] = { state: original, version: options.version };
     try {
       useUIStore.persist.setOptions({ storage: { getItem: () => saved, setItem: (_name, value) => { saved = value; }, removeItem: () => undefined } });
-      for (const text of ['  认可此方案 👍  ', '']) {
-        const parsed = parseSettingsDocument(JSON.parse(JSON.stringify({ selectionApprovalText: text })));
-        expect(parsed).toEqual({ selectionApprovalText: text });
+      const lists = [
+        [{ icon: 'thumb-up', prompt: '认可此方案 👍' }, { icon: 'question-mark', prompt: 'What changed?' }],
+        [],
+      ] as const;
+      for (const replies of lists) {
+        const parsed = parseSettingsDocument(JSON.parse(JSON.stringify({ selectionQuickReplies: replies })));
+        expect(parsed).toEqual({ selectionQuickReplies: replies });
         if (!parsed) throw new Error('Expected valid settings');
         applySettingsToStores(parsed);
-        expect(readAutoSaveSnapshot().selectionApprovalText).toBe(text);
+        expect(readAutoSaveSnapshot().selectionQuickReplies).toEqual(replies);
         const persisted = saved;
         useUIStore.persist.setOptions({ storage: { getItem: () => persisted, setItem: () => undefined, removeItem: () => undefined } });
-        useUIStore.getState().setSelectionApprovalText('other');
+        useUIStore.getState().setSelectionQuickReplies([{ icon: 'bug', prompt: 'other' }]);
         await useUIStore.persist.rehydrate();
-        expect(useUIStore.getState().selectionApprovalText).toBe(text);
+        expect(useUIStore.getState().selectionQuickReplies).toEqual(replies);
         useUIStore.persist.setOptions({ storage: { getItem: () => saved, setItem: (_name, value) => { saved = value; }, removeItem: () => undefined } });
       }
-      useUIStore.getState().setSelectionApprovalText('Keep this');
-      applySettingsToStores({});
-      expect(useUIStore.getState().selectionApprovalText).toBe('Keep this');
-      expect(parseSettingsDocument({ selectionApprovalText: null })).toEqual({});
-      expect(parseSettingsDocument({ selectionApprovalText: 42 })).toEqual({});
-      expect(parseSettingsDocument({ selectionApprovalText: 'x'.repeat(1001) })).toEqual({});
+      expect(parseSettingsDocument({ selectionApprovalText: '  Keep this  ' })?.selectionQuickReplies).toEqual([
+        { icon: 'thumb-up', prompt: 'Keep this' },
+      ]);
+      expect(parseSettingsDocument({ selectionApprovalText: 'Keep this', selectionQuickReplies: [] })?.selectionQuickReplies).toEqual([]);
+      expect(parseSettingsDocument({ selectionApprovalText: 'x'.repeat(1500) })?.selectionQuickReplies?.[0].prompt).toHaveLength(1000);
+      expect(parseSettingsDocument({ selectionQuickReplies: [{ icon: 'unknown', prompt: 'x' }, { icon: 'bug', prompt: 42 }] })).toEqual({});
+      expect(parseSettingsDocument({ selectionQuickReplies: 42, selectionApprovalText: '' })).toEqual({ selectionApprovalText: '' });
+      expect(parseSettingsDocument({ selectionQuickReplies: 'thumb-up' })).toEqual({});
+
+      useUIStore.persist.setOptions({
+        storage: {
+          getItem: () => ({ state: { selectionApprovalText: '  Keep this offline  ' }, version: 33 }),
+          setItem: () => undefined,
+          removeItem: () => undefined,
+        },
+      });
+      await useUIStore.persist.rehydrate();
+      expect(useUIStore.getState().selectionQuickReplies).toEqual([{ icon: 'thumb-up', prompt: 'Keep this offline' }]);
     } finally {
       useUIStore.persist.setOptions(options);
       useUIStore.setState(original, true);
     }
   });
+  test('keeps mobile push suppression off until the active server sets it', () => {
+    const original = useUIStore.getState();
+    try {
+      expect(useUIStore.getInitialState().suppressMobilePushWhileDesktopActive).toBe(false);
+      expect(parseSettingsDocument({ suppressMobilePushWhileDesktopActive: 'true' })).toEqual({});
+      applySettingsToStores({ suppressMobilePushWhileDesktopActive: true });
+      expect(readAutoSaveSnapshot().suppressMobilePushWhileDesktopActive).toBe(true);
+      expect(useUIStore.persist.getOptions().partialize?.(useUIStore.getState())).toMatchObject({ suppressMobilePushWhileDesktopActive: true });
+      applySettingsToStores({});
+      expect(readAutoSaveSnapshot().suppressMobilePushWhileDesktopActive).toBe(false);
+    } finally {
+      useUIStore.setState(original, true);
+    }
+  });
+
   test('dictation auto-send is opt-in and adopts only explicit boolean preferences', () => {
     const dom = installHookTestDom();
     window.__zustand_config_store__ = useConfigStore;
@@ -121,6 +153,37 @@ describe('settings registry', () => {
         useUIStore.persist.setOptions({ storage: { getItem: () => saved, setItem: (_name, value) => { saved = value; }, removeItem: () => undefined } });
       }
       expect(parseSettingsDocument({ documentAttachBehavior: 'attach' })).toEqual({});
+    } finally {
+      useUIStore.persist.setOptions(options);
+      useUIStore.setState(original, true);
+    }
+  });
+  test('round-trips attachment save modes and migrates the pasted-image preference', async () => {
+    const options = useUIStore.persist.getOptions();
+    const original = useUIStore.getState();
+    try {
+      expect(useUIStore.getInitialState().attachmentSaveMode).toBe('none');
+      expect(parseSettingsDocument({ attachmentSaveMode: true })).toEqual({});
+      for (const mode of ['none', 'pasted-images', 'all'] as const) {
+        expect(parseSettingsDocument({ attachmentSaveMode: mode, savePastedImagesAsFiles: true }))
+          .toEqual({ attachmentSaveMode: mode });
+        applySettingsToStores({ attachmentSaveMode: mode });
+        expect(readAutoSaveSnapshot().attachmentSaveMode).toBe(mode);
+      }
+      for (const legacy of [true, false]) {
+        const expected = legacy ? 'pasted-images' : 'none';
+        expect(parseSettingsDocument({ savePastedImagesAsFiles: legacy })).toEqual({ attachmentSaveMode: expected });
+        useUIStore.persist.setOptions({
+          storage: {
+            getItem: () => ({ version: 33, state: { savePastedImagesAsFiles: legacy } }),
+            setItem: () => undefined,
+            removeItem: () => undefined,
+          },
+        });
+        await useUIStore.persist.rehydrate();
+        expect(useUIStore.getState().attachmentSaveMode).toBe(expected);
+        expect(useUIStore.getState()).not.toHaveProperty('savePastedImagesAsFiles');
+      }
     } finally {
       useUIStore.persist.setOptions(options);
       useUIStore.setState(original, true);
@@ -396,15 +459,15 @@ describe('settings registry', () => {
     useUIStore.getState().setAgentMemoryToolEnabled(true);
     useUIStore.getState().setAgentKnowledgeToolEnabled(false);
     useUIStore.getState().setTerminalShell('fish');
-    useUIStore.getState().setSelectionApprovalText('Keep this');
+    useUIStore.getState().setSelectionQuickReplies([{ icon: 'bug', prompt: 'Keep this' }]);
     useUIStore.getState().setShowReasoningTraces(true);
     applySettingsToStores({ showReasoningTraces: false, terminalShell: 'zsh' });
     expect(useUIStore.getState().showReasoningTraces).toBe(false);
     expect(useUIStore.getState().terminalShell).toBe('zsh');
     expect(useUIStore.getState().agentMemoryToolEnabled).toBe(false);
     expect(useUIStore.getState().agentKnowledgeToolEnabled).toBe(true);
-    expect(useUIStore.getState().selectionApprovalText).toBe('Keep this');
-    useUIStore.getState().setSelectionApprovalText('');
+    expect(useUIStore.getState().selectionQuickReplies).toEqual([{ icon: 'bug', prompt: 'Keep this' }]);
+    useUIStore.getState().setSelectionQuickReplies([...DEFAULT_SELECTION_QUICK_REPLIES]);
   });
 
   test('persists archived-only retention as an opt-in boolean and enforces its delete action', () => {
@@ -471,6 +534,7 @@ describe('custom stt endpoint path setting', () => {
 describe('stt key provider setting', () => {
   test('is an instance setting that keeps none as an empty choice and caps the id', () => {
     expect(SETTINGS_REGISTRY.sttKeyProvider.scope).toBe('instance');
+    expect(parseSettingsDocument({ sttProvider: 'opencode', sttOpencodeModel: ' openai/whisper-1 ' })).toEqual({ sttProvider: 'opencode', sttOpencodeModel: 'openai/whisper-1' });
     expect(parseSettingsDocument({ sttKeyProvider: ' gateway ' })).toEqual({ sttKeyProvider: 'gateway' });
     expect(parseSettingsDocument({ sttKeyProvider: '' })).toEqual({ sttKeyProvider: '' });
     expect(parseSettingsDocument({ sttKeyProvider: 'a'.repeat(257) })).toEqual({});

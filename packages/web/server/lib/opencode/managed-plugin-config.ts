@@ -11,11 +11,21 @@ export type ManagedCommand = {
   description: string;
   template: string;
 };
+export type ManagedPluginEntry = string | {
+  package: string;
+  options: JsonObject;
+};
 
 const isJsonObject = (value: JsonValue | undefined): value is JsonObject => value !== null && value !== undefined && Object.getPrototypeOf(value) === Object.prototype;
 
+const pluginTarget = (entry: ManagedPluginEntry): string => (
+  isJsonObject(entry) ? entry.package : entry
+);
+
 const matchesEntry = (value: JsonValue, pluginDirectory: string) => (
-  value === pluginDirectory || (Array.isArray(value) && value[0] === pluginDirectory)
+  value === pluginDirectory
+  || (Array.isArray(value) && value[0] === pluginDirectory)
+  || (isJsonObject(value) && value.package === pluginDirectory)
 );
 
 const parseConfigContent = (rawConfig: string | undefined, purpose: string) => {
@@ -28,7 +38,7 @@ const parseConfigContent = (rawConfig: string | undefined, purpose: string) => {
   return parsed;
 };
 
-export const appendManagedPlugin = (rawConfig: string | undefined, pluginDirectory: string, purpose: string) => {
+export const appendManagedPlugin = (rawConfig: string | undefined, pluginEntry: ManagedPluginEntry, purpose: string) => {
   const parsed = parseConfigContent(rawConfig, purpose);
   for (const key of ['plugin', 'plugins']) {
     if (parsed[key] !== undefined && !Array.isArray(parsed[key])) {
@@ -39,10 +49,11 @@ export const appendManagedPlugin = (rawConfig: string | undefined, pluginDirecto
     ...(Array.isArray(parsed.plugin) ? parsed.plugin : []),
     ...(Array.isArray(parsed.plugins) ? parsed.plugins : []),
   ];
+  const target = pluginTarget(pluginEntry);
   delete parsed.plugin;
   parsed.plugins = [
-    ...configured.filter((value) => !matchesEntry(value, pluginDirectory)),
-    pluginDirectory,
+    ...configured.filter((value) => !matchesEntry(value, target)),
+    pluginEntry,
   ];
   return JSON.stringify(parsed);
 };

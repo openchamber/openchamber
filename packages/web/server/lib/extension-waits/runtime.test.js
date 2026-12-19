@@ -2,9 +2,15 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { EXTENSION_WAIT_SOURCE, createExtensionWaitsRuntime, isWaitProvider } from './runtime.js';
+import { registerExtensionWaitsRoutes } from './routes.js';
+import { runWaitAction } from '../openchamber-control/waits.js';
+import { createSavedWorkflows, savedFingerprint } from '../workflows/saved.js';
+import { createWorkflowTriggers } from '../workflows/triggers/runtime.js';
+import { createTriggerStore } from '../workflows/triggers/store.js';
 
 const SESSION = 'ses_agent';
 const DIRECTORY = '/repo';
@@ -112,18 +118,28 @@ const createOpenCode = () => {
 };
 
 /** The extension's service as the proxy reaches it: answers per route, with a log of what it was asked. */
-const createService = ({ start = () => ({ ok: true, state: { checks: 0 }, label: '5 s' }), check = () => ({ results: [] }) } = {}) => {
+const createService = ({
+  start = () => ({ ok: true, state: { checks: 0 }, label: '5 s' }),
+  check = () => ({ results: [] }),
+  stop = () => ({ ok: true }),
+} = {}) => {
   const requests = eventLog();
   const proxyServiceRequest = vi.fn(async (params) => {
     const body = JSON.parse(params.body);
-    requests.publish({ path: params.path, body });
-    const answer = await (params.path === '/waits/start' ? start(body) : check(body));
+    requests.publish({ guestId: params.guestId, path: params.path, body });
+    const answer = await (params.path === '/waits/start' ? start(body) : params.path === '/waits/stop' ? stop(body) : check(body));
     return { status: 200, body: JSON.stringify(answer) };
   });
-  return { calls: requests.events, proxyServiceRequest, checked: () => requests.waitFor((call) => call.path === '/waits/check') };
+  return {
+    calls: requests.events,
+    proxyServiceRequest,
+    checked: () => requests.waitFor((call) => call.path === '/waits/check'),
+    stopped: () => requests.waitFor((call) => call.path === '/waits/stop'),
+    stopCalls: () => requests.events.filter((call) => call.path === '/waits/stop'),
+  };
 };
 
-const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, isSessionArchived = () => false, retryDelayMs = () => 5, routeWake } = {}) => {
+const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, isSessionArchived = () => false, retryDelayMs = () => 5, routeWake, onComplete } = {}) => {
   let eventHandler = () => {};
   const clock = { now: 1_000_000 };
   // `catalogError` set: the catalog read fails with it.
@@ -149,6 +165,7 @@ const createRuntime = async ({ dataDir, catalog = [guest()], service = createSer
     insideSpace,
     isSessionArchived,
     routeWake,
+    onComplete,
   });
   runtimes.push(runtime);
   runtime.start({
@@ -259,6 +276,252 @@ describe('createExtensionWaitsRuntime', () => {
     expect(openCode.state.admitted).toEqual([]);
   });
 
+  it('removes a wait the service completed without waking the session or telling its opted-in extension', async () => {
+    const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, complete: true })) }) });
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const routed = [];
+    const routeWake = async (...wake) => {
+      routed.push(wake);
+      return true;
+    };
+    const { runtime, openCode, advance, removed } = await createRuntime({ service, catalog, routeWake });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    await advance();
+    await removed();
+    await runtime.flush();
+    expect(openCode.state.admitted).toEqual([]);
+    expect(routed).toEqual([]);
+    expect(service.stopCalls()).toHaveLength(0);
+    expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(0);
+    expect(runtime.snapshot().waits).toHaveLength(0);
+  });
+
+  it('delivers a fired chat wait during workflow re-arming and starts one run on the next workflow event', async () => {
+    const dataDir = await makeDataDir();
+    const directory = await makeDataDir();
+    const script = `export const meta = { name: 'on-finish', description: 'Run on the next finish', triggers: [{ event: 'wait-kit/timer', args: { seconds: 5 } }] }
+return args.trigger`;
+    const savedOptions = { fsPromises: fs, path };
+    const saved = createSavedWorkflows(savedOptions);
+    await fs.mkdir(path.join(directory, '.openchamber', 'workflows'), { recursive: true });
+    await fs.writeFile(saved.pathOf(directory, 'on-finish'), script);
+
+    let report = { complete: true };
+    let holdStart = false;
+    const rearming = Promise.withResolvers();
+    const releaseRearm = Promise.withResolvers();
+    const service = createService({
+      start: async () => {
+        if (holdStart) {
+          rearming.resolve();
+          await releaseRearm.promise;
+        }
+        return { ok: true };
+      },
+      check: ({ waits }) => ({
+        results: waits.map((wait) => (wait.args.seconds === 9
+          ? { id: wait.id, fired: true, summary: 'Chat event' }
+          : { id: wait.id, ...report })),
+      }),
+    });
+    const { runtime, advance, openCode, state, removed } = await createRuntime({
+      dataDir,
+      service,
+      onComplete: async (owner) => {
+        const stored = JSON.parse(await fs.readFile(path.join(dataDir, 'extension-waits.json'), 'utf8'));
+        expect(stored.waits.some((wait) => wait.sessionID === owner)).toBe(false);
+        await triggers.receiveCompletion(owner);
+      },
+      routeWake: (...wake) => triggers.receiveWake(...wake),
+    });
+    const started = [];
+    const triggers = createWorkflowTriggers({
+      store: createTriggerStore({ ...savedOptions, dataDir }),
+      saved,
+      startRun: async (input) => { started.push(input); return { runId: 'wf_run1aaaaaaaa' }; },
+      openRuns: async () => 0,
+      isEnabled: async () => true,
+      events: {
+        has: async (owner) => runtime.snapshot().waits.some((wait) => wait.sessionID === owner),
+        start: (owner, input) => runtime.startWait({ sessionID: owner, ...input }),
+        stop: (owner) => runtime.stopWaits(owner, undefined, { notify: false }),
+      },
+    });
+    try {
+      await triggers.start();
+      await triggers.setEnabled({ directory, name: 'on-finish', enabled: true, fingerprint: savedFingerprint(script) });
+      const [first] = runtime.snapshot().waits;
+      const chat = await runtime.startWait({ sessionID: SESSION, directory, source: 'wait-kit/timer', args: { seconds: 9 } });
+      holdStart = true;
+      const check = advance();
+      await rearming.promise;
+      const catalog = state.catalog;
+      state.catalog = [];
+      await runtime.reconcile();
+      expect(await until(() => openCode.state.admitted.length > 0)).toBe(true);
+      expect(openCode.state.admitted).toMatchObject([
+        { sessionID: SESSION, metadata: { outcome: 'fired', summary: 'Chat event', waitId: chat.waiting.waitId } },
+      ]);
+      await removed();
+      state.catalog = catalog;
+      await check;
+      releaseRearm.resolve();
+      expect(await until(() => runtime.snapshot().waits.some((wait) => wait.sessionID === first.sessionID))).toBe(true);
+      await triggers.flush();
+      expect(started).toEqual([]);
+      const [next] = runtime.snapshot().waits;
+      expect(runtime.snapshot().waits).toHaveLength(1);
+      expect(next.sessionID).toBe(first.sessionID);
+      expect(next.waitId).not.toBe(first.waitId);
+
+      report = { fired: true, summary: 'Next event' };
+      await advance();
+      expect(await until(() => started.length > 0)).toBe(true);
+      await triggers.flush();
+      expect(started).toHaveLength(1);
+      expect(started[0].args.trigger).toMatchObject({ kind: 'event', source: 'wait-kit/timer', summary: 'Next event', waitId: next.waitId });
+      expect(openCode.state.admitted).toHaveLength(1);
+    } finally {
+      releaseRearm.resolve();
+      triggers.stop();
+      await triggers.flush();
+    }
+  });
+
+  it('preserves the ended notice when reconciliation overtakes a queued completion', async () => {
+    const answer = Promise.withResolvers();
+    const service = createService({
+      check: async (body) => {
+        await answer.promise;
+        return { results: body.waits.map((wait) => ({ id: wait.id, complete: true })) };
+      },
+    });
+    const { runtime, state, advance, openCode } = await createRuntime({ service });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    const check = advance();
+    await service.checked();
+
+    const held = Promise.withResolvers();
+    const writing = Promise.withResolvers();
+    const rename = fsSync.promises.rename.bind(fsSync.promises);
+    vi.spyOn(fsSync.promises, 'rename').mockImplementationOnce(async (from, to) => {
+      writing.resolve();
+      await held.promise;
+      await rename(from, to);
+    });
+    // A separate wait's write holds the queue while the answer and catalog change arrive.
+    const anotherStart = runtime.startWait({ sessionID: 'ses_other', directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 9 } });
+    await writing.promise;
+    let reconcile;
+    try {
+      answer.resolve();
+      await setImmediate();
+      state.catalog = [];
+      reconcile = runtime.reconcile();
+      await setImmediate();
+      expect(runtime.snapshot().waits).toContainEqual(expect.objectContaining({ sessionID: SESSION, status: 'waking' }));
+    } finally {
+      held.resolve();
+      await Promise.all([anotherStart, check, reconcile]);
+    }
+    expect(await until(() => openCode.state.admitted.some((wake) => wake.sessionID === SESSION))).toBe(true);
+    expect(openCode.state.admitted.filter((wake) => wake.sessionID === SESSION)).toMatchObject([
+      { metadata: { outcome: 'ended', summary: expect.stringContaining('extension') } },
+    ]);
+  });
+
+  it('completes one wait and renames another in the same batch without waking', async () => {
+    const dataDir = await makeDataDir();
+    const service = createService({
+      check: (body) => ({
+        results: body.waits.map((wait) => (wait.args.seconds === 5
+          ? { id: wait.id, complete: true }
+          : { id: wait.id, fired: false, label: 'Renamed', state: { checks: 1 } })),
+      }),
+    });
+    const first = await createRuntime({ dataDir, service });
+    await first.runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    const renamed = await first.runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 9 } });
+    const updates = () => first.broadcasts.filter((event) => event.type === 'openchamber:extension-waits.updated').map((event) => event.properties);
+
+    await first.advance();
+    expect(first.openCode.state.admitted).toEqual([]);
+    expect((await first.runtime.listWaits(SESSION)).waiting).toMatchObject([{ waitId: renamed.waiting.waitId, label: 'Renamed', status: 'waiting' }]);
+    expect(first.runtime.snapshot().waits).toMatchObject([{ waitId: renamed.waiting.waitId, label: 'Renamed' }]);
+    expect(updates().at(-1)).toMatchObject({ sessionID: SESSION, waits: [{ waitId: renamed.waiting.waitId, label: 'Renamed', status: 'waiting' }] });
+    first.runtime.stop();
+    await first.runtime.flush();
+
+    const second = await createRuntime({ dataDir, service });
+    expect((await second.runtime.listWaits(SESSION)).waiting).toMatchObject([{ waitId: renamed.waiting.waitId, label: 'Renamed' }]);
+    await second.advance(20_000);
+    expect(service.calls.at(-1).body.waits).toMatchObject([{ id: renamed.waiting.waitId, state: { checks: 1 } }]);
+  });
+
+  it('ends a wait whose answer mixes complete with fired instead of removing it silently', async () => {
+    const service = createService({
+      check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: true, summary: 'Done', complete: true })) }),
+    });
+    const { runtime, openCode, advance, removed } = await createRuntime({ service });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    await advance();
+    await openCode.admitted();
+    expect(openCode.state.admitted).toHaveLength(1);
+    expect(openCode.state.admitted[0]).toMatchObject({
+      metadata: { outcome: 'ended', summary: 'the extension answered its check with something OpenChamber could not read' },
+    });
+    await removed();
+  });
+
+  it('does not remove or wake a wait stopped while its completion was in flight', async () => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const service = createService({
+      check: async (body) => {
+        await held;
+        return { results: body.waits.map((wait) => ({ id: wait.id, complete: true })) };
+      },
+    });
+    const { runtime, openCode, advance } = await createRuntime({ service });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    const pass = advance();
+    await service.checked();
+    expect(await runtime.stopWaits(SESSION, started.waiting.waitId)).toMatchObject({ stopped: 1, waiting: [] });
+    release();
+    await pass;
+    expect(openCode.state.admitted).toEqual([]);
+    expect(runtime.snapshot().waits).toEqual([]);
+  });
+
+  it('keeps a completed wait it could not save, here and after a restart', async () => {
+    const dataDir = await makeDataDir();
+    const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, complete: true })) }) });
+    const first = await createRuntime({ dataDir, service });
+    const started = await first.runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    failWrites();
+    await first.advance();
+    expect((await first.runtime.listWaits(SESSION)).waiting).toMatchObject([{ waitId: started.waiting.waitId, status: 'waiting' }]);
+    expect(first.broadcasts.at(-1).properties.waits).toMatchObject([{ waitId: started.waiting.waitId, status: 'waiting' }]);
+    expect(first.openCode.state.admitted).toEqual([]);
+    first.runtime.stop();
+    await first.runtime.flush();
+
+    const second = await createRuntime({ dataDir, service });
+    expect((await second.runtime.listWaits(SESSION)).waiting).toMatchObject([{ waitId: started.waiting.waitId }]);
+    await second.advance(20_000);
+    await second.removed();
+    expect(second.openCode.state.admitted).toEqual([]);
+    second.runtime.stop();
+    await second.runtime.flush();
+
+    const third = await createRuntime({ dataDir, service });
+    expect((await third.runtime.listWaits(SESSION)).waiting).toHaveLength(0);
+  });
+
   it('tells clients what each session waits on, while it waits, wakes and after', async () => {
     const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: true, summary: 'Done' })) }) });
     const { runtime, openCode, broadcasts, advance, removed } = await createRuntime({ service });
@@ -293,6 +556,60 @@ describe('createExtensionWaitsRuntime', () => {
     expect(service.calls.map((call) => call.body.waits?.[0]?.state)).toEqual([undefined, { checks: 0 }, { checks: 1 }]);
     expect(openCode.state.admitted).toHaveLength(0);
     expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(1);
+  });
+
+  it('takes a new label from a check without waking, and keeps it when a later check leaves it out', async () => {
+    let answer = (wait) => ({ id: wait.id, fired: false, label: '5 s' });
+    const service = createService({ check: (body) => ({ results: body.waits.map(answer) }) });
+    const { runtime, openCode, broadcasts, advance } = await createRuntime({ service });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    const updates = () => broadcasts.filter((event) => event.type === 'openchamber:extension-waits.updated').map((event) => event.properties);
+    const startRevision = updates().at(-1).revision;
+
+    await advance();
+    expect(updates()).toHaveLength(1);
+
+    answer = (wait) => ({ id: wait.id, fired: false, label: 'Deploy running' });
+    await advance();
+    expect(openCode.state.admitted).toHaveLength(0);
+    expect((await runtime.listWaits(SESSION)).waiting).toMatchObject([{ waitId: started.waiting.waitId, label: 'Deploy running', status: 'waiting' }]);
+    expect(updates()).toHaveLength(2);
+    expect(updates().at(-1)).toMatchObject({ sessionID: SESSION, waits: [{ waitId: started.waiting.waitId, label: 'Deploy running', status: 'waiting' }] });
+    expect(updates().at(-1).revision).toBeGreaterThan(startRevision);
+
+    answer = (wait) => ({ id: wait.id, fired: false, state: { checks: 1 } });
+    await advance();
+    expect((await runtime.listWaits(SESSION)).waiting).toMatchObject([{ label: 'Deploy running' }]);
+    expect(updates()).toHaveLength(2);
+    expect(service.calls.at(-1).body.waits[0].state).toEqual({ checks: 0 });
+    expect(openCode.state.admitted).toHaveLength(0);
+  });
+
+  it('ends a wait whose check label is longer than OpenChamber takes', async () => {
+    const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: false, label: 'x'.repeat(81) })) }) });
+    const { runtime, openCode, advance, removed } = await createRuntime({ service });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    await advance();
+    await openCode.admitted();
+    expect(openCode.state.admitted).toHaveLength(1);
+    expect(openCode.state.admitted[0]).toMatchObject({ metadata: { outcome: 'ended' } });
+    expect(openCode.state.admitted[0].text).toContain('could not read');
+    await removed();
+  });
+
+  it('keeps a label a check set across a restart', async () => {
+    const dataDir = await makeDataDir();
+    const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: false, label: 'Deploy running' })) }) });
+    const first = await createRuntime({ dataDir, service });
+    await first.runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    await first.advance();
+    expect((await first.runtime.listWaits(SESSION)).waiting).toMatchObject([{ label: 'Deploy running' }]);
+    first.runtime.stop();
+    await first.runtime.flush();
+
+    const second = await createRuntime({ dataDir });
+    expect((await second.runtime.listWaits(SESSION)).waiting).toMatchObject([{ label: 'Deploy running' }]);
   });
 
   it('refuses what cannot be followed before the agent believes it waits', async () => {
@@ -504,6 +821,194 @@ describe('createExtensionWaitsRuntime', () => {
     expect(await runtime.stopWaits(SESSION)).toMatchObject({ stopped: 1, waiting: [] });
   });
 
+  it('tells an extension that opted in when the user stops its wait, with the state it last had', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    expect(await runtime.stopWaits(SESSION, started.waiting.waitId)).toMatchObject({ stopped: 1, waiting: [] });
+    await service.stopped();
+    expect(service.stopCalls()).toEqual([{
+      guestId: 'wait-kit',
+      path: '/waits/stop',
+      body: { v: 1, requestId: expect.any(String), wait: { id: started.waiting.waitId, type: 'timer', args: { seconds: 5 }, state: { checks: 0 } } },
+    }]);
+    await expect(runtime.stopWaits(SESSION, started.waiting.waitId)).rejects.toMatchObject({ status: 404 });
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+  });
+
+  it('tells an extension once when a single stop and a stop-all overlap', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    await Promise.allSettled([runtime.stopWaits(SESSION, started.waiting.waitId), runtime.stopWaits(SESSION)]);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+    expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(0);
+  });
+
+  it('tells the service once when the composer Stop removes its wait', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    const handlers = new Map();
+    registerExtensionWaitsRoutes({
+      get: (route, handler) => handlers.set(`GET ${route}`, handler),
+      delete: (route, handler) => handlers.set(`DELETE ${route}`, handler),
+    }, runtime);
+    const res = { status() { return this; }, json(body) { this.body = body; return this; } };
+
+    await handlers.get('DELETE /api/extension-waits/sessions/:sessionID')({ params: { sessionID: SESSION }, query: { waitId: started.waiting.waitId } }, res);
+    await service.stopped();
+    expect(res.body).toMatchObject({ stopped: 1, waiting: [] });
+    expect(service.stopCalls()).toEqual([expect.objectContaining({
+      guestId: 'wait-kit',
+      body: expect.objectContaining({ wait: expect.objectContaining({ id: started.waiting.waitId, type: 'timer' }) }),
+    })]);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+  });
+
+  it('tells the service once when the agent stops its wait with wait.stop', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    await expect(runWaitAction({
+      action: 'wait.stop',
+      input: { waitId: started.waiting.waitId },
+      sessionID: SESSION,
+      extensionWaits: runtime,
+      prWatch: null,
+      resolveDirectory: async () => DIRECTORY,
+    })).resolves.toMatchObject({ stopped: 1, waiting: [] });
+    await service.stopped();
+    expect(service.stopCalls()).toEqual([expect.objectContaining({
+      guestId: 'wait-kit',
+      body: expect.objectContaining({ wait: expect.objectContaining({ id: started.waiting.waitId, type: 'timer' }) }),
+    })]);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+  });
+
+  it('tells nobody when a wait is removed by workflow or other automatic cleanup', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    expect(await runtime.stopWaits(SESSION, started.waiting.waitId, { notify: false })).toMatchObject({ stopped: 1, waiting: [] });
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(0);
+  });
+
+  it('tells each opted-in wait once when the session stops all of them, and no other', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [
+      { ...guest().waits[0], stop: true },
+      { id: 'plain', title: 'Plain', description: 'Does not ask to hear about stops', interval: 10_000 },
+    ] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const optedIn = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/plain', args: {} });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'timer', args: { minutes: 1 } });
+
+    expect(await runtime.stopWaits(SESSION)).toMatchObject({ stopped: 3, waiting: [] });
+    await service.stopped();
+    await runtime.flush();
+    expect(service.stopCalls()).toEqual([expect.objectContaining({ guestId: 'wait-kit', body: expect.objectContaining({ wait: expect.objectContaining({ id: optedIn.waiting.waitId, type: 'timer' }) }) })]);
+  });
+
+  it('rechecks the active extension and its opt-in, and never tells another provider', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime, state } = await createRuntime({ service, catalog });
+    const first = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    const second = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 9 } });
+
+    state.catalog = [guest({ id: 'other', waits: [{ ...guest().waits[0], stop: true }] })];
+    await runtime.stopWaits(SESSION, first.waiting.waitId);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(0);
+
+    state.catalog = [guest({ waits: [guest().waits[0]] })];
+    await runtime.stopWaits(SESSION, second.waiting.waitId);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(0);
+  });
+
+  it('leaves the stop done and unretried when the extension service is unavailable', async () => {
+    const service = createService({ stop: () => { throw Object.assign(new Error('service is down'), { code: 'NO_SERVICE' }); } });
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    expect(await runtime.stopWaits(SESSION, started.waiting.waitId)).toMatchObject({ stopped: 1, waiting: [] });
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+    expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(0);
+  });
+
+  it('ignores a check that answers after the user stopped its wait, and tells the extension once', async () => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const service = createService({
+      check: async (body) => {
+        await held;
+        return { results: body.waits.map((wait) => ({ id: wait.id, fired: true, summary: 'Done' })) };
+      },
+    });
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime, openCode, clock } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    clock.now += 10_000;
+    const pass = runtime.runChecks();
+    await service.checked();
+    expect(await runtime.stopWaits(SESSION, started.waiting.waitId)).toMatchObject({ stopped: 1, waiting: [] });
+    release();
+    await pass;
+    expect(openCode.state.admitted).toHaveLength(0);
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(1);
+  });
+
+  it('tells no extension when the stop could not be saved', async () => {
+    const service = createService();
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime } = await createRuntime({ service, catalog });
+    const started = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    failWrites();
+    await expect(runtime.stopWaits(SESSION, started.waiting.waitId))
+      .rejects.toMatchObject({ status: 500, message: expect.stringContaining('the wait goes on') });
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(0);
+    expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(1);
+  });
+
+  it('tells nobody when a wait ends without the user stopping it', async () => {
+    const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: true, summary: 'Done' })) }) });
+    const catalog = [guest({ waits: [{ ...guest().waits[0], stop: true }] })];
+    const { runtime, openCode, advance, removed, emit } = await createRuntime({ service, catalog });
+    await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    await runtime.startWait({ sessionID: 'ses_other', directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+
+    await advance();
+    await openCode.admitted();
+    await removed();
+    emit({ type: 'session.deleted', properties: { sessionID: 'ses_other' } });
+    await removed('ses_other');
+    await runtime.flush();
+    expect(service.stopCalls()).toHaveLength(0);
+  });
+
   it('leaves no wait behind a start it could not save, here or after a restart', async () => {
     const dataDir = await makeDataDir();
     const first = await createRuntime({ dataDir });
@@ -664,6 +1169,7 @@ describe('createExtensionWaitsRuntime', () => {
 
     it('runs the script as an OpenCode automation and wakes the session with what it returned', async () => {
       const { runtime, openCode, advance, removed } = await createRuntime({ catalog: [] });
+      openCode.state.version = '2.6.0';
 
       const answer = await startScript(runtime, { code: CODE, minutes: 5 });
       expect(answer.waiting).toMatchObject({ source: 'script', extension: 'OpenChamber', title: 'Script', label: 'every 5 minutes', args: { code: CODE, minutes: 5, hours: 24 }, status: 'waiting' });
@@ -671,6 +1177,7 @@ describe('createExtensionWaitsRuntime', () => {
         sessionID: SESSION,
         trigger: { type: 'every', every: '5 minutes' },
         action: { type: 'code', code: expect.stringContaining(CODE) },
+        timeout: '30 seconds',
         expires: 'in 24 hours',
       }]);
 
@@ -867,6 +1374,8 @@ describe('createExtensionWaitsRuntime', () => {
       const answer = await startTimer(runtime, { minutes: 5 });
       expect(answer.waiting).toMatchObject({ source: 'timer', extension: 'OpenChamber', title: 'Timer', label: '5 min', args: { minutes: 5 }, status: 'waiting' });
       expect(answer.next).toContain('in 5 minutes');
+      expect(answer.next).toContain('call wait.start again only for something still pending that will not wake you itself');
+      expect(answer.next).not.toContain('call wait.start again to keep waiting');
 
       await advance(4 * MINUTE);
       expect(openCode.state.admitted).toHaveLength(0);
@@ -882,6 +1391,8 @@ describe('createExtensionWaitsRuntime', () => {
       });
       expect(openCode.state.admitted[0].text).toContain('<openchamber-wait source="timer"');
       expect(openCode.state.admitted[0].text).toContain('Timer (5 min) fired: 5 minutes passed.');
+      expect(openCode.state.admitted[0].text).toContain('start another wait only for something still pending that will not wake you itself');
+      expect(openCode.state.admitted[0].text).not.toContain('call wait.start again when you need to wait once more');
       await removed();
       expect(runtime.snapshot().waits).toHaveLength(0);
       expect(service.calls).toHaveLength(0);
@@ -1013,6 +1524,216 @@ describe('createExtensionWaitsRuntime', () => {
       for (let index = 0; index < 20; index += 1) await startTimer(runtime, { minutes: 1 + index });
       await expect(startTimer(runtime, { minutes: 30 })).rejects.toMatchObject({ status: 409 });
       expect(runtime.snapshot().waits).toHaveLength(20);
+    });
+  });
+
+  describe('OpenCode readiness and reconnect recovery', () => {
+    function controlledTimers() {
+      const pending = new Set();
+      return {
+        pending,
+        timers: {
+          setTimeout(callback, delay) {
+            const timer = { callback, delay };
+            pending.add(timer);
+            return timer;
+          },
+          clearTimeout(timer) { pending.delete(timer); },
+        },
+        async fire(delay) {
+          const timer = [...pending].find((entry) => entry.delay === delay);
+          expect(timer).toBeDefined();
+          pending.delete(timer);
+          await timer.callback();
+        },
+      };
+    }
+
+    it('saves an expired timer locally and waits for OpenCode before delivery and script checks', async () => {
+      const dataDir = await makeDataDir();
+      const nowMs = 1_000_000;
+      const extensionWait = (id, guestId) => ({
+        id, guestId, sessionID: SESSION, directory: DIRECTORY, extensionName: guestId,
+        type: 'timer', title: 'Timer', label: '5 s', args: { seconds: 5 }, state: null,
+        startedAt: nowMs - 5_000, nextCheckAt: nowMs, failingSince: null, wake: null,
+      });
+      await fs.writeFile(path.join(dataDir, 'extension-waits.json'), JSON.stringify({
+        version: 1,
+        revision: 1,
+        waits: [
+          extensionWait('wait_local0001', 'local-kit'),
+          extensionWait('wait_remote001', 'opencode-kit'),
+          {
+            id: 'wait_waking001',
+            sessionID: SESSION,
+            directory: DIRECTORY,
+            guestId: null,
+            extensionName: null,
+            type: 'timer',
+            title: 'Timer',
+            label: '1 min',
+            args: { minutes: 1 },
+            state: null,
+            startedAt: nowMs - 60_000,
+            nextCheckAt: nowMs,
+            failingSince: null,
+            wake: null,
+          },
+          {
+            id: 'wait_script001',
+            sessionID: 'ses_script_1',
+            directory: DIRECTORY,
+            guestId: null,
+            extensionName: null,
+            type: 'script',
+            title: 'Script',
+            label: 'every 1 minute',
+            args: { code: 'return "ok";', minutes: 1, hours: 24 },
+            state: { automationID: 'aut_1' },
+            startedAt: nowMs - 60_000,
+            nextCheckAt: nowMs - 1_000,
+            failingSince: null,
+            wake: null,
+          },
+        ],
+      }));
+
+      const openCode = createOpenCode();
+      const clock = controlledTimers();
+      const service = createService();
+      openCode.state.automations.set('aut_1', { id: 'aut_1', name: 'Fixture automation', time: { created: 0 }, status: 'done', lastOutcome: 'fired', state: { s: null, wake: 'script done' } });
+      let connected = false;
+      let statusHandler = () => {};
+      const hub = {
+        isConnected: () => connected,
+        subscribeEvent: () => () => {},
+        subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+      };
+      const runtime = createExtensionWaitsRuntime({
+        listGuests: async () => [
+          guest({ id: 'local-kit' }),
+          guest({
+            id: 'opencode-kit',
+            service: { entry: 'service/main.js', runtime: 'host', provides: ['opencode'] },
+            capabilityGrants: ['service', 'wake', 'opencode'],
+          }),
+        ],
+        proxyServiceRequest: service.proxyServiceRequest,
+        persistPath: path.join(dataDir, 'extensions.json'),
+        buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        dataDir,
+        fetchImpl: openCode.fetchImpl,
+        now: () => nowMs,
+        timers: clock.timers,
+        quietMs: 0,
+        retryDelayMs: () => 5,
+        warn: () => {},
+      });
+      runtimes.push(runtime);
+      runtime.start(hub);
+      await runtime.load();
+      await runtime.runChecks();
+
+      expect(runtime.snapshot().waits).toHaveLength(4);
+      expect(openCode.fetchImpl).not.toHaveBeenCalled();
+      expect(service.calls.map(({ guestId }) => guestId)).toEqual(['local-kit']);
+      const stored = JSON.parse(await fs.readFile(path.join(dataDir, 'extension-waits.json'), 'utf8'));
+      expect(stored.waits.find((wait) => wait.id === 'wait_waking001').wake).toMatchObject({ outcome: 'fired', messageID: null });
+
+      connected = true;
+      statusHandler({ type: 'connect' });
+      await runtime.load();
+      await runtime.runChecks();
+      await clock.fire(0);
+      await clock.fire(0);
+      expect(service.calls.map(({ guestId }) => guestId)).toEqual(['local-kit', 'opencode-kit']);
+      expect(openCode.state.admitted).toEqual(expect.arrayContaining([
+        expect.objectContaining({ sessionID: SESSION, metadata: expect.objectContaining({ outcome: 'fired' }) }),
+        expect.objectContaining({ sessionID: 'ses_script_1', metadata: expect.objectContaining({ outcome: 'fired', summary: 'script done' }) }),
+      ]));
+    });
+
+    it('resets deliveryFailures and re-arms immediately on hub connect', async () => {
+      const dataDir = await makeDataDir();
+      const nowMs = 1_000_000;
+      await fs.writeFile(path.join(dataDir, 'extension-waits.json'), JSON.stringify({
+        version: 1,
+        revision: 1,
+        waits: [{
+          id: 'wait_retry0001',
+          sessionID: SESSION,
+          directory: DIRECTORY,
+          guestId: null,
+          extensionName: null,
+          type: 'timer',
+          title: 'Timer',
+          label: '1 min',
+          args: { minutes: 1 },
+          state: null,
+          startedAt: nowMs - 60_000,
+          nextCheckAt: nowMs,
+          failingSince: null,
+          wake: { outcome: 'fired', summary: '1 minute passed.', messageID: null },
+        }],
+      }));
+
+      const openCode = createOpenCode();
+      const clock = controlledTimers();
+      const backoff = vi.fn((count) => (count >= 7 ? 60_000 : 1));
+      const respond = openCode.fetchImpl.getMockImplementation();
+      let failuresLeft = 7;
+      let failAfterConnect = false;
+      openCode.fetchImpl.mockImplementation(async (url, init) => {
+        if (new URL(url).pathname.endsWith('/synthetic')) {
+          if (failuresLeft > 0) {
+            failuresLeft -= 1;
+            return json({ error: 'unavailable' }, 503);
+          }
+          if (failAfterConnect) {
+            failAfterConnect = false;
+            return json({ error: 'unavailable' }, 503);
+          }
+        }
+        return respond(url, init);
+      });
+      let statusHandler = () => {};
+      const hub = {
+        isConnected: () => true,
+        subscribeEvent: () => () => {},
+        subscribeStatus: (handler) => { statusHandler = handler; return () => {}; },
+      };
+      const runtime = createExtensionWaitsRuntime({
+        listGuests: async () => [],
+        proxyServiceRequest: vi.fn(),
+        persistPath: path.join(dataDir, 'extensions.json'),
+        buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        dataDir,
+        fetchImpl: openCode.fetchImpl,
+        now: () => nowMs,
+        timers: clock.timers,
+        quietMs: 0,
+        retryDelayMs: backoff,
+        warn: () => {},
+      });
+      runtimes.push(runtime);
+      runtime.start(hub);
+      await runtime.load();
+      await clock.fire(0);
+      for (let attempt = 2; attempt <= 7; attempt += 1) await clock.fire(1);
+      expect(failuresLeft).toBe(0);
+      expect(backoff.mock.calls.map(([attempt]) => attempt)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      expect([...clock.pending].map(({ delay }) => delay)).toEqual([60_000]);
+      expect(openCode.state.admitted).toEqual([]);
+      failAfterConnect = true;
+      statusHandler({ type: 'connect' });
+      await runtime.load();
+      expect([...clock.pending].map(({ delay }) => delay)).toEqual([0]);
+      await clock.fire(0);
+      expect(backoff).toHaveBeenLastCalledWith(1);
+      await clock.fire(1);
+      expect(openCode.state.admitted).toHaveLength(1);
     });
   });
 });

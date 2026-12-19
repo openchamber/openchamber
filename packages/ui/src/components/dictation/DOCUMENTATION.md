@@ -6,13 +6,18 @@ This module owns composer and plain-field dictation controls, composer overlay i
 
 ## Invariants
 
+- The main chat offers Conversation in the recording overlay and remembers the
+  last mode on this device. A switch transfers the current recording into one
+  spoken turn. End releases the microphone and playback, leaving the draft and
+  any running agent work intact. Plain fields and pinned chats keep dictation.
+
 - A plain field's recording lives in `FieldDictationHost` at the app root, never in the field: a panel tab, a project switch or a closed panel unmounts or hides the field. `lib/dictation/fieldDictation.ts` holds the recordings by field key. The transcript goes to the field captured at start, mounted or not; starting in another field finishes the running one into its own.
 - Closing a field's panel finishes its recording, however the panel closes. A panel registers itself with `useFieldPanelOpen`; a tab switch inside it keeps the registration, so the recording goes on. The check runs after the commit, so a panel that re-registers in the same update has not closed.
 - A failed field recording keeps its audio until the user retries or discards it. The notice has Retry and no other way out, because the field may be hidden or gone. A transient field can opt into inline recovery when its editor is the only destination.
 - A context panel in its own window holds its close until its recordings end, since closing the window ends the microphone and the audio with it.
 - A composer inside a chat column publishes its active recording to that column (`lib/dictation/composerRecording.ts`). The column keeps the composer mounted while the recording is not idle and shows it in its read-only row with `DictationStatusControls`, the same row a plain field shows; that row's check confirms like the overlay's check.
 - Only 1 composer per window owns microphone capture and its keyboard confirmation. Inline controls leave the global dictation shortcut to the composer, because another listener can start 2 recordings from 1 key press.
-- `onStart` runs once when dictation leaves idle, before the delayed transcript arrives, so the host associates it with the draft visible at recording start. `onSendStart` runs at each **Insert and send** confirmation, so the host captures the target the user confirmed; it also lets the mobile host hold the composer open until asynchronous insertion or submission settles.
+- `onStart` runs once when dictation leaves idle, before the delayed transcript arrives, so the host associates it with the draft visible at recording start. `onSendStart` runs only after the recording engine accepts **Insert and send**, before audio stops. The host captures the confirmed target and can hold the mobile editor through submission. A second confirmation while audio stops leaves the accepted action and target intact.
 - Recording shows no live transcript because the server transcribes after recording stops. The overlay renders transcript text only for failed-dictation salvage.
 - The overlay preserves the composer's geometry. Its action row uses the mounted ancestor footer's measured height, which includes controls taller than the dictation buttons. Text padding includes the textarea padding and the attachment row's 4px top padding; control spacing matches the composer.
 - Salvage height belongs to the instance that reports it. Only that instance clears the report, because an idle mobile sibling can mount beside a failed dictation.

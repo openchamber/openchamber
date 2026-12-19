@@ -99,13 +99,13 @@ describe('SettingsView voice search availability', () => {
       const endpointResults = () => Array.from(host.querySelectorAll('button')).filter((button) => button.textContent?.includes('Endpoint path'));
       expect(endpointResults()).toHaveLength(2);
       await act(async () => { useConfigStore.setState({ showMessageTTSButtons: false }); });
-      expect(endpointResults()).toHaveLength(1);
+      expect(endpointResults()).toHaveLength(2);
       await act(async () => { useConfigStore.setState({ autoReadAloudEnabled: true }); });
       expect(endpointResults()).toHaveLength(2);
       await act(async () => { useConfigStore.setState({ voiceProvider: 'local' }); });
       expect(endpointResults()).toHaveLength(1);
       await act(async () => { useConfigStore.setState({ dictationEnabled: false }); });
-      expect(endpointResults()).toHaveLength(0);
+      expect(endpointResults()).toHaveLength(1);
       await act(async () => { useConfigStore.setState({ dictationEnabled: true }); });
       expect(endpointResults()).toHaveLength(1);
       await act(async () => { useConfigStore.setState({ sttProvider: 'local' }); });

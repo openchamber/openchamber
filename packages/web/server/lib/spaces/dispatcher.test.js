@@ -11,6 +11,7 @@ import express from 'express';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { SpaceError } from './errors.js';
+import { registerOpenChamberControlRoutes } from '../openchamber-control/routes.js';
 import { registerCommonRequestMiddleware, registerServerStatusRoutes } from '../server-frame/core-routes.js';
 import {
   classifySpacePath,
@@ -70,6 +71,9 @@ const startInside = async ({ password = TOKEN } = {}) => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => res.json({ raw: Buffer.concat(chunks).toString('utf8') }));
+  });
+  registerOpenChamberControlRoutes(app, {
+    controlService: { execute: async (action, input) => ({ action, input }) },
   });
   app.get('/api/event', (req, res) => {
     state.sseRequests.push(req);
@@ -156,7 +160,7 @@ const startHost = async (dispatcher, { commonMiddleware = false, preserveDirecto
     });
   }
   app.use(dispatcher.validateDirectoryHeaders);
-  registerServerStatusRoutes(app, { express, process, openchamberVersion: 'test', runtimeName: 'web', getHealthSnapshot: () => ({}) });
+  registerServerStatusRoutes(app, { process, openchamberVersion: 'test', runtimeName: 'web', getHealthSnapshot: () => ({}) });
   if (commonMiddleware) {
     registerCommonRequestMiddleware(app, { express, skipBodyParsing: isSpaceRequest });
   }
@@ -492,6 +496,28 @@ describe('space dispatcher', () => {
     expect(ordinary.status).toBe(200);
     expect(await ordinary.json()).toMatchObject({ host: true, directory: '/home/me/spaces/project' });
     expect(inside.seen).toHaveLength(6);
+  });
+
+  it('delivers lead control requests and their JSON body to the space named by the UI', async () => {
+    await start({ host: { commonMiddleware: true } });
+    const directory = `/spaces/${ID}/repo`;
+    for (const body of [
+      { action: 'lead.overview', input: { sessionId: 'ses_lead' } },
+      { action: 'lead.readBrief', input: { sessionId: 'ses_lead' } },
+      { action: 'lead.answer', input: { sessionId: 'ses_lead', messageId: 'msg_reply', add: ['q@1'] } },
+    ]) {
+      const response = await fetch(host.url('/api/openchamber/control'), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-opencode-directory': encodeURIComponent(directory),
+          'x-opencode-directory-encoding': 'uri',
+        },
+        body: JSON.stringify(body),
+      });
+      expect(response.status, body.action).toBe(200);
+      expect(await response.json()).toEqual(body);
+    }
   });
 
   it('applies the route rules to a request addressed by its directory', async () => {

@@ -154,6 +154,7 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
     const borrowedAccounts = new Map()
     const borrowingProviders = new Set()
     await ctx.session.hook("retry", async (event) => {
+      if (event.agent === "openchamber-private-review") return
       if (!LIMIT_ERROR_TYPES.has(event.error?.type)) return
       const target = (${callbackExpr})
       if (!target) return
@@ -232,6 +233,12 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
             if (Date.now() - sentAt >= ACCOUNT_LEASE_MS / 2) throw new Error("account lease running out")
             await ctx.credential.activate({ credentialID: answer.credentialID })
           } else {
+            const session = await ctx.session.get({ sessionID: event.sessionID })
+            const owner = (session?.data ?? session)?.metadata?.openchamber
+            if (owner?.poolId || owner?.roundId) {
+              await settle(false)
+              return
+            }
             await ctx.session.switchModel({ sessionID: event.sessionID, model: answer.model })
           }
         } catch {

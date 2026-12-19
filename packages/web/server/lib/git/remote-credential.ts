@@ -43,7 +43,7 @@ export const leaseAccountHttpsCredential = async (remoteUrl: string, account: Gi
   }
   return {
     args: [...lease.gitConfigArgs],
-    env: { ...lease.env, ...managedHttpsConfigEnv(remoteUrl, configuredKeys) },
+    env: { ...lease.env, ...managedHttpsConfigEnv(remoteUrl, configuredKeys), GIT_ALLOW_PROTOCOL: 'https' },
     secrets: [credential.password, ...lease.redactionSecrets ?? []],
     release: async () => {
       lease.revoke();
@@ -68,7 +68,7 @@ export const proposeRemoteIdentity = (profiles: PublicGitIdentityProfile[], remo
 };
 
 const configuredTransportKeys = async (cwd: string, env: NodeJS.ProcessEnv) => {
-  const result = await runGitCommand(cwd, managedConfigKeysArgs(true), { env, timeoutMs: 5_000 });
+  const result = await runGitCommand(cwd, managedConfigKeysArgs(), { env, timeoutMs: 5_000 });
   if (!result.success && result.exitCode !== 1) throw new Error('Git transport configuration is unavailable');
   return result.stdout.split(/\r?\n/).filter(Boolean);
 };
@@ -79,6 +79,8 @@ export const createRemoteCredentials = ({ accounts, readDefaultIdentityId, platf
   const account = identity?.transport === 'account' ? identity.account : null;
   if (!keyId && !account) return null;
   const env = managedEnvironment(base, platform);
+  env.GIT_ALLOW_PROTOCOL = keyId ? 'ssh' : 'https';
+  if (!keyId) isolateManagedHome(env, platform);
   const configuredKeys = await configuredTransportKeys(cwd, env);
   if (configuredKeys.some(isUrlRewriteKey)) return null;
   if (keyId) {
@@ -100,7 +102,6 @@ export const createRemoteCredentials = ({ accounts, readDefaultIdentityId, platf
     };
   }
   if (!account) return null;
-  isolateManagedHome(env, platform);
   const lease = await leaseAccountHttpsCredential(remoteUrl, account, accounts, timeoutMs, configuredKeys);
   if (!lease) return null;
   return { args: [...managedBaseConfigArgs(platform), ...lease.args], env: Object.assign(env, lease.env), secrets: lease.secrets, release: lease.release };

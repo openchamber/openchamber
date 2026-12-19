@@ -69,6 +69,19 @@ Você também pode colar uma imagem ou arrastar um arquivo direto para a caixa d
 
 Para arquivos do Word, PowerPoint, Excel e OpenDocument (docx, pptx, xlsx, odt, odp, ods) que você solta, cola ou escolhe, o OpenChamber pergunta o que fazer. **Anexar como está** coloca o original onde o OpenCode roda e o vincula pelo caminho, para o agente abri-lo com as próprias ferramentas. **Converter em texto** envia o texto extraído. Para escolher sempre o mesmo, vá em **Settings → Chat**, em **Documentos do Office**. Um arquivo arrastado do painel Files ou mencionado com `@` funciona como antes.
 
+## Colar texto formatado
+
+Copie texto formatado, por exemplo do Word, Outlook, Google Docs ou de uma página da web, e cole na caixa de chat. O OpenChamber mantém a formatação como Markdown (texto simples com marcas básicas), então o agente vê o que você destacou: negrito, itálico, links, títulos, listas e blocos de código. Uma colagem longa que a caixa de chat oferece anexar como arquivo mantém o mesmo Markdown.
+
+Algumas colagens continuam como texto simples: código copiado de um editor ou de um terminal, células de planilha e tudo o que foi copiado do chat do OpenChamber. No modo shell (uma mensagem que começa com `!`), a colagem é sempre texto simples.
+
+Para colar apenas texto simples:
+
+- No navegador, pressione **Ctrl+Shift+V** no Windows e no Linux, ou **Cmd+Option+Shift+V** no macOS (**Cmd+Shift+V** no Firefox).
+- No app de desktop, pressione **Ctrl+Shift+V** no Windows e no Linux. Em qualquer sistema, clique com o botão direito na caixa de chat e escolha **Colar com o mesmo estilo**.
+
+O OpenChamber não adiciona uma colagem como texto simples própria na extensão do VS Code nem nos apps para celular.
+
 ## Executar um comando de shell
 
 Comece a mensagem com `!` e o OpenChamber a executa como comando de shell, sem enviar nada ao agente. Pressione **Esc**, ou apague até a caixa ficar vazia, para sair do modo shell.

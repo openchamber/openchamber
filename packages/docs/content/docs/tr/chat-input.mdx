@@ -69,6 +69,19 @@ Bir görseli yapıştırabilir ya da bir dosyayı doğrudan sohbet kutusuna bır
 
 Bıraktığın, yapıştırdığın veya seçtiğin Word, PowerPoint, Excel ve OpenDocument dosyalarında (docx, pptx, xlsx, odt, odp, ods) OpenChamber ne yapılacağını sorar. **Olduğu gibi ekle** orijinali OpenCode’un çalıştığı yere koyar ve yoluyla bağlar; ajan onu kendi araçlarıyla açar. **Metne dönüştür** çıkarılan metni gönderir. Her seferinde aynısını seçmek için **Settings → Chat** altında **Office belgeleri** bölümünü kullan. Files panelinden sürüklenen veya `@` ile anılan bir dosya eskisi gibi çalışır.
 
+## Biçimlendirilmiş metni yapıştırma
+
+Biçimlendirilmiş metni, örneğin Word, Outlook, Google Docs veya bir web sayfasından, kopyalayıp sohbet kutusuna yapıştırın. OpenChamber biçimlendirmeyi Markdown olarak (basit işaretlerle düz metin) korur; böylece agent neyi vurguladığınızı görür: kalın, italik, bağlantılar, başlıklar, listeler ve kod blokları. Sohbet kutusunun dosya olarak eklemeyi önerdiği uzun bir yapıştırma da aynı Markdown'ı korur.
+
+Bazı yapıştırmalar düz metin olarak kalır: bir düzenleyiciden veya terminalden kopyalanan kod, hesap tablosu hücreleri ve OpenChamber'ın sohbetinden kopyalanan her şey. Shell modunda (`!` ile başlayan bir mesaj) yapıştırma her zaman düz metindir.
+
+Yalnızca düz metin yapıştırmak için:
+
+- Tarayıcıda Windows ve Linux'ta **Ctrl+Shift+V**, macOS'ta **Cmd+Option+Shift+V** tuşlarına basın (Firefox'ta **Cmd+Shift+V**).
+- Masaüstü uygulamasında Windows ve Linux'ta **Ctrl+Shift+V** tuşlarına basın. Her sistemde sohbet kutusuna sağ tıklayıp **Yapıştır ve Stili Eşleştir** seçeneğini seçebilirsiniz.
+
+OpenChamber, VS Code uzantısında ve telefon uygulamalarında kendi düz metin yapıştırmasını eklemez.
+
 ## Bir shell komutu çalıştırma
 
 Mesajı `!` ile başlatın; OpenChamber onu bir shell komutu olarak çalıştırır ve agent'a hiçbir şey göndermez. Shell modundan çıkmak için **Esc**'e basın ya da kutu boşalana kadar silin.

@@ -23,7 +23,7 @@ mock.module('@/lib/router/openSessionFromRoute', () => ({
   openSession: async () => undefined,
   openSessionLink: async () => undefined,
 }));
-mock.module('@/hooks/useEffectiveDirectory', () => ({ useEffectiveDirectory: () => '/project', resolveEffectiveDirectory: () => '/project' }));
+mock.module('@/hooks/useEffectiveDirectory', () => ({ useEffectiveDirectory: () => '/project', useChatColumnDirectory: () => '/project', useVisibleDirectory: () => '/project', resolveEffectiveDirectory: () => '/project' }));
 // Its hooks pull in the session side panel and the stores behind it; these tests draw no tracker chips.
 mock.module('@/components/sourceBoard/openTrackerItem', () => ({
   trackerTargetOfUrl: () => null,
@@ -299,7 +299,30 @@ test('code rows and selection preserve intentional trailing blank lines', async 
   expect(serializeRenderedMarkdown(host, 'markdown')).toContain('first\n\n```');
 });
 
+// Happy DOM doesn't deliver the initial container size after observe().
+function observeTableSizes() {
+  const original = globalThis.ResizeObserver;
+  const pending = new Map<ResizeObserver, ResizeObserverCallback>();
+  globalThis.ResizeObserver = class extends original {
+    constructor(private readonly notify: ResizeObserverCallback) {
+      super(notify);
+    }
+    observe() { pending.set(this, this.notify); }
+    disconnect() { pending.delete(this); }
+  };
+  return {
+    deliver: () => act(() => {
+      for (const [observer, notify] of [...pending]) {
+        pending.delete(observer);
+        notify([], observer);
+      }
+    }),
+    restore: () => { globalThis.ResizeObserver = original; },
+  };
+}
+
 test('table columns preserve short content and allocate remaining width to long content', async () => {
+  const sizes = observeTableSizes();
   const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
   const bounds = spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     // A heading measured at min-content is as wide as its longest word.
@@ -312,10 +335,12 @@ test('table columns preserve short content and allocate remaining width to long 
     // The long heading breaks between its words, so its column stays at the
     // narrow minimum, plus the pixel a heading keeps against subpixel wrapping.
     await render('| long heading over short values | long |\n| --- | --- |\n| `id` | `long description` |');
+    await sizes.deliver();
     expect(Array.from(host.querySelectorAll('col'), (col) => col.style.width)).toEqual(['121px', '379px']);
     expect(host.querySelector('td')?.style.getPropertyValue('--oc-table-code-wrap')).toBe('nowrap');
     expect(host.querySelector<HTMLElement>('td:last-child')?.style.getPropertyValue('--oc-table-code-wrap')).toBe('normal');
   } finally {
+    sizes.restore();
     bounds.mockRestore();
     if (clientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidth);
     else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
@@ -324,6 +349,7 @@ test('table columns preserve short content and allocate remaining width to long 
 });
 
 test('a streaming table is not measured until the reply settles', async () => {
+  const sizes = observeTableSizes();
   const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 500 });
   let cellReadCount = 0;
@@ -336,13 +362,16 @@ test('a streaming table is not measured until the reply settles', async () => {
   }))));
   try {
     await draw(true);
+    await sizes.deliver();
     const cellReads = () => cellReadCount;
     expect(cellReads()).toBe(0);
     expect(host.querySelector('table')?.getAttribute('data-oc-table-layout')).toBe('pending');
     await draw(false);
+    await sizes.deliver();
     expect(cellReads()).toBeGreaterThan(0);
     expect(host.querySelector('table')?.getAttribute('data-oc-table-layout')).toBe('fixed');
   } finally {
+    sizes.restore();
     bounds.mockRestore();
     if (clientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidth);
     else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
@@ -602,6 +631,8 @@ test('native copy uses the selected Markdown and current plain-text setting', as
   copy();
   expect(copied.get('text/plain')).toBe('**chosen**');
   expect(copied.get('text/html')).toContain('<strong>chosen</strong>');
+  // The composer reads this marker to paste OpenChamber's own copy as the Markdown source; an inline selection gets a span so it stays inline elsewhere.
+  expect(copied.get('text/html')).toBe('<span data-openchamber-copy=""><strong>chosen</strong></span>');
   state.copyMessagesAsPlainText = true;
   copy();
   expect(copied.get('text/plain')).toBe('chosen');
@@ -677,6 +708,59 @@ test('desktop prose menu follows the copy setting and prevents the menu fallback
       expect(write.mock.calls.at(-1)).toEqual([plain ? 'menu' : '**menu**']);
     }
   } finally { write.mockRestore(); state.copyMessagesAsPlainText = false; document.getSelection()?.removeAllRanges(); }
+});
+
+// Writes of the async clipboard: the desktop menu, the message Copy button and the selection export all end in copyMarkdownToClipboard.
+const richClipboardWrites = async <T>(run: () => Promise<T>): Promise<Record<string, string>[]> => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem');
+  class FakeClipboardItem { constructor(readonly items: Record<string, Blob>) {} static supports = () => false; }
+  Object.defineProperty(globalThis, 'ClipboardItem', { value: FakeClipboardItem, configurable: true, writable: true });
+  const written: Record<string, Blob>[] = [];
+  const write = spyOn(navigator.clipboard, 'write').mockImplementation(async (items) => {
+    for (const item of items) if (item instanceof FakeClipboardItem) written.push(item.items);
+  });
+  try {
+    await run();
+    return await Promise.all(written.map(async (items) => Object.fromEntries(await Promise.all(Object.entries(items).map(async ([type, blob]) => [type, await blob.text()] as const)))));
+  } finally {
+    write.mockRestore();
+    if (original) Object.defineProperty(globalThis, 'ClipboardItem', original);
+    else Reflect.deleteProperty(globalThis, 'ClipboardItem');
+  }
+};
+
+test('desktop menu copy marks rich HTML: a span for an inline selection, a div for blocks', async () => {
+  await render('**menu** copy\n\n- one\n- two');
+  const strong = host.querySelector('strong');
+  const list = host.querySelector('ul');
+  if (!strong || !list) throw new Error('Missing prose');
+  const select = (node: Element) => {
+    const range = document.createRange(); range.selectNode(node);
+    document.getSelection()?.removeAllRanges(); document.getSelection()?.addRange(range);
+  };
+  try {
+    select(strong);
+    const [inline] = await richClipboardWrites(async () => { window.dispatchEvent(new Event('openchamber:copy', { cancelable: true })); await Promise.resolve(); });
+    expect(inline?.['text/html']).toBe('<span data-openchamber-copy=""><strong>menu</strong></span>');
+    select(list);
+    const [block] = await richClipboardWrites(async () => { window.dispatchEvent(new Event('openchamber:copy', { cancelable: true })); await Promise.resolve(); });
+    expect(block?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
+    expect(block?.['text/html']).toContain('>one</li>');
+  } finally { document.getSelection()?.removeAllRanges(); }
+});
+
+test('the message Copy button and the selection export mark their HTML, and the plain text stays unmarked', async () => {
+  const { copyAssistantText } = await import('./message/copyAssistantText');
+  const { copySelectionMarkdown } = await import('./messageSelection/selectionExport');
+  const [button] = await richClipboardWrites(() => copyAssistantText('Some **bold** text'));
+  expect(button?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
+  expect(button?.['text/html']).toContain('<strong>bold</strong>');
+  expect(button?.['text/plain']).toBe('Some **bold** text');
+  const [selection] = await richClipboardWrites(() => copySelectionMarkdown([
+    { kind: 'answer', key: 'm1', messageId: 'm1', segments: ['An *answer*'], providerID: null, modelID: null },
+  ]));
+  expect(selection?.['text/html']?.startsWith('<div data-openchamber-copy="">')).toBe(true);
+  expect(selection?.['text/html']).toContain('<em>answer</em>');
 });
 
 test('wrap settings update the actual Markdown root without replacing content', async () => {

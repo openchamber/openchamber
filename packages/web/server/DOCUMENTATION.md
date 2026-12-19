@@ -31,6 +31,13 @@ it imports.
 - Runtime dependencies declared later in startup are resolved when called.
   Capturing them during composition reads an uninitialized binding or retains
   a null runtime after startup or a live feature switch.
+- Background runtimes (`autoReviewRuntime`, `messageQueueRuntime`,
+  `dispatchResultsRuntime`, `prWatchRuntime`, `extensionWaitsRuntime`,
+  `laterPagesRuntime`, and `workflowRuntime`) start inside `main()` after
+  `beginGuestServiceHost`, `prWatchRuntime.attach`, and
+  `configureGuestOpenCodeProvider` complete, and before the global event hub
+  connects. Each gates OpenCode-dependent work on hub readiness (`isConnected`)
+  and resets transient retry backoff on hub `connect`.
 - OpenCode process state survives HMR and stays synchronized with the
   module-local bindings, so a reload cannot orphan a managed child.
 - OpenChamber events use one control-stream broadcaster and the WebSocket
@@ -40,7 +47,8 @@ it imports.
   recover after missing a patch.
 - Metadata writes arm the goal loop directly, independently of event-stream
   connectivity. A restored connection also settles goals whose idle event was
-  missed. Hidden session ids are learned before their events reach clients.
+  missed. A disconnect cancels the session-list recovery for that connection.
+  Hidden session ids are learned before their events reach clients.
 - The event hub translates the upstream wire vocabulary once. Browser bridges
   forward raw wire payloads and derive synthetic client frames from the
   translated event, using the event's turn start if it precedes local state.
@@ -85,7 +93,7 @@ it imports.
   runs no Docker commands. Archived space chats remain read-only with either
   switch value.
 - While isolated spaces are enabled, duplicate-directory-header validation runs after the CORS headers, so an allowed cross-origin client can read the refusal, and before body parsers and base API handlers. It rejects malformed input only; authenticated forwarding stays at the normal dispatcher boundary. The header contract belongs to [spaces](lib/spaces/DOCUMENTATION.md).
-- Only a managed OpenCode exposes a process id and port to the desktop killer.
+- Only a managed OpenCode exposes a process id to the desktop killer.
   An external endpoint supplies no kill target even if a caller misreads the
   managed flag.
 - Every OpenChamber-owned user folder follows the selected data root. Legacy
@@ -394,6 +402,12 @@ imports its typed runtime. The list is `JAVASCRIPT_ENTRIES` in
 gatekeeper's `.cjs` program are outside the rule.
 
 ## Decisions
+
+### Why the desktop watches runnable work separately from update readiness
+
+An update must protect open terminals and unanswered questions. The power setting lets an idle laptop sleep while a question waits. `/api/desktop/work` sends the local desktop a byte when the answer changes. 1 means local work can advance, 0 means idle and 2 means unknown. Byte 3 is a heartbeat sent every 5 seconds without reading OpenCode. A known running job suffices to report work even when session status is unknown. Confirmed idle requires both sources. The desktop client token gates the packaged route. The development server uses its normal authorization on direct loopback. A standalone web server has no route.
+
+The work feed follows the live local workflow engine through admission, handoffs and cleanup, even when there is no active session. Subagents count through their own sessions because a job can remain open while its child waits for input. On attachment and reconnect, the work feed reads the active sessions, then reconciles their pending requests before using their activity. Job changes trigger a fresh read; only a running job or a failed job read schedules a fallback. Overlapping job events share an in-flight read and invalidate its result with one follow-up. The last subscriber leaving cancels retries and invalidates outstanding reads.
 
 ### Why the entry loads the runtime dynamically
 

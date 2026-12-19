@@ -207,7 +207,7 @@ To check it worked, open Settings → Providers: an Enterprise mode notice with 
 - The outbound proxy setting is unavailable. The server uses the proxy from its launch environment.
 - Model providers come only from your OpenCode config. Connecting a provider, signing in to one, renewing a sign-in, adding a key or creating a custom provider is turned off in OpenChamber; removing or switching accounts that already exist still works. This only closes the way in through the app; the lock itself is the OpenCode policy described below. Signing in to an MCP server from your OpenCode config still works, since it reaches that server and not a model provider.
 - [Classification providers (Jev)](/classification-providers/) stay off, including a custom endpoint someone types in Settings. The safety net and Auto aren't offered, and sessions in work get no "looks done" hint. To use Jev through your own infrastructure, pin an endpoint with `jev` in the policy file, or with `OPENCHAMBER_JEV_URL` (plus `OPENCHAMBER_JEV_MODEL`, `OPENCHAMBER_JEV_API_KEY` if it needs one, and `format: "decisions"` / `OPENCHAMBER_JEV_FORMAT=decisions` for a `/v1/decisions` gateway). It becomes the default, people can still turn it off, and nothing else can be picked.
-- Read-aloud through OpenAI is off. A custom speech or transcription server has to run on the same machine. Local voices and local dictation models keep working.
+- Read-aloud through OpenAI is off. A custom speech or transcription server has to run on the same machine. Local voices and local dictation models keep working. The OpenCode speech and transcription source is off in enterprise mode.
 - Push notifications to phones and browsers carry only a generic title like "Agent response is ready", with no message text or session name. Desktop notifications stay on your machine and keep the full text.
 - Update checks keep running, so security fixes still reach you, but they never report usage, not even the anonymous install ID.
 - [External tunnels](/tunnels/) (Cloudflare, ngrok, Tailscale) are off. Cloudflare and ngrok decrypt traffic at their edge and see every request in plain text; Tailscale Serve and Funnel open this machine to other devices.
@@ -225,6 +225,8 @@ To check it worked, open Settings → Providers: an Enterprise mode notice with 
 - In the VS Code extension, connecting providers is off and update checks don't report usage. It has no Jev, relay, tunnels, push notifications or cloud speech to begin with.
 
 Small-model tasks (session titles, recaps, commit messages, the diff walkthrough) need no special mode. They always run on the small model you chose in Settings, or on a small model of the provider you're working with, or on the default model from your OpenCode config. They never fall back to some other provider you happen to have connected.
+
+Saving and sharing a picture from the chat viewer stays on. Download puts the picture on the device the person is holding, in Photos, the Gallery or the browser's downloads, and Share hands it to the system share sheet. Both are the person's own action on their own device, like copy and paste or a screenshot, and neither sends anything off the machine by itself.
 
 Which model providers may be used at all is decided by OpenCode, not OpenChamber. Lock it with [OpenCode policies](https://opencode.ai/v2/docs/policies/): deny every provider, then allow the ones you approved.
 

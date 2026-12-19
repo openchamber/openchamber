@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       dry_run:
-        description: 'Dry run (skip publishing)'
+        description: 'Validate the checked-out version without publishing or changing releases or tags. macOS uses no release certificate or notarization; ad-hoc signing is allowed'
         required: false
         default: false
         type: boolean
@@ -21,7 +21,7 @@ on:
         default: false
         type: boolean
       finish_published_release:
-        description: 'Finish a release whose macOS build failed: build and add only macOS, rebuild the Windows update manifests from the installers on the release, skip npm, Windows and Linux. Publishes only when everything succeeds'
+        description: 'Finish a release whose macOS build failed: build and add only macOS, rebuild Windows update manifests from existing installers, and skip npm, Windows and Linux. With dry_run, only validate the macOS build'
         required: false
         default: false
         type: boolean
@@ -59,7 +59,25 @@ jobs:
             echo "version=0.0.0-dev" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check dry-run version against the build inputs
+        if: ${{ github.event.inputs.dry_run == 'true' }}
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { RELEASE_PACKAGE_FILES } from './scripts/bump-version.mjs';
+
+          for (const path of RELEASE_PACKAGE_FILES) {
+            const { version } = JSON.parse(readFileSync(path, 'utf8'));
+            if (version !== process.env.VERSION) {
+              throw new Error(`${path} builds version ${version}; dry-run input is ${process.env.VERSION}`);
+            }
+          }
+          NODE
+
       - name: Extract changelog for release
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         id: release_notes
         env:
           VERSION: ${{ steps.get_version.outputs.version }}
@@ -68,6 +86,7 @@ jobs:
           echo "name=OpenChamber v$VERSION: $title" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         id: create_release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
@@ -95,7 +114,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
           registry-url: 'https://registry.npmjs.org'
@@ -144,6 +163,15 @@ jobs:
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
 
+  shared-web:
+    needs: create-release
+    if: ${{ github.event.inputs.finish_published_release != 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-shared-web.yml
+    with:
+      ref: ${{ github.sha }}
+
   build-desktop-electron-macos:
     needs: create-release
     runs-on: ${{ matrix.runner }}
@@ -166,7 +194,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
 
@@ -181,6 +209,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Cache bundled OpenCode server native packages
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/electron/.cache/opencode-server
@@ -189,6 +218,7 @@ jobs:
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Install Apple Certificate
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -213,9 +243,10 @@ jobs:
       - name: Build Electron app
         working-directory: packages/electron
         env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
+          APPLE_ID: ${{ github.event.inputs.dry_run != 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ github.event.inputs.dry_run != 'true' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ github.event.inputs.dry_run != 'true' && secrets.APPLE_TEAM_ID || '' }}
           # rebuild-native.mjs reads this to target the right arch when
           # cross-building (runner is arm64; x64 matrix needs the hint).
           ELECTRON_BUILDER_ARCH: ${{ matrix.arch }}
@@ -231,10 +262,27 @@ jobs:
           # target Electron ABI before packaging, otherwise node-pty/bun-pty
           # crash on require inside the packaged app.
           bun run rebuild:native
-          bunx electron-builder --mac --${{ matrix.arch }} --publish=never
+          if [[ "$DRY_RUN" == true ]]; then
+            CSC_IDENTITY_AUTO_DISCOVERY=false bunx electron-builder --mac --${{ matrix.arch }} --publish=never -c.mac.notarize=false
+          else
+            bunx electron-builder --mac --${{ matrix.arch }} --publish=never
+          fi
           bun run verify:opencode-server:packaged
 
+      - name: Check the built macOS version
+        if: ${{ github.event.inputs.dry_run == 'true' }}
+        working-directory: packages/electron
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: |
+          shopt -s nullglob
+          apps=(dist/mac*/*.app)
+          [[ ${#apps[@]} -eq 1 ]]
+          actual=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "${apps[0]}/Contents/Info.plist")
+          [[ "$actual" == "$VERSION" ]] || { echo "Expected version $VERSION, built $actual"; exit 1; }
+
       - name: Verify signature + entitlements + notarization
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         run: |
           set -euo pipefail
 
@@ -291,6 +339,7 @@ jobs:
           done
 
       - name: Upload DMG / ZIP / blockmaps to release
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
@@ -303,6 +352,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload per-arch latest-mac.yml for merge
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: latest-yml-${{ matrix.target }}
@@ -310,7 +360,7 @@ jobs:
           retention-days: 1
 
   build-desktop-electron-windows:
-    needs: create-release
+    needs: [create-release, shared-web]
     if: ${{ github.event.inputs.finish_published_release != 'true' }}
     # windows-latest currently resolves to a runner with Visual Studio 18,
     # which this electron/node-gyp stack does not detect correctly.
@@ -332,7 +382,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
 
@@ -347,6 +397,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Cache bundled OpenCode server native packages
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/electron/.cache/opencode-server
@@ -354,7 +405,15 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
+      - name: Restore shared web assets
+        uses: ./.github/actions/restore-shared-web
+        with:
+          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
+          web_digest: ${{ needs.shared-web.outputs.web_digest }}
+
       - name: Build web assets
+        env:
+          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
         working-directory: packages/electron
         run: bun run build:web-assets
 
@@ -396,6 +455,7 @@ jobs:
           bun run verify:opencode-server:packaged
 
       - name: Upload installer to release
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: v${{ needs.create-release.outputs.version }}
@@ -406,7 +466,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check the built Windows version
+        if: ${{ github.event.inputs.dry_run == 'true' }}
+        working-directory: packages/electron
+        shell: bash
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: |
+          shopt -s nullglob
+          manifests=(dist/*.yml)
+          installers=(dist/*.exe)
+          [[ ${#manifests[@]} -eq 1 && ${#installers[@]} -eq 1 ]]
+          node ./scripts/verify-update-manifest.mjs "${manifests[0]}" "$VERSION" "${installers[0]}"
+
       - name: Upload update manifest as artifact
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: latest-yml-${{ matrix.target }}
@@ -414,7 +488,7 @@ jobs:
           retention-days: 1
 
   build-desktop-electron-linux:
-    needs: create-release
+    needs: [create-release, shared-web]
     if: ${{ github.event.inputs.finish_published_release != 'true' }}
     strategy:
       fail-fast: false
@@ -450,7 +524,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
 
@@ -466,8 +540,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Install rpmbuild for the .rpm package
-        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Install rpmbuild and Electron test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1
 
       - name: Get bundled OpenCode server version
         id: opencode_server_version
@@ -477,6 +553,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Cache bundled OpenCode server native packages
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/electron/.cache/opencode-server
@@ -490,10 +567,18 @@ jobs:
           bun run test:architecture
           bun run test:updater
 
+      - name: Restore shared web assets
+        uses: ./.github/actions/restore-shared-web
+        with:
+          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
+          web_digest: ${{ needs.shared-web.outputs.web_digest }}
+
       - name: Build and package Linux AppImage, .deb and .rpm
         working-directory: packages/electron
         env:
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
+          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
         run: |
           set -euo pipefail
           bun run build:web-assets
@@ -505,24 +590,40 @@ jobs:
           bun run rebuild:native
           node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never
           bun run verify:opencode-server:packaged
-          bun run verify:linux-appimage
+          if [[ "$DRY_RUN" != true ]]; then
+            bun run verify:linux-appimage
+          fi
 
       - name: Validate Linux update manifest
         working-directory: packages/electron
         env:
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
           VERSION: ${{ needs.create-release.outputs.version }}
+          OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
           ARTIFACT_ARCH: ${{ matrix.artifact_arch }}
           DEB_ARCH: ${{ matrix.deb_arch }}
           RPM_ARCH: ${{ matrix.rpm_arch }}
           MANIFEST: ${{ matrix.manifest }}
         run: |
           set -euo pipefail
+          if [[ "$DRY_RUN" == true ]]; then
+            shopt -s nullglob
+            manifests=(dist/*.yml)
+            appimages=(dist/*.AppImage)
+            debs=(dist/*.deb)
+            rpms=(dist/*.rpm)
+            [[ ${#manifests[@]} -eq 1 && ${#appimages[@]} -eq 1 && ${#debs[@]} -eq 1 && ${#rpms[@]} -eq 1 ]]
+            node ./scripts/verify-update-manifest.mjs "${manifests[0]}" "$VERSION" "${appimages[0]}" "${debs[0]}" "${rpms[0]}"
+            bun run verify:linux-appimage "${appimages[0]}"
+            exit 0
+          fi
           node ./scripts/verify-update-manifest.mjs "dist/${MANIFEST}" "$VERSION" \
             "dist/OpenChamber-${VERSION}-linux-${ARTIFACT_ARCH}.AppImage" \
             "dist/OpenChamber-${VERSION}-linux-${DEB_ARCH}.deb" \
             "dist/OpenChamber-${VERSION}-linux-${RPM_ARCH}.rpm"
 
       - name: Upload validated Linux release files
+        if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-release-${{ matrix.arch }}
@@ -534,8 +635,22 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Upload dry-run Linux build artifacts
+        if: ${{ github.event.inputs.dry_run == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-release-${{ matrix.arch }}
+          path: |
+            packages/electron/dist/*.AppImage
+            packages/electron/dist/*.deb
+            packages/electron/dist/*.rpm
+            packages/electron/dist/*.yml
+          if-no-files-found: error
+          retention-days: 1
+
   publish-electron-linux:
     needs: [create-release, build-desktop-electron-linux]
+    if: ${{ github.event.inputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -588,13 +703,13 @@ jobs:
 
   combine-electron-manifests:
     needs: [create-release, build-desktop-electron-macos, build-desktop-electron-windows]
-    if: ${{ !cancelled() && needs.create-release.result == 'success' }}
+    if: ${{ !cancelled() && github.event.inputs.dry_run != 'true' && needs.create-release.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
 
@@ -627,9 +742,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   finalize-release:
-    needs: [create-release, build-desktop-electron-macos, build-desktop-electron-windows, build-desktop-electron-linux, publish-electron-linux, publish-npm, combine-electron-manifests]
+    needs: [create-release, shared-web, build-desktop-electron-macos, build-desktop-electron-windows, build-desktop-electron-linux, publish-electron-linux, publish-npm, combine-electron-manifests]
     # Jobs a finishing run skips count as done; any failure still stops the release.
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && github.event.inputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     outputs:
       # The steps after publishing (Discord, website) can fail on their own;
@@ -835,7 +950,7 @@ jobs:
   # public. A failed image build does not hold back the release.
   build-container-image:
     needs: create-release
-    if: ${{ github.repository == 'openchamber/openchamber' }}
+    if: ${{ github.repository == 'openchamber/openchamber' && github.event.inputs.finish_published_release != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -853,11 +968,11 @@ jobs:
     env:
       PUSH: ${{ github.event.inputs.dry_run != 'true' }}
     steps:
-      # The tag, also when the run was started by hand from a branch.
+      # Dry runs use the selected commit; they do not create a release tag.
       - id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/v${{ needs.create-release.outputs.version }}
+          ref: ${{ github.event.inputs.dry_run == 'true' && github.sha || format('refs/tags/v{0}', needs.create-release.outputs.version) }}
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

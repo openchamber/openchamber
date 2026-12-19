@@ -1,5 +1,10 @@
 # What a server answers about itself to a hub
 
+While following an admitted Pool turn, the machine also carries manual
+knowledge requests in the hub's outbox. `workflow-agent.pool-reply` on the
+existing agent route answers a pending request from that hub only. Turning
+agents off suppresses both directions. See `../pools/DOCUMENTATION.md`.
+
 ## Ownership
 
 `GET /api/openchamber/node/status` and `GET /api/openchamber/node/projects`, and the projects it keeps ready for a hub (*Satellites*): what any OpenChamber server tells a hub that added it as a machine (see `../nodes/`). Both sit behind the normal `/api` auth, so a hub calls them with its `oc_client_` bearer.
@@ -10,8 +15,8 @@ It also owns this server's side of delegation: the agent slots a hub reserves (`
 
 - `status` is `{ v: 1, serverId, name, version, platform, capabilities, slots, models, satellite, agentsOff }`. `agentsOff` lists the server ids of the hubs whose agents this machine refuses. `models` lists the `provider/model` ids this server's OpenCode offers, read from its own catalog (`readOpenCodeCatalog`) at most once a minute, without the ones its settings hide.
 - The same object goes out on this server's control stream `/api/openchamber/events` as `openchamber:node.status` when `slots`, `satellite` or `agentsOff` change, at most once per 2 seconds (`status-publisher.ts`); a busy or idle change of one of this server's own sessions is what makes it look. `capabilities` lists only what this server implements; a hub uses `node.hub.v1` to tell a machine it can work with from one that needs an update, and `node.update.v1` to tell a machine it can update from one that has to be updated on that computer once.
-- `slots.total` is the setting `nodeAgentSlots` (1 to 64) or, unset, `max(1, min(floor(cores / 2), floor(memory GiB / 4)))`. `slots.busy` counts this machine's busy sessions without a native parent. A subagent rides on its root. Downstream machine and space events contribute to the UI snapshot and stay out of the snapshot used to admit and retire slots.
-- A hub whose record has `agentsOff` (`../client-auth/`) is refused on every route its agents take, with 403 `AGENTS_OFF` (`../nodes/agent-actions.ts`), so a hub that does not know the setting is refused too. `registerHubAgentGate` refuses the control route and the agent-action route before any handler runs; a new route for a hub's agents goes into `HUB_AGENT_ROUTES`. The workflow agent route refuses every action but `workflow-agent.attach`. The code is the existing `refused_by_policy`, because an older hub retries a workflow agent forever on a code it does not know.
+- `slots.total` is the setting `nodeAgentSlots` (1 to 64) or, unset, `max(1, min(64, floor(available CPUs / 2), floor(memory GiB / 4)))`. `slots.busy` counts this machine's busy sessions without a native parent. A subagent rides on its root. Downstream machine and space events contribute to the UI snapshot and stay out of the snapshot used to admit and retire slots.
+- A hub whose record has `agentsOff` (`../client-auth/`) is refused on every route its agents take, with 403 `AGENTS_OFF` (`../nodes/agent-actions.ts`), so a hub that does not know the setting is refused too. `registerHubAgentGate` lets the user-only Overview, Brief, pool, answer and appearance actions through the control route. It refuses other control actions and the separate agent-action route before execution. A new route for a hub's agents goes into `HUB_AGENT_ROUTES`. The workflow agent route refuses every action but `workflow-agent.attach`. The code is the existing `refused_by_policy`, because an older hub retries a workflow agent forever on a code it does not know.
 - A hub with `agentsOff` that attaches to a running workflow agent gets a failed turn in the outbox, and its outbox lists every workflow turn as failed with the `AGENTS_OFF` text and without its answer. A hub ends the agent on that. It ignores a refused attach and would wait for as long as the agents stay off. A result for one of the hub's sessions is listed as a final, failed notice with the `AGENTS_OFF` reason in place of the child's answer, so a parent waiting on it learns why and the hub closes the delegation; once acknowledged, that answer is not listed again when the agents are on. The session itself keeps running. Both routes read `agentsOff` apart from the hub's identity, so anything but a plain `false` counts as off there: a hub revoked between the two reads gets nothing.
 - `node.delegation.v1` says this server accepts `remoteOwner` and `requireSlot` and keeps an outbox. `node.project-files.sealed.v1` allows a hub to verify and pin the file key during enrollment.
 - A slot is reserved under one lock (`createSlotReservations`, used by the control route's `session.create` with `requireSlot: true`): the reservation counts as busy from the moment it is taken until its session shows as busy, the create fails, or 60 seconds pass, and with no free slot the create answers 409 `no_free_slot` and creates nothing. Two hubs asking for the last slot at once get one session and one refusal. `PUT /slots` writes `nodeAgentSlots`, 1 to 64.
@@ -27,7 +32,9 @@ It also owns this server's side of delegation: the agent slots a hub reserves (`
   is still running and interrupts the session its receipt names. It is a
   single best-effort call from a hub whose run stopped; nothing is kept for
   a start that arrives later.
-- `projects` lists the projects registered in this server's settings with their repository identity (`../projects/repository-identity.ts`), the default branch from `origin/HEAD`, and their other worktrees. Paths use forward slashes. A project whose git cannot be read still appears, with no identity and `identityUnread: true`, which tells it from one with no remote.
+- `projects` lists the projects registered in this server's settings with their repository identity (`../projects/repository-identity.ts`), the folder's `prefix` (its path from the repository root, `''` at the root, left out when git cannot tell), the default branch from `origin/HEAD`, and their other worktrees. Paths use forward slashes. A project whose git cannot be read still appears, with no identity and `identityUnread: true`, which tells it from one with no remote. Each carries the `icon` and `color` set here. The answer's `sidebar` (`sidebar.ts`) holds this server's sidebar sections and the hidden ones' ids, which the hub's Separate by machine lists its projects in.
+
+- A failed worktree or pin read sets `worktreesUnread: true` on that project. `worktrees` stays an array for older hubs. A successful read, including one with no linked worktrees, omits the flag.
 
 ## No transit and the push mark
 
@@ -76,7 +83,7 @@ Relative paths through Linux's verified `/proc/self/fd` keep staging, publicatio
 
 ### Why slots count root sessions and not every busy session
 
-A subagent runs inside its root's turn and adds little load of its own; counting it would make a machine with one busy agent and three subagents look full. The measured basis for the default is four writing agents on a 10-core, 16 GB laptop, which the memory term gives.
+A subagent runs inside its root's turn and adds little load of its own; counting it would make a machine with one busy agent and three subagents look full. The measured basis for the default is four writing agents on a 10-core, 16 GB laptop, which the memory term gives. The CPU term uses the process’s available parallelism. Enumerating per-CPU details can block a machine status check while Linux reads the CPU frequencies.
 
 ### Why admission stores the idle cursor before sending but answers after
 

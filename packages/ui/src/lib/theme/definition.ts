@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Theme, ThemeStates, ThemeStateVariant } from '../../types/theme';
-import { mixColor, onColor, readableText, withOpacity } from './color';
+import { mixColor, onColor, readableText, toHexColor, withOpacity } from './color';
 import { resolveSyntaxTokens } from './syntax';
 
 const COLOR_PATTERN = /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\([\w#.,%\s/+()-]*\))$/i;
@@ -49,8 +49,7 @@ const fill = (part: string) => z.object({ background: lenient(color, `parts.${pa
 const rowLook = (name: string) => z.object({ background: lenient(color, `parts.sessionRow.${name}.background`), foreground: lenient(color, `parts.sessionRow.${name}.foreground`) });
 const parts = z.object({
   header: lenient(fill('header'), 'parts.header'),
-  iconRail: lenient(fill('iconRail'), 'parts.iconRail'),
-  sidebar: lenient(z.object({ background: lenient(color, 'parts.sidebar.background'), edge: lenient(edge, 'parts.sidebar.edge') }), 'parts.sidebar'),
+  sidebar: lenient(z.object({ background: lenient(color, 'parts.sidebar.background') }), 'parts.sidebar'),
   chat: lenient(fill('chat'), 'parts.chat'),
   contextPanel: lenient(fill('contextPanel'), 'parts.contextPanel'),
   workStatus: lenient(fill('workStatus'), 'parts.workStatus'),
@@ -77,6 +76,7 @@ const parts = z.object({
     failed: lenient(rowLook('failed'), 'parts.sessionRow.failed'),
   }), 'parts.sessionRow'),
 });
+const windowTint = color.refine((value) => value === 'transparent' || toHexColor(value) !== null);
 const backgroundLayers = {
   dim: lenient(between(0, 1), 'background.dim'),
   dimColor: lenient(color, 'background.dimColor'),
@@ -89,6 +89,7 @@ const background = z.object({
   ...backgroundLayers,
 });
 const variant = (name: string) => lenient(z.object({
+  windowTint: lenient(windowTint, `${name}.windowTint`),
   colors: lenient(stateColors, `${name}.colors`),
   background: lenient(z.object(backgroundLayers), `${name}.background`),
   parts: lenient(parts, `${name}.parts`),
@@ -104,6 +105,7 @@ const definition = z.object({
   colors,
   config: z.object({ fonts: z.object({ sans: cssValue.optional(), mono: cssValue.optional(), heading: cssValue.optional() }).optional(), transitions: z.object({ fast: cssValue.optional(), normal: cssValue.optional(), slow: cssValue.optional() }).optional() }).optional(),
   corners: lenient(between(0, 2), 'corners'),
+  windowTint: lenient(windowTint, 'windowTint'),
   background: lenient(background, 'background'),
   parts: lenient(parts, 'parts'),
   states: lenient(states, 'states'),
@@ -133,6 +135,7 @@ type StateSource = NonNullable<z.output<typeof states>['agent']>[string];
 function resolveStates(variantName: 'light' | 'dark', base: Colors, source: z.output<typeof states> | undefined): ThemeStates | undefined {
   if (!source) return undefined;
   const resolveVariant = (state: StateSource): ThemeStateVariant | undefined => state && {
+    windowTint: state.windowTint,
     colors: state.colors && resolveColors(variantName, mergeColors(base, state.colors)),
     background: state.background,
     parts: state.parts,
@@ -148,7 +151,7 @@ function resolveStates(variantName: 'light' | 'dark', base: Colors, source: z.ou
 
 function resolveTheme(source: z.output<typeof definition>): Theme {
   const { metadata, colors: c, config, corners, background, parts, states: authoredStates, backgroundImageRevision, fontFiles, fontFileRevisions } = source;
-  const theme: Theme = { metadata, colors: resolveColors(metadata.variant, c), config, corners, background, parts, states: resolveStates(metadata.variant, c, authoredStates) };
+  const theme: Theme = { metadata, colors: resolveColors(metadata.variant, c), config, corners, windowTint: source.windowTint, background, parts, states: resolveStates(metadata.variant, c, authoredStates) };
   if (background?.image && backgroundImageRevision) theme.backgroundImageRevision = backgroundImageRevision;
   if (fontFiles && (fontFiles.ui || fontFiles.code)) {
     theme.fontFiles = fontFiles;

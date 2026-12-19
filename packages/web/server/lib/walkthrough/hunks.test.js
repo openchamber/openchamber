@@ -103,6 +103,95 @@ deleted file mode 100644
     expect(files[1]).toMatchObject({ path: 'src/gone.ts', status: 'deleted' });
   });
 
+  // Git quotes a name with a byte outside ASCII, a double quote or a backslash in
+  // the patch header and escapes those bytes.
+  it('names a file git quotes by its real name', () => {
+    const quoted = String.raw`diff --git "a/caf\303\251.ts" "b/caf\303\251.ts"
+index cc798ff..66d48fc 100644
+--- "a/caf\303\251.ts"
++++ "b/caf\303\251.ts"
+@@ -1 +1 @@
+-export const a = 1;
++export const a = 2;
+diff --git a/plain.ts "b/cr\303\250me.ts"
+similarity index 100%
+copy from plain.ts
+copy to "cr\303\250me.ts"
+diff --git "a/we\"ird.ts" "b/we\"ird.ts"
+new file mode 100644
+index 0000000..587be6b
+--- /dev/null
++++ "b/we\"ird.ts"
+@@ -0,0 +1 @@
++x
+diff --git a/old b/part.ts "b/caf\303\251 2.ts"
+similarity index 75%
+rename from old b/part.ts
+rename to "caf\303\251 2.ts"
+diff --git "a/bad\200.ts" "b/bad\200.ts"
+index 1275430..5ea2ed4 100644
+--- "a/bad\200.ts"
++++ "b/bad\200.ts"
+@@ -1 +1 @@
+-same
++changed
+diff --git "a/caf\303\251 3.ts" b/cafe.ts
+similarity index 100%
+copy from "caf\303\251 3.ts"
+copy to cafe.ts
+diff --git "a/tab\there.ts" "b/tab\there.ts"
+index 587be6b..975fbec 100644
+--- "a/tab\there.ts"
++++ "b/tab\there.ts"
+@@ -1 +1 @@
+-x
++y
+diff --git a/x b/y.sh b/x b/y.sh
+old mode 100644
+new mode 100755
+diff --git a/old b/part.ts b/new.ts
+similarity index 100%
+copy from old b/part.ts
+copy to new.ts
+diff --git a/x b/x b/x b/x
+similarity index 90%
+rename from x
+rename to x b/x b/x
+--- a/x
++++ b/x b/x b/x
+@@ -1 +1 @@
+-a
++b
+`;
+
+    const { files } = parseDiffFiles(quoted, 'working');
+
+    expect(files.map(({ path, oldPath }) => ({ path, oldPath }))).toEqual([
+      { path: 'café.ts', oldPath: null },
+      { path: 'crème.ts', oldPath: 'plain.ts' },
+      { path: 'we"ird.ts', oldPath: null },
+      { path: 'café 2.ts', oldPath: 'old b/part.ts' },
+      // Bytes that are not UTF-8 keep git's quoted text.
+      { path: String.raw`"bad\200.ts"`, oldPath: null },
+      { path: 'cafe.ts', oldPath: 'café 3.ts' },
+      { path: 'tab\there.ts', oldPath: null },
+      { path: 'x b/y.sh', oldPath: null },
+      { path: 'new.ts', oldPath: 'old b/part.ts' },
+      { path: 'x b/x b/x', oldPath: 'x' },
+    ]);
+    expect(files.at(-1).hunks[0].id).toMatch(/^working:x b\/x b\/x:/);
+  });
+
+  // A name that is not UTF-8 shows in git's quotes, the text of a file literally
+  // named with those quotes; z.ts keeps both hunks off the patch's last line.
+  it('gives a name that is not UTF-8 hunks of its own beside a file shown with the same text', () => {
+    const edit = '@@ -1 +1 @@\n-one\n+two\n';
+    const patch = [String.raw`"a/\"bad\\200.ts\"" "b/\"bad\\200.ts\""`, String.raw`"a/bad\200.ts" "b/bad\200.ts"`, 'a/z.ts b/z.ts']
+      .map((names) => `diff --git ${names}\n${edit}`).join('');
+
+    expect(new Set(listHunkIds(parseDiffFiles(patch, 'working').files)).size).toBe(3);
+  });
+
   it('marks binary files and gives them no hunks', () => {
     const binary = `diff --git a/logo.png b/logo.png
 index 1111111..2222222 100644

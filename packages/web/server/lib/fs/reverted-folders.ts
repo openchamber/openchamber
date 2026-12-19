@@ -5,9 +5,12 @@ import { z } from 'zod';
 
 export type UntrackedFolders = { untracked: string[]; ignored: string[] };
 
-type FolderDeps = {
-  fsPromises: Pick<typeof nodeFsPromises, 'lstat' | 'readdir' | 'realpath' | 'rm' | 'rmdir'>;
+type FolderPathDeps = {
+  fsPromises: Pick<typeof nodeFsPromises, 'lstat' | 'readdir' | 'realpath' | 'rmdir'>;
   path: Pick<typeof nodePath, 'dirname' | 'join' | 'relative' | 'resolve' | 'isAbsolute' | 'sep'>;
+};
+
+type FolderDeps = FolderPathDeps & {
   listUntrackedFolders: (directory: string) => Promise<UntrackedFolders>;
 };
 
@@ -19,8 +22,9 @@ export type RevertedFoldersInput = {
   turns: readonly { since: number; until: number | null }[];
 };
 
-export const revertedFoldersBodySchema = z.object({
-  files: z.array(z.string()),
+export const revertRestorePathsSchema = z.object({ files: z.array(z.string()) });
+
+export const revertedFoldersBodySchema = revertRestorePathsSchema.extend({
   turns: z.array(z.object({ since: z.number().finite(), until: z.number().finite().nullable() })).min(1),
 });
 
@@ -44,13 +48,16 @@ const reportsCreationTimes = (stats: Stats) => stats.birthtimeMs > 0 && stats.bi
 
 const createdWithin = (stats: Stats, turns: readonly Turn[]) => turns.some(({ since, until }) => stats.birthtimeMs >= since && stats.birthtimeMs <= until);
 
-const findRepositoryRoot = async (directory: string, { fsPromises, path }: FolderDeps) => {
+const missingPathError = z.object({ code: z.enum(['ENOENT', 'ENOTDIR']) });
+
+const findRepositoryRoot = async (directory: string, { fsPromises, path }: FolderPathDeps) => {
   let current = directory;
   for (;;) {
     try {
       await fsPromises.lstat(path.join(current, '.git'));
       return current;
-    } catch {
+    } catch (error) {
+      if (!(error instanceof Error) || !missingPathError.safeParse(error).success) throw error;
       const parent = path.dirname(current);
       if (parent === current) return null;
       current = parent;
@@ -58,32 +65,46 @@ const findRepositoryRoot = async (directory: string, { fsPromises, path }: Folde
   }
 };
 
-const madeWithin = async (folder: string, turns: readonly Turn[], withFiles: boolean, deps: FolderDeps, budget: { left: number }): Promise<boolean> => {
-  for (const entry of await deps.fsPromises.readdir(folder, { withFileTypes: true })) {
-    budget.left -= 1;
-    if (budget.left < 0 || (!withFiles && !entry.isDirectory())) return false;
-    const target = deps.path.join(folder, entry.name);
-    if (!createdWithin(await deps.fsPromises.lstat(target), turns)) return false;
-    if (entry.isDirectory() && !(await madeWithin(target, turns, withFiles, deps, budget))) return false;
+export async function checkRevertRestorePaths(directory: string, files: readonly string[], deps: FolderPathDeps): Promise<{ collision: string | null; paths: string[] }> {
+  const { fsPromises, path } = deps;
+  const root = await findRepositoryRoot(directory, deps);
+  if (!root) throw new Error('Could not resolve the Git worktree for revert');
+  const paths: string[] = [];
+  for (const file of files) {
+    const target = path.resolve(root, file);
+    if (!isStrictlyInside(target, root, path)) throw new Error('Revert path is outside the Git worktree');
+    paths.push(target.split(path.sep).join('/').normalize('NFC').toLowerCase());
+    try {
+      const parent = path.dirname(target);
+      if (await fsPromises.realpath(parent) !== parent) return { collision: file, paths: [] };
+      if ((await fsPromises.lstat(target)).isDirectory() && (await fsPromises.readdir(target)).length > 0) return { collision: file, paths: [] };
+    } catch (error) {
+      if (!(error instanceof Error) || !missingPathError.safeParse(error).success) throw error;
+    }
   }
+  return { collision: null, paths };
+}
+
+const collectEmptyTree = async (folder: string, turns: readonly Turn[], deps: FolderDeps, bottomUp: string[], budget: { left: number }): Promise<boolean> => {
+  if (--budget.left < 0) return false;
+  const stats = await deps.fsPromises.lstat(folder);
+  if (!stats.isDirectory() || !createdWithin(stats, turns)) return false;
+  for (const entry of await deps.fsPromises.readdir(folder, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !(await collectEmptyTree(deps.path.join(folder, entry.name), turns, deps, bottomUp, budget))) return false;
+  }
+  bottomUp.push(folder);
   return true;
 };
 
-const removeEmptyTree = async (folder: string, deps: FolderDeps): Promise<void> => {
-  for (const entry of await deps.fsPromises.readdir(folder, { withFileTypes: true })) {
-    if (entry.isDirectory()) await removeEmptyTree(deps.path.join(folder, entry.name), deps);
-  }
-  await deps.fsPromises.rmdir(folder);
-};
-
-const removeIfMadeWithin = async (folder: string, turns: readonly Turn[], withFiles: boolean, deps: FolderDeps) => {
+const removeIfMadeWithin = async (folder: string, turns: readonly Turn[], deps: FolderDeps) => {
+  const bottomUp: string[] = [];
   try {
     if (await deps.fsPromises.realpath(folder) !== folder) return false;
-    const stats = await deps.fsPromises.lstat(folder);
-    if (!stats.isDirectory() || !createdWithin(stats, turns)) return false;
-    if (!(await madeWithin(folder, turns, withFiles, deps, { left: ENTRY_BUDGET }))) return false;
-    if (withFiles) await deps.fsPromises.rm(folder, { recursive: true });
-    else await removeEmptyTree(folder, deps);
+    if (!(await collectEmptyTree(folder, turns, deps, bottomUp, { left: ENTRY_BUDGET }))) return false;
+    for (const target of bottomUp) {
+      if (await deps.fsPromises.realpath(target) !== target) return false;
+      await deps.fsPromises.rmdir(target);
+    }
     return true;
   } catch {
     return false;
@@ -101,7 +122,7 @@ export async function removeRevertedFolders({ directory, files, turns: reverted 
   const removeEmptyFolders = async (start: string, within: readonly Turn[]) => {
     let folder = start;
     while (isStrictlyInside(folder, directory, path)) {
-      if (!(await removeIfMadeWithin(folder, within, false, deps))) return;
+      if (!(await removeIfMadeWithin(folder, within, deps))) return;
       removed.push(folder);
       folder = path.dirname(folder);
     }
@@ -110,14 +131,12 @@ export async function removeRevertedFolders({ directory, files, turns: reverted 
   for (const file of files) await removeEmptyFolders(path.dirname(path.resolve(root, file)), sinceFirstTurn);
 
   const { untracked, ignored } = await deps.listUntrackedFolders(directory);
-  for (const [folders, withFiles] of [[ignored, true], [untracked, false]] as const) {
-    for (const relative of folders) {
-      const folder = path.resolve(directory, relative);
-      if (!isStrictlyInside(folder, directory, path)) continue;
-      if (!(await removeIfMadeWithin(folder, turns, withFiles, deps))) continue;
-      removed.push(folder);
-      await removeEmptyFolders(path.dirname(folder), turns);
-    }
+  for (const relative of [...ignored, ...untracked]) {
+    const folder = path.resolve(directory, relative);
+    if (!isStrictlyInside(folder, directory, path)) continue;
+    if (!(await removeIfMadeWithin(folder, turns, deps))) continue;
+    removed.push(folder);
+    await removeEmptyFolders(path.dirname(folder), turns);
   }
   return removed;
 }

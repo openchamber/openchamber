@@ -30,7 +30,7 @@ export const JsonToolOutput: React.FC<{
     const textOutput = jsonViewMode === 'summary' ? unwrapTextBlocks(jsonResult.data) : null;
 
     return (
-        <div className="relative w-full min-w-0">
+        <div className="relative w-full min-w-0 min-h-6">
             <div className="absolute inset-e-0 top-0 z-10 flex items-center gap-1">
                 <HoverTooltip label={t('chat.toolPart.showNavigableJson')}>
                     <Button
@@ -72,7 +72,7 @@ export const JsonToolOutput: React.FC<{
             </div>
             {jsonViewMode === 'summary' ? (
                 textOutput !== null ? (
-                    <div className="typography-code pe-12 text-muted-foreground">
+                    <div className="typography-code pe-28 text-muted-foreground">
                         <HighlightedCode
                             language="text"
                             code={textOutput}
@@ -91,7 +91,7 @@ export const JsonToolOutput: React.FC<{
                     maxHeight="400px"
                 />
             ) : (
-                <div className="typography-code pe-12 text-muted-foreground">
+                <div className="typography-code pe-28 text-muted-foreground">
                     <HighlightedCode
                         language="json"
                         code={renderedOutput}

@@ -66,7 +66,7 @@ export function buildUserTextPart(
     const { visibleText, contexts } = extractTerminalContexts(part.text);
     if (isInvisibleText(visibleText) && contexts.length === 0) return null;
     const root = el('div', 'relative');
-    const text = el('div');
+    const text = el('div', undefined, { 'data-user-text-part': part.id });
     root.append(text);
     const markdown = context.settings?.userMessageRenderingMode !== 'plain';
     const markdownView = markdown
@@ -115,6 +115,7 @@ export function buildUserTextPart(
         deps.onMeasure();
     };
     const startMeasuring = () => {
+        queueMicrotask(measure);
         const cancelFrame = onNextFrame(measure);
         const resize = new ResizeObserver(measure);
         resize.observe(text);

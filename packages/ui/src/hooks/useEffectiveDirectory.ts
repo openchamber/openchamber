@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
 import { useSessionUIStore, type NewSessionDraftState } from '@/sync/session-ui-store';
 import { useSessionWorktreeStore } from '@/sync/session-worktree-store';
@@ -83,10 +84,16 @@ export const useEffectiveDirectory = (): string | undefined => {
     return useDirectoryOfSelection(sessionId, directory);
 };
 
-export const useChatColumnDirectory = (): string | undefined => {
+export const useChatColumnPlace = (): { sessionId: string | null; directory: string | null } => {
     const { sessionId, directory } = useChatSessionSelection();
-    return useDirectoryOfSelection(sessionId, directory, false);
+    const resolved = useDirectoryOfSelection(sessionId, directory, false);
+    return useMemo(() => ({
+        sessionId,
+        directory: directory ?? resolved ?? null,
+    }), [directory, resolved, sessionId]);
 };
+
+export const useChatColumnDirectory = (): string | undefined => useChatColumnPlace().directory ?? undefined;
 
 export const useVisibleDirectory = (): string | undefined => {
     const sessionId = useSessionUIStore((s) => s.currentSessionId);

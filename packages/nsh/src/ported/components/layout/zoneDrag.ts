@@ -38,15 +38,19 @@ export function beginZoneDrag(drag: DraggedSurface, layout: ZoneDragLayout): boo
   const row = visibleRect(layout.row);
   const chatColumn = visibleRect(layout.chatColumn);
   if (!row || !chatColumn) return false;
-  const measured = layout.centre
-    ? computeCenterDropTargets(row, chatColumn)
-    : computeZoneDropTargets(row, chatColumn, visibleRect(layout.bottomZone));
-  const targets = layout.rtl ? { ...measured, left: measured.right, right: measured.left } : measured;
-  const frames = computeZoneDropFrames(targets, {
+  const cards = {
     left: visibleRect(layout.openZoneCards.left),
     right: visibleRect(layout.openZoneCards.right),
     bottom: visibleRect(layout.openZoneCards.bottom),
-  });
+  };
+  const measured = layout.centre
+    ? computeCenterDropTargets(row, chatColumn)
+    : computeZoneDropTargets(row, chatColumn, {
+      left: Boolean(layout.rtl ? cards.right : cards.left),
+      right: Boolean(layout.rtl ? cards.left : cards.right),
+    }, visibleRect(layout.bottomZone));
+  const targets = layout.rtl ? { ...measured, left: measured.right, right: measured.left } : measured;
+  const frames = computeZoneDropFrames(targets, cards);
   useZoneDragStore.setState({ drag: { ...drag, targets, frames }, hovered: null });
   return true;
 }

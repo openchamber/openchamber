@@ -12,6 +12,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -58,6 +60,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -177,6 +180,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.projectAction.active': 'プロジェクトアクション実行中',
   ...settingsDict,
   ...selectionApprovalI18n.ja,
+  ...pendingSteerI18n.ja,
   'gitView.operation.title': 'Git 操作',
   'gitView.operation.recovery.storage': 'OpenChamber はここで Git 転送の状態を保存できません。サイトのストレージを許可して再読み込みしてください。それまで push と pull は一時停止します。',
   'gitView.operation.recovery.capacity': '未完了の Git 転送が多すぎます。新しく始める前に下のものを確認してください。',
@@ -250,6 +254,7 @@ export const dict: Record<I18nKey, string> = {
   ...pluginPanelI18n.ja,
   ...surfacePanelI18n.ja,
   ...fileArtifactsI18n.ja,
+  ...imageViewerI18n.ja,
   ...fileContentSearchI18n.ja,
   ...fileDownloadsI18n.ja,
   ...fileEditorAidsI18n.ja,
@@ -283,6 +288,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.ja,
   ...consoleBudgetsI18n.ja,
   ...imageToolI18n.ja,
+  ...openCodeVoiceI18n.ja,
   ...sharePagesI18n.ja,
   ...receivedPagesI18n.ja,
   ...accountPagesI18n.ja,
@@ -1014,19 +1020,19 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.group.pr.mergeable': 'マージ可能',
   'sessions.sidebar.group.pr.mergeState': 'マージ状態: {state}',
   'sessions.sidebar.group.pr.status.merged': 'マージ済み',
-  'sessions.sidebar.group.pr.status.readyToMerge': 'マージ準備完了',
-  'sessions.sidebar.group.pr.status.open': 'PR公開中',
-  'sessions.sidebar.group.mr.status.open': 'MR公開中',
-  'sessions.sidebar.group.pr.status.mergeConflicts': 'マージ競合',
-  'sessions.sidebar.group.pr.status.mergeBlocked': 'マージブロック中',
-  'sessions.sidebar.group.pr.status.checksFailing': 'チェック失敗',
-  'sessions.sidebar.group.pr.status.checksRunning': 'チェック実行中',
-  'sessions.sidebar.group.issue.status.open': 'Issue公開中',
+  'sessions.sidebar.group.pr.status.readyToMerge': 'マージ可能',
+  'sessions.sidebar.group.pr.status.open': 'オープン',
+  'sessions.sidebar.group.mr.status.open': 'オープン',
+  'sessions.sidebar.group.pr.status.mergeConflicts': '競合',
+  'sessions.sidebar.group.pr.status.mergeBlocked': 'ブロック',
+  'sessions.sidebar.group.pr.status.checksFailing': '失敗',
+  'sessions.sidebar.group.pr.status.checksRunning': '実行中',
+  'sessions.sidebar.group.issue.status.open': '公開中',
   'sessions.sidebar.group.issue.status.completed': '完了',
   'sessions.sidebar.group.issue.status.notPlanned': '対応予定なし',
   'sessions.sidebar.group.issue.status.duplicate': '重複',
-  'sessions.sidebar.group.pr.status.draft': '下書きPR',
-  'sessions.sidebar.group.mr.status.draft': '下書きMR',
+  'sessions.sidebar.group.pr.status.draft': 'ドラフト',
+  'sessions.sidebar.group.mr.status.draft': 'ドラフト',
   'sessions.sidebar.group.pr.status.closed': 'クローズ',
   'sessions.sidebar.group.empty.noArchivedSessions': 'まだアーカイブ済みセッションはありません。',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': 'このワークスペースにはまだセッションがありません。',
@@ -1089,6 +1095,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'ワークツリーパスは利用できません。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未コミットの変更は破棄されます。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '未コミットの変更を確認できませんでした。変更は失われます。',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': '{paths} の未プッシュのコミットは失われます。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'リモートブランチを削除',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'リモートブランチ情報は利用できません',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'ローカルブランチを削除',
@@ -1342,6 +1349,9 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.description': 'このリポジトリのGitスタッシュを保存、復元、クリーンアップします。',
   'gitView.stashes.empty.list': 'まだスタッシュがありません。',
   'gitView.stashes.empty.search': '一致するスタッシュがありません。',
+  'gitView.stashes.hashActions.multipleStashes': 'stash が複数ある間は削除と取り出しは利用できません。適用は変更を復元し、stash を残します。',
+  'gitView.stashes.hashActions.gitTooOld': '削除と取り出しには Git 2.33.1 以降が必要です。この Git は {version} です。適用は変更を復元し、stash を残します。',
+  'gitView.stashes.hashActions.gitVersionUnknown': 'Git のバージョンを読み取れないため、削除と取り出しは利用できません。Git 2.33.1 以降が必要です。適用は変更を復元し、stash を残します。',
   'gitView.stashes.includeUntrackedHint': '追跡されていないファイルは自動的に含まれます。',
   'gitView.stashes.fileCount': '{count}ファイル',
   'gitView.stashes.fileCountLoading': 'ファイル数を計算中...',
@@ -2164,6 +2174,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': '{title} を待機中',
   'chat.extensionWait.status.waking': 'エージェントを起こしています',
   'chat.extensionWait.actions.stop': '待機を停止',
+  'chat.extensionWait.actions.stopAll': 'すべて停止',
   'chat.extensionWait.toast.stopFailed': '待機を停止するためにサーバーに接続できませんでした。もう一度お試しください。',
   'chat.draftDirtyNotice.tooltip': 'このブランチにはコミットされていない変更があります。\n新しいセッションの変更と競合する可能性があります。先にコミットするか、別のワークツリーを使うとよいかもしれません。',
   'chat.draftDirtyNotice.label': '未コミットの変更',
@@ -2620,12 +2631,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.timeline.empty.session': 'このセッションにはまだメッセージがありません',
   'chat.timeline.noTextContent': '[テキストなし]',
   'chat.timeline.actions.title': 'アクション',
-  'chat.timeline.actions.revertFromHere': 'ここから元に戻す',
   'chat.timeline.actions.forkFromHere': 'ここからフォーク',
   'chat.timeline.actions.previousTurn': '前のターン',
   'chat.timeline.actions.latest': '最新',
   'chat.timeline.help.clickMessage': 'メッセージをクリックして会話内のその位置にスクロール',
-  'chat.timeline.help.undoToPoint': 'この時点まで元に戻す（メッセージテキストが入力欄に反映されます）',
   'chat.timeline.help.createSessionFromHere': 'ここから新しいセッションを作成',
   'chat.statusRow.todo.status.inProgress': '進行中',
   'chat.statusRow.todo.status.pending': '保留中',
@@ -2651,6 +2660,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': 'やり直しました',
   'chat.revert.toast.restored': 'すべてのメッセージを復元しました',
   'chat.revert.toast.filesUnchanged': 'チャットを元に戻しました。ファイルは変更されていません。',
+  "chat.revert.actions.conversationOnly": "会話だけを巻き戻す",
+  "chat.revert.actions.conversationAndFiles": "会話とファイルを巻き戻す",
+  "chat.revert.toast.stagedFiles": "このセッションまたはサブエージェントでファイルの巻き戻しが保留中です。会話だけを巻き戻すには、復元するか新しいメッセージを送信してください。",
+  "chat.revert.toast.cascade": "この巻き戻しはサブエージェントにも影響します。OpenCode は複数の会話をまとめて安全に巻き戻せません。",
+  "chat.revert.toast.unsupported": "この OpenCode サーバーでは会話だけを巻き戻せません。",
   'chat.revert.toast.failed': 'このメッセージまで元に戻せませんでした',
   'chat.toast.opencodeRestartInterrupted.title': 'チャットが中断されました',
   'chat.toast.opencodeRestartInterrupted.description': '応答の生成中に OpenCode が再起動しました。続行するにはメッセージを送信してください。',
@@ -2684,7 +2698,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '対話形式でスケジュールタスクを定義します。',
   'chat.chatInput.toast.craftGoalFailed': 'Goal の作成を開始できませんでした',
   'chat.chatInput.toast.scheduleTaskFailed': 'スケジュールタスクの設定を開始できませんでした',
-  'chat.commandAutocomplete.command.catchUpDescription': 'コンテキストを再確立: 何をしていたか、どこから再開するか。',
+  'chat.commandAutocomplete.command.catchUpDescription': '新規チャットでは作業中のセッションを確認します。既存のチャットではエージェントが変更をプッシュし、PR や Issue を閉じ、チャットを完了にできます。',
   'chat.commandAutocomplete.command.debugDescription': '修正を提案する前に、バグのガイド付き根本原因調査。',
   'chat.commandAutocomplete.command.weighDescription': 'トレードオフと推奨事項を含む2～3のアプローチを比較検討してからコミット。',
   'chat.commandAutocomplete.command.btwDescription': 'このチャットを乱さず、一時的な子セッションで脇の質問をする',
@@ -2799,6 +2813,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.toast.copied': 'クリップボードにコピーしました',
   'chat.messageBody.actions.savingImage': '画像を保存中...',
   'chat.messageBody.actions.saveAsImage': '画像として保存',
+  'chat.messageBody.actions.copyAsImage': '画像としてコピー',
+  'chat.messageBody.actions.saveAndCopyAsImage': '画像を保存してコピー',
   'chat.messageSelection.action': 'メッセージを選択',
   'chat.messageSelection.count': '{count} 件選択中',
   'chat.messageSelection.empty': '何も選択されていません',
@@ -2806,6 +2822,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageSelection.copyMarkdown': 'Markdown をコピー',
   'chat.messageSelection.copyMarkdownShort': 'Markdown',
   'chat.messageSelection.saveImage': '画像を保存',
+  'chat.messageSelection.copyImage': '画像をコピー',
+  'chat.messageSelection.saveAndCopyImage': '画像を保存してコピー',
   'chat.messageSelection.saveImageShort': '画像',
   'chat.messageSelection.selectPrompt': 'プロンプトを選択',
   'chat.messageSelection.selectAnswer': '回答を選択',
@@ -2838,6 +2856,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.toast.savePlanFailed': '計画の保存に失敗しました',
   'chat.messageBody.toast.planSaved': '計画を保存しました',
   'chat.messageBody.toast.imageSaved': '画像を保存しました',
+  'chat.messageBody.toast.imageCopied': '画像をコピーしました',
+  'chat.messageBody.toast.imageSavedAndCopied': '画像を保存してコピーしました',
+  'chat.messageBody.toast.imageCopyFailed': '画像をクリップボードにコピーできませんでした',
+  'chat.messageBody.toast.imageSavedCopyFailed': '画像を保存しましたが、クリップボードへのコピーに失敗しました',
   'chat.messageBody.toast.generateImageFailed': '画像の生成に失敗しました',
   'chat.chatInput.actions.commands': 'コマンド',
   'chat.chatInput.actions.attachFiles': 'ファイルを添付',
@@ -2853,6 +2875,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '計画、構築、質問。@でメンション、$でスキル、/でコマンド',
   'chat.chatInput.placeholder.chatCompact': '計画、構築、質問',
   'chat.chatInput.placeholder.selectSession': 'セッションを選択または作成してチャットを開始',
+  'voice.chat.mode': '音声会話',
+  'voice.chat.starting': '起動中…',
+  'voice.chat.speaking': 'あなたが発話中',
+  'voice.chat.reading': 'エージェントが発話中',
+  'voice.chat.working': 'エージェントが作業中',
+  'voice.chat.failed': '音声エラー。再試行してください。',
+  'voice.chat.paused': 'マイクオフ',
+  'voice.chat.listening': '聞き取り中 · 自動送信',
+  'voice.chat.stop': 'エージェントを停止',
+  'voice.chat.mute': 'ミュート',
+  'voice.chat.resume': '再開',
+  'voice.chat.end': '終了',
+  'voice.chat.switchHere': 'ここで話す',
   'chat.dictation.start': '音声入力を開始',
   'chat.dictation.overlayAria': '音声入力',
   'chat.dictation.downloadingModel': '音声モデルをダウンロード中...',
@@ -3987,6 +4022,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': '常に許可',
   'chat.permissionCard.alwaysAllowPatterns': '常に: {patterns}',
   'chat.permissionCard.deny': '拒否',
+  'chat.permissionCard.denyReasonPlaceholder': '代わりにどうするかエージェントに伝える（任意）',
   'chat.permissionCard.replaceAll': 'すべての箇所を置き換えます',
   'chat.compaction.running': '会話を圧縮しています',
   'chat.compaction.completed': '会話を圧縮しました',

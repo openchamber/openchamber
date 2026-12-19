@@ -56,8 +56,8 @@ export function MobileDeleteWorktreeHost(props: { project: ProjectRef; worktree:
     status.set(undefined);
     if (!target) return;
     let cancelled = false;
-    void checkUncommittedChanges([target]).then(({ outcome, statusByPath }) => {
-      if (!cancelled) status.set({ outcome, remoteName: statusByPath.get(target)?.upstream?.split("/")[0]?.trim() || null });
+    void checkUncommittedChanges([target]).then(({ outcome, unpushedSubmodules, statusByPath }) => {
+      if (!cancelled) status.set({ outcome, unpushedSubmodules, remoteName: statusByPath.get(target)?.upstream?.split("/")[0]?.trim() || null });
     });
     return () => { cancelled = true; };
   });

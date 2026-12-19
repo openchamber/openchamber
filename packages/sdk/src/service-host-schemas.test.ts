@@ -5,6 +5,14 @@ import { GUEST_TONES } from './manifest.ts';
 import { serviceHostCallSchema } from './service-host-schemas.ts';
 import { SERVICE_HOST_METHODS, SERVICE_MARK_TEXT_MAX, SERVICE_MARK_URL_MAX } from './service-host.ts';
 
+describe('locale.read', () => {
+  test('is a call the host knows, with no input', () => {
+    expect(SERVICE_HOST_METHODS).toContain('locale.read');
+    expect(serviceHostCallSchema.safeParse({ method: 'locale.read', input: {} }).success).toBe(true);
+    expect(serviceHostCallSchema.safeParse({ method: 'locale.read', input: { locale: 'es' } }).success).toBe(false);
+  });
+});
+
 describe('marks.set', () => {
   const mark = { icon: 'close-circle', tone: 'error', text: '2 tests failed in auth.spec.ts' };
   const parse = (input: JsonValue) => serviceHostCallSchema.safeParse({ method: 'marks.set', input });
@@ -106,5 +114,30 @@ describe('marks.set', () => {
       { href: 'https://ci.example' },
     ];
     for (const url of urls) expect(parse({ target: { sessionId: 's' }, mark: { ...mark, url } }).success, JSON.stringify(url)).toBe(false);
+  });
+});
+
+describe('notifications.send service host schema', () => {
+  const parse = (input: unknown) => serviceHostCallSchema.safeParse({ method: 'notifications.send', input });
+
+  test('accepts bounded notification input and rejects empty, oversized, or unknown fields', () => {
+    expect(parse({ title: '  Reset in 24h  ', body: '  90% chance  ', tag: 'codex-reset', showWhenFocused: false })).toMatchObject({
+      success: true,
+      data: { method: 'notifications.send', input: { title: 'Reset in 24h', body: '90% chance', tag: 'codex-reset', showWhenFocused: false } },
+    });
+    expect(parse({ title: 'Reset soon' }).success).toBe(true);
+    for (const bad of [
+      {},
+      { title: '   ' },
+      { title: 'x'.repeat(121) },
+      { title: 'Ok', body: '   ' },
+      { title: 'Ok', body: 'x'.repeat(501) },
+      { title: 'Ok', tag: '' },
+      { title: 'Ok', tag: 'x'.repeat(129) },
+      { title: 'Ok', showWhenFocused: 'yes' },
+      { title: 'Ok', extra: true },
+    ]) {
+      expect(parse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
   });
 });

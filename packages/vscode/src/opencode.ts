@@ -211,7 +211,7 @@ function spawnManagedOpenCodeServer(
 export function createOpenCodeManager(
   context: Pick<vscode.ExtensionContext, 'globalStorageUri' | 'extensionMode' | 'extensionPath'>,
 ): OpenCodeManager {
-  let server: ReturnType<typeof spawnManagedOpenCodeServer> | null = null;
+  let server: Awaited<ReturnType<typeof spawnManagedOpenCodeServer>> | null = null;
   let serverEnv: NodeJS.ProcessEnv | null = null;
   let startupAbort: AbortController | null = null;
   let lifecycleRevision = 0;
@@ -289,6 +289,7 @@ export function createOpenCodeManager(
       return configuredApiUrl.replace(/\/+$/, '');
     }
     if (mode === 'shared') return sharedConnection?.url ?? null;
+    if (server?.exited) return null;
     if (managedApiUrlOverride) {
       return managedApiUrlOverride.replace(/\/+$/, '');
     }
@@ -368,7 +369,7 @@ export function createOpenCodeManager(
   };
 
   function probeHealth(): Promise<boolean> {
-    if (mode === 'managed' || status === 'disconnected' || (mode === 'shared' && startupAbort)) {
+    if (status === 'disconnected' || startupAbort || (mode === 'managed' && (!managedApiUrlOverride || server?.exited))) {
       return Promise.resolve(status === 'connected');
     }
     if (externalProbe) return externalProbe.result;
@@ -380,10 +381,11 @@ export function createOpenCodeManager(
       servicePassword = password;
       return getOpenCodeAuthHeaders();
     };
+    const running = server;
     const probe = mode === 'shared' ? connectSharedService(controller.signal)
-      : probeExternalOpenCode(configuredApiUrl, getOpenCodeAuthHeaders(), controller.signal, refreshServiceAuth)
+      : probeExternalOpenCode(managedApiUrlOverride ?? configuredApiUrl, getOpenCodeAuthHeaders(), controller.signal, refreshServiceAuth)
       .then((detectedVersion) => {
-        if (controller.signal.aborted) return false;
+        if (controller.signal.aborted || server !== running || running?.exited) return false;
         version = detectedVersion;
         if (detectedVersion && isSupportedOpenCodeVersion(detectedVersion)) setStatus('connected');
         else setStatus('error', detectedVersion ? t('OpenChamber: OpenCode is not ready') : undefined);
@@ -449,15 +451,14 @@ export function createOpenCodeManager(
       return;
     }
 
-    if (server) {
-      if (status !== 'connected') {
-        setStatus('connected');
-      }
+    if (server && !server.exited) {
+      await probeHealth();
       return;
     }
 
     const startup = new AbortController();
     startupAbort = startup;
+    if (server) await stopInternal();
 
     if (mode === 'shared') {
       try {
@@ -466,16 +467,6 @@ export function createOpenCodeManager(
         if (startupAbort === startup) startupAbort = null;
       }
       return;
-    }
-
-    if (!reapedOrphansOnce) {
-      reapedOrphansOnce = true;
-      try {
-        const { reaped } = await registry.reapOrphanedProcesses({ log: (msg) => console.log(msg) });
-        if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
-      } catch (error) {
-        console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
-      }
     }
 
     setStatus('connecting');
@@ -487,6 +478,18 @@ export function createOpenCodeManager(
     managedApiUrlOverride = null;
 
     try {
+      if (!reapedOrphansOnce) {
+        try {
+          const { reaped } = await registry.reapOrphanedProcesses({ log: (msg) => console.log(msg), signal: startup.signal });
+          if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
+        } catch (error) {
+          startup.signal.throwIfAborted();
+          console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
+        }
+        startup.signal.throwIfAborted();
+        reapedOrphansOnce = true;
+      }
+
       const configuredCli = validateConfiguredOpencodeBinaryForManagedStart();
       if (configuredCli) {
         cliPath = configuredCli;
@@ -513,7 +516,7 @@ export function createOpenCodeManager(
       userOwnsOpenCodeConfig = (process.env.OPENCODE_CONFIG ?? '').trim().length > 0;
       serverEnv = withManagedOpenCodeProxy(prepareManagedOpenCodeEnv({ ...process.env }));
       applyPluginSwitchPolicies(serverEnv, serverWorkingDirectory(), { userOwnsConfig: userOwnsOpenCodeConfig });
-      server = spawnManagedOpenCodeServer(registry, serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
+      server = await spawnManagedOpenCodeServer(registry, serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
       await server.ready;
 
       if (server && server.url) {
@@ -526,6 +529,12 @@ export function createOpenCodeManager(
           detectedPort = resolvePortFromUrl(ready.baseUrl);
           version = ready.version;
           setStatus('connected');
+          const running = server;
+          void running.unexpectedExit.then((exit) => {
+            if (!exit || server !== running) return;
+            lastExitCode = exit.code;
+            setStatus('error');
+          });
         } else {
           throw new Error('Server started but health check failed');
         }

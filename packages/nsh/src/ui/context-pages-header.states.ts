@@ -24,7 +24,7 @@ const list: ContextPanelTab = {
   stagedDiff: false,
   diffScope: null,
   preview: false,
-  ownerSessionId: null,
+  ownerSessionId: null, targetSessionId: null,
   touchedAt: 0,
 };
 

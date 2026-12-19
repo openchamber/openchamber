@@ -4,6 +4,7 @@ import { markGitHubAuthAccountInvalid } from './auth.js';
 import { getOctokitForAccountId, getOctokitForHost } from './octokit.js';
 import { resolveGitHubRepoFromDirectory } from './repo/index.js';
 import { resolveRepoNetwork } from './repo/fork-detection.js';
+import { sameRepositoryName } from './mappers.js';
 import { changeRequestNetworkTarget } from '../source-control/repository-network.js';
 import type { SourceControlIdentity } from './octokit.js';
 import type { GitHubEnvelope } from './contracts.js';
@@ -30,9 +31,6 @@ export interface ChangeRequestPatchDependencies {
   getOctokitForAccountId?: typeof getOctokitForAccountId;
   onAccountUnavailable?: ((identity: SourceControlIdentity) => void | Promise<void>) | undefined;
 }
-
-const sameRepository = (left: Repository, right: Repository) => left.owner.toLowerCase() === right.owner.toLowerCase()
-  && left.repo.toLowerCase() === right.repo.toLowerCase();
 
 async function resolvePullRequestRepo({ session, directory, remote, number, sourceRepo = null, linked = false }: ChangeRequestPatchInput, dependencies: ChangeRequestPatchDependencies) {
   const resolveRepository = dependencies.resolveGitHubRepoFromDirectory ?? resolveGitHubRepoFromDirectory;
@@ -68,10 +66,10 @@ async function resolvePullRequestRepo({ session, directory, remote, number, sour
   if (linked && sourceRepo) return { octokit: account.octokit, repo: { owner: sourceRepo.owner, repo: sourceRepo.repo } };
 
   let target: Repository = repo;
-  if (sourceRepo && !sameRepository(sourceRepo, repo)) {
+  if (sourceRepo && !sameRepositoryName(sourceRepo, repo)) {
     const resolveNetwork = dependencies.resolveRepoNetwork ?? resolveRepoNetwork;
     const network = await resolveNetwork(account.octokit, directory, remote, { strictErrors: true });
-    const member = changeRequestNetworkTarget(network, sourceRepo, sameRepository);
+    const member = changeRequestNetworkTarget(network, sourceRepo, sameRepositoryName);
     if (!member) {
       throw Object.assign(new Error(`Pull request #${number} belongs to ${sourceRepo.owner}/${sourceRepo.repo}, which is outside this checkout's repository network`), {
         statusCode: 409,

@@ -5,11 +5,13 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import process from "node:process"
 
 import { startBrowser } from "./browser.mjs"
+import { babelSnapshot } from "./babel-snapshot.mjs"
 import { createSelector, diffMap, keepingChangedFiles, listChangedFiles, readMapAt, readRecordedRequests, workingTreeFiles } from "./changed.mjs"
 import { DEFAULT_MODEL, attachKeptStand, startStand, prepareStandTools } from "./stand.mjs"
 import { enterNamespace } from "./namespace.mjs"
 import { createGuardReader, describeHostedRequests } from "./guard.mjs"
 import { acquireSlot } from "./slots.mjs"
+import { acquireMacHeavyJob } from "../lib/mac-check-coordination.mjs"
 import { ACTION_NAMES, StepFailure, runStep } from "./steps.mjs"
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 
@@ -39,6 +41,7 @@ Options:
                     machines play it between them
   --out <dir>       Artifacts directory (default: tmp/verify/<time>)
   --keep            Keep the stand running after the run; prints how to attach
+  --cold            Ignore the local Babel snapshot and rebuild it on success
   --attach <file>   Reuse a stand kept by --keep (its stand.json)
   --service         Run the server the way the desktop app does: in its own
                     process, under Electron as Node, through the desktop
@@ -60,6 +63,7 @@ const parseArgs = (argv) => {
     else if (value === "--shard") options.shard = argv[++index]
     else if (value === "--out") options.out = resolve(argv[++index])
     else if (value === "--keep") options.keep = true
+    else if (value === "--cold") options.cold = true
     else if (value === "--attach") options.attach = resolve(argv[++index])
     else if (value === "--headed") options.headed = true
     else if (value === "--service") process.env.OPENCHAMBER_VERIFY_SERVICE = "1"
@@ -69,6 +73,7 @@ const parseArgs = (argv) => {
   }
   if (options.changed && options.selection.length) throw new Error("--changed picks the scenarios itself; leave out the selection")
   if (options.base && !options.changed) throw new Error("--base goes with --changed")
+  if (options.attach && options.cold) throw new Error("--cold needs a fresh stand; remove --attach")
   return options
 }
 
@@ -178,6 +183,7 @@ const warmUp = async ({ stand, browser, vocabulary }) => {
   const ctx = { page, stand, vocabulary, vars: { project: stand.project }, background: [], defaultModel: DEFAULT_MODEL }
   try {
     for (const step of WARMUP) await runStep(step, ctx)
+    return !page.sourceUpdates.length && !page.consoleErrors.length
   } finally {
     await page.dispose()
   }
@@ -278,6 +284,7 @@ const main = async () => {
     return 0
   }
   if (process.platform === "linux" && options.attach) throw new Error("--attach does not work on Linux: a kept stand runs in a network namespace of its own")
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("verify") }
   await prepareStandTools()
   const handedOver = await enterNamespace()
   if (handedOver !== null) return handedOver
@@ -317,12 +324,17 @@ const main = async () => {
     })
   }
   const results = []
+  let snapshot
+  let publish = false
   let releaseSlot = () => undefined
   try {
-    if (!options.attach) releaseSlot = await acquireSlot({ log })
+    if (!options.attach) {
+      releaseSlot = await acquireSlot({ log })
+      snapshot = babelSnapshot({ scope: "verify", cold: options.cold, log })
+    }
     starting = options.attach
       ? attachKeptStand(JSON.parse(readFileSync(options.attach, "utf8")))
-      : startStand({ log, logsDir: join(outDir, "logs"), onStop: (stop) => { stopStand = stop } })
+      : startStand({ log, logsDir: join(outDir, "logs"), snapshot, onStop: (stop) => { stopStand = stop } })
     const stand = await starting
     const standFile = join(outDir, "stand.json")
     if (!options.attach) writeFileSync(standFile, JSON.stringify(stand.describe(), null, 2))
@@ -334,8 +346,9 @@ const main = async () => {
     }
     browserStarting = startBrowser({ chrome: options.chrome, headed: options.headed, onSpawn: stand.trackProcess })
     browser = await browserStarting
-    await stand.reset()
-    await warmUp({ stand, browser, vocabulary })
+    const reset = await stand.reset()
+    if (reset?.failure) throw new Error(reset.failure)
+    const cleanWarmup = await warmUp({ stand, browser, vocabulary })
     refuseHosted("The warm-up")
     log(`warmed up after ${Math.round((Date.now() - startedAt) / 1000)}s`)
     for (let round = 1; round <= options.repeat; round += 1) {
@@ -353,6 +366,9 @@ const main = async () => {
     await browser.stop()
     browser = null
     browserStarting = null
+    if (cleanWarmup && !options.keep && results.length && results.every(result => result.ok && !result.flaky && !result.pageErrors.length)) {
+      snapshot?.stage(stand.home)
+    }
     // Work in the background can still ask a model until the server is down.
     if (!options.keep) await stopAll()
     const late = hostedRequests()
@@ -364,13 +380,17 @@ const main = async () => {
     const totalSeconds = Math.round((Date.now() - startedAt) / 1000)
     const flaky = results.filter((result) => result.flaky).map((result) => result.id)
     writeFileSync(join(outDir, "summary.json"), JSON.stringify({ passed: results.length - failedCount, failed: failedCount, flaky, seconds: totalSeconds, results }, null, 2))
+    publish = !failedCount && !exiting
     log(`${results.length - failedCount} passed${flaky.length ? ` (${flaky.length} flaky: ${flaky.join(", ")})` : ""}, ${failedCount} failed in ${totalSeconds}s; artifacts in ${relative(REPO_ROOT, outDir)}`)
     if (options.keep && !options.attach) {
       log(`the stand keeps running at ${stand.uiUrl}; run more with --attach ${relative(REPO_ROOT, standFile)}; Ctrl-C stops it`)
       await new Promise(() => undefined)
     }
   } finally {
-    try { await stopAll() } finally { releaseSlot() }
+    try { await stopAll() } finally {
+      snapshot?.finish(publish && !exiting)
+      releaseSlot()
+    }
   }
   return results.some((result) => !result.ok) ? 1 : 0
 }

@@ -47,7 +47,7 @@ const runRoutedAction = (action: RoutedContextAction, args: readonly unknown[]):
   // SAFETY: the owner posts the arguments of a call to this same action (routing.ts), copied by the channel's structured clone.
   const run = useUIStore.getState()[action] as (...values: readonly unknown[]) => void;
   try {
-    run(...args);
+    void Promise.resolve(run(...args)).catch((error) => console.warn(`[context-window] ${action} failed`, error));
   } catch (error) {
     console.warn(`[context-window] ${action} failed`, error);
   }

@@ -1,4 +1,16 @@
 
+import { sanitizeRuntimeRequestHeaders } from './runtime-request-headers.mjs';
+
+export const windowCredentials = (config, defaults) => {
+  const inherit = !config?.relayHostId && !config?.explicitRuntime
+    && (config?.apiBaseUrl === undefined || config.apiBaseUrl === defaults.apiBaseUrl);
+  const token = inherit && config?.clientToken === undefined ? defaults.clientToken : config?.clientToken;
+  return {
+    clientToken: typeof token === 'string' ? token : '',
+    requestHeaders: sanitizeRuntimeRequestHeaders(config?.requestHeaders ?? (inherit ? defaults.requestHeaders : {})),
+  };
+};
+
 export const RUNTIME_CONFIG_SCRIPT_PATHNAME = '/__runtime-config.js';
 const PACKAGED_UI_ORIGIN = 'openchamber-ui://app';
 
@@ -53,4 +65,21 @@ export const isRuntimeConfigFrame = (frame) => {
   } catch {
     return false;
   }
+};
+
+export const readPackagedWindowRuntimeConfig = (frame, senderWindow, state, isServerServiceEnabled) => {
+  if (!isRuntimeConfigFrame(frame)) return null;
+  const windowConfig = senderWindow?.__ocRuntimeConfig;
+  return {
+    localOrigin: state.localOrigin || state.sidecarUrl || '',
+    apiBaseUrl: windowConfig?.apiBaseUrl || state.apiBaseUrl || state.sidecarUrl || '',
+    localServerStarted: Boolean(state.sidecarUrl),
+    clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
+    requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
+    runtimeKey: windowConfig?.runtimeKey || '',
+    explicitRuntime: windowConfig?.explicitRuntime === true,
+    relayHostId: windowConfig?.relayHostId || '',
+    bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
+    serverService: isServerServiceEnabled(),
+  };
 };

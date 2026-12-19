@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import type { FilePart } from '@/lib/opencode/model';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { userMarkdownCodeRanges } from '@/components/chat/message/parts/userTextPartContent';
 import {
+    attachmentCitationsOutsideCode,
     collectOpenableAttachmentNames,
     decodeDataUrlText,
     findAttachmentPart,
@@ -53,6 +55,10 @@ describe('what opening a sent attachment does', () => {
         expect(target.popup.image?.url).toBe(second.url);
         expect(target.popup.image?.gallery?.map((entry) => entry.filename)).toEqual(['image-1.png', 'image-2.png']);
         expect(target.popup.image?.index).toBe(1);
+
+        const copy = file({ mime: 'image/png', filename: 'copy-of-image-1.png', url: first.url });
+        const copied = resolveAttachmentOpenTarget(copy, [first, copy]);
+        expect(copied?.kind === 'popup' && copied.popup.image?.index).toBe(1);
     });
 
     test('a file attached by path opens that file, wherever its bytes were sent', () => {
@@ -156,4 +162,14 @@ describe('matching a citation to its attachment', () => {
         expect(decodeDataUrlText('data:text/plain;base64,aGk=')).toBe('hi');
         expect(decodeDataUrlText('https://example.com/x.txt')).toBeNull();
     });
+});
+
+test('only a matching fence closes code for plain attachment citations', () => {
+    const text = '````text\n~~~\n[note.txt]\n```\n[note.txt]\n````\n[note.txt]';
+    expect(attachmentCitationsOutsideCode(text, ['note.txt'], userMarkdownCodeRanges(text)).get('note.txt')).toEqual([false, false, true]);
+});
+
+test('inline, indented and unclosed code citations do not count as prose', () => {
+    const text = '`[note.txt]` and [note.txt]\n\n    [note.txt]\n\n~~~\n[note.txt]';
+    expect(attachmentCitationsOutsideCode(text, ['note.txt'], userMarkdownCodeRanges(text)).get('note.txt')).toEqual([false, true, false, false]);
 });

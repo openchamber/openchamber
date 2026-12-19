@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { orderVisibleRootSessions } from '@/lib/sessionListOrder';
@@ -230,10 +231,7 @@ export const CommandPalette: React.FC = () => {
   const overviewAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const commands = React.useMemo<CommandEntry[]>(() => {
     const list: CommandEntry[] = [
-      ...createCommands({ t, run, startSession: () => {
-        setSessionSwitcherOpen(false);
-        openNewSessionDraft();
-      } }),
+      ...createCommands({ t, run, startSession: () => guardGuestPageLeave(() => { setSessionSwitcherOpen(false); openNewSessionDraft(); }) }),
       {
         id: 'add-project',
         title: t('commandPalette.item.addProject'),
@@ -526,7 +524,7 @@ export const CommandPalette: React.FC = () => {
     if (hasCurrentSession) {
       for (const entry of guestSessionActions(guestActions)) {
         list.push({
-          id: `extension-action:${entry.guest.id}:${entry.action.id}`,
+          id: `extension-action:${entry.nodeId ?? 'local'}:${entry.guest.id}:${entry.action.id}`,
           secondary: true,
           title: entry.action.label,
           detail: entry.guest.name,
@@ -541,22 +539,22 @@ export const CommandPalette: React.FC = () => {
       const authenticatedAsset = getRuntimeUrlResolver().authenticatedAsset;
       const guestsById = new Map(guestGuests.map((guest) => [guest.id, guest]));
       for (const entry of guestCommands) {
-        const guestIcon = guestsById.get(entry.guestId)?.icon ?? '';
+        const guestIcon = entry.nodeId ? '' : guestsById.get(entry.guestId)?.icon ?? '';
         const title = `/${entry.command.name}`;
         list.push({
-          id: `extension-command:${entry.guestId}:${entry.command.name}`,
+          id: `extension-command:${entry.nodeId ?? 'local'}:${entry.guestId}:${entry.command.name}`,
           secondary: true,
           title,
           detail: entry.guestName,
           icon: <GuestIcon icon={resolveGuestIconName(guestIcon)} iconSrc={guestPackageIconSrc(entry.guestId, guestIcon, authenticatedAsset)} className="me-2 h-4 w-4" />,
           searchText: title,
           keywords: `${entry.guestName} ${entry.command.description ?? ''}`,
-          onSelect: run(() => {
+          onSelect: run(() => guardGuestPageLeave(() => {
             const ui = useUIStore.getState();
             ui.setSettingsDialogOpen(false);
             ui.closeMainSurfaces();
             useInputStore.getState().setPendingInputText(entry.command.name, 'slash-command');
-          }),
+          })),
         });
       }
     }
@@ -871,30 +869,21 @@ export const CommandPalette: React.FC = () => {
     return [...groups.map((g) => g.key), 'messages'];
   }, [hasQuery, scoredCommands, scoredSettings, scoredSessions, scoredArchivedSessions, scoredFiles, scoredProjects]);
 
-  const handleOpenMessage = React.useCallback(
-    (hit: MessageSearchHit) => {
-      close();
-      requestReasoningReveal(null);
-      void openSessionLink(hit.sessionId, hit.id);
-    },
-    [close],
-  );
+  const handleOpenMessage = React.useCallback((hit: MessageSearchHit) => {
+    close();
+    requestReasoningReveal(null);
+    void openSessionLink(hit.sessionId, hit.id);
+  }, [close]);
 
-  const handleOpenSession = React.useCallback(
-    (session: Session) => {
-      close();
-      setCurrentSession(session.id, resolveGlobalSessionDirectory(session));
-    },
-    [close, setCurrentSession],
-  );
+  const handleOpenSession = React.useCallback((session: Session) => {
+    close();
+    setCurrentSession(session.id, resolveGlobalSessionDirectory(session));
+  }, [close, setCurrentSession]);
 
-  const handleOpenArchivedSession = React.useCallback(
-    (session: Session) => {
-      close();
-      void openSessionLink(session.id, null);
-    },
-    [close],
-  );
+  const handleOpenArchivedSession = React.useCallback((session: Session) => {
+    close();
+    void openSessionLink(session.id, null);
+  }, [close]);
 
   const handleOpenFile = React.useCallback(
     async (filePath: string) => {
@@ -910,13 +899,10 @@ export const CommandPalette: React.FC = () => {
     [currentRoot, filesApi, openContextFile, close],
   );
 
-  const handleOpenProject = React.useCallback(
-    (projectId: string, projectPath: string) => {
-      close();
-      openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: projectPath });
-    },
-    [close, openNewSessionDraft],
-  );
+  const handleOpenProject = React.useCallback((projectId: string, projectPath: string) => {
+    close();
+    guardGuestPageLeave(() => openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: projectPath }));
+  }, [close, openNewSessionDraft]);
 
   const shortcut = React.useCallback(
     (actionId: ShortcutActionId) =>

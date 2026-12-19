@@ -12,6 +12,8 @@ in
 bun2nix.fetchBunDeps {
   inherit bunNix;
   overrides = bun2nix.patchedDependenciesToOverrides {
+    # Read patch keys from the manifest so each override uses the version
+    # resolved in bun.lock without maintaining a separate Nix pin.
     patchedDependencies = lib.mapAttrs (_: path: src + "/${path}") (
       (builtins.fromJSON (builtins.readFile (src + /package.json))).patchedDependencies or { }
     );

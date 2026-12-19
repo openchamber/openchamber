@@ -31,6 +31,18 @@ describe('custom provider config persistence', () => {
     fs.rmSync(projectDir, { recursive: true, force: true });
   });
 
+  test('discovery works without static models and switching to manual clears it', () => {
+    writeJson(path.join(projectDir, '.opencode', 'opencode.json'), {});
+    const base = { name: 'Gateway', settings: { baseURL: 'https://example.com/v1' }, env: ['GW_KEY'] };
+    const discovery = { format: 'openrouter', path: '/catalog' };
+    const save = (fields) => upsertProviderConfig('gateway', { ...base, ...fields }, projectDir, 'project');
+    const { path: file } = save({ discovery, models: {} });
+    expect(getProviderSources('gateway', projectDir).config.discovery).toEqual(discovery);
+    expect(() => save({ discovery: { format: 'openai', path: '//other.example' }, models: {} })).toThrow();
+    save({ discovery: null, models: { m: { name: 'My model' } } });
+    expect(readJson(file).providers.gateway.discovery).toBeUndefined();
+  });
+
   test('validateCustomProviderConfig rejects invalid endpoint and credentials shape', () => {
     expect(validateCustomProviderConfig('Bad Id', {
       name: 'X',

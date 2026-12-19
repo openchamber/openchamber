@@ -27,6 +27,7 @@ import {
   readUriAsAttachment,
   resolveUserPath,
   listDirectoryEntries,
+  listGitIgnored,
   normalizeFsPath,
   searchDirectory,
   resolveFileReadPath,
@@ -106,10 +107,12 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
     const fsResponse = await handleFsBridgeMessage(
       { id, type, payload },
       {
+        getOpenCodeConnection: () => ctx?.manager?.getDebugInfo(),
         resolveUserPath,
         listDirectoryEntries,
         normalizeFsPath,
         execGit,
+        listGitIgnored,
         searchDirectory,
         resolveFileReadPath,
         parseDroppedFileReference,

@@ -129,12 +129,6 @@
   },
   "corners": 0.75,
   "parts": {
-    "sidebar": {
-      "edge": {
-        "color": "#121214",
-        "width": 1
-      }
-    },
     "composer": {
       "background": "#1a1a1b"
     },
@@ -142,7 +136,6 @@
       "background": "#161617"
     },
     "sessionRow": {
-      "selectedBackground": "#c8c8cc1a",
       "selectedForeground": "#f7f8f8"
     }
   }

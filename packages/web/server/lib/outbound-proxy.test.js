@@ -43,6 +43,7 @@ describe('resolveOutboundProxyEnv', () => {
 it('scopes the saved proxy to eligible Bun requests and keeps the launch proxy', () => {
   const moduleUrl = new URL('./outbound-proxy.js', import.meta.url).href;
   const runtimeUrl = new URL('./outbound-proxy-runtime.js', import.meta.url).href;
+  const timeoutUrl = new URL('./shared/request-timeout.js', import.meta.url).href;
   const result = spawnSync(resolveBunExecutable(), ['--eval', `
     import http from 'node:http';
     import assert from 'node:assert/strict';
@@ -50,6 +51,7 @@ it('scopes the saved proxy to eligible Bun requests and keeps the launch proxy',
     import { networkInterfaces } from 'node:os';
     import { fetchWithOutboundProxy } from ${JSON.stringify(moduleUrl)};
     import { applyOutboundProxyAtStartup, applyOutboundProxySetting } from ${JSON.stringify(runtimeUrl)};
+    import { fetchWithRequestTimeout } from ${JSON.stringify(timeoutUrl)};
     const seen = [];
     const listen = async (name) => {
       const proxy = http.createServer((req, res) => { seen.push(name); res.end('proxy'); });
@@ -83,9 +85,17 @@ it('scopes the saved proxy to eligible Bun requests and keeps the launch proxy',
     await probe();
     assert.deepEqual(readChildProxyEnv(), launchProxyEnv);
     await probe(fetch);
+    const auditFetch = (input, init) => fetchWithRequestTimeout(fetch, input, init, 360_000);
+    await probe(auditFetch);
+    process.env.HTTP_PROXY = inherited.url;
+    process.env.NO_PROXY = '127.0.0.1';
+    assert.equal(await (await auditFetch('http://127.0.0.1:' + local.address().port, { signal: AbortSignal.timeout(2000) })).text(), 'direct');
+    delete process.env.HTTP_PROXY;
+    delete process.env.NO_PROXY;
 
     process.env.OPENCHAMBER_ENTERPRISE_MODE = '1';
     await probe();
+    await probe(auditFetch);
     delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
     await probe();
 
@@ -99,7 +109,7 @@ it('scopes the saved proxy to eligible Bun requests and keeps the launch proxy',
     assert.equal(await (await fetchWithOutboundProxy('http://127.0.0.1:' + local.address().port)).text(), 'direct');
     applyOutboundProxySetting('');
     await probe();
-    assert.deepEqual(seen, ['environment', 'settings', 'environment', 'environment', 'settings', 'direct', 'direct', 'environment']);
+    assert.deepEqual(seen, ['environment', 'settings', 'environment', 'environment', 'direct', 'environment', 'environment', 'settings', 'direct', 'direct', 'environment']);
     process.exit(0);
   `], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
   expect(result.status, result.error?.message ?? result.stderr).toBe(0);
@@ -108,10 +118,12 @@ it('scopes the saved proxy to eligible Bun requests and keeps the launch proxy',
 
 it('scopes the saved proxy to eligible Node requests and keeps the launch proxy for the rest', () => {
   const moduleUrl = new URL('./outbound-proxy.js', import.meta.url).href;
+  const timeoutUrl = new URL('./shared/request-timeout.js', import.meta.url).href;
   const result = spawnSync(process.execPath, ['--import', new URL('../../scripts/register-server-sources.mjs', import.meta.url).href, '--input-type=module', '--eval', `
     import http from 'node:http';
     import assert from 'node:assert/strict';
     import { applyOutboundProxyFromEnv, fetchWithOutboundProxy, setOutboundProxyUrl } from ${JSON.stringify(moduleUrl)};
+    import { fetchWithRequestTimeout } from ${JSON.stringify(timeoutUrl)};
     const seen = [];
     let held = null;
     const listen = async (name) => {
@@ -132,7 +144,13 @@ it('scopes the saved proxy to eligible Node requests and keeps the launch proxy 
     const configured = await listen('settings');
     const dead = await listen('dead');
     await new Promise((resolve) => dead.proxy.close(resolve));
+    const local = http.createServer((req, res) => { seen.push('direct'); res.end('direct'); });
+    await new Promise((resolve) => local.listen(0, '127.0.0.1', resolve));
+    const auditFetch = (input, init) => fetchWithRequestTimeout(fetch, input, init, 360_000);
+    const directAudit = () => auditFetch('http://127.0.0.1:' + local.address().port, { signal: AbortSignal.timeout(10_000) });
     for (const key of Object.keys(process.env)) if (/^(https?|all|no)_proxy$/i.test(key)) delete process.env[key];
+    assert.equal(await (await directAudit()).text(), 'direct');
+    process.env.HTTP_PROXY = inherited.url;
     process.env.HTTPS_PROXY = inherited.url;
     applyOutboundProxyFromEnv();
     const probe = (fetchImpl = fetchWithOutboundProxy) =>
@@ -147,16 +165,19 @@ it('scopes the saved proxy to eligible Node requests and keeps the launch proxy 
     // the request reached the proxy, and the wait below then never ended.
     const refuseHeld = await Promise.race([release, proxied.then(() => assert.fail('the proxied request ended before it reached the settings proxy'))]);
     await probe(fetch);
+    await probe(auditFetch);
+    assert.equal(await (await directAudit()).text(), 'direct');
     refuseHeld();
     await proxied;
     process.env.OPENCHAMBER_ENTERPRISE_MODE = '1';
     await probe();
+    await probe(auditFetch);
     delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
     setOutboundProxyUrl(dead.url);
     await assert.rejects(() => fetchWithOutboundProxy('https://upstream.invalid/', { signal: AbortSignal.timeout(10_000) }));
     setOutboundProxyUrl('');
     await probe();
-    assert.deepEqual(seen, ['environment', 'settings', 'settings', 'environment', 'environment', 'environment']);
+    assert.deepEqual(seen, ['direct', 'environment', 'settings', 'settings', 'environment', 'environment', 'direct', 'environment', 'environment', 'environment']);
     process.exit(0);
   `], { encoding: 'utf8', timeout: 25_000, windowsHide: true });
   expect(result.status, result.error?.message ?? result.stderr).toBe(0);

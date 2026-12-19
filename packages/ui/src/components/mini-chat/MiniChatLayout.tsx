@@ -57,7 +57,7 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const controlsAtEnd = usesFramelessChrome && !controlsAtStart;
   const macosHeaderSizeClass = hasMacTrafficLights
     ? macosMajor >= 26
-      ? 'h-11'
+      ? 'h-10 min-h-[40px]'
       : macosMajor <= 15
         ? 'h-14'
         : ''
@@ -217,9 +217,9 @@ export const MiniChatLayout: React.FC<MiniChatLayoutProps> = ({ mode, autoOpenDr
 
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-foreground">
-      <ThemeBackdrop />
       <MiniChatHeader mode={mode} />
-      <main className="relative min-h-0 flex-1">
+      <main className="relative min-h-0 flex-1 overflow-clip">
+        {!unavailable && <ThemeBackdrop />}
         {unavailable ? (
           <div className="flex h-full items-center justify-center px-6 text-center typography-ui-label text-muted-foreground">
             <div className="max-w-sm rounded-lg border border-[var(--interactive-border)] bg-[var(--surface-elevated)] px-4 py-3">

@@ -2,3 +2,4 @@
 "SHORTCUT_NEW_SESSION_TITLE" = "Yeni oturum";
 "SHORTCUT_WAITING_TITLE" = "Beni bekleyenler";
 "SHORTCUT_DICTATE_TITLE" = "Dikte";
+"NSMicrophoneUsageDescription" = "OpenChamber dikte ve sesli sohbetler için mikrofonu kullanır. Ekranı kilitlediğinizde sohbet devam eder.";

@@ -8,7 +8,8 @@ import { selectAutoReady, useRoutingStore } from '@/stores/useRoutingStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { type ModelRef } from '@/lib/settings/parsers';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
-import { nodeIdOfLocation } from '@/lib/locations/location';
+import { isUpstreamKey, nodeIdOfLocation, upstreamRootDirectory } from '@/lib/locations/location';
+import { sharesModelCatalog } from '@/lib/locations/traits';
 import { isAgentHidden } from '../useAgentsStore';
 
 const FALLBACK_PROVIDER_ID = "opencode";
@@ -263,12 +264,19 @@ export const resolveProviderModelSelection = ({
 type FallbackModelPrefs = {
     hiddenModels: readonly ModelRef[];
     lastSelectedModel: string | undefined;
+    lastPickedHere: boolean;
     settingsDefaultsLoaded: boolean;
 };
 
-export const readFallbackModelPrefs = (settingsDefaultsLoaded: boolean): FallbackModelPrefs => {
-    const { hiddenModels, lastSelectedModel } = useUIStore.getState();
-    return { hiddenModels, lastSelectedModel, settingsDefaultsLoaded };
+export const readFallbackModelPrefs = (settingsDefaultsLoaded: boolean, directory: string | null): FallbackModelPrefs => {
+    const { hiddenModels, lastSelectedModel, lastSelectedModelOrigin: origin } = useUIStore.getState();
+    const pickedOn = origin && origin.model === lastSelectedModel && isUpstreamKey(origin.upstream) ? origin.upstream : 'host';
+    return {
+        hiddenModels,
+        lastSelectedModel,
+        lastPickedHere: sharesModelCatalog(upstreamRootDirectory(pickedOn), directory),
+        settingsDefaultsLoaded,
+    };
 };
 
 const isModelHidden = (hiddenModels: readonly ModelRef[], providerId: string, modelId: string): boolean => hiddenModels.some(
@@ -276,7 +284,7 @@ const isModelHidden = (hiddenModels: readonly ModelRef[], providerId: string, mo
 );
 
 const resolveLastSelectedModel = (
-    { hiddenModels, lastSelectedModel, settingsDefaultsLoaded }: FallbackModelPrefs,
+    { hiddenModels, lastSelectedModel, lastPickedHere, settingsDefaultsLoaded }: FallbackModelPrefs,
     providers: ProviderWithModelList[],
     catalogLoaded: boolean,
 ): { providerId: string; modelId: string } | null => {
@@ -285,18 +293,19 @@ const resolveLastSelectedModel = (
     if (isModelHidden(hiddenModels, parsed.providerId, parsed.modelId)) return null;
     if (isStaleAutoSelection(settingsDefaultsLoaded, parsed.providerId, parsed.modelId)) return null;
     if (isReplaceableChoice(providers, catalogLoaded, parsed.providerId, parsed.modelId)) return null;
+    if (!lastPickedHere && !hasProviderModel(providers, parsed.providerId, parsed.modelId)) return null;
     return parsed;
 };
 
 const firstNamedChoice = (
     candidates: ConfiguredDefault[],
-    { hiddenModels, lastSelectedModel, settingsDefaultsLoaded }: FallbackModelPrefs,
+    { hiddenModels, lastSelectedModel, lastPickedHere, settingsDefaultsLoaded }: FallbackModelPrefs,
 ): { providerId: string; modelId: string } | null => {
     for (const { model } of candidates) {
         const parsed = model ? parseModelString(model) : null;
         if (parsed && !isStaleAutoSelection(settingsDefaultsLoaded, parsed.providerId, parsed.modelId)) return parsed;
     }
-    const lastPick = lastSelectedModel ? parseModelString(lastSelectedModel) : null;
+    const lastPick = lastSelectedModel && lastPickedHere ? parseModelString(lastSelectedModel) : null;
     const standing = lastPick && !isModelHidden(hiddenModels, lastPick.providerId, lastPick.modelId)
         && !isStaleAutoSelection(settingsDefaultsLoaded, lastPick.providerId, lastPick.modelId);
     return standing ? lastPick : null;

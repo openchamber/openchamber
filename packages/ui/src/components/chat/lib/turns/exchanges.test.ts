@@ -3,10 +3,12 @@ import { describe, expect, test } from 'bun:test';
 import type { AssistantMessage, Message, Part } from '@/lib/opencode/model';
 import { unwrapBackgroundResult } from '@/lib/opencode/background-result';
 import { keepCommandSubagentReports } from '@/lib/opencode/subagent-run';
+import { leadConversation, leadPublications } from '@/lib/leadConversation';
+import { attachSyntheticContext } from '../attachSyntheticContext';
 import { shellCommandOf } from '../../message/shellCommandOf';
 import { planExchanges } from './exchanges';
 import { projectTurnRecords } from './projectTurnRecords';
-import type { TimelineEntry } from './timelineEntries';
+import { wakeReplierOf, type TimelineEntry } from './timelineEntries';
 import { buildTimelineRows, type TimelineRowsOptions } from './timelineRows';
 import type { ChatMessageEntry } from './types';
 
@@ -42,6 +44,28 @@ const entriesOf = (messages: ChatMessageEntry[]): TimelineEntry[] => {
 const supersededIds = (messages: ChatMessageEntry[]) => [...planExchanges(entriesOf(messages), false).superseded.keys()];
 
 describe('which replies a newer one replaces', () => {
+    test('a published lead answer stands alone between human turns and keeps its own text and actions', () => {
+        const final = answer('final', 'stop', [
+            { type: 'reasoning', id: 'why', sessionID: 's', messageID: 'final', time: { start: 1 }, text: 'private' },
+            text('final', 'Released'),
+        ]);
+        const pending = answer('pending');
+        if (pending.info.role === 'assistant') delete pending.info.time.completed;
+        const records = [
+            user('first'), answer('direct'), report('r1'), answer('hidden'), report('r2'), answer('step', 'tool-calls'),
+            final, report('r3'), answer('cancelled', 'error'), pending, user('next'), answer('reply'),
+        ];
+        const published = leadPublications({ openchamber: { leadPublished: { final: true, step: true, cancelled: true, pending: true } } });
+        const project = (ids?: typeof published) => attachSyntheticContext(leadConversation(records, ids).messages);
+        expect(project().map(({ info }) => info.id)).toEqual(['first', 'direct', 'next', 'reply']);
+        const messages = project(published);
+        const { turns } = projectTurnRecords(messages);
+        expect(turns.map((turn) => turn.assistantMessageIds)).toEqual([['direct'], ['final'], ['reply']]);
+        expect(turns[1].assistantMessages[0].parts).toEqual([text('final', 'Released')]);
+        expect(wakeReplierOf(turns[1], false)).toBeUndefined();
+        expect(supersededIds(messages)).toEqual([]);
+        expect(final.parts).toHaveLength(2);
+    });
     test('only the newest finished answer of an exchange stays, the direct answer included', () => {
         expect(supersededIds([user('u'), answer('a1'), report('r1'), answer('a2'), report('r2'), answer('a3')])).toEqual(['u', 'r1']);
     });

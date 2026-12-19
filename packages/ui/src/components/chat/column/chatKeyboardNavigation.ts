@@ -97,7 +97,7 @@ export const useChatKeyboardNavigation = ({
                 return;
             }
 
-            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+            if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
                 return;
             }
 
@@ -115,13 +115,14 @@ export const useChatKeyboardNavigation = ({
             }
 
             event.preventDefault();
+            event.stopPropagation();
             const offset = event.key === 'ArrowUp' ? -1 : 1;
             void navigation.scrollByTurnOffset(offset, { resumePastEnd: false });
         };
 
-        window.addEventListener('keydown', handleChatTurnKeyDown);
+        document.addEventListener('keydown', handleChatTurnKeyDown);
         return () => {
-            window.removeEventListener('keydown', handleChatTurnKeyDown);
+            document.removeEventListener('keydown', handleChatTurnKeyDown);
         };
     }, [currentSessionId, isDesktopExpandedInput, navigation, scrollRef]);
 };

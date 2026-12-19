@@ -69,6 +69,19 @@ Możesz też wkleić obraz albo przeciągnąć plik wprost na pole czatu. Niezal
 
 Przy plikach Word, PowerPoint, Excel i OpenDocument (docx, pptx, xlsx, odt, odp, ods), które upuszczasz, wklejasz lub wybierasz, OpenChamber pyta, co z nimi zrobić. **Załącz bez zmian** umieszcza oryginał tam, gdzie działa OpenCode, i podaje do niego ścieżkę, aby agent otworzył go własnymi narzędziami. **Przekształć na tekst** wysyła wyodrębniony tekst. Stały wybór ustawisz w **Settings → Chat**, w sekcji **Dokumenty Office**. Plik przeciągnięty z panelu Files lub wspomniany przez `@` działa jak dotąd.
 
+## Wklejanie sformatowanego tekstu
+
+Skopiuj sformatowany tekst, na przykład z Worda, Outlooka, Dokumentów Google albo ze strony internetowej, i wklej go w pole czatu. OpenChamber zachowuje formatowanie jako Markdown (zwykły tekst z prostymi znacznikami), więc agent widzi, co wyróżniono: pogrubienie, kursywę, linki, nagłówki, listy i bloki kodu. Długie wklejenie, które pole czatu proponuje załączyć jako plik, zachowuje ten sam Markdown.
+
+Niektóre wklejenia pozostają zwykłym tekstem: kod skopiowany z edytora lub terminala, komórki arkusza kalkulacyjnego i wszystko, co skopiowano z czatu OpenChamber. W trybie powłoki (wiadomość zaczynająca się od `!`) wklejenie jest zawsze zwykłym tekstem.
+
+Aby wkleić tylko zwykły tekst:
+
+- W przeglądarce naciśnij **Ctrl+Shift+V** w Windows i Linuksie albo **Cmd+Option+Shift+V** w macOS (**Cmd+Shift+V** w Firefoksie).
+- W aplikacji desktopowej naciśnij **Ctrl+Shift+V** w Windows i Linuksie. W każdym systemie możesz kliknąć pole czatu prawym przyciskiem myszy i wybrać **Wklej i dostosuj styl**.
+
+OpenChamber nie dodaje własnego wklejania zwykłego tekstu w rozszerzeniu VS Code ani w aplikacjach na telefon.
+
 ## Uruchamianie polecenia powłoki
 
 Zacznij wiadomość od `!`, a OpenChamber uruchomi ją jako polecenie powłoki i nic nie wyśle do agenta. Naciśnij **Esc** albo usuwaj tekst do pustego pola, aby opuścić tryb powłoki.

@@ -25,10 +25,11 @@ const createApp = async (agentsOff = async () => false) => {
   const outbox = createDispatchOutboxStore({ dataDir });
   const writeSlotSetting = vi.fn(async () => undefined);
   const app = express();
-  registerHubAgentGate(app, agentsOff);
+  registerHubAgentGate(app, agentsOff, express);
   registerNodeSelfRoutes(app, {
     readStatus: async () => ({ slots: { total: 2, busy: 0, free: 2 } }),
     readProjects: async () => [],
+    readSidebar: async () => ({ sections: [], hiddenSections: [] }),
     isActiveClientToken: async () => true,
     hubOf,
     agentsOff,
@@ -165,6 +166,17 @@ describe('a hub whose agents the owner of this machine turned off', () => {
     }
     expect(execute).not.toHaveBeenCalled();
     expect(sessions.readUsage).not.toHaveBeenCalled();
+    const leadAction = (route, action) => request(app).post(route).set('authorization', 'Bearer oc_client_a')
+      .send({ action, input: { sessionId: 'ses_lead' } });
+    for (const action of ['lead.overview', 'lead.readBrief', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar']) {
+      await leadAction('/API/OpenChamber/Control/', action).expect(200);
+    }
+    await leadAction('/api/openchamber/control', 'lead.handover').expect(403);
+    await leadAction('/api/openchamber/control', 'lead.digest').expect(403);
+    await leadAction('/api/openchamber/node/agent-action', 'lead.answer').expect(403);
+    expect(execute.mock.calls.map(([action]) => action)).toEqual([
+      'lead.overview', 'lead.readBrief', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar',
+    ]);
     await request(app).get('/api/openchamber/node/status').set('authorization', 'Bearer oc_client_a').expect(200);
     await request(app).get('/api/openchamber/node/projects').set('authorization', 'Bearer oc_client_a').expect(200);
     expect(await statusesOf('Bearer oc_client_b')).toEqual([200]);

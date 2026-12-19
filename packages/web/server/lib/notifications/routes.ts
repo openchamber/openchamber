@@ -280,7 +280,8 @@ export const registerNotificationRoutes = (app: {
     const platform = isString(body.platform) ? body.platform : undefined;
     const trimmedClientId = isString(body.clientId) ? body.clientId.trim() : '';
     const clientId = trimmedClientId.length >= 1 && trimmedClientId.length <= 128 ? trimmedClientId : undefined;
-    updateUiVisibility(uiToken, body.visible === true, platform, clientId);
+    const desktopActive = body.desktopActive === true || body.desktopActive === false ? body.desktopActive : undefined;
+    updateUiVisibility(uiToken, body.visible === true, platform, clientId, desktopActive);
     return res.json({ ok: true });
   });
 

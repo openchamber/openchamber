@@ -10,6 +10,11 @@ turn projection and scroll-follow policy.
 
 ## Invariants
 
+- A sent non-image attachment keeps its tile unless the same file has a
+  visible prose chip that opens it. Both bodies check the rendered chip
+  against the text clamp and the sticky header's scroll cutoff. If a focused
+  tile is replaced, its chip takes focus. Later files with the same name keep
+  their tiles because the chip opens the first matching file.
 - A dispatched session's transcript row shows the status its child reported, which describes where the work stands; if the child made no report, the row shows how the turn ended.
 - Quote highlights use the CSS Custom Highlight API without modifying rendered
   Markdown. Each column publishes and removes only its own marks; named browser
@@ -86,13 +91,10 @@ turn projection and scroll-follow policy.
   large inline image strings in V8 during session switches.
 - A note to a saved copy ("File saved on disk: [name](path)", from
   `savedFileNoteText`) is dropped from display when the same message carries a
-  file of that name, so audio, video or an image saved as a copy shows once
-  and its citation opens nothing rather than the note. A path note that stands
-  in for its file stays. A note is a `text/plain` data URL; a file mentioned by
-  path is also `text/plain` until OpenCode reads it, but its URL is `file://`,
-  so it counts as the carried file. Only `text/plain` data URLs whose name
-  matches a carried file are decoded, so large inline attachments are never
-  read.
+  file of that name. A path note that stands in for its file stays. Both a text
+  upload and its note have type `text/plain`. Check the path marker or the
+  short prefix OpenCode retains before decoding a matching note, so the chat
+  shows the text upload once and skips decoding its full contents.
 - Message comparison includes assistant error identity, tool output, synthetic
   shell-action state, pending inbox state and compaction summaries, so
   error-only, delivery-only and streamed changes reach memoized rows.
@@ -111,18 +113,88 @@ turn projection and scroll-follow policy.
   bubble however long the inbox holds it: `pending` alone never changes it.
 - Image preview measurements belong to their URL. An effect-based reset can
   race the load event of a cached image and leave the viewer incorrectly sized.
-- The image viewer never upscales a picture past its natural size. The column
-  keeps a minimum width so the title, download and close controls stay usable
-  beside a small picture, while the picture itself keeps its natural size. A
-  click beside a small picture dismisses the viewer; a click in the gap
-  between the header and the picture does not, because that gap is the
-  header's padding.
+- The picture viewer has two faces over one gallery session.
+  `ToolOutputDialog` owns the "preview open" flag and the gallery
+  (`useImagePreviewGallery`: a copy frozen at open, the selected occurrence by
+  index, natural sizes per URL, loaded bytes per occurrence, Download and
+  Share) and renders `ImagePreviewCard` on the tablet layout and wider, and
+  `ImagePreviewPhone` below it. The zoom is kept per occurrence, so a layout
+  flip while open keeps the picture and its zoom; another occurrence or a
+  reopened viewer starts at fit. Openers pass the occurrence they opened, never
+  a URL, because one gallery can hold the same picture twice.
+- At fit a picture never grows past its natural size, in both viewers (#7870).
+  The zoom range runs from fit to 8 × fit or 100%, whichever is larger, so a
+  full-page screenshot reaches its real size; the math is in
+  `imageViewerMath.ts` with its tests.
+- In the card, the title row is as wide as the full zoomed frame whenever the
+  picture can zoom, so −, + and Fit stay under the pointer when the card grows;
+  the percent and Fit drop out when the row is too narrow
+  (`imagePreviewLayout.ts`). The backdrop closes only on a completed,
+  stationary click or tap on it, never on press, so a pinch or drag that starts
+  beside a thin picture zooms instead of closing, and a drag that ends over the
+  backdrop does not close.
+- On the phone a tap never closes the viewer: it hides and shows the bar and
+  the strip together. Each new opening shows the controls again, even when the
+  previous one closed with them hidden. The picture fits and pans between the
+  measured bar and strip heights, including the safe-area padding those bars
+  reserve, and takes the full frame while they are hidden. A neighbouring
+  page uses the same fitted geometry, including the offset between the bars, so
+  selecting it does not jump. When the available frame grows, a zoom that falls
+  below the new fit normalizes back to fit while a real zoom keeps its scale
+  within the new range and pan bounds. Paging works only at
+  fit, stops at both ends and mirrors
+  in a right-to-left language; while zoomed a sideways move pans. Swipe down
+  closes only from fit. In both viewers the finger left on the screen after a
+  pinch pans a zoomed picture and never pages, closes or counts as a tap.
+  While the system share sheet is open, touches on the viewer are ignored:
+  on iOS the tap that closes the sheet also reaches the page.
+- Gestures write the transform straight to the picture through `ImageStage`
+  (`imageViewerStage.ts`) and write React state once when the gesture ends; a
+  wheel gesture ends after a quiet interval. Spring-backs and releases run as
+  sampled keyframes with linear easing, because CSS `linear()` easing runs on
+  the main thread in iOS WebKit, and reduced motion skips them.
+- `usePreviewDismissLayer` is the only Escape owner while the viewer is open.
+  One physical press does one thing (key repeat is ignored); on a zoomed
+  picture the first Escape or Back returns to fit and shows a hidden bar again.
+  Back returns to fit; a deep link or notification that navigates away
+  dismisses the viewer outright (`registerBackLayer(close, dismiss)`).
+- In the desktop app, ⌘W and the menu's zoom commands reach the open viewer
+  first (`registerCloseTabTarget` at priority 2, `lib/zoomCommands.ts`), so
+  they zoom the picture and leave the app's text size alone. The theme
+  provider asks the zoom registry before applying a zoom, because window
+  listeners run in registration order and the provider's comes first. In a
+  browser the viewer's own key handler takes the user's zoom bindings and
+  stops them there: VS Code forwards every key from a webview to its window,
+  even one already handled, so ⌘= would otherwise zoom VS Code as well.
+- A protected picture (an address carrying an access key) reaches the picture
+  element only as bytes its opener loaded, never as the keyed address, so the
+  system's long-press menu, Download and Share can never hand the key out. A
+  picture over 50 MB or 100 megapixels shows a "too large to preview" state
+  instead of being decoded, with Download where the viewer holds the bytes. A
+  protected picture is read only up to that limit (`AssetTooLargeError`), so
+  it gets the same state without Download, never a Retry that would fail the
+  same way, and its thumbnail shows the image icon like a failed one.
+- The thumbnail strip draws each thumbnail once into a small bitmap, at most
+  three decoding at a time, and drops it when it scrolls far off, so a long
+  gallery never keeps full-size decodes. The strip is one tab stop; arrows,
+  Home and End move along it.
+- File names go through `pictureDisplayName` everywhere they show or are
+  saved: bidi overrides and control characters removed, cut at 120
+  characters, and a missing name or an address becomes "Image N".
+- A checkerboard (`.oc-checkerboard`) sits under the picture box and each
+  thumbnail, so transparent black and white artwork both stay visible.
 - A quote popover's shadow belongs to the outer box that hugs its card. Keeping
   it off the backdrop-filter element preserves the card's matching radius.
-- Image downloads read an owner-supplied loader or an inline data/object URL.
-  The viewer does not fetch arbitrary remote or runtime asset URLs, and VS Code
-  offers no download. Export geometry and runtime save contracts are documented
-  in [message parts](parts/DOCUMENTATION.md#turn-footer-copy-and-image).
+- Download and Share in the viewer use the bytes the viewer shows, read from
+  an owner-supplied loader or an inline data/object URL; the viewer does not
+  fetch arbitrary remote or runtime asset URLs. `lib/pictureActions.ts` decides
+  both per runtime: the native apps save to Photos or the Gallery through
+  `lib/nativePictureSave.ts` and share through the system sheet, a phone or
+  tablet browser downloads and shares where it can share files, a computer
+  downloads only, VS Code offers neither. The native save contract is in
+  [the mobile package](../../../../../mobile/DOCUMENTATION.md). Export geometry
+  and the other save callers are documented in
+  [message parts](parts/DOCUMENTATION.md#turn-footer-copy-and-image).
 - Inline prompt image tiles and their full-size previews give `StatusImage`
   the image Blob. Each mounted image owns its object URL. The stable part
   identity is used for navigation and gallery selection, never for fetching.
@@ -151,9 +223,34 @@ side on its own.
 
 A Mermaid source URL can name the UI origin, the active remote server or an external host. `runtimeFetch` owns that distinction so active-server reads retain authentication even when the UI has another origin; external URLs keep their destination without runtime credentials. Inline data/blob image reads use `fetchBypassingRuntimeBridge`.
 
-### Why the image viewer keeps its column wider than a small picture
+### Why the card's title row spans the zoomed frame
 
-The Files preview never upscales, and a 64×64 image blown up to the viewport reads as blurry. Capping the picture alone would collapse the title, download and close row to the picture's width, so `imagePreviewLayout.ts` keeps the column at a 240 px minimum while the picture stays at its natural size and centres in it. Only the header and the picture take pointer events, so a click beside a small picture still reaches the backdrop and closes the viewer. The space between header and picture is the header's bottom padding, not a flex gap, so a click there lands on the header and keeps the viewer open, as it did before the column became click-through. Sizing the picture box to the column with `object-contain` would paint the same pixels but reserve a viewport-tall frame under the header for a 24 px badge.
+The Files preview never upscales, and a 64×64 image blown up to the viewport reads as blurry (#7870), so a small picture keeps its natural size. Its title row could not shrink to the picture's width without losing its controls, and once zoom arrived the row had a second job: the card grows to the full frame as soon as a zoom starts, and a row that widened with it would move −, + and Fit out from under the pointer between two presses. So the row takes the full frame's width from the start, and the maintainer chose that the row stays put and the frame grows downward to the strip. The price is a small icon under a wide title row. Only the title row and the frame take pointer events, so a click beside a small picture still reaches the backdrop.
+
+### Why the phone fits between measured chrome and resets its hidden controls
+
+The phone bars draw over the full-screen frame and include the device safe-area
+padding, and the header height can change with the app's header token. Constant
+56/64px insets left the picture's top and bottom edges under a bar on a tall
+image, in fit as well as while panning. The phone now measures the rendered bar
+and strip, fits the picture between them, and clamps 1:1, double tap and pan by
+the same insets. Neighbouring pages are drawn with the active page's fitted
+transform instead of their own `object-contain` box, which kept them full
+screen until selection replaced them with the fitted page. Hiding the bars
+gives the picture the whole frame. A zoom below the new fit becomes fit again
+so the next double tap zooms in, while any larger zoom is clamped to the new
+range maximum and its offsets scale with it before the pan clamp. The hidden
+state lives in the viewer component,
+which callers keep mounted between openings, so opening the dialog again resets
+it to show the controls.
+
+### Why the phone shows the picture full screen and a tap never closes it
+
+The card wasted most of a phone screen and its round arrows covered the picture's edges, where a pan starts. Full screen leaves a lot of empty space around a small picture, where a stray tap closing the viewer would lose the user's place, so the tap toggles the bar and the strip instead, and closing has its own ways: the close button, swipe down, Back and Escape. The single tap waits out a possible double tap, so the bar reacts about a quarter of a second late.
+
+### Why the system's long-press menu stays on over the picture
+
+On a phone people save and share a picture with a long press. The viewer leaves `-webkit-touch-callout` alone on the picture and keeps the global touch rules off it; a long press that the system turns into its menu cancels the pan or swipe in progress, through the `touchcancel` it sends. This is safe only because protected pictures are shown from loaded bytes. Android's WebView shows no such menu, so in the Android app Download and Share are the way.
 
 ### Why selection overlays use text rectangles and not whole Range boxes
 

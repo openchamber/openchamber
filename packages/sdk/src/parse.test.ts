@@ -221,6 +221,21 @@ describe('parseManifest', () => {
     }
   });
 
+  test('accepts notify in capabilities and keeps it in the requested list', () => {
+    const result = parseManifest({
+      apiVersion: 1,
+      contributes: {
+        panel: validBlock.contributes.panel,
+        capabilities: ['notify'],
+      },
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.manifest.contributes.capabilities).toEqual(['notify']);
+      expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual(['notify']);
+    }
+  });
+
   test('rejects filesystem patterns that are relative, escape, or are empty', () => {
     const attempt = (filesystem: unknown) => parseManifest({
       apiVersion: 1,
@@ -1890,13 +1905,14 @@ describe('contributes.sessionEvents', () => {
 describe('contributes.waits', () => {
   const pageless = { id: 'wait-kit', name: 'Wait Kit', icon: 'timer' };
   const service = { entry: 'service/main.js', runtime: 'host' };
-  const timer = { id: 'timer', title: 'Timer', description: 'Wakes the session after some seconds', params: { seconds: { type: 'number', required: true } }, interval: 10_000 };
+  const timer = { id: 'timer', title: 'Timer', description: 'Wakes the session after some seconds', params: { seconds: { type: 'number', required: true } }, interval: 10_000, stop: true };
   const parse = <T,>(contributes: T) => parseManifestJson(JSON.stringify({ apiVersion: OPENCHAMBER_SDK_API_VERSION, contributes }));
 
   test('a service-only package may declare waits and asks for wake', () => {
     const result = parse({ panel: pageless, service, waits: [timer, { id: 'url-ready', title: 'URL ready', description: 'Wakes when a URL answers' }] });
     if (!result.ok) throw new Error(result.message);
     expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual(['service', 'wake']);
+    expect(result.manifest.contributes.waits?.[0]).toMatchObject({ stop: true });
     expect(toPublicWaits(result.manifest.contributes.waits!)).toEqual([
       { id: 'timer', title: 'Timer', description: 'Wakes the session after some seconds', params: { seconds: { type: 'number', required: true } }, interval: 10_000 },
       { id: 'url-ready', title: 'URL ready', description: 'Wakes when a URL answers', params: {}, interval: WAIT_CHECK_INTERVAL_DEFAULT },
@@ -1918,6 +1934,7 @@ describe('contributes.waits', () => {
       [{ ...timer, params: { 'two words': { type: 'string' } } }],
       [{ ...timer, params: Object.fromEntries(Array.from({ length: 9 }, (_, index) => [`p${index}`, { type: 'string' }])) }],
       [{ ...timer, schedule: 'daily' }],
+      [{ ...timer, stop: false }],
     ];
     for (const waits of invalid) {
       expect(parse({ panel: pageless, service, waits })).toMatchObject({ ok: false, code: 'invalid-waits' });
@@ -2213,6 +2230,16 @@ describe('contributes.blocks', () => {
 
   test('a block is a frame of its own, so a package needs no panel for it', () => {
     expect(parse([block]).ok).toBe(true);
+  });
+
+  test('JSON arguments opt in by name without changing argument order', () => {
+    const declared = { ...block, args: ['key', 'spec'], jsonArgs: ['spec'] };
+    const accepted = parse([declared]);
+    if (!accepted.ok) throw new Error(accepted.message);
+    expect(accepted.manifest.contributes.blocks).toEqual([declared]);
+    for (const jsonArgs of [['missing'], ['spec', 'spec'], 'spec']) {
+      expect(parse([{ ...declared, jsonArgs }])).toMatchObject({ ok: false, code: 'invalid-blocks' });
+    }
   });
 
   test('refuses a name an agent could not write, and repeated names or arguments', () => {

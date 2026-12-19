@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { createLibrary, createParser, defineComponent, evaluateRoot, tokenize, type ElementNode, type OpenUIError, type ParseResult } from '@openuidev/lang-core';
+import type { GuestBlockContribution } from '@openchamber/sdk';
+import { isRecord } from '@/lib/utils';
 import { STRAY_QUOTE_ERROR, escapeStrayQuotes } from './strayQuote';
 import { DANGLING_CALL_ERROR, closeDanglingCalls } from './danglingCall';
+import { protectLiteralExtensionArgs } from './literalExtensionArgs';
 
 
 export const tones = ['neutral', 'info', 'success', 'warning', 'error'] as const;
@@ -9,6 +12,7 @@ const tone = z.enum(tones);
 const json = z.json();
 export type BlockValue = z.infer<typeof json>;
 const nodes = z.array(json);
+const history = z.array(z.number().nullable()).min(1);
 
 const choiceOptionObject = z.object({ label: z.string(), description: z.string().optional() });
 export const choiceOption = z.union([
@@ -30,20 +34,32 @@ export const blockProps = {
   }),
   Table: z.object({
     columns: z.array(z.string()),
-    rows: z.array(z.array(z.union([z.string(), z.number()]))),
+    rows: z.array(z.array(z.union([z.string(), z.number(), history]))),
   }),
   Steps: z.object({
     items: z.array(z.object({
       title: z.string(),
       markdown: z.string().optional(),
       status: z.enum(['done', 'current', 'todo', 'blocked']).optional(),
+      duration: z.string().optional(),
     })),
     direction: z.enum(['column', 'row']).optional(),
   }),
   BarChart: z.object({ labels: z.array(z.string()), series: nodes, unit: z.string().optional(), whole: z.boolean().optional() }),
   LineChart: z.object({ labels: z.array(z.string()), series: nodes, unit: z.string().optional() }),
+  Heatmap: z.object({ labels: z.array(z.string()).min(1), series: nodes.min(1), unit: z.string().optional() }),
+  Waterfall: z.object({
+    startLabel: z.string(), start: z.number(),
+    changes: z.array(z.object({ label: z.string(), delta: z.number() })).min(1),
+    endLabel: z.string(), unit: z.string().optional(),
+  }),
+  Gantt: z.object({
+    tasks: z.array(z.object({ label: z.string(), start: z.number(), end: z.number() })
+      .refine((task) => task.end >= task.start)).min(1),
+    unit: z.string().optional(),
+  }),
   Series: z.object({ name: z.string(), values: z.array(z.number().nullable()) }),
-  Stat: z.object({ label: z.string(), value: z.union([z.string(), z.number()]), delta: z.string().optional(), tone: tone.optional() }),
+  Stat: z.object({ label: z.string(), value: z.union([z.string(), z.number()]), delta: z.string().optional(), tone: tone.optional(), history: history.optional() }),
   Progress: z.object({ label: z.string(), value: z.number(), max: z.number().positive().optional() }),
   Choice: z.object({
     name: z.string(),
@@ -94,8 +110,8 @@ const Text = defineComponent({ name: 'Text', description: '', props: blockProps.
 const Badge = defineComponent({ name: 'Badge', description: '', props: blockProps.Badge, component: null });
 const Callout = defineComponent({ name: 'Callout', description: '', props: blockProps.Callout, component: null });
 const KeyValue = defineComponent({ name: 'KeyValue', description: '', props: blockProps.KeyValue, component: null });
-const Table = defineComponent({ name: 'Table', description: '', props: blockProps.Table, component: null });
-const Stat = defineComponent({ name: 'Stat', description: 'a key number; delta like "+12%"', props: blockProps.Stat, component: null });
+const Table = defineComponent({ name: 'Table', description: 'a numeric array in a cell draws a sparkline', props: blockProps.Table, component: null });
+const Stat = defineComponent({ name: 'Stat', description: 'delta like "+12%"; history draws a sparkline, only use measured values', props: blockProps.Stat, component: null });
 const Progress = defineComponent({ name: 'Progress', description: 'max defaults to 100', props: blockProps.Progress, component: null });
 const Steps = defineComponent({
   name: 'Steps',
@@ -106,7 +122,7 @@ const Steps = defineComponent({
 const Series = defineComponent({ name: 'Series', description: 'one value per label; null = no data', props: blockProps.Series, component: null });
 const BarChart = defineComponent({
   name: 'BarChart',
-  description: 'categories, not time; whole: one series of parts adding up to a whole, shows the total and shares',
+  description: 'categories; whole: one series of parts with total and shares (donut for a few distinct parts). Give the unit once',
   props: blockProps.BarChart.extend({ series: z.array(Series.ref) }),
   component: null,
 });
@@ -115,6 +131,18 @@ const LineChart = defineComponent({
   description: 'values over time; one series draws as an area',
   props: blockProps.LineChart.extend({ series: z.array(Series.ref) }),
   component: null,
+});
+const Heatmap = defineComponent({
+  name: 'Heatmap', description: 'labels are columns, each Series is a row; null leaves a gap',
+  props: blockProps.Heatmap.extend({ series: z.array(Series.ref) }), component: null,
+});
+const Waterfall = defineComponent({
+  name: 'Waterfall', description: 'signed changes from start; the final total is calculated',
+  props: blockProps.Waterfall, component: null,
+});
+const Gantt = defineComponent({
+  name: 'Gantt', description: 'parallel tasks, numeric start and end offsets from the same origin',
+  props: blockProps.Gantt, component: null,
 });
 
 const Choice = defineComponent({
@@ -150,6 +178,7 @@ const Button = defineComponent({
 
 const leaf = z.union([
   Text.ref, Badge.ref, Callout.ref, KeyValue.ref, Table.ref, Steps.ref, BarChart.ref, LineChart.ref,
+  Heatmap.ref, Waterfall.ref, Gantt.ref,
   Stat.ref, Progress.ref, Choice.ref, Input.ref, DateInput.ref, Slider.ref, Button.ref,
 ]);
 
@@ -193,7 +222,7 @@ const Stack = defineComponent({
 
 const components = [
   Stack, Row, Card, Tabs, Tab, Details, Text, Badge, Callout, KeyValue, Table, Stat, Progress, Steps, BarChart, LineChart, Series,
-  Choice, Input, DateInput, Slider, Button,
+  Heatmap, Waterfall, Gantt, Choice, Input, DateInput, Slider, Button,
 ];
 
 export const uiBlockLibrary = createLibrary({ components, root: 'Stack' });
@@ -202,18 +231,15 @@ const evaluationLibrary = createLibrary({ components: [] });
 
 const parser = createParser(uiBlockLibrary.toJSONSchema(), 'Stack');
 
-export type ExtensionBlock = {
+export type ExtensionBlock = GuestBlockContribution & {
+  nodeId?: string | null;
   guestId: string;
-  name: string;
-  description: string;
-  args: string[];
-  entry: string;
-  height?: number;
-  answers?: boolean;
 };
 
 export type ExtensionBlocks = ReadonlyMap<string, ExtensionBlock>;
 export const NO_EXTENSION_BLOCKS: ExtensionBlocks = new Map();
+
+export type ChatExtensionBlocks = { blocks: ExtensionBlocks; unread: string | null };
 
 export const collectExtensionBlocks = (blocks: readonly ExtensionBlock[]): ExtensionBlocks => {
   const collected = new Map<string, ExtensionBlock>();
@@ -227,22 +253,33 @@ export const collectExtensionBlocks = (blocks: readonly ExtensionBlock[]): Exten
   return collected.size > 0 ? collected : NO_EXTENSION_BLOCKS;
 };
 
-const extensionBlockProps = (block: ExtensionBlock) => z.object(Object.fromEntries(block.args.map((arg) => [arg, z.string().optional()])));
+const extensionBlockProps = (block: ExtensionBlock) => z.object(Object.fromEntries(
+  block.args.map((arg) => [arg, (block.jsonArgs?.includes(arg) ? json : z.string()).optional()]),
+));
 
-let extendedParser: { blocks: ExtensionBlocks; parser: typeof parser } | null = null;
+const extendedParsers = new WeakMap<ExtensionBlocks, typeof parser>();
 
 const parserFor = (blocks: ExtensionBlocks): typeof parser => {
   if (blocks.size === 0) return parser;
-  if (extendedParser?.blocks !== blocks) {
+  let extended = extendedParsers.get(blocks);
+  if (!extended) {
     const extra = [...blocks.values()].map((block) => defineComponent({
       name: block.name,
       description: block.description,
       props: extensionBlockProps(block),
       component: null,
     }));
-    extendedParser = { blocks, parser: createParser(createLibrary({ components: [...components, ...extra], root: 'Stack' }).toJSONSchema(), 'Stack') };
+    const schema = createLibrary({ components: [...components, ...extra], root: 'Stack' }).toJSONSchema();
+    for (const block of blocks.values()) {
+      const props = schema.$defs?.[block.name]?.properties ?? {};
+      for (const [arg, prop] of Object.entries(props)) {
+        if (!block.jsonArgs?.includes(arg) && isRecord(prop)) props[arg] = { ...prop, default: null };
+      }
+    }
+    extended = createParser(schema, 'Stack');
+    extendedParsers.set(blocks, extended);
   }
-  return extendedParser.parser;
+  return extended;
 };
 
 export type UiBlockParse =
@@ -299,13 +336,14 @@ function parseProgram(source: string, complete: boolean, salvage: boolean, exten
     if (unusable.length || (errors.length && !salvage)) return { kind: 'invalid', errors: [...errors, ...unusable] };
   }
   if (!result.root || result.root.typeName !== 'Stack') return { kind: 'empty' };
+  let root = protectLiteralExtensionArgs(result.root, extensions);
+  const hasDynamicProps = root.hasDynamicProps;
   if (!complete) {
-    return result.root.hasDynamicProps ? { kind: 'empty' } : { kind: 'ready', root: toBlockValue(result.root), dropped: [], unused };
+    return hasDynamicProps ? { kind: 'empty' } : { kind: 'ready', root: toBlockValue(root), dropped: [], unused };
   }
-  let root = result.root;
-  if (root.hasDynamicProps) {
+  if (hasDynamicProps) {
     const evaluationErrors: OpenUIError[] = [];
-    const evaluated = evaluateRoot(result, {
+    const evaluated = evaluateRoot({ ...result, root }, {
       library: evaluationLibrary,
       store: null,
       errors: evaluationErrors,
@@ -320,7 +358,7 @@ function parseProgram(source: string, complete: boolean, salvage: boolean, exten
   const problems = namedError ? errors : [...errors, ...treeErrors];
   if (!problems.length) return { kind: 'ready', root: tree, dropped: [], unused };
   // external: https://github.com/thesysdev/openui/tree/main/packages/lang-core Expressions over broken names can evaluate to invented values, so expression blocks cannot be salvaged.
-  if (!salvage || !kept || result.root.hasDynamicProps || !canDropParts(source, kept)) return { kind: 'invalid', errors: problems };
+  if (!salvage || !kept || hasDynamicProps || !canDropParts(source, kept)) return { kind: 'invalid', errors: problems };
   return { kind: 'ready', root: kept, dropped: problems, unused };
 }
 
@@ -422,11 +460,12 @@ const chart = z.object({ labels: z.array(z.string()), series: nodes });
 
 function soundNode(value: BlockValue, errors: string[], extensions: ExtensionBlocks): BlockValue | null {
   const node = blockNode.safeParse(value);
-  const extension = node.data ? extensions.get(node.data.typeName) : undefined;
-  if (extension) {
-    if (node.data?.partial) errors.push(`${extension.name} is incomplete`);
-    if (!extensionBlockProps(extension).safeParse(node.data?.props).success) errors.push(`${extension.name} has arguments that do not match its signature`);
-    return node.data?.partial ? null : value;
+  const extension = node.success ? extensions.get(node.data.typeName) : undefined;
+  if (extension && node.success) {
+    const validArgs = extensionBlockProps(extension).safeParse(node.data.props).success;
+    if (node.data.partial) errors.push(`${extension.name} is incomplete`);
+    if (!validArgs) errors.push(`${extension.name} has arguments that do not match its signature`);
+    return node.data.partial || !validArgs ? null : value;
   }
   const name = blockName.safeParse(node.data?.typeName);
   if (!node.success || !name.success) {
@@ -441,10 +480,15 @@ function soundNode(value: BlockValue, errors: string[], extensions: ExtensionBlo
     errors.push(`${name.data} has child slots that are not lists of components`);
     return null;
   }
-  const chartProps = name.data === 'BarChart' || name.data === 'LineChart' ? chart.safeParse(node.data.props) : null;
+  const chartProps = name.data === 'BarChart' || name.data === 'LineChart' || name.data === 'Heatmap' ? chart.safeParse(node.data.props) : null;
   if (chartProps?.success) {
     for (const series of chartProps.data.series) {
-      const count = blockProps.Series.safeParse(blockNode.safeParse(series).data?.props).data?.values.length ?? 0;
+      const child = blockNode.safeParse(series).data;
+      const count = child?.typeName === 'Series' ? blockProps.Series.safeParse(child.props).data?.values.length : undefined;
+      if (count === undefined) {
+        errors.push(`${name.data} requires a Series for each data set`);
+        continue;
+      }
       if (count !== chartProps.data.labels.length) {
         errors.push(`${name.data}: a series has ${count} values for ${chartProps.data.labels.length} labels`);
       }
@@ -489,7 +533,7 @@ const fieldOf = (node: z.infer<typeof blockNode>): BlockField | null => {
 export const DEFAULT_TIME = '09:00';
 
 const choiceStart = (field: z.infer<typeof blockProps.Choice>): string | string[] | undefined => {
-  const labels = new Set(field.options.map((option) => (typeof option === 'string' ? option : option.label)));
+  const labels = new Set(field.options.map((option) => choiceOption.parse(option).label));
   const known = [...new Set([field.value ?? []].flat())].filter((label) => labels.has(label));
   if (!known.length) return undefined;
   return field.multiple ? known : known[0];
@@ -532,6 +576,27 @@ export function blockQuestions(root: BlockValue): string[] {
     questions.push(field.label !== field.name ? field.label : cardTitle.trim() || field.name);
   });
   return questions;
+}
+
+export function spokenQuestions(source: string): string {
+  const parsed = parseUiBlock(source, true, true);
+  if (parsed.kind !== 'ready') return '';
+  const lines: string[] = [];
+  let lastTitle = '';
+  eachNode(parsed.root, (node, title) => {
+    const field = fieldOf(node);
+    const button = node.typeName === 'Button' ? blockProps.Button.safeParse(node.props).data : undefined;
+    if (!field && !button) return;
+    if (title && title !== lastTitle) lines.push(title);
+    lastTitle = title;
+    if (field && field.label !== field.name && field.label !== title) lines.push(field.label);
+    if (node.typeName === 'Choice') {
+      const options = blockProps.Choice.safeParse(node.props).data?.options ?? [];
+      for (const option of options) lines.push(choiceOption.parse(option).label);
+    }
+    if (button) lines.push(button.label);
+  });
+  return lines.join('\n');
 }
 
 export function answeringFrame(root: BlockValue, extensions: ExtensionBlocks): string | null {

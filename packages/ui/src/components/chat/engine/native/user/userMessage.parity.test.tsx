@@ -21,6 +21,7 @@ const { useUIStore } = await import('@/stores/useUIStore');
 const { useSnippetsStore } = await import('@/stores/useSnippetsStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { SyncProvider, useSyncRuntime } = await import('@/sync/sync-context');
+const { ChatSurfaceContext } = await import('../../../chatSurfaceContextValue');
 const { ChatColumnSessionContext } = await import('../../../chatColumnSession');
 const { onRowExpand } = await import('../../../lib/scroll/timelineScrollIntent');
 const { loadMarkdownRendererModule } = await import('../../../markdownRendererLoader');
@@ -130,32 +131,50 @@ function NativeFixture({ value, hub }: { value: UserMessageInput; hub: IslandHub
     return <div ref={host} data-fixture="native"><IslandHost hub={hub} /></div>;
 }
 
-const mount = async (value: UserMessageInput) => {
-    const hub = new IslandHub();
-    await act(async () => {
-        root.render(<RuntimeAPIContext.Provider value={runtimeApis}>
-            <SyncProvider sdk={sdk} directory="">
-                <I18nProvider>
-                    <ChatColumnSessionContext.Provider value={{ sessionId: 'session', directory: '/project' }}>
-                        <div data-fixture="react">
-                            <MessageSliceContext.Provider value={value.slice ?? null}>
-                                <ChatMessage message={value.message} animateUserOnMount={value.animateUserOnMount} />
-                            </MessageSliceContext.Provider>
-                        </div>
-                        <NativeFixture value={value} hub={hub} />
-                    </ChatColumnSessionContext.Provider>
-                </I18nProvider>
-            </SyncProvider>
-        </RuntimeAPIContext.Provider>);
-    });
+const mount = async (value: UserMessageInput, { surface = 'default', hub = new IslandHub() }: {
+    surface?: 'default' | 'mini-chat';
+    hub?: IslandHubType;
+} = {}) => {
+    const render = async (next: UserMessageInput) => {
+        await act(async () => {
+            root.render(<RuntimeAPIContext.Provider value={runtimeApis}>
+                <SyncProvider sdk={sdk} directory="">
+                    <I18nProvider>
+                        <ChatColumnSessionContext.Provider value={{ sessionId: 'session', directory: '/project' }}>
+                            <div data-fixture="react">
+                                <MessageSliceContext.Provider value={next.slice ?? null}>
+                                    <ChatMessage message={next.message} animateUserOnMount={next.animateUserOnMount} />
+                                </MessageSliceContext.Provider>
+                            </div>
+                            <ChatSurfaceContext.Provider value={surface}>
+                                <NativeFixture value={next} hub={hub} />
+                            </ChatSurfaceContext.Provider>
+                        </ChatColumnSessionContext.Provider>
+                    </I18nProvider>
+                </SyncProvider>
+            </RuntimeAPIContext.Provider>);
+        });
+    };
+    await render(value);
     return {
         react: mountNode.querySelector<HTMLElement>('[data-fixture="react"]')!,
         native: mountNode.querySelector<HTMLElement>('[data-fixture="native"]')!,
         hub,
+        render,
     };
 };
 
-const normalized = (parent: HTMLElement) => parityHtml(parent).replace(/oc-user-actions-\d+/g, 'react-id-1');
+const normalized = (parent: HTMLElement) => {
+    const copy = parent.cloneNode(true);
+    if (!(copy instanceof HTMLElement)) throw new Error('Expected an HTML element clone');
+    // The retired React renderer uses a direct-action button. Compare the row
+    // markup here and cover the native trigger's menu behavior separately.
+    for (const rewind of copy.querySelectorAll('button[aria-label="Revert to this message"]')) {
+        rewind.removeAttribute('aria-haspopup');
+        rewind.removeAttribute('aria-expanded');
+    }
+    return parityHtml(copy).replace(/oc-user-actions-\d+/g, 'react-id-1');
+};
 
 const compare = async (value: UserMessageInput) => {
     const pair = await mount(value);
@@ -176,10 +195,114 @@ test('native user markdown matches ChatMessage', async () => {
 });
 
 test('image and file tiles plus inline attachment citations match ChatMessage', async () => {
-    const { hub, native } = await compare(input([text('See [note.txt], and [demo.png].'), ...attachments]));
+    const { hub, native, react } = await compare(input([text('See [note.txt], and [demo.png].'), ...attachments]));
     const strip = hub.getSnapshot().find(({ element }) => element.type === MessageFilesDisplay);
     expect(strip?.node.parentElement === native.querySelector('.snap-mandatory')).toBe(true);
-    expect(native.querySelectorAll('[data-attachment-open]')).toHaveLength(2);
+    for (const frame of [native, react]) {
+        expect(frame.querySelectorAll('[data-attachment-open]')).toHaveLength(2);
+        expect(frame.querySelector('button[aria-label="demo.png"]')).not.toBeNull();
+        expect(frame.querySelector('button[aria-label="note.txt"]')).toBeNull();
+    }
+});
+
+test('a citation inside code keeps a keyboard-accessible tile in both renderers', async () => {
+    await loadMarkdownRendererModule();
+    const value = input([text('```text\n~~~\n[note.txt]\n```'), ...attachments]);
+    const hub = new IslandHub();
+    for (const mode of ['plain', 'markdown'] as const) {
+        await act(async () => { useUIStore.setState({ userMessageRenderingMode: mode }); });
+        const { native, react } = await mount(value, { hub });
+        for (const frame of [native, react]) {
+            const tile = frame.querySelector<HTMLButtonElement>('button[aria-label="note.txt"]');
+            expect(tile?.disabled).toBe(false);
+            tile?.focus();
+            expect(document.activeElement).toBe(tile);
+        }
+    }
+});
+
+test('an inline citation only replaces the tile for the file it opens', async () => {
+    const { native, react } = await compare(input([
+        text('See [note.txt] and [archive.zip].'),
+        ...attachments,
+        { ...record, id: 'second-file', type: 'file', filename: 'note.txt', mime: 'text/plain', url: 'data:text/plain;base64,c2Vjb25k' },
+        { ...record, id: 'archive', type: 'file', filename: 'archive.zip', mime: 'application/zip', url: 'data:application/zip;base64,AA==' },
+    ]));
+    for (const frame of [native, react]) {
+        const tiles = frame.querySelectorAll<HTMLButtonElement>('button[aria-label="note.txt"]');
+        expect(tiles).toHaveLength(1);
+        expect(tiles[0].disabled).toBe(false);
+        expect(frame.querySelector<HTMLButtonElement>('button[aria-label="archive.zip"]')?.disabled).toBe(true);
+    }
+});
+
+test('a clipped citation keeps an openable tile until the chip fits or the message expands', async () => {
+    const orderedAttachments = [...attachments].reverse();
+    const { native, react } = await compare(input([text(`${longPrompt}\n[note.txt]`), ...orderedAttachments]));
+    let chipTop = 60;
+    for (const frame of [native, react]) {
+        const body = frame.querySelector<HTMLElement>('[data-user-text-part]')!;
+        body.style.lineHeight = '20px';
+        Object.defineProperties(body, { clientHeight: { value: 40 }, scrollHeight: { value: 80 } });
+        const chip = frame.querySelector<HTMLElement>('[data-attachment-open="note.txt"]')!;
+        chip.getBoundingClientRect = () => new DOMRect(0, chipTop, 50, 16);
+    }
+    const measure = async () => {
+        await act(async () => { for (const notify of [...layoutCallbacks]) notify(); });
+        expect(normalized(native)).toBe(normalized(react));
+    };
+    const tile = (frame: HTMLElement) => frame.querySelector<HTMLButtonElement>('button[aria-label="note.txt"]');
+    await measure();
+    for (const frame of [native, react]) {
+        const fallback = tile(frame);
+        const image = frame.querySelector('button[aria-label="demo.png"]');
+        const chip = frame.querySelector<HTMLElement>('[data-attachment-open="note.txt"]');
+        expect(fallback?.disabled).toBe(false);
+        await act(async () => {
+            fallback?.focus();
+            expect(document.activeElement).toBe(fallback);
+            chipTop = 20;
+            for (const notify of [...layoutCallbacks]) notify();
+        });
+        expect(tile(frame)).toBeNull();
+        expect(frame.querySelector('button[aria-label="demo.png"]')).toBe(image);
+        expect(document.activeElement).toBe(chip);
+        await act(async () => { chip?.blur(); });
+        chipTop = 60;
+        await measure();
+    }
+    await act(async () => {
+        for (const frame of [native, react]) frame.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click();
+    });
+    await measure();
+    for (const frame of [native, react]) expect(tile(frame)).toBeNull();
+});
+
+test('a sticky header keeps the file tile when an expanded citation is below its cutoff', async () => {
+    const { native, react } = await compare(input([text(`${longPrompt}\n[note.txt]`), ...attachments]));
+    mountNode.setAttribute('data-turn-sticky-header', '');
+    let headerHeight = 100;
+    for (const frame of [native, react]) {
+        const body = frame.querySelector<HTMLElement>('[data-user-text-part]')!;
+        const headerScroll = body.parentElement!.parentElement!;
+        body.style.lineHeight = '20px';
+        Object.defineProperties(body, { clientHeight: { value: 40 }, scrollHeight: { value: 160 } });
+        Object.defineProperties(headerScroll, { clientHeight: { get: () => headerHeight }, scrollHeight: { value: 160 } });
+        const chip = frame.querySelector<HTMLElement>('[data-attachment-open="note.txt"]')!;
+        chip.getBoundingClientRect = () => new DOMRect(0, 130, 50, 16);
+    }
+    await act(async () => { for (const notify of [...layoutCallbacks]) notify(); });
+    await act(async () => {
+        for (const frame of [native, react]) frame.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click();
+    });
+    await act(async () => { for (const notify of [...layoutCallbacks]) notify(); });
+    for (const frame of [native, react]) {
+        expect(frame.querySelector('.typography-markdown-body.line-clamp-2')).toBeNull();
+        expect(frame.querySelector<HTMLButtonElement>('button[aria-label="note.txt"]')?.disabled).toBe(false);
+    }
+    headerHeight = 160;
+    await act(async () => { for (const notify of [...layoutCallbacks]) notify(); });
+    for (const frame of [native, react]) expect(frame.querySelector('button[aria-label="note.txt"]')).toBeNull();
 });
 
 test('a terminal context and inline repository reference match ChatMessage', async () => {
@@ -206,12 +329,12 @@ test('skill, session and agent mentions match ChatMessage', async () => {
     expect(native.querySelector('button[title="Source session"]')?.textContent).toBe('Source session');
 });
 
-test('native Markdown preserves attachment, reference, skill, agent and session chips', async () => {
+test('Markdown preserves attachment, reference, skill, agent and session chips without the duplicate tile', async () => {
     await loadMarkdownRendererModule();
     useUIStore.setState({ userMessageRenderingMode: 'markdown' });
     useSkillsStore.setState({ skills: [{ id: 'review', name: 'review', scope: 'user', source: 'agents', path: '/tmp/SKILL.md' }] });
     const link = 'https://github.com/openchamber/openchamber/pull/74';
-    const { native } = await compare(input([
+    const { native, react } = await compare(input([
         text(`@plan asks $review, then openchamber://session/ses_example. See [note.txt] and ${link}.`),
         { ...record, id: 'agent', type: 'agent', name: 'plan' },
         ...attachments,
@@ -220,7 +343,10 @@ test('native Markdown preserves attachment, reference, skill, agent and session 
     ]));
     expect(native.querySelector('[data-openchamber-agent-mention]')?.textContent).toBe('@plan');
     expect(native.querySelector('[data-skill-name="review"]')?.textContent).toBe('review');
-    expect(native.querySelector('[data-attachment-open="note.txt"]')).not.toBeNull();
+    for (const frame of [native, react]) {
+        expect(frame.querySelector('[data-attachment-open="note.txt"]')).not.toBeNull();
+        expect(frame.querySelector('button[aria-label="note.txt"]')).toBeNull();
+    }
     expect(native.querySelector('button[title="Source session"]')).not.toBeNull();
     expect(native.querySelector('button[title*="A reference"]')).not.toBeNull();
 });
@@ -404,7 +530,7 @@ test('plain prompts and prompt origins mount no idle row islands', async () => {
 
 test('desktop More opens one overlay and Escape or Tab returns focus to its anchor', async () => {
     const { native, hub } = await mount(input([text('Prompt')]));
-    const trigger = native.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+    const trigger = native.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!;
     expect(trigger.getAttribute('data-row-tooltip')).toBe(trigger.getAttribute('aria-label'));
     for (const [key, shiftKey] of [['Escape', false], ['Tab', false], ['Tab', true]] as const) {
         trigger.focus();
@@ -424,7 +550,7 @@ test('desktop More opens one overlay and Escape or Tab returns focus to its anch
 test('native desktop actions send the prompt to history, snippets and selection', async () => {
     const { native, hub } = await mount(input([text('Keep my prompt')]));
     const { forkFromMessage, revertToMessage } = useSessionUIStore.getState();
-    const history: string[][] = [];
+    const history: unknown[][] = [];
     useSessionUIStore.setState({
         revertToMessage: async (...args) => { history.push(['revert', ...args]); return { filesUnchanged: true }; },
         forkFromMessage: async (...args) => { history.push(['fork', ...args]); },
@@ -432,7 +558,7 @@ test('native desktop actions send the prompt to history, snippets and selection'
     useSnippetsStore.getState().closeQuickCreate();
     useMessageSelectionStore.getState().end();
     const choose = async (label: string) => {
-        await act(async () => { native.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.click(); });
+        await act(async () => { native.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')?.click(); });
         const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === label);
         expect(item?.textContent).toBe(label);
         await act(async () => { item?.click(); });
@@ -440,8 +566,11 @@ test('native desktop actions send the prompt to history, snippets and selection'
     };
     try {
         await act(async () => { native.querySelector<HTMLButtonElement>('[aria-label="Revert to this message"]')?.click(); });
+        const rewind = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Rewind conversation and files');
+        expect(rewind).toBeDefined();
+        await act(async () => { rewind?.click(); });
         await choose('Fork from here');
-        expect(history).toEqual([['revert', 'session', 'prompt'], ['fork', 'session', 'prompt']]);
+        expect(history).toEqual([['revert', 'session', 'prompt', { files: true }], ['fork', 'session', 'prompt']]);
         await choose('Save as snippet');
         expect(useSnippetsStore.getState().quickCreate?.content).toBe('Keep my prompt');
         await choose('Select messages');
@@ -452,6 +581,36 @@ test('native desktop actions send the prompt to history, snippets and selection'
     }
 });
 
+test('Mini Chat anchors the attachment-only rewind menu to the arrow and dismisses it without rewinding', async () => {
+    const { native, hub, render } = await mount(input(attachments), { surface: 'mini-chat' });
+    const { revertToMessage } = useSessionUIStore.getState();
+    const calls: unknown[][] = [];
+    useSessionUIStore.setState({ revertToMessage: async (...args) => { calls.push(args); return { filesUnchanged: true }; } });
+    try {
+        expect(native.querySelector('button[aria-label="More actions"]')).toBeNull();
+        const arrow = native.querySelector<HTMLButtonElement>('button[aria-label="Revert to this message"]')!;
+        arrow.focus();
+        await act(async () => { arrow.click(); });
+        expect(hub.getOverlaySnapshot().map(({ anchor }) => anchor)).toEqual([arrow]);
+        await render(input([...attachments]));
+        const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+        expect(menu.textContent).toContain('Rewind conversation only');
+        expect(calls).toEqual([]);
+        menu.focus();
+        await act(async () => { menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+        expect(hub.getOverlaySnapshot()).toHaveLength(0);
+        expect(document.activeElement).toBe(arrow);
+        expect(calls).toEqual([]);
+        await act(async () => { arrow.click(); });
+        const only = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Rewind conversation only')!;
+        await act(async () => { only.click(); });
+        expect(calls).toEqual([['session', 'prompt', { files: false }]]);
+        await act(async () => { arrow.click(); });
+        await render(input(attachments, { id: 'another-prompt' }));
+        expect(hub.getOverlaySnapshot()).toHaveLength(0);
+    } finally { useSessionUIStore.setState({ revertToMessage }); }
+});
+
 test('mobile More opens one sheet overlay and releases it on selection', async () => {
     window.__OPENCHAMBER_SURFACE__ = 'mobile';
     const { native, hub } = await mount(input([text('Prompt')]));
@@ -459,6 +618,8 @@ test('mobile More opens one sheet overlay and releases it on selection', async (
     await act(async () => { trigger.click(); });
     expect(hub.getOverlaySnapshot().map(({ anchor }) => anchor === trigger)).toEqual([true]);
     const sheet = document.querySelector('[role="dialog"]');
+    expect(sheet?.textContent).toContain('Rewind conversation only');
+    expect(sheet?.textContent).toContain('Rewind conversation and files');
     const copy = [...(sheet?.querySelectorAll('button') ?? [])].find((button) => button.textContent?.trim() === 'Copy message');
     expect(copy?.textContent).toContain('Copy message');
     await act(async () => { copy?.click(); });

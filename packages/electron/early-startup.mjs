@@ -10,6 +10,7 @@ import { createShellEnvironmentLoader } from './shell-environment.mjs';
 import { savedWindowBoundsAreNormal } from './window-state.mjs';
 import { isSplashColor } from './remote-page-policy.mjs';
 import { shouldUseLinuxTransparency } from './linux-window-transparency.mjs';
+import { supportsAcrylic } from './windows-acrylic.mjs';
 import { clearAppImageArgv0FromProcessEnv } from '@openchamber/web/server/lib/inherited-env.js';
 import { WINDOWS_REGISTRY_PATH_KEYS, expandWindowsEnvReferences, parseWindowsRegistryPath, windowsRegistryPathQuery } from '@openchamber/web/server/lib/opencode/windows-registry-path.js';
 import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
@@ -200,7 +201,7 @@ let cachedMacTrafficLightPosition = null;
 
 export const macTrafficLightPosition = () => {
   if (!cachedMacTrafficLightPosition) {
-    cachedMacTrafficLightPosition = Object.freeze(macosMajorVersion() >= 26 ? { x: 14, y: 15 } : { x: 16, y: 17 });
+    cachedMacTrafficLightPosition = Object.freeze(macosMajorVersion() >= 26 ? { x: 14, y: 13 } : { x: 16, y: 17 });
   }
   return cachedMacTrafficLightPosition;
 };
@@ -362,6 +363,9 @@ export const buildWindowChromeOptions = () => {
 };
 
 export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArguments }) => {
+  const acrylic = supportsAcrylic();
+  const supportsGlass = process.platform === 'darwin' || acrylic;
+  const glass = supportsGlass && readSettingsRoot().desktopWindowTransparency !== false;
   const options = {
     title: 'OpenChamber',
     width: bounds?.width ?? DEFAULT_WINDOW_WIDTH,
@@ -370,13 +374,20 @@ export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArgu
     minHeight: MIN_WINDOW_HEIGHT,
     icon: getWindowIconPath(),
     show: false,
-    backgroundColor,
+    ...(process.platform === 'darwin' && { visualEffectState: 'active' }),
+    ...(glass && process.platform === 'darwin' && { vibrancy: 'sidebar' }),
+    ...(glass && acrylic && { backgroundMaterial: 'acrylic' }),
+    backgroundColor: glass ? '#00000000' : backgroundColor,
     ...buildWindowChromeOptions(),
     titleBarOverlay: false,
     trafficLightPosition: process.platform === 'darwin' ? macTrafficLightPosition() : undefined,
     acceptFirstMouse: true,
     webPreferences: {
-      additionalArguments,
+      additionalArguments: [
+        ...additionalArguments,
+        ...(acrylic ? ['--openchamber-acrylic=1'] : []),
+        ...(supportsGlass ? [`--openchamber-window-transparency=${glass ? '1' : '0'}`] : []),
+      ],
       preload: resolvePreloadPath(),
       backgroundThrottling: false,
       contextIsolation: true,

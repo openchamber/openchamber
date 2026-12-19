@@ -58,6 +58,7 @@ const location = { directory: DIRECTORY, project: { id: 'project', directory: DI
 const responseFor = (input: RequestInfo | URL) => {
   const path = new URL(input instanceof Request ? input.url : input.toString(), 'http://localhost/').pathname;
   if (path === '/api/config/settings') return Response.json({ projects: [{ id: 'project', path: DIRECTORY }] });
+  if (path === '/api/fs/git-dirs') return Response.json({ repositories: [], complete: true });
   if (path === '/api/config/skills') {
     const url = new URL(input instanceof Request ? input.url : input.toString(), 'http://localhost/');
     const directory = url.searchParams.get('directory') ?? '';
@@ -75,7 +76,7 @@ const responseFor = (input: RequestInfo | URL) => {
     cursor: {},
   });
   // A send reads the composer's session from the server before it switches the model.
-  const composerSession = /^\/api\/session\/(ses_composer_\d+)$/.exec(path)?.[1];
+  const composerSession = /^\/api\/session\/(ses_composer_\d+(?:_other)?)$/.exec(path)?.[1];
   if (composerSession) return Response.json({
     location,
     data: { ...session(composerSession, 'Composer session'), model: { providerID: 'provider', id: 'model' }, location: { directory: DIRECTORY } },
@@ -132,6 +133,9 @@ const { getSyncChildStores } = await import('@/sync/sync-refs');
 const { rememberEffort } = await import('@/lib/modelEfforts');
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useUIStore } = await import('@/stores/useUIStore');
+const { observeNativeKeyboardHeight } = await import('@/lib/hardwareKeyboard');
+const dictationAudio = await import('@/lib/dictation/use-dictation-audio-source');
+const { DictationStreamSender } = await import('@/lib/dictation/dictation-stream-sender');
 const { useMessageQueueStore, getMessageQueueKey } = await import('@/stores/messageQueueStore');
 const { isQueuedDelivered } = await import('@/stores/messageQueuePanels');
 const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
@@ -143,7 +147,11 @@ const { setOptimisticRefs } = await import('@/sync/session-actions');
 
 const sdk = OpenCode.make({ baseUrl: 'https://sync.test', fetch: async (request) => responseFor(request) });
 // SAFETY: Same minimal offline runtime as sibling composer integration tests.
-const runtimeAPIs = { runtime: { platform: 'web', isDesktop: false, isVSCode: false }, sourceControl: {} } as RuntimeAPIs;
+const runtimeAPIs = {
+  runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+  sourceControl: {},
+  git: { checkIsGitRepository: async (_directory: string): Promise<boolean> => false },
+} as RuntimeAPIs;
 const session = (id: string, title: string, archived = false): Session => ({
   id, title, directory: DIRECTORY, projectID: 'project', cost: 0,
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -181,7 +189,7 @@ type Composer = {
   choose: (text: string) => Promise<void>;
 };
 
-type ComposerOptions = { startDirectory: string | null; pinned?: boolean; column?: boolean };
+type ComposerOptions = { startDirectory: string | null; pinned?: boolean; column?: boolean; fullChat?: boolean };
 
 // Bun starts the next test when one times out, but the timed-out body keeps running. Its act() would
 // overlap the next test's, and React then stops rendering inside act() for the rest of the file, so
@@ -199,11 +207,11 @@ const mountComposer = async (run: (composer: Composer) => Promise<void>, options
   const sessionId = `ses_composer_${++composerCount}`;
   useDirectoryStore.setState({ currentDirectory: DIRECTORY });
   useSessionUIStore.setState({
-    currentSessionId: options ? null : sessionId,
+    currentSessionId: options && !options.fullChat ? null : sessionId,
     currentSessionDirectory: DIRECTORY,
     newSessionDraft: {
       ...useSessionUIStore.getState().newSessionDraft,
-      open: Boolean(options && !options.column), draftId: composerCount, target: 'project', parentID: null,
+      open: Boolean(options && !options.column && !options.fullChat), draftId: composerCount, target: 'project', parentID: null,
       selectedProjectId: null, directoryOverride: DIRECTORY, bootstrapPendingDirectory: null,
       worktreeStartDirectory: options ? { worktreeRoot: DIRECTORY, directory: options.startDirectory } : null,
     },
@@ -220,12 +228,13 @@ const mountComposer = async (run: (composer: Composer) => Promise<void>, options
   document.body.append(container);
   const root = createRoot(container);
   try {
+    const Surface = options?.fullChat ? (await import('../ChatContainer')).ChatContainer : ChatInput;
     await act(async () => root.render(
       <RuntimeAPIContext.Provider value={runtimeAPIs}><ThemeSystemProvider><I18nProvider>
         <SyncProvider sdk={sdk} directory={DIRECTORY}>
           <ChatColumnSessionContext.Provider value={options?.pinned || options?.column ? { sessionId, directory: DIRECTORY } : null}>
             <ChatColumnActionsContext.Provider value={{ pinned: Boolean(options?.pinned), openSession: () => {}, openTimelineDialog: () => {}, focusInput: () => {} }}>
-              <ChatInput />
+              <Surface />
             </ChatColumnActionsContext.Provider>
           </ChatColumnSessionContext.Provider>
         </SyncProvider>
@@ -681,6 +690,335 @@ test('a Send click before the editor read the last committed character sends it 
       expect(send.mock.calls.length).toBe(2);
       expect(send.mock.calls[1]?.[0].text).toBe('日本\n\nfirst message');
       expect(view.state.doc.toString()).toBe('');
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+const withPhoneComposer = async (run: (composer: Composer) => Promise<void>) => {
+  // SAFETY: the shell reads window.Capacitor to tell the native app from a browser page, as the iOS shell provides it.
+  const host = window as typeof window & { Capacitor?: unknown };
+  const isMobile = useUIStore.getState().isMobile;
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  browser.happyDOM.setViewport({ width: 390, height: 844 });
+  try {
+    await withComposer(async (composer) => {
+      const { container } = composer;
+      useUIStore.setState({ isMobile: true });
+      host.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios' };
+      observeNativeKeyboardHeight(336);
+      document.documentElement.classList.add('oc-keyboard-open');
+      await settle();
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-composer-morph-prompt]')!.click());
+      await settle();
+      await run(composer);
+    });
+  } finally {
+    useUIStore.setState({ isMobile });
+    document.documentElement.classList.remove('oc-keyboard-open');
+    browser.happyDOM.setViewport(viewport);
+    Reflect.deleteProperty(host, 'Capacitor');
+  }
+};
+
+const hideNativeKeyboard = () => window.dispatchEvent(new CustomEvent('oc:keyboard-intent', { detail: { open: false } }));
+
+const composeOnPhone = async (container: HTMLElement) => {
+  const content = container.querySelector<HTMLElement>('.cm-content')!;
+  const view = EditorView.findFromDOM(content)!;
+  const ime = compose(content);
+  await ime.start();
+  await ime.write('世');
+  await settle();
+  return () => {
+    content.blur();
+    content.dispatchEvent(new FocusEvent('blur'));
+    holdDomReadForAFrame(view);
+    content.querySelector('.cm-line')!.textContent = '世界';
+    content.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: '世界' }));
+    content.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '世界' }));
+    expect(view.state.doc.toString()).toBe('世');
+  };
+};
+
+const tapSendOnPhone = (setup: (sessionId: string) => Promise<void>, check: (container: HTMLElement) => void) =>
+  withPhoneComposer(async ({ container, sessionId }) => {
+    await setup(sessionId);
+    await settle();
+    const commitInput = await composeOnPhone(container);
+    await act(async () => {
+      commitInput();
+      container.querySelector<HTMLButtonElement>('button[aria-label="Send message"], button[aria-label="Queue message"]')!.click();
+      hideNativeKeyboard();
+    });
+    await settle();
+    check(container);
+  });
+
+const expectComposerCollapsedToPill = (container: HTMLElement) => {
+  expect(container.querySelector('.cm-content')).toBeNull();
+  expect(container.querySelector('[data-composer-morph-prompt]')).not.toBeNull();
+};
+
+test('on a phone, a Send tap that commits an input method sends once the editor has read it, then the composer collapses', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  try {
+    await tapSendOnPhone(async () => {}, (container) => {
+      expect(send.mock.calls.length).toBe(1);
+      expect(send.mock.calls[0]?.[0].text).toBe('世界');
+      expectComposerCollapsedToPill(container);
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('on a phone, a Send tap that queues a follow-up while an input method commits queues it once the editor has read it', async () => {
+  const queued: string[] = [];
+  const add = spyOn(useMessageQueueStore.getState(), 'addToQueue').mockImplementation(async (_target, message) => { queued.push(message.content); });
+  const { followUpBehavior } = useMessageQueueStore.getState();
+  try {
+    await tapSendOnPhone(async (sessionId) => {
+      useMessageQueueStore.setState({ followUpBehavior: 'queue' });
+      getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false }).setState({ session_status: { [sessionId]: { type: 'busy' } } });
+    }, (container) => {
+      expect(queued).toEqual(['世界']);
+      expectComposerCollapsedToPill(container);
+    });
+  } finally {
+    await act(async () => useMessageQueueStore.setState({ followUpBehavior }));
+    add.mockRestore();
+  }
+});
+
+test('voice stays with the original session and waits for actual microphone input', async () => {
+  const { rememberConversation, prefersConversation, useConversationOwner } = await import('@/lib/voice/conversation');
+  const worker = globalThis.Worker;
+  const context = globalThis.AudioContext;
+  let emit!: (data: unknown) => void;
+  Object.assign(globalThis, {
+    Worker: class {
+      onmessage?: (event: { data: unknown }) => void;
+      constructor() { emit = data => this.onmessage?.({ data }); }
+      postMessage() {}
+      terminate() {}
+    },
+    AudioContext: class { async resume() {} async close() {} },
+  });
+  const preferred = prefersConversation();
+  const { dictationClient } = await import('@/lib/dictation/dictation-client');
+  const restart = spyOn(dictationClient, 'startDictationStream').mockResolvedValue({ ackSeq: -1 });
+  const transcript = spyOn(DictationStreamSender.prototype, 'finish').mockResolvedValue({ dictationId: 'test', text: 'spoken' });
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  const { dictationEnabled, sttLocalModel, sttProvider } = useConfigStore.getState();
+  const supported = spyOn(dictationAudio, 'isDictationCaptureSupported');
+  supported.mockReturnValue(true);
+  const capture = spyOn(dictationAudio, 'useDictationAudioSource');
+  capture.mockReturnValue({
+    start: async () => true, stop: async () => {}, detachStream: () => undefined, subscribeLevel: () => () => {},
+  });
+  rememberConversation(true);
+  useConfigStore.setState({ dictationEnabled: true, sttLocalModel: '', sttProvider: 'local' });
+  try {
+    await withComposer(async ({ sessionId, container }) => {
+      const store = getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false });
+      await act(async () => {
+        store.setState({ session: [session(sessionId, 'Composer session')], sessionTotal: 1 });
+        useSelectionStore.getState().pickSessionModel(sessionId, 'provider', 'model');
+      });
+      const form = container.querySelector('form')!;
+      await act(async () => window.dispatchEvent(new CustomEvent('openchamber:dictation-toggle', { detail: { composer: form, startOnly: true } })));
+      const owner = () => useConversationOwner.getState().owner;
+      expect(owner()?.target.sessionId).toBe(sessionId);
+      await act(async () => emit('ready'));
+      expect(container.textContent).toContain('Starting');
+      const frame = (probability: number) => emit({ frame: new Int16Array(512), probability });
+      await act(async () => frame(0));
+      expect(container.textContent).toContain('Listening');
+      const other = `${sessionId}_other`;
+      await act(async () => useSessionUIStore.setState({ currentSessionId: other }));
+      // The column holds the previous timeline for 400 ms while the new chat loads.
+      await settle();
+      await settle();
+      expect(owner()?.target.sessionId).toBe(sessionId);
+      const transfer = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Talk here');
+      expect(transfer?.disabled).toBe(false);
+      expect(transfer?.closest('.oc-dictation-overlay')).toBeTruthy();
+      const destination = transfer?.previousElementSibling;
+      expect(destination?.textContent).toBe('Session:Composer session');
+      expect(destination?.getAttribute('aria-label')).toBe('Open session: Composer session');
+      await act(async () => { frame(1); frame(1); frame(1); });
+      expect(transfer?.disabled).toBe(true);
+      await act(async () => {
+        useConfigStore.setState({ currentModelId: 'other-model' });
+        for (let i = 0; i < 94; i++) frame(0);
+      });
+      await settle();
+      expect(send.mock.calls.map(([request]) => [request.id, request.directory, request.model?.id])).toEqual([[sessionId, DIRECTORY, 'model']]);
+      expect(restart.mock.calls[0][2].localVocabulary).toBe('');
+      expect(useSessionUIStore.getState().currentSessionId).toBe(other);
+      const { browserVoiceService } = await import('@/lib/voice/browserVoiceService');
+      const spoken: string[] = [];
+      let finish: (() => void) | undefined;
+      const speech = spyOn(browserVoiceService, 'speakText').mockImplementation(async (text, _language, end) => {
+        spoken.push(text);
+        finish = end;
+      });
+      const voices = spyOn(browserVoiceService, 'waitForVoices').mockResolvedValue([]);
+      const resume = spyOn(browserVoiceService, 'resumeAudioContext').mockResolvedValue(undefined);
+      const provider = useConfigStore.getState().voiceProvider;
+      try {
+        await act(async () => useConfigStore.setState({ voiceProvider: 'browser' }));
+        const message = (id: string, text: string, finish: 'tool-calls' | 'stop') => ({
+          info: { id, sessionID: sessionId, role: 'assistant' as const, time: { created: 10, completed: 20 }, finish,
+            agent: 'build', providerID: 'provider', modelID: 'model' },
+          parts: [{ id: `${id}:text:0`, type: 'text' as const, sessionID: sessionId, messageID: id, text }],
+        });
+        const updates = [message('voice-progress', 'Checking the change.', 'tool-calls'),
+          message('voice-next', 'Running tests.', 'tool-calls'), message('voice-final', 'Done.', 'stop')];
+        await act(async () => store.setState(state => ({
+          message: { ...state.message, [sessionId]: [...state.message[sessionId] ?? [], ...updates.map(entry => entry.info)] },
+          part: { ...state.part, ...Object.fromEntries(updates.map(entry => [entry.info.id, entry.parts])) },
+        })));
+        await settle();
+        expect(spoken).toEqual(['Checking the change.']);
+        await act(async () => finish?.());
+        await settle();
+        expect(spoken).toEqual(['Checking the change.', 'Running tests.']);
+        await act(async () => { frame(1); frame(1); frame(1); });
+        await act(async () => finish?.());
+        await settle();
+        expect(spoken).toEqual(['Checking the change.', 'Running tests.']);
+        await act(async () => { for (let i = 0; i < 94; i++) frame(0); });
+        await settle();
+        expect(restart.mock.calls.at(-1)?.[2].localVocabulary).toBe('tests running');
+        await act(async () => store.setState({ permission: { [sessionId]: [{
+          id: 'permission', sessionID: sessionId, action: 'bash', resources: ['sensitive-command'],
+        }] } }));
+        await settle();
+        expect(spoken.at(-1)).toContain('Run a command');
+        expect(spoken.at(-1)).not.toContain('sensitive-command');
+        expect(container.textContent).toContain('Mic off');
+        await act(async () => store.setState({ permission: {}, form: { [sessionId]: [{
+          id: 'question', sessionID: sessionId, title: 'Choose a color', fields: [{
+            key: 'color', type: 'string', options: [{ label: 'Red', value: 'internal-value' }, { label: 'Blue', value: 'blue' }],
+          }],
+        }] } }));
+        await settle();
+        expect(spoken.at(-1)).toContain('Choose a color');
+        expect(spoken.at(-1)).toContain('Blue');
+        expect(spoken.at(-1)).not.toContain('internal-value');
+        await act(async () => store.setState({ form: {} }));
+      } finally {
+        resume.mockRestore();
+        voices.mockRestore();
+        speech.mockRestore();
+        await act(async () => useConfigStore.setState({ voiceProvider: provider }));
+      }
+      await act(async () => owner()?.pause());
+      await act(async () => transfer?.click());
+      expect(owner()?.target.sessionId).toBe(other);
+      expect(container.textContent).toContain('Mic off');
+    }, { fullChat: true, startDirectory: null });
+  } finally {
+    rememberConversation(preferred);
+    send.mockRestore();
+    transcript.mockRestore();
+    restart.mockRestore();
+    useConfigStore.setState({ dictationEnabled, sttLocalModel, sttProvider });
+    supported.mockRestore();
+    capture.mockRestore();
+    Object.assign(globalThis, { Worker: worker, AudioContext: context });
+  }
+});
+
+const withPhoneDictation = async (run: (composer: Composer, finishAudioStop: () => void) => Promise<void>) => {
+  const { dictationEnabled } = useConfigStore.getState();
+  let finishAudioStop!: () => void;
+  const audioStop = new Promise<void>((resolve) => { finishAudioStop = resolve; });
+  const audio = {
+    start: async () => true,
+    detachStream: () => undefined,
+    stop: () => audioStop,
+    subscribeLevel: () => () => {},
+  };
+  const capture = spyOn(dictationAudio, 'useDictationAudioSource');
+  capture.mockReturnValue(audio);
+  const supported = spyOn(dictationAudio, 'isDictationCaptureSupported');
+  supported.mockReturnValue(true);
+  const restart = spyOn(DictationStreamSender.prototype, 'restartStream').mockResolvedValue(undefined);
+  const sequence = spyOn(DictationStreamSender.prototype, 'getFinalSeq');
+  sequence.mockReturnValue(0);
+  const transcript = spyOn(DictationStreamSender.prototype, 'finish').mockResolvedValue({ dictationId: 'test', text: 'dictated' });
+  useConfigStore.setState({ dictationEnabled: true });
+  try {
+    await withPhoneComposer(async (composer) => {
+      const form = composer.container.querySelector('form')!;
+      try {
+        await act(async () => window.dispatchEvent(new CustomEvent('openchamber:dictation-toggle', { detail: { composer: form, startOnly: true } })));
+        await run(composer, finishAudioStop);
+      } finally {
+        await act(async () => finishAudioStop());
+      }
+    });
+  } finally {
+    useConfigStore.setState({ dictationEnabled });
+    transcript.mockRestore();
+    sequence.mockRestore();
+    restart.mockRestore();
+    supported.mockRestore();
+    capture.mockRestore();
+  }
+};
+
+test('two mobile Insert and send taps while audio stops send one transcript and let the composer collapse', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  try {
+    await withPhoneDictation(async ({ container }, finishAudioStop) => {
+      const content = container.querySelector<HTMLElement>('.cm-content')!;
+      const confirm = container.querySelector<HTMLButtonElement>('button[aria-label="Insert and send"]')!;
+      await act(async () => {
+        confirm.click();
+        confirm.click();
+        content.blur();
+        content.dispatchEvent(new FocusEvent('blur'));
+        hideNativeKeyboard();
+      });
+      expect(send).not.toHaveBeenCalled();
+      expect(container.querySelector('.cm-content')).toBe(content);
+      await act(async () => finishAudioStop());
+      await settle();
+      expect({
+        sends: send.mock.calls.length,
+        text: send.mock.calls[0]?.[0].text,
+        editorClosed: container.querySelector('.cm-content') === null,
+        pillVisible: container.querySelector('[data-composer-morph-prompt]') !== null,
+      }).toEqual({ sends: 1, text: 'dictated ', editorClosed: true, pillVisible: true });
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test('mobile dictation cleanup leaves an ordinary Send holding the editor until it reads the committed text', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  try {
+    await withPhoneDictation(async ({ container }) => {
+      const discard = container.querySelector<HTMLButtonElement>('button[aria-label="Discard dictation"]')!;
+      const commitInput = await composeOnPhone(container);
+      await act(async () => {
+        commitInput();
+        container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        discard.click();
+      });
+      expect(container.querySelector('button[aria-label="Discard dictation"]')).toBeNull();
+      expect(send).not.toHaveBeenCalled();
+      await act(async () => hideNativeKeyboard());
+      expect(container.querySelector('.cm-content')).not.toBeNull();
+      await settle();
+      expect(send.mock.calls.map(([message]) => message.text)).toEqual(['世界']);
+      expectComposerCollapsedToPill(container);
     });
   } finally {
     send.mockRestore();

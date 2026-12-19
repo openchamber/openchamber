@@ -20,7 +20,8 @@ import { openGuestSurface } from '@/lib/guests/open-surface';
 import { guestPanelOpensHere } from '@/lib/guests/phone';
 import { composerReferenceKey, withComposerReferences, type ComposerReference } from '../../composer/composerReferences';
 import { referencesLinkedIn, referenceTextLink } from '../../composer/referenceLinks';
-import { usePendingComposerReferences, resolveComposerReferenceHandoffTarget, type ComposerReferenceHandoff } from '../../composer/pendingComposerReferences';
+import { usePendingComposerReferences, resolveComposerReferenceHandoffTargets, type ComposerReferenceHandoff } from '../../composer/pendingComposerReferences';
+import { useChatColumnIdentity } from '@/components/chat/chatColumnSession';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import { trackerReferenceSource } from '@/components/references/referencePickerItems';
 import type { ComposerTrackerPicker } from '../../composer/ui/ComposerAttachmentControls';
@@ -28,7 +29,10 @@ import { useGuestAttachItems } from '@/hooks/useGuestSurfaces';
 import { openGuestWithItem } from '@/lib/guests/dialog-store';
 import { useGuestsStore } from '@/lib/guests/store';
 import { isGuestActive } from '@/lib/guests/capabilities';
-import { pluginModeFromId } from '@/lib/surfaces/modes';
+import { machinePluginMode, pluginIdFromMode, pluginModeFromId } from '@/lib/surfaces/modes';
+import { machineGuestOfMode, machineGuestTargetOfProvider } from '@/lib/guests/machine-store';
+import { guestPanelItemOwner, useGuestItemStore } from '@/lib/guests/item-store';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { type ComposerChipTarget } from '../../composer/language/tokenize';
 import { useOpenAttachment } from '../../message/useOpenAttachment';
 import { findAttachmentPart, resolveAttachmentOpenTarget } from '@/lib/messages/attachmentPreview';
@@ -62,6 +66,7 @@ export function useComposerReferenceActions({
         pendingComposerReferenceCount,
     } = sessionScope;
     const { t } = i18n;
+    const columnId = useChatColumnIdentity();
     const { composerRef } = editorState;
     const { composerText } = draftText;
     const { columnPinned } = column;
@@ -105,6 +110,18 @@ export function useComposerReferenceActions({
             issue.branches = { head: reference.head, base: reference.base };
         }
         if (reference.data !== undefined) issue.data = reference.data;
+        const machine = machineGuestTargetOfProvider(issue.providerId, currentDirectory);
+        if (machine) {
+            const mode = machinePluginMode(machine.nodeId, machine.guestId);
+            const guest = machineGuestOfMode(mode);
+            if (!guest?.entry || !isGuestActive(guest) || !guestPanelOpensHere(guest) || nodeIdOfLocation(currentDirectory) !== machine.nodeId) {
+                toast.info(t('chat.chatInput.toast.guestUnavailableHere'));
+                return;
+            }
+            const opened = openGuestSurface({ mode, directory: currentDirectory ?? null, supported: true });
+            if (opened.ok) useGuestItemStore.getState().setPendingItem(pluginIdFromMode(mode), { ...issue, providerId: guest.id }, guestPanelItemOwner(guest, currentDirectory));
+            return;
+        }
         const installed = useGuestsStore.getState().guests.find((entry) => entry.id === issue.providerId);
         if (!installed || !isGuestActive(installed)) {
             const supported = useGuestsStore.getState().status !== 'unsupported';
@@ -182,34 +199,37 @@ export function useComposerReferenceActions({
         if (missing.length > 0) insertCitationAtSelection(missing.map(referenceTextLink).join(' '), '');
     }, [chatDraftIdentityKey, composerText, insertCitationAtSelection, linkedReferences, composerRef]);
 
+    const guestIssueTarget = columnPinned ? currentSessionId : null;
+
     React.useEffect(() => {
-        if (!pendingGuestIssue || columnPinned || isBtwActive) {
+        if (!pendingGuestIssue || isBtwActive) {
             return;
         }
-        const issue = consumePendingGuestIssue();
+        const issue = consumePendingGuestIssue(guestIssueTarget);
         if (issue) {
             handleGuestAttach(issue);
         }
-    }, [columnPinned, consumePendingGuestIssue, handleGuestAttach, isBtwActive, pendingGuestIssue]);
+    }, [consumePendingGuestIssue, guestIssueTarget, handleGuestAttach, isBtwActive, pendingGuestIssue]);
 
-    const composerReferenceHandoffTarget = React.useMemo<ComposerReferenceHandoff | null>(() => (
-        resolveComposerReferenceHandoffTarget({
+    const composerReferenceHandoffTargets = React.useMemo<ComposerReferenceHandoff[]>(() => (
+        resolveComposerReferenceHandoffTargets({
             columnPinned,
             btwActive: isBtwActive,
             currentSessionId,
             draftOpen: newSessionDraftOpen,
             workDraftId: newSessionDraft?.workDraftId ?? null,
             runtimeKey: activeRuntimeKey,
+            columnId,
         })
-    ), [activeRuntimeKey, columnPinned, currentSessionId, isBtwActive, newSessionDraft?.workDraftId, newSessionDraftOpen]);
+    ), [activeRuntimeKey, columnId, columnPinned, currentSessionId, isBtwActive, newSessionDraft?.workDraftId, newSessionDraftOpen]);
 
     React.useEffect(() => {
-        if (pendingComposerReferenceCount === 0 || !composerReferenceHandoffTarget) return;
-        const references = usePendingComposerReferences.getState().consume(composerReferenceHandoffTarget);
+        if (isBtwActive || pendingComposerReferenceCount === 0 || composerReferenceHandoffTargets.length === 0) return;
+        const references = usePendingComposerReferences.getState().consumeForComposer(composerReferenceHandoffTargets, columnId);
         if (references.length > 0) {
             updateLinkedReferences((current) => withComposerReferences(current, references));
         }
-    }, [composerReferenceHandoffTarget, pendingComposerReferenceCount, updateLinkedReferences]);
+    }, [columnId, composerReferenceHandoffTargets, isBtwActive, pendingComposerReferenceCount, updateLinkedReferences]);
 
     const trackerPickers = React.useMemo<readonly ComposerTrackerPicker[]>(() => (
         !isVSCode

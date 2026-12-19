@@ -10,6 +10,7 @@ import { useI18nStore } from '@/lib/i18n/store';
 import { dict as ukDict } from '@/lib/i18n/messages/uk';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { buildSettingsSearchResults } from '@/lib/settings/search';
+import { useVoiceTab, voiceTabForTarget } from './voiceSettingsTabs';
 
 type VoiceSettingsModule = typeof import('./VoiceSettings');
 type CompatibleVoiceFieldModule = typeof import('./CompatibleVoiceField');
@@ -36,6 +37,7 @@ describe('VoiceSettings endpoint paths', () => {
   const globalNames = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'ResizeObserver', 'localStorage', 'sessionStorage', 'IS_REACT_ACT_ENVIRONMENT', 'fetch', 'requestAnimationFrame', 'cancelAnimationFrame', 'MutationObserver'];
 
   beforeEach(async () => {
+    useVoiceTab.getState().setTab('voice');
     windowInstance = new Window();
     initialConfig = useConfigStore.getState();
     initialI18n = useI18nStore.getState();
@@ -81,7 +83,53 @@ describe('VoiceSettings endpoint paths', () => {
     Array.from(host.querySelectorAll('input')).find((element) => element.placeholder === placeholder)
   );
 
+  test('shows the selected Kokoro speaker and requires acceptance before downloading Supertonic', async () => {
+    const model = { installed: false, downloading: false, downloadProgress: null, downloadError: null };
+    const downloads: string[] = [];
+    globalThis.fetch = async (input, options) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes('/supertonic-3/download')) downloads.push(String(options?.body));
+      if (!url.includes('/dictation/status')) return Response.json({});
+      return Response.json({ ttsModels: [
+        { ...model, id: 'kokoro-v1_0', speakers: ['af_alloy', 'af_aoede', 'af_bella', 'af_heart'] },
+        { ...model, id: 'supertonic-3', description: 'Supertonic 3', speakers: ['F1', 'M1'], languages: ['en', 'es', 'fr'] },
+        { ...model, id: 'kokoro-en-v0_19', description: 'Kokoro TTS (English, natural voices)', languages: ['en'], installed: true },
+        { ...model, id: 'kokoro-multi-lang-v1_1', description: 'Kokoro TTS (Chinese and English, 103 voices)', languages: ['zh', 'en'] },
+        { ...model, id: 'single', description: 'Single voice', languages: ['en'] },
+      ] });
+    };
+    useConfigStore.setState({ voiceProvider: 'local', showMessageTTSButtons: false, autoReadAloudEnabled: false, localTtsModelId: 'kokoro-v1_0', localTtsVoiceId: 3 });
+    await act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));
+    expect(host.textContent).toContain('Heart · Kokoro 1.0');
+    expect(host.textContent).not.toContain('Supertonic 3');
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-settings-item="voice.preferences"] > button')?.click());
+    expect(host.querySelector('button[aria-expanded][aria-label="Single voice"]')).toBeNull();
+    expect(host.querySelector('button[aria-expanded][aria-label="Kokoro 0.19"]')).toBeNull();
+    expect(host.querySelector('button[aria-expanded][aria-label="Kokoro 1.1"]')).toBeNull();
+    const details = host.querySelector<HTMLButtonElement>('button[aria-expanded][aria-label="Supertonic 3"]')!;
+    expect(details.querySelector('use')?.getAttribute('href')).toBe('#oc-arrow-right-s');
+    await act(async () => details.click());
+    expect(details.getAttribute('aria-expanded')).toBe('true');
+    expect(host.textContent).toContain('Languages: English, Spanish, French');
+    expect(host.textContent).not.toContain('F1');
+    expect(details.querySelector('use')?.getAttribute('href')).toBe('#oc-arrow-down-s');
+    await act(async () => details.click());
+    expect(details.getAttribute('aria-expanded')).toBe('false');
+    const download = host.querySelector<HTMLButtonElement>('button[aria-label="Download: Supertonic 3"]');
+    expect(host.textContent).not.toContain('I agree');
+    await act(async () => download?.click());
+    expect(downloads).toEqual([]);
+    expect(download?.disabled).toBe(true);
+    const agreement = host.querySelector<HTMLElement>('[aria-label^="I agree to the Supertonic"]');
+    expect(agreement).toBeDefined();
+    await act(async () => agreement?.click());
+    expect(download?.disabled).toBe(false);
+    await act(async () => download?.click());
+    expect(downloads).toEqual([JSON.stringify({ acceptedLicense: 'OpenRAIL-M-2022-08-18' })]);
+  });
+
   test('shows the saved speech endpoint path beside the custom server fields', async () => {
+    useVoiceTab.getState().setTab('speech');
     useConfigStore.setState({
       voiceProvider: 'openai-compatible',
       showMessageTTSButtons: true,
@@ -97,6 +145,7 @@ describe('VoiceSettings endpoint paths', () => {
   });
 
   test('shows the saved transcription endpoint path beside the custom server fields', async () => {
+    useVoiceTab.getState().setTab('recognition');
     useConfigStore.setState({ dictationEnabled: true, sttProvider: 'openai-compatible', sttEndpointPath: '/speech_to_text' });
     await act(async () => root.render(
       <I18nProvider>
@@ -125,17 +174,21 @@ describe('VoiceSettings endpoint paths', () => {
     await act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));
     expect(results().map((result) => result.id)).toEqual(['voice.tts-endpoint-path', 'voice.stt-endpoint-path']);
     for (const result of results()) {
+      await act(async () => useVoiceTab.getState().setTab(voiceTabForTarget(result.id) ?? 'voice'));
       const target = host.querySelector(`[data-settings-item="${result.id}"]`);
       expect(target?.querySelector('input')?.getAttribute('aria-label')).toBe(result.title);
       expect(target?.textContent).toContain(result.title);
     }
     await act(async () => { useConfigStore.setState({ showMessageTTSButtons: false, dictationEnabled: false }); });
+    expect(results()).toHaveLength(2);
+    await act(async () => { useConfigStore.setState({ voiceProvider: 'local', sttProvider: 'local' }); });
     expect(results()).toEqual([]);
     expect(host.querySelector('[data-settings-item="voice.tts-endpoint-path"]')).toBeNull();
     expect(host.querySelector('[data-settings-item="voice.stt-endpoint-path"]')).toBeNull();
   });
 
   test('shows the saved transcription prompt only for a server provider, and search finds it there', async () => {
+    useVoiceTab.getState().setTab('recognition');
     const prompt = 'Español e inglés.\nTérminos: OpenChamber, Kubernetes';
     useConfigStore.setState({ dictationEnabled: true, sttProvider: 'openai-compatible' });
     setTranscriptionPrompt(prompt);
@@ -283,7 +336,10 @@ describe('VoiceSettings custom server voice list', () => {
     }
   });
 
-  const renderPage = () => act(async () => root.render(<I18nProvider><VoiceSettings /></I18nProvider>));
+  const renderPage = () => act(async () => {
+    useVoiceTab.getState().setTab(useConfigStore.getState().voiceProvider === 'browser' ? 'recognition' : 'speech');
+    root.render(<I18nProvider><VoiceSettings /></I18nProvider>);
+  });
   const settle = async (done: () => boolean) => {
     for (let round = 0; round < 20 && !done(); round += 1) await act(async () => {});
   };
@@ -1152,13 +1208,17 @@ describe('VoiceSettings custom server voice list', () => {
       useConfigStore.setState({ dictationEnabled: true, sttProvider: 'openai-compatible', sttServerUrl: DICTATION_URL });
       await openPage();
       await settle(() => retryButton() !== undefined);
-      expect(sendKeyButtons()).toHaveLength(2);
+      expect(sendKeyButtons()).toHaveLength(1);
     };
 
     test('approving from Dictation clears the prompt of read-aloud and loads its voice list without Retry', async () => {
       await bothOnTheSameServer();
 
+      await act(async () => useVoiceTab.getState().setTab('recognition'));
+      await settle(() => sendKeyButtons().length === 1);
       await act(async () => { sendKeyButtons()[0]?.click(); });
+      await rounds();
+      await act(async () => useVoiceTab.getState().setTab('speech'));
       await settle(() => voiceTrigger() !== null);
 
       expect(approvals).toEqual([{ baseURL: DICTATION_URL, keyId: 'key-gateway', keyProvider: 'gateway' }]);
@@ -1170,12 +1230,14 @@ describe('VoiceSettings custom server voice list', () => {
     test('approving from read-aloud clears the prompt of Dictation too', async () => {
       await bothOnTheSameServer();
 
-      await act(async () => { sendKeyButtons()[1]?.click(); });
+      await act(async () => { sendKeyButtons()[0]?.click(); });
       await settle(() => voiceTrigger() !== null);
 
       expect(approvals).toEqual([{ baseURL: SERVER_URL, keyId: 'key-gateway', keyProvider: 'gateway' }]);
-      expect(sendKeyButtons()).toHaveLength(0);
       expect(voiceTrigger()?.textContent).toBe('af_sky');
+      await act(async () => useVoiceTab.getState().setTab('recognition'));
+      await rounds();
+      expect(sendKeyButtons()).toHaveLength(0);
     });
 
     for (const approval of ['refused', 'added'] as const) {
@@ -1185,6 +1247,8 @@ describe('VoiceSettings custom server voice list', () => {
         await openPage();
         await settle(() => voiceTrigger() !== null);
         expect(voiceTrigger()?.textContent).toBe('af_sky');
+        await act(async () => useVoiceTab.getState().setTab('recognition'));
+        await settle(() => sendKeyButtons().length === 1);
         expect(sendKeyButtons()).toHaveLength(1);
         if (approval === 'refused') approvalAnswer = () => Promise.resolve(Response.json({ approval: 'refused' }));
         const readsBefore = voiceRequests;
@@ -1196,6 +1260,8 @@ describe('VoiceSettings custom server voice list', () => {
         expect(approvals).toEqual([{ baseURL: ELSEWHERE_URL, keyId: 'key-gateway', keyProvider: 'gateway' }]);
         expect(keyProviderReads.length).toBeGreaterThan(providerReadsBefore);
         expect(voiceRequests).toBe(readsBefore);
+        await act(async () => useVoiceTab.getState().setTab('speech'));
+        await settle(() => voiceTrigger() !== null);
         expect(retryButton()).toBeUndefined();
         expect(voiceTrigger()?.textContent).toBe('af_sky');
       });

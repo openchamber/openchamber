@@ -199,6 +199,7 @@ export const compareSessionsByLifecycleOrder = (
   right: Session,
   pinnedSessionIds: Set<string>,
   rankById: ReadonlyMap<string, number>,
+  sameParent = parentIdOf(left) === parentIdOf(right),
 ): number => {
   const leftPinned = isSessionPinned(pinnedSessionIds, sessionDirectory(left), left.id);
   const rightPinned = isSessionPinned(pinnedSessionIds, sessionDirectory(right), right.id);
@@ -206,7 +207,7 @@ export const compareSessionsByLifecycleOrder = (
 
   const leftFallback = baselineRank(left, leftPinned);
   const rightFallback = baselineRank(right, rightPinned);
-  if (parentIdOf(left) === parentIdOf(right)) {
+  if (sameParent) {
     const rankDelta = getSessionLifecycleOrderValue(right, rankById, rightPinned)
       - getSessionLifecycleOrderValue(left, rankById, leftPinned);
     if (rankDelta !== 0) return rankDelta;

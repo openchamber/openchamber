@@ -8,6 +8,7 @@ export type ToolStateWithMetadata = ToolStateUnion & { metadata?: Metadata; inpu
 
 export interface ToolPartProps {
     part: ToolPartType;
+    scriptSource?: ToolPartType;
     isExpanded: boolean;
     onToggle: (toolId: string) => void;
     isMobile: boolean;

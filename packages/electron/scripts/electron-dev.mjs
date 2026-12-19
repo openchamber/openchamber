@@ -9,8 +9,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { configureDevDataDir } from '../dev-data-dir.mjs';
 import { createShellEnvironmentLoader } from '../shell-environment.mjs';
 import { injectedEnvKeys } from '@openchamber/web/server/lib/injected-env.js';
+import { isBundledOpenCodeServerCurrent } from '../../../scripts/lib/bundled-opencode-server.mjs';
 import { waitForHmrApi } from './hmr-readiness.mjs';
 import { buildMacOSProcessProbe } from './opencode-server-staging.mjs';
+import buildMacVibrancy from './build-mac-vibrancy.cjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -62,6 +64,8 @@ function resolveBundledOpenCodeServerEnv() {
         'Run `bun run --cwd packages/electron prepare:opencode-server` to stage it.',
     );
     if (process.platform !== 'darwin') return {};
+  } else if (!isBundledOpenCodeServerCurrent(repoRoot)) {
+    throw new Error('The staged OpenCode server is out of date. Run `bun run --cwd packages/electron prepare:opencode-server`.');
   }
   return { OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: bundledOpenCodeServerDir };
 }
@@ -225,6 +229,13 @@ async function main() {
   let hmrUiPort = '';
 
   ensureElectronInstalled();
+  if (process.platform === 'darwin') {
+    try {
+      buildMacVibrancy(path.join(electronDir, '.cache'), process.arch);
+    } catch (error) {
+      console.warn('[electron:dev] Using full-window vibrancy:', error.message);
+    }
+  }
   if (process.platform === 'darwin' && !fs.existsSync(path.join(bundledOpenCodeServerDir, 'opencode-process-probe'))) {
     const tools = spawnSync('/usr/bin/xcode-select', ['-p'], { stdio: 'ignore' });
     if (tools.status === 0) {

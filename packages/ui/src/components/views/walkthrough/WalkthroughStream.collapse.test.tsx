@@ -82,6 +82,7 @@ test('WalkthroughStream folds steps and files, collapses reviewed files, and rev
     localStorage: dom.localStorage,
     Element: dom.Element,
     Document: dom.Document,
+    ShadowRoot: dom.ShadowRoot,
     HTMLElement: dom.HTMLElement,
     HTMLButtonElement: dom.HTMLButtonElement,
     HTMLDivElement: dom.HTMLDivElement,

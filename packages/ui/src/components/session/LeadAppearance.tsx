@@ -31,7 +31,7 @@ function LeadAppearancePicker({ session, at, stored }: { session: Session; at: n
   const avatar = useShownLeadAvatar(session.id, stored);
   const save = (next: LeadAvatar) => {
     if (next.icon === avatar.icon && next.color === avatar.color) return;
-    pickLeadAvatar(session.id, { at, avatar: next }, () => toast.error(t('sessions.leadAppearance.failed')));
+    pickLeadAvatar(session.id, { at, avatar: next, directory: session.directory }, () => toast.error(t('sessions.leadAppearance.failed')));
   };
   const presets = LEAD_COLOR_KEYS.map((key) => ({ value: key, paint: leadColorValue(key), title: t(colorLabelKey(key)), label: t(colorLabelKey(key)) }));
   return (

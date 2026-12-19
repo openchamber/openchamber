@@ -2,6 +2,7 @@ import { buildExternalManualRestartResponse } from '../opencode/config-mutation-
 import { collectLocalFileDiagnostics } from '../diagnostics/local-files.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
+import { createSessionStatusHandler } from '../ui-auth/session-status-response.js';
 import { candidateUrlType, isLocalOnlyCandidateSet, isLoopbackCandidateUrl, normalizeCandidateUrl } from '../client-auth/pairing-candidates.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
 import { resolveClientCreation } from '../client-auth/hub-clients.js';
@@ -40,11 +41,11 @@ export interface RequestAuthorizationDependencies {
 }
 
 export interface ServerStatusDependencies {
-  express: ExpressFactory;
   process: NodeJS.Process;
   openchamberVersion: string;
   runtimeName: string;
   serverStartedAt: string;
+  containerInstanceId?: string | undefined;
   gracefulShutdown: (options: { exitProcess: boolean }) => Promise<void>;
   getHealthSnapshot: () => object;
   getServerPort?: () => number | null;
@@ -87,7 +88,6 @@ export interface SettingsUtilityDependencies {
 }
 
 interface RouteInput extends ClientInput, PairingInput, RedemptionInput, AccountGrantRedemptionInput {
-  previewUrls?: unknown;
   pairingId?: unknown;
   serverUrl?: unknown;
   includeRelay?: unknown;
@@ -100,19 +100,12 @@ interface ServerIdentity {
   serverId?: string;
 }
 
-interface ServerInfo {
-  openchamberVersion: string;
-  runtime: string;
-  pid: number;
-  startedAt: string;
-  port?: number | null;
-  tunnelUrl?: string | null;
-}
+type ServerInfo = Pick<ServerStatusDependencies, 'openchamberVersion' | 'containerInstanceId'> &
+  { runtime: string; pid: number; startedAt: string; port?: number | null; tunnelUrl?: string | null };
 
 const hasRouteInput = (value: unknown): value is RouteInput => value != null;
 const readBody = (req: Request) => hasRouteInput(req.body) ? req.body : undefined;
 const hasErrorDetails = (value: unknown): value is { message?: unknown; statusCode?: unknown } => value != null;
-const isNumber = (value: unknown): value is number => typeof value === 'number';
 
 const readServerId = async (getServerId: () => Promise<string | null>) => {
   try {
@@ -166,11 +159,11 @@ export const isRequestAuthorized = async (req: Request, res: Response, { tunnelA
 
 export const registerServerStatusRoutes = (app: Application, dependencies: ServerStatusDependencies) => {
   const {
-    express,
     process,
     openchamberVersion,
     runtimeName,
     serverStartedAt,
+    containerInstanceId,
     gracefulShutdown,
     getHealthSnapshot,
     getServerPort = () => null,
@@ -196,112 +189,6 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
       'terminal.websocket.v1',
       'api.message-part-shells.v1', 'api.cold-message-window.v1', 'api.session-index.v1', 'api.session-roots-only.v1',
     ],
-  };
-
-  const isDevShutdownAllowed = () => {
-    return process.env.OPENCHAMBER_DEV_SHUTDOWN === 'true';
-  };
-
-  const isSameOriginRequest = (req: Request) => {
-    const rawOrigin = req.get('origin');
-    const rawHost = req.get('host');
-    if (!rawOrigin || !rawHost) {
-      return false;
-    }
-    try {
-      const origin = new URL(String(rawOrigin));
-      return origin.host === rawHost;
-    } catch {
-      return false;
-    }
-  };
-
-  const resolveProcessGroupId = async (pid: number | null) => {
-    if (!pid || !Number.isFinite(pid) || pid <= 0) {
-      return null;
-    }
-    if (process.platform === 'win32') {
-      return null;
-    }
-
-    try {
-      const { execFile } = await import('node:child_process');
-      const { promisify } = await import('node:util');
-      const execFileAsync = promisify(execFile);
-      const result = await execFileAsync('ps', ['-o', 'pgid=', '-p', String(pid)]);
-      const raw = String(result.stdout || '').trim();
-      const pgid = Number.parseInt(raw, 10);
-      return Number.isFinite(pgid) && pgid > 0 ? pgid : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const parseLoopbackPort = (rawUrl: RouteInput['previewUrls']) => {
-    if (!isString(rawUrl)) {
-      return null;
-    }
-    let url;
-    try {
-      url = new URL(rawUrl);
-    } catch {
-      return null;
-    }
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-      return null;
-    }
-    const host = url.hostname;
-    if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '0.0.0.0') {
-      return null;
-    }
-    const port = url.port ? Number.parseInt(url.port, 10) : (url.protocol === 'https:' ? 443 : 80);
-    if (!Number.isFinite(port) || port <= 0 || port > 65535) {
-      return null;
-    }
-    return port;
-  };
-
-  const killListenPort = async (port: number) => {
-    if (!Number.isFinite(port) || port <= 0) {
-      return;
-    }
-    if (process.platform === 'win32') {
-      return;
-    }
-
-    try {
-      const { execFile } = await import('node:child_process');
-      const { promisify } = await import('node:util');
-      const execFileAsync = promisify(execFile);
-      const result = await execFileAsync('lsof', ['-nP', '-t', `-iTCP:${Math.trunc(port)}`, '-sTCP:LISTEN'], {
-        timeout: 2500,
-      });
-      const pids = String(result.stdout || '')
-        .split(/\s+/)
-        .map((value) => Number.parseInt(value, 10))
-        .filter((pid) => Number.isFinite(pid) && pid > 0 && pid !== process.pid);
-
-      for (const pid of pids) {
-        try {
-          process.kill(pid, 'SIGTERM');
-        } catch {
-          void 0;
-        }
-      }
-      if (pids.length > 0) {
-        setTimeout(() => {
-          for (const pid of pids) {
-            try {
-              process.kill(pid, 'SIGKILL');
-            } catch {
-              void 0;
-            }
-          }
-        }, 1200).unref?.();
-      }
-    } catch {
-      void 0;
-    }
   };
 
   const isLocalPeer = (req: Request) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress ?? '')
@@ -384,74 +271,13 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
     }
   });
 
-  app.post('/api/system/dev-shutdown', express.json({ limit: '64kb' }), async (req, res) => {
-    if (!isDevShutdownAllowed()) {
-      return res.status(403).json({ ok: false, error: 'Dev shutdown is disabled' });
-    }
-    if (!isSameOriginRequest(req)) {
-      return res.status(403).json({ ok: false, error: 'Invalid origin' });
-    }
-
-    res.json({ ok: true });
-
-    try {
-      const previewUrls = readBody(req)?.previewUrls;
-      const rawPreviewUrls = Array.isArray(previewUrls) ? previewUrls : [];
-      const previewPorts = Array.from(new Set(
-        rawPreviewUrls
-          .map((value: RouteInput['previewUrls']) => parseLoopbackPort(value))
-          .filter(isNumber)
-      ));
-      await Promise.all(previewPorts.map((port) => killListenPort(port)));
-
-      const pgid = await resolveProcessGroupId(process.pid);
-      const ppid = process.ppid;
-      const parentPgid = ppid ? await resolveProcessGroupId(ppid) : null;
-
-      void gracefulShutdown({ exitProcess: false });
-
-      const pgidsToKill = Array.from(new Set([pgid, parentPgid].filter((id): id is number => Boolean(id))));
-      for (const id of pgidsToKill) {
-        try {
-          process.kill(-id, 'SIGTERM');
-        } catch {
-          void 0;
-        }
-      }
-
-      setTimeout(() => {
-        for (const id of pgidsToKill) {
-          try {
-            process.kill(-id, 'SIGKILL');
-          } catch {
-            void 0;
-          }
-        }
-      }, 1500).unref?.();
-
-      setTimeout(() => {
-        try {
-          process.exit(0);
-        } catch {
-          void 0;
-        }
-      }, 2500).unref?.();
-    } catch (error) {
-      console.error('Dev shutdown request failed:', (hasErrorDetails(error) && error.message) || error);
-      try {
-        process.exit(0);
-      } catch {
-        void 0;
-      }
-    }
-  });
-
   app.get('/api/system/info', async (req, res) => {
     const info: ServerInfo = {
       openchamberVersion,
       runtime: runtimeName,
       pid: process.pid,
       startedAt: serverStartedAt,
+      containerInstanceId,
     };
     if (await isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController }).catch(() => false)) {
       info.port = getServerPort();
@@ -597,23 +423,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
 
   const requireApiAuth = createApiAuthGate({ tunnelAuthController, uiAuthController });
 
-  app.get('/auth/session', async (req, res) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      const tunnelSession = tunnelAuthController.getTunnelSessionFromRequest(req);
-      if (tunnelSession) {
-        return res.json({ authenticated: true, scope: 'tunnel' });
-      }
-      tunnelAuthController.clearTunnelSessionCookie(req, res);
-      return res.status(401).json({ authenticated: false, locked: true, tunnelLocked: true, accountLogin: uiAuthController.accountLoginStatus() });
-    }
-
-    try {
-      await uiAuthController.handleSessionStatus(req, res);
-    } catch {
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
+  app.get('/auth/session', createSessionStatusHandler(tunnelAuthController, uiAuthController));
 
   app.post('/auth/session', (req, res) => {
     const requestScope = tunnelAuthController.classifyRequestScope(req);

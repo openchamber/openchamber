@@ -2,6 +2,7 @@ import { recordStartupPerformance } from '../diagnostics/startup-performance.js'
 import type { DictationRuntimeDependencies, createDictationRuntime } from '../dictation/runtime.js';
 import type { MessageStreamWsRuntimeOptions, createMessageStreamWsRuntime } from '../event-stream/runtime.js';
 import type { createOpenCodeEnvRuntime } from '../opencode/env-runtime.js';
+import { orphanSweepSignal } from '../opencode/managed-process-registry.js';
 import type { createTerminalRuntime } from '../terminal/runtime.js';
 import type { createEnvironmentRuntime } from '../environment/runtime.js';
 import type { createServerStartupRuntime, ListenOptions, ServerStartupDependencies } from './server-startup-runtime.js';
@@ -33,13 +34,12 @@ interface StartupPipelineDependencies {
 
 type PipelineOptions =
   & ServerStartupDependencies
-  & Pick<ListenOptions, 'port' | 'startupTunnelRequest' | 'onTunnelReady'>
+  & ListenOptions
   & Pick<TerminalOptions, 'fs' | 'path' | 'buildAugmentedPath' | 'searchPathFor' | 'isExecutable' | 'broadcastUiEvent'>
   & Pick<TerminalOptions, 'app' | 'express' | 'uiAuthController' | 'isRequestOriginAllowed' | 'rejectWebSocketUpgrade'>
   & Required<Pick<MessageStreamWsRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'globalEventHub' |
     'processForwardedEventPayload' | 'triggerHealthCheck' | 'upstreamStallTimeoutMs'>>
   & {
-    host: string | undefined;
     messageStreamWsClients: MessageStreamWsRuntimeOptions['wsClients'];
     terminalHeartbeatIntervalMs: number;
     terminalRebindWindowMs: number;
@@ -47,7 +47,8 @@ type PipelineOptions =
     environmentRuntime?: TerminalOptions['environmentRuntime'];
     setupProxy: (app: TerminalOptions['app']) => void;
     scheduleOpenCodeApiDetection: () => void;
-    bootstrapOpenCodeAtStartup: () => Promise<void>;
+    bootstrapOpenCodeAtStartup: (beginOrphanSweeps: () => AbortSignal) => Promise<void>;
+    startGuestOrphanSweep: (orphanSignal: AbortSignal) => void;
     onListenerReady?: (() => Promise<void>) | null;
     staticRoutesRuntime: ReturnType<typeof createStaticRoutesRuntime>;
     tunnelRuntimeContext: { setActivePort: (port: number) => void };
@@ -94,6 +95,7 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       setupProxy,
       scheduleOpenCodeApiDetection,
       bootstrapOpenCodeAtStartup,
+      startGuestOrphanSweep,
       onListenerReady = null,
       staticRoutesRuntime,
       process,
@@ -109,7 +111,8 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       TUNNEL_MODE_QUICK,
       TUNNEL_MODE_MANAGED_LOCAL,
       TUNNEL_MODE_MANAGED_REMOTE,
-      host,
+      bindHost,
+      unauthenticatedLan,
       port,
       startupTunnelRequest,
       onTunnelReady,
@@ -188,10 +191,10 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       TUNNEL_MODE_MANAGED_REMOTE,
     });
 
-    const bindHost = serverStartupRuntime.resolveBindHost(host);
     const startupResult = await serverStartupRuntime.startListeningAndMaybeTunnel({
       port,
       bindHost,
+      unauthenticatedLan,
       startupTunnelRequest,
       onTunnelReady,
     });
@@ -201,7 +204,14 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
     tunnelRuntimeContext.setActivePort(startupResult.activePort);
     if (onListenerReady) await onListenerReady();
     scheduleOpenCodeApiDetection();
-    void bootstrapOpenCodeAtStartup();
+    let orphanSignal: AbortSignal | undefined;
+    void bootstrapOpenCodeAtStartup(() => {
+      if (!orphanSignal) {
+        orphanSignal = orphanSweepSignal();
+        startGuestOrphanSweep(orphanSignal);
+      }
+      return orphanSignal;
+    });
 
     serverStartupRuntime.attachProcessHandlers({ attachSignals });
 

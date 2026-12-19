@@ -69,6 +69,10 @@ export class MachineCallError extends OpenChamberControlError {
   }
 }
 
+export const agentsOff = (node: Pick<NodeRecord, 'name'>) => new MachineCallError(
+  `Agents are turned off for ${node.name}. The person can turn them on in Settings > Machines.`, 403, 'agents_off',
+);
+
 const parseJson = (source: string): JsonValue | null => {
   if (!source) return null;
   try {
@@ -115,13 +119,14 @@ export function createDelegation({ host, delegations, readIdentity }: {
     return answer;
   };
 
-  const resolveNode = async (reference: string) => {
+  const resolveNodeForAgents = async (reference: string) => {
     const nodes = await host.known();
     const wanted = reference.trim().toLowerCase();
     const match = nodes.find((node) => node.id === reference) ?? nodes.filter((node) => node.name.toLowerCase() === wanted);
     const found = Array.isArray(match) ? (match.length === 1 ? match[0] : null) : match;
+    if (found && !found.agents) throw agentsOff(found);
     if (found) return found;
-    const names = nodes.map((node) => node.name).join(', ') || 'none';
+    const names = nodes.filter((node) => node.agents).map((node) => node.name).join(', ') || 'none';
     throw new OpenChamberControlError(Array.isArray(match) && match.length > 1
       ? `Several machines are called ${reference}; name one by its id from machines.list`
       : `There is no machine called ${reference}. Machines: ${names}`, 400);
@@ -202,7 +207,7 @@ export function createDelegation({ host, delegations, readIdentity }: {
     return { ...answer, resultDelivery: { status: 'pending', note: owned ? RESULT_PENDING_NOTE : 'The result of this turn will be delivered automatically when it ends.' } };
   };
 
-  return { control, callJson, resolveNode, projectsOf, callerIdentity, matchingFolders, folderOn, start };
+  return { control, callJson, resolveNodeForAgents, projectsOf, callerIdentity, matchingFolders, folderOn, start };
 }
 
 export type Delegation = ReturnType<typeof createDelegation>;

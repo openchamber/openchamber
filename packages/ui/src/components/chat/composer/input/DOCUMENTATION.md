@@ -21,6 +21,9 @@ preferences are inputs to these owners.
   layers. The file picker stays mounted outside the pill/full-editor branch.
 - Submission captures its target and recovery state before asynchronous work.
   Extracted action and failure handlers receive that same captured state.
+- `/catch-up` chooses its instructions from the send target before a draft
+  becomes a session. A draft receives only the project overview and asks
+  before Done. Only an existing session receives task maintenance instructions.
 - Dependency types select the fields a module consumes. Type-only imports do
   not introduce runtime dependencies between the composing hooks.
 - `useComposerSending` creates and publishes both outgoing handler refs. Queue
@@ -54,6 +57,12 @@ preferences are inputs to these owners.
   until the composition ends.
 - Shell-mode entry consumes its trigger in the same transaction, including
   mobile keyboard and paste paths, so a later caret write cannot use stale text.
+- Plain Up starts prompt recall only in an empty composer with no files or
+  pending comments. Up and Down step at either end of an unchanged recall.
+  Editing the text or attachments ends browsing so the arrows move the caret.
+  Clearing the draft starts the next recall at the newest prompt. History
+  skips entries without text or restorable files, including old comment-only
+  sends. Only the draft endpoint can restore a blank field.
 - In normal mode, empty-composer history recall edits the newest queued message
   when present; recalling a copy would queue it twice. Shell mode leaves the
   queue alone and recalls the session's shell commands, and a shell submission
@@ -143,8 +152,9 @@ preferences are inputs to these owners.
 - Dictation belongs to its starting draft. Its composed text reaches draft state
   before submission so failure recovery retains it; an absent mobile editor
   cannot stand in for the pending draft. A draft moved
-  after Insert and send was confirmed keeps the text unsent. All dictation exits
-  release submit holds.
+  after Insert and send was confirmed keeps the text unsent. A dictation exit
+  releases only the dictation hold, even when an ordinary send is waiting for
+  the editor.
 - Mobile panel state publishes before blur so keyboard dismissal cannot collapse
   the editor beneath the sheet. Native picker handoffs avoid briefly restoring
   the keyboard between overlays, and iOS focus restoration stays inside the tap.

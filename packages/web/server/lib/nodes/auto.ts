@@ -37,7 +37,7 @@ export const refusesAgentsOf = (status: NodeLiveStatus | null, hub: string | nul
 
 const hasModel = (models: readonly string[] | null | undefined, model: string | null) => model === null || models == null || models.includes(model);
 
-export async function autoCandidates(sources: AutoSources, { identity, model, localName }: { identity: string | null; model: string | null; localName: string }) {
+export async function autoCandidates(sources: AutoSources, { identity, model, localName, caller }: { identity: string | null; model: string | null; localName: string; caller: 'agent' | 'person' }) {
   const now = sources.now ?? Date.now;
   const hub = await sources.agentsOf?.();
   const candidates: AutoCandidate[] = [];
@@ -67,7 +67,7 @@ export async function autoCandidates(sources: AutoSources, { identity, model, lo
     return { kind: 'node', node, free: status.slots.free, route: current.route };
   };
 
-  const [local, remote] = await Promise.all([sources.local(), sources.nodes().then((nodes) => Promise.all(nodes.map(judge)))]);
+  const [local, remote] = await Promise.all([sources.local(), sources.nodes().then((nodes) => Promise.all(nodes.filter((node) => caller === 'person' || node.agents).map(judge)))]);
   if (!local.included) passed.push({ name: localName, reason: 'excluded from auto machine selection in Settings' });
   else if (!hasModel(local.models, model)) passed.push({ name: localName, reason: `does not offer ${model}` });
   else if (local.free <= 0) passed.push({ name: localName, reason: `all ${local.total} slots are taken` });

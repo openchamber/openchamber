@@ -3,13 +3,15 @@ import { answerPreview } from '../../../lib/turns/answerPreview';
 import type { TurnRecord } from '../../../lib/turns/types';
 import { formatTimestampForDisplay } from '../../../message/timeFormat';
 import { NAME_SLOT, readWake } from '../../../message/wake';
-import { activityDescription, type ActivityDescription, type ActivityKind } from '../../../components/activityDescription';
+import { activityDescription, type ActivityDescription, type ActivityKind, type ActivityPhrase } from '../../../components/activityDescription';
 import { el, iconElement } from '../dom';
 import type { NativeContext } from '../types';
 import { cn } from '@/lib/utils';
 import { TOOL_ROW_DESCRIPTION_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
 import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
 import { FoldLineView } from './foldLine';
+import { countIn } from './foldLabel';
+import type { FoldClauseDom, FoldLabelDom } from './foldLabelMotion';
 
 const LINE_LOOK = { wake: { icon: 'notification-3' }, reply: { icon: 'message-2' } } as const;
 
@@ -31,37 +33,71 @@ const wakeTitleNodes = (title: string, name: string): Node[] => {
     return [document.createTextNode(before), bdi, document.createTextNode(after)];
 };
 
-const diffCountElement = (added: number, removed: number): HTMLSpanElement => {
+const DIFF_FRAME = `+${MINUS}`;
+
+const diffClause = (added: number, removed: number): FoldClauseDom => {
     const box = el('span', 'inline-flex shrink-0 items-baseline gap-1 whitespace-nowrap tabular-nums');
+    const addedText = document.createTextNode(String(added));
+    const removedText = document.createTextNode(String(removed));
     const plus = el('span', 'text-[var(--status-success)]');
-    plus.append(document.createTextNode('+'), document.createTextNode(String(added)));
+    plus.append(document.createTextNode('+'), addedText);
     const minus = el('span', 'text-[var(--status-error)]');
-    minus.append(document.createTextNode(MINUS), document.createTextNode(String(removed)));
+    minus.append(document.createTextNode(MINUS), removedText);
     box.append(plus, document.createTextNode(' '), minus);
-    return box;
+    const counts = [{ prefix: '', value: added, suffix: '' }, { prefix: '', value: removed, suffix: '' }];
+    return { clause: { id: 'diff', lead: '', text: `+${added} ${MINUS}${removed}`, frame: DIFF_FRAME, counts }, lead: null, body: box, counts: [addedText, removedText] };
 };
 
-export const activityDescriptionNodes = (description: ActivityDescription, context: NativeContext): Node[] => {
+export const textClause = (id: string, lead: Text | null, body: Text, template: string, count: number | null): FoldClauseDom => {
+    const text = body.data;
+    const found = count === null ? null : countIn(template, text, count);
+    return {
+        clause: { id, lead: lead?.data ?? '', text, frame: '', counts: found ? [found] : [] },
+        lead,
+        body,
+        counts: found ? [body] : [],
+    };
+};
+
+const phraseClause = (phrase: ActivityPhrase, lead: Text | null, t: NativeContext['i18n']['t']): FoldClauseDom => (
+    textClause(phrase.id, lead, document.createTextNode(phrase.text), t(phrase.key), phrase.count)
+);
+
+export const activityLabel = (description: ActivityDescription, context: NativeContext): FoldLabelDom => {
     const { t } = context.i18n;
-    const { files, countsComplete, labels, summary } = description;
+    const { files, countsComplete, phrases, summary } = description;
     const nodes: Node[] = [];
+    const clauses: FoldClauseDom[] = [];
     if (files > 0) {
         const changed = el('span', 'flex shrink-0 items-center gap-1 text-[var(--tools-title)]');
-        changed.textContent = t(files === 1 ? 'chat.liveActivity.changedFile' : 'chat.liveActivity.changedFiles', { count: files });
-        if (countsComplete && (summary.additions > 0 || summary.deletions > 0)) changed.appendChild(diffCountElement(summary.additions, summary.deletions));
+        const key = files === 1 ? 'chat.liveActivity.changedFile' : 'chat.liveActivity.changedFiles';
+        const filesText = textClause('files', null, document.createTextNode(t(key, { count: files })), t(key), files);
+        changed.appendChild(filesText.body);
+        clauses.push({ ...filesText, body: changed });
+        if (countsComplete && (summary.additions > 0 || summary.deletions > 0)) {
+            const diff = diffClause(summary.additions, summary.deletions);
+            changed.appendChild(diff.body);
+            clauses.push(diff);
+        }
         nodes.push(changed);
     }
-    const rest = el('span', 'min-w-0 truncate', { title: labels.join(' · ') });
-    if (files === 0 && labels.length > 0) {
+    const rest = el('span', 'min-w-0 truncate', { title: phrases.map((phrase) => phrase.text).join(' · ') });
+    if (files === 0 && phrases.length > 0) {
         const first = el('span', 'text-[var(--tools-title)]');
-        first.textContent = labels[0];
+        const clause = phraseClause(phrases[0], null, t);
+        first.appendChild(clause.body);
         rest.appendChild(first);
+        clauses.push(clause);
     } else if (files === 0) {
         rest.appendChild(el('span', 'text-[var(--tools-title)]'));
     }
-    for (const label of files > 0 ? labels : labels.slice(1)) rest.appendChild(document.createTextNode(` · ${label}`));
+    for (const phrase of files > 0 ? phrases : phrases.slice(1)) {
+        const clause = phraseClause(phrase, document.createTextNode(' · '), t);
+        rest.append(...(clause.lead ? [clause.lead, clause.body] : [clause.body]));
+        clauses.push(clause);
+    }
     nodes.push(rest);
-    return nodes;
+    return { nodes, clauses };
 };
 
 export type TurnLineInput = { turn: TurnRecord; wake: boolean; open: boolean; unread: boolean; onToggle: () => void };
@@ -139,6 +175,7 @@ export class GroupLineView {
     private readonly more: HTMLButtonElement;
     private moreInput: GroupMoreInput | null = null;
     private signature = '';
+    private locale = '';
 
     constructor(input: GroupLineInput, context: NativeContext) {
         this.line = new FoldLineView(input.onToggle);
@@ -164,11 +201,13 @@ export class GroupLineView {
             return own.length > 0 ? [{ info: message.info, parts: own }] : [];
         });
         const description = activityDescription(messages, input.parts, context.i18n.t);
-        const signature = JSON.stringify([context.i18n.locale, description.kind, description.files, description.countsComplete, description.labels, description.summary.additions, description.summary.deletions, input.open]);
+        const signature = JSON.stringify([context.i18n.locale, description.kind, description.files, description.countsComplete, description.phrases.map((phrase) => phrase.text), description.summary.additions, description.summary.deletions, input.open]);
         if (signature === this.signature) return;
+        const animate = this.locale === context.i18n.locale;
         this.signature = signature;
+        this.locale = context.i18n.locale;
         this.line.sync({ icon: GROUP_ICON[description.kind], failed: false, open: input.open });
-        this.line.replaceContent(...activityDescriptionNodes(description, context));
+        this.line.showLabel(activityLabel(description, context), animate);
     }
 
     private readonly handleMore = (): void => {

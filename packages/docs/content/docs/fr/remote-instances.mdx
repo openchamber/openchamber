@@ -28,10 +28,12 @@ Si la machine ne se connecte pas, consultez [Dépannage de l'accès distant](/fr
 
 La ligne d'une machine affiche son nom, l'état de la connexion, l'itinéraire et la version d'OpenChamber. Pour les machines incluses dans la sélection automatique de machine, la ligne affiche aussi les places libres pour les agents. Développez la ligne pour voir ses projets et les [projets qu'elle tient à jour](/fr/projects-on-machines/).
 
-Le menu de la ligne permet d'ouvrir ou d'ajouter un projet, de renommer la machine, d'activer **Envoyer du travail ici quand il y a de la place**, de modifier **Agents en même temps** lorsque cette option est activée, ou de réessayer une connexion hors ligne. Les actions disponibles dépendent de la connexion :
+Le menu de la ligne permet d'ouvrir ou d'ajouter un projet, de renommer la machine, d'activer **Les agents peuvent utiliser cette machine** ou **Envoyer du travail ici quand il y a de la place**, de modifier **Agents en même temps** lorsque cette option est activée, ou de réessayer une connexion hors ligne. Les actions disponibles dépendent de la connexion :
 
 - **Bureau**. Choisissez **Basculer cette fenêtre dessus** pour changer toute la fenêtre, ou **Ouvrir dans sa propre fenêtre** pour garder les deux ouvertes. **Ouvrir au démarrage** en fait la connexion de démarrage. **Modifier la connexion** permet de changer ses réglages. Les connexions SSH proposent aussi **Connecter** ou **Déconnecter**.
 - **Web**. Choisissez **Ouvrir dans un nouvel onglet** lorsque le navigateur peut ouvrir directement l'adresse de la machine.
+
+**Les agents peuvent utiliser cette machine** est désactivé pour une machine que vous ajoutez. Tant qu'il l'est, les agents de cet ordinateur ne peuvent pas y démarrer de sessions ni d'agents de workflow et ne savent pas que la machine existe. Vous continuez à l'ouvrir et à l'utiliser, et votre propre choix **Machine la moins occupée** peut toujours la choisir. Les machines ajoutées avant l'arrivée de cet interrupteur l'ont activé.
 
 **Retirer** enlève la machine de la liste et laisse ses sessions et ses fichiers en place. Si l'accès n'a pas pu être révoqué parce que la machine était hors ligne, suivez le message affiché sur la ligne ou révoquez l'accès sur l'autre machine.
 

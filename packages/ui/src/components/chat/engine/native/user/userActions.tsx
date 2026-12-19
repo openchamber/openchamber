@@ -10,8 +10,11 @@ import { cn } from '@/lib/utils';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
+import { isUnechoedOptimistic } from '@/sync/optimistic';
+import { runPendingSteerAction, type PendingSteerAction } from '@/sync/pending-steer-actions';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { REWIND_MODES } from '../../../message/rewindModes';
 import { formatTimestampForDisplay } from '../../../message/timeFormat';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { OverlayHandle } from '../islandHub';
@@ -60,9 +63,11 @@ export function createUserActions(shell: HTMLElement) {
     let copied = false;
     let copyHint = false;
     let pinPending = false;
+    let withdrawPending = false;
     let cancelCopied: (() => void) | undefined;
     let cancelHint: (() => void) | undefined;
     let overlay: OverlayHandle | undefined;
+    let overlayAnchor: HTMLButtonElement | undefined;
     let stopPin: (() => void) | undefined;
     let initialItem: 'first' | 'last' | undefined;
 
@@ -83,34 +88,55 @@ export function createUserActions(shell: HTMLElement) {
         }
         return true;
     };
-    const revertMessage = () => {
+    const rewindActions = (): UserAction[] => {
         const { id, sessionID } = input.message.info;
-        if (id && sessionID) void useSessionUIStore.getState().revertToMessage(sessionID, id).catch(() => undefined);
+        return REWIND_MODES.map(({ label, files }) => ({
+            id: label, label: context.i18n.t(label), icon: 'arrow-go-back', run: () => {
+                void useSessionUIStore.getState().revertToMessage(sessionID, id, { files }).catch(() => undefined);
+            },
+        }));
     };
     const close = (restoreFocus: boolean) => {
-        if (!overlay) return;
+        const anchor = overlayAnchor;
+        if (!overlay || !anchor) return;
         const handle = overlay;
         overlay = undefined;
+        overlayAnchor = undefined;
         handle.close();
         stopPin?.();
         stopPin = undefined;
-        syncAttribute(more, 'data-popup-open', undefined);
-        syncAttribute(more, 'aria-expanded', sheet ? undefined : 'false');
-        syncAttribute(more, 'aria-controls', undefined);
-        syncAttribute(more, 'id', undefined);
-        if (restoreFocus && more.isConnected) more.focus();
+        syncAttribute(anchor, 'data-popup-open', undefined);
+        syncAttribute(anchor, 'aria-expanded', anchor === more && sheet ? undefined : 'false');
+        syncAttribute(anchor, 'aria-controls', undefined);
+        syncAttribute(anchor, 'id', undefined);
+        if (restoreFocus && anchor.isConnected) anchor.focus();
     };
 
     const guestActions = () => input.message.info.sessionID ? context.user?.guestActions ?? [] : [];
     const canFork = () => !input.historyLocked && context.user?.surface !== 'mini-chat';
     const canPin = () => !input.historyLocked && !isVSCodeRuntime() && Boolean(input.createdAt);
-    const menuAvailable = () => Boolean(input.text || canFork() || guestActions().length);
+    const canWithdraw = () => input.pending && !isUnechoedOptimistic(input.message.info) && context.user?.surface !== 'mini-chat';
+    const menuAvailable = () => Boolean(input.text || canFork() || canWithdraw() || guestActions().length);
 
     const drawOverlay = () => {
         const { t } = context.i18n;
         const { message, text, createdAt, selectionKey } = input;
         const { id, sessionID } = message.info;
         const actions: UserAction[] = [];
+        if (canWithdraw()) {
+            const steerAction = (action: PendingSteerAction) => () => {
+                if (withdrawPending) return;
+                const atStart = generation;
+                withdrawPending = true;
+                void runPendingSteerAction(action, { sessionId: sessionID, messageId: id, composerTarget: context.user?.composerTarget ?? null }, t)
+                    .finally(() => { if (atStart === generation) withdrawPending = false; });
+            };
+            actions.push(
+                { id: 'steer-edit', label: t('chat.pendingSteer.action.edit'), icon: 'edit', disabled: withdrawPending, run: steerAction('edit') },
+                { id: 'steer-queue', label: t('chat.pendingSteer.action.sendAfterReply'), icon: 'time', disabled: withdrawPending, run: steerAction('queue') },
+                { id: 'steer-delete', label: t('chat.pendingSteer.action.delete'), icon: 'delete-bin', disabled: withdrawPending, run: steerAction('delete') },
+            );
+        }
         if (text) {
             if (sheet) actions.push({ id: 'copy', label: t('chat.messageBody.actions.copyMessage'), icon: 'file-copy', run: () => {
                 void copyText().then((ok) => { if (ok) toast.success(t('chat.messageBody.toast.copied')); });
@@ -127,7 +153,7 @@ export function createUserActions(shell: HTMLElement) {
                         const atStart = generation;
                         const focusInput = context.user?.focusInput;
                         pinPending = true;
-                        if (overlay) overlay.update(drawOverlay());
+                        refreshMenu();
                         try {
                             const directory = useSessionUIStore.getState().getDirectoryForSession(sessionID);
                             await setContextObligatoryMessage(sessionID, directory, { id, createdAt, role: 'user' }, !pinned);
@@ -138,7 +164,7 @@ export function createUserActions(shell: HTMLElement) {
                         } finally {
                             if (atStart === generation) {
                                 pinPending = false;
-                                if (overlay) overlay.update(drawOverlay());
+                                refreshMenu();
                             }
                         }
                     } });
@@ -147,31 +173,43 @@ export function createUserActions(shell: HTMLElement) {
         if (canFork()) actions.push({ id: 'fork', label: t('chat.messageBody.actions.fork'), icon: 'git-branch', run: () => {
             if (id && sessionID) void useSessionUIStore.getState().forkFromMessage(sessionID, id);
         } });
-        if (sheet && !input.historyLocked) actions.push({ id: 'revert', label: t('chat.messageBody.actions.revert'), icon: 'arrow-go-back', run: revertMessage });
+        if (sheet && !input.historyLocked) actions.push(...rewindActions());
         for (const entry of guestActions()) actions.push({ id: `guest:${entry.guest.id}:${entry.action.id}`, label: entry.action.label, icon: entry, run: () => {
             const sessionTitle = useGlobalSessionsStore.getState().entityById.get(sessionID)?.title ?? null;
             const directory = useSessionUIStore.getState().getDirectoryForSession(sessionID);
-            void runGuestAction(entry, buildGuestMessageItem(entry.action.id, { sessionId: sessionID, sessionTitle, directory }, message), t);
+            void runGuestAction(entry, buildGuestMessageItem(entry.action.id, { sessionId: sessionID, sessionTitle, directory }, message), t, undefined, context.user?.chatScope);
         } });
         return <UserActionOverlay anchor={more} sheet={sheet} title={t('chat.messageBody.actions.moreActions')}
             timestamp={timestamp} actions={actions} close={close} initialItem={initialItem} />;
     };
 
-    const open = (item?: 'first' | 'last') => {
-        if (overlay || !more.isConnected || !context.overlays) return;
+    function refreshMenu() {
+        if (overlayAnchor === more) overlay?.update(drawOverlay());
+        if (overlayAnchor === revert) overlay?.update(drawRewindMenu());
+    }
+
+    const drawRewindMenu = () => <UserActionOverlay anchor={revert} sheet={false}
+        title={context.i18n.t('chat.messageBody.actions.revert')} timestamp={null}
+        actions={rewindActions()} close={close} initialItem={initialItem} />;
+
+    const open = (anchor: HTMLButtonElement, item?: 'first' | 'last') => {
+        if (!anchor.isConnected || !context.overlays) return;
+        if (overlayAnchor === anchor) { close(true); return; }
+        close(false);
         initialItem = item;
-        if (!sheet) more.id = `oc-user-actions-${++nextTriggerId}`;
-        syncAttribute(more, 'data-popup-open', sheet ? undefined : '');
-        syncAttribute(more, 'aria-expanded', sheet ? undefined : 'true');
-        syncAttribute(more, 'aria-controls', sheet ? undefined : `${more.id}-menu`);
-        overlay = context.overlays.open(more, drawOverlay());
-        if (canPin() && input.text) {
+        if (!sheet) anchor.id = `oc-user-actions-${++nextTriggerId}`;
+        syncAttribute(anchor, 'data-popup-open', sheet ? undefined : '');
+        syncAttribute(anchor, 'aria-expanded', sheet ? undefined : 'true');
+        syncAttribute(anchor, 'aria-controls', sheet ? undefined : `${anchor.id}-menu`);
+        overlayAnchor = anchor;
+        overlay = context.overlays.open(anchor, anchor === revert ? drawRewindMenu() : drawOverlay());
+        if (anchor === more && canPin() && input.text) {
             const { sessionID, id } = input.message.info;
-            stopPin = context.user?.watchPin(sessionID, id, () => overlay?.update(drawOverlay()));
+            stopPin = context.user?.watchPin(sessionID, id, refreshMenu);
         }
     };
     const stopPointer = (event: PointerEvent) => event.stopPropagation();
-    const onRevert = (event: MouseEvent) => { event.stopPropagation(); revertMessage(); };
+    const onRevert = (event: MouseEvent) => { event.stopPropagation(); open(revert, event.detail === 0 ? 'first' : undefined); };
     const onCopy = (event: MouseEvent) => {
         event.stopPropagation();
         event.preventDefault();
@@ -186,13 +224,13 @@ export function createUserActions(shell: HTMLElement) {
     const onCopyBlur = () => { if (!copied) { copyHint = false; syncCopy(); } };
     const onMore = (event: MouseEvent) => {
         event.stopPropagation();
-        if (overlay) close(true);
-        else open(!sheet && event.detail === 0 ? 'first' : undefined);
+        open(more, !sheet && event.detail === 0 ? 'first' : undefined);
     };
-    const onMoreKey = (event: KeyboardEvent) => {
-        if (sheet || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    const onMenuKey = (event: KeyboardEvent) => {
+        if (sheet || overlayAnchor === event.currentTarget || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
         event.preventDefault();
-        open(event.key === 'ArrowDown' ? 'first' : 'last');
+        const anchor = event.currentTarget === revert ? revert : more;
+        open(anchor, event.key === 'ArrowDown' ? 'first' : 'last');
     };
     const buttons = [revert, copy, more];
     const bind = (active: boolean) => {
@@ -202,7 +240,7 @@ export function createUserActions(shell: HTMLElement) {
         copy.onfocus = active ? onCopyFocus : null;
         copy.onblur = active ? onCopyBlur : null;
         more.onclick = active ? onMore : null;
-        more.onkeydown = active ? onMoreKey : null;
+        more.onkeydown = revert.onkeydown = active ? onMenuKey : null;
     };
 
     return {
@@ -217,7 +255,7 @@ export function createUserActions(shell: HTMLElement) {
             if (wasSheet !== sheet || value.message.info.id !== prev?.message.info.id
                 || value.message.info.sessionID !== prev?.message.info.sessionID) close(false);
             const surface = next.user?.surface;
-            const hasActions = surface !== 'peek' && (value.text || !value.historyLocked || guestActions().length);
+            const hasActions = surface !== 'peek' && (value.text || !value.historyLocked || canWithdraw() || guestActions().length);
             if (!hasActions) {
                 close(false);
                 block.remove();
@@ -235,13 +273,15 @@ export function createUserActions(shell: HTMLElement) {
             syncClass(block, `group/user-actions flex items-start justify-end ${isMobile ? 'h-11 pt-0 in-data-[turn-sticky-header]:h-9' : 'h-8 pt-2'}`);
             syncClass(row, `${ROW_CLASS} ${sheet ? 'pointer-events-auto opacity-100' : HOVER_CLASS}`);
             syncAttribute(revert, 'aria-label', t('chat.messageBody.actions.revertAria'));
+            syncAttribute(revert, 'aria-haspopup', 'menu');
+            syncAttribute(revert, 'aria-expanded', String(overlayAnchor === revert));
             syncAttribute(revert, 'data-row-tooltip', t('chat.messageBody.actions.revert'));
             syncAttribute(copy, 'aria-label', t('chat.messageBody.actions.copyMessageAria'));
             syncAttribute(copy, 'data-row-tooltip', t('chat.messageBody.actions.copyMessage'));
             syncAttribute(more, 'aria-label', t('chat.messageBody.actions.moreActions'));
             syncAttribute(more, 'data-row-tooltip', sheet ? undefined : t('chat.messageBody.actions.moreActions'));
             syncAttribute(more, 'aria-haspopup', sheet ? undefined : 'menu');
-            syncAttribute(more, 'aria-expanded', sheet ? undefined : String(Boolean(overlay)));
+            syncAttribute(more, 'aria-expanded', sheet ? undefined : String(overlayAnchor === more));
             syncAttribute(more, 'tabindex', sheet ? undefined : '0');
             syncAttribute(more, 'data-slot', sheet ? 'button' : undefined);
             syncAttribute(revert, 'data-slot', undefined);
@@ -255,11 +295,11 @@ export function createUserActions(shell: HTMLElement) {
             ]);
             if (!block.parentElement) { bind(true); shell.append(block); }
             if (overlay) {
-                if (more.parentElement !== row) close(false);
+                if (overlayAnchor?.parentElement !== row) close(false);
                 else if (value.message.info !== prev?.message.info || value.message.parts !== prev?.message.parts || value.text !== prev?.text
                     || value.historyLocked !== prev?.historyLocked || value.selectionKey !== prev?.selectionKey || value.createdAt !== prev?.createdAt
                     || (sheet && (value.pending !== prev?.pending || next.settings?.timeFormatPreference !== old?.settings?.timeFormatPreference))
-                    || t !== old?.i18n.t || surface !== old?.user?.surface || next.user?.guestActions !== old?.user?.guestActions) overlay.update(drawOverlay());
+                    || t !== old?.i18n.t || surface !== old?.user?.surface || next.user?.guestActions !== old?.user?.guestActions) refreshMenu();
             }
         },
         dispose() {
@@ -267,7 +307,7 @@ export function createUserActions(shell: HTMLElement) {
             close(false);
             cancelCopied?.();
             cancelHint?.();
-            copied = copyHint = pinPending = false;
+            copied = copyHint = pinPending = withdrawPending = false;
             bind(false);
             block.remove();
         },

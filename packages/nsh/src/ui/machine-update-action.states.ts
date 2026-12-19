@@ -56,7 +56,7 @@ function state(
       slots: { total: 4, busy, free: 4 - busy },
       projects: null,
       satellite: [],
-      checkedAt: null,
+      agents: true, checkedAt: null,
     },
   };
 }

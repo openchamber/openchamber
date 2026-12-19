@@ -48,6 +48,11 @@ describe('redactHostsConfigForRemote', () => {
 });
 
 describe('COMMANDS_SAFE_FOR_REMOTE', () => {
+  test('lets a remote page read the idle state and the current window state', () => {
+    expect(COMMANDS_SAFE_FOR_REMOTE.has('desktop_get_system_idle_state')).toBe(true);
+    expect(COMMANDS_SAFE_FOR_REMOTE.has('desktop_get_current_window_state')).toBe(true);
+  });
+
   test('lets a remote page move the tray to its language but not the native menus', () => {
     expect(COMMANDS_SAFE_FOR_REMOTE.has('desktop_set_tray_locale')).toBe(true);
     expect(COMMANDS_SAFE_FOR_REMOTE.has('desktop_set_locale')).toBe(false);

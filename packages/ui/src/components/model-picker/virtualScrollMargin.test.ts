@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { Virtualizer } from '@tanstack/react-virtual';
 
 // The model picker virtualizes long provider sections inside one shared
-// scroller, so each section's virtualizer carries a scrollMargin. The local
-// virtual-core patch clamps the scroll offset; that clamp must work in the
-// same scroller-absolute space as the offset, or a section sitting lower in
-// the menu than its own height renders only its first rows (issue #4067).
+// scroller, so each section's virtualizer carries a scrollMargin. Upstream
+// virtual-core clamps the scroll offset; that clamp must work in the same
+// scroller-absolute space as the offset, or a section sitting lower in the
+// menu than its own height renders only its first rows (issue #4067).
 const ROW = 31;
 const COUNT = 49;
 const VIEWPORT = 400;

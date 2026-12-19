@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getSafeStorage } from '@/stores/utils/safeStorage';
+import { hiddenSidebarSectionsSchema, sidebarSectionsSchema } from '@/lib/sidebarSections';
 import { locationOf, nodeIdOfLocation } from './directoryKey';
 import { createMachineProjectResolver, createMachineWorktreeIndex, machineRootsByNode } from './machineProjectResolver';
 
@@ -14,8 +15,11 @@ const nodeProjectSchema = z.object({
   directory: z.string(),
   path: z.string(),
   name: z.string().default(''),
+  icon: z.string().optional(),
+  color: z.string().optional(),
   identity: z.string().nullable().default(null),
   identityUnread: z.literal(true).optional(),
+  prefix: z.string().optional(),
   hubProjectDirectory: z.string().nullable().default(null),
   hubProjectDirectories: z.array(z.string()).default([]),
   startsInWorktree: z.literal(true).optional(),
@@ -36,7 +40,10 @@ const nodeMarkSchema = z.object({
   projects: z.array(z.unknown()).default([]),
   projectsKnown: z.boolean().optional(),
   hubProjects: z.record(z.string(), z.array(z.string())).optional(),
+  hubProjectPrefixes: z.record(z.string(), z.string()).optional().catch(undefined),
   hubProjectsUnread: z.union([z.literal(true), z.array(z.string())]).optional(),
+  hubName: z.string().optional(),
+  sidebar: z.object({ sections: sidebarSectionsSchema, hiddenSections: hiddenSidebarSectionsSchema }).optional().catch(undefined),
   clipped: z.boolean().optional(),
 });
 
@@ -119,7 +126,13 @@ const matchedAgain = (project: NodeProject, before: NodeProject, mark: NodeMark)
   const remembered = project === before;
   if (remembered ? !mark.hubProjects : !project.identityUnread && !mark.hubProjectsUnread) return project;
   const identity = project.identityUnread ? before.identity : project.identity;
-  const read = remembered || project.identityUnread ? (identity ? mark.hubProjects?.[identity] : undefined) ?? [] : project.hubProjectDirectories;
+  const prefix = project.identityUnread ? before.prefix : project.prefix;
+  const sameRepository = (identity ? mark.hubProjects?.[identity] : undefined) ?? [];
+  const hubPrefixOf = (directory: string) => mark.hubProjectPrefixes?.[directory];
+  const samePath = sameRepository.filter((directory) => hubPrefixOf(directory) === undefined || prefix === undefined || hubPrefixOf(directory) === prefix);
+  const read = remembered || project.identityUnread
+    ? (samePath.length > 0 ? samePath : sameRepository)
+    : project.hubProjectDirectories;
   const unread = mark.hubProjectsUnread ?? [];
   const isUnread = (directory: string) => unread === true || unread.includes(directory);
   const kept = identity === before.identity && before.hubProjectDirectories.some(isUnread)
@@ -127,7 +140,7 @@ const matchedAgain = (project: NodeProject, before: NodeProject, mark: NodeMark)
   const directories = [...new Set([...kept, ...read])];
   const directory = directories[0] ?? null;
   if (project.identity === identity && project.hubProjectDirectory === directory && JSON.stringify(project.hubProjectDirectories) === JSON.stringify(directories)) return project;
-  return { ...project, identityUnread: undefined, identity, hubProjectDirectory: directory, hubProjectDirectories: directories };
+  return { ...project, identityUnread: undefined, identity, prefix, hubProjectDirectory: directory, hubProjectDirectories: directories };
 };
 
 const acceptedMark = (mark: NodeMark, previous?: NodeMark): NodeMark => {
@@ -137,7 +150,11 @@ const acceptedMark = (mark: NodeMark, previous?: NodeMark): NodeMark => {
     const before = previous.projects.find(({ directory }) => directory === project.directory);
     return before ? matchedAgain(project, before, mark) : project;
   });
-  return withNotedWorktrees({ ...mark, projects: projects.every((project, index) => project === listed[index]) ? listed : projects });
+  return withNotedWorktrees({
+    ...mark,
+    projects: projects.every((project, index) => project === listed[index]) ? listed : projects,
+    sidebar: mark.projectsKnown === false ? previous.sidebar : mark.sidebar,
+  });
 };
 
 export const useNodesStore = create<NodesState>((set) => ({
@@ -168,13 +185,13 @@ export const useNodesStore = create<NodesState>((set) => ({
 useNodesStore.subscribe((state, previous) => {
   if (!state.loaded || state.nodes === previous.nodes) return;
   const marks = [...state.nodes.values()];
-  if (previous.loaded && previous.nodes.size === marks.length && marks.every(({ id, name, serverId, projects }) => {
+  if (previous.loaded && previous.nodes.size === marks.length && marks.every(({ id, name, hubName, serverId, projects, sidebar }) => {
     const old = previous.nodes.get(id);
-    return old && old.projects === projects && old.name === name && old.serverId === serverId;
+    return old && old.projects === projects && old.name === name && old.hubName === hubName && old.serverId === serverId && old.sidebar === sidebar;
   })) return;
   try {
-    getSafeStorage().setItem(cacheKey(getRuntimeKey()), JSON.stringify(marks.map(({ id, name, serverId, projects }) => ({
-      id, name, serverId, projects, reach: 'checking', state: 'unknown',
+    getSafeStorage().setItem(cacheKey(getRuntimeKey()), JSON.stringify(marks.map(({ id, name, hubName, serverId, projects, sidebar }) => ({
+      id, name, hubName, serverId, projects, sidebar, reach: 'checking', state: 'unknown',
     }))));
   } catch { return; }
 });

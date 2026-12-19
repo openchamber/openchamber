@@ -28,7 +28,8 @@ const fakeFetch = async (input: RequestInfo | URL): Promise<Response> => {
     (url.searchParams.get('lifecycle') === 'archived' ? archivedMessageSearchRequests : messageSearchRequests).push(url.toString());
     return respondToMessageSearch(url);
   }
-  if (url.pathname === '/api/config/settings') return Response.json({ projects: [{ id: 'allowed', path: '/allowed' }] });
+  // A settings save's answer can land mid-test, and the client applies it to the stores; a 204 applies nothing.
+  if (url.pathname === '/api/config/settings') return new Response(null, { status: 204 });
   return Response.json({
     home: '/home', chatsRoot: '/managed/chats', directory: url.searchParams.get('directory') ?? '/allowed',
     project: { directory: '/allowed' }, data: [], files: [], hits: [], archives: [], actions: [],

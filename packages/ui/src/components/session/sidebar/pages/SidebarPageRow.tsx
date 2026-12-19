@@ -8,7 +8,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { sessionTreeRowPaddingLeft } from '../sessions/sessionTreeGeometry';
 import type { SidebarPage } from './useSidebarPages';
 
-export const SidebarPageRow: React.FC<{ page: SidebarPage }> = ({ page }) => {
+export const SidebarPageRow: React.FC<{ page: SidebarPage }> = React.memo(({ page }) => {
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const shortcut = page.shortcut ? formatShortcutForDisplay(getEffectiveShortcutCombo(page.shortcut, shortcutOverrides), '') : '';
   const row = (
@@ -39,4 +39,4 @@ export const SidebarPageRow: React.FC<{ page: SidebarPage }> = ({ page }) => {
       </TooltipContent>
     </Tooltip>
   );
-};
+});

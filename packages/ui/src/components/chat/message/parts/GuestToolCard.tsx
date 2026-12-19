@@ -11,8 +11,8 @@ import { useChatColumnDirectory } from '@/hooks/useEffectiveDirectory';
 import { openGuestWithItem } from '@/lib/guests/dialog-store';
 import { useGuestScopeStore } from '@/lib/guests/folders';
 import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
+import { machineIconSrc, useGuestInWindow } from '@/lib/guests/machine-store';
 import { guestPanelOpensHere } from '@/lib/guests/phone';
-import { useGuestsStore } from '@/lib/guests/store';
 import { useGuestIconSource } from '@/lib/guests/useGuestIconSource';
 import { useI18n } from '@/lib/i18n';
 import type { GuestToolCardResult, GuestToolCardView } from '@/lib/guests/tool-presentation';
@@ -40,14 +40,14 @@ const latestOpenByGuest = new Map<string, number>();
 
 const useCardOpener = (guestId: string, tool: string, wanted: boolean): CardOpener | null => {
     const { t } = useI18n();
-    const guest = useGuestsStore((state) => state.guests.find((entry) => entry.id === guestId));
+    const guest = useGuestInWindow(guestId);
     const scopePaths = useGuestScopeStore((state) => state.paths);
     const directory = useChatColumnDirectory() ?? '';
     const inView = useFrameSurfaceInView(pluginModeFromId(guestId), directory || null);
     const dialog = guest !== undefined && resolveAttachMode(guest.attach) === 'dialog';
     const reachable = wanted && guest !== undefined && guestPanelOpensHere(guest) && guestPanelHiddenHere(guest, scopePaths) === null
         && (dialog || (directory !== '' && inView));
-    const iconSrc = reachable ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined;
+    const iconSrc = reachable ? machineIconSrc(guest, guest.icon) ?? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined;
     const mask = useGuestIconSource(iconSrc ?? '');
     return React.useMemo(() => {
         if (!reachable) return null;

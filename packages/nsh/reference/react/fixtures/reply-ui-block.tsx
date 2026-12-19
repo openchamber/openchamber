@@ -1,7 +1,8 @@
 import { useLayoutEffect, useState } from "react";
 
 import { loadMarkdownRendererModule } from "@/components/chat/markdownRendererLoader";
-import { uiBlockKey, UI_BLOCK_ANSWER_METADATA_KEY } from "@/components/chat/uiBlocks/answer";
+import { uiBlockKey } from "@/components/chat/uiBlocks/answer";
+import { UI_BLOCK_ANSWER_METADATA_KEY } from "@/lib/uiBlockReply";
 import { ReplyUiBlock } from "@/components/chat/uiBlocks/ReplyUiBlock";
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
 import type { ThemeContextValue } from "@/contexts/theme-system-context";

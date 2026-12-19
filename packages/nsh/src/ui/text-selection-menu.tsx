@@ -26,7 +26,7 @@ import { FOCUS_FILL } from "./focus";
 import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
 import { rowTooltip } from "./row-tooltip";
-import { SelectionApprovalButton } from "./selection-approval-button";
+import { SelectionReplyButtons, useSelectionReplies } from "./selection-reply-buttons";
 import { SelectionCommentInput } from "./selection-comment-input";
 import { Button } from "nsh/base";
 
@@ -652,17 +652,14 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
   const readAloudLabel = () => (isReading() ? t("chat.messageBody.tts.stopSpeaking") : t("chat.messageBody.tts.readAloud"));
   const actions = () => (sessionId() && selectedMessageId() ? props.selectionActions ?? [] : []);
   const actionKey = (entry: GuestActionEntry) => `${entry.guest.id}:${entry.action.id}`;
-  const hasApproval = () => Boolean(sessionId() && selectedMessageId());
+  const shownReplies = useSelectionReplies(() => Boolean(sessionId() && selectedMessageId()));
 
-  const approvalButton = (mobile: boolean) => (
-    <SelectionApprovalButton
-      testID={part("approve")}
-      mobile={mobile} class={mobile ? "flex-[1_1_40%]" : undefined}
-      getSelection={getApprovalSelection}
-      onSuccess={finishApproval}
+  const replyButtons = (mobile: boolean) => (
+    <SelectionReplyButtons
+      testID={part("approve")} replies={shownReplies()} mobile={mobile}
+      getSelection={getApprovalSelection} onSuccess={finishApproval}
       getScope={(): MobileCommentScope | null => props.mobileCommentController?.getScope() ?? null}
-      addDraft={props.addDraft}
-      focusInput={props.focusColumnInput}
+      addDraft={props.addDraft} focusInput={props.focusColumnInput}
     />
   );
 
@@ -770,7 +767,7 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
                 <Text class="min-w-0 shrink whitespace-normal">{entry.action.label}</Text>
               </Button>
             ))}
-            {hasApproval() ? approvalButton(true) : null}
+            {replyButtons(true)}
           </View>
         </View>
       </View>
@@ -851,10 +848,10 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
           {entry.action.display === "icon" ? null : <Text class="whitespace-nowrap">{entry.action.label}</Text>}
         </Button>
       ))}
-      {hasApproval() ? (
+      {shownReplies().length > 0 ? (
         <>
           <View testID={part("divider-approve")} class={DIVIDER} />
-          {approvalButton(false)}
+          {replyButtons(false)}
         </>
       ) : null}
       {props.canReadAloud ? (

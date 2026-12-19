@@ -39,14 +39,13 @@ if [ -f "${SSH_PUBLIC_KEY_PATH}" ]; then
   cat "${SSH_PUBLIC_KEY_PATH}"
 fi
 
-# Handle UI password environment variables. UI_PASSWORD is kept as a legacy
-# alias; OPENCHAMBER_UI_PASSWORD is the canonical runtime variable.
-if [ -z "${OPENCHAMBER_UI_PASSWORD:-}" ] && [ -n "${UI_PASSWORD:-}" ]; then
+# The server reads mounted credentials. Only forward the legacy env alias.
+if [ -z "${OPENCHAMBER_UI_PASSWORD:-}" ] && [ "${UI_PASSWORD+x}" = x ]; then
   OPENCHAMBER_UI_PASSWORD="$UI_PASSWORD"
   export OPENCHAMBER_UI_PASSWORD
 fi
 
-if [ -n "${OPENCHAMBER_UI_PASSWORD:-}" ]; then
+if [ "${OPENCHAMBER_UI_PASSWORD_FILE+x}" != x ] && [ -n "${OPENCHAMBER_UI_PASSWORD:-}" ]; then
   echo "[entrypoint] UI password set, enabling authentication"
 fi
 
@@ -56,14 +55,28 @@ export OPENCHAMBER_HOST
 
 echo "[entrypoint] starting..."
 
+OPENCHAMBER_DOCKER_HEALTH_TARGET="${HOME}/.openchamber-container-server"
+export OPENCHAMBER_DOCKER_HEALTH_TARGET
+rm -f "$OPENCHAMBER_DOCKER_HEALTH_TARGET"
 if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
 
 set -- bun packages/web/build/bin/cli.js
-if [ -n "${OPENCHAMBER_UI_PASSWORD:-}" ]; then
-  set -- "$@" --ui-password "$OPENCHAMBER_UI_PASSWORD"
+if [ -n "${OPENCHAMBER_PORT:-}" ]; then
+  set -- "$@" --port "$OPENCHAMBER_PORT"
 fi
-"$@"
 
-exec bun packages/web/build/bin/cli.js logs
+if startup=$("$@" --json); then
+  port=$(printf '%s\n' "$startup" | node -e '
+    const { port, messages } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    for (const { message } of messages) console.error(message);
+    console.log(port);
+  ')
+else
+  status=$?
+  printf '%s\n' "$startup" >&2
+  exit "$status"
+fi
+
+exec bun packages/web/build/bin/cli.js logs --port "$port"

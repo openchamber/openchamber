@@ -18,6 +18,7 @@ import {
 } from './contract.ts';
 import { GUEST_ITEM_TOOL_MAX, isGuestLinkItem, isGuestToolItem } from './open-items.ts';
 import { GUEST_POPOVER_DATA_MAX, isGuestPopoverRequest } from './popover.ts';
+import { GUEST_PAGE_DIRTY_REASON_MAX, normalizePageDirtyReason, normalizePageDirtyState } from './page-dirty.ts';
 import { GUEST_SERVICE_BYTES_MAX } from './service-bytes.ts';
 import {
   guestMessageSchema,
@@ -38,6 +39,19 @@ test('background action messages round-trip and reject invalid payloads', () => 
   expect(guestMessageSchema.safeParse({ ...reply, payload: { ok: false } }).success).toBe(false);
   expect(guestMessageSchema.safeParse({ ...reply, payload: { ok: false, error: ' ' } }).success).toBe(false);
   expect(guestMessageSchema.safeParse({ ...reply, payload: { ok: false, error: 'x'.repeat(501) } }).success).toBe(false);
+});
+
+test('notify guest message and results round-trip and reject invalid payloads', () => {
+  const req = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'notify', id: 'n1', payload: { title: 'Reset in 24h', body: '15% left', tag: 'codex-reset' } };
+  expect(guestMessageSchema.parse(req)).toEqual(req);
+  expect(guestMessageSchema.safeParse({ ...req, payload: { title: '  ' } }).success).toBe(false);
+  expect(guestMessageSchema.safeParse({ ...req, payload: { title: 'Ok', extra: true } }).success).toBe(false);
+
+  const delivered = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: 'n1', ok: true, payload: { delivered: true } };
+  const disabled = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: 'n1', ok: true, payload: { delivered: false, reason: 'extension-disabled' } };
+  expect(hostMessageSchema.parse(delivered)).toEqual(delivered);
+  expect(hostMessageSchema.parse(disabled)).toEqual(disabled);
+  expect(hostMessageSchema.safeParse({ ...disabled, payload: { delivered: false, reason: 'other' } }).success).toBe(false);
 });
 
 test('session opens keep a message anchor and ignore unusable optional values', () => {
@@ -1164,5 +1178,77 @@ describe('bytes between a panel and its service', () => {
     const result = { ...envelope, type: 'result', id: 'oc-1', ok: true, payload: { status: 200, bytes: new Uint8Array([1, 2, 3]) } } as const;
     expect(parseHostMessage(result)).toEqual(result);
     expect(readHostMessage(result)).toEqual(result);
+  });
+});
+
+describe('pageDirtyGuard protocol', () => {
+  const envelope = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION } as const;
+
+  test('ready advertises pageDirtyGuard as optional literal true', () => {
+    expect(parseHostMessage({
+      ...envelope,
+      type: 'ready',
+      payload: { ...readyPayload, surface: 'page', features: { pageDirtyGuard: true } },
+    })).toMatchObject({ type: 'ready', payload: { features: { pageDirtyGuard: true } } });
+    expect(parseHostMessage({
+      ...envelope,
+      type: 'ready',
+      payload: { ...readyPayload, surface: 'page', features: {} },
+    })).not.toBeNull();
+    expect(hostMessageSchema.safeParse({
+      ...envelope,
+      type: 'ready',
+      payload: { ...readyPayload, surface: 'page', features: { pageDirtyGuard: false } },
+    }).success).toBe(false);
+  });
+
+  test('page-dirty accepts valid payloads and drops invalid or oversized ones', () => {
+    expect(parseGuestMessage({ ...envelope, type: 'page-dirty', payload: { dirty: true } })).toEqual({
+      ...envelope,
+      type: 'page-dirty',
+      payload: { dirty: true },
+    });
+    expect(parseGuestMessage({
+      ...envelope,
+      type: 'page-dirty',
+      payload: { dirty: true, reason: '  Unsaved config changes  ' },
+    })).toEqual({
+      ...envelope,
+      type: 'page-dirty',
+      payload: { dirty: true, reason: 'Unsaved config changes' },
+    });
+    expect(parseGuestMessage({ ...envelope, type: 'page-dirty', payload: { dirty: false } })).toEqual({
+      ...envelope,
+      type: 'page-dirty',
+      payload: { dirty: false },
+    });
+    expect(guestMessageSchema.safeParse({
+      ...envelope,
+      type: 'page-dirty',
+      payload: { dirty: true, reason: '   ' },
+    }).success).toBe(false);
+    expect(guestMessageSchema.safeParse({
+      ...envelope,
+      type: 'page-dirty',
+      payload: { dirty: true, reason: 'x'.repeat(GUEST_PAGE_DIRTY_REASON_MAX + 1) },
+    }).success).toBe(false);
+    expect(guestMessageSchema.safeParse({
+      ...envelope,
+      type: 'page-dirty',
+      payload: { dirty: true, extra: 1 },
+    }).success).toBe(false);
+    expect(guestMessageSchema.safeParse({
+      ...envelope,
+      type: 'page-dirty',
+      payload: { dirty: 'yes' },
+    }).success).toBe(false);
+  });
+
+  test('normalizePageDirtyReason strips control and bidi chars and clamps length', () => {
+    expect(normalizePageDirtyReason('  hello\u0007\n\tworld\u202e!  ')).toBe('hello world !');
+    expect(normalizePageDirtyReason('\u200f   \u0000  ')).toBeUndefined();
+    expect(normalizePageDirtyReason('a'.repeat(GUEST_PAGE_DIRTY_REASON_MAX + 25))?.length).toBe(GUEST_PAGE_DIRTY_REASON_MAX);
+    expect(normalizePageDirtyState({ dirty: false, reason: 'ignored' })).toEqual({ dirty: false });
+    expect(normalizePageDirtyState({ dirty: true, reason: '   ' })).toEqual({ dirty: true });
   });
 });

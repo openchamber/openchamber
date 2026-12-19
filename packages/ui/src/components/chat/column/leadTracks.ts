@@ -27,15 +27,6 @@ export const trackState = (report: SessionReport | null, working: boolean, asks:
   return { kind: report.state };
 };
 
-const TRACK_STATE_ORDER = ['asksYou', 'working', 'waiting', 'needsLead', 'failed', 'done'] as const satisfies readonly TrackState['kind'][];
-
-export const countTrackStates = (states: readonly (TrackState | null | undefined)[]): Array<{ kind: TrackState['kind']; count: number }> => (
-  TRACK_STATE_ORDER.flatMap((kind) => {
-    const count = states.filter((state) => state?.kind === kind).length;
-    return count > 0 ? [{ kind, count }] : [];
-  })
-);
-
 export function useLeadChildren(sessionIds: readonly string[]): ReadonlyMap<string, LeadChild> {
   const key = [...new Set(sessionIds)].join('\n');
   const ids = React.useMemo(() => (key ? key.split('\n') : []), [key]);

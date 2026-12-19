@@ -52,17 +52,17 @@ export function useComposerMobileActions({
         promptHistorySearchIdentityRef, scheduleHistoryFocusFrame, messageHistory, applyHistoryValue,
     } = draftHistory;
 
+    const { holdDictationSend, onDictationActiveChange } = mobileShell;
+
     dictationSendEndRef.current = () => {
         dictationSendInFlightRef.current = false;
-        mobileShell.holdDictationSend(false);
+        holdDictationSend(false);
     };
 
     const handleDictationSendStart = React.useCallback(() => {
         markDictationSendConfirmed();
-        if (isMobile) mobileShell.holdDictationSend(true);
-    }, [isMobile, markDictationSendConfirmed, mobileShell]);
-
-    const { onDictationActiveChange } = mobileShell;
+        if (isMobile) holdDictationSend(true);
+    }, [isMobile, markDictationSendConfirmed, holdDictationSend]);
 
     const handleDictationActiveChange = React.useCallback((active: boolean) => {
         onDictationActiveChange(active);

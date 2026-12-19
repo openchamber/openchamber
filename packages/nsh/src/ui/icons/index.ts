@@ -55,6 +55,7 @@ import icon_book from "./book.svg";
 import icon_book_marked from "./book-marked.svg";
 import icon_book_open from "./book-open.svg";
 import icon_booklet from "./booklet.svg";
+import icon_bookmark from "./bookmark.svg";
 import icon_box_3 from "./box-3.svg";
 import icon_braces from "./braces.svg";
 import icon_brain from "./brain.svg";
@@ -285,6 +286,7 @@ import icon_pencil from "./pencil.svg";
 import icon_pencil_ai from "./pencil-ai.svg";
 import icon_pencil_ai_2 from "./pencil-ai-2.svg";
 import icon_pencil_ruler_2 from "./pencil-ruler-2.svg";
+import icon_phone_hang_up from "./phone-hang-up.svg";
 import icon_picture_in_picture_2 from "./picture-in-picture-2.svg";
 import icon_pie_chart from "./pie-chart.svg";
 import icon_plane from "./plane.svg";
@@ -299,6 +301,7 @@ import icon_pushpin_2_fill from "./pushpin-2-fill.svg";
 import icon_puzzle from "./puzzle.svg";
 import icon_puzzle_2 from "./puzzle-2.svg";
 import icon_question from "./question.svg";
+import icon_question_mark from "./question-mark.svg";
 import icon_quill_pen from "./quill-pen.svg";
 import icon_record_circle from "./record-circle.svg";
 import icon_refresh from "./refresh.svg";
@@ -317,6 +320,7 @@ import icon_send_plane from "./send-plane.svg";
 import icon_send_plane_2 from "./send-plane-2.svg";
 import icon_server from "./server.svg";
 import icon_settings_3 from "./settings-3.svg";
+import icon_share from "./share.svg";
 import icon_shield from "./shield.svg";
 import icon_shield_check from "./shield-check.svg";
 import icon_shield_keyhole from "./shield-keyhole.svg";
@@ -433,6 +437,7 @@ export const icons = {
   "book-marked": icon_book_marked,
   "book-open": icon_book_open,
   "booklet": icon_booklet,
+  "bookmark": icon_bookmark,
   "box-3": icon_box_3,
   "braces": icon_braces,
   "brain": icon_brain,
@@ -663,6 +668,7 @@ export const icons = {
   "pencil-ai": icon_pencil_ai,
   "pencil-ai-2": icon_pencil_ai_2,
   "pencil-ruler-2": icon_pencil_ruler_2,
+  "phone-hang-up": icon_phone_hang_up,
   "picture-in-picture-2": icon_picture_in_picture_2,
   "pie-chart": icon_pie_chart,
   "plane": icon_plane,
@@ -677,6 +683,7 @@ export const icons = {
   "puzzle": icon_puzzle,
   "puzzle-2": icon_puzzle_2,
   "question": icon_question,
+  "question-mark": icon_question_mark,
   "quill-pen": icon_quill_pen,
   "record-circle": icon_record_circle,
   "refresh": icon_refresh,
@@ -695,6 +702,7 @@ export const icons = {
   "send-plane-2": icon_send_plane_2,
   "server": icon_server,
   "settings-3": icon_settings_3,
+  "share": icon_share,
   "shield": icon_shield,
   "shield-check": icon_shield_check,
   "shield-keyhole": icon_shield_keyhole,

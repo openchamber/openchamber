@@ -1,8 +1,11 @@
+import os from 'node:os';
+import path from 'node:path';
 import { OpenCode } from '@opencode/client';
 import type { ModelInfo, OpenCodeClient } from '@opencode/client';
 import type { SmallModelClient } from './contracts.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { readLocationCatalog, waitForLocationPlugins } from '../opencode/location-plugins.js';
+import { fetchWithRequestTimeout } from '../shared/request-timeout.js';
 
 export interface OpenCodeRuntimeProviders {
   buildOpenCodeUrl: (requestPath: string, query: string) => string;
@@ -52,7 +55,10 @@ export function resetOpenCodeRuntimeProviders() {
 
 const stripTrailingSlash = (value: string) => value.replace(/\/+$/, '');
 
-export function getSmallModelClient(directory?: string | null): SmallModelClient | null {
+export function getSmallModelClient(directory?: string | null, request?: {
+  signal: AbortSignal | undefined;
+  timeoutMs: number | undefined;
+}): SmallModelClient | null {
   if (!connection) return null;
   let baseUrl;
   try {
@@ -70,7 +76,15 @@ export function getSmallModelClient(directory?: string | null): SmallModelClient
       const scope = requested || await getDefaultDirectory?.() || null;
       const scopedHeaders = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
       if (scope) scopedHeaders.set('x-opencode-directory', encodeURIComponent(scope));
-      const response = await globalThis.fetch(input, { ...init, headers: scopedHeaders });
+      const signal = request?.signal && init?.signal
+        ? AbortSignal.any([request.signal, init.signal])
+        : request?.signal ?? init?.signal;
+      signal?.throwIfAborted();
+      const { body, ...rest } = init ?? {};
+      const fetchOptions: RequestInit = { ...rest, headers: scopedHeaders };
+      if (body !== undefined) fetchOptions.body = body;
+      if (signal) fetchOptions.signal = signal;
+      const response = await fetchWithRequestTimeout(globalThis.fetch, input, fetchOptions, request?.timeoutMs);
       if (response.status === 403) {
         const body: unknown = await response.clone().json().catch(() => null);
         const directory = asNonEmptyString(isTrustResponse(body) ? body.directory : undefined);
@@ -162,6 +176,28 @@ export function findModelInfo<ProviderID, ModelID>(models: ModelInfo[], provider
   return ofProvider.find((model) => model.id === modelID)
     ?? ofProvider.find((model) => model.modelID === modelID)
     ?? null;
+}
+
+export async function isModelMissingFromGlobalCatalog<ProviderID, ModelID>(
+  directory: string,
+  providerID: ProviderID,
+  modelID: ModelID,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const globalDir = process.env.XDG_CONFIG_HOME
+    ? path.join(process.env.XDG_CONFIG_HOME, 'opencode')
+    : path.join(os.homedir(), '.config', 'opencode');
+  if (path.resolve(directory) === path.resolve(globalDir)) return false;
+  const globalClient = getSmallModelClient(globalDir);
+  if (!globalClient) return false;
+  try {
+    if (!(await waitForLocationPlugins(globalClient, signal))) return false;
+    const models = unwrap(await globalClient.model.list(undefined, signal ? { signal } : undefined));
+    if (models.length === 0) return false;
+    return findModelInfo(models, providerID, modelID) === null;
+  } catch {
+    return false;
+  }
 }
 
 export async function readOpenCodeCatalog(directory: string | null) {

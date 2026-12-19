@@ -6,6 +6,27 @@ import { useSettingsDirectory } from './useSettingsDirectory';
 import { remoteDirectoryHeaders } from '@/lib/locations/location';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { z } from 'zod';
+import { useSettingsTarget } from '@/lib/settings/machine-target';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { readMcpFlag, supportsMcpSkillsFlag } from '@/lib/opencode/mcp-flags';
+
+export const useMcpSkillsFlagAvailability = (open: boolean) => {
+  const target = useSettingsTarget('library');
+  const directory = isVSCodeRuntime() ? null : target.routeDirectory;
+  const active = open && (isVSCodeRuntime() || target.available);
+  const runtime = getRuntimeKey();
+  const [supported, setSupported] = React.useState<{ runtime: string; directory: string | null } | null>(null);
+  React.useEffect(() => {
+    setSupported(null);
+    if (!active) return;
+    let cancelled = false;
+    void supportsMcpSkillsFlag(directory).then((available) => {
+      if (!cancelled && available) setSupported({ runtime, directory });
+    }, (error) => console.warn('Could not check MCP skills support', error));
+    return () => { cancelled = true; };
+  }, [active, directory, runtime]);
+  return active && supported?.runtime === runtime && supported.directory === directory;
+};
 
 type ExperimentalFlagSetting = { flag: 'mcp_skills' | 'mcp_apps'; route: '/api/config/skill-mcp' | '/api/config/mcp-apps' };
 
@@ -20,7 +41,7 @@ export const useExperimentalFlagSetting = ({ flag, route }: ExperimentalFlagSett
   React.useEffect(() => {
     let cancelled = false;
     const read = isVSCodeRuntime()
-      ? opencodeClient.getConfig(directory).then((config) => config.experimental?.[flag] === true)
+      ? readMcpFlag(directory, flag)
       : runtimeFetch(route, { headers: remoteDirectoryHeaders(directory) ?? {} }).then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return z.object({ enabled: z.boolean() }).parse(await res.json()).enabled;

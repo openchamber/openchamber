@@ -13,6 +13,7 @@ import type { HistoryEntry } from './history.js';
 import type { RoutingCategory } from './store.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { isRecord } from '../shared/object-guards.js';
+import { fetchWithRequestTimeout } from '../shared/request-timeout.js';
 
 export interface JevQuestion {
   type: 'choice' | 'noul';
@@ -22,6 +23,10 @@ export interface JevQuestion {
 export interface JevRequest {
   state: unknown;
   questions: Record<string, JevQuestion>;
+}
+interface JevAskOptions {
+  timeoutMs?: number | undefined;
+  signal?: AbortSignal | undefined;
 }
 interface JevClientOptions {
   fetchImpl?: typeof fetch;
@@ -195,8 +200,11 @@ export const createJevClient = ({
   lingerMs = JEV_LINGER_MS,
   lingering = lingeringEndpoints,
 }: JevClientOptions = {}) => ({
-  ask: async (request: JevRequest, endpoint: ClassifierEndpoint) => {
+  ask: async (request: JevRequest, endpoint: ClassifierEndpoint, options: JevAskOptions = {}) => {
+    const deadlineMs = options.timeoutMs ?? timeoutMs;
     const abort = new AbortController();
+    const signal = options.signal ? AbortSignal.any([abort.signal, options.signal]) : abort.signal;
+    signal.throwIfAborted();
     const started = Date.now();
     const call = (async () => {
       let response;
@@ -206,17 +214,18 @@ export const createJevClient = ({
           ? toOpenAIDecisionsRequest(request)
           : request;
       try {
-        response = await fetchImpl(endpoint.url, {
+        response = await fetchWithRequestTimeout(fetchImpl, endpoint.url, {
           method: 'POST',
           headers: { ...endpoint.headers, 'content-type': 'application/json' },
           body: JSON.stringify({ ...payload, model: endpoint.model }),
-          signal: abort.signal,
-        });
+          signal,
+        }, options.timeoutMs);
       } catch (error) {
         if (endpoint.format === 'gemini') throw new Error('Could not reach Google Gemini');
         throw error;
       }
       const text = await response.text();
+      signal.throwIfAborted();
       if (!response.ok) {
         throw Object.assign(new Error(`Jev responded ${response.status}`), { status: response.status });
       }
@@ -230,7 +239,7 @@ export const createJevClient = ({
       return { answers: body.data.answers, ms: Date.now() - started };
     })();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs); });
+    const timedOut = new Promise<void>((resolve) => { timer = setTimeout(resolve, deadlineMs); });
     try {
       const result = await Promise.race([call, timedOut.then(() => null)]);
       if (result) return result;
@@ -239,17 +248,17 @@ export const createJevClient = ({
     }
     call.catch(() => {});
     const key = `${endpoint.url}\n${endpoint.model}`;
-    if (lingering.has(key)) {
+    if (options.signal || options.timeoutMs !== undefined || lingering.has(key)) {
       abort.abort();
     } else {
       lingering.add(key);
-      const cap = setTimeout(() => abort.abort(), lingerMs - timeoutMs);
+      const cap = setTimeout(() => abort.abort(), lingerMs - deadlineMs);
       cap.unref?.();
       call.finally(() => {
         clearTimeout(cap);
         lingering.delete(key);
       }).catch(() => {});
     }
-    throw Object.assign(new Error(`Jev timed out after ${timeoutMs}ms`), { code: 'timeout' });
+    throw Object.assign(new Error(`Jev timed out after ${deadlineMs}ms`), { code: 'timeout' });
   },
 });

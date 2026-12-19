@@ -19,6 +19,7 @@ import type { useComposerExpansion } from './useComposerExpansion';
 import type { useComposerEditorState } from './useComposerEditorState';
 import type { useComposerDraftText } from './useComposerDraftText';
 import type { useComposerDraftHistory } from './useComposerDraftHistory';
+import type { MobileComposerShell } from '../state/useMobileComposerShell';
 import type { useComposerColumn } from './useComposerColumn';
 import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import type { useComposerLargePasteState } from './useComposerLargePasteState';
@@ -46,12 +47,13 @@ import { parseAgentMentions } from '@/lib/messages/agentMentions';
 import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { collectRunningActions, planRunningActionsNote } from '../../lib/runningActionsNote';
-import { composerReferenceKey, toContextReference } from '../../composer/composerReferences';
+import { composerReferenceKey, guestComposerReference, toContextReference, withComposerReferences } from '../../composer/composerReferences';
 import { referencesLinkedIn, withoutSharedPageLinks, withReferencesFromText } from '../../composer/referenceLinks';
 import { type FormRequest } from '@/lib/opencode/model';
 import { postTrackerSessionStarted } from '@/lib/trackers/sessionStatus';
 import { trackerInstanceOfUrl } from '@/lib/trackers/matchTrackerUrl';
 import { runGuestCommand } from '@/lib/guests/run-command';
+import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 import { routeGuestSlashCommand } from '../../composer/submit/guestCommands';
 import { opencodeClient } from '@/lib/opencode/client';
 import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
@@ -100,6 +102,7 @@ type Dependencies = {
     permissionSettings: Pick<ReturnType<typeof useComposerPermissionSettings>, 'pendingBtwPermissionMode'>;
     runtime: Pick<ReturnType<typeof useComposerRuntime>, 'runtimeTrackers'>;
     draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'handoffDraft' | 'restoreDraft' | 'persistDraftImmediately' | 'clearDraft' | 'messageHistory' | 'migrateDraft'>;
+    mobileShell: { mobileShell: Pick<MobileComposerShell, 'holdSend'> };
     props: Pick<ChatInputProps, 'scrollToBottom'>;
     mentionAttachments: Pick<ReturnType<typeof useComposerMentionAttachments>, 'prepareReadOnSendMentions' | 'mentionableAgents' | 'extractInlineFileMentions' | 'sanitizeAttachmentsForSend'>;
     referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'updateLinkedReferencesFor'>;
@@ -109,10 +112,11 @@ type Dependencies = {
 export function useComposerSubmission({
     i18n, attachmentWork, largePasteState, draftText, historySearchState, editorState, column, sending, inlineContext,
     sendHandlers, sendAvailability, sessionScope, parallelRun, sessionLifecycle, queueState, selection,
-    language, preferences, expansion, permissionSettings, runtime, draftHistory, props,
+    language, preferences, expansion, permissionSettings, runtime, draftHistory, mobileShell: mobile, props,
     mentionAttachments, referenceDrafts, queueActions,
 }: Dependencies) {
     const { t } = i18n;
+    const chatScope = useChatGuestScope();
     const { waitForPendingAttachments } = attachmentWork;
     const { largeTextPasteOffer } = largePasteState;
     const { confirmedMentionsRef, setMessage, currentChatDraftIdentityRef, composerText } = draftText;
@@ -142,6 +146,7 @@ export function useComposerSubmission({
         referenceLinksIn, sessionMentionsIn,
     } = language;
     const { isMobile } = preferences;
+    const { holdSend } = mobile.mobileShell;
     const { setExpandedInput } = expansion;
     const { pendingBtwPermissionMode } = permissionSettings;
     const { runtimeTrackers } = runtime;
@@ -178,7 +183,10 @@ export function useComposerSubmission({
         const pendingPartsAtStart = useInputStore.getState().getPendingSyntheticParts(mailboxTarget) ?? [];
         const composerTextAtStart = options?.composerTextAtStart ?? composerText.get();
         const resumed = { ...options, startedInDraft: draftKey, composerTextAtStart };
-        const input = await composerRef.current?.waitForPendingInput();
+        const editor = composerRef.current;
+        if (isMobile && editor) holdSend(true);
+        const input = await editor?.waitForPendingInput();
+        if (isMobile && editor) holdSend(false);
         if (input === 'gone') return;
         if (input === 'read') {
             void handleSubmitRef.current({ ...options, startedInDraft: draftKey });
@@ -312,10 +320,12 @@ export function useComposerSubmission({
             clearDraft(chatDraftIdentity, takenComposerText);
             messageHistory.reset();
             setPromptHistorySearch(null);
-            const outcome = await runGuestCommand(guestRoute);
+            const outcome = await runGuestCommand(guestRoute, chatScope);
+            if (!isSubmitRuntime()) return;
             if (outcome.ok) {
                 if (outcome.item) {
-                    useInputStore.getState().setPendingGuestIssue(outcome.item);
+                    const reference = guestComposerReference(outcome.item);
+                    updateLinkedReferencesFor(chatDraftIdentity, (current) => withComposerReferences(current, [reference]));
                 } else {
                     restoreComposerText();
                     toast.info(t('chat.chatInput.toast.guestCommandNothing', { name: guestRoute.entry.guestName }));
@@ -582,7 +592,7 @@ export function useComposerSubmission({
 
             const command = findMagicPromptCommand(commandName);
             if (command) {
-                const variables = buildCommandVariables(command, argument);
+                const variables = buildCommandVariables(command, argument, sendSessionId);
                 try {
                     await sessionActions.waitForConnectionOrThrow();
                     const prompts = await loadMagicPrompts(magicPromptDirectory);

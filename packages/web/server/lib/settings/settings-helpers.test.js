@@ -10,6 +10,8 @@ import {
   DEFAULT_INPUT_HISTORY_LIMIT,
 } from './input-history-scope.js';
 import { createSettingsHelpers, isMessageSearchEnabled } from './settings-helpers.js';
+import { createProjectIdFromPath } from '../projects/project-id.js';
+import { isRecord, isString } from '../shared/object-guards.js';
 import { createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
 
 const testFilePath = fileURLToPath(import.meta.url);
@@ -70,6 +72,32 @@ const createTestHelpersWithRealSanitizers = () => {
 };
 
 describe('settings helpers', () => {
+  it('migrates the legacy attachment setting and persists one explicit mode', () => {
+    const helpers = createTestHelpers();
+    expect(helpers.formatSettingsResponse({ savePastedImagesAsFiles: true }).attachmentSaveMode).toBe('pasted-images');
+    expect(helpers.formatSettingsResponse({ savePastedImagesAsFiles: false }).attachmentSaveMode).toBe('none');
+    expect(helpers.sanitizeSettingsUpdate({ attachmentSaveMode: true })).not.toHaveProperty('attachmentSaveMode');
+    for (const attachmentSaveMode of ['none', 'pasted-images', 'all']) {
+      const changes = helpers.sanitizeSettingsUpdate({ attachmentSaveMode });
+      const persisted = helpers.mergePersistedSettings({ savePastedImagesAsFiles: true }, changes);
+      expect(persisted).not.toHaveProperty('savePastedImagesAsFiles');
+      expect(helpers.formatSettingsResponse(persisted).attachmentSaveMode).toBe(attachmentSaveMode);
+    }
+  });
+
+  it('accepts Default and Custom Goal audit waits in the supported range', () => {
+    const helpers = createTestHelpers();
+    expect(helpers.sanitizeSettingsUpdate({ sessionGoalAuditTimeout: 'default' })).toEqual({ sessionGoalAuditTimeout: 'default' });
+    for (const seconds of [1, 3600]) {
+      const custom = { sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: seconds };
+      expect(helpers.sanitizeSettingsUpdate(custom)).toEqual(custom);
+    }
+    for (const bad of [0, -5, 1.5, 3601, '60']) {
+      expect(helpers.sanitizeSettingsUpdate({ sessionGoalAuditTimeoutSeconds: bad })).toEqual({});
+    }
+    expect(helpers.sanitizeSettingsUpdate({ sessionGoalAuditTimeout: 'forever' })).toEqual({});
+  });
+
   it('sanitizes the optional GitLab OAuth client ID', () => {
     const helpers = createTestHelpers();
     expect(helpers.sanitizeSettingsUpdate({ gitlabClientId: ' client-id ' })).toEqual({ gitlabClientId: 'client-id' });
@@ -209,6 +237,35 @@ describe('settings helpers', () => {
         .toThrow(TypeError);
     }
   });
+
+  it('round-trips sidebar exclusions through sanitize, merge, serialization and response', () => {
+    const helpers = createTestHelpers();
+    const changes = helpers.sanitizeSettingsUpdate({ sidebarSections: [{
+      kind: 'custom', id: 'inbox', name: 'Inbox', filter: {
+        work: ['in-work'],
+        exclude: {
+          states: ['running', 'running', 'unknown', 42], activity: 'stalled',
+          work: ['done'], pins: [' list ', 'list'], kinds: ['scheduled'], links: ['plan'],
+          projectIds: ['p1'], folders: ['f1'], text: [' noise ', 'noise'],
+          exclude: { states: ['unread'] },
+        },
+      },
+    }] });
+    const saved = helpers.mergePersistedSettings({}, changes);
+    const reloaded = helpers.formatSettingsResponse(JSON.parse(JSON.stringify(saved)));
+    expect(reloaded.sidebarSections[0].filter).toEqual({
+      work: ['in-work'],
+      exclude: { states: ['running'], activity: 'stalled', work: ['done'], pins: ['list'], kinds: ['scheduled'],
+        links: ['plan'], projectIds: ['p1'], folders: ['f1'], text: ['noise'] },
+    });
+    const updated = helpers.mergePersistedSettings(saved, helpers.sanitizeSettingsUpdate({ sidebarShowChatsSection: false }));
+    expect(helpers.formatSettingsResponse(updated).sidebarSections).toEqual(reloaded.sidebarSections);
+    for (const exclude of [null, 42, 'running', ['running']]) {
+      const clean = helpers.sanitizeSettingsUpdate({ sidebarSections: [{ kind: 'custom', id: 'old', name: 'Old', filter: { states: ['unread'], exclude } }] });
+      expect(clean.sidebarSections[0].filter.states).toEqual(['unread']);
+      expect(clean.sidebarSections[0].filter.exclude).toBeUndefined();
+    }
+  });
   it('round-trips telemetry opt-in with the hidden list and preserves it across unrelated writes', () => {
     const helpers = createTestHelpers();
     const legacy = helpers.sanitizeSettingsUpdate({ workStatusHiddenSections: [] });
@@ -298,6 +355,37 @@ describe('settings helpers', () => {
     expect(helpers.sanitizeSettingsUpdate({ draftStartersVisible: true })).toEqual({ draftStartersVisible: true });
     expect(helpers.sanitizeSettingsUpdate({ draftStartersVisible: false })).toEqual({ draftStartersVisible: false });
     expect(helpers.sanitizeSettingsUpdate({ draftStartersVisible: 'false' })).toEqual({});
+  });
+
+  it('keeps known selection quick reply icons, caps the list and drops malformed entries', () => {
+    const helpers = createTestHelpers();
+
+    expect(helpers.sanitizeSettingsUpdate({
+      selectionQuickReplies: [
+        { icon: 'thumb-up', prompt: 'Sounds good' },
+        { icon: 'question-mark', prompt: 'x'.repeat(1200) },
+        { icon: 'unknown', prompt: 'dropped' },
+        { icon: 'bug', prompt: 42 },
+        { icon: 'fire', prompt: 'a' },
+        { icon: 'book-open', prompt: 'b' },
+        { icon: 'search', prompt: 'c' },
+        { icon: 'sparkling', prompt: 'd' },
+      ],
+    })).toEqual({
+      selectionQuickReplies: [
+        { icon: 'thumb-up', prompt: 'Sounds good' },
+        { icon: 'fire', prompt: 'a' },
+        { icon: 'book-open', prompt: 'b' },
+        { icon: 'search', prompt: 'c' },
+        { icon: 'sparkling', prompt: 'd' },
+      ],
+    });
+    expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: [] })).toEqual({ selectionQuickReplies: [] });
+    expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: [{ icon: 'check', prompt: 'Use this version' }] }))
+      .toEqual({ selectionQuickReplies: [{ icon: 'check', prompt: 'Use this version' }] });
+    expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: [{ icon: 'checkbox-circle', prompt: 'Use this version' }] }))
+      .toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: 'thumb-up' })).toEqual({});
   });
 
   it('sanitizes both Enter settings independently', () => {
@@ -733,6 +821,17 @@ describe('settings helpers', () => {
     expect(response.collapsibleThinkingBlocks).toBe(true);
   });
 
+  it('defaults mobile push suppression to false and round-trips both boolean values', () => {
+    const helpers = createTestHelpers();
+    expect(helpers.formatSettingsResponse({}).suppressMobilePushWhileDesktopActive).toBe(false);
+    expect(helpers.sanitizeSettingsUpdate({ suppressMobilePushWhileDesktopActive: 'true' })).not.toHaveProperty('suppressMobilePushWhileDesktopActive');
+    let settings = {};
+    for (const enabled of [true, false]) {
+      settings = helpers.mergePersistedSettings(settings, helpers.sanitizeSettingsUpdate({ suppressMobilePushWhileDesktopActive: enabled }));
+      expect(helpers.formatSettingsResponse(JSON.parse(JSON.stringify(settings))).suppressMobilePushWhileDesktopActive).toBe(enabled);
+    }
+  });
+
   it('includes transient desktop LAN access runtime status in desktop settings response', () => {
     const helpers = createTestHelpers();
     const previousRuntime = process.env.OPENCHAMBER_RUNTIME;
@@ -1054,17 +1153,19 @@ describe('settings helpers', () => {
 });
 
 describe('settings registry gate', () => {
-  it('round-trips selection approval overrides and explicit clearing through save and response boundaries', () => {
+  it('round-trips selection quick replies and keeps the legacy approval text readable for migration', () => {
     const helpers = createTestHelpers();
-    for (const text of ['  认可此方案 👍  ', '']) {
-      const changes = helpers.sanitizeSettingsUpdate({ selectionApprovalText: text });
-      const stored = helpers.mergePersistedSettings({ selectionApprovalText: 'previous' }, changes);
+    for (const replies of [[{ icon: 'thumb-up', prompt: 'Sounds good' }], []]) {
+      const changes = helpers.sanitizeSettingsUpdate({ selectionQuickReplies: replies });
+      const stored = helpers.mergePersistedSettings({ selectionQuickReplies: [{ icon: 'bug', prompt: 'previous' }] }, changes);
       const response = helpers.formatSettingsResponse(JSON.parse(JSON.stringify(stored)));
-      expect(response.selectionApprovalText).toBe(text);
+      expect(response.selectionQuickReplies).toEqual(replies);
     }
-    expect(helpers.sanitizeSettingsUpdate({ selectionApprovalText: 'x'.repeat(1001) }).selectionApprovalText).toHaveLength(1000);
-    const invalid = helpers.sanitizeSettingsUpdate({ selectionApprovalText: null });
-    expect(helpers.mergePersistedSettings({ selectionApprovalText: 'previous' }, invalid).selectionApprovalText).toBe('previous');
+    const invalid = helpers.sanitizeSettingsUpdate({ selectionQuickReplies: null });
+    expect(helpers.mergePersistedSettings({ selectionQuickReplies: [{ icon: 'bug', prompt: 'previous' }] }, invalid).selectionQuickReplies)
+      .toEqual([{ icon: 'bug', prompt: 'previous' }]);
+    const legacy = helpers.sanitizeSettingsUpdate({ selectionApprovalText: 'Keep this' });
+    expect(helpers.formatSettingsResponse(JSON.parse(JSON.stringify(helpers.mergePersistedSettings({}, legacy)))).selectionApprovalText).toBe('Keep this');
   });
   it('keeps the transcription prompt as typed, clears it, and refuses one over the cap', () => {
     const helpers = createTestHelpers();
@@ -1095,30 +1196,31 @@ describe('settings registry gate', () => {
     outboundProxyUrl: 'http://proxy.example:3128',
     projects: [{ id: 'p', path: '/home/testuser/project' }], activeProjectId: 'p',
     securityScopedBookmarks: ['bookmark'], pinnedDirectories: ['/home/testuser/project'],
-    desktopLanAccessEnabled: true, desktopKeepAwakeEnabled: true, desktopMinimizeToTrayEnabled: true, desktopUpdateChannel: 'canary', serverUpdateChannel: 'canary', desktopMacMenuBarEnabled: true, desktopLinuxNativeFrame: true, sidebarShowChatsSection: false, sidebarShowWorkSection: false, sidebarShowPinnedSection: true, sidebarDetailedZoneRows: true, sidebarShowSubagentSessions: true, sidebarWorktreeNameByBranch: true,
+    desktopLanAccessEnabled: true, desktopKeepAwakeEnabled: true, desktopMinimizeToTrayEnabled: true, desktopUpdateChannel: 'canary', serverUpdateChannel: 'canary', desktopMacMenuBarEnabled: true, desktopLinuxNativeFrame: true, sidebarShowChatsSection: false, sidebarShowWorkSection: false, sidebarShowPinnedSection: true, sidebarDetailedZoneRows: true, sidebarShowSubagentSessions: true, sidebarShowOtherMachines: false, sidebarWorktreeNameByBranch: true,
     desktopUiPassword: 'secret', githubClientId: 'client', githubScopes: 'repo', gitlabClientId: 'gitlab-client', skillCatalogs: [{ id: 'c', label: 'C', source: 'https://x' }],
     defaultGitIdentityId: 'global', permissionAutoAccept: { sessions: { s: true }, revision: 1 }, permissionDefaultMode: 'safety', messageSearchEnabled: true,
     agentControlToolEnabled: true, agentScheduleToolEnabled: true, agentWebToolEnabled: true, browserProvider: 'builtin', agentMemoryToolEnabled: true, agentMemoryDreamingEnabled: true, agentMemoryDreamingModel: 'openai/gpt-mini', agentMemoryDreamingVariant: 'low', agentKnowledgeToolEnabled: true, agentNotifyToolEnabled: true, agentRenderToolEnabled: true, agentImageToolEnabled: true, agentSecretToolEnabled: true, agentUsageToolEnabled: true, agentTerminalToolEnabled: true, agentActionsToolEnabled: true, agentImageModel: 'openrouter/openai/gpt-image-2', agentWorkflowToolEnabled: true, agentWorkflowAutoApprove: true, agentWorkflowAutoApproveLeads: true, leadsAutoCompact: true, isolatedSpacesEnabled: true, isolatedSpacesIdleStop: { enabled: true, hours: 4 }, isolatedSpacesSshHost: 'me@box.local:2222', openCodeUpdateToastDismissedVersion: '1.0.0',
     autoDeleteEnabled: true, autoDeleteAfterDays: 30, sessionRetentionOnlyArchived: false, sessionRetentionIncludeInWork: true, sessionRetentionAction: 'archive', mergedWorktreeCleanupEnabled: true, worktreeArchiveOnDoneEnabled: true, terminalShell: 'zsh', terminalLoginShells: ['zsh'], terminalCloseOnExit: false, terminalOpenOnProjectAction: false,
-    openInAppId: 'vscode', dictationEnabled: true, dictationAutoSend: true, sttProvider: 'local', sttServerUrl: 'http://localhost:8001/v1', sttEndpointPath: '/speech_to_text', sttKeyProvider: 'gateway', sttModel: 'm', sttLocalModel: 'm', sttLanguage: 'en', sttPrompt: 'Español e inglés.\nOpenChamber', sttCorrectTranscript: true,
+    openInAppId: 'vscode', dictationEnabled: true, dictationAutoSend: true, sttProvider: 'local', sttServerUrl: 'http://localhost:8001/v1', sttEndpointPath: '/speech_to_text', sttKeyProvider: 'gateway', sttModel: 'm', sttOpencodeModel: 'openai/whisper-1', sttLocalModel: 'm', sttLanguage: 'en', sttPrompt: 'Español e inglés.\nOpenChamber', sttCorrectTranscript: true,
     tunnelProvider: 'cloudflare', tunnelMode: 'quick', tunnelHttpsPort: 8443, tunnelBootstrapTtlMs: 600000, tunnelSessionTtlMs: 86400000, managedLocalTunnelConfigPath: '/tmp/x',
     managedRemoteTunnelHostname: 'x.example', managedRemoteTunnelToken: 'token', managedRemoteTunnelPresets: [{ id: 'a', name: 'A', hostname: 'a.example' }],
     managedRemoteTunnelSelectedPresetId: 'a', managedRemoteTunnelPresetTokens: { a: 'token' },
     sidebarSections: [{ kind: 'builtin', id: 'pages' }, { kind: 'builtin', id: 'chats' }, { kind: 'custom', id: 's1', name: 'Clients', grouping: 'project', filter: { projectIds: ['p', `path_${'L1VzZXJzL3Rlc3R1c2Vy'.repeat(4)}`], folders: ['f1'] }, claims: true, hideWhenEmpty: false }],
     sidebarPinLists: [{ id: 'l1', name: 'Release' }], sidebarHiddenSections: ['s1'],
     sidebarPageOrder: ['stats', `guest:${'x'.repeat(64)}`, 'overview'], sidebarHiddenPages: ['guest:voice'],
-    sidebarProjectDisplayMode: 'all', sidebarViewMode: 'timeline', sidebarListSessionGrouping: 'time', sidebarGrouping: 'time', sidebarKeepWorkInPlace: true, sidebarKeepPinnedInPlace: false, sidebarSessionBatchSize: 12, sidebarProjectSortOrder: 'manual',
+    sidebarProjectDisplayMode: 'all', sidebarViewMode: 'timeline', sidebarListSessionGrouping: 'time', sidebarGrouping: 'time', sidebarKeepWorkInPlace: true, sidebarKeepPinnedInPlace: false, sidebarSplitByComputer: true, sidebarSessionBatchSize: 12, sidebarProjectSortOrder: 'manual',
     workStatusPanelEnabled: true, workStatusHiddenSections: ['mcp'], workStatusHiddenSectionsExplicit: true, workStatusSectionOrder: ['mcp', 'session'], workStatusSectionOrderExplicit: true,
     showReasoningTraces: true, collapsibleThinkingBlocks: true, expandReasoningWhileStreaming: true, showTextJustificationActivity: true,
     chatRenderMode: 'live', activityRenderMode: 'summary', mermaidRenderingMode: 'svg', userMessageRenderingMode: 'markdown', collapsibleUserMessages: true,
     stickyUserHeader: true, promptNavigatorEnabled: true, chatWidth: 'wider', wideChatLayoutEnabled: true, showSplitAssistantMessageActions: true, showToolFileIcons: true,
     selectionApprovalText: 'Agreed.',
-    codeBlockLineWrap: true, tableCellWrap: true, copyMessagesAsPlainText: true, showTurnChangedFiles: true, keepEarlierReplies: true, keepStepNotes: true, expandAllSteps: true, toolJsonViewMode: 'raw',
+    selectionQuickReplies: [{ icon: 'thumb-up', prompt: 'Agreed.' }],
+    codeBlockLineWrap: true, tableCellWrap: true, copyMessagesAsPlainText: true, imageExportTarget: 'both', showTurnChangedFiles: true, keepEarlierReplies: true, keepStepNotes: true, expandAllSteps: true, toolJsonViewMode: 'raw',
     timeFormatPreference: '24h', weekStartPreference: 'monday', messageStreamTransport: 'ws', diffLayoutPreference: 'inline', diffWrapLines: true, diffHideWhitespace: true, referencePreviewNewestFirst: true, referencePreviewCollapseDescription: false,
     gitChangesViewMode: 'tree', gitmojiEnabled: true, defaultFileViewerPreview: true, directoryShowHidden: true, filesViewShowGitignored: true,
     fileEditorKeymap: 'vim', fileEditorVimMappings: 'inoremap jk <Esc>', autoSaveEnabled: true, fileEditorWrapLines: false, confirmFileTreeMove: false, layoutAnimations: false, sidebarEdgePeekEnabled: false, openLinksInBrowserPanel: true, liveBrowserTabLimit: 8, agentBrowserSharesLogins: true, openTrackerLinksOnBoard: true, fileTreeSide: 'left', autoCreateWorktree: true, sessionTabsEnabled: true, sessionTabsPerWorkspace: true,
     allowPromptingSubagentSessions: true, inputSpellcheckEnabled: true, enterToSend: true, enterToSendConfigured: true, mobileReturnKeySends: true,
-    largeTextPasteBehavior: 'attach', documentAttachBehavior: 'save', savePastedImagesAsFiles: true, snippetPickerEnabled: false, keepModelOnAgentSwitch: true, followUpBehavior: 'steer', queueModeEnabled: true, inputHistoryScope: 'global', inputHistoryLimit: 40,
+    largeTextPasteBehavior: 'attach', documentAttachBehavior: 'save', attachmentSaveMode: 'all', snippetPickerEnabled: false, keepModelOnAgentSwitch: true, followUpBehavior: 'steer', queueModeEnabled: true, inputHistoryScope: 'global', inputHistoryLimit: 40,
     draftStarters: [{ type: 'command', name: 'plan-feature' }], draftStartersVisible: true, draftStartersCraftGoalAdded: true, draftStartersScheduleTaskAdded: true,
     fontSize: 100, chatFontSize: 100, terminalFontSize: 14, editorFontSize: 14, uiFont: 'inter', monoFont: 'jetbrains-mono', customUiFont: 'Maple Mono NF CN', customMonoFont: 'Maple Mono', uiFontWeight: 'balanced', padding: 100, cornerRadius: 8,
     shortcutOverrides: { 'chat.send': 'mod+enter' },
@@ -1126,10 +1228,10 @@ describe('settings registry gate', () => {
     walkthroughModelOverride: 'anthropic/claude', walkthroughModelVariant: 'high', zenModel: 'zen/model', fallbackModel: 'openai/gpt', fallbackVariant: 'high', accountSwitchProviders: ['anthropic'],
     favoriteModels: [{ providerID: 'anthropic', modelID: 'claude' }], hiddenModels: [{ providerID: 'openai', modelID: 'gpt' }], collapsedModelProviders: ['openai'],
     recentModels: [{ providerID: 'anthropic', modelID: 'claude' }], lastSelectedModel: 'anthropic/claude', recentAgents: ['build'], favoriteAgents: ['build'], recentEfforts: { 'anthropic/claude': ['high'] }, lastUsedEfforts: { 'anthropic/claude': 'high', 'openai/gpt-5': null }, providerOrder: ['anthropic'],
-    sessionRecapEnabled: true, sessionSuggestionEnabled: true, sessionWorkEnabled: true, sessionWorkIncludesPinned: true, sessionDoneHintEnabled: true, sessionWorkAutoDoneDays: 7, sessionReviewOfferEnabled: true, sessionGoalEnabled: true, sessionGoalChecker: 'small-model', sessionGoalMaxAutoTurns: 50, sessionGoalDefaultBudgetEnabled: true, sessionGoalDefaultBudget: 5,
+    sessionRecapEnabled: true, sessionSuggestionEnabled: true, sessionWorkEnabled: true, sessionWorkIncludesPinned: true, sessionDoneHintEnabled: true, sessionWorkAutoDoneDays: 7, sessionReviewOfferEnabled: true, sessionGoalEnabled: true, sessionGoalChecker: 'small-model', sessionGoalMaxAutoTurns: 50, sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: 90, sessionGoalDefaultBudgetEnabled: true, sessionGoalDefaultBudget: 5,
     sessionCostAlertsEnabled: true, sessionCostWarnThreshold: 2.5, sessionCostCriticalThreshold: 10,
     summarizeLastMessage: true, summaryThreshold: 100, summaryLength: 50, maxLastMessageLength: 200, showDeletionDialog: true,
-    nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnSubtasks: true, notifyOnCompletion: true, notifyOnWorkDone: true, notifyOnWaitingOnYou: true, notifyOnPullRequests: true, notifyOnError: true, notifyOnQuestion: true,
+    nativeNotificationsEnabled: true, notificationMode: 'always', suppressMobilePushWhileDesktopActive: true, notifyOnSubtasks: true, notifyOnCompletion: true, notifyOnWorkDone: true, notifyOnWaitingOnYou: true, notifyOnPullRequests: true, notifyOnError: true, notifyOnQuestion: true,
     notificationTemplates: { completion: { title: 't', message: 'm' } }, showOpenCodeUpdateNotifications: true, reportUsage: true,
     usageDisplayMode: 'usage', usageResetDisplay: 'relative', usageDropdownProviders: ['anthropic'], usageSelectedModels: { anthropic: ['claude'] }, usageCollapsedFamilies: { anthropic: ['f'] },
     usageExpandedFamilies: { anthropic: ['f'] }, usageModelGroups: { anthropic: { customGroups: [{ id: 'g', label: 'G', models: ['claude'], order: 0 }] } },
@@ -1273,5 +1375,190 @@ describe('message search default', () => {
     // An unrelated save does not write the default into the file.
     expect('messageSearchEnabled' in helpers.mergePersistedSettings({}, helpers.sanitizeSettingsUpdate({ inputHistoryLimit: 40 }))).toBe(false);
     expect(helpers.formatSettingsResponse({ messageSearchEnabled: true }).messageSearchEnabled).toBe(true);
+  });
+});
+
+describe('project registry merge', () => {
+  const createProjectHelpers = (sanitizeProjects = (value) => value) => createSettingsHelpers({
+    normalizePathForPersistence: (value) => value,
+    normalizeDirectoryPath: (value) => value,
+    normalizeTunnelBootstrapTtlMs: (value) => value,
+    normalizeTunnelSessionTtlMs: (value) => value,
+    normalizeTunnelProvider: (value) => value,
+    normalizeTunnelMode: (value) => value,
+    normalizeOptionalPath: (value) => value,
+    normalizeManagedRemoteTunnelHostname: (value) => value,
+    normalizeManagedRemoteTunnelPresets: () => undefined,
+    normalizeManagedRemoteTunnelPresetTokens: () => undefined,
+    normalizeStringArray: (input) => (Array.isArray(input) ? input : []),
+    sanitizeModelRefs: () => undefined,
+    sanitizeSkillCatalogs: () => undefined,
+    sanitizeProjects: (value) => (Array.isArray(value) ? sanitizeProjects(value) : undefined),
+  });
+
+  const project = (id, path, extra = {}) => ({ id, path, ...extra });
+
+  it('preserves omitted stored projects on stale fold, rename, reorder, and empty saves', () => {
+    const helpers = createProjectHelpers();
+    const alpha = project('a', '/work/alpha', { label: 'Alpha', addedAt: 10, lastOpenedAt: 50 });
+    const beta = project('b', '/work/beta', { label: 'Beta', addedAt: 20, lastOpenedAt: 60 });
+    const gamma = project('c', '/work/gamma', { label: 'Gamma', addedAt: 30, lastOpenedAt: 70 });
+    const delta = project('d', '/work/delta', { label: 'Delta', addedAt: 40, lastOpenedAt: 80 });
+
+    // Stale fold keeps projects added at the end and at the front in their stored slots.
+    const stored = { projects: [gamma, alpha, beta, delta] };
+    const afterFold = helpers.mergePersistedSettings(stored, helpers.sanitizeSettingsUpdate({
+      projects: [{ ...alpha, sidebarCollapsed: true }, { ...beta, label: 'Beta Renamed', labelSource: 'manual' }],
+    }));
+    expect(afterFold.projects.map((entry) => entry.id)).toEqual(['c', 'a', 'b', 'd']);
+    expect(afterFold.projects.find((entry) => entry.id === 'a')?.sidebarCollapsed).toBe(true);
+    expect(afterFold.projects.find((entry) => entry.id === 'b')?.label).toBe('Beta Renamed');
+
+    // Stale reorder keeps later appended projects after the reordered prefix.
+    const afterReorder = helpers.mergePersistedSettings(
+      { projects: [alpha, beta, gamma, delta] },
+      helpers.sanitizeSettingsUpdate({ projects: [beta, alpha] }),
+    );
+    expect(afterReorder.projects.map((entry) => entry.id)).toEqual(['b', 'a', 'c', 'd']);
+
+    // An empty list without explicit removal intent cannot wipe stored projects.
+    const afterEmpty = helpers.mergePersistedSettings(
+      { projects: [alpha, beta] },
+      helpers.sanitizeSettingsUpdate({ projects: [] }),
+    );
+    expect(afterEmpty.projects.map((entry) => entry.id)).toEqual(['a', 'b']);
+  });
+
+  it('applies explicit clears on matched entries while preserving metadata and newer icons', () => {
+    const helpers = createProjectHelpers();
+    const storedIcon = { mime: 'image/png', updatedAt: 200, source: 'custom' };
+    const staleIcon = { mime: 'image/svg+xml', updatedAt: 100, source: 'auto' };
+    const stored = {
+      projects: [project('a', '/work/alpha', {
+        label: 'Alpha',
+        defaultModel: 'anthropic/claude',
+        defaultVariant: 'high',
+        color: '#ff0000',
+        addedAt: 10,
+        lastOpenedAt: 500,
+        iconImage: storedIcon,
+      })],
+    };
+
+    const cleared = helpers.mergePersistedSettings(stored, helpers.sanitizeSettingsUpdate({
+      projects: [project('a', '/work/alpha', { label: 'Alpha', lastOpenedAt: 300, iconImage: staleIcon })],
+    }));
+    expect(cleared.projects[0]).toEqual({
+      id: 'a',
+      path: '/work/alpha',
+      label: 'Alpha',
+      addedAt: 10,
+      lastOpenedAt: 500,
+      iconImage: storedIcon,
+    });
+
+    // A stale client's older addedAt does not move a stored project in the recently-added order.
+    const staleAddedAt = helpers.mergePersistedSettings(stored, helpers.sanitizeSettingsUpdate({
+      projects: [project('a', '/work/alpha', { addedAt: 900 })],
+    }));
+    expect(staleAddedAt.projects[0].addedAt).toBe(10);
+
+    // Explicit icon removal sends iconImage: null and clears the stored icon.
+    const iconRemoved = helpers.mergePersistedSettings(stored, helpers.sanitizeSettingsUpdate({
+      projects: [project('a', '/work/alpha', { iconImage: null })],
+    }));
+    expect(iconRemoved.projects[0].iconImage).toBeNull();
+
+    // Matching by canonical path avoids duplicating an entry across an ID change.
+    const byPath = helpers.mergePersistedSettings(
+      { projects: [project('legacy-a', '/work/alpha', { addedAt: 10, iconImage: storedIcon })] },
+      helpers.sanitizeSettingsUpdate({ projects: [project('path-a', '/work/alpha', { label: 'Alpha' })] }),
+    );
+    expect(byPath.projects).toEqual([{
+      id: 'path-a',
+      path: '/work/alpha',
+      label: 'Alpha',
+      addedAt: 10,
+      iconImage: storedIcon,
+    }]);
+  });
+
+  it('deletes only projects named in removedProjectIds and keeps removedProjectIds transient', () => {
+    const helpers = createProjectHelpers();
+    const alpha = project('a', '/work/alpha');
+    const beta = project('b', '/work/beta');
+    const gamma = project('c', '/work/gamma');
+
+    expect(helpers.sanitizeSettingsUpdate({ removedProjectIds: ['a'], projects: [beta] })).toEqual({ projects: [beta] });
+
+    // Stale client removes alpha while gamma was added on another client.
+    const afterRemove = helpers.mergePersistedSettings(
+      { projects: [alpha, beta, gamma] },
+      helpers.sanitizeSettingsUpdate({ projects: [beta] }),
+      { removedProjectIds: ['a'] },
+    );
+    expect(afterRemove.projects.map((entry) => entry.id)).toEqual(['b', 'c']);
+    expect(afterRemove).not.toHaveProperty('removedProjectIds');
+    expect(helpers.formatSettingsResponse(afterRemove)).not.toHaveProperty('removedProjectIds');
+
+    // Removal-only save without a projects array still removes the named IDs.
+    const removalOnly = helpers.mergePersistedSettings(
+      { projects: [alpha, beta, gamma] },
+      {},
+      { removedProjectIds: ['b'] },
+    );
+    expect(removalOnly.projects.map((entry) => entry.id)).toEqual(['a', 'c']);
+
+    // Re-adding the same ID in the same save keeps it instead of deleting it.
+    const readded = helpers.mergePersistedSettings(
+      { projects: [alpha, beta] },
+      helpers.sanitizeSettingsUpdate({ projects: [alpha, beta] }),
+      { removedProjectIds: ['a'] },
+    );
+    expect(readded.projects.map((entry) => entry.id)).toEqual(['a', 'b']);
+
+    // Removing a stored project with an unmigrated legacy ID matches its canonical path-derived ID.
+    const legacyAlpha = project('legacy-alpha-id', '/work/alpha');
+    const canonicalAlphaId = createProjectIdFromPath('/work/alpha');
+    const removedLegacy = helpers.mergePersistedSettings(
+      { projects: [legacyAlpha, beta] },
+      helpers.sanitizeSettingsUpdate({ projects: [beta] }),
+      { removedProjectIds: [canonicalAlphaId] },
+    );
+    expect(removedLegacy.projects.map((entry) => entry.id)).toEqual(['b']);
+
+    const removedLegacyOnly = helpers.mergePersistedSettings(
+      { projects: [legacyAlpha, beta] },
+      {},
+      { removedProjectIds: [canonicalAlphaId] },
+    );
+    expect(removedLegacyOnly.projects.map((entry) => entry.id)).toEqual(['b']);
+
+    // A stale client's path spelling (/tmp vs /private/tmp on macOS) still removes the stored canonical project.
+    const canonicalHelpers = createProjectHelpers((entries) => entries.map((entry) => {
+      if (!isRecord(entry) || !isString(entry.path) || !entry.path.startsWith('/tmp/')) return entry;
+      const path = `/private${entry.path}`;
+      return { ...entry, id: createProjectIdFromPath(path), path };
+    }));
+    const canonicalPath = '/private/tmp/work/alpha';
+    const canonicalProject = project(createProjectIdFromPath(canonicalPath), canonicalPath);
+    const removedByStalePath = canonicalHelpers.mergePersistedSettings(
+      { projects: [canonicalProject, beta] },
+      {},
+      { removedProjectIds: [createProjectIdFromPath('/tmp/work/alpha')] },
+    );
+    expect(removedByStalePath.projects.map((entry) => entry.id)).toEqual(['b']);
+    const aliasId = createProjectIdFromPath('/tmp/work/alpha');
+    const alias = { ...canonicalProject, id: aliasId, path: '/tmp/work/alpha' };
+    const staleAlias = canonicalHelpers.sanitizeSettingsUpdate({ projects: [alias, beta] });
+    const reopened = canonicalHelpers.mergePersistedSettings(removedByStalePath, staleAlias, {
+      projectAdditions: { [aliasId]: 1 },
+    });
+    expect(reopened.projects.map((entry) => entry.path)).toEqual([canonicalPath, beta.path]);
+    const delayedAliasClose = canonicalHelpers.mergePersistedSettings(reopened, { projects: [beta] }, {
+      removedProjectIds: [aliasId],
+      projectRemovals: { [aliasId]: 0 },
+    });
+    expect(delayedAliasClose.projects.map((entry) => entry.path)).toEqual([canonicalPath, beta.path]);
   });
 });

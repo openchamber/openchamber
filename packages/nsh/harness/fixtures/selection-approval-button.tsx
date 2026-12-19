@@ -1,7 +1,5 @@
 import { effect, host, platform, signal, View } from "nsh";
 
-import { useUIStore } from "@/stores/useUIStore";
-
 import { showLocale } from "../../src/lib/i18n";
 import { getRuntimeKey } from "../../src/state/runtime-switch";
 import { SelectionApprovalButton } from "../../src/ui/selection-approval-button";
@@ -16,7 +14,7 @@ import { toasterOf } from "../../src/ui/toast";
 import { probe } from "../probe";
 
 function ApprovalExample({ state }: { state: SelectionApprovalButtonState }) {
-  const { id, width, direction, mobile, sessionKey, selection, approvalText, failure } = state;
+  const { id, width, direction, mobile, sessionKey, selection, reply, failure } = state;
   const done = signal(false);
   let attempts = 0;
   return (
@@ -25,9 +23,10 @@ function ApprovalExample({ state }: { state: SelectionApprovalButtonState }) {
         <SelectionApprovalButton
           testID={id}
           mobile={mobile}
+          reply={reply}
+          labeled
           getSelection={() => {
             probe(`${id}:getSelection`)();
-            useUIStore.setState({ selectionApprovalText: approvalText });
             return done() ? null : selection;
           }}
           getScope={() => {

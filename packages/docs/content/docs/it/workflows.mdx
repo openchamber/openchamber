@@ -15,7 +15,7 @@ I workflow sono adatti a lavori fatti di molti pezzi simili, come la revisione d
 
 Lo strumento workflow è disattivato per impostazione predefinita. Apri il pannello **Workflow** dalla barra dei pannelli e seleziona **Attiva i workflow**, oppure apri **Impostazioni → Generali → Strumenti di OpenChamber** e attiva **Strumento workflow**. Le sessioni in corso lo ricevono al turno successivo. Se lo disattivi di nuovo, lo strumento e le relative istruzioni spariscono da tutte le sessioni e il pannello Workflow offre soltanto di riattivarlo; le esecuzioni che hai già ricompaiono quando lo riattivi.
 
-I workflow funzionano automaticamente con il server OpenCode gestito da OpenChamber e anche con un server OpenCode locale esterno o condiviso, dopo che hai registrato il plugin di OpenChamber nella tua configurazione globale di OpenCode da **Impostazioni → Generali → Server OpenCode** (vedi [Server OpenCode](/it/opencode-server/#attivare-gli-strumenti-di-openchamber-su-un-server-locale-esterno)). Non sono disponibili su un server OpenCode remoto né nell'estensione per VS Code.
+I workflow funzionano automaticamente con il server OpenCode gestito da OpenChamber e anche con un server OpenCode locale esterno o condiviso, dopo che hai registrato il plugin di OpenChamber nella tua configurazione globale di OpenCode da **Impostazioni → Generali → Server OpenCode** (vedi [Server OpenCode](/it/opencode-server/#come-openchamber-trova-un-server)). Non sono disponibili su un server OpenCode remoto né nell'estensione per VS Code.
 
 ## Creare un workflow
 
@@ -88,7 +88,7 @@ Sotto **Strumento workflow**, **Avvia le esecuzioni senza la mia approvazione** 
 
 Un'esecuzione che parte subito appare in corso sulla sua scheda, senza il pulsante **Esegui workflow**, e puoi comunque fermarla con **Ferma**. Serve per un lavoro su cui vi siete accordati e che poi hai lasciato andare: per esempio, chiedi all'agente di provare alcuni modelli su un piccolo pilota e di eseguire l'intero lavoro con il migliore, e lui può avviare quell'esecuzione mentre sei via.
 
-Una sessione normale propone comunque il piano e i modelli in chat prima di avviare un'esecuzione; l'impostazione salta solo il clic. Un lead porta avanti il proprio lavoro da solo, quindi con **Per i lead** può avviare un'esecuzione senza chiedere prima. Il server legge l'impostazione a ogni esecuzione, quindi tornando a **No** ogni esecuzione torna ad aspettarti. I limiti qui sotto restano invariati.
+Concorda prima con l’agente o il lead il piano e il modello per ogni fase. Si salta solo il clic di conferma. Con **No** torni a confermare ogni esecuzione. I limiti seguenti restano invariati.
 
 ## Modelli e costi
 

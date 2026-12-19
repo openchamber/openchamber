@@ -3,6 +3,7 @@ import { useScrollToMachineCheckout } from '@/hooks/useMachineCheckoutNavigation
 import { defaultRangeExtractor, measureElement, useVirtualizer, type VirtualItem, type Virtualizer } from '@tanstack/react-virtual';
 import type { SessionSidebarRow, SessionSidebarRowModel } from './sessionSidebarRowModel';
 import { SessionTreeGuides } from './sessions/SessionTreeGuides';
+import { UnderMachineContext } from './works/underMachine';
 import { SESSION_TREE_BASE_PADDING_PX } from './sessions/sessionTreeGeometry';
 import { findSessionSidebarDisclosure } from './sessionSidebarDisclosure';
 import {
@@ -185,8 +186,13 @@ export function SessionSidebarRows({
 
   React.useLayoutEffect(() => {
     const last = lastLayoutRef.current;
-    if (!last || last.model.rows === model.rows || !scrollElement || scrollElement.clientHeight === 0) return;
+    if (!last || last.model.rows === model.rows || !scrollElement) return;
     const held = heldRowRef?.current;
+    if (!held && last.items.every(({ index, start, size }) => {
+      const next = virtualizer.measurementsCache[index];
+      return next?.start === start && next.size === size && last.model.rows[index]?.key === model.rows[index]?.key;
+    })) return;
+    if (scrollElement.clientHeight === 0) return;
     if (held && heldRowRef) {
       heldRowRef.current = null;
       const index = model.rowIndexByKey.get(held.key);
@@ -242,12 +248,16 @@ export function SessionSidebarRows({
     };
   }, [motion]);
 
-  const renderRowWithGuides = (row: SessionSidebarRow, index: number): React.ReactNode => (row.treeGuides
-    ? <div className="relative flow-root">
-      {renderRow(row, index)}
-      <SessionTreeGuides guides={row.treeGuides} slotStartPx={guideSlotStartPx} />
-    </div>
-    : renderRow(row, index));
+  const renderRowWithGuides = (row: SessionSidebarRow, index: number): React.ReactNode => (
+    <UnderMachineContext.Provider value={row.underMachine === true}>
+      {row.treeGuides
+        ? <div className="relative flow-root">
+          {renderRow(row, index)}
+          <SessionTreeGuides guides={row.treeGuides} slotStartPx={guideSlotStartPx} />
+        </div>
+        : renderRow(row, index)}
+    </UnderMachineContext.Provider>
+  );
 
   if (!scrollElement) {
     const indexes = getInitialSessionSidebarRowIndexes(rows.length);

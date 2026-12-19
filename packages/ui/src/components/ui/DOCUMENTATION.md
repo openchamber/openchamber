@@ -243,7 +243,7 @@ CodeMirror's measurement phase reads gutter and visible widths for unwrapped wid
 
 ### Why overlay scrollbars cache geometry and own their dynamic DOM
 
-React owns stable thumb elements while the binding owns their attributes and styles, avoiding React renders during scrolling. Cached conversions keep the scroll path to offset reads and transform writes; a read-before-write pass coalesces signals, resize callbacks measure immediately while layout is current, and writes skip unchanged values because `:has()` gutter styles invalidate even on redundant hidden writes.
+React owns stable thumb elements while the binding owns their attributes and styles, avoiding React renders during scrolling. Cached conversions keep the scroll path to offset reads and transform writes. Visible thumbs coalesce resize and scroll updates into one read-before-write pass on the next frame. Hidden thumbs defer measurement until shown. Writes skip unchanged values because `:has()` gutter styles invalidate even on redundant hidden writes.
 
 ### Why the thumb moves from script and not on a scroll timeline
 
@@ -255,9 +255,9 @@ The script writes the thumb's position only when it lands on another device pixe
 
 The virtualized chat list owns its scroll element, so it cannot hand that element to a `ScrollShadow` wrapper. The shared hook keeps that path and the wrapper's fades consistent.
 
-### Why provider logos pair masks with load detection
+### Why provider masks use decoded bytes
 
-Uploaded and extension logos keep their own colours, while app monochrome logos can follow the text colour through a mask. Masks provide no load-failure signal, so a hidden image detects failures using matching CORS mode to share the request; bundled logos remain during replacement loads to avoid a wasted models.dev request, and URL-plus-attempt image state avoids an effect clearing a fast cached load.
+Uploaded and extension logos keep their own colours. Monochrome logos can follow text colour through a mask, which provides no image failure signal. A bundled mask pairs with a hidden image so an unreadable asset can fall through. Remote masks receive already decoded bytes from the shared URL cache. While a cold logo loads or retries, the row shows its own fallback. The working chip leaves the mark empty and the status label announces only the work.
 
 ### Why number inputs keep the latest committed value
 

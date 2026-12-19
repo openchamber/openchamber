@@ -39,3 +39,13 @@ describe('row icon buttons on touch', () => {
     }
   });
 });
+
+describe('inline choice controls on touch', () => {
+  // A radio that can be unselected carries no radio role, so the role-based
+  // exemptions of the touch-target floor do not see it; its class does.
+  test('the touch-target floor leaves a choice radio out', () => {
+    const selector = css.match(/(?:^|\n)(\s*[^\n{}]*button:not\(\[role="radio"\]\)[^\n{}]*),\s*\n/)?.[1];
+    if (selector === undefined) throw new Error('button touch-target rule not found');
+    expect(selector).toContain(':not(.oc-choice-radio)');
+  });
+});

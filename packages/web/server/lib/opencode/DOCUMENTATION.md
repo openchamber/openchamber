@@ -23,6 +23,9 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 - A managed OpenCode, in the web server and the VS Code extension alike, starts with `OPENCODE_CLIENT=openchamber` (`managed-opencode-env.ts`), so its model requests carry `x-opencode-client: openchamber` and the `openchamber` user-agent suffix, and OpenCode can tell OpenChamber's traffic apart. An external OpenCode keeps its own name.
 - A managed OpenCode started with `HTTP_PROXY` or `HTTPS_PROXY` in its environment (either case, from the process, the login shell or Settings) goes through that proxy, and its calls back to OpenChamber stay direct (`managed-proxy-env.ts`). The child gets one value per proxy variable in both spellings, uppercase winning, because Node reads the lowercase one first and an inherited `https_proxy` would otherwise beat a Settings `HTTPS_PROXY`; an empty variable does not hide the other spelling. `NO_PROXY` gains `localhost`, `127.0.0.1`, `::1` and `[::1]` (Node matches the bracketed IPv6 form), and `*` stays bypass-all. A native OpenCode binary reads these variables itself; Node's `fetch` ignores them unless `NODE_USE_ENV_PROXY=1`, honored from Node 22.21 and 24.5, so every Node launcher (`bundled-server`, `node-launcher`, `node-shebang`) gets the flag. The desktop app ships Electron 45 with Node 24.22, so the desktop's bundled OpenCode always uses the proxy. The web CLI on an older Node (we accept 22.16) starts bundled OpenCode anyway, logs that it cannot use the proxy and reports `openCodeProxy: { state: 'unsupported-node' }` on `/health`, local and remote callers alike; the UI warns once per server (`packages/ui/src/lib/openCodeProxyNotice.ts`), because a quiet direct fallback looks like random model failures. The npm launchers start a native binary, so they get the flag but no warning. Adoption of a surviving worker compares the proxy variables of the final spawn environment, so a worker started without the proxy is replaced, and an adopted one publishes its proxy state. The VS Code extension's managed OpenCode gets the same variables (`withManagedOpenCodeProxy`). External and shared OpenCode servers keep their own environment, and `/health` reports no proxy state for them.
 - An external connection requires explicit host, port, or skip-start configuration. Skip-start mode requires an explicit external target; a missing target disables startup and restart with a configuration error. Automatic attachment to a default port can take over a user's independent OpenCode instance and couple unrelated lifecycles.
+- Revert's filesystem check runs only against a ready managed worker on the local
+  filesystem or a locally discovered shared service. An external endpoint can
+  forward to another machine even when its address is on loopback.
 - A pending restart with a stopped-process task runs that task in its own restart, even if another restart is already in flight. Task failure is reported after the managed server starts again so a failed upgrade does not leave it stopped.
 - Registry ownership is scoped to the runtime's own directory. Linux web and desktop and macOS Electron record a process birth identity for the worker and its current owner. Only the matching worker can be signaled, and startup can do so only after its recorded owner exits or that owner's PID is reused. An unreadable live identity stays untouched.
 - Instance-directory cleanup assumes a shared PID namespace. All web and desktop scopes may protect a live worker's assets from deletion. They can only adopt or reap workers in their own scope.
@@ -30,10 +33,10 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 - Pending permissions and forms are seeded from the upstream stream because reading a directory's pending list can initialize that location. Replies without a request ID clear that kind's unverifiable pending request; turn end clears permissions and waiting pages, and restarting the host OpenCode clears only its own pending requests.
 - Running-image checks stop counting jobs older than OpenCode's image timeout plus a minute. An interrupted generation can remain listed after an OpenCode restart and otherwise hold a goal indefinitely.
 - Skill-list fetch failure remains distinct from an authoritative empty list. Partial local discovery reports its incompleteness, and process-level discovery flags travel with the list because browsers cannot infer which external roots OpenCode enables. The flags are read from the environment the managed OpenCode was started with (`getManagedOpenCodeProcessEnv()`), which includes variables from Settings and `opencode service set env` that OpenChamber's own process never has; with an external OpenCode, whose environment is unknown, the list carries no flags and the UI hides nothing, because OpenChamber's own environment can differ from that server's and a hidden skill the agent does load is the worse mistake. Flag values follow OpenCode's parser: `1` or `true` in any case, nothing else. The VS Code bridge reports them the same way from its managed OpenCode's launch environment. Built-in skill IDs remain separate from display names because policy statements use IDs.
-- A skill an MCP server serves (OpenCode's `mcp_skills` flag) arrives with a `skill://` path and an empty body. The list keeps it on the `<built-in>` path, which is what makes every editing, renaming and file surface treat it as read-only; the UI tells it from OpenCode's own built-ins by the `:` in its name (`mcpSkillServer` in `skillLocations.ts`), since built-in skills carry no server. The detail route reads the body of any `<built-in>` skill listed without one through `experimental.skill.file` (`skill-body.ts`), so listing never asks an MCP server for files; a failed read leaves the body empty and the page still opens. The VS Code bridge does the same.
+- OpenCode 2.6 always loads MCP skills. Settings and search show the `mcp_skills` switch only for servers from 2.4.2 through 2.5.x. A skill an MCP server serves arrives with a `skill://` path and an empty body. The list keeps it on the `<built-in>` path, which is what makes every editing, renaming and file surface treat it as read-only; the UI tells it from OpenCode's own built-ins by the `:` in its name (`mcpSkillServer` in `skillLocations.ts`), since built-in skills carry no server. The detail route reads the body of any `<built-in>` skill listed without one through `experimental.skill.file` (`skill-body.ts`), so listing never asks an MCP server for files; a failed read leaves the body empty and the page still opens. The VS Code bridge does the same.
 - The "Skills from MCP servers" box (Skills sidebar) and the "Apps from MCP servers" box (MCP page) write `experimental.mcp_skills` and `experimental.mcp_apps` to the user's global `opencode.json` (`PUT /api/config/skill-mcp` and `/api/config/mcp-apps`, `api:config/skill-mcp` and `api:config/mcp-apps` in VS Code), so they work the same for a managed and an external OpenCode. OpenCode reads both flags once, when it builds a location's MCP layer, so the write is followed by `applyExperimentalFlag` (`experimental-flag-apply.ts`): for every running location it waits until OpenCode's own config shows the new value, then evicts the location so the next request rebuilds it. Evicting before that confirmation lost the race whenever the open UI's next request rebuilt the location before OpenCode's file watcher reread the config, and that build kept the old flag. Eviction runs the location's shutdown, which rejects pending permission requests, cancels forms and ends OpenCode terminals, so a location with a running session, a pending request or form, or a terminal is left alone and checked again every 15 seconds for up to an hour; a newer toggle of the same flag cancels the older wait. A project `opencode.json` that sets any `experimental` key hides the global one for that project, because OpenCode takes `experimental` from one document only.
 - Skill installation provenance refines the Installed badge and protects installed bodies from sync. The web install records provenance before releasing the mutation queue and rolls back an installation whose record cannot be written. Roots discovered in both user and project scope share disk reads while retaining discovery order and project precedence.
-- Skill supporting-file walks and repeated ancestor probes stay out of list enrichment because bundled environments can contain thousands of files. Skill mutation serialization and exclusive creation protect the check-then-write interval against concurrent requests and processes.
+- The skill list carries no skill bodies, source probes or supporting files, because every `$` in the composer reads it: bodies made it megabytes, and bundled environments can contain thousands of files. A slow or failed OpenCode never empties it of what only OpenCode lists (`skill-list-read.ts`). Skill mutation serialization and exclusive creation protect the check-then-write interval against concurrent requests and processes.
 - Installer options come only from host-owned callers. Commands, destinations, versions, URLs, and environments are never request-controlled, and installer output is discarded because it can contain registry or environment secrets. Windows extraction uses the system `tar.exe` because Git Bash tar interprets a drive-letter path as a remote host.
 
 ## Decisions
@@ -109,7 +112,21 @@ Startup stops verified incompatible workers. An inconclusive probe leaves the pr
 
 Restart waits for initial recovery and resolves a pending orphan before spawning. It keeps the old handle and credentials when it cannot confirm a stop. A switch to the shared service publishes its credentials together with its address after the managed worker stops. Once that worker is gone, a registry cleanup failure can wait for the next startup. If Electron cannot finish shutdown on a recovery-enabled runtime, the registry remains available for recovery and the detached fallback does not signal a bare PID or port.
 
-External and shared-service connections keep their existing selection rules. Hosted mobile and Capacitor reconnect through their chosen backend. Windows managed web and desktop workers use a stdin lease, so losing the parent normally ends them. Standalone macOS web does not ship the native probe. VS Code uses its own scoped registry and extension-host lifecycle; it keeps its orphan cleanup and leaves workers from web and Electron alone.
+External and shared-service connections keep their existing selection rules. Hosted mobile and Capacitor reconnect through their chosen backend. Windows managed web and desktop workers use a stdin lease, so losing the parent normally ends them. Standalone macOS Web and VS Code use an inherited stdin pipe to a per-launch supervisor when system Ruby and Fiddle are available. The supervisor holds its worker unreaped until its last group signal, including on observation errors when the child relationship is still known. Without the supervisor, OpenCode starts directly and the host can stop only its live child. OpenCode shell commands can start detached groups. The supervisor cannot claim those groups, and the registry retains the record without counting the stop as a complete reap, even after the supervisor exits.
+
+### Why the cleanup without recovery still needs proof of the process's start
+
+A recorded PID can belong to another process at startup, including the user's own `opencode`. Linux records the `/proc` boot ID and start ticks at spawn, and the packaged macOS recovery path uses its native process probe. Windows records the boot ID and kernel process sequence for both the live child and its owner. It checks the stored identity on the same Windows process handle it uses to terminate and wait for exit. It does not infer ownership of descendants from PID ancestry or accept a creation time, image name or command line as identity. If the kernel cannot supply an identity, the record cannot authorize a stop. The macOS fallback without the native probe cannot use `ps -o lstart=` because it has one-second resolution.
+
+Those fallbacks leave live records and their processes alone, including when a recorded worker may be holding the configured port. They report the unverifiable process and recorded port rather than trying to reclaim it. The sweep does not launch PowerShell or attempt descendant cleanup based on a reused PID. Older timestamp records and sidecars cannot authorize a stop.
+
+The Web startup sweeps share one ten-second budget after the HTTP listener and its setup are ready. The macOS lease record can delay startup while its supervisor exits, but does not authorize a signal. Cancellation or expiry leaves unprocessed records and any stop that could not be confirmed for a later sweep. Native recovery that times out defers managed startup. A claim rename already submitted to the filesystem can finish late; it is rolled back under the registry lock before a retry can claim or replace that worker. The lease supervisor uses macOS system Ruby inline so Web and the VS Code bundle can share it without a build-time native helper.
+
+Non-native recovery stores each launch as `<pid>-<launch UUID>.json` and still scans older PID-only and PID-plus-timestamp records. Shutdown removes the file registered for that launch, even if another launch reuses the same PID and wall time. Native adoption retains its PID-keyed record so it can replace or restore ownership under the registry lock.
+
+### Why a cold start on a fixed port sweeps before it probes the port
+
+With a fixed OpenCode port, bootstrap first reuses a tracked child that is still healthy. Otherwise recovery or the sweep runs, then an OpenCode that answers on that port is used as an external server, and only then does it spawn one. So a leftover the sweep can prove is ours is stopped before the port is probed, while one it cannot prove, or whose check timed out within the hour, keeps the port and is used as an external server.
 
 ### Why conversion inputs keep unchecked fields
 
@@ -195,7 +212,7 @@ OpenCode can add heavy session fields without a client change. An allowlist boun
 
 ### Why a roots-only list is filtered here and not with `parentID=null`
 
-A client that holds only root sessions sends `x-openchamber-roots-only: 1` (capability `api.session-roots-only.v1`). OpenCode's `parentID=null` filter keeps metadata-linked children (workflow agents and operator children, which carry their parent in `metadata.openchamber`), so the proxy drops every record with a parent by `sessionParentId` (`session-list-records.ts`). It filters the host page before the isolated-spaces merge: the session index does not cover spaces, so a space's list stays complete and its children stay visible.
+A client that holds only root sessions sends `x-openchamber-roots-only: 1` (capability `api.session-roots-only.v1`). OpenCode's `parentID=null` filter keeps metadata-linked children (workflow agents and operator children, which carry their parent in `metadata.openchamber`), so the proxy drops every record with a parent by `sessionParentId` (`session-list-records.ts`), except archived ones: nothing later demands an archived child, so dropping it would remove a subsession archived on its own from the Archive. It filters the host page before the isolated-spaces merge: the session index does not cover spaces, so a space's list stays complete and its children stay visible.
 
 ### Why proxy records retain unchecked fields
 
@@ -379,6 +396,7 @@ tool switch rewrites the plugin and can add the tool later.
 - `packages/web/server/lib/opencode/config-files.js`: OpenCode config directories, scopes, config file paths, layered reading, structured writing, and the ancestor and worktree-root helpers.
 - `packages/web/server/lib/opencode/markdown-files.js`: markdown files with YAML frontmatter and `{file:...}` prompt references.
 - `packages/web/server/lib/opencode/skill-files.js`: skill discovery and skill supporting files.
+- `packages/web/server/lib/opencode/skill-list-read.ts`: OpenCode's skill list for the list route, bounded by a wait, with the rows only OpenCode lists remembered per directory.
 - `packages/web/server/lib/opencode/atomic-write.js`: `writeFileAtomic(filePath, content)`, the one atomic file replace for files OpenCode watches (same-directory temp file, fsync, rename; mode of an existing file kept; a symlink, dangling or not, is followed to its file; a read-only file is refused like an in-place write; on Windows a rename refused with EPERM/EACCES/EBUSY falls back to a direct write). Used by `config-files.js`, `markdown-files.js` and the VS Code extension host's `opencodeConfig.ts`.
 - `packages/web/server/lib/opencode/config-v2.ts`: the canonical OpenCode 2 shape layer — section-key resolution (v2 first, v1 fallback), permission map -> rule array translation, model `provider/model#variant` split/join, and the agent/command/MCP/provider/plugin entity conversions. Pure functions with no filesystem access; `packages/vscode/src/opencode-config-v2.ts` re-exports it so the web server and the extension host cannot write different files. See "Entity routes (v2 shapes)" below.
 - `packages/web/server/lib/opencode/worktree-directory.js`: resolves OpenCode's `worktree.directory` into the absolute parent directory for new worktrees. Relative paths start at the canonical checkout, absolute paths are used as-is, and a leading `~` means home. Both the web server and VS Code's `gitService.ts` call `readWorktreeDirectorySetting` in `config-files.js`, which merges the global files, `OPENCODE_CONFIG`, and every discovered folder config in OpenCode order. Invalid JSONC or an unreadable file rejects the read; null means the setting is unset and keeps the data-dir default.
@@ -458,6 +476,27 @@ routes the same way, matched by `isCredentialListRequest` in
 generic proxy, in and out of enterprise mode: anyone signed in to the UI,
 over a tunnel or a paired phone too, would otherwise read every key. Renaming,
 switching and removing an account still reach OpenCode.
+
+The managed config never carries an extension plugin secret value: it carries a
+minimal marker that the bundled OpenCode resolves from protected storage into
+memory while loading that plugin (`plugin-secret-vault.ts` and
+`opencode-server/plugin-secrets.mjs`). The loader imports the resolver
+module-locally; there is no public global resolver, and a marker grants no
+access. Resolution requires the host-written authoritative binding for the
+exact plugin directory, declared field, current installation id, and active
+secret record version in `guest-plugin-secret-bindings.json`. When the managed OpenCode is a non-bundled binary, the managed config strips
+those markers so the third-party server sees only non-secret options. The
+managed child env receives only the data directory path
+(`OPENCHAMBER_PLUGIN_SECRETS_DIR`), never the values. Once
+`agent-context.ts` has listed a plugin with secrets, `machine-config-view.ts`
+still reads `GET /api/config` itself (any spelling OpenCode routes the same way,
+matched with `routeSegments`) and leaves those secret keys out of the plugin's
+`options`, so an older or external OpenCode that echoes a resolved option never
+hands it to the UI, which reads `/api/config` at bootstrap. An answer that is
+not a list of documents is a 502, never passed on unread. The list of secret
+keys only grows while the server runs, because a running OpenCode may keep a
+removed key until it reloads or restarts. The vault and marker contract are in
+`packages/sdk/DOCUMENTATION.md`.
 
 `POST /api/vcs/init` (OpenCode 2.0.23, runs `git init`) answers 400 with an
 `InvalidRequestError` body when it would create a repository in the home
@@ -589,6 +628,12 @@ ids with its own transform, and nothing else in the user's database is touched.
 The fix prevents new damage but does not repair entries an earlier save already rewrote: `config-v2.js` leaves an existing `aisdk:@opencode/ai/*` value as it is. An affected user backs up the config file that defines the provider, restores the original bare bundled package (`@opencode/ai/...`) at the provider or model entry, and then retries.
 
 ### Why custom provider validation retains field checks
+
+`discovery` accepts OpenAI, OpenRouter and LiteLLM list formats and an
+optional same-host path. A configured list can start with no manual models.
+Omission preserves an existing setting; explicit null returns to a manual
+list with at least one model. Remote setup rejects environment and file
+references in the discovery path just as it does in the other fields.
 
 Provider edits and stored config contain unchecked values. Validation checks the
 fields before building the normalized config. Map keys returned by
@@ -790,6 +835,9 @@ out. Callers retain their own policy for unknown activity.
   - `getRunningTurnStart(sessionId)`: the running turn's start, or null.
   - `getSessionActivitySnapshot()`
   - `getActiveSessionCount()`
+  - `hasRunnableSession()` checks the active IDs for a local turn with no pending question, permission or page. `onWorkChanged` lets the desktop recheck when a turn starts, stops or changes its waiting state. Remote activity still counts for the stream watchdog.
+  - The desktop work feed reconciles permissions and forms by active local session ID using OpenCode's session-scoped request lists. Idle local sessions with cached forms also get a form-only read so a settlement missed during disconnect cannot block their next turn. OpenCode can list forms without starting an idle location. The snapshot leaves waiting pages alone because OpenChamber owns them. Live asks and replies observed during the read win by request ID. A failed read leaves that session's previous requests in place.
+  - Deletion removes the status but retains its timestamp long enough to reject an active-session read that started before the deletion, including a deletion of a session the server had not tracked.
   - `getSessionStateSnapshot()`
   - `resetAllSessionActivityToIdle()`
   - `interruptBusySessionsAfterRestart()`: settles busy/retry sessions, broadcasts idle status and an OpenCode-shaped `session.error`, clears host pending requests and turn starts, and resets activity. Returns `{ sessionIds, autoResumeSessionIds }` in stable order; only host sessions with an unused recovery budget and injected OpenCode access enter `autoResumeSessionIds`.
@@ -820,18 +868,10 @@ The runtime maintains active-session count incrementally from idempotent activit
   - `scheduleBootstrapRetry(bootstrap, onAlreadyRunning)`: when the last bootstrap left no managed OpenCode, runs `bootstrap` again after 5, 15, 30 and then every 60 seconds, or `onAlreadyRunning` if a restart has started OpenCode by then, and answers whether it scheduled a run
   - `startHealthMonitoring(healthCheckIntervalMs)`
   - `waitForPortRelease(port, timeoutMs, hostname?)`
-  - `killProcessOnPort(port)`
 
-### Why Windows frees the OpenCode port with netstat and not PowerShell
+### Why stopping OpenCode never frees its port by force
 
-Starting PowerShell hangs while a mapped drive is offline (*Why the Windows
-snapshot reads the registry*), so the port lookup blocked the thread for its whole
-timeout and then stopped nothing. `windows-port-processes.ts` runs `netstat` and
-`taskkill` asynchronously, and callers await it. It picks the same processes
-`Get-NetTCPConnection -State Listen` did: those listening on the port, never this one.
-A listener is recognised by remote port 0, because Windows translates the state
-column. Quitting during a restart joins the cleanup already running for that port:
-a second one could hold a PID Windows has since given to another process.
+A restart, a switch to the shared service and shutdown stop the managed OpenCode through its own handle: its process group on macOS and Linux, or its stdin lease and process tree on Windows. A port lookup cannot establish ownership. It can include an OpenCode client or a program that took the port after OpenCode stopped. Restart and shutdown wait for the port to become free and log a timeout if it stays taken. A restart can allocate a new port automatically; a fixed `OPENCODE_PORT` reports a port conflict.
 
 ### Why lifecycle errors retain unchecked fields
 
@@ -1547,7 +1587,7 @@ headers }` or v1 `{ npm, options }`. The stored entry is always a
   - `getOpenCodeResolutionSnapshot(settings)`: returns configured/resolved OpenCode binary details plus effective managed-launch fields (`launchBinary`, `launchArgs`, `launchWrapperType`) when applicable.
 
 ## Public exports (skills.ts)
-- `getSkillSources(skillName, workingDirectory, discoveredSkill?, options?)`: returns the skill's Markdown metadata and instructions, source paths and scopes, and supporting files. Supporting files are included by default. `GET /api/config/skills` calls it once per skill with `{ includeSupportingFiles: false }`, which omits `md.supportingFiles` and skips walking supporting files.
+- `getSkillSources(skillName, workingDirectory, discoveredSkill?)`: returns the skill's Markdown metadata and instructions, source paths and scopes, and supporting files, for the skill detail and file routes. The list route does not call it.
 
 ## Public exports (skill-routes.ts)
 - `registerSkillRoutes(app, dependencies)`: registers skills-related routes:
@@ -1556,9 +1596,9 @@ headers }` or v1 `{ npm, options }`. The stored entry is always a
   - Skill rename via `PATCH /api/config/skills/:name` with `{ renameTo }` (directory rename preserves `SKILL.md` body and supporting files; restricted to managed skill roots under `.opencode/skills|skill`, `.claude/skills`, and `.agents/skills`)
   - Skill list responses include authoritative `renamable` derived from the same managed-root policy used by rename
   - An OpenCode built-in skill (path `/builtin/<id>.md`, or `skill://<id>/SKILL.md` from 2.2.7) has no file: it is listed with the path `<built-in>`, and its detail returns the text OpenCode sent as read-only instructions. The VS Code bridge (`bridge-settings-runtime.ts`) applies the same rule
-  - `GET /api/config/skills` leaves `sources.md.supportingFiles` out: listing every file of every skill cost seconds when a skill bundles a `.venv` or `node_modules`, and no list consumer reads it. `GET /api/config/skills/:name` still returns it
-  - Recursive skill walks, markdown reads, and per-skill source probes use `fs.promises`. The list enriches one skill at a time so filesystem waits yield to other requests. Discovery still uses synchronous config and root checks.
-  - The list shares discovery's parsed markdown by exact file path within the request. OpenCode's selected path wins even when local discovery picks another copy with the same name; a path absent from the parse map is read normally. Each request gets a new map, and source lookup still checks whether the selected file exists.
+  - `GET /api/config/skills` answers one light row per skill: `id` (built-in skills), `name`, `path`, `scope`, `source`, `description`, `renamable`, and `sources.md.description`, a copy of the description for clients that read it there, such as a mobile app older than the server. Bodies, source probes and supporting files come from `GET /api/config/skills/:name`
+  - The list waits for OpenCode at most a second once anything is known (`skill-list-read.ts`). A late or failed read answers with the disk scan plus what OpenCode last listed beyond it. It sets `openCodeSkillsUnavailable` when OpenCode failed or its last answer for the directory is over a minute old, so the client neither caches that list as fresh nor reads an absent skill as removed
+  - Recursive skill walks and markdown reads use `fs.promises`. Discovery still uses synchronous config and root checks.
   - Create, edit and rename run one at a time per process, so an existence check cannot go stale before its own write; create also writes `SKILL.md` with `wx` and reports an existing file as "already exists" instead of overwriting it
   - `disableModelInvocation` (detail `sources.md`, create/update body) is "run only when called": it writes both `disable-model-invocation: true` and `metadata.opencode/autoinvoke: false` so every supported OpenCode 2.x and Claude Code honour it, reads back the way OpenCode resolves the pair (`opencode/autoinvoke` wins), and clearing it removes both keys while keeping other `metadata`. The VS Code runtime mirrors this in `opencodeConfig.ts`
   - `PUT /api/config/skill-switch` with `{ id, enabled, scope }` turns a skill off or back on for agents through `skill-switch.js`. Off writes one exact `skill.use` deny for `<id>` into the top-level `policies` of the skill's own scope (`getJsonWriteTarget`, so `OPENCODE_CONFIG` when set), unless that file's last exact statement for the id is already a deny: OpenCode applies the last matching statement, so a deny followed by an exact allow gets a new deny after it; on removes the exact deny for the id, as `skill.use` `<id>` or the legacy `integration.use` `skill:<id>` an older OpenChamber wrote, in `policies` and the deprecated `experimental.policies`, from every config file OpenCode reads for the directory, skipping files it cannot parse. Wildcards, allows and other statements are never touched. The answer lists the files it changed. The pure edit is `writeSkillDisabled` in `config-v2.js`, shared with the VS Code bridge (`api:config/skill-switch`). OpenCode watches these files, so nothing restarts
@@ -1574,9 +1614,13 @@ metadata fields individually and passes cached skill fields through as read.
 For supporting-file routes Express can supply a wildcard as an array. It is
 converted to the same string the URL decoder received in JavaScript.
 
-### Why parsed markdown is shared within a request
+### Why the skill list is light and does not wait for OpenCode
 
-Discovery already reads each skill's frontmatter and body. Source lookup uses that same read so listing does not open and parse the file again. The map holds a request's snapshot, so an edit during a list appears on the next request. Keeping entries across requests would need invalidation for external file edits.
+The composer reads the list on every `$`, so the list carries the picker's fields only: 0.1 MB for 300 skills. Carrying each skill's body and per-skill source probes, which no list reader uses, makes it 7.9 MB. Waiting for OpenCode's own list on every request holds the picker for up to 8 seconds and then answers without the skills only OpenCode knows.
+
+The disk scan is fresh on every request. OpenCode adds what the scan cannot find: built-in and MCP skills, and skills from paths only OpenCode's own config names, such as the ones OpenChamber and extensions ship. `skill-list-read.ts` remembers those rows per directory, without bodies, and a directory never read before starts from the user-level rows of the latest answer, because each new chat is a new directory. With something remembered, the list waits one second for OpenCode and then answers from memory; the late answer still updates the memory for the next request. An answer from memory counts as complete while OpenCode is only late and its last answer for that directory is under a minute old, so a machine where OpenCode always takes seconds still gets complete lists. Otherwise, and whenever OpenCode failed, it is marked `openCodeSkillsUnavailable`. With nothing remembered, which is the first list after the server starts, it waits for OpenCode. Before it asks OpenCode, the read waits for the directory's plugins (`waitForLocationPlugins`): a directory OpenCode has not started yet answers an empty skill list, then its built-ins, then the rest, and an early answer would both show a short list and overwrite the memory with it. A remembered file skill is listed only while its file exists.
+
+Caching the whole list across requests was rejected: it would need invalidation for skill files edited outside OpenChamber, while the scan of a few hundred skills takes tens of milliseconds.
 
 Skill detail keeps YAML `name` and `description` as read. Discovery still
 requires a string name. Writes preserve YAML values and let the Markdown
@@ -1737,9 +1781,12 @@ under a running child.
   agent tools.
   The file's `plugins` list is `-opencode.browser` first, then the absolute
   directory of every OpenChamber plugin currently switched on, then the plugin
-  folders of active extensions (`contributes.opencodePlugin`, listed by
-  `guests/agent-context.js` `pluginDirectories`): OpenCode loads in list
-  order, so an extension never shadows a managed tool. OpenCode's
+  entries of active extensions (`contributes.opencodePlugin`, listed by
+  `guests/agent-context.ts` `pluginEntries` as either a directory path string
+  or `{ package, options }` when effective plugin options are non-empty):
+  OpenCode loads in list order, so an extension never shadows a managed tool,
+  and `isDeepStrictEqual` on `writtenExtensionPlugins` schedules the reload
+  touch whenever an extension's options change. OpenCode's
   built-in browser tools need OpenCode's own desktop app to attach a browser;
   OpenChamber does not, so they would always fail with `browser.disconnected`
   and steer agents away from `openchamber_web`. A project config listing
@@ -1781,8 +1828,10 @@ under a running child.
   next catalog event. A folder listed here and in the user's global config at
   once is loaded once by OpenCode 2.2.5 (checked live), so nothing is filtered.
 - A changed extension plugin list schedules one file touch after 5 seconds to
-  recover a missed watcher notification (file delivery only). A newer list
-  replaces the pending touch. When the list is already loaded, OpenCode
+  recover a missed watcher notification (file delivery only). So does an
+  extension's plugin options save (`refreshManagedConfigFile({ pluginOptions:
+  true })`): a new secret value changes a file the config references, not the
+  list. A newer list replaces the pending touch. When the list is already loaded, OpenCode
   rereads the unchanged file without reloading plugins or restarting any
   location. The touch and the list it compares against belong to the
   directory the write went to: after adoption that is the adopted OpenCode's
@@ -1910,9 +1959,13 @@ does not spawn OpenCode and cannot pass `OPENCODE_CONFIG` or callback env vars.
     `opencode_models`) dynamically without writing `-opencode.*` entries into
     the user's global `opencode.json`.
   - Watching `<dataDir>` for `runtime-bridge.json` changes and checking `pid`
-    liveness triggers `ctx.tool.reload()` and `ctx.agent.reload()` when
-    OpenChamber starts, updates tool settings, or exits, so built-in OpenCode
-    tools and native session titles return when OpenChamber closes.
+    liveness refreshes the tools when OpenChamber starts, updates tool
+    settings, or exits: a registration that returns `dispose` is unregistered
+    and the transform is registered again with `ctx.tool.transform`;
+    `ctx.tool.reload()` is the fallback when the host returns no disposable
+    registration. Skills, commands and agents reload through their own
+    `reload()` when they change, so built-in OpenCode tools and native session
+    titles return when OpenChamber closes.
   - OpenChamber never silently edits the user's global `opencode.json`:
     `GET/POST/DELETE /api/config/external-opencode-plugin(/global-config)` and
     `ExternalOpenCodePluginBanner` in Settings let the user explicitly add or

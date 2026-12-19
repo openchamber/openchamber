@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { CONTEXT_ZONE_DEFAULT_WIDTH } from '@/lib/workspace/zones';
+import { holdLayoutAnimation, whenLayoutSettled } from '@/lib/layoutAnimation';
 
 type ZoneView = { isOpen: boolean; expanded: boolean; activeTabId: string | null };
 type PanelState = {
@@ -81,10 +82,12 @@ const installMinimalDom = () => {
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
     querySelector: () => (sidebar
-      ? { getBoundingClientRect: () => ({ width: sidebar?.drawn ?? 0 }), style: { width: `${sidebar.set}px` } }
+      ? { getBoundingClientRect: () => ({ width: sidebar?.drawn ?? 0 }), dataset: { targetWidth: String(sidebar.set) }, style: { width: `${sidebar.drawn}px` } }
       : null),
   };
   const container = {
+    setAttribute: () => undefined,
+    removeAttribute: () => undefined,
     nodeType: 1,
     tagName: 'DIV',
     nodeName: 'DIV',
@@ -336,7 +339,7 @@ describe('useWorkStatusVisibility', () => {
     teardown();
   });
 
-  test('decides from the width the area settles at while the sidebar unfolds', () => {
+  test('decides from the width the area settles at while the sidebar unfolds', async () => {
     panelByDirectory['/repo'] = { isOpen: true, tabs: [{ id: 'tab-1', mode: 'git' }], activeTabId: 'tab-1' };
     // Folded, the sidebar leaves the area room for the card beside the panel.
     sidebarOpen = false;
@@ -346,6 +349,7 @@ describe('useWorkStatusVisibility', () => {
     expect(result.roomyBesidePanel).toBe(true);
 
     // Told to unfold to 280 and not moved yet: the area will lose that room.
+    const release = holdLayoutAnimation();
     sidebarOpen = true;
     sidebar = { drawn: 0, set: 280 };
     rerender();
@@ -357,6 +361,8 @@ describe('useWorkStatusVisibility', () => {
     act(() => { notify?.([{ contentRect: { width: besidePanel - 40 } }]); });
     expect(result.roomyBesidePanel).toBe(false);
     sidebar = { drawn: 280, set: 280 };
+    release();
+    await whenLayoutSettled();
     act(() => { notify?.([{ contentRect: { width: besidePanel - 180 } }]); });
     expect(result.roomyBesidePanel).toBe(false);
 

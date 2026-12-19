@@ -6,6 +6,8 @@ The webview renders the shared OpenChamber UI inside a VS Code webview frame. `m
 
 ## Invariants
 
+- All inbound bridge traffic goes through `onHostMessage`. VS Code posts from the same-origin wrapper and masks `window.parent`, so the listener checks the sender's direct child windows for this webview. Messages from nested pages stay outside the bridge.
+
 - A broken webview slot can make `acquireVsCodeApi()` return undefined (Cursor after an extension update, VSCodium, headless). The bridge substitutes a no-op API that warns once and drops messages, and posts `webview:ready` once per document so the host retires streams left by a previous document after a reload or a move between windows.
 - Messages the host does not answer go through `postBridgeNotification`. The request path keeps one pending entry per call until a response arrives, so a fire-and-forget message sent on that path leaks an entry on every call.
 - A native session tab opens the session id or draft target provided by its custom editor document. The host owns restoration and waits for the editor to select the session before requesting notification reply focus or opening a run overview. Composer text and comments in native drafts use the tab's draft id.
@@ -14,6 +16,8 @@ The webview renders the shared OpenChamber UI inside a VS Code webview frame. `m
 - Remote branch deletion is the only Git network operation. It runs through system Git on the host with the user's own credentials. Before it executes, the webview reads the remotes again and requires the same repository, push endpoint and config revision; a change ends the operation as `conflicted`.
 - Git identity profiles live in webview memory for the life of the view. The host stores nothing and no code applies a profile to a repository in this runtime.
 - Local route shapes and status codes mirror the web server. The plugin registry reads one repeated `spec` and falls back to the older comma-joined `specs` only when no `spec` is present, because a local path may contain a comma and the shared UI sends the resolved path. Plugin entry writes answer 400 `UNLOADABLE_SPEC`, 409 `SWITCH_UNAVAILABLE` or `SWITCH_OVERRIDDEN`, and a taken snippet name answers 409; a validation failure answers 400, `/api/small-model` forwards structured bridge HTTP status errors (such as 403 `opencode_trust_required` with `directory`) through `BridgeRequestError`, and any other host failure answers 500. The provider list is an authoritative empty list, not a failure. Directory permission requests and `/auth/session` report success because VS Code already trusts the host and its workspace.
+- The webview forwards the Revert filesystem check and empty-folder cleanup to
+  the extension host so they inspect the same workspace as OpenCode.
 - Features with no VS Code equivalent answer a deterministic unsupported shape instead of reaching OpenCode: the terminal API throws, TTS reports unavailable and its speak routes answer 501, dictation reports unavailable and its other routes answer 501 (the mic button hides itself when capture is unsupported), and the quota extensions route returns an empty list because VS Code loads no extensions.
 - Magic Prompts keep their selectors in the query string and forward every value of a repeated name so the host can refuse a repeat. The routing directory plays no part in which file is read or written; a prompt read names its directory as `sessionDirectory`.
 - OpenCode 2.x serves its own routes under `/api`, so a forwarded path keeps its prefix. It has one event stream at `/api/event` and takes a prompt at `/api/session/:id/prompt`. It has no health route of its own: `/health` reflects the extension's connection status, and `/api/opencode/health` asks the extension host to check OpenCode. The host can probe an external server even when its normal request forwarding is waiting for readiness.
@@ -35,6 +39,10 @@ The webview renders the shared OpenChamber UI inside a VS Code webview frame. `m
 - The loading overlay hides once the UI is mounted and OpenCode is connected. It does not wait for provider and agent fetches, the slowest part of a cold start, which would keep the splash up after the app is usable. The connecting status text stays empty because the animated logo shows progress. A failed UI bootstrap still removes the overlay so the error in the root stays visible.
 
 ## Decisions
+
+### Why models.dev logos use the webview fetch
+
+Only `GET https://models.dev/api.json` goes to the host's metadata bridge. Logo GETs keep the browser's image response and abort signal so the renderer can bound, decode and cache their bytes.
 
 ### Why the webview projects remotes as a System binding and not providers
 

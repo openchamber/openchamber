@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { ChangedPathLabel } from '@/components/views/git/ChangedPathLabel';
@@ -6,11 +6,13 @@ import { Button } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { groupHunksByFile, summarizeHunkFiles } from '@/lib/walkthrough/model';
+import { groupHunksByFile, hasReadableName, walkthroughFileIdentity } from '@/lib/walkthrough/model';
 import type { WalkthroughStopView, WalkthroughView } from '@/lib/walkthrough/model';
 import type { WalkthroughHunk, WalkthroughObservationKind, WalkthroughStopImportance } from '@/lib/walkthrough/types';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
-import { useWholeFileComment, WholeFileCommentButton } from '@/components/comments';
+import { useWholeFileComment, WalkthroughCommentFileContext, WholeFileCommentButton } from '@/components/comments';
+import { ChangeRequestReviewContext, useChangeRequestReviewContext } from '@/components/review/useChangeRequestReview';
+import { diffDraftFileKey } from '@/stores/useInlineCommentDraftStore';
 import { FileReviewedButton } from '@/components/views/FileReviewedButton';
 import { cn } from '@/lib/utils';
 import { WalkthroughHunkRun } from './WalkthroughHunkRun';
@@ -28,6 +30,7 @@ interface WalkthroughStreamProps {
   renderSideBySide: boolean;
   wrapLines: boolean;
   commentOrigin?: DiffCommentOrigin;
+  commentDirectory?: string;
   summary?: string;
   revealRequest?: WalkthroughFindRevealRequest | null;
   reviewedPaths?: ReadonlySet<string>;
@@ -247,12 +250,32 @@ interface FileExpansionOverride {
   expanded: boolean;
 }
 
+const FileCommentScope = ({ hunk, directory, children }: {
+  hunk: WalkthroughHunk;
+  directory?: string;
+  children: ReactNode;
+}) => {
+  const review = useChangeRequestReviewContext();
+  const readable = hasReadableName(hunk);
+  const fileKey = directory && (hunk.fileKey !== undefined || !hunk.path.includes('\\'))
+    ? diffDraftFileKey(directory, readable ? hunk.path : hunk.fileKey ?? hunk.path, readable)
+    : null;
+  return (
+    <WalkthroughCommentFileContext.Provider value={fileKey}>
+      <ChangeRequestReviewContext.Provider value={readable ? review : null}>
+        {children}
+      </ChangeRequestReviewContext.Provider>
+    </WalkthroughCommentFileContext.Provider>
+  );
+};
+
 const HunkRuns = ({
   stopId,
   hunks,
   renderSideBySide,
   wrapLines,
   commentOrigin,
+  commentDirectory,
   reviewedPaths,
   unreviewedOnly,
   fileExpansionOverrides,
@@ -266,6 +289,7 @@ const HunkRuns = ({
   renderSideBySide: boolean;
   wrapLines: boolean;
   commentOrigin?: DiffCommentOrigin;
+  commentDirectory?: string;
   reviewedPaths?: ReadonlySet<string>;
   unreviewedOnly: boolean;
   fileExpansionOverrides: ReadonlyMap<string, FileExpansionOverride>;
@@ -280,32 +304,34 @@ const HunkRuns = ({
     <>
       {runs.map((run, index) => {
         const runKey = findRunKey(stopId, index, run.hunks);
-        const isReviewed = reviewedPaths?.has(run.path) ?? false;
+        const isReviewed = reviewedPaths?.has(run.identity) ?? false;
         if (unreviewedOnly && isReviewed) return null;
         const isExpanded = fileExpansionOverrides.get(runKey)?.expanded ?? !isReviewed;
         return (
-          <div key={`${run.path}-${index}`}>
-            <FileHeader
-              path={run.path}
-              commentOrigin={commentOrigin}
-              isExpanded={isExpanded}
-              onToggleExpanded={() => onToggleFileExpanded(runKey, run.path, !isExpanded)}
-              isReviewed={isReviewed}
-              onToggleReviewed={onToggleFileReviewed ? () => onToggleFileReviewed(run.path) : undefined}
-            />
-            {isExpanded && (
-              <WalkthroughHunkRun
+          <FileCommentScope key={runKey} hunk={run.hunks[0]} directory={commentDirectory}>
+            <div>
+              <FileHeader
                 path={run.path}
-                hunks={run.hunks}
-                renderSideBySide={renderSideBySide}
-                wrapLines={wrapLines}
                 commentOrigin={commentOrigin}
-                runKey={runKey}
-                registerFindViewerRef={registerFindViewerRef}
-                onFindWordRequest={onFindWordRequest}
+                isExpanded={isExpanded}
+                onToggleExpanded={() => onToggleFileExpanded(runKey, run.identity, !isExpanded)}
+                isReviewed={isReviewed}
+                onToggleReviewed={onToggleFileReviewed ? () => onToggleFileReviewed(run.identity) : undefined}
               />
-            )}
-          </div>
+              {isExpanded && (
+                <WalkthroughHunkRun
+                  path={run.path}
+                  hunks={run.hunks}
+                  renderSideBySide={renderSideBySide}
+                  wrapLines={wrapLines}
+                  commentOrigin={commentOrigin}
+                  runKey={runKey}
+                  registerFindViewerRef={registerFindViewerRef}
+                  onFindWordRequest={onFindWordRequest}
+                />
+              )}
+            </div>
+          </FileCommentScope>
         );
       })}
     </>
@@ -321,6 +347,7 @@ export const WalkthroughStream = memo(function WalkthroughStream({
   renderSideBySide,
   wrapLines,
   commentOrigin,
+  commentDirectory,
   summary,
   revealRequest,
   reviewedPaths,
@@ -506,12 +533,9 @@ export const WalkthroughStream = memo(function WalkthroughStream({
 
   const uncoveredRuns = useMemo(() => groupHunksByFile(view.uncoveredHunks), [view.uncoveredHunks]);
   const uncoveredHunkCount = unreviewedOnly
-    ? uncoveredRuns.reduce((count, run) => reviewedPaths?.has(run.path) ? count : count + run.hunks.length, 0)
+    ? uncoveredRuns.reduce((count, run) => reviewedPaths?.has(run.identity) ? count : count + run.hunks.length, 0)
     : view.uncoveredHunks.length;
-  const routineNotes = useMemo(
-    () => new Map((view.walkthrough.routine ?? []).map((entry) => [entry.path, entry.note])),
-    [view.walkthrough.routine],
-  );
+  const routineNotes = view.routineNotes;
 
   return (
     <ScrollableOverlay
@@ -529,9 +553,9 @@ export const WalkthroughStream = memo(function WalkthroughStream({
       )}
       {view.stops.map((stopView) => {
         const isCollapsed = collapsedStopIds.has(stopView.stop.id);
-        const stopFiles = summarizeHunkFiles(stopView.hunks);
+        const stopFiles = [...new Set(stopView.hunks.map(walkthroughFileIdentity))];
         const reviewedFileCount = reviewedPaths
-          ? stopFiles.reduce((count, file) => count + (reviewedPaths.has(file.path) ? 1 : 0), 0)
+          ? stopFiles.reduce((count, identity) => count + (reviewedPaths.has(identity) ? 1 : 0), 0)
           : 0;
         return (
           <section
@@ -558,6 +582,7 @@ export const WalkthroughStream = memo(function WalkthroughStream({
                   renderSideBySide={renderSideBySide}
                   wrapLines={wrapLines}
                   commentOrigin={commentOrigin}
+                  commentDirectory={commentDirectory}
                   reviewedPaths={reviewedPaths}
                   unreviewedOnly={unreviewedOnly}
                   fileExpansionOverrides={fileExpansionOverrides}
@@ -598,37 +623,39 @@ export const WalkthroughStream = memo(function WalkthroughStream({
           {uncoveredOpen
             && uncoveredRuns.map((run, index) => {
               const runKey = findRunKey(UNCOVERED_STOP_ID, index, run.hunks);
-              const isReviewed = reviewedPaths?.has(run.path) ?? false;
+              const isReviewed = reviewedPaths?.has(run.identity) ?? false;
               if (unreviewedOnly && isReviewed) return null;
               const isExpanded = fileExpansionOverrides.get(runKey)?.expanded ?? !isReviewed;
               return (
-                <div key={`${run.path}-${index}`}>
-                  <FileHeader
-                    path={run.path}
-                    commentOrigin={commentOrigin}
-                    isExpanded={isExpanded}
-                    onToggleExpanded={() => handleToggleFileExpanded(runKey, run.path, !isExpanded)}
-                    isReviewed={isReviewed}
-                    onToggleReviewed={onToggleFileReviewed ? () => handleToggleFileReviewed(run.path) : undefined}
-                  />
-                  {isExpanded && (
-                    <>
-                      {routineNotes.has(run.path) && uncoveredRuns.findIndex((other) => other.path === run.path) === index && (
-                        <p className="typography-meta px-4 py-1.5 text-muted-foreground">{routineNotes.get(run.path)}</p>
-                      )}
-                      <WalkthroughHunkRun
-                        path={run.path}
-                        hunks={run.hunks}
-                        renderSideBySide={renderSideBySide}
-                        wrapLines={wrapLines}
-                        commentOrigin={commentOrigin}
-                        runKey={runKey}
-                        registerFindViewerRef={registerFindViewerRef}
-                        onFindWordRequest={onFindWordRequest}
-                      />
-                    </>
-                  )}
-                </div>
+                <FileCommentScope key={runKey} hunk={run.hunks[0]} directory={commentDirectory}>
+                  <div>
+                    <FileHeader
+                      path={run.path}
+                      commentOrigin={commentOrigin}
+                      isExpanded={isExpanded}
+                      onToggleExpanded={() => handleToggleFileExpanded(runKey, run.identity, !isExpanded)}
+                      isReviewed={isReviewed}
+                      onToggleReviewed={onToggleFileReviewed ? () => handleToggleFileReviewed(run.identity) : undefined}
+                    />
+                    {isExpanded && (
+                      <>
+                        {routineNotes?.has(run.identity) && uncoveredRuns.findIndex((other) => other.identity === run.identity) === index && (
+                          <p className="typography-meta px-4 py-1.5 text-muted-foreground">{routineNotes.get(run.identity)}</p>
+                        )}
+                        <WalkthroughHunkRun
+                          path={run.path}
+                          hunks={run.hunks}
+                          renderSideBySide={renderSideBySide}
+                          wrapLines={wrapLines}
+                          commentOrigin={commentOrigin}
+                          runKey={runKey}
+                          registerFindViewerRef={registerFindViewerRef}
+                          onFindWordRequest={onFindWordRequest}
+                        />
+                      </>
+                    )}
+                  </div>
+                </FileCommentScope>
               );
             })}
         </section>

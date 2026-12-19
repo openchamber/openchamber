@@ -11,6 +11,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
@@ -44,6 +45,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -57,6 +59,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -176,6 +179,7 @@ export const dict = {
   'sessions.sidebar.projectAction.active': 'Project action active',
   ...settingsDict,
   ...selectionApprovalI18n.en,
+  ...pendingSteerI18n.en,
   'gitView.operation.title': 'Git operation',
   'gitView.operation.recovery.storage': 'OpenChamber can\'t save the state of Git transfers here. Allow site storage and reload; pushing and pulling are paused until then.',
   'gitView.operation.recovery.capacity': 'Too many unfinished Git transfers are saved. Check the ones below before starting another.',
@@ -249,6 +253,7 @@ export const dict = {
   ...pluginPanelI18n.en,
   ...surfacePanelI18n.en,
   ...fileArtifactsI18n.en,
+  ...imageViewerI18n.en,
   ...fileContentSearchI18n.en,
   ...fileDownloadsI18n.en,
   ...fileEditorAidsI18n.en,
@@ -282,6 +287,7 @@ export const dict = {
   ...heapSnapshotI18n.en,
   ...consoleBudgetsI18n.en,
   ...imageToolI18n.en,
+  ...openCodeVoiceI18n.en,
   ...sharePagesI18n.en,
   ...receivedPagesI18n.en,
   ...accountPagesI18n.en,
@@ -1013,19 +1019,19 @@ export const dict = {
   'sessions.sidebar.group.pr.mergeable': 'Mergeable',
   'sessions.sidebar.group.pr.mergeState': 'Merge state: {state}',
   'sessions.sidebar.group.pr.status.merged': 'Merged',
-  'sessions.sidebar.group.pr.status.readyToMerge': 'Ready to merge',
-  'sessions.sidebar.group.pr.status.open': 'PR open',
-  'sessions.sidebar.group.mr.status.open': 'MR open',
-  'sessions.sidebar.group.pr.status.mergeConflicts': 'Merge conflicts',
-  'sessions.sidebar.group.pr.status.mergeBlocked': 'Merge blocked',
-  'sessions.sidebar.group.pr.status.checksFailing': 'Checks failing',
-  'sessions.sidebar.group.pr.status.checksRunning': 'Checks running',
-  'sessions.sidebar.group.issue.status.open': 'Issue open',
+  'sessions.sidebar.group.pr.status.readyToMerge': 'Ready',
+  'sessions.sidebar.group.pr.status.open': 'Open',
+  'sessions.sidebar.group.mr.status.open': 'Open',
+  'sessions.sidebar.group.pr.status.mergeConflicts': 'Conflicts',
+  'sessions.sidebar.group.pr.status.mergeBlocked': 'Blocked',
+  'sessions.sidebar.group.pr.status.checksFailing': 'Failing',
+  'sessions.sidebar.group.pr.status.checksRunning': 'Running',
+  'sessions.sidebar.group.issue.status.open': 'Open',
   'sessions.sidebar.group.issue.status.completed': 'Completed',
-  'sessions.sidebar.group.issue.status.notPlanned': 'Not planned',
+  'sessions.sidebar.group.issue.status.notPlanned': 'Unplanned',
   'sessions.sidebar.group.issue.status.duplicate': 'Duplicate',
-  'sessions.sidebar.group.pr.status.draft': 'Draft PR',
-  'sessions.sidebar.group.mr.status.draft': 'Draft MR',
+  'sessions.sidebar.group.pr.status.draft': 'Draft',
+  'sessions.sidebar.group.mr.status.draft': 'Draft',
   'sessions.sidebar.group.pr.status.closed': 'Closed',
   'sessions.sidebar.group.empty.noArchivedSessions': 'No archived sessions yet.',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': 'No sessions in this workspace yet.',
@@ -1088,6 +1094,7 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Worktree path unavailable.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Uncommitted changes will be discarded.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Couldn\'t check for uncommitted changes. They will be lost.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'Unpushed commits in {paths} will be lost.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Delete remote branch',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Remote branch info unavailable',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Delete local branch',
@@ -1345,6 +1352,9 @@ export const dict = {
   'gitView.stashes.description': 'Save, restore, and clean up Git stashes for this repository.',
   'gitView.stashes.empty.list': 'No stashes yet.',
   'gitView.stashes.empty.search': 'No matching stashes.',
+  'gitView.stashes.hashActions.multipleStashes': 'Drop and Pop are unavailable while more than one stash is listed. Apply still restores the changes and keeps the stash.',
+  'gitView.stashes.hashActions.gitTooOld': 'Drop and Pop need Git 2.33.1 or later; this Git is {version}. Apply still restores the changes and keeps the stash.',
+  'gitView.stashes.hashActions.gitVersionUnknown': 'Drop and Pop are unavailable because the Git version could not be read. Git 2.33.1 or later is needed; Apply still restores the changes and keeps the stash.',
   'gitView.stashes.includeUntrackedHint': 'Untracked files are included automatically.',
   'gitView.stashes.fileCount': '{count} files',
   'gitView.stashes.fileCountLoading': 'counting files...',
@@ -2159,6 +2169,7 @@ export const dict = {
   'chat.extensionWait.title': 'Waiting on {title}',
   'chat.extensionWait.status.waking': 'waking the agent',
   'chat.extensionWait.actions.stop': 'Stop waiting',
+  'chat.extensionWait.actions.stopAll': 'Stop all',
   'chat.extensionWait.toast.stopFailed': 'Could not reach the server to stop waiting. Try again.',
   'chat.draftDirtyNotice.tooltip': 'You have uncommitted changes on this branch.\nA new session could conflict with them. You may want to commit them first or use another worktree.',
   'chat.draftDirtyNotice.label': 'Uncommitted changes',
@@ -2624,12 +2635,10 @@ export const dict = {
   'chat.timeline.empty.session': 'No messages in this session yet',
   'chat.timeline.noTextContent': '[No text content]',
   'chat.timeline.actions.title': 'Actions',
-  'chat.timeline.actions.revertFromHere': 'Revert from here',
   'chat.timeline.actions.forkFromHere': 'Fork from here',
   'chat.timeline.actions.previousTurn': 'Previous turn',
   'chat.timeline.actions.latest': 'Latest',
   'chat.timeline.help.clickMessage': 'Click on a message to scroll to it in the conversation',
-  'chat.timeline.help.undoToPoint': 'Undo to this point (message text will populate input)',
   'chat.timeline.help.createSessionFromHere': 'Create a new session starting from here',
   'chat.statusRow.todo.status.inProgress': 'In progress',
   'chat.statusRow.todo.status.pending': 'Pending',
@@ -2655,6 +2664,11 @@ export const dict = {
   'chat.revert.toast.redo': 'Redone',
   'chat.revert.toast.restored': 'Restored all messages',
   "chat.revert.toast.filesUnchanged": "Chat reverted. Files weren't changed.",
+  "chat.revert.actions.conversationOnly": "Rewind conversation only",
+  "chat.revert.actions.conversationAndFiles": "Rewind conversation and files",
+  "chat.revert.toast.stagedFiles": "A file rewind is already staged in this session or a subagent. Restore it or send a new message before rewinding the conversation only.",
+  "chat.revert.toast.cascade": "This rewind affects subagents. OpenCode cannot safely rewind several conversations together.",
+  "chat.revert.toast.unsupported": "Conversation-only rewind is unavailable on this OpenCode server.",
   "chat.revert.toast.failed": "Couldn't revert to that message",
   'chat.toast.opencodeRestartInterrupted.title': 'Chat interrupted',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode restarted while a response was still running. Send a message to continue.',
@@ -2688,7 +2702,7 @@ export const dict = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Define a scheduled task through a guided dialogue.',
   'chat.chatInput.toast.craftGoalFailed': 'Failed to start Goal crafting',
   'chat.chatInput.toast.scheduleTaskFailed': 'Failed to start scheduled task setup',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Re-establish context: what you were doing and where to pick up.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Review In work in a new chat. In this chat, the agent can push updates, close PRs and issues, and mark it done.',
   'chat.commandAutocomplete.command.debugDescription': 'Guided root-cause investigation for a bug before proposing a fix.',
   'chat.commandAutocomplete.command.weighDescription': 'Weigh 2-3 approaches with trade-offs and a recommendation before you commit.',
   'chat.commandAutocomplete.command.exploreDescription': 'Get oriented in this codebase: a high-level tour of the architecture and main parts.',
@@ -2803,6 +2817,8 @@ export const dict = {
   'chat.messageBody.toast.copied': 'Copied to clipboard',
   'chat.messageBody.actions.savingImage': 'Saving image...',
   'chat.messageBody.actions.saveAsImage': 'Save as image',
+  'chat.messageBody.actions.copyAsImage': 'Copy as image',
+  'chat.messageBody.actions.saveAndCopyAsImage': 'Save and copy image',
   'chat.messageSelection.action': 'Select messages',
   'chat.messageSelection.count': '{count} selected',
   'chat.messageSelection.empty': 'Nothing selected',
@@ -2810,6 +2826,8 @@ export const dict = {
   'chat.messageSelection.copyMarkdown': 'Copy Markdown',
   'chat.messageSelection.copyMarkdownShort': 'Markdown',
   'chat.messageSelection.saveImage': 'Save image',
+  'chat.messageSelection.copyImage': 'Copy image',
+  'chat.messageSelection.saveAndCopyImage': 'Save and copy image',
   'chat.messageSelection.saveImageShort': 'Image',
   'chat.messageSelection.selectPrompt': 'Select prompt',
   'chat.messageSelection.selectAnswer': 'Select answer',
@@ -2842,6 +2860,10 @@ export const dict = {
   'chat.messageBody.toast.savePlanFailed': 'Failed to save plan',
   'chat.messageBody.toast.planSaved': 'Plan saved',
   'chat.messageBody.toast.imageSaved': 'Image saved',
+  'chat.messageBody.toast.imageCopied': 'Image copied',
+  'chat.messageBody.toast.imageSavedAndCopied': 'Image saved and copied',
+  'chat.messageBody.toast.imageCopyFailed': 'Could not copy the image to the clipboard',
+  'chat.messageBody.toast.imageSavedCopyFailed': 'Image saved, but copying it to the clipboard failed',
   'chat.messageBody.toast.generateImageFailed': 'Failed to generate image',
   'chat.chatInput.actions.commands': 'Commands',
   'chat.chatInput.actions.attachFiles': 'Attach files',
@@ -2857,6 +2879,19 @@ export const dict = {
   'chat.chatInput.placeholder.chat': 'Plan, build, or ask. @ to mention, $ for skills, / for commands',
   'chat.chatInput.placeholder.chatCompact': 'Plan, build, or ask',
   'chat.chatInput.placeholder.selectSession': 'Select or create a session to start chatting',
+  'voice.chat.mode': 'Conversation',
+  'voice.chat.starting': 'Starting…',
+  'voice.chat.speaking': 'You’re speaking',
+  'voice.chat.reading': 'Agent speaking',
+  'voice.chat.working': 'Agent working',
+  'voice.chat.failed': 'Voice failed. Try again.',
+  'voice.chat.paused': 'Mic off',
+  'voice.chat.listening': 'Listening · Auto-send',
+  'voice.chat.stop': 'Stop agent',
+  'voice.chat.mute': 'Mute',
+  'voice.chat.resume': 'Resume',
+  'voice.chat.end': 'End',
+  'voice.chat.switchHere': 'Talk here',
   'chat.dictation.start': 'Start dictation',
   'chat.dictation.overlayAria': 'Dictation',
   'chat.dictation.downloadingModel': 'Downloading speech model...',
@@ -3968,6 +4003,7 @@ export const dict = {
   'chat.permissionCard.alwaysAllow': 'Always allow',
   'chat.permissionCard.alwaysAllowPatterns': 'Always: {patterns}',
   'chat.permissionCard.deny': 'Deny',
+  'chat.permissionCard.denyReasonPlaceholder': 'Tell the agent what to do instead (optional)',
   'chat.permissionCard.replaceAll': 'Replaces every occurrence',
   'chat.compaction.running': 'Compacting the conversation',
   'chat.compaction.completed': 'Conversation compacted',

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -51,6 +52,11 @@ http.createServer((req, res) => {
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+  if (req.url === '/locale') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ env: process.env.OPENCHAMBER_LOCALE, header: req.headers['x-openchamber-locale'] }));
     return;
   }
   if (req.url === '/ping') {
@@ -233,6 +239,34 @@ describe('guest service proxy', () => {
       await stopGuestService('docker');
       expect(getServiceStatus('docker')).toBe('stopped');
     } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('the language reaches the service at start and with every request, the requester\'s first', async () => {
+    let saved = 'es';
+    beginGuestServiceHost({ readSettings: async () => ({ locale: saved }) });
+    const { dir, persistPath, packageRoot } = await writeFixture();
+    const ask = async (headers) => JSON.parse((await proxyGuestServiceRequest({
+      guestId: 'docker',
+      packageRoot,
+      service: { entry: 'service/main.js' },
+      granted: ['service'],
+      persistPath,
+      method: 'GET',
+      path: '/locale',
+      headers,
+    })).body);
+    try {
+      expect(await ask()).toEqual({ env: 'es', header: 'es' });
+      expect(await ask({ 'x-openchamber-locale': 'uk' })).toEqual({ env: 'es', header: 'uk' });
+      expect(await ask({ 'x-openchamber-locale': 'en_US' })).toEqual({ env: 'es', header: 'es' });
+      saved = 'zh-CN';
+      expect(await ask()).toEqual({ env: 'es', header: 'zh-CN' });
+      saved = 'not a tag';
+      expect(await ask()).toEqual({ env: 'es', header: 'en' });
+    } finally {
+      await stopGuestService('docker');
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
@@ -674,22 +708,58 @@ describe('crash recovery registry', () => {
     }
   };
 
+  test.skipIf(process.platform === 'win32')('quitting during a held startup sweep does not wait for the sweep', async () => {
+    const fixture = await writeFixture();
+    const registryDir = path.join(fixture.dir, 'guest-services');
+    await fs.mkdir(registryDir, { recursive: true });
+    // Reading a FIFO waits for a writer, so the sweep holds the way a stalled PowerShell check holds it on Windows.
+    const held = path.join(registryDir, '4242.json');
+    execFileSync('mkfifo', [held]);
+    const readFile = fs.readFile;
+    const storeRead = Promise.withResolvers();
+    const reads = vi.spyOn(fs, 'readFile').mockImplementation(async (...args) => {
+      const result = await readFile(...args);
+      if (args[0] === fixture.persistPath) storeRead.resolve();
+      return result;
+    });
+    let writer;
+    try {
+      beginGuestServiceHost({ registryDir });
+      // A writer opens a FIFO without waiting only once a reader has it open, so this returns once the sweep reads it,
+      // and the sweep stays held while the writer is open.
+      writer = await vi.waitFor(() => fs.open(held, constants.O_WRONLY | constants.O_NONBLOCK));
+      const pending = proxyGuestServiceRequest(request(fixture));
+      // From its store read the request reaches the sweep's wait without another turn of the event loop.
+      await storeRead.promise;
+      await new Promise((resolve) => setImmediate(resolve));
+      beginGuestServiceShutdown();
+      await expect(pending).rejects.toMatchObject({ code: 'NO_SERVICE' });
+      await stopAllGuestServices();
+    } finally {
+      reads.mockRestore();
+      await writer?.close();
+      beginGuestServiceHost();
+      await fs.rm(fixture.dir, { recursive: true, force: true });
+    }
+  });
+
   test('records a running service and drops the record when it stops or dies', async () => {
     const fixture = await writeFixture();
     const registryDir = path.join(fixture.dir, 'guest-services');
     try {
+      const records = async () => (await fs.readdir(registryDir)).filter((name) => name.endsWith('.json'));
       beginGuestServiceHost({ registryDir });
       expect((await proxyGuestServiceRequest(request(fixture))).status).toBe(200);
       const pid = readServicePid('docker');
-      expect(await fs.readdir(registryDir)).toEqual([`${pid}.json`]);
+      expect(await records()).toEqual([expect.stringMatching(new RegExp(`^${pid}-[0-9a-f-]+\\.json$`))]);
       await stopGuestService('docker');
-      expect(await fs.readdir(registryDir)).toEqual([]);
+      expect(await records()).toEqual([]);
 
       expect((await proxyGuestServiceRequest(request(fixture))).status).toBe(200);
       const restarted = readServicePid('docker');
-      expect(await fs.readdir(registryDir)).toEqual([`${restarted}.json`]);
+      expect(await records()).toEqual([expect.stringMatching(new RegExp(`^${restarted}-[0-9a-f-]+\\.json$`))]);
       process.kill(restarted, 'SIGKILL');
-      await vi.waitFor(async () => expect(await fs.readdir(registryDir)).toEqual([]), { timeout: 10_000 });
+      await vi.waitFor(async () => expect(await records()).toEqual([]), { timeout: 10_000 });
     } finally {
       await stopAllGuestServices();
       await fs.rm(fixture.dir, { recursive: true, force: true });
@@ -711,15 +781,15 @@ describe('crash recovery registry', () => {
       const deadHost = spawn(process.execPath, ['-e', '']);
       await new Promise((resolve) => deadHost.once('exit', resolve));
       // What a host that has since died wrote when it spawned the leftover.
-      await recordGuestService(registryDir, { pid: leftover.pid, guestId: 'docker', token, entry: 'service/main.js' });
-      const recordPath = path.join(registryDir, `${leftover.pid}.json`);
+      await recordGuestService(registryDir, { pid: leftover.pid, guestId: 'docker', token, entry: 'service/main.js', execPath: leftover.spawnfile });
+      const recordPath = path.join(registryDir, (await fs.readdir(registryDir))[0]);
       const record = JSON.parse(await fs.readFile(recordPath, 'utf8'));
       await fs.writeFile(recordPath, JSON.stringify({ ...record, ownerPid: deadHost.pid }));
 
       beginGuestServiceHost({ registryDir });
       expect((await proxyGuestServiceRequest(request(fixture))).status).toBe(200);
       expect(alive(leftover.pid)).toBe(false);
-      expect(await fs.readdir(registryDir)).toEqual([`${readServicePid('docker')}.json`]);
+      expect(await fs.readdir(registryDir)).toEqual([expect.stringMatching(new RegExp(`^${readServicePid('docker')}-[0-9a-f-]+\\.json$`))]);
     } finally {
       leftover.kill('SIGKILL');
       await stopAllGuestServices();

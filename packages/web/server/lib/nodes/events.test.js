@@ -41,7 +41,7 @@ const waiter = () => {
 let close = () => undefined;
 afterEach(() => { close(); vi.useRealTimers(); });
 
-const start = ({ route = 'ssh', pending = undefined, readStatus } = {}) => {
+const start = ({ route = 'ssh', pending = undefined, readStatus, now } = {}) => {
   const hub = createGlobalMessageStreamHub({
     buildOpenCodeUrl: (path) => `http://127.0.0.1:1${path}`,
     getOpenCodeAuthHeaders: () => ({}),
@@ -51,6 +51,7 @@ const start = ({ route = 'ssh', pending = undefined, readStatus } = {}) => {
   const streams = { event: null, control: null };
   const statuses = [];
   const control = { connected: [] };
+  const reread = [];
   const host = {
     known: async () => [{ id: NODE, name: 'island', serverId: 'srv', source: 'ssh', routes: [], clientId: 'c', auto: true, satellite: [], addedAt: '', lastSeenAt: null, last: null }],
     liveOf: () => ({ reach: 'online', route, status: null, projects: null }),
@@ -63,7 +64,7 @@ const start = ({ route = 'ssh', pending = undefined, readStatus } = {}) => {
     },
     setControlConnected: (_nodeId, connected) => control.connected.push(connected),
     acceptStatus: (_nodeId, status) => { statuses.push(status); return true; },
-    rereadProjects: () => undefined,
+    rereadProjects: (nodeId) => { reread.push(nodeId); },
     keepRelayProjectsFresh: () => undefined,
     onChange: (listener) => { host.changed = listener; return () => undefined; },
     isBlocked: () => false,
@@ -77,9 +78,9 @@ const start = ({ route = 'ssh', pending = undefined, readStatus } = {}) => {
   const seeded = waiter();
   hub.subscribeEvent((event) => injected.push(event), { remotes: true });
   hub.subscribeEvent((event) => local.push(event));
-  const events = createNodeEventSources({ host, sessions, hub, broadcastUiEvent: (event) => ui.push(event), seedPending: (nodeId, requests, readStartedAt) => seeded.push({ nodeId, requests, readStartedAt }), onTurnEnd: (nodeId, turnEnd) => turnEnds.push({ nodeId, ...turnEnd }), logger: { warn: () => undefined }, stallTimeoutMs: 0, stateStallTimeoutMs: 0 });
+  const events = createNodeEventSources({ host, sessions, hub, broadcastUiEvent: (event) => ui.push(event), seedPending: (nodeId, requests, readStartedAt) => seeded.push({ nodeId, requests, readStartedAt }), onTurnEnd: (nodeId, turnEnd) => turnEnds.push({ nodeId, ...turnEnd }), logger: { warn: () => undefined }, now, stallTimeoutMs: 0, stateStallTimeoutMs: 0 });
   close = () => events.close();
-  return { host, events, streams, injected, ui, local, statuses, control, turnEnds, sessions, seeded };
+  return { host, events, streams, injected, ui, local, statuses, control, turnEnds, sessions, seeded, reread };
 };
 
 describe('createNodeEventSources', () => {
@@ -175,6 +176,11 @@ describe('createNodeEventSources', () => {
     send(streams.control, { type: 'openchamber:message-queue.updated', properties: { revision: 3, session: { sessionId: 'ses_1', directory: '/home/me/repo', items: [], sendingId: null } } });
     const queue = await ui.next((event) => event.type === 'openchamber:message-queue.updated');
     expect(queue.properties).toEqual({ revision: 3, nodeId: NODE, session: { sessionId: 'ses_1', directory: KEY, items: [], sendingId: null } });
+    send(streams.control, { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: '0f0f0f0f0f0f', spaceId: 'f0f00f5875a1' } });
+    await vi.waitFor(() => expect(ui.seen.filter((event) => event.type === 'openchamber:terminal-sessions-changed')).toEqual([
+      { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: NODE } },
+      { type: 'openchamber:terminal-sessions-changed', properties: { nodeId: NODE } },
+    ]), { timeout: 3_000 });
     send(streams.control, { type: 'openchamber:node.status', properties: { v: 1, slots: { total: 1, busy: 0, free: 1 } } });
     await vi.waitFor(() => expect(statuses).toHaveLength(1));
     expect(ui.seen.some((event) => event.type === 'openchamber:node-status')).toBe(false);
@@ -189,6 +195,54 @@ describe('createNodeEventSources', () => {
     expect(ui.seen.some((event) => event.type === 'openchamber:guests-changed')).toBe(false);
   });
 
+  it('passes an extension\'s service event on as that machine\'s, never as one of the hub\'s own extensions', async () => {
+    const { events, streams, ui } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    send(streams.control, { type: 'openchamber:guest-service-event', properties: { guestId: 'tasks', topic: 'saved', data: { id: 7 }, nodeId: 'ffffffffffff' } });
+    const event = await ui.next(({ type }) => type === 'openchamber:node-guest-service-event');
+    expect(event.properties).toEqual({ nodeId: NODE, guestId: 'tasks', topic: 'saved', data: { id: 7 } });
+    expect(ui.seen.some(({ type }) => type === 'openchamber:guest-service-event')).toBe(false);
+  });
+
+  it('keeps a sidebar settings change rereading projects beside a machine service event', async () => {
+    const { events, streams, ui, reread } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    send(streams.control, { type: 'openchamber:settings-changed', properties: { changedKeys: ['themeId'] } });
+    send(streams.control, { type: 'openchamber:settings-changed', properties: { changedKeys: ['sidebarSections'] } });
+    send(streams.control, { type: 'openchamber:guest-service-event', properties: { guestId: 'tasks', topic: 'saved', data: { id: 8 } } });
+    const event = await ui.next(({ type }) => type === 'openchamber:node-guest-service-event');
+    await vi.waitFor(() => expect(reread).toEqual([NODE]));
+    expect(event.properties).toEqual({ nodeId: NODE, guestId: 'tasks', topic: 'saved', data: { id: 8 } });
+  });
+
+  it('forwards only own project knowledge changes with the authenticated machine ID', async () => {
+    const { events, streams, ui } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    const type = 'openchamber:project-context-changed';
+    send(streams.control, { type, properties: { projectId: 'foreign-project', nodeId: 'ffffffffffff' } });
+    send(streams.control, { type, properties: { projectId: 'own-project', ignored: 'not forwarded' } });
+    const event = await ui.next((entry) => entry.type === type);
+    expect(event.properties).toEqual({ nodeId: NODE, projectId: 'own-project' });
+  });
+
+  it('drops a service event that no extension could have sent, and counts it toward the rate', async () => {
+    const { events, streams, ui } = start({ now: () => 1_000 });
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    const emit = (properties) => send(streams.control, { type: 'openchamber:guest-service-event', properties: { guestId: 'tasks', topic: 't', data: null, ...properties } });
+    const nested = (levels) => JSON.parse('['.repeat(levels) + ']'.repeat(levels));
+    const bads = [{ guestId: 'node:ffffffffffff:tasks' }, { topic: '' }, { topic: 't'.repeat(65) }, { data: 'x'.repeat(64_001) }, { data: nested(65) }];
+    for (const bad of bads) emit(bad);
+    for (let index = 0; index < 200; index += 1) emit({ data: index });
+    send(streams.control, { type: 'openchamber:guests-changed' });
+    await ui.next((event) => event.type === 'openchamber:node-guests-changed');
+    const data = ui.seen.filter(({ type }) => type === 'openchamber:node-guest-service-event').map(({ properties }) => properties.data);
+    expect(data).toEqual(Array.from({ length: 120 - bads.length }, (_, index) => index));
+  });
+
   it('takes a machine\'s turn end for a session it speaks for, and drops one for a hub session', async () => {
     const { events, streams, ui, turnEnds, sessions } = start();
     await events.follow();
@@ -199,6 +253,31 @@ describe('createNodeEventSources', () => {
     send(streams.control, turnEnd('ses_machine'));
     const taken = await turnEnds.next(() => true);
     expect(taken).toEqual({ nodeId: NODE, sessionId: 'ses_machine', messageId: 'msg_1', turnId: 'turn_1', kind: 'error', hub: 'hub-server-id', replyId: 'msg_reply', announcedAt: 1_000 });
+  });
+
+  it.each(['overview', 'brief'])('relays a %s notice only for the claimed owner after a partial list and reconnect', async (view) => {
+    const { events, streams, ui, sessions, injected } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    sessions.index.observeHostRecords([{ id: 'ses_hub' }]);
+    sessions.index.acceptList(`node:${NODE}`, [{ id: 'ses_lead', location: { directory: '/home/me/repo' } }], { complete: true });
+    const other = '111111111111';
+    sessions.index.acceptList(`node:${other}`, [{ id: 'ses_other', location: { directory: '/home/other/repo' } }], { complete: true });
+    sessions.index.acceptList(`node:${NODE}`, [{ id: 'ses_newer', location: { directory: '/home/me/repo' } }], { complete: false });
+    const firstControl = streams.control;
+    firstControl.end();
+    await vi.waitFor(() => {
+      expect(streams.control).not.toBe(firstControl);
+      expect(ui.seen.filter((event) => event.type === 'openchamber:node-queue-stream')).toHaveLength(2);
+    }, { timeout: 2500 });
+    const type = `openchamber:lead-${view}-changed`;
+    const notice = (sessionId) => ({ type, properties: { sessionId, nodeId: other, brief: 'private' } });
+    for (const id of ['ses_hub', 'ses_other', 'ses_unknown', '', 42, 'ses_lead']) send(streams.control, notice(id));
+    send(streams.control, { type: 'openchamber:project-context-changed', properties: { projectId: 'sentinel' } });
+    await ui.next((event) => event.properties.projectId === 'sentinel');
+    expect(ui.seen.filter((event) => event.type.startsWith('openchamber:lead-'))).toEqual([{ type, properties: { sessionId: 'ses_lead' } }]);
+    expect(injected.seen.some((event) => event.payload.type === type)).toBe(false);
+    expect(sessions.index.claimedBy('ses_unknown')).toBeNull();
   });
 
   it('opens no streams for a relay-only machine nobody wants', async () => {

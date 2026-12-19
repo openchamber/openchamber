@@ -78,7 +78,7 @@ export const composerRowsDependencyFixture = (frame: (typeof composerRowsStates)
       mobileComposerExpanded: false,
       mobileShell: {
         expanded: false, focused: false, overlayHostBusy: false, dictationActive: false, expand: noop, onDictationActiveChange: noop,
-        holdDictationSend: noop, onEditorFocus: noop, onEditorBlur: noop, skipNextOverlayCloseRestore: noop, cancelOverlayCloseRestore: noop,
+        holdDictationSend: noop, holdSend: noop, onEditorFocus: noop, onEditorBlur: noop, skipNextOverlayCloseRestore: noop, cancelOverlayCloseRestore: noop,
       },
     },
     inlineContext: { hasDrafts: Boolean(options.context), inlineDraftTarget: options.context ? { directory, sessionKey: sessionId } : null },

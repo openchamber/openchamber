@@ -32,6 +32,11 @@ describe('skillCatalogUrl', () => {
     }))).toBe('https://github.com/mattpocock/skills/tree/HEAD/skills/tdd');
   });
 
+  test('links a skill folder by its exact name, spaces at its ends and URL characters included', () => {
+    expect(skillCatalogUrl(item({ skillDir: ' team /review' }))).toBe('https://github.com/openai/skills/tree/HEAD/%20team%20/review');
+    expect(skillCatalogUrl(item({ skillDir: 'notes#1/a?b' }))).toBe('https://github.com/openai/skills/tree/HEAD/notes%231/a%3Fb');
+  });
+
   test('links the repository itself when the item names no directory', () => {
     expect(skillCatalogUrl(item({ skillDir: '' }))).toBe('https://github.com/openai/skills');
   });

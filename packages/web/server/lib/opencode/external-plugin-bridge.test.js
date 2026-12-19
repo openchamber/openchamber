@@ -40,8 +40,8 @@ afterEach(async () => {
 });
 
 const createMockPluginContext = (initialTools = []) => {
-  let toolTransform = null;
-  let agentTransform = null;
+  const toolTransforms = new Set();
+  const agentTransforms = new Set();
   let retryHook = null;
   let promptHook = null;
   const requestHooks = {};
@@ -63,7 +63,7 @@ const createMockPluginContext = (initialTools = []) => {
       add: (tool) => { added[tool.name] = tool; },
       remove: (id) => { removed.push(id); },
     };
-    if (toolTransform) toolTransform(editor);
+    for (const transform of toolTransforms) transform(editor);
     return { added, removed, namespaces };
   };
 
@@ -75,17 +75,18 @@ const createMockPluginContext = (initialTools = []) => {
         if (id === 'title') fn(titleAgent);
       },
     };
-    if (agentTransform) agentTransform(editor);
+    for (const transform of agentTransforms) transform(editor);
     return titleAgent.system;
   };
 
   const ctx = {
     tool: {
-      transform: async (fn) => { toolTransform = fn; },
+      // OpenCode refreshes the tool list when a registration is disposed, as reload() does.
+      transform: async (fn) => { toolTransforms.add(fn); return { dispose: () => { if (toolTransforms.delete(fn)) toolReloads += 1; } }; },
       reload: async () => { toolReloads += 1; },
     },
     agent: {
-      transform: async (fn) => { agentTransform = fn; },
+      transform: async (fn) => { agentTransforms.add(fn); },
       reload: async () => { agentReloads += 1; },
     },
     session: {
@@ -236,6 +237,7 @@ describe('external-plugin-bridge', () => {
         expect(mock.getReloadCounts().toolReloads).toBeGreaterThan(reloadsBeforeToggle);
       });
       const afterToggle = mock.runToolTransform();
+      expect(afterToggle.added).toHaveProperty('openchamber');
       expect(afterToggle.added).not.toHaveProperty('openchamber_image');
       expect(afterToggle.removed).not.toContain('experimental_image_generate');
 

@@ -3,15 +3,17 @@ import { getCustomizableShortcutActions, isShortcutAvailable } from '@/lib/short
 import { canKeepScreenAwake } from '@/lib/platform';
 import { isIsolatedSpacesPageVisible } from '@/lib/spaces/release';
 import { useUIStore } from '@/stores/useUIStore';
-import type { useConfigStore } from '@/stores/useConfigStore';
+import type { SettingsSearchAvailabilityContext } from './search-availability';
+export type { SettingsSearchAvailabilityContext } from './search-availability';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import type { TrackerDescriptor } from '@/lib/trackers/types';
 import type { ChangeRequestTerm, SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
-import type { SettingsPageSlug, SettingsRuntimeContext } from './metadata';
+import type { SettingsPageSlug } from './metadata';
 import { getSettingsPageMeta } from './metadata';
 import { OPENCHAMBER_TOOLS_SEARCH_ITEMS } from './search-openchamber-tools';
 import { GENERAL_ENVIRONMENT_SEARCH_ITEMS } from './search-general-environment';
 import { CHAT_ACTIVITY_SEARCH_ITEMS } from './search-chat-activity';
+import { CHAT_IMAGE_SEARCH_ITEMS } from './search-chat-images';
 import { CHAT_SENDING_SEARCH_ITEMS } from './search-chat-sending';
 import { SESSION_DEFAULTS_SEARCH_ITEMS } from './search-session-defaults';
 import { SIDEBAR_SESSION_SEARCH_ITEMS } from './search-sidebar-sessions';
@@ -45,16 +47,6 @@ export type SettingsSearchResult = SettingsSearchItem & {
   pageTitle: string;
 };
 
-export interface SettingsSearchAvailabilityContext extends SettingsRuntimeContext {
-  overviewFeatureAvailable?: boolean;
-  voiceSettings?: Pick<ReturnType<typeof useConfigStore.getState>,
-    'showMessageTTSButtons' | 'autoReadAloudEnabled' | 'voiceProvider' | 'dictationEnabled' | 'sttProvider'>;
-  isDesktopLocalOrigin: boolean;
-  isMac: boolean;
-  isWindows: boolean;
-  isLinux: boolean;
-  outboundProxySupported?: boolean;
-}
 export const shortcutSearchItemId = (actionId: string): string => `shortcuts.action.${actionId}`;
 
 const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
@@ -429,11 +421,11 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['copy', 'clipboard', 'plain text', 'markdown', 'selection'],
   },
   {
-    id: 'chat.selection-approval-text',
+    id: 'chat.selection-quick-replies',
     page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.selectionApprovalText',
-    descriptionKey: 'settings.openchamber.visual.field.selectionApprovalTextInfo',
-    keywords: ['lgtm', 'sounds good', 'approval', 'feedback', 'selection', 'citation', 'comment', 'thumbs up', '👍'],
+    titleKey: 'settings.openchamber.visual.field.selectionQuickReplies',
+    descriptionKey: 'settings.openchamber.visual.field.selectionQuickRepliesInfo',
+    keywords: ['quick reply', 'quick replies', 'selection', 'citation', 'comment', 'approval', 'lgtm', 'thumbs up', '👍'],
   },
   {
     id: 'chat.inline-assistant-actions',
@@ -454,13 +446,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.visual.field.allowPromptingSubagentSessions',
     keywords: ['subagent', 'read only', 'prompt', 'banner'],
   },
-  {
-    id: 'chat.save-pasted-images',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.savePastedImagesAsFiles',
-    descriptionKey: 'settings.openchamber.visual.field.savePastedImagesAsFilesInfo',
-    keywords: ['image', 'screenshot', 'paste', 'vision', 'text-only', 'model', 'path', 'attachment', 'file', 'link'],
-  },
+  ...CHAT_IMAGE_SEARCH_ITEMS,
   ...CHAT_ACTIVITY_SEARCH_ITEMS,
   {
     id: 'chat.dotfiles',

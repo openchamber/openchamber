@@ -20,8 +20,9 @@ Neighbouring stores still own terminal state and the files view's open paths.
   the store initializer runs.
 - Turn-verdict notification preferences start off, and the template editor
   tolerates a local snapshot saved before those template keys existed.
-- Persistence keeps the `ui-store` key, version 30, migration ordering, and
-  the same saved fields. A context panel window swaps only the storage
+- Persistence keeps the `ui-store` key and migrates older snapshots. Version
+  34 carries a saved approval prompt into the new quick-reply list. A context
+  panel window swaps only the storage
   (`contextWindowPersistOptions`): its zone layout and tabs go to its own
   record, and it writes back only the shared fields it changed.
 - State adopted from another window's save goes through `adoptWithoutSaving`

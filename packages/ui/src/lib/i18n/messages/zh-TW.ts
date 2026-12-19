@@ -12,6 +12,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -58,6 +60,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -177,6 +180,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.projectAction.active': '專案操作正在執行',
   ...settingsDict,
   ...selectionApprovalI18n['zh-TW'],
+  ...pendingSteerI18n['zh-TW'],
   'gitView.operation.title': 'Git 操作',
   'gitView.operation.recovery.storage': 'OpenChamber 無法在這裡儲存 Git 傳輸的狀態。請允許網站儲存空間並重新載入；在那之前 push 和 pull 會暫停。',
   'gitView.operation.recovery.capacity': '已儲存太多未完成的 Git 傳輸。開始新的傳輸前，請先檢查下面這些。',
@@ -250,6 +254,7 @@ export const dict: Record<I18nKey, string> = {
   ...pluginPanelI18n['zh-TW'],
   ...surfacePanelI18n['zh-TW'],
   ...fileArtifactsI18n['zh-TW'],
+  ...imageViewerI18n['zh-TW'],
   ...fileContentSearchI18n['zh-TW'],
   ...fileDownloadsI18n['zh-TW'],
   ...fileEditorAidsI18n['zh-TW'],
@@ -283,6 +288,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n['zh-TW'],
   ...consoleBudgetsI18n['zh-TW'],
   ...imageToolI18n['zh-TW'],
+  ...openCodeVoiceI18n['zh-TW'],
   ...sharePagesI18n['zh-TW'],
   ...receivedPagesI18n['zh-TW'],
   ...accountPagesI18n['zh-TW'],
@@ -1035,18 +1041,18 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.group.pr.mergeState': '合併狀態：{state}',
   'sessions.sidebar.group.pr.status.merged': '已合併',
   'sessions.sidebar.group.pr.status.readyToMerge': '可合併',
-  'sessions.sidebar.group.pr.status.open': 'PR 已開啟',
-  'sessions.sidebar.group.mr.status.open': 'MR 已開啟',
-  'sessions.sidebar.group.pr.status.mergeConflicts': '存在合併衝突',
-  'sessions.sidebar.group.pr.status.mergeBlocked': '合併被阻止',
-  'sessions.sidebar.group.pr.status.checksFailing': '檢查未通過',
-  'sessions.sidebar.group.pr.status.checksRunning': '檢查進行中',
-  'sessions.sidebar.group.issue.status.open': 'Issue 已開啟',
+  'sessions.sidebar.group.pr.status.open': '開啟',
+  'sessions.sidebar.group.mr.status.open': '開啟',
+  'sessions.sidebar.group.pr.status.mergeConflicts': '衝突',
+  'sessions.sidebar.group.pr.status.mergeBlocked': '已阻止',
+  'sessions.sidebar.group.pr.status.checksFailing': '失敗',
+  'sessions.sidebar.group.pr.status.checksRunning': '進行中',
+  'sessions.sidebar.group.issue.status.open': '開啟',
   'sessions.sidebar.group.issue.status.completed': '已完成',
-  'sessions.sidebar.group.issue.status.notPlanned': '不計畫處理',
+  'sessions.sidebar.group.issue.status.notPlanned': '未計畫',
   'sessions.sidebar.group.issue.status.duplicate': '重複',
-  'sessions.sidebar.group.pr.status.draft': '草稿 PR',
-  'sessions.sidebar.group.mr.status.draft': '草稿 MR',
+  'sessions.sidebar.group.pr.status.draft': '草稿',
+  'sessions.sidebar.group.mr.status.draft': '草稿',
   'sessions.sidebar.group.pr.status.closed': '已關閉',
   'sessions.sidebar.group.empty.noArchivedSessions': '暫無已封存會話。',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': '該工作區暫無會話。',
@@ -1109,6 +1115,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'worktree 路徑無法使用。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未提交的變更將被捨棄。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '無法檢查未提交的變更。這些變更將會遺失。',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': '{paths} 中未推送的提交將會遺失。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '刪除遠端分支',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '遠端分支資訊無法使用',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '刪除本地分支',
@@ -1365,6 +1372,9 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.description': '儲存、還原與清理此儲存庫的 Git stashes。',
   'gitView.stashes.empty.list': '目前沒有 stashes。',
   'gitView.stashes.empty.search': '沒有符合的 stashes。',
+  'gitView.stashes.hashActions.multipleStashes': '列出多個 stash 時，Drop 與 Pop 無法使用。Apply 會還原變更並保留 stash。',
+  'gitView.stashes.hashActions.gitTooOld': 'Drop 與 Pop 需要 Git 2.33.1 或更新版本；目前 Git 為 {version}。Apply 會還原變更並保留 stash。',
+  'gitView.stashes.hashActions.gitVersionUnknown': '無法讀取 Git 版本，因此 Drop 與 Pop 無法使用。需要 Git 2.33.1 或更新版本；Apply 會還原變更並保留 stash。',
   'gitView.stashes.includeUntrackedHint': '會自動包含 untracked 檔案。',
   'gitView.stashes.fileCount': '{count} 個檔案',
   'gitView.stashes.fileCountLoading': '正在計算檔案數量...',
@@ -2142,6 +2152,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': '正在等待 {title}',
   'chat.extensionWait.status.waking': '正在喚醒代理',
   'chat.extensionWait.actions.stop': '停止等待',
+  'chat.extensionWait.actions.stopAll': '全部停止',
   'chat.extensionWait.toast.stopFailed': '無法連線至伺服器以停止等待。請再試一次。',
   'chat.draftDirtyNotice.tooltip': '此分支有未提交的變更。\n新的工作階段可能會與這些變更衝突。你可以考慮先提交變更，或使用其他工作樹。',
   'chat.draftDirtyNotice.label': '未提交的變更',
@@ -2601,12 +2612,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.timeline.empty.session': '目前會話還沒有訊息',
   'chat.timeline.noTextContent': '[無文字內容]',
   'chat.timeline.actions.title': '操作',
-  'chat.timeline.actions.revertFromHere': '從此處還原',
   'chat.timeline.actions.forkFromHere': '從此處分支',
   'chat.timeline.actions.previousTurn': '上一輪',
   'chat.timeline.actions.latest': '最新',
   'chat.timeline.help.clickMessage': '點擊訊息可捲動到會話中的對應位置',
-  'chat.timeline.help.undoToPoint': '收回到該點（訊息文字會填入輸入框）',
   'chat.timeline.help.createSessionFromHere': '從此處開始建立新會話',
   'chat.statusRow.todo.status.inProgress': '進行中',
   'chat.statusRow.todo.status.pending': '待處理',
@@ -2632,6 +2641,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': '已重做',
   'chat.revert.toast.restored': '已恢復全部訊息',
   'chat.revert.toast.filesUnchanged': '已收回對話。檔案未變更。',
+  "chat.revert.actions.conversationOnly": "僅回溯對話",
+  "chat.revert.actions.conversationAndFiles": "回溯對話和檔案",
+  "chat.revert.toast.stagedFiles": "此工作階段或子代理程式已有待處理的檔案回溯。請先還原檔案或傳送新訊息，再僅回溯對話。",
+  "chat.revert.toast.cascade": "此次回溯會影響子代理程式。OpenCode 無法安全地同時回溯多個對話。",
+  "chat.revert.toast.unsupported": "此 OpenCode 伺服器不支援僅回溯對話。",
   'chat.revert.toast.failed': '無法還原至該訊息',
   'chat.toast.opencodeRestartInterrupted.title': '聊天已中斷',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode 在回覆仍在產生時重新啟動。傳送訊息以繼續。',
@@ -2665,7 +2679,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '透過引導式對話定義排程任務。',
   'chat.chatInput.toast.craftGoalFailed': '無法開始建立 Goal',
   'chat.chatInput.toast.scheduleTaskFailed': '無法開始設定排程任務',
-  'chat.commandAutocomplete.command.catchUpDescription': '重新進入上下文：你之前在做什麼、從哪裡繼續。',
+  'chat.commandAutocomplete.command.catchUpDescription': '在新對話中查看進行中的工作。在既有對話中，代理可推送變更、關閉 PR 和議題，並將對話標為已完成。',
   'chat.commandAutocomplete.command.debugDescription': '在提出修復方案前，引導式地排查 bug 的根本原因。',
   'chat.commandAutocomplete.command.weighDescription': '在動手前，權衡 2-3 種方案的利弊並給出推薦。',
   'chat.commandAutocomplete.command.btwDescription': '在臨時子工作階段中提問，不打斷目前對話',
@@ -2780,6 +2794,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.toast.copied': '已複製到剪貼簿',
   'chat.messageBody.actions.savingImage': '正在儲存圖片...',
   'chat.messageBody.actions.saveAsImage': '儲存為圖片',
+  'chat.messageBody.actions.copyAsImage': '複製為圖片',
+  'chat.messageBody.actions.saveAndCopyAsImage': '儲存並複製圖片',
   'chat.messageSelection.action': '選取訊息',
   'chat.messageSelection.count': '已選 {count} 則',
   'chat.messageSelection.empty': '未選取任何內容',
@@ -2787,6 +2803,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageSelection.copyMarkdown': '複製 Markdown',
   'chat.messageSelection.copyMarkdownShort': 'Markdown',
   'chat.messageSelection.saveImage': '儲存圖片',
+  'chat.messageSelection.copyImage': '複製圖片',
+  'chat.messageSelection.saveAndCopyImage': '儲存並複製圖片',
   'chat.messageSelection.saveImageShort': '圖片',
   'chat.messageSelection.selectPrompt': '選取提示',
   'chat.messageSelection.selectAnswer': '選取回答',
@@ -2819,6 +2837,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.toast.savePlanFailed': '儲存計畫失敗',
   'chat.messageBody.toast.planSaved': '計畫已儲存',
   'chat.messageBody.toast.imageSaved': '圖片已儲存',
+  'chat.messageBody.toast.imageCopied': '圖片已複製',
+  'chat.messageBody.toast.imageSavedAndCopied': '圖片已儲存並複製',
+  'chat.messageBody.toast.imageCopyFailed': '無法將圖片複製到剪貼簿',
+  'chat.messageBody.toast.imageSavedCopyFailed': '圖片已儲存，但複製到剪貼簿失敗',
   'chat.messageBody.toast.generateImageFailed': '生成圖片失敗',
   'chat.chatInput.actions.commands': '命令',
   'chat.chatInput.actions.attachFiles': '附加檔案',
@@ -2834,6 +2856,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '規劃、建構或提問。@ 提及，$ 技能，/ 命令',
   'chat.chatInput.placeholder.chatCompact': '規劃、建構或提問',
   'chat.chatInput.placeholder.selectSession': '選擇或建立會話以開始聊天',
+  'voice.chat.mode': '語音對話',
+  'voice.chat.starting': '正在啟動…',
+  'voice.chat.speaking': '你正在說話',
+  'voice.chat.reading': '代理正在說話',
+  'voice.chat.working': '代理正在工作',
+  'voice.chat.failed': '音訊錯誤，請重試。',
+  'voice.chat.paused': '麥克風已關閉',
+  'voice.chat.listening': '正在聆聽 · 自動傳送',
+  'voice.chat.stop': '停止代理',
+  'voice.chat.mute': '靜音',
+  'voice.chat.resume': '繼續',
+  'voice.chat.end': '結束',
+  'voice.chat.switchHere': '在這裡交談',
   'chat.dictation.start': '開始語音輸入',
   'chat.dictation.overlayAria': '語音輸入',
   'chat.dictation.downloadingModel': '正在下載語音模型...',
@@ -3987,6 +4022,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': '一律允許',
   'chat.permissionCard.alwaysAllowPatterns': '一律：{patterns}',
   'chat.permissionCard.deny': '拒絕',
+  'chat.permissionCard.denyReasonPlaceholder': '告訴 Agent 該怎麼做（選填）',
   'chat.permissionCard.replaceAll': '取代所有符合項目',
   'chat.compaction.running': '正在壓縮對話',
   'chat.compaction.completed': '對話已壓縮',

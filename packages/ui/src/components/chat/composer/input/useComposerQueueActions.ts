@@ -14,6 +14,7 @@ import type { useComposerDraftText } from './useComposerDraftText';
 import type { useComposerDraftHistory } from './useComposerDraftHistory';
 import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import type { useComposerLargePasteState } from './useComposerLargePasteState';
+import type { MobileComposerShell } from '../state/useMobileComposerShell';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import React from 'react';
 import { useUIStore } from '@/stores/useUIStore';
@@ -73,12 +74,13 @@ type Dependencies = {
     mentionAttachments: Pick<ReturnType<typeof useComposerMentionAttachments>, 'sanitizeAttachmentsForSend' | 'prepareReadOnSendMentions' | 'mentionableAgents' | 'extractInlineFileMentions'>;
     referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'setLinkedReferencesFor' | 'updateLinkedReferencesFor' | 'updateLinkedReferences'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile'>;
+    mobileShell: { mobileShell: Pick<MobileComposerShell, 'holdSend'> };
 };
 
 export function useComposerQueueActions({
     inlineContext, attachmentWork, largePasteState, i18n, draftText, draftHistory, editorState, sendHandlers, sendAvailability,
     sessionScope, queueState, language, selection, mentionAttachments, referenceDrafts,
-    preferences,
+    preferences, mobileShell: mobile,
 }: Dependencies) {
     const { isMobileCommentOpen, hasDrafts, attachmentsToSend, inlineDraftTarget, consumeDrafts } = inlineContext;
     const { waitForPendingAttachments } = attachmentWork;
@@ -105,6 +107,7 @@ export function useComposerQueueActions({
     } = mentionAttachments;
     const { setLinkedReferencesFor, updateLinkedReferencesFor, updateLinkedReferences } = referenceDrafts;
     const { isMobile } = preferences;
+    const { holdSend } = mobile.mobileShell;
 
     const handleQueueMessage = React.useCallback(async (startedInDraft?: string | null) => {
         if (isChatActionUnavailable() || isMobileCommentOpen()) return;
@@ -112,7 +115,10 @@ export function useComposerQueueActions({
         if (startedInDraft !== undefined && startedInDraft !== draftKey) return;
         if (largeTextPasteOffer) return;
         const pendingPartsAtStart = useInputStore.getState().getPendingSyntheticParts(mailboxTarget) ?? [];
-        const input = await composerRef.current?.waitForPendingInput();
+        const editor = composerRef.current;
+        if (isMobile && editor) holdSend(true);
+        const input = await editor?.waitForPendingInput();
+        if (isMobile && editor) holdSend(false);
         if (input === 'gone') return;
         if (input === 'read') {
             void handleQueueMessageRef.current(draftKey);
@@ -182,7 +188,7 @@ export function useComposerQueueActions({
         } catch (error) {
             if (!isQueueRuntime()) return;
             if (!(error instanceof AttachmentPathSaveError)) throw error;
-            toast.error(t('chat.chatInput.toast.textModelImageSaveFailed', { files: error.filenames.join(', ') }));
+            toast.error(t(error.toastKey, { files: error.filenames.join(', ') }));
             return;
         }
         if (!isQueueRuntime()) return;
@@ -274,7 +280,7 @@ export function useComposerQueueActions({
         void resumeAfterQueue().catch(console.warn);
         recordLinkedReferences(queueSessionId, queueTarget.directory, linkedToQueue);
         if (currentSessionId) actionsNote?.commit(currentSessionId);
-    }, [getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, attachmentsToSend, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, mentionableAgents, availableSkills, consumePendingSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, clearAttachedFiles, chatDraftIdentity, setLinkedReferencesFor, updateLinkedReferencesFor, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, t, readSessionMentionsBeforeSend, sessionMentionsIn, referenceLinksIn, restoreDraft, clearDraft, waitForPendingAttachments, largeTextPasteOffer, projectActionsRef, handleSubmitRef, handleQueueMessageRef, sendHeldByMissingFolderRef, composerRef]);
+    }, [getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, attachmentsToSend, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, mentionableAgents, availableSkills, consumePendingSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, clearAttachedFiles, chatDraftIdentity, setLinkedReferencesFor, updateLinkedReferencesFor, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, t, readSessionMentionsBeforeSend, sessionMentionsIn, referenceLinksIn, restoreDraft, clearDraft, waitForPendingAttachments, largeTextPasteOffer, projectActionsRef, handleSubmitRef, handleQueueMessageRef, sendHeldByMissingFolderRef, composerRef, holdSend]);
 
     const restoreQueuedContext = React.useCallback((
         context: readonly QueuedContextPart[],

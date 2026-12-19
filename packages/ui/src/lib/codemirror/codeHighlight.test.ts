@@ -4,7 +4,7 @@ import { codeToTokens } from '@pierre/highlights';
 
 import { getCodeTokenTheme } from '@/lib/shiki/appThemeRegistry';
 import { themes } from '@/lib/theme/themes';
-import { loadHighlights } from '@/components/chat/markdown/highlightsEngine';
+import { MAX_HIGHLIGHTED_LINE_LENGTH, loadHighlights } from '@/components/chat/markdown/highlightsEngine';
 
 const dom = new Window();
 Object.assign(globalThis, {
@@ -70,4 +70,21 @@ test('incremental colors match a full pass after typing and multi-range edits', 
 
   view.dispatch({ changes: [{ from: 0, to: 3 }, { from: view.state.doc.length, insert: '// end\nconst c = `t`;' }] });
   expect(paintedColors(view)).toEqual(expectedColors(view.state.doc.toString()));
+});
+
+test('a line at the highlight limit keeps its text but loses syntax colors, shorter lines keep theirs', async () => {
+  const longLine = `const x = "${'a'.repeat(MAX_HIGHLIGHTED_LINE_LENGTH - 13)}";`;
+  const view = new EditorView({
+    doc: `const a = 1;\n${longLine}`,
+    extensions: [codeHighlightExtension({ language: 'typescript', theme })],
+    parent: document.body,
+  });
+  views.push(view);
+  await loadHighlights();
+  jest.advanceTimersByTime(20);
+
+  const [short, long] = paintedColors(view);
+  expect(short).toEqual(expectedColors('const a = 1;')[0]);
+  expect(long).toHaveLength(MAX_HIGHLIGHTED_LINE_LENGTH);
+  expect(new Set(long).size).toBe(1);
 });

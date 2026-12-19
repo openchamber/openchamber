@@ -208,7 +208,6 @@ describe('shared-service', () => {
 
   it('keeps the existing managed process running if connecting to the shared service fails', async () => {
     const close = vi.fn(async () => {});
-    const killProcessOnPort = vi.fn();
     const connector = createSharedOpenCodeServiceConnector({
       readSettings: () => ({ useGlobalOpenCodeService: true }),
       resolveBinary: () => null,
@@ -233,7 +232,6 @@ describe('shared-service', () => {
       setOpenCodePort: vi.fn(),
       recordDiagnostic: vi.fn(),
       syncToHmrState: vi.fn(),
-      killProcessOnPort,
       waitForPortRelease: vi.fn(async () => true),
       setupProxy: vi.fn(),
       ensureOpenCodeApiPrefix: vi.fn(),
@@ -241,7 +239,6 @@ describe('shared-service', () => {
     }, { stopManaged: true })).rejects.toThrow();
 
     expect(close).not.toHaveBeenCalled();
-    expect(killProcessOnPort).not.toHaveBeenCalled();
     expect(state.isOpenCodeReady).toBe(true);
     expect(state.isExternalOpenCode).toBe(false);
     expect(state.openCodeProcess).not.toBeNull();
@@ -251,7 +248,6 @@ describe('shared-service', () => {
     const close = vi.fn(async () => {}).mockRejectedValueOnce(new Error('managed stop incomplete'));
     const setOpenCodePort = vi.fn();
     const setAuthPassword = vi.fn(() => 'pw');
-    const killProcessOnPort = vi.fn();
     const waitForPortRelease = vi.fn(async () => true);
     const setupProxy = vi.fn();
     const ensureOpenCodeApiPrefix = vi.fn();
@@ -290,7 +286,6 @@ describe('shared-service', () => {
       setOpenCodePort,
       recordDiagnostic,
       syncToHmrState,
-      killProcessOnPort,
       waitForPortRelease,
       setupProxy,
       ensureOpenCodeApiPrefix,
@@ -303,7 +298,6 @@ describe('shared-service', () => {
 
     await attachSharedService(connector, target, { stopManaged: true });
     expect(close).toHaveBeenCalledTimes(2);
-    expect(killProcessOnPort).toHaveBeenCalledWith(4096);
     expect(setAuthPassword).toHaveBeenCalledWith('pw', 'shared-service');
     expect(setOpenCodePort).toHaveBeenCalledWith(49374);
     expect(state.openCodeBaseUrl).toBe('http://127.0.0.1:49374');

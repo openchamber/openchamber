@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
-  doesReviewedFingerprintMatch,
+  isReviewedFile,
   type ReviewedFileFingerprint,
 } from '@/lib/reviewedFiles';
 import {
+  readReviewedFile,
   selectReviewedFilesForScope,
   useReviewedFilesStore,
 } from '@/stores/useReviewedFilesStore';
@@ -12,6 +13,7 @@ import {
 export interface ReviewedFilesLane {
   scopeKey: string | null;
   fingerprints: ReadonlyMap<string, ReviewedFileFingerprint>;
+  legacyPaths?: ReadonlyMap<string, string>;
 }
 
 export function useReviewedFilesSubscription({
@@ -38,15 +40,15 @@ export function useReviewedFilesSubscription({
     const store = useReviewedFilesStore.getState();
     const invalidated: string[] = [];
     if (primary.scopeKey) {
-      invalidated.push(...store.reconcileScope(primary.scopeKey, primary.fingerprints, { pruneMissing }));
+      invalidated.push(...store.reconcileScope(primary.scopeKey, primary.fingerprints, { pruneMissing, legacyPaths: primary.legacyPaths }));
     }
     if (secondary?.scopeKey) {
-      invalidated.push(...store.reconcileScope(secondary.scopeKey, secondary.fingerprints, { pruneMissing }));
+      invalidated.push(...store.reconcileScope(secondary.scopeKey, secondary.fingerprints, { pruneMissing, legacyPaths: secondary.legacyPaths }));
     }
     if (invalidated.length > 0) {
       onAutoUnreviewedRef.current?.([...new Set(invalidated)]);
     }
-  }, [primary.fingerprints, primary.scopeKey, pruneMissing, ready, secondary?.fingerprints, secondary?.scopeKey]);
+  }, [primary.fingerprints, primary.legacyPaths, primary.scopeKey, pruneMissing, ready, secondary?.fingerprints, secondary?.legacyPaths, secondary?.scopeKey]);
 
   const reviewedPaths = useMemo(() => {
     const next = new Set<string>();
@@ -57,12 +59,10 @@ export function useReviewedFilesSubscription({
     for (const path of allPaths) {
       const pCurrent = primary.fingerprints.get(path);
       const sCurrent = secondary?.fingerprints.get(path);
-      const pOk = !pCurrent || (
-        primaryStored[path] !== undefined && doesReviewedFingerprintMatch(primaryStored[path], pCurrent)
-      );
-      const sOk = !sCurrent || (
-        secondaryStored[path] !== undefined && doesReviewedFingerprintMatch(secondaryStored[path], sCurrent)
-      );
+      const pStored = readReviewedFile(primaryStored, path);
+      const sStored = readReviewedFile(secondaryStored, path);
+      const pOk = !pCurrent || (pStored !== undefined && isReviewedFile(path, pStored, pCurrent));
+      const sOk = !sCurrent || (sStored !== undefined && isReviewedFile(path, sStored, sCurrent));
       if ((pCurrent || sCurrent) && pOk && sOk) {
         next.add(path);
       }
@@ -122,8 +122,8 @@ export function useReviewedFilesLanes(lanes: ReadonlyArray<ReviewedFilesLane & {
     if (!lane.ready) return NONE_REVIEWED;
     const reviewed = new Set<string>();
     for (const [path, current] of lane.fingerprints) {
-      const kept = stored[index]?.[path];
-      if (kept !== undefined && doesReviewedFingerprintMatch(kept, current)) reviewed.add(path);
+      const kept = readReviewedFile(stored[index], path);
+      if (kept !== undefined && isReviewedFile(path, kept, current)) reviewed.add(path);
     }
     return reviewed;
   }), [lanes, stored]);

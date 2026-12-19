@@ -99,7 +99,7 @@ function cycleFavoriteModel(delta: number): boolean | void {
     selection.pickSessionModel(sessionId, next.providerID, next.modelID);
   }
   state.addRecentModel(next.providerID, next.modelID);
-  state.setLastSelectedModel(next.providerID, next.modelID);
+  state.setLastSelectedModel(next.providerID, next.modelID, config.activeDirectoryKey);
   // The footer's dropdowns count a pick so the next prompt carries it; a shortcut's pick must too,
   // or the prompt keeps the session's previous model while the footer shows the new one.
   markOutsideComposerPick(sessionId);

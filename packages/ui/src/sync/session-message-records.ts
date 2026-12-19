@@ -6,6 +6,7 @@ import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface"
 import { subscribeDirectorySessionMessages, type DirectoryStore } from "./child-store"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { Binary } from "./binary"
+import { isPartAppend } from "./part-appends"
 import { messagesBefore } from "./message-ordering"
 import type { State } from "./types"
 import { EMPTY_PARTS, EMPTY_MESSAGES } from "./sync-empty-values"
@@ -138,6 +139,7 @@ const readTaskSessionId = (part: Part | undefined): string | undefined => {
 }
 
 const hasTaskSessionIdentityChange = (previous: Part[], current: Part[] | undefined): boolean => {
+  if (previous === current || (current && isPartAppend(previous, current))) return false
   let previousTaskCount = 0
   for (const part of previous) {
     if (!isTaskToolPart(part)) continue

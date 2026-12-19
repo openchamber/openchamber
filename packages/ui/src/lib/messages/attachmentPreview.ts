@@ -1,5 +1,6 @@
 import { getLanguageFromExtension } from '@/lib/toolHelpers';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
+import { findAttachmentCitationRanges } from '@/components/chat/attachmentCitations';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { normalizeDroppedPath } from '@/components/chat/composer/attachments/filePaths';
 import type { ToolPopupContent } from '@/components/chat/message/types';
@@ -85,11 +86,19 @@ export type AttachmentOpenTarget =
     | { kind: 'popup'; popup: ToolPopupContent }
     | { kind: 'file'; path: string };
 
-const imageGalleryOf = (files: readonly AttachmentFile[]) => files.flatMap((part) => (
-    part.url && part.mime?.startsWith('image/') && !isFileUrl(part.url)
-        ? [{ url: part.url, blob: part.inlineImage, mimeType: part.mime, filename: attachmentDisplayName(part.filename) }]
-        : []
+const isGalleryImage = (part: AttachmentFile): part is AttachmentFile & { url: string } => (
+    Boolean(part.url && part.mime?.startsWith('image/') && !isFileUrl(part.url))
+);
+
+const imageGalleryOf = (files: readonly AttachmentFile[]) => files.filter(isGalleryImage).map((part) => (
+    { url: part.url, blob: part.inlineImage, mimeType: part.mime, filename: attachmentDisplayName(part.filename) }
 ));
+
+const galleryIndexOf = (file: AttachmentFile, files: readonly AttachmentFile[]): number => {
+    const position = files.indexOf(file);
+    if (position >= 0 && isGalleryImage(file)) return files.slice(0, position).filter(isGalleryImage).length;
+    return Math.max(0, imageGalleryOf(files).findIndex((entry) => entry.url === file.url));
+};
 
 export const resolveAttachmentOpenTarget = (
     file: AttachmentFile | undefined,
@@ -121,7 +130,7 @@ export const resolveAttachmentOpenTarget = (
                     mimeType: mime,
                     filename,
                     gallery,
-                    index: Math.max(0, gallery.findIndex((entry) => entry.url === file.url)),
+                    index: galleryIndexOf(file, files),
                 },
             },
         };
@@ -169,3 +178,19 @@ export const collectOpenableAttachmentNames = (files: readonly AttachmentFile[])
 export const isOpenableAttachmentName = (openable: ReadonlySet<string>, filename: string): boolean => (
     openable.has(filenameKey(filename))
 );
+
+export const attachmentCitationsOutsideCode = (
+    text: string, filenames: string[], code: ReadonlyArray<readonly [number, number]>,
+): Map<string, boolean[]> => {
+    const citations = new Map<string, boolean[]>();
+    let codeIndex = 0;
+    for (const { start, end } of findAttachmentCitationRanges(text, filenames)) {
+        while (codeIndex < code.length && code[codeIndex][1] <= start) codeIndex++;
+        const name = filenameKey(text.slice(start + 1, end - 1));
+        const outsideCode = codeIndex === code.length || end <= code[codeIndex][0];
+        const occurrences = citations.get(name);
+        if (occurrences) occurrences.push(outsideCode);
+        else citations.set(name, [outsideCode]);
+    }
+    return citations;
+};

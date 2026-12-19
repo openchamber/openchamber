@@ -4,13 +4,15 @@ import { turnHeaderCanStick } from '../lib/turns/stickyPrompt';
 import { getLiveFinalMessage, getTurnsWithLaterAssistant } from '../lib/turns/liveActivity';
 import type { ChatMessageEntry } from '../lib/turns/types';
 import { useTurnRecords } from '../hooks/useTurnRecords';
-import { buildHistoryEntries, findFirstVisibleMessageId } from '../lib/turns/timelineEntries';
+import { buildHistoryEntries, findFirstVisibleMessageId, wakeReplierOf } from '../lib/turns/timelineEntries';
 import { useLiveRowEntry } from './useLiveRowEntry';
 import { isTurnHeld, useSupersededTurns } from './useSupersededTurns';
 import { withAllStepsOpen } from '../lib/turns/stepExpansion';
 import { buildTimelineRows } from '../lib/turns/timelineRows';
 import { streamPerfCount, streamPerfMeasure } from '@/stores/utils/streamDebug';
 import { useUIStore } from '@/stores/useUIStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 import { EMPTY_STATIC_ENTRY_MESSAGES, EMPTY_UNGROUPED_MESSAGE_IDS } from './emptyCollections';
 import type { RenderEntry, RenderRow } from './types';
 
@@ -77,6 +79,8 @@ export const useTimelineRows = (
     const trailingEntryFirstMessage = trailingStreamingEntry
         ? (trailingStreamingEntry.kind === 'turn' ? trailingStreamingEntry.turn.userMessage : trailingStreamingEntry.message)
         : undefined;
+    const sessionPromptsAreOwn = useGlobalSessionsStore((state) => isOperatorChildSession(state.entityById.get(sessionKey)));
+    const trailingWakeReplier = trailingStreamingEntry?.kind === 'turn' ? wakeReplierOf(trailingStreamingEntry.turn, sessionPromptsAreOwn) : undefined;
     const trailingTurnAwaitsAnswer = sessionIsWorking === true && streamingTurn !== undefined && streamingTurn.turnId === projection.lastTurnId
         && !getLiveFinalMessage(streamingTurn.assistantMessages);
     const previousHistoryEntriesRef = React.useRef<RenderEntry[]>([]);
@@ -91,10 +95,12 @@ export const useTimelineRows = (
             hasStreamingTurn,
             trailingEntryFirstMessage,
             trailingTurnAwaitsAnswer,
+            trailingWakeReplier,
+            sessionPromptsAreOwn,
         }, previousHistoryEntriesRef.current);
         previousHistoryEntriesRef.current = entries;
         return entries;
-    }), [hasStreamingTurn, projection.lastTurnId, staticEntryMessages, staticEntryUngroupedIds, staticTurns, trailingEntryFirstMessage, trailingTurnAwaitsAnswer, turnsWithLaterAssistant]);
+    }), [hasStreamingTurn, projection.lastTurnId, sessionPromptsAreOwn, staticEntryMessages, staticEntryUngroupedIds, staticTurns, trailingEntryFirstMessage, trailingTurnAwaitsAnswer, trailingWakeReplier, turnsWithLaterAssistant]);
 
     const liveRowEntry = useLiveRowEntry(trailingStreamingEntry, { enabled: true, directory, showTurnChangedFiles });
 

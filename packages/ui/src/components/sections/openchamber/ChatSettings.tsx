@@ -1,6 +1,5 @@
 import React from 'react';
 
-import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
 import {
@@ -11,7 +10,6 @@ import {
   SettingsControlGroup,
   SettingsRadioGroup,
   SettingsRadioOption,
-  SettingsStackedField,
   SettingsNewBadge,
   SETTINGS_NUMBER_INPUT_CLASS,
   SETTINGS_NUMBER_STEPPER_ROW_CLASS,
@@ -32,10 +30,12 @@ import { updateDesktopSettings } from '@/lib/persistence';
 import { useInputHistoryStore } from '@/stores/useInputHistoryStore';
 import { useMessageQueueStore, type FollowUpBehavior } from '@/stores/messageQueueStore';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
-import { DEFAULT_SELECTION_APPROVAL_TEXT, useUIStore, type ChatWidth, type DocumentAttachBehavior, type LargeTextPasteBehavior } from '@/stores/useUIStore';
+import { useUIStore, type ChatWidth, type DocumentAttachBehavior, type LargeTextPasteBehavior } from '@/stores/useUIStore';
+import { ChatImageSettingsSection } from './ChatImageSettings';
 
 import { MessageSearchSettings } from './MessageSearchSettings';
-import { SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
+import { SelectionQuickRepliesField } from './SelectionQuickRepliesField';
+import { SessionGoalAuditTimeoutField, SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
 import { chatSettingsTabAnchors, useChatSettingsTabStore, type ChatSettingsTab } from './chatSettingsTabs';
 
 type ChipOption<T extends string> = { id: T; labelKey: I18nKey };
@@ -95,30 +95,6 @@ const NESTED_OPTION_CLASS = 'ps-6';
 const useChipOptions = <T extends string>(options: ChipOption<T>[]) => {
   const { t } = useI18n();
   return React.useMemo(() => options.map((option) => ({ value: option.id, label: t(option.labelKey) })), [options, t]);
-};
-
-const SelectionApprovalField: React.FC = () => {
-  const { t } = useI18n();
-  const selectionApprovalText = useUIStore((state) => state.selectionApprovalText);
-  const setSelectionApprovalText = useUIStore((state) => state.setSelectionApprovalText);
-
-  return (
-    <SettingsStackedField
-      className="pt-3"
-      label={t('settings.openchamber.visual.field.selectionApprovalText')}
-      info={t('settings.openchamber.visual.field.selectionApprovalTextInfo')}
-      settingsItem="chat.selection-approval-text"
-    >
-      <Input
-        value={selectionApprovalText}
-        placeholder={DEFAULT_SELECTION_APPROVAL_TEXT}
-        maxLength={1000}
-        onChange={(event) => setSelectionApprovalText(event.target.value)}
-        aria-label={t('settings.openchamber.visual.field.selectionApprovalText')}
-        dir="auto"
-      />
-    </SettingsStackedField>
-  );
 };
 
 const MessagesTab: React.FC = () => {
@@ -312,7 +288,6 @@ const MessagesTab: React.FC = () => {
             info={t('settings.openchamber.visual.field.showSplitAssistantMessageActionsTooltip')}
             settingsItem="chat.inline-assistant-actions"
           />
-          <SelectionApprovalField />
         </div>
       </SettingsSection>
 
@@ -378,6 +353,8 @@ const MessagesTab: React.FC = () => {
         </div>
       </SettingsSection>
 
+      <ChatImageSettingsSection />
+
       {isVSCode ? null : <MessageSearchSettings />}
     </>
   );
@@ -400,8 +377,8 @@ const ComposerTab: React.FC = () => {
   const setDocumentAttachBehavior = useUIStore((state) => state.setDocumentAttachBehavior);
   const allowPromptingSubagentSessions = useUIStore((state) => state.allowPromptingSubagentSessions);
   const setAllowPromptingSubagentSessions = useUIStore((state) => state.setAllowPromptingSubagentSessions);
-  const savePastedImagesAsFiles = useUIStore((state) => state.savePastedImagesAsFiles);
-  const setSavePastedImagesAsFiles = useUIStore((state) => state.setSavePastedImagesAsFiles);
+  const attachmentSaveMode = useUIStore((state) => state.attachmentSaveMode);
+  const setAttachmentSaveMode = useUIStore((state) => state.setAttachmentSaveMode);
   const snippetPickerEnabled = useUIStore((state) => state.snippetPickerEnabled);
   const setSnippetPickerEnabled = useUIStore((state) => state.setSnippetPickerEnabled);
   const keepModelOnAgentSwitch = useUIStore((state) => state.keepModelOnAgentSwitch);
@@ -442,6 +419,7 @@ const ComposerTab: React.FC = () => {
   return (
     <>
       <SettingsSection title={t('settings.layout.chat.section.sending')} settingsItem="chat.composer" contentClassName="space-y-5">
+        <SelectionQuickRepliesField />
         <div>
           {isMobile ? null : (
             <SettingsFieldRow
@@ -528,6 +506,22 @@ const ComposerTab: React.FC = () => {
             ))}
           </SettingsRadioGroup>
         </SettingsControlGroup>
+        <SettingsControlGroup
+          title={t('settings.openchamber.visual.field.attachmentSaveMode')}
+          settingsItem="chat.attachment-save-mode"
+        >
+          <SettingsRadioGroup aria-label={t('settings.openchamber.visual.field.attachmentSaveMode')}>
+            {(['none', 'pasted-images', 'all'] as const).map((mode) => (
+              <SettingsRadioOption
+                key={mode}
+                selected={attachmentSaveMode === mode}
+                onSelect={() => setAttachmentSaveMode(mode)}
+                label={t(`settings.openchamber.visual.field.attachmentSaveMode.${mode}`)}
+                description={mode === 'all' ? t('settings.openchamber.visual.field.saveAllAttachmentsAsFilesInfo') : undefined}
+              />
+            ))}
+          </SettingsRadioGroup>
+        </SettingsControlGroup>
         <div className={SETTINGS_OPTION_STACK_CLASS}>
           <SettingsCheckboxRow
             checked={allowPromptingSubagentSessions}
@@ -535,14 +529,6 @@ const ComposerTab: React.FC = () => {
             label={t('settings.openchamber.visual.field.allowPromptingSubagentSessions')}
             ariaLabel={t('settings.openchamber.visual.field.allowPromptingSubagentSessionsAria')}
             settingsItem="chat.subagent-read-only-banner"
-          />
-          <SettingsCheckboxRow
-            checked={savePastedImagesAsFiles}
-            onChange={setSavePastedImagesAsFiles}
-            label={t('settings.openchamber.visual.field.savePastedImagesAsFiles')}
-            ariaLabel={t('settings.openchamber.visual.field.savePastedImagesAsFiles')}
-            info={t('settings.openchamber.visual.field.savePastedImagesAsFilesInfo')}
-            settingsItem="chat.save-pasted-images"
           />
           <SettingsCheckboxRow
             checked={snippetPickerEnabled}
@@ -704,6 +690,7 @@ const AssistanceTab: React.FC = () => {
           <div>
             <SessionGoalCheckerField disabled={!sessionGoalEnabled} />
             <SessionGoalMaxTurnsField disabled={!sessionGoalEnabled} />
+            <SessionGoalAuditTimeoutField disabled={!sessionGoalEnabled} />
             <SettingsFieldRow
               label={(
                 <SettingsCheckboxRow

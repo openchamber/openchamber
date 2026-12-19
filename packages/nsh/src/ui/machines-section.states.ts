@@ -7,7 +7,7 @@ import type { Machine } from "@/lib/locations/nodes-api";
 export const machine: Machine = {
   id: "desk", serverId: "desk-server", name: "Робоча станція — основний компʼютер", source: "password",
   linked: true, removal: null, routes: [], auto: true, addedAt: "2026-01-01T00:00:00Z", lastSeenAt: null,
-  last: null, reach: "online", route: null, error: null, errorCode: null, slots: null, projects: [], satellite: [], checkedAt: null,
+  last: null, reach: "online", route: null, error: null, errorCode: null, slots: null, projects: [], satellite: [], agents: true, checkedAt: null,
 };
 
 export const account: AccountSummary = {

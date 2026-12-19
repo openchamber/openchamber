@@ -14,31 +14,32 @@ type ConfirmRequest = {
 export function useConfirmDialog() {
   const { t } = useI18n();
   const [request, setRequest] = React.useState<ConfirmRequest | null>(null);
-  const pending = React.useRef<((choice: boolean) => void) | null>(null);
+  const pending = React.useRef<((choice: boolean | null) => void) | null>(null);
 
   React.useEffect(() => () => {
     const resolve = pending.current;
     pending.current = null;
-    resolve?.(false);
+    resolve?.(null);
   }, []);
 
-  const settle = React.useCallback((choice: boolean) => {
+  const settle = React.useCallback((choice: boolean | null) => {
     const resolve = pending.current;
     pending.current = null;
     setRequest(null);
     resolve?.(choice);
   }, []);
 
-  const confirm = React.useCallback((next: ConfirmRequest): Promise<boolean> => {
-    pending.current?.(false);
+  const choose = React.useCallback((next: ConfirmRequest): Promise<boolean | null> => {
+    pending.current?.(null);
     return new Promise((resolve) => {
       pending.current = resolve;
       setRequest(next);
     });
   }, []);
+  const confirm = React.useCallback(async (next: ConfirmRequest) => await choose(next) === true, [choose]);
 
   const dialog = (
-    <Dialog open={request !== null} onOpenChange={(open) => { if (!open) settle(false); }}>
+    <Dialog open={request !== null} onOpenChange={(open) => { if (!open) settle(null); }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{request?.title}</DialogTitle>
@@ -52,5 +53,5 @@ export function useConfirmDialog() {
     </Dialog>
   );
 
-  return { confirm, dialog };
+  return { confirm, choose, dialog };
 }

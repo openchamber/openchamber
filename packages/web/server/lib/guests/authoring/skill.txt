@@ -100,9 +100,11 @@ Limits the package fails on:
 | `@` rows | 20, title and subtitle up to 120 |
 | `providerLogos` | 256, each file up to 1 MB |
 
-Everything a page touches goes through `capabilities` (`prompt`, `sessions`, `files`, `model`, `shells`, `knowledge`) or `origins` (https origins it may fetch), and `urlSchemes` (app schemes like `slack` that `host.openUrl` may open). `sessionControl`, `instructions`, `marks`, `skills`, `opencodePlugin`, `sessionEvents` and `service` need nothing there: declaring them is the request. The user approves all of it once, and an update that asks for more asks again.
+Everything a page touches goes through `capabilities` (`prompt`, `sessions`, `files`, `model`, `shells`, `knowledge`, `workflows`) or `origins` (https origins it may fetch), and `urlSchemes` (app schemes like `slack` that `host.openUrl` may open). `sessionControl`, `instructions`, `marks`, `skills`, `opencodePlugin`, `sessionEvents` and `service` need nothing there: declaring them is the request. The user approves all of it once, and an update that asks for more asks again.
 
 `knowledge` grants read-only access to plans and todos for every project the user has added, including personal plans. Page through `listKnowledge(projectId, { plansOffset, todosOffset })` using `plansTotal` and `todosTotal`. Treat `complete: false` as partial and watch `onKnowledge` for changes to the first page while paging. Use `openKnowledgePlan` for a specific plan in the open project or `openSurface('notes', { tab: 'plans' })` for the tab alone. Mini Chat supports reads and refuses `openKnowledgePlan`.
+
+`workflows` lets a local extension frame, including a block in chat, list or watch a known session's run summaries on the connected server and open a run in the current project. Paired-machine extensions receive `UNSUPPORTED`. `listWorkflowRuns(sessionId, { runsOffset })` returns up to 100 runs, starting with the newest page. Check `runsTotal`, per-run `agentsTotal`, and `complete`. The phone opens the Workflows tab; Mini Chat only supports reads. Scripts, prompts, logs, results, questions, agent answers, and run controls stay private.
 
 ## Recipes
 
@@ -167,7 +169,7 @@ http.createServer((req, res) => {
 - List programs it runs in `service.permissions.exec`, so the approval dialog names them.
 - It gets no keys from the user's environment. Secrets come from `readSettings()`.
 
-`host` gives: `sessions.start({ prompt, title, directory })`, `sessions.send`, `sessions.retry`, `sessions.status`, `sessions.lastReply`, `sessions.stop` (with `sessionControl`), `sessions.answerPermission`, `sessions.answerForm` (with `sessionControl.answers`), `setInstructions(directory, text)`, `setMark(target, mark)` (with `marks`), `emit(topic, data)`, `readSettings()`, `needsConfiguration(message)`.
+`host` gives: `sessions.start({ prompt, title, directory })`, `sessions.send`, `sessions.retry`, `sessions.status`, `sessions.lastReply`, `sessions.stop` (with `sessionControl`), `sessions.answerPermission`, `sessions.answerForm` (with `sessionControl.answers`), `setInstructions(directory, text)`, `setMark(target, mark)` (with `marks`), `notify({ title, body?, tag?, showWhenFocused? })` (with `notify`), `emit(topic, data)`, `readSettings()`, `readLocale?.()`, `needsConfiguration(message)`. The app's language reaches the service as `OPENCHAMBER_LOCALE` at start and as the `x-openchamber-locale` header on each request; a panel gets it from `host.onLocale?.(listener)`.
 
 Bundle with `--node`: the host runs the file directly and `node_modules` does not ship.
 
@@ -207,7 +209,7 @@ await host.setMark({ sessionId }, null);
 
 ### OpenCode plugin
 
-For agent tools the extension should carry with it. `"opencodePlugin": "plugin"` points to a folder with `index.js` or `server.js` at its root, or a `package.json` whose `name` and `exports` lead to the entry; `main` is ignored. The entry default-exports `{ id, setup }` and imports nothing. It runs inside OpenCode with the user's full access, while the extension is on.
+For agent tools the extension should carry with it. `"opencodePlugin": "plugin"` (or `{ "entry": "plugin", "options": [...] }` to declare typed `string`, `number`, `boolean`, or `select` fields rendered in Settings → Extensions) points to a folder with `index.js` or `server.js` at its root, or a `package.json` whose `name` and `exports` lead to the entry; `main` is ignored. The entry default-exports `{ id, setup }` and imports nothing. OpenCode passes effective options on `ctx.options` and hot-reloads the plugin when they change. Frames can read or update options with `host.getOpenCodePluginOptions`, `host.setOpenCodePluginOptions`, and `host.onOpenCodePluginOptions`; services can use `host.opencodePlugin.getOptions` and `host.opencodePlugin.setOptions`. Only declared fields are accepted, and a `secret: true` field is write-only: panels and services see only its id in `secretsSet`, and the plugin reads its value on `ctx.options`. It runs inside OpenCode with the user's full access, while the extension is on.
 
 ### A provider's logo
 

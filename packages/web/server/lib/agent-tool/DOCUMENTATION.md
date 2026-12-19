@@ -2,6 +2,9 @@
 
 ## Purpose
 
+`watch.*` controls the current tool session's incoming reports. The owner is
+the actual invoking session, even if the call carries another context session.
+
 This module exposes OpenChamber to agents as typed OpenCode custom tools. There
 are two, because controlling sessions and driving a page are separate intents
 the user can want independently:
@@ -14,6 +17,16 @@ the user can want independently:
   it uses the caller's machine. `session.list` with `mine: true` lists owned
   children on all machines unless a target is explicit. Only `session.create`
   accepts `auto`. Session actions by ID go to the machine holding that session.
+  The tool's descriptions (and the workflow tool's script description) say
+  nothing about other machines: they are static plugin text, and a computer
+  whose machines all have agents off must not advertise them. How to use
+  another machine is session guidance, given only while one allows agents
+  (`../session-knowledge/DOCUMENTATION.md`, *Other machines*).
+  `session.create`, `session.send` and `session.fork` share the dispatch
+  allowlist, including `directionId`. The control service validates the
+  calling lead and the open direction before routing the prompt. The nested
+  `lead.digest` track schema accepts `assignmentIds` for earlier work and
+  `reportIds` for citations without importing usage.
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to
@@ -196,7 +209,9 @@ the user can want independently:
   default: enabled only while `agentWorkflowToolEnabled` is `true`, and the
   workflow runtime refuses every action while it is not. How to write a script is the `script`
   input's description, read while the agent writes one, for the same reason
-  render's page rules sit on `html`.
+  render's page rules sit on `html`. With `roundPlan` or `workflow.advance`,
+  the managed callback takes the calling session ID and resolves its directory
+  itself. A context override cannot redirect a round to another owner.
 - `openchamber_workflow_answer` — `workflow.answer`, how a workflow agent
   asked for a schema answer hands it over. The `answer` input is a JSON object
   rather than JSON text in a string: as text, models escaped JSON inside JSON
@@ -255,13 +270,15 @@ both settings are `false`.
   models this cut the first request of a session by about 30% with the same or
   better use of the tools, and one provider's tool-call streaming stalled on
   their direct schemas. `openchamber_render`, `openchamber_secret`,
-  `openchamber_image`, `openchamber_workflow` and
-  `openchamber_workflow_answer` stay direct (`codemode: false`): the chat
-  draws a page, a secret card, images or a run card from the tool's own call,
-  and inside an `execute` script that call is only an entry in `execute`'s
-  list. `openchamber_report` is direct for the reason in its entry above.
+  `openchamber_image` and `openchamber_workflow` use Code Mode on hosts with
+  nested chat cards (`card-tools.ts`). Other hosts keep direct calls. A
+  script without a visible row, including a background check, is refused
+  before the callback. Only the host can mark a call as visible. The result
+  adds saved image paths or the proposed run ID to the row; no secret value
+  or command output goes into card metadata. `openchamber_workflow_answer`
+  and `openchamber_report` stay direct for the reasons in their entries above.
 - Behind Code Mode each tool also registers a namespace of its own name with
-  a one-line description (`CODE_MODE_CATALOG_LINES`). The catalog always
+  a one-line description (`toolNamespaces`). The catalog always
   lists namespaces with their descriptions but tools only within a small
   budget, and with large MCP servers connected ours showed as bare rows such
   as `openchamber_web (1 tool, none shown)`; agents asked to open a page in the
@@ -502,7 +519,7 @@ OpenCode's Plan mode reminder names `~/.opencode/plan` as the only place for
 plan files, and the Project knowledge panel does not read it. An agent asked to
 save a plan followed the reminder with its file tools and never opened the
 knowledge tool's description (#7465). So the destination sits in the tool's
-`CODE_MODE_CATALOG_LINES` entry, in view before a tool is chosen and shared by
+`toolNamespaces` catalog entry, in view before a tool is chosen and shared by
 the managed plugin and the bridge for an external OpenCode. The description
 repeats it for an agent without `execute`, which sees no catalog. The catalog
 alone was not enough: the reminder says "write them only in", and
@@ -563,6 +580,9 @@ note in place of the raw fetch error, which an agent read as a reason to ask
 again.
 
 ## Security invariants
+
+- `pool.*` uses the calling `sessionID` even when a payload supplies another
+  context. Worker claims and outcomes belong to the server execution channel.
 
 - The callback accepts same-machine requests only and requires the current
   per-child bearer token using a timing-safe comparison. Same-machine means a

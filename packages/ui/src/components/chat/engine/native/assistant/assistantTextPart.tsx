@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import type { ReasoningPart, TextPart } from '@/lib/opencode/model';
 import { isInvisibleText } from '@/lib/invisibleText';
-import { afterDelay } from '@/lib/timing/afterDelay';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 import { cn } from '@/lib/utils';
+import { GROW_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heightMotion';
 import { getStreamingThrottleText } from '../../../hooks/useStreamingTextThrottle';
 import { GeneratedJsonResultCard } from '../../../message/parts/GeneratedJsonResultCard';
 import { parseGeneratedJsonResult } from '../../../message/parts/generatedJsonResult';
@@ -21,8 +22,6 @@ type TextPartInput = {
     end: number | undefined;
 };
 
-const REPLY_REVEAL_INTERVAL_MS = 400;
-
 const legacyText = z.string();
 
 function partText(part: TextPart | ReasoningPart): string {
@@ -34,6 +33,12 @@ function partText(part: TextPart | ReasoningPart): string {
     return value.length > text.length ? value : text;
 }
 
+const holdsSelection = (element: HTMLElement): boolean => {
+    const selection = element.ownerDocument.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return false;
+    return selection.getRangeAt(0).intersectsNode(element);
+};
+
 export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: ToolPopupContent) => void) {
     const element = el('div');
     let input: TextPartInput | undefined;
@@ -43,12 +48,69 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
     let display: string | undefined;
     let streaming = false;
     let finalized = false;
-    let lastEmitAt = 0;
     let cancelReveal: (() => void) | undefined;
     let markdown: NativeMarkdownView | undefined;
     let resultCard: IslandHandle | undefined;
     let markdownDirectory: string | undefined;
     let markdownLinks: NonNullable<NativeContext['assistant']>['guestLinks'] | null | undefined;
+    let growth: HeightMotion | null = null;
+    let growthTarget: HTMLElement | null = null;
+
+    function computeDisplay(): string | undefined {
+        if (!input) return undefined;
+        const committed = resolveAssistantDisplayText({ textContent: source, throttledTextContent: revealed, isStreaming: streaming });
+        return streaming && display !== undefined && committed.length < display.length ? display : committed;
+    }
+
+    function paintGrowing(force = false) {
+        const nextDisplay = computeDisplay();
+        if (nextDisplay === undefined || (!force && nextDisplay === display)) return;
+        const canAnimate = !prefersReducedMotion() && element.closest('[data-timeline-reveal="pending"]') === null;
+        const shown = element.isConnected && display !== undefined && !isInvisibleText(display);
+        const prevCount = markdown?.blockCount ?? 0;
+        const prevLast = markdown?.lastBlock ?? null;
+        const measureBefore = canAnimate && shown && !growth;
+        const prevLastHeight = measureBefore && prevLast ? prevLast.getBoundingClientRect().height : 0;
+        const before = measureBefore ? element.getBoundingClientRect().height : 0;
+        const shownBefore = display;
+        paint(force, nextDisplay);
+        if (!canAnimate || display === shownBefore || !element.isConnected) return;
+        const nextCount = markdown?.blockCount ?? 0;
+        const nextLast = markdown?.lastBlock ?? null;
+        if (growth) {
+            if (nextLast && nextLast !== growthTarget && nextCount > prevCount) {
+                growth.finish();
+            } else {
+                return;
+            }
+        }
+        let target: HTMLElement = element;
+        let from = before;
+        if (prevCount > 0 && nextLast && nextCount === prevCount && nextLast === prevLast) {
+            target = nextLast;
+            from = prevLastHeight;
+        } else if (prevCount > 0 && nextLast && nextCount === prevCount + 1 && nextLast !== prevLast) {
+            target = nextLast;
+            from = 0;
+        } else if (shown && before <= 0) {
+            return;
+        }
+        if (target.scrollHeight - from < 1) return;
+        growthTarget = target;
+        growth = new HeightMotion({
+            element: target,
+            from,
+            open: true,
+            durationS: GROW_DURATION_S,
+            fold: false,
+            natural: () => target.scrollHeight,
+            viewport: () => element.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
+            onRest: () => {
+                growth = null;
+                growthTarget = null;
+            },
+        });
+    }
 
     function clearTimer() {
         cancelReveal?.();
@@ -63,10 +125,10 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
         resultCard = undefined;
     }
 
-    function paint(force = false) {
+    function paint(force = false, precomputed?: string) {
         if (!input) return;
-        const committed = resolveAssistantDisplayText({ textContent: source, throttledTextContent: revealed, isStreaming: streaming });
-        const nextDisplay = streaming && display !== undefined && committed.length < display.length ? display : committed;
+        const nextDisplay = precomputed ?? computeDisplay();
+        if (nextDisplay === undefined) return;
         if (!force && nextDisplay === display) return;
         display = nextDisplay;
         if (isInvisibleText(display)) {
@@ -149,25 +211,32 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
                     clearContent();
                 }
                 revealed = getStreamingThrottleText(revealed, source, streaming && Boolean(previous) && !changedRange, false);
-                lastEmitAt = Date.now();
-                paint(true);
+                if (previous && !changedRange) paintGrowing(true);
+                else paint(true);
                 return;
             }
             if (force) paint(true);
             if (revealed === source || cancelReveal) return;
             const emit = () => {
+                const pending = cancelReveal;
                 cancelReveal = undefined;
-                lastEmitAt = Date.now();
+                pending?.();
+                if (holdsSelection(element)) {
+                    const owner = element.ownerDocument;
+                    const retry = () => { if (!holdsSelection(element)) emit(); };
+                    owner.addEventListener('selectionchange', retry);
+                    cancelReveal = () => owner.removeEventListener('selectionchange', retry);
+                    return;
+                }
                 revealed = getStreamingThrottleText(revealed, source, streaming, false);
-                paint();
+                paintGrowing();
                 context.islands.requestCommit?.();
             };
-            const shown = display !== undefined && !isInvisibleText(display);
-            const delay = shown ? REPLY_REVEAL_INTERVAL_MS - (Date.now() - lastEmitAt) : 0;
-            if (delay > 0) cancelReveal = afterDelay(delay, emit);
+            if (display !== undefined && !isInvisibleText(display)) cancelReveal = onNextFrame(emit);
             else emit();
         },
         dispose() {
+            growth?.finish();
             clearTimer();
             clearContent();
             element.remove();

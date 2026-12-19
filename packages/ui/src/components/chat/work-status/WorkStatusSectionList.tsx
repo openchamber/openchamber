@@ -12,6 +12,8 @@ import { WorkStatusPinnedSection } from './WorkStatusPinnedSection';
 import { WorkStatusContextSection } from './WorkStatusContextSection';
 import { WorkStatusExtensionSection } from './WorkStatusExtensionSection';
 import { useSessionRecordDemand } from '@/sync/use-sync';
+import { GuestMachine } from '@/lib/guests/GuestMachine';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { isExtensionSectionId, isWorkStatusSectionVisible, type WorkStatusSectionId } from './sections';
 import type { WorkStatusSectionLayout } from './useWorkStatusSectionLayout';
 
@@ -27,14 +29,14 @@ export const WorkStatusSectionList: React.FC<{
   useSessionRecordDemand(sessionId, visible && sectionVisible('contextSources'));
 
   const secondarySections = {
-    usage: <WorkStatusUsageSection visible={visible} directory={directory} />,
+    usage: <GuestMachine nodeId={nodeIdOfLocation(directory)}><WorkStatusUsageSection visible={visible} directory={directory} /></GuestMachine>,
     telemetry: <WorkStatusTelemetrySection sessionId={sessionId} directory={directory} />,
     subagents: <WorkStatusSubagentsSection sessionId={sessionId} directory={directory} />,
     tasks: <WorkStatusTasksSection sessionId={sessionId} />,
     workflows: <WorkStatusWorkflowsSection sessionId={sessionId} directory={directory} />,
     mcp: <WorkStatusMcpSection sessionId={sessionId} directory={directory} />,
     pinned: <WorkStatusPinnedSection sessionId={sessionId} directory={directory} />,
-    contextSources: <WorkStatusContextSection sessionId={sessionId} directory={directory} />,
+    contextSources: <WorkStatusContextSection sessionId={sessionId} directory={directory} visible={visible} />,
   } satisfies Record<Exclude<WorkStatusSectionId, 'session' | 'repository'>, React.ReactNode>;
 
   return (

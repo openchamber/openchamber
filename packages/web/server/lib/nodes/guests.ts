@@ -1,9 +1,16 @@
-import { GUEST_REQUEST_RESPONSE_MAX } from '@openchamber/sdk';
+import {
+  GUEST_BLOCKS_MAX, GUEST_BLOCK_ARGS_MAX, GUEST_BLOCK_ARG_NAME, GUEST_BLOCK_DESCRIPTION_MAX, GUEST_BLOCK_HEIGHT_MAX, GUEST_BLOCK_NAME,
+  GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX, isOpenChamberLocale,
+  GUEST_GENERATE_TIMEOUT_MS, GUEST_GENERATE_PROMPT_MAX, GUEST_GENERATE_SYSTEM_MAX, GUEST_GENERATE_OUTPUT_TOKENS_MAX,
+} from '@openchamber/sdk';
+import { actionsSchema, commandsSchema, guestBlockArgNamesSchema, guestMessageSchema, guestProviderLogosSchema, guestToolsSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { JsonValue } from '../event-stream/contracts.js';
+import { rebuildPublicLinks } from '../guests/links.js';
 import type { Application, ExpressFactory, Request, Response } from '../shared/http-contracts.js';
 import { NodeError } from './errors.js';
+import { startMachineGuestSession } from './guest-session.js';
 import type { NodesHost } from './host.js';
 import { NODE_ID } from './registry.js';
 import { readAnswerBytes, readAnswerText } from './transport.js';
@@ -15,28 +22,69 @@ const MAX_ICON_BYTES = 64 * 1024;
 const ICON_TIMEOUT_MS = 5_000;
 const MAX_CALL_BYTES = 2 * GUEST_REQUEST_RESPONSE_MAX;
 
-const GUEST_ID = /^[a-z][a-z0-9-]{0,63}$/;
+export const GUEST_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const CONTENT_TYPE = /^[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}$/;
 const PACKAGE_FILE = /^(?:[\w@-][\w.@-]*\/){0,16}[\w@-][\w.@-]*\.[a-z0-9]{1,8}$/i;
 
 const text = z.string().min(1).max(200);
 
+const linksSchema = z.object({
+  action: z.literal('open'),
+  keys: z.array(z.string()),
+  urls: z.object({
+    origin: z.string(),
+    identifierPattern: z.string(),
+    patterns: z.array(z.object({ path: z.string(), query: z.object({ name: z.string() }).optional() })),
+  }).nullable(),
+}).transform((links, ctx) => {
+  const rebuilt = rebuildPublicLinks(links);
+  if (rebuilt) return rebuilt;
+  ctx.addIssue({ code: 'custom', message: 'No extension declares such links' });
+  return z.NEVER;
+});
+
+const blockSchema = z.object({
+  name: z.string().regex(GUEST_BLOCK_NAME),
+  description: z.string().min(1).max(GUEST_BLOCK_DESCRIPTION_MAX),
+  args: z.array(z.string().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_BLOCK_ARGS_MAX),
+  jsonArgs: guestBlockArgNamesSchema.optional().catch(undefined),
+  entry: z.string().max(500).regex(PACKAGE_FILE),
+  height: z.number().int().positive().max(GUEST_BLOCK_HEIGHT_MAX).optional(),
+  answers: z.boolean().optional(),
+}).transform((block) => block.jsonArgs?.some((arg) => !block.args.includes(arg))
+  ? { ...block, jsonArgs: undefined }
+  : block);
+
 const guestSchema = z.object({
   id: z.string().regex(GUEST_ID),
+  storageId: z.string().min(1).max(128).optional(),
   name: text,
   icon: text,
-  entry: z.string().regex(PACKAGE_FILE),
+  entry: z.string().regex(PACKAGE_FILE).optional(),
+  backgroundEntry: z.string().max(500).regex(PACKAGE_FILE).optional().catch(undefined),
+  actions: actionsSchema.optional().catch(undefined),
+  commands: commandsSchema.optional().catch(undefined),
   entryMobile: z.literal(true).optional(),
   version: text.optional(),
   revision: z.number().optional(),
   enabled: z.boolean().optional(),
   folders: z.array(z.string().max(4_096)).max(100).optional(),
+  links: linksSchema.optional().catch(undefined),
+  tools: guestToolsSchema.optional().catch(undefined),
+  toolLinkSettings: z.record(z.string().regex(GUEST_ID), z.string().min(1).max(2_000)).optional().catch(undefined),
+  providerLogos: guestProviderLogosSchema.optional().catch(undefined),
+  blocks: z.array(blockSchema).max(GUEST_BLOCKS_MAX).optional().catch(undefined),
   capabilities: z.object({ requested: z.array(text).max(64), granted: z.array(text).max(64) }),
-});
+}).transform((guest) => (guest.entry ? guest : { ...guest, links: undefined }));
 
 const catalogSchema = z.object({ guests: z.array(z.unknown()).max(100) });
+const chatPermissionSchema = z.union([z.object({ allowed: z.boolean(), storageId: z.string().min(1).max(128) }), z.object({ allowed: z.null() })]);
 
-const fileSchema = z.object({ path: z.string().max(500).regex(PACKAGE_FILE), icon: z.literal(true).optional() });
+const fileSchema = z.object({
+  path: z.string().max(500).regex(PACKAGE_FILE),
+  icon: z.literal(true).optional(),
+  logo: z.enum(['light', 'dark']).optional(),
+});
 
 const callSchema = z.discriminatedUnion('call', [
   z.object({ call: z.literal('service'), payload: z.record(z.string(), z.json()) }),
@@ -93,13 +141,30 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
     })().catch((error) => fail(res, error instanceof Error ? error : new Error(String(error))));
   };
 
-  app.get(ROUTE, withMachine(async ({ res, host, nodeId }) => {
+  const catalogOf = async (host: NodesHost, nodeId: string) => {
     const answer = await host.request(nodeId, { path: '/api/guests', headers: { accept: 'application/json' }, timeoutMs: TIMEOUT_MS });
     const body = await readAnswerText(answer.body, MAX_CALL_BYTES);
     if (answer.status !== 200) throw new NodeError('node_unreachable', `The machine answered its extension list with ${answer.status}`);
     const catalog = catalogSchema.safeParse(readJson(body));
     if (!catalog.success) throw new NodeError('node_unreachable', 'The machine sent an extension list the hub cannot read');
-    res.json({ guests: catalog.data.guests.flatMap((row) => guestSchema.safeParse(row).data ?? []) });
+    return catalog.data.guests.flatMap((row) => guestSchema.safeParse(row).data ?? []);
+  };
+  app.get(ROUTE, withMachine(async ({ res, host, nodeId }) => {
+    res.json({ guests: await catalogOf(host, nodeId) });
+  }));
+
+  app.get(`${ROUTE}/chat-permissions`, withMachine(async ({ res, host, nodeId }) => {
+    res.json(await host.extensionChatPermissions(nodeId));
+  }));
+
+  app.put(`${ROUTE}/:guestId/chat-permission`, express.json({ limit: '1kb' }), withMachine(async ({ req, res, host, nodeId, guestId }) => {
+    const parsed = chatPermissionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'invalid_permission' });
+      return;
+    }
+    const node = await host.setExtensionChatPermission(nodeId, guestId, parsed.data.allowed === null ? null : parsed.data);
+    res.status(node ? 200 : 404).json({ saved: Boolean(node) });
   }));
 
   app.post(`${ROUTE}/:guestId/file`, express.json({ limit: '8kb' }), withMachine(async ({ req, res, host, nodeId, guestId }) => {
@@ -108,8 +173,9 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
       res.status(400).json({ error: 'Name a file of the extension', code: 'invalid_request' });
       return;
     }
-    const answer = await host.request(nodeId, { path: `/api/guests/${guestId}/${parsed.data.path}`, timeoutMs: parsed.data.icon ? ICON_TIMEOUT_MS : TIMEOUT_MS });
-    const bytes = await readAnswerBytes(answer.body, parsed.data.icon ? MAX_ICON_BYTES : MAX_FILE_BYTES);
+    const { path, icon, logo } = parsed.data;
+    const answer = await host.request(nodeId, { path: `/api/guests/${guestId}/${path}${logo ? `?theme=${logo}` : ''}`, timeoutMs: icon ? ICON_TIMEOUT_MS : TIMEOUT_MS });
+    const bytes = await readAnswerBytes(answer.body, icon ? MAX_ICON_BYTES : logo ? GUEST_PROVIDER_LOGO_BYTES_MAX : MAX_FILE_BYTES);
     if (answer.status !== 200) {
       res.status(404).json({ error: 'The machine has no such file', code: 'not_found' });
       return;
@@ -125,6 +191,7 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
 
   app.post(`${ROUTE}/:guestId/call`, express.json({ limit: '80kb' }), withMachine(async ({ req, res, host, nodeId, guestId }) => {
     const parsed = callSchema.safeParse(req.body);
+    const { locale } = req.query;
     if (!parsed.success) {
       res.status(400).json({ error: 'HOST_REJECTED', message: 'The hub does not pass this call on to a machine.' });
       return;
@@ -133,10 +200,55 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
     const body = 'payload' in parsed.data ? Buffer.from(JSON.stringify(parsed.data.payload), 'utf8') : null;
     const answer = await host.request(nodeId, {
       method: call.method,
-      path: `/api/guests/${guestId}/${call.path}`,
+      path: `/api/guests/${guestId}/${call.path}${isOpenChamberLocale(locale) ? `?locale=${locale}` : ''}`,
       headers: { accept: 'application/json', ...(body && { 'content-type': 'application/json' }) },
       body,
       timeoutMs: TIMEOUT_MS,
+    });
+    res.status(answer.status === 200 ? 200 : 502).json(readJson(await readAnswerText(answer.body, MAX_CALL_BYTES)));
+  }));
+
+  app.post(`${ROUTE}/:guestId/start-session`, express.json({ limit: '128kb' }), withMachine(async ({ req, res, host, nodeId, guestId }) => {
+    const request = z.object({ directory: z.string().min(1).max(4096), message: guestMessageSchema }).safeParse(req.body);
+    if (!request.success || request.data.message.type !== 'start-session') {
+      res.status(400).json({ error: 'HOST_REJECTED' });
+      return;
+    }
+    const grant = (await host.extensionChatPermissions(nodeId))[guestId];
+    if (!grant?.allowed) {
+      res.status(403).json({ error: 'UNSUPPORTED' });
+      return;
+    }
+    try {
+      res.json(await startMachineGuestSession(host, { nodeId, guestId, storageId: grant.storageId, directory: request.data.directory }, request.data.message.payload));
+    } catch (error) {
+      if (!(error instanceof NodeError)) throw error;
+      res.status(400).json({ error: error.code, message: error.message });
+    }
+  }));
+
+  app.post(`${ROUTE}/:guestId/generate`, express.json({ limit: '512kb' }), withMachine(async ({ req, res, host, nodeId, guestId }) => {
+    const permissions = await host.extensionChatPermissions(nodeId);
+    const grant = permissions[guestId];
+    const installation = grant?.allowed && (await catalogOf(host, nodeId)).find((guest) => guest.id === guestId);
+    const current = installation && (await host.extensionChatPermissions(nodeId))[guestId];
+    if (!current || !current.allowed || !installation || current.storageId !== installation.storageId || grant?.storageId !== current.storageId) {
+      res.status(403).json({ error: 'UNSUPPORTED' });
+      return;
+    }
+    const request = z.object({
+      prompt: z.string().min(1).max(GUEST_GENERATE_PROMPT_MAX),
+      system: z.string().max(GUEST_GENERATE_SYSTEM_MAX).optional(),
+      maxOutputTokens: z.number().int().positive().max(GUEST_GENERATE_OUTPUT_TOKENS_MAX).optional(),
+    }).safeParse(req.body);
+    if (!request.success) {
+      res.status(400).json({ error: 'HOST_REJECTED' });
+      return;
+    }
+    const answer = await host.request(nodeId, {
+      method: 'POST', path: `/api/guests/${guestId}/generate`,
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: Buffer.from(JSON.stringify(request.data)), timeoutMs: GUEST_GENERATE_TIMEOUT_MS,
     });
     res.status(answer.status === 200 ? 200 : 502).json(readJson(await readAnswerText(answer.body, MAX_CALL_BYTES)));
   }));

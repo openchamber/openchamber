@@ -12,7 +12,7 @@ import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { pluginModeFromId, type ContextPanelMode } from '@/lib/surfaces/modes';
 import { zoneOfMode, type ContextZonePlacement } from '@/lib/workspace/zones';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
-import { useRightSlotStore } from './rightSlot';
+import { isZoneCoveredByPage, useRightSlotStore } from './rightSlot';
 
 type FrameSurfaceView = {
   visibleDirectory: string | undefined;
@@ -26,7 +26,7 @@ const viewRefusal = (mode: ContextPanelMode, directory: string | null, view: Fra
     return 'The requested panel belongs to a chat or project outside the current view.';
   }
   if (directory && view.detached) return null;
-  return !isMobileSurfaceRuntime() && view.chatCovered && zoneOfMode(view.zones, mode) === 'bottom'
+  return !isMobileSurfaceRuntime() && isZoneCoveredByPage(zoneOfMode(view.zones, mode), view.chatCovered)
     ? 'The current page covers the requested panel.'
     : null;
 };

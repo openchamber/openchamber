@@ -528,6 +528,35 @@ describe("message events", () => {
     expect(draft.part.msg_u).toMatchObject([{ type: "text", text: "rewritten" }])
   })
 
+  for (const busy of [false, true]) test(`a quote stays before its empty prompt at each echo (busy: ${busy})`, () => {
+    const quote: Message = { id: "msg_quote", sessionID: "ses_1", role: "synthetic", text: "quote", time: { created: 15 } }
+    const prompt: Message = { id: "msg_empty", sessionID: "ses_1", role: "user", time: { created: 15 } }
+    const draft = state({ message: { ses_1: [assistant(), quote, prompt] } })
+    const order = ["msg_a", quote.id, prompt.id]
+    for (const record of [quote, prompt]) createOptimisticItem(record, [], busy ? { type: "busy" } : { type: "idle" })
+    for (const record of [quote, prompt]) {
+      apply(draft, { type: "message.updated", properties: { info: { ...record, pending: true, time: { created: 25 } } } })
+      expect(draft.message.ses_1.map((m) => m.id)).toEqual(order)
+    }
+    for (const [index, record] of [quote, prompt].entries()) {
+      apply(draft, { type: "message.patched", properties: { sessionID: "ses_1", messageID: record.id, patch: { time: { created: 30 + index } } } })
+      expect(draft.message.ses_1.map((m) => m.id)).toEqual(order)
+    }
+  })
+
+  test("another window's admitted prompt and reply stay ahead of both the quote and its prompt", () => {
+    const quote: Message = { id: "msg_quote", sessionID: "ses_1", role: "synthetic", text: "quote", time: { created: 15 } }
+    const prompt: Message = { id: "msg_empty", sessionID: "ses_1", role: "user", time: { created: 15 } }
+    const other: Message = { id: "msg_other", sessionID: "ses_1", role: "user", time: { created: 16 } }
+    const draft = state({ message: { ses_1: [quote, prompt, other, assistant()] } })
+    for (const record of [quote, prompt]) createOptimisticItem(record, [])
+    for (const [index, record] of [quote, prompt].entries()) {
+      apply(draft, { type: "message.updated", properties: { info: { ...record, pending: true, time: { created: 25 + index } } } })
+      apply(draft, { type: "message.patched", properties: { sessionID: "ses_1", messageID: record.id, patch: { time: { created: 30 + index } } } })
+    }
+    expect(draft.message.ses_1.map((m) => m.id)).toEqual([other.id, "msg_a", quote.id, prompt.id])
+  })
+
   test("inbox delivery clears the pending mark of a synthetic message", () => {
     const report: Message = { id: "msg_s", sessionID: "ses_1", role: "synthetic", time: { created: 5 }, text: "result", pending: true }
     const draft = state({ message: { ses_1: [report] } })

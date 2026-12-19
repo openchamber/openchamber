@@ -47,7 +47,9 @@ export const KIT_SHARED_CSS = `.oc-box{box-sizing:border-box;padding:${rem(0.625
     + '.oc-dot{display:inline-block;width:.5em;height:.5em;border-radius:50%;background-color:var(--color,var(--oc-series-1));vertical-align:.1em}'
     + '.oc-track,.oc-bar{background-color:color-mix(in srgb,var(--foreground) 6%,transparent)}'
     + `.oc-bar{display:block;height:${rem(0.375)};border-radius:999px;overflow:hidden}`
-    + '.oc-bar::before{content:"";display:block;width:var(--value,0%);max-width:100%;height:100%;border-radius:inherit;background-color:var(--color,var(--oc-series-1))}';
+    + '.oc-bar::before{content:"";display:block;width:var(--value,0%);max-width:100%;height:100%;border-radius:inherit;background-color:var(--color,var(--oc-series-1))}'
+    + '@keyframes oc-chart-enter{from{opacity:0;transform:translateY(3px)}}'
+    + '@media(prefers-reduced-motion:no-preference){.oc-chart-enter{animation:oc-chart-enter .32s ease-out backwards}}';
 
 export function ensureKitStyles() {
     if (document.querySelector('style[data-oc-visual-kit]')) return;

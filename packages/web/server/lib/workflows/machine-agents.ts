@@ -4,6 +4,7 @@ import type { WorkTarget } from '../nodes/delegation.js';
 import { failureCode } from '../nodes/errors.js';
 import { parseNodeKey } from '../nodes/paths.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { reply } from '../pools/mailbox.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { WORKFLOW_PARKED, WorkflowAgentStopped } from './agent-session.js';
 import { isWorkflowSchema } from './contracts.js';
@@ -19,6 +20,7 @@ const sessionTargetSchema = z.object({ directory: z.string().min(1), sessionId: 
 const admissionSchema = addressSchema.extend({ requestId: idSchema });
 
 export const machineAgentRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('workflow-agent.pool-reply'), input: reply }),
   z.object({
     action: z.literal('workflow-agent.start'),
     input: admissionSchema.extend({
@@ -70,7 +72,7 @@ const promptedSchema = z.object({ afterIdleId: z.string().nullable() });
 const usageAnswerSchema = z.object({ gone: z.boolean(), read: turnUsageSchema });
 const ADMISSION_REFUSALS = new Set([
   'no_free_slot', 'workflow_schema_unavailable', 'invalid_workflow_model', 'invalid_request', 'no_transit',
-  'hub_only', 'node_refused', 'node_removed', 'refused_by_policy', 'enterprise_mode', 'workflow_session_gone',
+  'hub_only', 'node_refused', 'node_removed', 'refused_by_policy', 'enterprise_mode', 'agents_off', 'workflow_session_gone',
 ]);
 
 const addressOf = ({ runId, agentKey, schema }: { runId?: string | undefined; agentKey?: string | undefined; schema?: WorkflowSchema | undefined }, directory: string) => {

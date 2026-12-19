@@ -651,6 +651,51 @@ describe('explicit publication selection', () => {
     },
   };
 
+  for (const switchDuring of ['recording the plan', 'the sent push'] as const) {
+    test(`a return to the same server during ${switchDuring} leaves the push queue stopped`, async () => {
+      const storage = window.sessionStorage;
+      const save = storage.setItem;
+      let visitCurrent = true;
+      let writes = 0;
+      let executions = 0;
+      const reported: string[] = [];
+      storage.setItem = (key, value) => {
+        save(key, value);
+        if (++writes === 3 && switchDuring === 'recording the plan') visitCurrent = false;
+      };
+      const git = {
+        getGitStatus: async () => status,
+        getGitBranches: async () => branches,
+        planNetworkOperation: async () => pushPlan,
+        executeNetworkOperation: async (): Promise<GitNetworkOperation> => {
+          executions += 1;
+          visitCurrent = false;
+          return { ...pushPlan, state: 'succeeded' };
+        },
+        getNetworkOperation: async (): Promise<GitNetworkOperation> => {
+          throw new Error('A stopped push should not ask for another operation read');
+        },
+      };
+      const dependencies = { directory: '/repo', git, sourceControl: { repositoryBinding: async () => bindingRead }, runtimeKey: () => 'runtime-one' };
+      const selection = await prepareGitPublish({ ...dependencies, action: 'push', choose: async () => selectedTargets });
+      const operation = runPreparedGitPublish({
+        ...dependencies, selection, isCurrentVisit: () => visitCurrent,
+        onOperation: (read) => reported.push(read.operation.state),
+      });
+      const stored = () => storage.getItem('openchamber.git.pending-operations.v1');
+      if (switchDuring === 'recording the plan') {
+        await expect(operation).rejects.toThrow('stale-runtime');
+        expect(stored()).toContain(pushPlan.operationId);
+        expect(executions).toBe(0);
+      } else {
+        expect((await operation).state).toBe('succeeded');
+        expect(stored()).toBe('{"version":1,"references":[]}');
+        expect(executions).toBe(1);
+      }
+      expect(reported).toEqual(['planned', 'planned']);
+    });
+  }
+
   for (const tracking of [null, 'upstream/main']) {
     test(`publishes an existing branch tracking ${tracking} to the exact chosen origin destination`, async () => {
       const requests: GitNetworkOperationRequest[] = [];

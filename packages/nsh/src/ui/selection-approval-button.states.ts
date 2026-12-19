@@ -9,7 +9,7 @@ export type SelectionApprovalButtonState = {
   mobile: boolean;
   selection: Selection;
   sessionKey: string;
-  approvalText: string;
+  reply: SelectionApprovalButtonProps["reply"];
   failure?: "missing-scope" | "stale-scope" | "full";
 };
 
@@ -24,7 +24,7 @@ const desktop: SelectionApprovalButtonState = {
     anchor: { text: "picked", prefix: "before ", suffix: " after", start: 7 },
   },
   sessionKey: "pinned-fork",
-  approvalText: "   ",
+  reply: { icon: "thumb-up", prompt: "Sounds good" },
 };
 
 const mobile: SelectionApprovalButtonState = {
@@ -37,7 +37,7 @@ const mobile: SelectionApprovalButtonState = {
     anchor: { text: "picked", prefix: "", suffix: "", start: 0, page: { partId: "page-1" } },
   },
   sessionKey: "mobile-btw",
-  approvalText: "  Ship this  ",
+  reply: { icon: "thumb-up", prompt: "  Ship this  " },
 };
 
 export const APPROVAL_LOCALE = "fr";

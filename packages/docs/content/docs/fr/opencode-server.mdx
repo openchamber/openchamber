@@ -154,6 +154,12 @@ openchamber tunnel stop --port 3000
 
 Arrêter le tunnel ne redémarre ni le service ni l’application.
 
+## Un plugin fonctionne dans la CLI OpenCode mais échoue dans OpenChamber sous Windows
+
+La CLI autonome d'OpenCode utilise Bun. Le serveur OpenCode fourni avec OpenChamber utilise Node.js. Si un plugin tente de lancer directement un outil et que seul un fichier `.cmd` ou `.bat` permet de le démarrer sous Windows, le plugin peut échouer au chargement même si la commande fonctionne dans le terminal.
+
+Si le plugin figure dans **Paramètres → Plugins**, consultez sa fiche pour voir si OpenCode signale une erreur de chargement.
+
 ## « OpenCode ne répond pas »
 
 Quand OpenChamber démarre lentement, il affiche **Le démarrage prend plus de temps que prévu…** jusqu’à ce qu’OpenCode soit prêt. Si OpenCode cesse de répondre plus tard, OpenChamber affiche **OpenCode ne répond pas** avec **Redémarrer OpenCode**, **Vérifier à nouveau** et **Copier les journaux**. Vous pouvez continuer à lire et à écrire en attendant ; l’envoi attend le retour d’OpenCode. S’il ne revient pas, consultez [Connexion à OpenCode](/fr/troubleshooting/opencode-connection/).

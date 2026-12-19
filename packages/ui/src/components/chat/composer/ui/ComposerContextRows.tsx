@@ -27,6 +27,7 @@ import { isWholeFileComment } from '@/components/comments/wholeFileComment';
 import {
     EMPTY_INLINE_COMMENT_DRAFTS,
     getInlineCommentDraftKey,
+    isUnresolvedDiffDraft,
     useInlineCommentDraftStore,
     type InlineCommentDraft,
     type InlineCommentDraftTarget,
@@ -636,7 +637,7 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
                 onRevealQuote={revealable
                     ? () => quoteHighlights.reveal(draft.fileLabel, draft.anchor ?? legacyChatQuoteAnchor(draft.code))
                     : null}
-                onOpenSource={openCommentSource.canOpen(draft) ? () => openCommentSource.open(draft) : null}
+                onOpenSource={!isUnresolvedDiffDraft(draft) && openCommentSource.canOpen(draft) ? () => openCommentSource.open(draft) : null}
                 openSourceLabel={t(opensDiff(draft.origin) ? 'chat.toolPart.openFileDiff' : 'chat.toolPart.openFile')}
                 attachmentFilenames={attachmentFilenames}
                 onOpenScreenshot={draft.screenshot && attachmentFilenames.includes(draft.screenshot) ? () => onOpenAttachment(draft.screenshot ?? '') : null}

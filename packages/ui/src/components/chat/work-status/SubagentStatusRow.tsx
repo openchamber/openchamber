@@ -56,7 +56,7 @@ export const SubagentStatusRow: React.FC<{
   ariaLabel: string;
   expanded?: boolean;
   showActivity?: boolean;
-}> = ({ row, directory, onClick, ariaLabel, expanded, showActivity = false }) => {
+}> = React.memo(({ row, directory, onClick, ariaLabel, expanded, showActivity = false }) => {
   const { t } = useI18n();
   const { child, blocked, asked, busy } = row;
   const label = child.title?.trim() || t('chat.workStatus.subagent.untitled');
@@ -96,4 +96,4 @@ export const SubagentStatusRow: React.FC<{
       )}
     />
   );
-};
+});

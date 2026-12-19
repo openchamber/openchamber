@@ -8,8 +8,15 @@ import { guestOpenSessionPayloadSchema, guestOpenSurfacePayloadSchema } from './
 import { deviceContextSchema, hostFeaturesSchema } from './ready-schemas.ts';
 import { GUEST_MICROPHONE_END_REASONS, GUEST_MICROPHONE_FRAME_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MIN } from './microphone.ts';
 import { pickModelRequestSchema, pickModelResultSchema } from './model-picker-schemas.ts';
+import { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX } from './notify.ts';
+import {
+  openCodePluginOptionsResultSchema,
+  openCodePluginOptionsSetPayloadSchema,
+  openCodePluginOptionsSnapshotSchema,
+} from './opencode-plugin-schemas.ts';
 import { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 import { guestKnowledgeMessages, hostKnowledgeMessage, knowledgeResults } from './knowledge-schemas.ts';
+import { guestWorkflowMessages, hostWorkflowRunsMessage, workflowRunsSnapshot } from './workflows-schemas.ts';
 import { guestTrackerRequestSchema, guestTrackerResultSchema } from './tracker-reads-schemas.ts';
 import { attachPayloadSchema, guestActionItemSchema, guestItemSchema } from './item-schemas.ts';
 
@@ -53,6 +60,7 @@ import {
   GUEST_BLOCK_ANSWER_MAX,
 } from './contract.ts';
 import { GUEST_FILE_EDITOR_CONTENT_MAX, GUEST_FILE_EDITOR_VERSION_MAX } from './file-editor.ts';
+import { GUEST_PAGE_DIRTY_REASON_MAX } from './page-dirty.ts';
 
 // external: https://html.spec.whatwg.org/multipage/structured-data.html#structured-deserialize Typed arrays are reconstructed in the receiving realm, so instanceof accepts postMessage bytes.
 const fileBytesSchema = z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= GUEST_FILE_EDITOR_CONTENT_MAX);
@@ -187,9 +195,21 @@ const microphoneOpenResultPayloadSchema = z.object({
   opened: z.literal(true),
 });
 
+export const guestNotifyRequestSchema = z.object({
+  title: z.string().trim().min(1).max(GUEST_NOTIFY_TITLE_MAX),
+  body: z.string().trim().min(1).max(GUEST_NOTIFY_BODY_MAX).optional(),
+  tag: z.string().trim().min(1).max(GUEST_NOTIFY_TAG_MAX).optional(),
+  showWhenFocused: z.boolean().optional(),
+}).strict();
+
+export const guestNotifyResultSchema = z.discriminatedUnion('delivered', [
+  z.object({ delivered: z.literal(true) }).strict(),
+  z.object({ delivered: z.literal(false), reason: z.literal('extension-disabled') }).strict(),
+]);
+
 const hostResultPayloadSchema = z.union([
-  pickModelResultSchema, guestStorageResultSchema,
-  guestWorkspaceSnapshotSchema, guestProjectIconSchema, ...knowledgeResults,
+  pickModelResultSchema, openCodePluginOptionsResultSchema, guestStorageResultSchema,
+  guestWorkspaceSnapshotSchema, guestProjectIconSchema, ...knowledgeResults, workflowRunsSnapshot,
   shellOutputResultPayloadSchema,
   shellStopResultPayloadSchema,
   startSessionResultPayloadSchema,
@@ -204,6 +224,7 @@ const hostResultPayloadSchema = z.union([
   generateResultPayloadSchema,
   microphoneOpenResultPayloadSchema,
   guestTrackerResultSchema,
+  guestNotifyResultSchema,
 ]);
 
 const linkTargetSchema = z.string().min(1).max(1024).optional();
@@ -292,7 +313,7 @@ export const hostMessageSchema = z.union([
     type: z.literal('shells'),
     payload: z.object({ subscriptionId: z.string().min(1).max(128), snapshot: guestRunningShellsSnapshotSchema }),
   }),
-  hostKnowledgeMessage,
+  hostKnowledgeMessage, hostWorkflowRunsMessage,
   z.object({
     ...envelope,
     type: z.literal('ready'),
@@ -325,6 +346,11 @@ export const hostMessageSchema = z.union([
     payload: z.object({
       settings: guestSettingsSchema,
     }),
+  }),
+  z.object({
+    ...envelope,
+    type: z.literal('opencode-plugin-options'),
+    payload: openCodePluginOptionsSnapshotSchema,
   }),
   z.object({
     ...envelope,
@@ -426,6 +452,7 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...envelope, type: z.literal('shells-subscribe'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128), scope: guestShellsScopeSchema }).strict() }),
   z.object({ ...envelope, type: z.literal('shells-unsubscribe'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128) }).strict() }),
   ...guestKnowledgeMessages,
+  ...guestWorkflowMessages,
   z.object({ ...envelope, type: z.literal('shell-output'), id: z.string().min(1), payload: z.object({ shellId: z.string().min(1).max(GUEST_SHELL_ID_MAX), cursor: z.number().int().nonnegative().optional(), tailBytes: z.number().int().positive().max(GUEST_SHELL_OUTPUT_TAIL_MAX).optional() }).strict() }),
   z.object({ ...envelope, type: z.literal('shell-stop'), id: z.string().min(1), payload: z.object({ shellId: z.string().min(1).max(GUEST_SHELL_ID_MAX) }).strict() }),
   z.object({ ...envelope, type: z.literal('storage'), id: z.string().min(1), payload: guestStorageRequestSchema }),
@@ -658,6 +685,14 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({ ...envelope, type: z.literal('file-save') }),
   z.object({ ...envelope, type: z.literal('file-unsupported') }),
+  z.object({
+    ...envelope,
+    type: z.literal('page-dirty'),
+    payload: z.object({
+      dirty: z.boolean(),
+      reason: z.string().trim().min(1).max(GUEST_PAGE_DIRTY_REASON_MAX).optional(),
+    }).strict(),
+  }),
   z.object({ ...envelope, type: z.literal('generate-late-listen') }),
   z.object({
     ...envelope,
@@ -667,6 +702,9 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   }),
   z.object({ ...envelope, type: z.literal('microphone-close'), id: z.string().min(1) }),
   z.object({ ...envelope, type: z.literal('pick-model'), id: z.string().min(1), payload: pickModelRequestSchema }),
+  z.object({ ...envelope, type: z.literal('notify'), id: z.string().min(1), payload: guestNotifyRequestSchema }),
+  z.object({ ...envelope, type: z.literal('opencode-plugin-options-get'), id: z.string().min(1) }),
+  z.object({ ...envelope, type: z.literal('opencode-plugin-options-set'), id: z.string().min(1), payload: openCodePluginOptionsSetPayloadSchema }),
 ]);
 
 export const guestTrackerEnvelopeSchema = z.object({

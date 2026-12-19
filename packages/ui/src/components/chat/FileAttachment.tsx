@@ -127,6 +127,7 @@ export const ActiveEditorFileSuggestion = memo(() => {
 ActiveEditorFileSuggestion.displayName = 'ActiveEditorFileSuggestion';
 
 interface FilePart {
+  id?: string;
   inlineImage?: Blob;
   type: string;
   mime?: string;
@@ -188,10 +189,11 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         ? (event: React.MouseEvent<HTMLButtonElement>) => openAttachment(openTarget, issueLinkKind ? event : undefined, event.currentTarget)
         : undefined;
       return (
-        <Tooltip key={`attachment-${file.url || file.filename || index}`}>
+        <Tooltip key={file.id ? `file-part-${file.id}` : `attachment-${index}`}>
           <TooltipTrigger asChild>
             <button
               type="button"
+              data-attachment-tile-part={file.id}
               onClick={open}
               disabled={!open}
               aria-label={fileName}
@@ -252,7 +254,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         if (isImage && file.url) {
           return (
             <div
-              key={file.url || `${fileName}-${index}`}
+              key={`attachment-${index}`}
               className="relative aspect-video rounded-lg border border-edge-muted bg-muted/10 overflow-hidden group"
             >
               <StatusImage
@@ -276,7 +278,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         if (issueLinkKind && file.url) {
           const issueUrl = file.url;
           return (
-            <Tooltip key={file.url || `${fileName}-${index}`}>
+            <Tooltip key={`attachment-${index}`}>
               <TooltipTrigger asChild>
                 <button
                   type="button"
@@ -305,7 +307,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         const filePath = attachmentDiagramPath(file);
         if (filePath) {
           return (
-            <Tooltip key={file.url || `${fileName}-${index}`}>
+            <Tooltip key={`attachment-${index}`}>
               <TooltipTrigger asChild>
                 <button
                   type="button"
@@ -336,7 +338,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         }
 
         return (
-          <Tooltip key={file.url || `${fileName}-${index}`}>
+          <Tooltip key={`attachment-${index}`}>
             <TooltipTrigger asChild>
               <button
                 type="button"
@@ -374,57 +376,3 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
 });
 
 MessageFilesDisplay.displayName = 'MessageFilesDisplay';
-
-interface ImageGalleryProps {
-  urls: string[];
-  caption?: string;
-  onShowPopup?: ShowToolPopup;
-}
-
-const ImageGallery = memo(({ urls, caption, onShowPopup }: ImageGalleryProps) => {
-  if (urls.length === 0) return null;
-
-  const getGridCols = () => {
-    if (urls.length === 1) return 'grid-cols-1';
-    if (urls.length === 2) return 'grid-cols-2';
-    if (urls.length <= 4) return 'grid-cols-2';
-    return 'grid-cols-3';
-  };
-
-  return (
-    <div className="space-y-2">
-      <div className={cn("grid gap-2", getGridCols())}>
-        {urls.map((url, index) => (
-          <button
-            key={url}
-            type="button"
-            onClick={(event) => onShowPopup?.({
-              open: true,
-              title: caption || `Image ${index + 1} of ${urls.length}`,
-              content: '',
-              image: {
-                url,
-                gallery: urls.map(u => ({ url: u })),
-                index,
-              },
-            }, event.currentTarget)}
-            className="relative aspect-square rounded-lg border border-edge-muted bg-muted/10 overflow-hidden group"
-          >
-            <img
-              src={url}
-              alt={caption || `Image ${index + 1}`}
-              className="h-full w-full object-cover transition-transform group-hover:scale-105"
-              loading="lazy"
-            />
-            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
-          </button>
-        ))}
-      </div>
-      {caption && (
-        <p className="text-sm text-muted-foreground italic">{caption}</p>
-      )}
-    </div>
-  );
-});
-
-ImageGallery.displayName = 'ImageGallery';

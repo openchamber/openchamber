@@ -5,6 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useSessionDraftsStore, type SessionDraft } from '@/stores/useSessionDraftsStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { openSessionDraft } from './openSessionDraft';
 
@@ -20,11 +21,13 @@ export function useSessionDraftRow(draft: SessionDraft, onNavigate: () => void) 
     ? t('sessions.sidebar.draft.attachmentsSingle', { count: attachmentCount })
     : t('sessions.sidebar.draft.attachmentsPlural', { count: attachmentCount }));
   const open = (): void => {
-    useUIStore.getState().closeMainSurfaces();
-    onNavigate();
-    if (isOpen) return;
-    void openSessionDraft(draft).then((complete) => {
-      if (!complete) toast.error(t('sessions.sidebar.draft.attachmentsMissing'));
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      onNavigate();
+      if (isOpen) return;
+      void openSessionDraft(draft).then((complete) => {
+        if (!complete) toast.error(t('sessions.sidebar.draft.attachmentsMissing'));
+      });
     });
   };
   const discard = (): void => {

@@ -3,11 +3,12 @@ import { createRemovalTombstones } from './inlineCommentRemovals';
 import { needsComposerDraft, resolveCommentTarget, type InlineCommentRecord } from './inlineCommentTarget';
 import { findNotificationReply, observeTurnReply, prepareNotificationLastMessage, resolveReplyTarget, resolvesNotificationReply, terminalNotificationOf } from './notificationMessage';
 import { findMessagePageItem } from '@openchamber/ui/lib/opencode/messagePaging';
-import { BridgeRequestError, bridgeRequestErrorResponse, onCommand, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
+import { BridgeRequestError, bridgeRequestErrorResponse, onCommand, onHostMessage, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
 import { vscodeStreamPerfCount, vscodeStreamPerfMeasure, vscodeStreamPerfObserve } from './api/streamPerf';
 import { quotaGiftResetBridgePayload } from './quotaGiftResetRequest';
 import { sessionBridgeRoute } from './sessionBridgeRoute';
 import { extractBodyBase64, extractBodyText, extractJsonBody, hasInitBody } from './requestBodyTransport';
+import { skillRequest } from './skillRequest';
 import { emitVSCodeTheme, startVSCodeThemeBootstrap } from './vscodeThemeBootstrap';
 import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
 import { opencodeClient } from '@openchamber/ui/lib/opencode/client';
@@ -107,7 +108,7 @@ const handleConnectionMessage = (event: MessageEvent) => {
   }
 };
 
-window.addEventListener('message', handleConnectionMessage);
+onHostMessage(handleConnectionMessage);
 window.addEventListener('openchamber:connection-status', () => {
   maybeHideLoadingOverlay();
 });
@@ -870,12 +871,10 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname.startsWith('/api/config/skills/')) {
-    const encodedName = pathname.slice('/api/config/skills/'.length);
-    const name = decodeURIComponent(encodedName);
-    const verb = method;
     const body = await extractJsonBody(input, init, method);
     try {
-      const data = await sendBridgeMessage('api:config/skills', { method: verb, name, body });
+      const request = skillRequest(url, method, body, getRequestDirectoryHint(url, input, init));
+      const data = await sendBridgeMessage('api:config/skills', request);
       return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1303,8 +1302,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
             }
           };
 
-          window.addEventListener('message', onMessage);
-          unsubscribe = () => window.removeEventListener('message', onMessage);
+          unsubscribe = onHostMessage(onMessage);
 
           if (signal) {
             const onAbort = () => {
@@ -1363,7 +1361,7 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     return response;
   }
 
-  if (targetUrl && targetUrl.hostname.includes('models.dev')) {
+  if (targetUrl?.origin === 'https://models.dev' && pathname === '/api.json' && method === 'GET') {
     try {
       const data = await sendBridgeMessage('api:models/metadata');
       return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });

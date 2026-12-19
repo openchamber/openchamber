@@ -15,7 +15,7 @@ import { useShownToolPart } from './toolRow/useShownToolPart';
 const ToolPart: React.FC<ToolPartProps> = (incoming) => {
     const { t } = useI18n();
     const part = useShownToolPart(incoming.part);
-    const props = part === incoming.part ? incoming : { ...incoming, part };
+    const props = part === incoming.part ? incoming : { ...incoming, part, scriptSource: incoming.part };
     const toolName = normalizeToolName(props.part.tool) || 'tool';
     const displayName = toolDisplayName(toolName, t);
     const backgroundShellID = isShellTool(toolName) ? readBackgroundShellID(props.part) : undefined;

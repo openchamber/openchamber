@@ -242,7 +242,8 @@ for (const project of snap.getProjects()) {
 
   const readResponse = (call: any, sf: any): Call["response"] => {
     let n = call
-    while (n.parent && [SyntaxKind.AwaitExpression, SyntaxKind.ParenthesizedExpression].includes(n.parent.kind)) n = n.parent
+    while (n.parent && ([SyntaxKind.AwaitExpression, SyntaxKind.ParenthesizedExpression].includes(n.parent.kind)
+      || (n.parent.kind === SyntaxKind.ConditionalExpression && n.parent.condition !== n))) n = n.parent
     const holder = n.parent
     const fn = enclosingFunction(call)
     const scope = fn?.body ?? sf

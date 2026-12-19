@@ -46,6 +46,16 @@ export const useGoneFolderArchivedIds = (sessions: readonly Session[], unknownDi
   return React.useMemo(() => goneFolderArchivedIds(sessions, gone, { pinnedIds, filed, busyIds }), [busyIds, filed, gone, pinnedIds, sessions]);
 };
 
+export const useSameFolderList = (folders: readonly string[]): readonly string[] => {
+  const previousRef = React.useRef<readonly string[] | null>(null);
+  return React.useMemo(() => {
+    const previous = previousRef.current;
+    if (previous && previous.length === folders.length && previous.every((folder, index) => folder === folders[index])) return previous;
+    previousRef.current = folders;
+    return folders;
+  }, [folders]);
+};
+
 const underAny = (directory: string, roots: readonly string[]): boolean => roots.some((root) => directory === root || directory.startsWith(`${root}/`));
 
 export const useGoneFolderProbe = (sessions: readonly Session[]): readonly string[] => {
@@ -55,14 +65,19 @@ export const useGoneFolderProbe = (sessions: readonly Session[]): readonly strin
   const candidates = React.useMemo(() => {
     const machineRoots = [...reportedCheckouts.values()].flat().flatMap((path) => normalizePath(path) ?? []);
     const unknown = new Set<string>();
+    const checked = new Set<string>();
     for (const session of sessions) {
+      if (session.parentID && !session.time?.archived) continue;
       const directory = normalizePath(resolveGlobalSessionDirectory(session));
-      if (session.parentID || !directory || isChatDirectoryPath(directory)) continue;
+      if (!directory || checked.has(directory)) continue;
+      checked.add(directory);
+      if (isChatDirectoryPath(directory)) continue;
       const upstream = upstreamKeyOf(directory);
       if (upstream === 'host' ? !isSessionDirectoryAdmitted(directory, projects, worktrees) : upstream.startsWith('node:') && !underAny(directory, machineRoots)) unknown.add(directory);
     }
     return [...unknown].sort();
   }, [projects, reportedCheckouts, sessions, worktrees]);
-  useCheckedFolders(candidates);
-  return candidates;
+  const stable = useSameFolderList(candidates);
+  useCheckedFolders(stable, sessions);
+  return stable;
 };

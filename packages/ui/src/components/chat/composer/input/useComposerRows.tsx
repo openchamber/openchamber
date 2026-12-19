@@ -211,15 +211,14 @@ export function useComposerRows({
     }
     const agentStatusRow = agentStatusText ? <ComposerStatusStrip text={agentStatusText} /> : null;
 
-    const composerTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || machineUnavailableRow || draftAttachmentNotesRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow || agentStatusRow ? (
-        <>
+    const persistentTopRows = folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || machineUnavailableRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || agentStatusRow ? (
+        <div data-composer-persistent-rows="">
             {folderMissingRow}
             {trustPausedRow}
             {worktreeSetupRow}
             {creatingSessionRow}
             {spaceWaitRow}
             {machineUnavailableRow}
-            {draftAttachmentNotesRow}
             {goalRow}
             {autoReviewRow}
             {prWatchRow}
@@ -227,10 +226,17 @@ export function useComposerRows({
             {backgroundShellsRow}
             {revertRow}
             {queueRow}
+            {agentStatusRow}
+        </div>
+    ) : null;
+
+    const composerTopRows = persistentTopRows || draftAttachmentNotesRow || doneHintRow || reviewHintRow || suggestionRow ? (
+        <>
+            {persistentTopRows}
+            {draftAttachmentNotesRow}
             {doneHintRow}
             {reviewHintRow}
             {suggestionRow}
-            {agentStatusRow}
         </>
     ) : null;
 

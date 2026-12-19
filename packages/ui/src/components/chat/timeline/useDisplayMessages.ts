@@ -7,6 +7,7 @@ import { applyRetryOverlay } from '../lib/turns/applyRetryOverlay';
 import { streamPerfMeasure } from '@/stores/utils/streamDebug';
 import type { ChatMessageEntry } from '../lib/turns/types';
 import type { RetryOverlay } from './types';
+import { useLeadView } from '@/hooks/useLeadView';
 
 export const useDisplayMessages = (
     messages: ChatMessageEntry[],
@@ -14,7 +15,8 @@ export const useDisplayMessages = (
     directory: string | undefined,
     retryOverlay: RetryOverlay | null,
 ) => {
-    const runningSubagentRuns = useRunningSubagentRuns(sessionKey, directory);
+    const { conversation } = useLeadView(sessionKey, directory);
+    const runningSubagentRuns = useRunningSubagentRuns(conversation ? '' : sessionKey, directory);
 
     const baseDisplayMessages = React.useMemo(() => streamPerfMeasure('ui.message_list.base_display_ms', () => {
         const timeline = withRunningSubagentRuns(messages, runningSubagentRuns);

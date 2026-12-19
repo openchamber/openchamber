@@ -125,7 +125,7 @@ describe('collecting the results a machine holds for this hub', () => {
     expect(openCode.posts.filter((post) => post.body.id === 'msg_0000000000000000000001')).toHaveLength(2);
   });
 
-  it('leaves a conflicting result unacknowledged and still acknowledges each later page before fetching the next', async () => {
+  it('counts a 409 from OpenCode as delivered, and acknowledges each page before fetching the next', async () => {
     const machine = await createMachine();
     const conflicted = 'msg_0000000000000000000001';
     const delivered = 'msg_0000000000000000000002';
@@ -146,8 +146,8 @@ describe('collecting the results a machine holds for this hub', () => {
     openCode.conflicts.add(conflicted);
     const { reader } = await createReader({ machine, openCode });
     await reader.drain(NODE.id);
-    expect(requests.map(({ method }) => method)).toEqual(['GET', 'GET', 'POST', 'GET', 'POST']);
-    expect((await machine.store.list(HUB)).map(({ id }) => id)).toEqual([conflicted]);
+    expect(requests.map(({ method }) => method)).toEqual(['GET', 'POST', 'GET', 'POST', 'GET', 'POST']);
+    expect(await machine.store.list(HUB)).toEqual([]);
     expect(openCode.stored.has(delivered)).toBe(true);
   });
 

@@ -9,6 +9,8 @@ import {
   type ToolPart,
 } from "@/lib/opencode/model"
 import { Binary } from "./binary"
+import { markPartAppend } from "./part-appends"
+import { carryMessageFold } from "./message-fold"
 import { withSessionMetadata } from "@/lib/opencode/projection"
 import { withoutUnshownResult } from "@/lib/opencode/toolContentShells"
 import type { State } from "./types"
@@ -492,10 +494,12 @@ export function applyDirectoryEvent(
         }
         const next = [...messages]
         replaceMessageInEventOrder(next, messageIndex, info)
+        if (existing.role !== "user" && existing.role !== "synthetic" && existing.role === info.role) carryMessageFold(messages, next)
         draft.message[info.sessionID] = next
       } else {
         const next = [...messages]
         insertMessageInEventOrder(next, info)
+        if (next.at(-1) === info) carryMessageFold(messages, next, info)
         draft.message[info.sessionID] = next
       }
       return true
@@ -525,6 +529,7 @@ export function applyDirectoryEvent(
       if (updated === existing || areJsonEquivalent(existing, updated)) return false
       const next = [...messages]
       replaceMessageInEventOrder(next, messageIndex, updated)
+      if (existing.role !== "user" && existing.role !== "synthetic" && existing.role === updated.role) carryMessageFold(messages, next)
       draft.message[sessionID] = next
       return true
     }
@@ -539,6 +544,7 @@ export function applyDirectoryEvent(
       if (running.role !== "compaction") return false
       const next = [...messages]
       next[index] = { ...running, summary: running.summary + delta }
+      carryMessageFold(messages, next)
       draft.message[sessionID] = next
       return true
     }
@@ -638,6 +644,7 @@ export function applyDirectoryEvent(
       if (field === "raw") {
         if (existing.type !== "tool" || existing.state.status !== "pending") return false
         next[partIndex] = { ...existing, state: { ...existing.state, raw: existing.state.raw + delta } }
+        markPartAppend(parts, next, partIndex)
         draft.part[messageID] = next
         return true
       }
@@ -651,6 +658,7 @@ export function applyDirectoryEvent(
         text: shouldDedupe ? appendNonOverlappingDelta(existing.text, delta) : existing.text + delta,
         __dedupeNextDeltaFields: dedupeFields.filter((candidate) => candidate !== field),
       } as Part & DedupeMetadata
+      markPartAppend(parts, next, partIndex)
       draft.part[messageID] = next
       return true
     }

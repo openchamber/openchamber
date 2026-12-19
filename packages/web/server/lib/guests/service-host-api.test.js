@@ -577,6 +577,12 @@ describe('service host calls', () => {
     await call('status.set', { needsConfiguration: 'Connect a workspace' });
     expect(setConfigurationNote).toHaveBeenCalledWith('desk', 'Connect a workspace');
   });
+
+  test('the language reaches a service that asked for nothing beyond running', async () => {
+    const plain = row({ sessionControl: undefined, instructions: undefined, capabilityGrants: ['service'] });
+    const { call } = harness(plain, { readLocale: async () => 'es' });
+    expect(await call('locale.read', {})).toEqual({ status: 200, body: { result: { locale: 'es' } } });
+  });
 });
 
 describe('acting for the user', () => {
@@ -766,5 +772,43 @@ describe('sidebar marks', () => {
     expect(await pending).toMatchObject({ status: 401, body: { error: { code: 'HANDLE_UNKNOWN' } } });
     running = true;
     expect(marks.list('desk')).toEqual([]);
+  });
+});
+
+describe('service notifications.send', () => {
+  const notifying = (overrides = {}) => row({
+    sessionControl: undefined,
+    instructions: undefined,
+    capabilities: ['notify'],
+    capabilityGrants: ['service', 'notify'],
+    notifyEnabled: true,
+    ...overrides,
+  });
+
+  test('requires the notify grant and delegates with a live bearer recheck', async () => {
+    const send = vi.fn(async (_guestId, _input, options) => {
+      if (!(await options?.verifyActive?.())) return { ok: false, status: 401, code: 'HANDLE_UNKNOWN', message: 'This service is no longer running.' };
+      return { ok: true, result: { delivered: true } };
+    });
+    const withoutGrant = harness(notifying({ capabilities: [], capabilityGrants: ['service'] }), { notify: { send } });
+    expect(await withoutGrant.call('notifications.send', { title: 'Reset soon' }))
+      .toMatchObject({ status: 403, body: { error: { code: 'NOT_GRANTED' } } });
+    expect(send).not.toHaveBeenCalled();
+
+    let alive = true;
+    const withGrant = harness(notifying(), {
+      notify: { send },
+      guestIdOfToken: (token) => (alive && token === 'live-token' ? 'desk' : null),
+    });
+    expect(await withGrant.call('notifications.send', { title: 'Reset in 24h', body: '12% left', tag: 'codex-reset' }))
+      .toEqual({ status: 200, body: { result: { delivered: true } } });
+
+    send.mockImplementationOnce(async (_guestId, _input, options) => {
+      alive = false;
+      if (!(await options?.verifyActive?.())) return { ok: false, status: 401, code: 'HANDLE_UNKNOWN', message: 'This service is no longer running.' };
+      return { ok: true, result: { delivered: true } };
+    });
+    expect(await withGrant.call('notifications.send', { title: 'Late notice' }))
+      .toMatchObject({ status: 401, body: { error: { code: 'HANDLE_UNKNOWN' } } });
   });
 });

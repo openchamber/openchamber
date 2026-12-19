@@ -78,4 +78,24 @@ describe('pull request watch projection', () => {
     restorePrWatches(other!);
     expect(statusOf('ses_b')).toBeNull();
   });
+
+  test('a list the server sent before a stop never brings the stopped watch back, and watching it again shows', () => {
+    applyPrWatches(1, 'ses_a', [watch('ses_a'), watch8('ses_a')]);
+    takePrWatches('ses_a', watch8('ses_a').url);
+    const seven = takePrWatches('ses_a', watch('ses_a').url);
+    // The list the server sent after the first stop still names #7.
+    applyPrWatches(2, 'ses_a', [watch('ses_a')]);
+    expect(numbersOf('ses_a')).toEqual([]);
+    // Watching #7 again starts a new watch.
+    applyPrWatches(3, 'ses_a', [watch('ses_a', { startedAt: 3 })]);
+    restorePrWatches(seven!);
+    expect(numbersOf('ses_a')).toEqual([7]);
+
+    // A refused stop shows the watch as the server last listed it.
+    const again = takePrWatches('ses_a');
+    applyPrWatchSnapshot({ revision: 4, watches: [watch('ses_a', { startedAt: 3, status: 'failed' })] });
+    expect(numbersOf('ses_a')).toEqual([]);
+    restorePrWatches(again!);
+    expect(statusOf('ses_a')).toBe('failed');
+  });
 });

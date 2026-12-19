@@ -4,6 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { preloadProviderLogos } from '@/hooks/useProviderLogo';
 import { useTabletLayout } from '@/lib/device';
+import { GuestMachine } from '@/lib/guests/GuestMachine';
 import { useI18n } from '@/lib/i18n';
 import { clampPercent, isExtensionQuotaProviderId, resolveUsageTone } from '@/lib/quota';
 import { UsageProviderCards } from '@/components/usage/UsageProviderCards';
@@ -419,17 +420,19 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
             : contextDisplay?.state === 'compacted' ? null : 0}
         />
       </button>
-      <SessionMetadataOverlay
-        open={open}
-        onClose={() => onOpenChange(false)}
-        anchorRef={metadataTriggerRef}
-        contextDisplay={contextDisplay}
-        usageGroups={usageGroups}
-        usageDisplayMode={quotaDisplayMode}
-        isUsageLoading={isQuotaLoading}
-        isUsageStale={isQuotaStale}
-        timeFormatPreference={timeFormatPreference}
-      />
+      <GuestMachine nodeId={quotaMachine}>
+        <SessionMetadataOverlay
+          open={open}
+          onClose={() => onOpenChange(false)}
+          anchorRef={metadataTriggerRef}
+          contextDisplay={contextDisplay}
+          usageGroups={usageGroups}
+          usageDisplayMode={quotaDisplayMode}
+          isUsageLoading={isQuotaLoading}
+          isUsageStale={isQuotaStale}
+          timeFormatPreference={timeFormatPreference}
+        />
+      </GuestMachine>
     </>
   );
 });

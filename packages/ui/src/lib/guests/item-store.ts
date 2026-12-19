@@ -51,6 +51,18 @@ export const useGuestItemStore = create<GuestItemState>((set, get) => ({
   },
 }));
 
+export const clearGuestPendingItem = (guestId: string): void => {
+  const pending = useGuestItemStore.getState().pendingItemByGuest[guestId];
+  if (!pending) return;
+  pending.finish?.('superseded');
+  useGuestItemStore.setState((state) => {
+    if (state.pendingItemByGuest[guestId] !== pending) return state;
+    const remaining = { ...state.pendingItemByGuest };
+    delete remaining[guestId];
+    return { pendingItemByGuest: remaining };
+  });
+};
+
 export const requestGuestPanelItem = (
   guestId: string, item: GuestItem, owner: string, expiresAt = Date.now() + GUEST_REQUEST_TIMEOUT_MS - 1000,
 ): Promise<GuestItemDelivery> => {

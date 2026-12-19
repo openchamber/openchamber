@@ -15,7 +15,7 @@ import { createImageGenerationAction } from './generate-image.js';
 import { createSecretRequests } from './secret-request.js';
 import { createUsageReadAction } from './usage-read.js';
 import { createTerminalReadAction } from './terminal-read.js';
-import { runWaitAction } from './waits.js';
+import { dispatchWait, type WaitActionRequest } from './waits.js';
 import { createModelSearch, modelPreferences } from './model-search.js';
 import { createRemoteChildren, NOT_REMOTE, type MachineWork, type RemoteCreateOptions } from './remote-children.js';
 import type { HubCaller } from '../node-self/routes.js';
@@ -29,6 +29,7 @@ import { createSessionListing, positiveInteger } from './session-listing.js';
 import { listedSession } from './listed-session.js';
 import { isPinnedMetadata, userStatePatch } from '../session-work/state.js';
 import { z } from 'zod';
+import { withAssignment, type AssignmentActions } from './assignment.js';
 import { resolveUploadFiles, UploadRefusedError } from '../browser-control/uploads.js';
 import type { SessionInfo, PermissionReplyInput, SessionFormCancelInput, FormInfo } from '@opencode/client';
 import type { ControlClient } from './opencode-client.js';
@@ -46,15 +47,15 @@ import type { createUsageReadAction as usageAction } from './usage-read.js';
 import type { createFileOpenRequester } from './file-open.js';
 import type { createSessionLinker } from '../openchamber-sessions/session-link.js';
 import type { createLaterPages } from './later-pages.js';
-import type { WaitActionRequest } from './waits.js';
 import type { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
+import type { createWatchRuntime } from '../watch/runtime.js';
 import type { createBrowserControlRouter } from '../browser-control/provider.js';
 import type { createUploadStore } from '../browser-control/uploads.js';
 import type { ListedSessionRecord } from './listed-session.js';
 import type { BrowserControlParameters } from '../browser-control/broker.js';
 import type { createAgentMemoryActions } from '../agent-memory/actions.js';
 import type { createWorkflowRuntime } from '../workflows/runtime.js';
-import type { createLeadActions } from '../session-lead/actions.js';
+import type { createPoolRuntime } from '../pools/runtime.js';
 import type { SessionFoldersStore } from '../session-folders/store.js';
 import { createSessionFolderActions, type SessionFolderActionsDependencies } from './session-folders.js';
 import { buildScheduledTask, patchScheduledTask, type ControlTask } from './schedule-input.js';
@@ -81,6 +82,7 @@ export interface ControlOptions {
   signal?: AbortSignal | undefined;
   contextSessionId?: string;
   contextCallId?: string;
+  contextMessageId?: string;
   startedByExtension?: string;
   secretRunAuthorized?: boolean;
   hubCaller?: HubCaller;
@@ -102,7 +104,7 @@ export interface ControlDependencies {
   browserUploads?: ReturnType<typeof createUploadStore> | null;
   fileOpen?: ReturnType<typeof createFileOpenRequester> | null;
   notifyUser?: ((input: { title: unknown; body: unknown; showWhenFocused: unknown; sessionId: string | undefined; directory: string | undefined }) => Promise<{ status: number; body: { error?: string } }>) | null;
-  agentMemoryActions?: { execute: (action: string, input: ControlInput, directory: ControlInput['directory']) => ReturnType<ReturnType<typeof createAgentMemoryActions>['execute']> } | null;
+  agentMemoryActions?: Pick<ReturnType<typeof createAgentMemoryActions>, 'execute'> | null;
   sessionLinks?: ReturnType<typeof createSessionLinker> | null;
   workNaming?: Omit<Parameters<typeof createWorkNamer>[0], 'getSession' | 'createError'> | null;
   projectContextRuntime?: KnowledgeDependencies['projectContextRuntime'];
@@ -117,11 +119,13 @@ export interface ControlDependencies {
   readPendingRequests?: () => { [sessionID: string]: PendingRequests };
   showPlan?: KnowledgeDependencies['showPlan'];
   dispatchResults?: ReturnType<typeof createDispatchResultsRuntime> | null;
+  watchRuntime?: Pick<ReturnType<typeof createWatchRuntime>, 'execute'>;
   prWatch?: WaitActionRequest['prWatch'];
   extensionWaits?: WaitActionRequest['extensionWaits'] | null;
   laterPages?: ReturnType<typeof createLaterPages> | null;
   workflowRuntime?: Pick<ReturnType<typeof createWorkflowRuntime>, 'executeAction'> | null;
-  leadActions?: Pick<ReturnType<typeof createLeadActions>, 'execute'> | null;
+  poolRuntime?: Pick<ReturnType<typeof createPoolRuntime>, 'executeAction'>;
+  leadActions?: AssignmentActions | null;
   sharePages?: Parameters<typeof createRenderPageAction>[0]['sharePages'];
   archiveStore?: { entry: (sessionID: string) => Promise<number | null | undefined> } | null;
   isOpenCodeDirectoryTrusted?: ((directory: string) => Promise<boolean>) | null;
@@ -137,7 +141,6 @@ export interface ControlDependencies {
 }
 
 const hasText = (value: unknown): value is string => Boolean(asNonEmptyString(value));
-const isIntegerNumber = (value: unknown): value is number => Number.isInteger(value);
 const isText = (value: unknown): value is string => typeof value === 'string';
 type Mutable<Value> = { -readonly [Key in keyof Value]: Value[Key] };
 type ControlSession = SessionInfo & { directory?: string; time: SessionInfo['time'] & { archived?: number } };
@@ -217,10 +220,12 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     readPendingRequests = (): ReturnType<NonNullable<ControlDependencies['readPendingRequests']>> => ({}),
     showPlan = null,
     dispatchResults = null,
+    watchRuntime,
     prWatch = null,
     extensionWaits = null,
     laterPages = null,
     workflowRuntime = null,
+    poolRuntime,
     leadActions = null,
     sharePages = null,
     archiveStore = null,
@@ -930,9 +935,10 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     now,
   });
 
-  const execute = async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) => (machineWork && !options.hubCaller
-    ? machineWork.route(action, input, contextDirectory, options, (next = input, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
-    : executeHere(action, input, contextDirectory, options));
+  const execute = async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) =>
+    withAssignment(action, input, options, leadActions, now, async () => machineWork && !options.hubCaller
+      ? machineWork.route(action, input, contextDirectory, options, (next = input, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
+      : executeHere(action, input, contextDirectory, options));
 
   const executeHere = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, chosenByAuto?: true) => {
     try {
@@ -953,7 +959,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         if (!agentMemoryActions) {
           throw new OpenChamberControlError('Agent memory is not available on this server', 503);
         }
-        return agentMemoryActions.execute(action, input, contextDirectory);
+        return agentMemoryActions.execute(action, input, contextDirectory, asNonEmptyString(options.contextSessionId) ?? undefined);
       }
       if (action.startsWith('browser.')) {
         if (!browserControl) {
@@ -976,6 +982,10 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
           throw new OpenChamberControlError(result.body.error, result.status);
         }
         return result.body;
+      }
+      if (action.startsWith('pool.')) {
+        if (!poolRuntime) throw new OpenChamberControlError('Pools are unavailable on this server', 503);
+        return poolRuntime.executeAction(action, input, asNonEmptyString(options.contextSessionId));
       }
       if (action.startsWith('workflow.')) {
         if (!workflowRuntime) throw new OpenChamberControlError('Workflows are not available on this server', 503);
@@ -1085,31 +1095,16 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         }
         return sessionLinks.link({ sessionId: sessionID, directory, link });
       }
-      if (action === 'pr.watch' || action === 'pr.unwatch') {
-        if (!prWatch) throw new OpenChamberControlError('Waiting on a pull request is not available on this server', 503);
-        const sessionID = asNonEmptyString(options.contextSessionId);
-        if (!sessionID) throw new OpenChamberControlError(`${action} must be called from a session`, 400);
-        try {
-          if (action === 'pr.unwatch') return await prWatch.unwatch(sessionID, input.url);
-          const directory = (await resolveSessionDirectory(sessionID)) || asNonEmptyString(contextDirectory);
-          return await prWatch.watch({ sessionID, directory, url: input.url });
-        } catch (error) {
-          const fields = controlErrorFields(error);
-          throw new OpenChamberControlError(`${fields?.message ?? String(error)}`, isIntegerNumber(fields?.status) ? fields.status : 500);
-        }
+      if (action.startsWith('watch.')) {
+        if (!watchRuntime) throw new OpenChamberControlError('Watch is unavailable on this server', 503);
+        const owner = asNonEmptyString(options.contextSessionId);
+        if (!owner || options.hubCaller) throw new OpenChamberControlError('Use Watch from the session receiving the reports', 400);
+        return await watchRuntime.execute(owner, action, { ...input });
       }
-      if (action === 'wait.list' || action === 'wait.start' || action === 'wait.stop') {
-        if (!extensionWaits) throw new OpenChamberControlError('Waits are not available on this server', 503);
-        const sessionID = asNonEmptyString(options.contextSessionId);
-        if (!sessionID) throw new OpenChamberControlError(`${action} must be called from a session`, 400);
-        try {
-          const resolveDirectory = async () => (await resolveSessionDirectory(sessionID)) || asNonEmptyString(contextDirectory);
-          return await runWaitAction({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory });
-        } catch (error) {
-          if (error instanceof OpenChamberControlError) throw error;
-          const fields = controlErrorFields(error);
-          throw new OpenChamberControlError(`${fields?.message ?? String(error)}`, isIntegerNumber(fields?.status) ? fields.status : 500);
-        }
+      if (action === 'pr.watch' || action === 'pr.unwatch' || action === 'wait.list' || action === 'wait.start' || action === 'wait.stop') {
+        const sessionID = asNonEmptyString(options.contextSessionId) || '';
+        const resolveDirectory = async () => (await resolveSessionDirectory(sessionID)) || asNonEmptyString(contextDirectory);
+        return dispatchWait({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory });
       }
       if (action === 'work.name') {
         if (!workNamer) throw new OpenChamberControlError('Naming tasks is not available on this server', 503);
@@ -1164,7 +1159,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       if (action === 'session.list' || action === 'session.archive' || action === 'report.send') return ownSessions.execute(action, input, contextDirectory, options.contextSessionId);
       if (action.startsWith('lead.')) {
         if (!leadActions) throw new OpenChamberControlError('Leads are not available on this server', 503);
-        return leadActions.execute(action, input, asNonEmptyString(options.contextSessionId));
+        return leadActions.execute(action, input, asNonEmptyString(options.contextSessionId), options.contextMessageId);
       }
       if (action.startsWith('session.')) {
         const sessionID = asNonEmptyString(input.sessionId);

@@ -456,6 +456,7 @@ describe('limit failover plugin', () => {
         session: {
           hook: vi.fn(async (name, callback, options) => { hooks[name] = callback; hookOptions[name] = options; }),
           switchModel: vi.fn(async () => undefined),
+          get: vi.fn(async () => ({ metadata: {} })),
         },
         provider: { get: vi.fn(async () => ({ location: {}, data: { id: providerID, integrationID } })) },
         integration: {
@@ -885,6 +886,20 @@ describe('limit failover plugin', () => {
       await hooks.retry(event);
       expect(ctx.session.switchModel).toHaveBeenCalledWith({ sessionID: 'ses_1', model: { providerID: 'openai', id: 'gpt-5.6' } });
       expect(event.decision).toEqual({ retry: true, delay: 0 });
+    });
+  });
+
+  it.each([{ poolId: 'pool_1' }, { roundId: 'wf_1' }])('keeps a worker on the explicitly approved model: %j', async (openchamber) => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    ctx.session.get.mockResolvedValue({ metadata: { openchamber } });
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ action: 'switch-model', model: { providerID: 'other', id: 'fallback' } }))));
+      const event = retryEvent();
+      await hooks.retry(event);
+      expect(ctx.session.switchModel).not.toHaveBeenCalled();
+      expect(event.decision).toEqual({ retry: false });
     });
   });
 

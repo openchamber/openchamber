@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Session } from '@/lib/opencode/model';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { getLinkedIssues, isLinkedChange } from '@/lib/linkedIssues';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { isLeadSession } from '@/lib/sessionLead';
@@ -64,6 +65,8 @@ type FactsContext = {
   runKeyBySessionId: ReadonlyMap<string, string>;
   live: SidebarLiveFacts;
   planSessionIds: SidebarPlanFacts;
+  planKnownProjectIds?: ReadonlySet<string>;
+  machinePlans?: ReadonlyMap<string, { nodeId: string; sessionIds: ReadonlySet<string> }>;
   folderByMember: ReadonlyMap<string, SidebarFolderMembership>;
   doneHintEnabled: boolean;
 };
@@ -97,6 +100,16 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
   const { all, top } = collectWorkSessions(ref, context);
   const worktree = ref.kind === 'group' ? ref.group.worktree : null;
   const root = ref.kind === 'session' ? context.sessionById.get(ref.rootSessionId) ?? null : null;
+  const machinePlan = ref.projectId === null ? undefined : context.machinePlans?.get(ref.projectId);
+  const workNode = nodeIdOfLocation(root?.directory ?? (ref.kind === 'group' ? ref.group.directory : null));
+  const hasPlan = all.some((session) => {
+    const nodeId = nodeIdOfLocation(session.directory);
+    return nodeId === null ? context.planSessionIds.has(session.id)
+      : machinePlan?.nodeId === nodeId && machinePlan.sessionIds.has(session.id);
+  });
+  const planKnown = ref.projectId !== null && (workNode === null
+    ? context.planKnownProjectIds?.has(ref.projectId) === true
+    : machinePlan?.nodeId === workNode);
   const topFacts = top.map(recordFacts);
   const inWork = topFacts.some((facts) => facts.work === 'open');
   let kind: SidebarWorkFacts['kind'] = 'session';
@@ -125,7 +138,8 @@ export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext
     hasPr: worktree?.kind === 'pr' || topFacts.some((facts) => facts.hasChange),
     hasIssue: topFacts.some((facts) => facts.hasIssue),
     hasTrackerItem: topFacts.some((facts) => facts.hasTrackerItem),
-    hasPlan: all.some((session) => context.planSessionIds.has(session.id)),
+    hasPlan,
+    planKnown: planKnown && all.every((session) => nodeIdOfLocation(session.directory) === workNode),
     hasGoal: topFacts.some((facts) => facts.openGoal),
     lastActivityAt: all.reduce((latest, session) => Math.max(latest, session.time.updated), 0),
     texts: [

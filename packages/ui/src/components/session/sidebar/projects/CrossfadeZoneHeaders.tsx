@@ -54,6 +54,12 @@ export function CrossfadeZoneHeaders({ suspended = false, layoutKey = '', scroll
     const observed = new Set<HeaderEntry>();
     let boundaries: { entry: HeaderEntry; top: number }[] = [];
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let rows: HTMLElement | null = null;
+    let headerHeight = 0;
+    const measureHeader = (entry: HeaderEntry) => {
+      headerHeight = entry.host.getBoundingClientRect().height;
+      entry.slot.style.height = `${headerHeight}px`;
+    };
 
     const moveHost = (entry: HeaderEntry, parent: HostParent) => {
       const focused = document.activeElement;
@@ -104,7 +110,7 @@ export function CrossfadeZoneHeaders({ suspended = false, layoutKey = '', scroll
       layer.hidden = !next;
       if (!next) return;
 
-      next.slot.style.height = `${next.host.getBoundingClientRect().height}px`;
+      measureHeader(next);
       moveHost(next, layer);
       if (outgoing) {
         layer.append(outgoing);
@@ -115,14 +121,21 @@ export function CrossfadeZoneHeaders({ suspended = false, layoutKey = '', scroll
         animation.onfinish = clearAnimation;
       }
     };
+    const syncHeader = () => {
+      sync();
+      if (rows) rows.style.clipPath = active ? `inset(${root.scrollTop + headerHeight}px 0 0)` : '';
+    };
     const measure = () => {
-      if (active) active.slot.style.height = `${active.host.getBoundingClientRect().height}px`;
+      if (!rows?.isConnected && root.closest('.oc-glass-workspace [data-left-sidebar]')) {
+        rows = root.querySelector<HTMLElement>('[data-sidebar-virtual-ready]');
+      }
+      if (active) measureHeader(active);
       const origin = getLayoutTop(root) + root.clientTop;
       boundaries = Array.from(entriesRef.current, (entry) => ({
         entry,
         top: getLayoutTop(entry.slot) - origin,
       }));
-      sync();
+      syncHeader();
     };
     const resize = new ResizeObserver(measure);
     const positionObserver = new MutationObserver(() => {
@@ -157,13 +170,14 @@ export function CrossfadeZoneHeaders({ suspended = false, layoutKey = '', scroll
       frame = requestAnimationFrame(measure);
     };
     refreshRef.current = refresh;
-    root.addEventListener('scroll', sync, { passive: true });
+    root.addEventListener('scroll', syncHeader, { passive: true });
     refresh();
     measure();
     return () => {
       refreshRef.current = null;
       cancelAnimationFrame(frame);
-      root.removeEventListener('scroll', sync);
+      root.removeEventListener('scroll', syncHeader);
+      rows?.style.removeProperty('clip-path');
       resize.disconnect();
       positionObserver.disconnect();
       clearAnimation();

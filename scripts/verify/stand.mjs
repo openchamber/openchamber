@@ -378,7 +378,7 @@ const waitUntil = async (check, timeoutMs, what, child, logFile) => {
  * (`scripts/reference`) runs one Vite for several such stands and routes each
  * one's API requests itself.
  */
-export const startStand = async ({ log, logsDir, onStop, ui: withUi = true }) => {
+export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot, ui: withUi = true }) => {
   await reapStaleStands({ checkout: REPO_ROOT, log })
   const root = realpathSync(mkdtempSync(join(process.platform === "darwin" ? "/private/tmp" : tmpdir(), "oc-verify-"))).replaceAll("\\", "/")
   const dirs = {
@@ -392,7 +392,6 @@ export const startStand = async ({ log, logsDir, onStop, ui: withUi = true }) =>
   let api = null
   let ui = null
   let logStream = null
-  let uiPort = null
   let stopped = false
   let stopping = null
   let processes = null
@@ -407,7 +406,6 @@ export const startStand = async ({ log, logsDir, onStop, ui: withUi = true }) =>
         logStream = null
       }
       if (errors.length) throw new AggregateError(errors, errors.map((error) => error.message).join("; "))
-      if (uiPort) rmSync(join(REPO_ROOT, `packages/web/node_modules/.vite-dev-${uiPort}`), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
       await processes?.release()
     })().finally(() => { stopping = null })
@@ -422,20 +420,16 @@ export const startStand = async ({ log, logsDir, onStop, ui: withUi = true }) =>
   try {
   processes = createStandProcesses({ checkout: REPO_ROOT, root })
   for (const dir of [dirs.home, dirs.logs, join(root, "xdg"), join(root, "share"), join(root, "cache"), join(root, "state"), join(root, "tmp")]) mkdirSync(dir, { recursive: true })
+  const restored = snapshot?.restore(dirs.home)
   await installRipgrep({ toolsDir: TOOLS_DIR, cacheDir: join(root, "cache") })
   writeProject(dirs.project)
   const projectId = writeSettings(dirs.data, dirs.home, dirs.project)
 
   const [fixturePort, deadPort, apiPort] = [await reservePort(), await reservePort(), await reservePort()]
-  if (withUi) {
-    uiPort = await reservePort()
-    processes.setUiPort(uiPort)
-  }
   const apiUrl = `http://localhost:${apiPort}`
-  const uiUrl = withUi ? `http://localhost:${uiPort}` : null
   const serverLog = join(dirs.logs, "dev.log")
   const info = {
-    ...dirs, projectId, apiUrl, uiUrl, apiPort, uiPort, fixturePort, deadPort, serverLog,
+    ...dirs, projectId, apiUrl, apiPort, fixturePort, deadPort, serverLog,
     guardLog: join(dirs.logs, "guard.log"),
     initialCommit: gitIn(dirs.project, ["rev-parse", "HEAD"]).trim(),
     initialBranch: "main",
@@ -476,21 +470,38 @@ export const startStand = async ({ log, logsDir, onStop, ui: withUi = true }) =>
 
   {
     if (api.pid) prioritizeWindowsProcess(api.pid)
-    log(`stand at ${root}: api ${apiPort}, ui ${uiPort ?? "none"}, fixture ${fixturePort}`)
+    log(`stand at ${root}: api ${apiPort}, fixture ${fixturePort}`)
     await waitUntil(() => portAnswers(`${apiUrl}/health`), 180_000, "the API", api, serverLog)
     await waitUntil(() => assertIsolated(apiUrl), 120_000, "the session list", api, serverLog)
     await waitUntilGuarded(launchedAt)
     await abortIfStopped()
   }
   if (withUi) {
-    const viteArgs = ["--force", "--host", "127.0.0.1", "--port", String(uiPort), "--strictPort"]
-    const windows = process.platform === "win32"
-    ui = launch(windows ? [join(webRoot, "node_modules/vite/bin/vite.js"), ...viteArgs] : ["x", "vite", ...viteArgs], webRoot, {
+    const preferredPort = await reservePort()
+    await abortIfStopped()
+    const uiReady = join(root, "vite-port")
+    const viteEnv = {
       OPENCHAMBER_PORT: String(apiPort),
       OPENCHAMBER_DISABLE_PWA_DEV: "1",
-      OPENCHAMBER_VITE_CACHE_DIR: join(webRoot, `node_modules/.vite-dev-${uiPort}`),
-    }, windows ? process.execPath : bun)
+      OPENCHAMBER_VITE_CACHE_DIR: join(root, "vite-cache"),
+    }
+    const viteArgs = [join(REPO_ROOT, "scripts/verify/vite-stand.mjs"), String(preferredPort), uiReady]
+    if (vitePlugin) viteArgs.push(vitePlugin)
+    if (process.platform === "darwin" && snapshot) {
+      const cold = restored?.copied === 0
+      viteArgs.unshift("--heap-growing-percent=20", ...(cold ? ["--max-semi-space-size=12", "--v8-pool-size=2"] : ["--max-semi-space-size=4"]))
+      if (cold) viteEnv.OPENCHAMBER_VERIFY_COLD_BABEL = "1"
+      viteEnv.GOMEMLIMIT = "768MiB"
+      viteEnv.GOMAXPROCS = "4"
+    }
+    ui = launch(viteArgs, webRoot, viteEnv, process.execPath)
     if (ui.pid) prioritizeWindowsProcess(ui.pid)
+    await waitUntil(() => existsSync(uiReady), 120_000, "Vite to bind its UI port", ui, serverLog)
+    const uiPort = Number(readFileSync(uiReady, "utf8"))
+    if (!Number.isInteger(uiPort) || uiPort < 1 || uiPort > 65535) throw new Error("Vite reported an invalid UI port")
+    const uiUrl = `http://localhost:${uiPort}`
+    Object.assign(info, { uiPort, uiUrl })
+    log(`stand UI at ${uiUrl} (Vite preferred ${preferredPort})`)
     await waitUntil(() => portAnswers(`${uiUrl}/`), 120_000, "the UI", ui, serverLog)
   }
   {
@@ -523,7 +534,7 @@ export const startStand = async ({ log, logsDir, onStop, ui: withUi = true }) =>
     if (apiDown) await startApi()
     return attached.reset()
   }
-  return { ...attached, reset, stop, stopApi, startApi, trackProcess: (child, profile) => processes.track(child, { label: "Chrome", group: false, profile }) }
+  return { ...attached, restored, reset, stop, stopApi, startApi, trackProcess: (child, profile) => processes.track(child, { label: "Chrome", group: false, profile }) }
   } catch (error) {
     await stop()
     throw error

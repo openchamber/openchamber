@@ -259,6 +259,207 @@ describe('settings file state', () => {
     expect(clock.jobs.size).toBe(0);
   });
 
+  it('watches resolved symlink target directories so external saves are noticed without the safety poll', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-settings-watch-symlink-'));
+    const localDir = path.join(root, 'local');
+    const sharedDir = path.join(root, 'shared');
+    await fs.mkdir(localDir);
+    await fs.mkdir(sharedDir);
+    const settingsFilePath = path.join(localDir, 'settings.json');
+    const preferencesFilePath = path.join(localDir, 'preferences.json');
+    const sharedSettingsPath = path.join(sharedDir, 'settings.json');
+    const sharedPreferencesPath = path.join(sharedDir, 'preferences.json');
+    await fs.writeFile(sharedSettingsPath, JSON.stringify({ lightThemeId: 'first' }));
+    await fs.writeFile(sharedPreferencesPath, JSON.stringify({ version: 1, fields: {
+      darkThemeId: { value: 'first', updatedAt: 1 },
+    } }));
+    try {
+      await fs.symlink(sharedSettingsPath, settingsFilePath, 'file');
+      await fs.symlink(sharedPreferencesPath, preferencesFilePath, 'file');
+    } catch (error) {
+      if (error != null && Object(error) === error && error.code === 'EPERM') {
+        await fs.rm(root, { recursive: true, force: true });
+        return;
+      }
+      throw error;
+    }
+    const state = createSettingsFileState({
+      fsPromises: fs, path, settingsFilePath, preferencesFilePath,
+      sanitizeSettingsUpdate: (document) => document, logger: { warn: () => {} },
+    });
+    const clock = folderWatchHarness();
+    const changes = [];
+    const watch = state.watch({ onChange: async (change) => { changes.push(change); }, fsWatch: clock.fsWatch, timers: clock.timers });
+    cleanups.push(async () => {
+      watch.stop();
+      await fs.rm(root, { recursive: true, force: true });
+    });
+    await watch.ready;
+
+    const physicalSharedDir = await fs.realpath(sharedDir);
+    const sharedWatchers = clock.watchers.filter((watcher) => watcher.root === physicalSharedDir);
+    expect(sharedWatchers).toHaveLength(1);
+    const tempPath = path.join(sharedDir, 'settings.json.tmp-other');
+    await fs.writeFile(tempPath, JSON.stringify({ lightThemeId: 'second' }));
+    await fs.rename(tempPath, sharedSettingsPath);
+    sharedWatchers[0].signal();
+    await clock.advance(1000);
+    await watch.check();
+    expect(changes).toEqual([{ source: 'settings', changedKeys: ['lightThemeId'] }]);
+  });
+
+  it('re-attaches target watches when a symlink is retargeted without duplicate or leaked watchers', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-settings-watch-retarget-'));
+    const localDir = path.join(root, 'local');
+    const sharedA = path.join(root, 'shared-a');
+    const sharedB = path.join(root, 'shared-b');
+    await fs.mkdir(localDir);
+    await fs.mkdir(sharedA);
+    await fs.mkdir(sharedB);
+    const settingsFilePath = path.join(localDir, 'settings.json');
+    const preferencesFilePath = path.join(localDir, 'preferences.json');
+    const settingsA = path.join(sharedA, 'settings.json');
+    const settingsB = path.join(sharedB, 'settings.json');
+    await fs.writeFile(settingsA, JSON.stringify({ lightThemeId: 'a' }));
+    await fs.writeFile(settingsB, JSON.stringify({ lightThemeId: 'b' }));
+    await fs.writeFile(preferencesFilePath, JSON.stringify({ version: 1, fields: {} }));
+    try {
+      await fs.symlink('../shared-a/settings.json', settingsFilePath, 'file');
+    } catch (error) {
+      await fs.rm(root, { recursive: true, force: true });
+      if (error != null && Object(error) === error && error.code === 'EPERM') return;
+      throw error;
+    }
+    const state = createSettingsFileState({
+      fsPromises: fs, path, settingsFilePath, preferencesFilePath,
+      sanitizeSettingsUpdate: (document) => document, logger: { warn: () => {} },
+    });
+    const clock = folderWatchHarness();
+    const changes = [];
+    const watch = state.watch({ pollMs: 100, onChange: async (change) => { changes.push(change); }, fsWatch: clock.fsWatch, timers: clock.timers });
+    cleanups.push(async () => {
+      watch.stop();
+      await fs.rm(root, { recursive: true, force: true });
+    });
+    await watch.ready;
+
+    const physicalA = await fs.realpath(sharedA);
+    const physicalB = await fs.realpath(sharedB);
+    const activeRoots = () => clock.watchers.filter((watcher) => !watcher.closed).map((watcher) => watcher.root).sort();
+    expect(activeRoots()).toEqual([localDir, physicalA].sort());
+    const watcherA = clock.watchers.find((watcher) => watcher.root === physicalA && !watcher.closed);
+    expect(watcherA).toBeDefined();
+
+    await fs.unlink(settingsFilePath);
+    await fs.symlink('../shared-b/settings.json', settingsFilePath, 'file');
+    clock.watchers.find((watcher) => watcher.root === localDir && !watcher.closed).signal();
+    await clock.advance(100);
+    expect(watcherA.closed).toBe(true);
+    expect(activeRoots()).toEqual([localDir, physicalB].sort());
+    expect(clock.watchers.filter((watcher) => watcher.root === localDir)).toHaveLength(1);
+    expect(clock.watchers.filter((watcher) => watcher.root === physicalB)).toHaveLength(1);
+
+    await clock.advance(100);
+    expect(changes).toEqual([{ source: 'settings', changedKeys: ['lightThemeId'] }]);
+
+    await fs.writeFile(settingsB, JSON.stringify({ lightThemeId: 'b-updated' }));
+    const watcherB = clock.watchers.find((watcher) => watcher.root === physicalB && !watcher.closed);
+    expect(watcherB).toBeDefined();
+    watcherB.signal();
+    await clock.advance(100);
+    await clock.advance(100);
+    expect(changes).toEqual([
+      { source: 'settings', changedKeys: ['lightThemeId'] },
+      { source: 'settings', changedKeys: ['lightThemeId'] },
+    ]);
+
+    await fs.unlink(settingsFilePath);
+    await fs.symlink('../shared-a/settings.json', settingsFilePath, 'file');
+    clock.watchers.find((watcher) => watcher.root === localDir && !watcher.closed).signal();
+    await clock.advance(100);
+    await clock.advance(100);
+    expect(activeRoots()).toEqual([localDir, physicalA].sort());
+    expect(clock.watchers.filter((watcher) => watcher.root === physicalB && !watcher.closed)).toHaveLength(0);
+    expect(clock.watchers.filter((watcher) => watcher.root === physicalA && !watcher.closed)).toHaveLength(1);
+
+    watch.stop();
+    expect(activeRoots()).toEqual([]);
+    expect(clock.jobs.size).toBe(0);
+  });
+
+  it('watches intermediate symlink directories in a chain and re-attaches them on retarget', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-settings-watch-chain-'));
+    const localDir = path.join(root, 'local');
+    const dotfilesDir = path.join(root, 'dotfiles');
+    const storeA = path.join(root, 'store-a');
+    const storeB = path.join(root, 'store-b');
+    await Promise.all([localDir, dotfilesDir, storeA, storeB].map((dir) => fs.mkdir(dir)));
+    const settingsFilePath = path.join(localDir, 'settings.json');
+    const preferencesFilePath = path.join(localDir, 'preferences.json');
+    const intermediateLink = path.join(dotfilesDir, 'link');
+    await fs.writeFile(path.join(storeA, 'settings.json'), JSON.stringify({ lightThemeId: 'a' }));
+    await fs.writeFile(path.join(storeB, 'settings.json'), JSON.stringify({ lightThemeId: 'b' }));
+    await fs.writeFile(preferencesFilePath, JSON.stringify({ version: 1, fields: {} }));
+    try {
+      await fs.symlink('../dotfiles/link', settingsFilePath, 'file');
+      await fs.symlink('../store-a/settings.json', intermediateLink, 'file');
+    } catch (error) {
+      await fs.rm(root, { recursive: true, force: true });
+      if (error != null && Object(error) === error && error.code === 'EPERM') return;
+      throw error;
+    }
+    const state = createSettingsFileState({
+      fsPromises: fs, path, settingsFilePath, preferencesFilePath,
+      sanitizeSettingsUpdate: (document) => document, logger: { warn: () => {} },
+    });
+    const clock = folderWatchHarness();
+    const changes = [];
+    const watch = state.watch({ pollMs: 100, onChange: async (change) => { changes.push(change); }, fsWatch: clock.fsWatch, timers: clock.timers });
+    cleanups.push(async () => {
+      watch.stop();
+      await fs.rm(root, { recursive: true, force: true });
+    });
+    await watch.ready;
+
+    const physicalDotfiles = await fs.realpath(dotfilesDir);
+    const physicalA = await fs.realpath(storeA);
+    const physicalB = await fs.realpath(storeB);
+    const activeRoots = () => clock.watchers.filter((watcher) => !watcher.closed).map((watcher) => watcher.root).sort();
+    expect(activeRoots()).toEqual([localDir, physicalDotfiles, physicalA].sort());
+    const watcherA = clock.watchers.find((watcher) => watcher.root === physicalA && !watcher.closed);
+    const dotfilesWatcher = clock.watchers.find((watcher) => watcher.root === physicalDotfiles && !watcher.closed);
+    expect(watcherA).toBeDefined();
+    expect(dotfilesWatcher).toBeDefined();
+
+    await fs.unlink(intermediateLink);
+    await fs.symlink('../store-b/settings.json', intermediateLink, 'file');
+    dotfilesWatcher.signal();
+    await clock.advance(100);
+    expect(watcherA.closed).toBe(true);
+    expect(activeRoots()).toEqual([localDir, physicalDotfiles, physicalB].sort());
+    expect(clock.watchers.filter((watcher) => !watcher.closed)).toHaveLength(3);
+    expect(clock.watchers.filter((watcher) => watcher.root === physicalDotfiles)).toHaveLength(1);
+    expect(dotfilesWatcher.closed).toBe(false);
+
+    await clock.advance(100);
+    expect(changes).toEqual([{ source: 'settings', changedKeys: ['lightThemeId'] }]);
+
+    await fs.writeFile(path.join(storeB, 'settings.json'), JSON.stringify({ lightThemeId: 'b-updated' }));
+    const watcherB = clock.watchers.find((watcher) => watcher.root === physicalB && !watcher.closed);
+    expect(watcherB).toBeDefined();
+    watcherB.signal();
+    await clock.advance(100);
+    await clock.advance(100);
+    expect(changes).toEqual([
+      { source: 'settings', changedKeys: ['lightThemeId'] },
+      { source: 'settings', changedKeys: ['lightThemeId'] },
+    ]);
+
+    watch.stop();
+    expect(activeRoots()).toEqual([]);
+    expect(clock.jobs.size).toBe(0);
+  });
+
   it('does not settle a valid intermediate save after the file becomes invalid', async () => {
     const { settingsFilePath, changes, watch } = await fixture();
     await fs.writeFile(settingsFilePath, '{"lightThemeId":"intermediate"}');

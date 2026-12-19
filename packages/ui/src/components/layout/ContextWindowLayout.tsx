@@ -1,5 +1,5 @@
 import React from 'react';
-import { ThemeBackdrop } from './ThemeBackdrop';
+import { WorkspaceFrame } from './WorkspaceFrame';
 import { ContextPanel } from './ContextPanel';
 import { ContextPanelRail } from './ContextPanelRail';
 import { ContextSurfacePanes } from './ContextSurfacePanes';
@@ -41,7 +41,7 @@ const ContextWindowHeader: React.FC = () => {
   const { usesFramelessChrome, side } = useDesktopWindowControlsLayout();
   const controlsAtStart = usesFramelessChrome && side === getInlineStartSide(direction);
   const controlsAtEnd = usesFramelessChrome && !controlsAtStart;
-  const macosHeight = hasMacTrafficLights ? (macosMajor >= 26 ? 'h-11' : macosMajor <= 15 ? 'h-14' : 'h-12') : 'h-12';
+  const macosHeight = hasMacTrafficLights ? (macosMajor >= 26 ? 'h-10 min-h-[40px]' : macosMajor <= 15 ? 'h-14' : 'h-12') : 'h-12';
   return (
     <header
       data-theme-part="header"
@@ -89,8 +89,7 @@ export const ContextWindowLayout: React.FC = () => {
   return (
     <DiagnosticDialogAvailableContext.Provider value><DiffWorkerProvider>
       <ProjectActionsProvider>
-        <div data-page-scroll-lock="true" className="main-content-safe-area relative flex h-[100dvh] flex-col bg-background">
-          <ThemeBackdrop />
+        <WorkspaceFrame panelWindow>
           {hasHeader ? <ContextWindowHeader /> : null}
           <div className={cn('relative flex min-h-0 flex-1 overflow-hidden', !hasHeader && 'pt-2')} data-page-scroll-lock="true">
             <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden" data-page-scroll-lock="true" data-workspace-row="true">
@@ -110,7 +109,7 @@ export const ContextWindowLayout: React.FC = () => {
             </div>
             <ErrorBoundary><GuestHosts /></ErrorBoundary>
           </div>
-        </div>
+        </WorkspaceFrame>
       </ProjectActionsProvider>
     </DiffWorkerProvider></DiagnosticDialogAvailableContext.Provider>
   );

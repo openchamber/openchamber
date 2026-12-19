@@ -497,7 +497,7 @@ export function ModelControls(props: ModelControlsProps) {
     if (options.applyVariant) props.onRememberVariant?.(providerId, modelId, options.variant ?? null);
     const ui = snapshot(useUIStore);
     if (!selection() && !isAutoModel(providerId, modelId)) ui.addRecentModel(providerId, modelId);
-    if (!selection()) ui.setLastSelectedModel(providerId, modelId);
+    if (!selection()) ui.setLastSelectedModel(providerId, modelId, snapshot(useConfigStore).activeDirectoryKey);
     setModelSelectorOpen(false);
     mobileDetailsEntry.set(null);
     if (isCompact()) closeMobilePanel();

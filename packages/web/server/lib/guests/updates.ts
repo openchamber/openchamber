@@ -400,7 +400,7 @@ export const updateGuest = async ({ guest, origin, persistPath, openchamberVersi
       });
       await stopGuestService(guest.id);
       const swapped = await swapGuestCheckout(guest, copies, packageRoot);
-      detached = await detachedCheckouts(copies);
+      detached = await detachedCheckouts(persistPath);
       invalidateGuestCatalog(persistPath);
       if (!swapped) {
         if (portable) await repairPendingGuestPins(persistPath, gitBinary);

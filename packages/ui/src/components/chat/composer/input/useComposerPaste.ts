@@ -24,8 +24,9 @@ import { beginLargeTextPasteOffer, resolveLargeTextPasteOffer } from '../../comp
 import type { LargeTextPasteBehavior } from '@/stores/useUIStore';
 import { shouldWrapSelectionAsLink, withInlineInsertionBoundaries } from '../../composer/text';
 import { type LargeTextPasteChoiceAction } from '../../composer/ui/LargeTextPasteChoice';
-import { findShareLink } from '@/lib/received-pages/link';
+import { findShareLink, withoutShareLinkKeys } from '@/lib/received-pages/link';
 import { getFileMentionInputSourceForInsertedText } from './composerMentionTokens';
+import { richTextFromClipboard } from '../richTextPaste';
 
 type Dependencies = {
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'inputMode' | 'isBtwActive' | 'currentSessionId' | 'newSessionDraftOpen' | 'addAttachedFile'>;
@@ -66,8 +67,18 @@ export function useComposerPaste({
         if (!clipboardData) return;
         const e = { ...event, clipboardData, preventDefault: () => event.preventDefault() };
 
-        if (!isVSCodeRuntime() && inputMode === 'normal') {
-            const links = findSessionLinks(e.clipboardData.getData('text'), sessionLinkOrigins);
+        const clipboardPlainText = e.clipboardData.getData('text');
+        const sessionLinksEnabled = !isVSCodeRuntime() && inputMode === 'normal';
+        const richText = inputMode === 'normal'
+            ? richTextFromClipboard(e.clipboardData, {
+                isReferenceLink: (url) => (sessionLinksEnabled && findSessionLinks(url, sessionLinkOrigins).length > 0)
+                    || findShareLink(url, receivedPageBases) !== null,
+            })
+            : null;
+        const pastedText = richText ?? clipboardPlainText;
+
+        if (sessionLinksEnabled) {
+            const links = findSessionLinks(pastedText, sessionLinkOrigins);
             if (links.length > 0) void resolveSessionLinks(links.map((range) => range.target), true);
         }
         const readLinksOfPaste = (text: string) => {
@@ -79,8 +90,7 @@ export function useComposerPaste({
             const selStart = ta?.getSelection().start ?? -1;
             const selEnd = ta?.getSelection().end ?? -1;
             if (ta && selEnd > selStart) {
-                const clipboardText = e.clipboardData.getData('text');
-                const url = clipboardText.trim();
+                const url = clipboardPlainText.trim();
                 const message = composerText.get();
                 const selected = message.slice(selStart, selEnd);
                 if (shouldWrapSelectionAsLink(url, selected) && !findShareLink(url, receivedPageBases)) {
@@ -113,7 +123,6 @@ export function useComposerPaste({
 
         const imageFiles = Array.from(imageMap.values());
         const otherFiles = Array.from(otherFileMap.values());
-        const pastedText = e.clipboardData.getData('text');
         const sessionReady = Boolean(currentSessionId || newSessionDraftOpen);
 
         let conversion: LargeTextPasteCandidate | null = null;
@@ -148,6 +157,11 @@ export function useComposerPaste({
                 const sessionId = !isVSCodeRuntime() && inputMode === 'normal' ? bareSessionId(pastedText) : null;
                 if (sessionId) pastedSessionIds.expect(sessionId);
                 readLinksOfPaste(pastedText);
+                const editor = composerRef.current;
+                if (richText !== null && editor && richText !== clipboardPlainText.replace(/\r\n?/g, '\n')) {
+                    e.preventDefault();
+                    editor.insertText(richText, { paste: true });
+                }
                 return;
             }
 
@@ -181,7 +195,7 @@ export function useComposerPaste({
                     currentMessage.slice(candidate?.to ?? selectionEnd),
                 );
 
-                const file = createPastedContextFile(pastedText, filename);
+                const file = createPastedContextFile(withoutShareLinkKeys(pastedText), filename);
                 pendingPastedAttachmentFilenamesRef.current.add(filename);
                 try {
                     if (!candidate) {

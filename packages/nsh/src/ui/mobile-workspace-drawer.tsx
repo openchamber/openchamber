@@ -162,6 +162,7 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
       notes: { label: t("contextRail.surface.notes"), icon: icon("sticky-note") },
       pages: { label: pagesLabel, title: count > 0 ? `${pagesLabel} · ${t("chat.sharedPage.list.waitingCount", { count })}` : pagesLabel,
         icon: <View class="relative">{icon("pages")}{count > 0 ? <WaitingReceivedPagesBadge testID={id("waiting")} count={count} class="-end-1.5 -top-1.5" /> : null}</View> },
+      lead: { label: t("overview.title"), icon: icon("lead") },
       workflows: { label: t("contextPanel.mode.workflows"), icon: icon("flow-chart") },
     };
     if (!isPluginContextPanelMode(tab)) return { id: tab, ...builtIns[tab] };

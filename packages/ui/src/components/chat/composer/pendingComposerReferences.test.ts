@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import type { ComposerReference } from './composerReferences';
 import {
     resolveComposerReferenceHandoffTarget,
+    resolveComposerReferenceHandoffTargets,
     usePendingComposerReferences,
 } from './pendingComposerReferences';
 
@@ -58,6 +59,34 @@ describe('pending composer references', () => {
         expect(numbers(usePendingComposerReferences.getState().consume({ kind: 'session', sessionId: 'session-a' }))).toEqual([221]);
     });
 
+
+    test('a column-scoped session handoff is taken only by its own column, never the main composer on the same session', () => {
+        usePendingComposerReferences.getState().push([issue(221)], { kind: 'session', sessionId: 'session-a', columnId: 'pinned-a' });
+
+        expect(usePendingComposerReferences.getState().consumeForComposer([
+            { kind: 'session', sessionId: 'session-a' },
+            { kind: 'session', sessionId: 'session-a', columnId: 'main' },
+        ], 'main')).toEqual([]);
+        expect(usePendingComposerReferences.getState().pending).toHaveLength(1);
+        expect(numbers(usePendingComposerReferences.getState().consumeForComposer([
+            { kind: 'session', sessionId: 'session-a', columnId: 'pinned-a' },
+        ], 'pinned-a'))).toEqual([221]);
+        expect(usePendingComposerReferences.getState().pending).toEqual([]);
+    });
+
+    test('a scoped handoff is dropped when its column moves to another session instead of waiting for a later return', () => {
+        usePendingComposerReferences.getState().push([issue(221)], { kind: 'session', sessionId: 'session-a', columnId: 'pinned-a' });
+        expect(usePendingComposerReferences.getState().consumeForComposer([
+            { kind: 'session', sessionId: 'session-b', columnId: 'pinned-a' },
+        ], 'pinned-a')).toEqual([]);
+        expect(usePendingComposerReferences.getState().pending).toEqual([]);
+    });
+
+    test('a scoped handoff is dropped when its column unmounts', () => {
+        usePendingComposerReferences.getState().push([issue(221)], { kind: 'draft', workDraftId: 'draft-a', runtimeKey: 'runtime-a', columnId: 'main' });
+        usePendingComposerReferences.getState().dropColumn('main');
+        expect(usePendingComposerReferences.getState().pending).toEqual([]);
+    });
     test('a session handoff cannot be taken by a draft composer', () => {
         usePendingComposerReferences.getState().push([issue(221)], { kind: 'session', sessionId: 'session-a' });
         expect(usePendingComposerReferences.getState().consume(draft())).toEqual([]);
@@ -102,5 +131,16 @@ describe('composer handoff target', () => {
 
     test('a draft without an identity takes nothing', () => {
         expect(resolveComposerReferenceHandoffTarget({ ...base, currentSessionId: null, draftOpen: true })).toBeNull();
+    });
+
+    test('a pinned composer takes only its column-scoped target, while the main composer takes generic and its own scoped targets', () => {
+        expect(resolveComposerReferenceHandoffTargets({ ...base, columnId: 'main' })).toEqual([
+            { kind: 'session', sessionId: 'session-a' },
+            { kind: 'session', sessionId: 'session-a', columnId: 'main' },
+        ]);
+        expect(resolveComposerReferenceHandoffTargets({ ...base, columnPinned: true, columnId: 'pinned-a' })).toEqual([
+            { kind: 'session', sessionId: 'session-a', columnId: 'pinned-a' },
+        ]);
+        expect(resolveComposerReferenceHandoffTargets({ ...base, columnPinned: true, columnId: null })).toEqual([]);
     });
 });

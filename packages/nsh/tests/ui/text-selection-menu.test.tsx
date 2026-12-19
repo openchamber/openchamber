@@ -56,7 +56,7 @@ describe("TextSelectionMenu", () => {
     expect(label(app, `${id}-comment`)).toMatchObject({ role: "button", label: t("chat.textSelection.actions.comment"), disabled: false });
     expect(label(app, `${id}-ask`)).toMatchObject({ role: "button", label: t("chat.textSelection.actions.askOpenChamber") });
     expect(label(app, `${id}-notes`)).toMatchObject({ role: "button", label: t("chat.textSelection.actions.addToNotes") });
-    expect(label(app, `${id}-approve`)).toMatchObject({ role: "button", label: t("chat.textSelection.title.approveSelection") });
+    expect(label(app, `${id}-approve`)).toMatchObject({ role: "button", label: "Sounds good" });
     expect(label(app, `${id}-read`)).toMatchObject({ role: "button", label: t("chat.messageBody.tts.readAloud") });
     for (const divider of ["ask", "notes", "approve", "read"]) expect(app.count(`id:${id}-divider-${divider}`)).toBe(1);
   });

@@ -2,6 +2,9 @@
 
 ## Purpose
 
+The `watch.*` actions operate on the calling session only. `../watch` owns
+the report policy, cursor reads, scheduled delivery and usage subscriptions.
+
 This module owns the typed control contract shared by the OpenChamber CLI and
 the managed OpenCode `openchamber` tool. Both adapters delegate to
 `createOpenChamberControlService()`; neither adapter may call or spawn the
@@ -112,7 +115,9 @@ constructor retains its existing `Object.assign` behavior.
   archives the user's sessions. Its description states what it can do and
   sets no workflow; when to clean up is the lead rules' call
   (`../session-lead/guidance.ts`). `lead.brief` and
-  `lead.digest` go to `../session-lead/` (`leadActions`).
+  `lead.digest` and `lead.decisions` go to `../session-lead/` (`leadActions`).
+  The user reads `lead.overview` and `lead.readBrief`, requests `lead.refreshOverview` while viewing
+  it and opts into independent review through `lead.strategy`.
 - `session-folders.ts` runs `folder.list`, `folder.create` and `folder.move`
   against the shared `../session-folders/store.ts` write queue and SSE
   broadcast (`openchamber:session-folders-changed`). Project scope keys and
@@ -239,8 +244,13 @@ constructor retains its existing `Object.assign` behavior.
   (`@/lib/opencode/session-notices`), so the JSON line's shape is a contract
   with it. 409 counts
   as delivered, 404 ends it, other failures retry under the same id with
-  backoff, then every five minutes after eight, until OpenCode takes it; the
-  next OpenCode connect or server start also tries at once. From the first
+  backoff, then every five minutes after eight, until OpenCode takes it; when
+  wired to a hub that exposes `isConnected()`, initial delivery waits until
+  OpenCode connects (avoiding false pre-boot `undelivered: true` broadcasts),
+  and each hub `connect` resets the retry backoff and tries at once. A
+  delivery warning stays visible until the answer settles. `stop()`
+  clears pending delivery timers, unsubscribes from the hub, and blocks
+  post-stop delivery; graceful shutdown calls it. From the first
   failure until it lands the page carries `undelivered: true`, and the chat
   says the agent has not got the answer yet.
   `session.deleted` drops the session's pages. At most 500 pages are kept: an
@@ -372,6 +382,10 @@ constructor retains its existing `Object.assign` behavior.
 
 ## Invariants
 
+- `pool.*` uses the calling tool session only. The pool runtime resolves its
+  directory from OpenCode and checks ownership before reading or mutating a
+  team. See `../pools/DOCUMENTATION.md` for the durable execution contract.
+
 - A directory whose OpenCode configuration runs untrusted code requires the
   user's approval in the app before the control service opens it. Agent-selected
   directories, including pull request checkouts, pass the same trust check.
@@ -487,21 +501,24 @@ constructor retains its existing `Object.assign` behavior.
   The session service creates it with `metadata.openchamber` `{ kind:
   'operator-child', parentID: <caller> }`, session permission rules that
   deny the `question` and `openchamber_secret` tools (OpenCode drops a wholly
-  denied tool from the model's list; nobody is there to answer either) and
-  allow `openchamber_report`, which the managed config denies everywhere else, and, before any prompt, a synthetic message with
-  `resume: false` (`source: 'openchamber-operator-child'`) telling the agent
-  that the user does not interact with it, to ask in plain text in its answer,
-  that the answer goes to the agent that started it, and to end every turn
-  with its status through `openchamber_report`
-  (`../openchamber-sessions/create-session.js`). A failed note is logged and
-  the session stays: the refusals below still tell the agent. With a prompt
-  `returnResult` defaults to true, so the answer comes back; an explicit
-  `false` turns that off. `sessionParentId` (`../session-lineage.js`) reads
+  denied tool from the model's list) and allow `openchamber_report`, which
+  the managed config denies by default. Before any prompt, `create-session.ts`
+  adds a synthetic message with `resume: false` and source
+  `openchamber-operator-child`. The note tells the child that the user does
+  not interact with it and to end every turn with `openchamber_report`. For a
+  decision, the child puts the question in its plain-text answer and in a
+  `needs-decision` report. With result delivery active, the report can wake
+  the parent when the child's turn ends, and the parent can reply with
+  `session.send`. A create with a prompt enables result delivery by default
+  unless the caller asks to wait or sets `returnResult: false`. Without result
+  delivery, the child can still file a report in session metadata without
+  waking the parent. A failed note is logged and the session stays: the
+  refusals below still tell the agent. `sessionParentId` (`../session-lineage.js`) reads
   the link, so the session is a subsession for In work, goals, assist,
   auto-accept lineage and `session.list`, and the UI nests it under the
   caller wherever it lives. `render.page` refuses `awaitAnswer` and
-  `answerLater` in such a session with a 403 that says to ask in text, read
-  from the session record per call; a failed read lets the page wait as
+  `answerLater` in such a session with a 403 that points to the `needs-decision`
+  report. It reads the session record per call; a failed read lets the page wait as
   before. The user takes a session over only from its sidebar menu or its
   worktree's (`packages/ui/src/sync/session-take-over.ts`): the link goes, the
   `question` rule goes and the session opens in In work. A fork of such a
@@ -583,9 +600,13 @@ constructor retains its existing `Object.assign` behavior.
   bootstrap, then the uncommitted changes of the files named in `carry`
   travel in one git stash applied by hash (nothing moves without it), and the
   session is moved last through OpenCode's
-  `session.move`. A failure after the worktree exists removes it again and
-  puts the changes back; when restoring fails too, the error names the stash
-  so nothing is lost. A 409 means the changes did not apply on the start ref.
+  `session.move`. A failed move restores the source from the stash and keeps
+  the destination worktree to protect any files created there. The error names
+  its exact path. If restoration fails, the error also names
+  the stash for recovery. If only Drop fails, the error says that restoration
+  succeeded and reports the Drop failure. A successful move reports a failed
+  Drop in `stashNotDropped`.
+  A 409 means the changes did not apply on the start ref.
 - A new worktree from `session.create` (`worktree` or `pullRequest`) or
   `session.moveToWorktree` runs the project's setup commands, as one from the
   New worktree dialog does. The server resolves them itself

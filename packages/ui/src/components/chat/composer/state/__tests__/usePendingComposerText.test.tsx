@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useInputStore } from '@/sync/input-store';
+import { createChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { usePendingMachineCompose } from '../../pendingMachineCompose';
 import {
     ChatColumnActionsContext,
     ChatColumnSessionContext,
@@ -32,9 +34,10 @@ function renderComposer(initial: Column) {
     const root = createRoot(dom.container);
     const result = { text: '' };
 
-    function Probe({ target, sessionId }: { target: string | null; sessionId: string | null }) {
+    function Probe({ target, sessionId, directory }: { target: string | null; sessionId: string | null; directory?: string | null }) {
         const { text, setMessage } = useProbeText('');
-        usePendingComposerText({ target, sessionId, text, setMessage, focus: () => undefined });
+        const draftIdentity = createChatDraftIdentity('hub', directory, sessionId);
+        usePendingComposerText({ target, sessionId, draftIdentity, text, setMessage, focus: () => undefined });
         result.text = text.get();
         return null;
     }
@@ -49,7 +52,7 @@ function renderComposer(initial: Column) {
             React.createElement(
                 ChatColumnSessionContext.Provider,
                 { value: column.session },
-                React.createElement(Probe, { target, sessionId }),
+                React.createElement(Probe, { target, sessionId, directory: column.session?.directory }),
             ),
         );
     }
@@ -76,9 +79,33 @@ beforeEach(() => {
 
 afterEach(() => {
     useInputStore.getState().setPendingInputText(null);
+    usePendingMachineCompose.setState({ pending: new Map() });
 });
 
 describe('pending composer text', () => {
+    test('a machine note waits behind /btw while another chat receives its own note', () => {
+        const parent = { runtimeKey: 'hub', sessionId: 'ses_previous', directory: '/nodes/aaaaaaaaaaaa/shop' };
+        const other = { ...parent, sessionId: 'ses_machine' };
+        const composer = renderComposer({ session: parent, pinned: false, shownSessionId: 'ses_btw' });
+        try {
+            const { push } = usePendingMachineCompose.getState();
+            act(() => { push(parent, { text: 'first note', mode: 'replace' }); });
+            act(() => { push(parent, { text: 'one more' }); });
+            expect(composer.result.text).toBe('');
+            act(() => { useSessionUIStore.setState({ currentSessionId: other.sessionId }); });
+            act(() => { push(other, { text: 'second note', mode: 'replace' }); });
+            expect(composer.result.text).toBe('');
+            composer.render({ session: other, pinned: false });
+            expect(composer.result.text).toBe('second note');
+            act(() => { useSessionUIStore.setState({ currentSessionId: parent.sessionId }); });
+            composer.render({ session: { ...parent, directory: '/shop' }, pinned: false });
+            expect(composer.result.text).toBe('second note');
+            composer.render({ session: parent, pinned: false });
+            expect(composer.result.text).toBe('first note\n\none more\n\n');
+        } finally {
+            composer.teardown();
+        }
+    });
     test('waits for the main column to show a new draft opened with a prompt', () => {
         const previous = { sessionId: 'ses_previous', directory: '/repo' };
         const composer = renderComposer({ session: previous, pinned: false });

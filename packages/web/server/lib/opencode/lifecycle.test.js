@@ -427,6 +427,20 @@ describe('OpenCode lifecycle', () => {
     }
   });
 
+  it('does not treat a configured loopback OpenCode as sharing the filesystem', async () => {
+    globalThis.fetch = vi.fn(async () => Response.json({ version: '2.5.1', pid: 42, urls: [], paths: { tmp: '/tmp' } }));
+    const runtime = createRuntime({ reapManagedOrphanedProcesses: vi.fn(async () => ({ reaped: 0 })) }, {}, {
+      ENV_CONFIGURED_OPENCODE_HOST: { origin: 'http://localhost:4095', port: 4095 },
+      ENV_EFFECTIVE_PORT: 4095,
+      ENV_SKIP_OPENCODE_START: true,
+    });
+
+    await runtime.bootstrapOpenCodeAtStartup();
+
+    expect(runtime.testState.isOpenCodeReady).toBe(true);
+    expect(runtime.sharesLocalFilesystem()).toBe(false);
+  });
+
   it('attaches to an OPENCODE_HOST running OpenCode v1 instead of starting a managed server', async () => {
     const requested = [];
     globalThis.fetch = vi.fn(async (url) => {
@@ -1565,6 +1579,8 @@ describe('OpenCode lifecycle', () => {
       PATH: '/opt/tools/bin',
       OPENCODE_PASSWORD: 'user-password',
       OPENCHAMBER_AGENT_TOOL_TOKEN: 'user-token',
+      OPENCHAMBER_PLUGIN_KEY_FILE: '/unmanaged/key',
+      OPENCHAMBER_PLUGIN_SECRETS_DIR: '/unmanaged/data',
     }));
     const getManagedOpenCodeEnv = vi.fn(async () => ({ OPENCHAMBER_AGENT_TOOL_TOKEN: 'ephemeral' }));
 
@@ -1573,6 +1589,8 @@ describe('OpenCode lifecycle', () => {
     const [, , options] = spawnMock.mock.calls[0];
 
     expect(options.env.DATABASE_URL).toBe('postgres://db');
+    expect(options.env.OPENCHAMBER_PLUGIN_KEY_FILE).toBeUndefined();
+    expect(options.env.OPENCHAMBER_PLUGIN_SECRETS_DIR).toBeUndefined();
     expect(options.env.PATH).toBe('/opt/tools/bin:/home/user/.bun/bin:/usr/local/bin:/usr/bin');
     expect(options.env.OPENCODE_PASSWORD).toBe('password');
     expect(options.env.OPENCHAMBER_AGENT_TOOL_TOKEN).toBe('ephemeral');
@@ -1598,6 +1616,8 @@ describe('OpenCode lifecycle', () => {
     });
     const getManagedOpenCodeEnv = vi.fn(async () => ({
       OPENCODE_CONFIG_CONTENT: '{"plugin":["file:///tool.js"]}',
+      OPENCHAMBER_PLUGIN_KEY_FILE: '/run/secrets/plugin-key',
+      OPENCHAMBER_PLUGIN_SECRETS_DIR: '/managed/data',
       OPENCHAMBER_AGENT_TOOL_TOKEN: 'ephemeral',
       PATH: '/untrusted/path',
       OPENCODE_PASSWORD: 'untrusted-password',
@@ -1610,6 +1630,8 @@ describe('OpenCode lifecycle', () => {
 
     expect(getManagedOpenCodeEnv).toHaveBeenCalledOnce();
     expect(options.env.OPENCODE_CONFIG_CONTENT).toBe('{"plugin":["file:///tool.js"]}');
+    expect(options.env.OPENCHAMBER_PLUGIN_KEY_FILE).toBe('/run/secrets/plugin-key');
+    expect(options.env.OPENCHAMBER_PLUGIN_SECRETS_DIR).toBe('/managed/data');
     expect(options.env.OPENCHAMBER_AGENT_TOOL_TOKEN).toBe('ephemeral');
     expect(options.env.PATH).toBe('/home/user/.bun/bin:/usr/local/bin:/usr/bin');
     expect(options.env.OPENCODE_PASSWORD).toBe('password');
@@ -1797,67 +1819,49 @@ describe('OpenCode lifecycle', () => {
 
 });
 
-describe('killProcessOnPort on Windows', () => {
+describe('managed OpenCode restart on Windows', () => {
   const originalPlatform = process.platform;
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: originalPlatform });
   });
 
-  const setPlatform = (platform) => {
-    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
-  };
-
-  const answerNetstat = (stdout) => execFileMock.mockImplementation((command, _args, _options, done) => {
-    done(null, command.endsWith('NETSTAT.EXE') ? stdout : '');
-  });
-  const killedPids = () => execFileMock.mock.calls
-    .filter(([command]) => command.endsWith('taskkill.exe'))
-    .map(([, args]) => args);
-
-  it('stops only the processes listening on the port, on any Windows language', async () => {
-    setPlatform('win32');
-    answerNetstat([
-      '  Proto  Lokale Adresse         Remoteadresse          Status           PID',
-      '  TCP    127.0.0.1:45678        0.0.0.0:0              ABHÖREN         54321',
-      '  TCP    [::1]:45678            [::]:0                 ABHÖREN         54322',
-      '  TCP    0.0.0.0:45678          0.0.0.0:0              ABHÖREN         54321',
-      '  TCP    0.0.0.0:456780         0.0.0.0:0              ABHÖREN         1',
-      '  TCP    0.0.0.0:5678           0.0.0.0:0              ABHÖREN         2',
-      '  TCP    127.0.0.1:45678        127.0.0.1:60001        HERGESTELLT     3',
-      '  TCP    127.0.0.1:60001        127.0.0.1:45678        HERGESTELLT     4',
-      '  TCP    127.0.0.1:45678        127.0.0.1:60002        WARTEND         0',
-      '  UDP    0.0.0.0:45678          *:*                                    5',
-      `  TCP    0.0.0.0:45678          0.0.0.0:0              ABHÖREN         ${process.pid}`,
-    ].join('\r\n'));
-
-    await createRuntime().killProcessOnPort(45678);
-
-    expect(killedPids()).toEqual([['/PID', '54321', '/F'], ['/PID', '54322', '/F']]);
-  });
-
-  it('stops a listener once when a quit joins a restart', async () => {
-    setPlatform('win32');
-    const replies = [];
+  it('leaves a program listening on the old port running', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    // netstat shows another program listening on the port OpenCode used.
     execFileMock.mockImplementation((command, _args, _options, done) => {
-      if (command.endsWith('NETSTAT.EXE')) replies.push(done);
-      else done(null, '');
+      done(null, command.endsWith('NETSTAT.EXE') ? '  TCP    127.0.0.1:45678        0.0.0.0:0              LISTENING       54321\r\n' : '');
     });
+    spawnMock.mockImplementation(() => {
+      const child = createMockChild();
+      // `serve --stdio` exits when its stdin closes.
+      child.stdin = {
+        destroyed: false,
+        on: vi.fn(),
+        end: vi.fn(() => {
+          child.exitCode = 0;
+          queueMicrotask(() => child.emit('close', 0, null));
+        }),
+      };
+      queueMicrotask(() => child.stdout.emit('data', '{"url":"http://127.0.0.1:45678"}\n'));
+      return child;
+    });
+    globalThis.fetch = vi.fn(async () => ({ ok: false }));
     const runtime = createRuntime();
-    const cleanups = [runtime.killProcessOnPort(45678), runtime.killProcessOnPort(45678)];
-    for (const reply of replies) reply(null, '  TCP    127.0.0.1:45678   0.0.0.0:0   LISTENING   54321\r\n');
-    await Promise.all(cleanups);
+    const firstServer = await runtime.startOpenCode();
+    runtime.testState.openCodeProcess = firstServer;
+    const realKill = process.kill.bind(process);
+    const kill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => (Math.abs(pid) === 54321 || realKill(pid, signal)));
+    try {
+      await runtime.restartOpenCode();
 
-    expect(killedPids()).toEqual([['/PID', '54321', '/F']]);
-  });
-
-  it('stops nothing when the listeners cannot be read', async () => {
-    setPlatform('win32');
-    execFileMock.mockImplementation((_command, _args, _options, done) => done(new Error('timed out'), ''));
-
-    await createRuntime().killProcessOnPort(45678);
-
-    expect(killedPids()).toEqual([]);
+      expect(firstServer.exitCode).toBe(0);
+      const calls = [execFileMock, spawnSyncMock, spawnMock, kill].flatMap((fn) => fn.mock.calls.map((call) => call.flat().map(String)));
+      expect(calls.filter((call) => call.some((arg) => /^-?54321$/.test(arg)))).toEqual([]);
+    } finally {
+      kill.mockRestore();
+      await runtime.testState.openCodeProcess.close();
+    }
   });
 });
 
@@ -1955,6 +1959,7 @@ describe('OpenCode lifecycle shared-service restart outcome', () => {
     );
 
     await expect(runtime.restartOpenCode('shared-attach')).resolves.toBe(false);
+    expect(runtime.sharesLocalFilesystem()).toBe(true);
   });
 
   it('does not carry an earlier shared-service replacement into a later managed restart', async () => {
@@ -2005,6 +2010,7 @@ describe('OpenCode lifecycle shared-service restart outcome', () => {
     expect(runtime.testState.isExternalOpenCode).toBe(false);
     expect(runtime.testState.openCodePort).toBe(45678);
     expect(runtime.isConnectedViaSharedService()).toBe(false);
+    expect(runtime.sharesLocalFilesystem()).toBe(true);
 
     await expect(runtime.restartOpenCode('reload')).resolves.toBe(false);
     expect(connect).toHaveBeenCalledTimes(2);

@@ -1,8 +1,10 @@
 import { z } from 'zod';
 
+import { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX } from './notify.ts';
 import { GUEST_TONES } from './manifest.ts';
 import { isHttpsUrl } from './links.ts';
 import { GUEST_STATUS_VIEW_ICON } from './status-view.ts';
+import { openCodePluginOptionsSetPayloadSchema } from './opencode-plugin-schemas.ts';
 import {
   MENTION_ID_MAX,
   MENTION_TEXT_MAX,
@@ -35,6 +37,13 @@ const markInput = z.object({
     url: z.string().trim().max(SERVICE_MARK_URL_MAX).refine(isHttpsUrl).optional(),
   }).strict().nullable(),
 }).strict() satisfies z.ZodType<ServiceHostCalls['marks.set']['input']>;
+
+const notifyInput = z.object({
+  title: z.string().trim().min(1).max(GUEST_NOTIFY_TITLE_MAX),
+  body: z.string().trim().min(1).max(GUEST_NOTIFY_BODY_MAX).optional(),
+  tag: z.string().trim().min(1).max(GUEST_NOTIFY_TAG_MAX).optional(),
+  showWhenFocused: z.boolean().optional(),
+}).strict() satisfies z.ZodType<ServiceHostCalls['notifications.send']['input']>;
 
 export const serviceHostCallSchema = z.discriminatedUnion('method', [
   z.object({
@@ -79,11 +88,15 @@ export const serviceHostCallSchema = z.discriminatedUnion('method', [
     input: z.object({ topic: z.string().trim().min(1).max(SERVICE_EVENT_TOPIC_MAX), data: z.json().optional() }).strict(),
   }).strict(),
   z.object({ method: z.literal('settings.read'), input: z.object({}).strict() }).strict(),
+  z.object({ method: z.literal('locale.read'), input: z.object({}).strict() }).strict(),
+  z.object({ method: z.literal('opencodePlugin.getOptions'), input: z.object({}).strict() }).strict(),
+  z.object({ method: z.literal('opencodePlugin.setOptions'), input: openCodePluginOptionsSetPayloadSchema }).strict(),
   z.object({
     method: z.literal('status.set'),
     input: z.object({ needsConfiguration: z.string().trim().min(1).max(SERVICE_STATUS_MESSAGE_MAX).nullable() }).strict(),
   }).strict(),
   z.object({ method: z.literal('marks.set'), input: markInput }).strict(),
+  z.object({ method: z.literal('notifications.send'), input: notifyInput }).strict(),
   z.object({ method: z.literal('providerAccounts.list'), input: z.object({}).strict() }).strict(),
   z.object({
     method: z.literal('providerAccounts.activate'),

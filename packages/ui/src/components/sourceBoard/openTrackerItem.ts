@@ -5,10 +5,12 @@ import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { openAppLinkWithConfirmation } from '@/components/chat/appLinkConfirmation';
 import { isBuiltInLink, runGuestLink } from '@/components/chat/markdown/guestLinkClick';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
-import { guestsInScope, useGuestScopeStore } from '@/lib/guests/folders';
+import { isGuestInFolders, useGuestScopeStore } from '@/lib/guests/folders';
 import { claimGuestUrl, guestLinkRulesOf } from '@/lib/guests/links';
-import { useGuestsStore } from '@/lib/guests/store';
+import { guestsOn } from '@/lib/guests/machine-store';
+import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 import { formatMessage, useI18nStore } from '@/lib/i18n/store';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import type { RepositoryReferenceKind } from '@/lib/api/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -138,14 +140,16 @@ export type TrackerItemEvent = { metaKey: boolean; ctrlKey: boolean; shiftKey?: 
 
 export function useOpenTrackerItem() {
     const showTrackerItem = useShowTrackerItem();
+    const chatScope = useChatGuestScope();
 
     return React.useCallback((url: string, directory: string | null | undefined, event?: TrackerItemEvent): TrackerItemOpened => {
         if (!event?.metaKey && !event?.ctrlKey) {
             if (showTrackerItem(url, directory)) return 'app';
             const plain = !event?.shiftKey && !event?.altKey;
-            const guests = guestsInScope(useGuestsStore.getState().guests, useGuestScopeStore.getState().paths);
+            const paths = chatScope ? chatScope.paths : useGuestScopeStore.getState().paths;
+            const guests = guestsOn(chatScope ? chatScope.nodeId : nodeIdOfLocation(directory)).filter((guest) => isGuestInFolders(guest, paths));
             const claim = plain && !isBuiltInLink(url) ? claimGuestUrl(guestLinkRulesOf(guests), url) : null;
-            if (claim?.action === 'open' && runGuestLink(claim, 'link', resolveEffectiveDirectory() ?? '', t)) {
+            if (claim?.action === 'open' && runGuestLink(claim, 'link', t)) {
                 const guest = guests.find((entry) => entry.id === claim.guestId);
                 return guest && resolveAttachMode(guest.attach) !== 'dialog' ? 'guest-panel' : 'app';
             }
@@ -153,5 +157,5 @@ export function useOpenTrackerItem() {
         if (isAppLinkUrl(url)) void openAppLinkWithConfirmation(url);
         else void openExternalUrl(url);
         return 'browser';
-    }, [showTrackerItem]);
+    }, [chatScope, showTrackerItem]);
 }

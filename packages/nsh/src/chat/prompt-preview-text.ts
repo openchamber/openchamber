@@ -1,11 +1,9 @@
 // React's prompt preview text (components/chat/lib/messagePreview.ts getFullText, getPromptPreviewText,
 // getMessagePreview) and the prompt navigator's search (lib/promptNavigatorSearch.ts filterPromptEntries),
-// on the parts NSH gives a prompt: its whole text and the comments folded into it. messagePreview.ts and
-// lib/messages/leadReturnLabel.ts are not in shared-modules.json, so their few lines are repeated here
-// over the modules that are; a prompt that is only a diff comment or a file quote shows React's labelled
+// on the parts NSH gives a prompt: its whole text and the comments folded into it. messagePreview.ts
+// is not in shared-modules.json, so its few lines are repeated here over the modules that are; a prompt that is only a diff comment or a file quote shows React's labelled
 // summary ("app.ts:12: rename this") instead of the serialized block.
 import type { I18nKey, I18nParams } from "@/lib/i18n";
-import type { LeadReturn } from "@/lib/leadReturn";
 import { readContextPart, type ContextPartPayload } from "@/lib/messages/contextParts";
 import type { Part } from "@/lib/opencode/model";
 import { changeRequestCopy } from "@/lib/source-control/changeRequestCopy";
@@ -27,18 +25,6 @@ const basename = (path: string): string => {
   const segments = path.split("/").filter(Boolean);
   return segments[segments.length - 1] ?? path;
 };
-
-// lib/messages/leadReturnLabel.ts.
-const awayLabel = (minutes: number, t: Translate): string => {
-  if (minutes < 60) return t("common.relative.minutesAgoCompact", { count: minutes });
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return t("common.relative.hoursAgoCompact", { count: hours });
-  return t("common.relative.daysAgoCompact", { count: Math.round(hours / 24) });
-};
-const leadReturnLabel = ({ awayMinutes, turns, atLeast }: LeadReturn, t: Translate): string => t(
-  atLeast ? "chat.message.context.leadReturnAtLeast" : "chat.message.context.leadReturn",
-  { duration: awayLabel(awayMinutes, t), count: turns },
-);
 
 const contextSummary = (payload: ContextPartPayload, t: Translate, descriptorOf: SourceControlDescriptorOf): string => {
   const changeRequestTermOf = (provider: string | undefined) => descriptorOf(provider).terminology.changeRequest;
@@ -83,7 +69,7 @@ const contextSummary = (payload: ContextPartPayload, t: Translate, descriptorOf:
     case "shared-page":
       return payload.title || payload.host;
     case "lead-return":
-      return leadReturnLabel(payload, t);
+      return "";
   }
 };
 
@@ -139,7 +125,7 @@ export function getPromptPreviewText(parts: readonly Part[], t?: Translate, desc
       .filter((line) => line.length > 0);
     if (contextLines.length > 0) return contextLines.join(" · ");
   }
-  return getFullText(parts);
+  return getFullText(parts.filter((part) => readContextPart(part)?.kind !== "lead-return"));
 }
 
 /** React's getMessagePreview: one line, cut at `maxLength` with an ellipsis. */

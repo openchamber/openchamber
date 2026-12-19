@@ -1,10 +1,11 @@
 
 import path from 'path';
+import { release } from 'node:os';
+import { speechModels } from './speech-models.js';
 
-export interface LocalModelCatalogEntry {
-  type: 'nemo_transducer' | 'whisper' | 'qwen3_asr' | 'kokoro' | 'vits';
-  archiveUrl: string;
-  archiveSha256?: string;
+export type LocalModelCatalogEntry = {
+  type: 'nemo_transducer' | 'whisper' | 'qwen3_asr' | 'kokoro' | 'vits' | 'holos' | 'supertonic' | 'qwen';
+  speakers?: string[];
   extractedDir: string;
   replacesDirs?: string[];
   files: Record<string, string>;
@@ -12,7 +13,13 @@ export interface LocalModelCatalogEntry {
   languages?: string[];
   defaultSpeakerByLanguage?: Record<string, number>;
   lexicon?: string[];
-}
+} & (
+  | { archiveUrl: string; archiveSha256?: string }
+  | { type: 'holos'; backend: 'mlx' | 'onnx' }
+  | { bundle: 'kokoro' | 'supertonic' | 'qwenMlx' | 'qwenOnnx'; speakers: string[] }
+  | { filesUrl: string; downloads: Record<string, { bytes: number; sha256: string }> }
+  | { type: 'vits'; piperUrl: string; modelSha256: string; configSha256: string; files: { model: string; tokens: string } }
+);
 
 export interface LocalModelCatalog {
   [modelId: string]: LocalModelCatalogEntry;
@@ -60,6 +67,24 @@ export const LOCAL_STT_MODEL_CATALOG: LocalModelCatalog = {
     },
     description: 'Moondream Parakeet Ultra (25 European languages, auto-detected)',
   },
+  'parakeet-uk-v3-int8': {
+    type: 'nemo_transducer',
+    description: 'Parakeet Ukrainian v3 by Yurii Ihnatov (Ukrainian and English)',
+    extractedDir: 'sherpa-onnx-parakeet-uk-v3-int8-8edc8db7',
+    filesUrl: 'https://huggingface.co/byte24/parakeet-tdt-0.6b-v3-uk-int8-sherpa/resolve/8edc8db756eda3cdb15093b86241d6eb6e1bf690/',
+    files: {
+      encoder: 'encoder.int8.onnx',
+      decoder: 'decoder.int8.onnx',
+      joiner: 'joiner.int8.onnx',
+      tokens: 'tokens.txt',
+    },
+    downloads: {
+      'tokens.txt': { bytes: 93939, sha256: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d' },
+      'decoder.int8.onnx': { bytes: 11845274, sha256: '46427cd2a708c9982492b286464738980f124eff78003d88e24025b63229ab0d' },
+      'joiner.int8.onnx': { bytes: 6355277, sha256: 'cbaf41a8d824cfa6c33d9db30a3765408b81fbc4b1e6a89967e5e9c1e203277e' },
+      'encoder.int8.onnx': { bytes: 652836023, sha256: 'e0ee98f1a7dcd862f8ad124a7483ebd3fb97ed26f7d7705ec8e37fcfae955128' },
+    },
+  },
   'whisper-large-v3-turbo-int8': {
     type: 'whisper',
     archiveUrl:
@@ -99,7 +124,29 @@ export const LOCAL_STT_MODEL_CATALOG: LocalModelCatalog = {
   },
 };
 
+function ukrainianPiper(name: string, modelSha256: string, configSha256: string): LocalModelCatalogEntry {
+  const revision = '614fc090ceb399b07c52e6c9e4c8cc6523a44b9f';
+  const speaker = name.toLowerCase();
+  const stem = `uk_UA-${speaker}-high`;
+  return {
+    type: 'vits',
+    languages: ['uk'],
+    piperUrl: `https://huggingface.co/rhasspy/piper-voices/resolve/${revision}/uk/uk_UA/${speaker}/high/${stem}.onnx`,
+    modelSha256,
+    configSha256,
+    extractedDir: `vits-piper-${stem}`,
+    files: { model: `${stem}.onnx`, tokens: 'tokens.txt' },
+    description: `Piper ${name} (Ukrainian, high)`,
+  };
+}
+
+export function holosBackend(platform: string, arch: string, kernel: string) {
+  return platform === 'darwin' && arch === 'arm64' && Number.parseInt(kernel, 10) >= 23 ? 'mlx' : 'onnx';
+}
+
+const backend = holosBackend(process.platform, process.arch, release());
 export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
+  ...speechModels(backend),
   'kokoro-en-v0_19': {
     type: 'kokoro',
     languages: ['en'],
@@ -132,6 +179,22 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
     lexicon: ['lexiconEnglish', 'lexiconChinese'],
     description: 'Kokoro TTS (Chinese and English, 103 voices)',
   },
+  'holos-uk-v1': {
+    type: 'holos',
+    backend,
+    languages: ['uk'],
+    extractedDir: `holos-uk-v1-${process.platform}-${process.arch}-${backend}`,
+    description: 'HolosTTS (Українська · Тетяна, Микита, Олекса)',
+    files: {
+      ...(backend === 'mlx'
+        ? { model: 'model.safetensors', config: 'config.json' }
+        : { model: 'encoder.onnx', config: 'holos_onnx.json', decoder: 'decoder.onnx', source: 'source.onnx', prosody: 'prosody.onnx' }),
+      python: process.platform === 'win32' ? 'python/python.exe' : 'python/bin/python3.11',
+      dictionary: 'stress.trie',
+      ipa: 'ipa_uk.py',
+      voices: 'voices.npz',
+    },
+  },
   'piper-uk_UA-lada-x_low': {
     type: 'vits',
     languages: ['uk'],
@@ -143,8 +206,20 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
       tokens: 'tokens.txt',
       espeakData: 'espeak-ng-data',
     },
-    description: 'Piper TTS (Ukrainian)',
+    description: 'Piper Lada (Ukrainian, x_low)',
   },
+  'piper-uk_UA-tetiana-high': ukrainianPiper(
+    'Tetiana', '1206d8447b99632badeb63d6132241f76cf551874e5254eb8836db36aed7c85c',
+    'c96a051028976afc74269f73470651384deb6872431f890cad3b6424d09e812b',
+  ),
+  'piper-uk_UA-mykyta-high': ukrainianPiper(
+    'Mykyta', '081d253cd246d7d4d698c6dd147b74cad498dafd213527887a3a490519138243',
+    'b5db6b4efb02d4a0e8f128253fd64e82dfa72d1105e9060b0c6fd9610eec6a4f',
+  ),
+  'piper-uk_UA-oleksa-high': ukrainianPiper(
+    'Oleksa', 'e5524d8d6b3685abd6daa616edae22c782b1eaa1541c0e5922183cf5f2d155b7',
+    '296374263ad11d2c6c187a9e4cedf72a5b7ba3ddfc438da5eb8bf32fda3ede42',
+  ),
   'piper-de_DE-thorsten-medium': {
     type: 'vits',
     languages: ['de'],
@@ -298,7 +373,7 @@ export const REPLACED_DEFAULT_LOCAL_STT_MODEL = 'parakeet-tdt-0.6b-v3-int8';
 
 export const RETIRED_LOCAL_MODEL_DIRS = ['sherpa-onnx-whisper-base'];
 
-export const DEFAULT_LOCAL_TTS_MODEL = 'kokoro-en-v0_19';
+export const DEFAULT_LOCAL_TTS_MODEL = 'kokoro-v1_0';
 
 export const LOCAL_STT_MODEL_IDS = Object.keys(LOCAL_STT_MODEL_CATALOG);
 export const LOCAL_TTS_MODEL_IDS = Object.keys(LOCAL_TTS_MODEL_CATALOG);
@@ -323,13 +398,14 @@ export function getLocalSttModelSpec(modelId: string) {
   return {
     id: modelId,
     ...spec,
-    requiredFiles: Object.values(spec.files),
+    requiredFiles: [...new Set(Object.values(spec.files))],
   };
 }
 
 export function resolveLocalTtsModelForLanguage(language: string, preferredModelId?: string) {
   const speaks = (modelId: string) => LOCAL_TTS_MODEL_CATALOG[modelId]?.languages?.includes(language) === true;
   if (preferredModelId && speaks(preferredModelId)) return preferredModelId;
+  if (language === 'uk') return 'holos-uk-v1';
   const candidate = LOCAL_TTS_MODEL_IDS.find(speaks);
   return candidate ?? null;
 }

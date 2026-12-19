@@ -30,7 +30,7 @@ import { DelegatedTooltip } from '@/components/ui/row-tooltip';
 import { useSettledFlag } from '@/hooks/useSettledFlag';
 import { useLatestRef } from '@/hooks/useLatestRef';
 import { ProgressiveRows } from './ProgressiveRows';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
@@ -226,12 +226,17 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     return byRepository;
   }, [revertGroups]);
   const revertEverything = React.useCallback(async () => {
-    for (const [repository, paths] of pathsByRepository) await onRevertAll(repository, [...paths]);
+    const isCurrentVisit = captureRuntimeInstance();
+    for (const [repository, paths] of pathsByRepository) {
+      if (!isCurrentVisit()) return;
+      await onRevertAll(repository, [...paths]);
+    }
   }, [onRevertAll, pathsByRepository]);
 
   const requestRevertAll = React.useCallback(async () => {
     const count = [...pathsByRepository.values()].reduce((total, paths) => total + paths.size, 0);
     if (count === 0) return;
+    const isCurrentVisit = captureRuntimeInstance();
     const confirmed = await confirmDialog.confirm({
       title: t('gitView.changes.revertAllDialogTitle'),
       message: revertIn
@@ -242,7 +247,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
       action: t('gitView.changes.revertAll'),
       destructive: true,
     });
-    if (confirmed) await revertEverything();
+    if (confirmed && isCurrentVisit()) await revertEverything();
   }, [confirmDialog, pathsByRepository, revertEverything, revertIn, t]);
 
   const revealGroup = React.useCallback((groupId: string) => {

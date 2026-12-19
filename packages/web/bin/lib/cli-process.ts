@@ -28,6 +28,7 @@ export interface InstanceWriteFields {
   host?: unknown;
   launchMode?: unknown;
   uiPassword?: unknown;
+  hasUiPassword?: boolean;
   apiOnly?: unknown;
   startedAt?: unknown;
   launchEnv?: LaunchEnv | undefined;
@@ -128,7 +129,7 @@ function writeInstanceOptions(instanceFilePath: string, options: InstanceWriteFi
       host: isProcessText(options.host) && options.host.length > 0 ? options.host : undefined,
       launchMode: options.launchMode === 'foreground' ? 'foreground' : 'daemon',
       uiPassword: isProcessText(options.uiPassword) ? options.uiPassword : undefined,
-      hasUiPassword: isProcessText(options.uiPassword),
+      hasUiPassword: options.hasUiPassword === true || isProcessText(options.uiPassword),
       apiOnly: options.apiOnly === true,
       startedAt: Number.isFinite(options.startedAt) ? options.startedAt : Date.now(),
       launchEnv: options.launchEnv,

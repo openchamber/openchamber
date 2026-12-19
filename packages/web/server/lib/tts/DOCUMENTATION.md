@@ -10,6 +10,10 @@ paths answer 410 locally.
 
 ## Entrypoints and structure
 
+For macOS `say`, automatic language matching accepts `languageVoices` entries
+with `language` and `voice`. Use a preferred name only when an installed voice
+with that name has the detected language. Otherwise keep normal selection.
+
 - `packages/web/server/lib/tts/index.ts`: Public entrypoint loaded lazily by the speech routes. Relative imports keep `.js` specifiers.
 - `packages/web/server/lib/tts/routes.ts`: Express route registration for `/api/voice/*` and `/api/tts/*`. `/api/tts/speak` takes an optional JSON `endpointPath` and answers 400 for an invalid path before contacting the upstream server. `POST /api/tts/voices` takes `{ baseURL }` and answers the custom server's voice ids, or a `code` saying why it could not; beside either it carries `keyId` only while a typed `openaiCompatible` key is stored, never an OpenCode provider's. `POST /api/tts/voices/approval` takes `{ baseURL, keyId, keyProvider? }` and answers `{ approval: 'added' | 'kept' | 'refused' }`; it contacts no voice server. With `keyProvider` it approves that provider's current key and nothing else, so a typed key with the same bytes never stands in for it, and it asks OpenCode for that provider's key to name it in the approval; without `keyProvider` it approves only the typed `openaiCompatible` key. `added` and `kept` are answered only when the grant exists. `GET /api/voice/key-providers?baseURL=` answers the OpenCode providers that have a key, as `{ providers: [{ id, name, keyId, matches, approved }] }`: `matches` is only the preselection (the provider's base URL has that address's origin), `approved` is whether the user has approved this provider's current key for that origin, and never a key; it answers 503 when OpenCode cannot be asked, which Settings shows as an error and not as an empty list. `POST /api/tts/speak` and `POST /api/tts/voices` take an optional `keyProvider`, and dictation an optional `openaiCompatible.keyProvider`: the user's choice of provider key (a provider id, `''` for none, absent while they have not chosen).
 - `packages/web/server/lib/tts/capability-runtime.ts`: runtime helper for probing local macOS `say` TTS voice capability.
@@ -150,6 +154,7 @@ The server-side TTS approach bypasses mobile Safari's audio context restrictions
 - The endpoint-path fetch rewrites a string or `URL` input whose pathname ends in the default resource path, and leaves a `Request` untouched: a `Request` carries its own body, which a URL rewrite would drop.
 - Every `STOPWORDS` list in `language-detect.js` has the same length, so scores are comparable across languages.
 - For Cyrillic text the letter markers decide Ukrainian or Russian; function words only settle text that shows neither marker set, and a tie with no Russian-only letter goes to Ukrainian.
+- Long English names can outnumber Ukrainian letters. Keep the Ukrainian voice when at least two Cyrillic words and a Ukrainian marker appear without Latin language markers or function words.
 - `X-Speech-Voice` is percent-encoded: HTTP header values must be printable latin1, Node rejects non-latin1 header content, and macOS voice names can be localized (`Milena (Русский (Россия))`).
 - The startup `say` capability probe is a promise shared with `/api/tts/say/status`; an early status request awaits that result rather than starting another probe.
 - `/api/tts/speak` ignores the historical summarization request fields; the model-backed summarization provider is retired.
@@ -172,6 +177,33 @@ The server-side TTS approach bypasses mobile Safari's audio context restrictions
 - `normalizeCustomOpenAIBaseURL` errors carry a `code` (`invalid_base_url`, `enterprise_mode`, `remote_disabled`) beside the message.
 
 ## Decisions
+
+### Why OpenCode voice uses a separate route
+
+The `/api/voice/opencode/models` catalog and `/api/voice/opencode/speech`
+generation route use the running host OpenCode's SDK, configuration and
+credentials. The catalog requires OpenCode 2.6 and lists enabled speech and
+transcription models separately. The catalog and generation use the managed
+process's base configuration directory. Voice settings are instance-wide,
+so a project-specific override cannot change the destination of a recording
+or reading. An external OpenCode server does not report its configuration
+directory, and an unpatched 2.6 server always generates in that directory
+regardless of a request's directory header. OpenChamber declines the voice
+source when it cannot establish the catalog for that location.
+
+Settings stores the provider and catalog
+model IDs together; the upstream model name can differ when the model is
+configured with an alias. The OpenAI and custom server routes keep their own
+settings and key approvals.
+
+The selected voice provider need not be the session's provider. The app keeps
+the existing enterprise speech boundary: its OpenCode option cannot send text
+or audio in enterprise mode. The server checks this on every generation.
+
+OpenCode 2.6 only supports explicit PCM output for Gemini. When the route
+refuses MP3 for that reason, the request asks for PCM and wraps the raw
+samples in WAV. Other unknown audio formats fail. The app applies speech
+rate in playback so it works for providers with no synthesis speed setting.
 
 ### Why request fields that are the wrong type count as absent
 

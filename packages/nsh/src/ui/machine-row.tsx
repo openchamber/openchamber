@@ -116,7 +116,7 @@ export type MachineRowProps = {
   retryMachine?: (id: string) => Promise<{ node: Machine }>;
   removeMachine?: (id: string) => Promise<{ revoked: boolean }>;
   updateMachine?: (id: string, input: { name: string } | { auto: boolean } | { slots: number }) => Promise<{ ok: true }>;
-  revealMachineCheckout?: (projectId: string) => void;
+  revealMachineCheckout?: (project: { id: string }, checkout: string) => void;
   openMachineWorkDialog?: (request: MachineWorkRequest) => void;
   openExternalUrl?: (url: string) => void;
   testID?: string;
@@ -344,7 +344,7 @@ export function MachineRow(props: MachineRowProps) {
             )}
           >
             {firstCheckout ? (
-              <DropdownMenuItem label={openLabel} onSelect={() => props.revealMachineCheckout?.(firstCheckout.project.id)} />
+              <DropdownMenuItem label={openLabel} onSelect={() => props.revealMachineCheckout?.(firstCheckout.project, firstCheckout.directory)} />
             ) : canOfferAddProject ? (
               localProjects.length <= 1 ? (
                 <DropdownMenuItem
@@ -461,7 +461,7 @@ export function MachineRow(props: MachineRowProps) {
                 role="button"
                 accessibilityLabel={checkout.project.displayLabel}
                 class="h-6 max-w-full flex-row items-center gap-1.5 rounded-md bg-tile-inset px-2 text-[12.5px] leading-[18px] text-foreground hover:text-foreground/80"
-                onPress={() => props.revealMachineCheckout?.(checkout.project.id)}
+                onPress={() => props.revealMachineCheckout?.(checkout.project, checkout.directory)}
               >
                 <Icon name="folder" class="size-3.5 shrink-0 text-muted-foreground" />
                 <Text class="min-w-0 shrink truncate">{checkout.project.displayLabel}</Text>

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { configureRuntimeUrlResolver } from '@/lib/runtime-url';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { MarkdownMediaProvider } from './MarkdownMediaContext';
-import { MarkdownMediaLinkContext } from './markdown-media-context';
+import { MarkdownMediaLinkContext, MarkdownMediaOwner } from './markdown-media-context';
 import { MarkdownImage, MarkdownParagraph, MarkdownPicture, MarkdownSource, MarkdownVideo } from './MarkdownMedia';
 import { Streamdown } from 'streamdown';
 import { getMarkdownProcessingOptions } from './streamdownPlugins';
@@ -167,6 +167,7 @@ describe('React-owned Markdown media', () => {
     expect(batches.length).toBeGreaterThan(hiddenBatches);
     expect(popups).toHaveLength(1);
     expect(popups[0]?.image?.gallery).toHaveLength(1);
+    expect(popups[0]?.image?.gallery?.[0]?.protected).toBe(true);
   });
   test('replaces revoked document URLs and rejects a pre-hide body completion after reconnect', async () => {
     const reads: Array<{ signal: AbortSignal | null | undefined; complete: (response: Response) => void }> = [];
@@ -640,5 +641,62 @@ describe('React-owned Markdown media', () => {
     await act(async () => root.render(<I18nProvider><MarkdownContent content={'<picture><source srcset="./hero.png"><img alt="Hero"></picture>'} directory="/repo" allowRawHtml enableFileReferences={false} documentAssets={{ filePath: '/repo/docs/readme.md', workspaceRoot: '/repo', onOpenFile: () => {}, colorScheme: 'dark' }} /></I18nProvider>)); await flush();
     expect(host.querySelector('picture > img')?.getAttribute('alt')).toBe('Hero');
     expect(host.querySelector('picture > source')?.getAttribute('srcset')).toBe('blob:document-image');
+  });
+
+  test('document images and saved copies work without AbortSignal.any or AbortSignal.timeout and release their listeners', async () => {
+    const anyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+    const timeoutDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout');
+    if (anyDescriptor) Reflect.deleteProperty(AbortSignal, 'any');
+    if (timeoutDescriptor) Reflect.deleteProperty(AbortSignal, 'timeout');
+    const original = globalThis.fetch;
+    const signals: AbortSignal[] = [];
+    let behavior: 'answer' | 'pending' = 'answer';
+    globalThis.fetch = (_input, init) => {
+      if (init?.signal) signals.push(init.signal);
+      if (init?.signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+      if (behavior === 'pending') return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+      return Promise.resolve(new Response(new Blob([png], { type: 'image/png' }), { headers: { 'content-type': 'image/png' } }));
+    };
+    try {
+      const documentOwner = new MarkdownMediaOwner({ mode: 'document', directory: '/repo', documentAssets: { filePath: '/repo/readme.md', workspaceRoot: '/repo' } });
+      expect(await documentOwner.resolve('./photo.png')).toBe('blob:document-image');
+      const documentSignal = signals.at(-1);
+      expect(documentSignal?.aborted).toBe(false);
+      documentOwner.dispose();
+      expect(documentSignal?.aborted).toBe(false);
+
+      const data = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
+      const localOwner = new MarkdownMediaOwner({ mode: 'local', directory: '/repo' });
+      const abort = new AbortController();
+      expect((await localOwner.load(data, abort.signal)).size).toBeGreaterThan(0);
+      const loadedSignal = signals.at(-1);
+      abort.abort();
+      expect(loadedSignal?.aborted).toBe(false);
+
+      const blocked = new AbortController();
+      blocked.abort();
+      await expect(localOwner.load(data, blocked.signal)).rejects.toThrow();
+
+      const pendingAbort = new AbortController();
+      behavior = 'pending';
+      const pendingLoad = localOwner.load(data, pendingAbort.signal);
+      const pendingSignal = signals.at(-1);
+      pendingAbort.abort();
+      await expect(pendingLoad).rejects.toThrow();
+      expect(pendingSignal?.aborted).toBe(true);
+
+      const pendingOwner = new MarkdownMediaOwner({ mode: 'document', directory: '/repo', documentAssets: { filePath: '/repo/readme.md', workspaceRoot: '/repo' } });
+      const pendingResolve = pendingOwner.resolve('./other.png');
+      const readSignal = signals.at(-1);
+      pendingOwner.disconnect();
+      await expect(pendingResolve).rejects.toThrow();
+      expect(readSignal?.aborted).toBe(true);
+    } finally {
+      globalThis.fetch = original;
+      if (anyDescriptor) Object.defineProperty(AbortSignal, 'any', anyDescriptor);
+      if (timeoutDescriptor) Object.defineProperty(AbortSignal, 'timeout', timeoutDescriptor);
+    }
   });
 });

@@ -50,7 +50,6 @@ export interface Checkout {
 }
 
 export interface KnowledgeInput {
-  heavyRunHelper?: string | undefined;
   notes?: KnowledgeNote[] | undefined;
   plans?: KnowledgePlan[] | undefined;
   memory: MemoryIndex;
@@ -60,6 +59,7 @@ export interface KnowledgeInput {
   secrets?: boolean;
   workflows?: boolean;
   projectActions?: boolean;
+  machines?: boolean;
   checkout?: Checkout | null;
   responseStyleInstruction?: string | null | undefined;
   extensions?: string | undefined;
@@ -70,6 +70,14 @@ export interface KnowledgeEntries {
   'openchamber.pinned'?: string;
   'openchamber.memory': string;
   'openchamber.guidance': string;
+  'openchamber.naming': string;
+  'openchamber.machines': string;
+  'openchamber.actions': string;
+  'openchamber.render': string;
+  'openchamber.secrets': string;
+  'openchamber.workflow': string;
+  'openchamber.cards': string;
+  'openchamber.memory-rules': string;
   'openchamber.checkout'?: string;
   'openchamber.response-style'?: string;
   'openchamber.extensions'?: string;
@@ -83,19 +91,7 @@ export interface KnowledgeSummary {
   memory: { global: number; project: number };
 }
 
-export interface GuidanceOptions {
-  heavyRunHelper?: string | undefined;
-  linking: boolean;
-  naming: boolean;
-  rendering: boolean;
-  secrets: boolean;
-  workflows: boolean;
-  projectActions: boolean;
-  lead?: boolean;
-}
-
 export interface SessionKnowledgeDependencies {
-  heavyRunHelper?: (directory: string) => string;
   projectContextRuntime: {
     readContext: (projectId: string) => Promise<{
       notes: KnowledgeNote[];
@@ -124,6 +120,7 @@ export interface SessionKnowledgeDependencies {
   isSecretRequestAvailable?: () => boolean | Promise<boolean>;
   isWorkflowAvailable?: () => boolean | Promise<boolean>;
   hasProjectActions?: (directory: string) => boolean | Promise<boolean>;
+  isMachineWorkAvailable?: () => boolean | Promise<boolean>;
   readExtensionInstructions?: (directory: string) => Promise<string | null>;
   readLeadBrief?: ((sessionId: string) => Promise<string | null>) | null;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadata | undefined>) | null;
@@ -131,6 +128,7 @@ export interface SessionKnowledgeDependencies {
     openchamber: { project_context_pins: SessionPins };
   }) => Promise<SessionMetadata>) | null;
   instructionEntries?: {
+    list?: (sessionId: string, directory: string) => ReturnType<InstructionEntries['list']>;
     put: (sessionId: string, directory: string, key: string, text: string) => ReturnType<InstructionEntries['put']>;
     remove: (sessionId: string, directory: string, key: string) => ReturnType<InstructionEntries['remove']>;
   } | null;

@@ -9,6 +9,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { I18nProvider } from '@/lib/i18n';
 import { SyncProvider } from '@/sync/sync-context';
 import { getSyncChildStores } from '@/sync/sync-refs';
+import * as sessionLineage from '@/sync/session-lineage-loader';
 import { RevertedMessagesStrip } from './RevertedMessagesStrip';
 
 const directory = '/repo';
@@ -108,8 +109,12 @@ describe('RevertedMessagesStrip', () => {
   });
 
   test('Restore clears the staged revert', async () => {
-    const clear = spyOn(opencodeClient, 'clearRevert').mockResolvedValue(undefined);
-    const getSession = spyOn(opencodeClient, 'getSession').mockResolvedValue(session);
+    let reverted = true;
+    const clear = spyOn(opencodeClient, 'clearRevert').mockImplementation(async () => { reverted = false; });
+    const getSession = spyOn(opencodeClient, 'getSession')
+      .mockImplementation(async () => reverted ? { ...session, revert: { messageID: 'u1' } } : session);
+    const children = spyOn(sessionLineage, 'loadSessionChildren').mockResolvedValue(true);
+    const paths = spyOn(opencodeClient, 'readRevertRestorePaths').mockResolvedValue({ directory, files: [] });
     try {
       await stage(['Try the other approach']);
       await act(async () => button('Restore')?.click());
@@ -117,6 +122,8 @@ describe('RevertedMessagesStrip', () => {
     } finally {
       clear.mockRestore();
       getSession.mockRestore();
+      children.mockRestore();
+      paths.mockRestore();
     }
   });
 

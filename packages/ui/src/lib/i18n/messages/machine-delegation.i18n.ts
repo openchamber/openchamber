@@ -2,7 +2,6 @@
 export const machineDelegationI18n = {
   en: {
     "chat.dispatchedSession.onMachine": "on {machine}",
-    "chat.dispatchedSession.onThisComputer": "on this computer",
     "chat.dispatchedSession.autoChoseMachine": "Least busy machine: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "Least busy machine: this computer",
     "sessions.sidebar.session.fromHub": "Started from {hub}. Its answers go to an agent there.",
@@ -18,7 +17,6 @@ export const machineDelegationI18n = {
   },
   de: {
     "chat.dispatchedSession.onMachine": "auf {machine}",
-    "chat.dispatchedSession.onThisComputer": "auf diesem Computer",
     "chat.dispatchedSession.autoChoseMachine": "Am wenigsten ausgelastete Maschine: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "Am wenigsten ausgelastete Maschine: dieser Computer",
     "sessions.sidebar.session.fromHub": "Gestartet von {hub}. Ihre Antworten gehen an einen Agenten dort.",
@@ -34,7 +32,6 @@ export const machineDelegationI18n = {
   },
   es: {
     "chat.dispatchedSession.onMachine": "en {machine}",
-    "chat.dispatchedSession.onThisComputer": "en este ordenador",
     "chat.dispatchedSession.autoChoseMachine": "Máquina menos ocupada: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "Máquina menos ocupada: este equipo",
     "sessions.sidebar.session.fromHub": "Iniciada desde {hub}. Sus respuestas van a un agente de allí.",
@@ -50,7 +47,6 @@ export const machineDelegationI18n = {
   },
   fr: {
     "chat.dispatchedSession.onMachine": "sur {machine}",
-    "chat.dispatchedSession.onThisComputer": "sur cet ordinateur",
     "chat.dispatchedSession.autoChoseMachine": "Machine la moins occupée: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "Machine la moins occupée: cet ordinateur",
     "sessions.sidebar.session.fromHub": "Lancée depuis {hub}. Ses réponses vont à un agent là-bas.",
@@ -66,7 +62,6 @@ export const machineDelegationI18n = {
   },
   ja: {
     "chat.dispatchedSession.onMachine": "{machine} 上",
-    "chat.dispatchedSession.onThisComputer": "このコンピューター上",
     "chat.dispatchedSession.autoChoseMachine": "最も空いているマシン: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "最も空いているマシン: このコンピューター",
     "sessions.sidebar.session.fromHub": "{hub} から開始されました。回答はそちらのエージェントに届きます。",
@@ -82,7 +77,6 @@ export const machineDelegationI18n = {
   },
   ko: {
     "chat.dispatchedSession.onMachine": "{machine}에서",
-    "chat.dispatchedSession.onThisComputer": "이 컴퓨터에서",
     "chat.dispatchedSession.autoChoseMachine": "가장 한가한 머신: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "가장 한가한 머신: 이 컴퓨터",
     "sessions.sidebar.session.fromHub": "{hub}에서 시작됨. 답변은 그곳의 에이전트에게 갑니다.",
@@ -98,7 +92,6 @@ export const machineDelegationI18n = {
   },
   nl: {
     "chat.dispatchedSession.onMachine": "op {machine}",
-    "chat.dispatchedSession.onThisComputer": "op deze computer",
     "chat.dispatchedSession.autoChoseMachine": "Minst drukke machine: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "Minst drukke machine: deze computer",
     "sessions.sidebar.session.fromHub": "Gestart vanaf {hub}. De antwoorden gaan naar een agent daar.",
@@ -114,7 +107,6 @@ export const machineDelegationI18n = {
   },
   pl: {
     "chat.dispatchedSession.onMachine": "na {machine}",
-    "chat.dispatchedSession.onThisComputer": "na tym komputerze",
     "chat.dispatchedSession.autoChoseMachine": "Najmniej zajęta maszyna: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "Najmniej zajęta maszyna: ten komputer",
     "sessions.sidebar.session.fromHub": "Uruchomiona z {hub}. Jej odpowiedzi trafiają do tamtejszego agenta.",
@@ -130,7 +122,6 @@ export const machineDelegationI18n = {
   },
   'pt-BR': {
     "chat.dispatchedSession.onMachine": "em {machine}",
-    "chat.dispatchedSession.onThisComputer": "neste computador",
     "chat.dispatchedSession.autoChoseMachine": "Máquina menos ocupada: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "Máquina menos ocupada: este computador",
     "sessions.sidebar.session.fromHub": "Iniciada a partir de {hub}. As respostas vão para um agente de lá.",
@@ -146,7 +137,6 @@ export const machineDelegationI18n = {
   },
   tr: {
     "chat.dispatchedSession.onMachine": "{machine} üzerinde",
-    "chat.dispatchedSession.onThisComputer": "bu bilgisayarda",
     "chat.dispatchedSession.autoChoseMachine": "En az meşgul makine: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "En az meşgul makine: bu bilgisayar",
     "sessions.sidebar.session.fromHub": "{hub} üzerinden başlatıldı. Yanıtları oradaki bir ajana gider.",
@@ -162,7 +152,6 @@ export const machineDelegationI18n = {
   },
   uk: {
     "chat.dispatchedSession.onMachine": "на {machine}",
-    "chat.dispatchedSession.onThisComputer": "на цьому комп'ютері",
     "chat.dispatchedSession.autoChoseMachine": "Найменш завантажена машина: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "Найменш завантажена машина: цей комп'ютер",
     "sessions.sidebar.session.fromHub": "Запущено з {hub}. Її відповіді йдуть агентові там.",
@@ -178,7 +167,6 @@ export const machineDelegationI18n = {
   },
   'zh-CN': {
     "chat.dispatchedSession.onMachine": "在 {machine} 上",
-    "chat.dispatchedSession.onThisComputer": "在这台电脑上",
     "chat.dispatchedSession.autoChoseMachine": "最空闲的机器：{machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "最空闲的机器：这台电脑",
     "sessions.sidebar.session.fromHub": "从 {hub} 启动。它的回答会发给那里的智能体。",
@@ -194,7 +182,6 @@ export const machineDelegationI18n = {
   },
   'zh-TW': {
     "chat.dispatchedSession.onMachine": "在 {machine} 上",
-    "chat.dispatchedSession.onThisComputer": "在這台電腦上",
     "chat.dispatchedSession.autoChoseMachine": "最空閒的機器：{machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "最空閒的機器：這台電腦",
     "sessions.sidebar.session.fromHub": "從 {hub} 啟動。它的回答會送給那裡的代理。",
@@ -210,7 +197,6 @@ export const machineDelegationI18n = {
   },
   ar: {
     "chat.dispatchedSession.onMachine": "على {machine}",
-    "chat.dispatchedSession.onThisComputer": "على هذا الحاسوب",
     "chat.dispatchedSession.autoChoseMachine": "الجهاز الأقل انشغالًا: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "الجهاز الأقل انشغالًا: هذا الحاسوب",
     "sessions.sidebar.session.fromHub": "بدأت من {hub}. تذهب إجاباتها إلى وكيل هناك.",
@@ -226,7 +212,6 @@ export const machineDelegationI18n = {
   },
   he: {
     "chat.dispatchedSession.onMachine": "ב-{machine}",
-    "chat.dispatchedSession.onThisComputer": "במחשב הזה",
     "chat.dispatchedSession.autoChoseMachine": "המכונה הכי פחות עמוסה: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "המכונה הכי פחות עמוסה: המחשב הזה",
     "sessions.sidebar.session.fromHub": "הופעל מ-{hub}. התשובות שלו נשלחות לסוכן שם.",
@@ -242,7 +227,6 @@ export const machineDelegationI18n = {
   },
   it: {
     'chat.dispatchedSession.onMachine': "su {machine}",
-    'chat.dispatchedSession.onThisComputer': "su questo computer",
     'chat.dispatchedSession.autoChoseMachine': "Macchina meno occupata: {machine}",
     'chat.dispatchedSession.autoChoseThisComputer': "Macchina meno occupata: questo computer",
     'sessions.sidebar.session.fromHub': "Avviata da {hub}. Le sue risposte vanno a un agente lì.",
@@ -258,7 +242,6 @@ export const machineDelegationI18n = {
   },
   gl: {
     "chat.dispatchedSession.onMachine": "en {machine}",
-    "chat.dispatchedSession.onThisComputer": "neste computador",
     "chat.dispatchedSession.autoChoseMachine": "Máquina menos ocupada: {machine}",
     "chat.dispatchedSession.autoChoseThisComputer": "Máquina menos ocupada: este equipo",
     "sessions.sidebar.session.fromHub": "Iniciada dende {hub}. As súas respostas van a un axente de alí.",

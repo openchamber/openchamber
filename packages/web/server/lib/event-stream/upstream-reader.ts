@@ -178,6 +178,11 @@ export function createUpstreamSseReader({
           }, currentStallTimeoutMs);
         };
 
+        let response: UpstreamResponse | null = null;
+        let reader: ReadableStreamDefaultReader<Uint8Array>
+          | import('node:stream/web').ReadableStreamDefaultReader<Uint8Array>
+          | null = null;
+
         try {
           const url = buildUrl();
           const headers: UpstreamHeaders = {
@@ -190,28 +195,29 @@ export function createUpstreamSseReader({
             headers['Last-Event-ID'] = lastEventId;
           }
 
-          const response = await fetchImpl(url.toString(), {
+          const fetchedResponse = await fetchImpl(url.toString(), {
             headers,
             signal: controller.signal,
           });
 
-          if (!response?.ok || !response.body) {
+          if (!fetchedResponse?.ok || !fetchedResponse.body) {
             consecutiveReconnectFailures += 1;
             onError?.({
               type: 'upstream_unavailable',
-              status: response?.status ?? 0,
-              response,
+              status: fetchedResponse?.status ?? 0,
+              response: fetchedResponse,
             });
-            await cancelResponseBody(response);
+            await cancelResponseBody(fetchedResponse);
             await waitForReconnectDelay(nextReconnectDelay(), signal, setTimeoutImpl);
             continue;
           }
 
+          response = fetchedResponse;
           consecutiveReconnectFailures = 0;
           onConnect?.({ response, lastEventId });
 
           const decoder = new TextDecoder();
-          const reader = response.body.getReader();
+          reader = fetchedResponse.body.getReader();
           let buffer = '';
 
           resetStallTimer();
@@ -275,6 +281,11 @@ export function createUpstreamSseReader({
           signal?.removeEventListener('abort', abortActive);
           if (activeController === controller) {
             activeController = null;
+          }
+          if (reader) {
+            await reader.cancel().catch(() => {});
+          } else if (response) {
+            await cancelResponseBody(response);
           }
           onDisconnect?.({ reason: abortReason ?? (stopped || signal?.aborted ? 'stopped' : 'closed') });
         }

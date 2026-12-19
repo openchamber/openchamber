@@ -39,12 +39,15 @@ describe('GitHub attachment reads', () => {
     expect(providerWith().resources.readUpload).toBeInstanceOf(Function);
   });
 
-  it('reads with the bound account only for the preview repository, its network or a linked item', async () => {
+  it('reads with the bound account only for the preview repository under its old or new name, its network or a linked item', async () => {
     const auth = vi.fn(async () => ({ token: 'secret-token' }));
     const provider = createProvider({
       modules: async () => ({ octokit: { getOctokitForAccountId: async () => boundAccount({ auth }) } }),
       resolveGitHubRepoFromDirectory: async () => ({ repo: { owner: 'acme', repo: 'app' } }),
-      resolveRepoNetwork: async () => [{ owner: 'acme', repo: 'app', source: 'origin' }, { owner: 'up', repo: 'app', source: 'upstream' }],
+      resolveRepoNetwork: async () => [
+        { owner: 'acme', repo: 'app-renamed', source: 'origin', renamedFrom: { owner: 'acme', repo: 'app' } },
+        { owner: 'up', repo: 'app', source: 'upstream' },
+      ],
     });
     const session = await provider.auth.resolveAccount({ instance: 'github.com', accountId: 'bound' });
     const read = (owner, repo, linked) => provider.resources.readUpload({
@@ -60,6 +63,8 @@ describe('GitHub attachment reads', () => {
       expect((await read('up', 'app', false)).status).toBe(404);
       expect((await read('acme', 'private-b', true)).status).toBe(404);
       expect(fetchSpy.mock.calls[0][0]).toBe('https://api.github.com/repos/up/app/contents/shot.png?ref=main');
+      expect((await read('acme', 'app', false)).status).toBe(404);
+      expect((await read('acme', 'app-renamed', false)).status).toBe(404);
     } finally {
       fetchSpy.mockRestore();
     }

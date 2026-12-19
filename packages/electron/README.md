@@ -213,8 +213,10 @@ receive the bridge.
 
 `scripts/smoke-context-menu.mjs`, run with Electron on an isolated display and
 clipboard, checks the real dependency's menu identity, translations, native
-clipboard writes and Save Image As: a window reloaded before the image arrives
-still saves it without a main-process error, and an image server that answers
+clipboard writes, Paste and Match Style (a formatted clipboard pasted as plain
+text into a textarea and a contenteditable element) and Save Image As: a window
+reloaded before the image arrives still saves it without a main-process error,
+and an image server that answers
 500 is asked once. On Linux, run it inside a disposable container with its own Xvfb
 display; it writes synthetic data to that display's clipboard and selection.
 The fixture clicks the built menu item programmatically. A live right-click,
@@ -383,7 +385,7 @@ bun run lint:electron
 
 `electron:dev:bundled` builds and uses packaged web assets instead of the HMR server. Use it when testing behavior closer to a packaged app.
 
-Both dev variants run the staged OpenCode server from `resources/opencode-server` (the one `prepare:opencode-server` stages and packaged builds ship), not the `opencode` on PATH. `electron-dev.mjs` passes the directory to the backend as `OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR`; the HMR backend runs it on the machine's Node. When it is missing, the launcher warns and falls back to PATH.
+Both dev variants run the staged OpenCode server from `resources/opencode-server` (the one `prepare:opencode-server` stages and packaged builds ship), not the `opencode` on PATH. `electron-dev.mjs` passes the directory to the backend as `OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR`; the HMR backend runs it on the machine's Node. A staged bundle from an older OpenChamber build recipe is rejected with the command to restage it. When the bundle is missing, the launcher warns and falls back to PATH.
 
 ## Packaging
 
@@ -458,13 +460,19 @@ electron-builder compiles the uninstaller and embeds it in the installer within 
 
 ## Platform Notes
 
+The main and detached context windows use native sidebar vibrancy on macOS
+and Acrylic on Windows 11 22H2 or newer. The sidebar, header and gaps between
+panels show the blurred desktop through a theme tint. The chat and panels keep
+their canvas fill. Turning off transparency in system settings makes the tint
+opaque.
+
 Linux frameless windows can opt into a native alpha channel with
 `OPENCHAMBER_TRANSPARENT_WINDOW=1` at launch. Themes then control background
 alpha through the alpha of their surface colours. The early window,
 additional app windows and Mini Chat share the same eligibility check.
 Preload exposes `transparentWindow` as a read-only window capability. An unset
-variable, any other value, a native Linux title bar or another platform keeps
-the existing opaque behavior. There is no whole-window opacity adjustment.
+variable, any other value or a native Linux title bar keeps Linux windows
+opaque. There is no whole-window opacity adjustment.
 
 macOS packaging needs Xcode/build tools for notarized builds and icon asset compilation.
 
@@ -677,10 +685,16 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
   grants permission requests by default when no handler is set, and the panel
   loads whatever address the user types. Tab favicons are fetched in this
   session too, so icons behind the page's own login resolve and the app's origin
-  never requests anything from a third-party host. Self-signed loopback HTTPS
-  pages may use an untrusted certificate authority; certificate failures for
-  external hosts and all other certificate errors remain blocked. Its cookies
-  and storage are flushed to disk before quitting, because `app.exit()` skips
+  never requests anything from a third-party host. Loopback HTTPS pages still
+  load when the certificate issuer is untrusted. The panel can offer to trust
+  a blocked main page's certificate if Chromium reports an untrusted issuer, a
+  host mismatch, or an invalid date. The prompt is limited to IP addresses. A DNS
+  name never gets one, local names included, because Electron does not say
+  whether a name enforces HSTS; HSTS does not apply to IP addresses (RFC 6797
+  section 8.1.1). Trust applies to main pages with that certificate, host,
+  port, and panel session until OpenChamber quits. Chromium reports only one
+  error, so proceeding can accept other problems with the same certificate. The
+  session's cookies and storage are flushed to disk before quitting, because `app.exit()` skips
   Chromium's own shutdown write and a fresh sign-in would be lost. Electron
   drops session cookies (no expiry) on quit, and many sign-ins live in one, so
   before quitting they are rewritten with an expiry (`browser-panel-cookies.mjs`),

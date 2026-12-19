@@ -46,8 +46,9 @@ export const waitStartResultSchema = z.union([
 export const waitCheckResultSchema = z.object({ results: z.array(z.json()) }).strict();
 
 export const waitCheckOutcomeSchema = z.union([
-  z.object({ id: z.string().min(1), fired: z.literal(false), state: stateSchema.optional() }).strict(),
+  z.object({ id: z.string().min(1), fired: z.literal(false), state: stateSchema.optional(), label: z.string().trim().min(1).max(WAIT_LABEL_MAX).optional() }).strict(),
   z.object({ id: z.string().min(1), fired: z.literal(true), summary: z.string().trim().min(1).max(WAIT_SUMMARY_MAX) }).strict(),
+  z.object({ id: z.string().min(1), complete: z.literal(true) }).strict(),
 ]);
 
 type ParsedStart = z.output<typeof waitStartResultSchema>;

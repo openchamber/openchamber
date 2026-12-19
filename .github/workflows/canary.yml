@@ -67,13 +67,15 @@ jobs:
           RELEASE=$(gh release view --json tagName --jq '.tagName' | sed 's/^v//')
           test -n "$RELEASE"
           NEXT=$(node -p "const [a, b, c] = '$RELEASE'.split('.').map(Number); [a, b, c + 1].join('.')")
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "version=${NEXT}-canary.$(date -u +%Y%m%d).${RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-          # The mobile apps: TestFlight takes only a numeric version, so the
-          # night is told apart by the build number, minutes since the epoch
-          # like any mobile build (mobile-release.yml).
-          echo "release=$NEXT" >> "$GITHUB_OUTPUT"
-          echo "build_number=$(( $(date -u +%s) / 60 ))" >> "$GITHUB_OUTPUT"
+          {
+            echo "sha=$SHA"
+            echo "version=${NEXT}-canary.$(date -u +%Y%m%d).${RUN_NUMBER}"
+            # The mobile apps: TestFlight takes only a numeric version, so the
+            # night is told apart by the build number, minutes since the epoch
+            # like any mobile build (mobile-release.yml).
+            echo "release=$NEXT"
+            echo "build_number=$(( $(date -u +%s) / 60 ))"
+          } >> "$GITHUB_OUTPUT"
           # A manual run too: the same commit again would offer an update with
           # nothing in it. `force` rebuilds it anyway.
           if [ "$FORCE" != "true" ] && [ "$SHA" = "$PUBLISHED" ]; then
@@ -82,6 +84,14 @@ jobs:
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
+
+  shared-web:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.build == 'true' }}
+    uses: ./.github/workflows/build-shared-web.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      app_version: ${{ needs.prepare.outputs.version }}
 
   build-macos:
     needs: prepare
@@ -105,7 +115,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
 
@@ -148,8 +158,8 @@ jobs:
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
-          echo "$APPLE_CERTIFICATE" | base64 --decode > $RUNNER_TEMP/certificate.p12
-          security import $RUNNER_TEMP/certificate.p12 \
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" \
             -P "$APPLE_CERTIFICATE_PASSWORD" \
             -A -t cert -f pkcs12 \
             -k "$KEYCHAIN_PATH"
@@ -227,7 +237,7 @@ jobs:
           retention-days: 3
 
   build-windows:
-    needs: prepare
+    needs: [prepare, shared-web]
     if: ${{ needs.prepare.outputs.build == 'true' }}
     name: Build Windows (${{ matrix.arch }})
     # windows-latest resolves to a runner with Visual Studio 18, which this
@@ -250,7 +260,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
 
@@ -282,7 +292,15 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
+      - name: Restore shared web assets
+        uses: ./.github/actions/restore-shared-web
+        with:
+          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
+          web_digest: ${{ needs.shared-web.outputs.web_digest }}
+
       - name: Build web assets
+        env:
+          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
         working-directory: packages/electron
         run: bun run build:web-assets
 
@@ -337,7 +355,7 @@ jobs:
           retention-days: 3
 
   build-linux:
-    needs: prepare
+    needs: [prepare, shared-web]
     if: ${{ needs.prepare.outputs.build == 'true' }}
     name: Build Linux (${{ matrix.arch }})
     strategy:
@@ -376,7 +394,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
 
@@ -419,11 +437,18 @@ jobs:
           restore-keys: |
             opencode-server-${{ runner.os }}-${{ matrix.arch }}-
 
+      - name: Restore shared web assets
+        uses: ./.github/actions/restore-shared-web
+        with:
+          artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
+          web_digest: ${{ needs.shared-web.outputs.web_digest }}
+
       - name: Build Canary AppImage, .deb and .rpm
         working-directory: packages/electron
         env:
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          OPENCHAMBER_REUSE_WEB_ASSETS: '1'
         run: |
           set -euo pipefail
           bun run build:web-assets
@@ -481,7 +506,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
           registry-url: 'https://registry.npmjs.org'
@@ -541,7 +566,7 @@ jobs:
   # Android APK goes into the canary pre-release with the desktop files, and
   # iOS goes to TestFlight. Both report the Canary version to the update check.
   build-android:
-    needs: prepare
+    needs: [prepare, shared-web]
     if: ${{ needs.prepare.outputs.build == 'true' }}
     permissions:
       contents: write
@@ -551,6 +576,9 @@ jobs:
       app_version: ${{ needs.prepare.outputs.version }}
       version_name: ${{ needs.prepare.outputs.version }}
       build_number: ${{ needs.prepare.outputs.build_number }}
+      shared_web: true
+      shared_web_artifact_id: ${{ needs.shared-web.outputs.artifact_id }}
+      shared_web_digest: ${{ needs.shared-web.outputs.web_digest }}
       build_android: true
       build_ios: false
       retention_days: '3'
@@ -596,7 +624,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
 

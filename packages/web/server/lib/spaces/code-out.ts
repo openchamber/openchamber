@@ -1,9 +1,8 @@
 import crypto from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 
 import {
   EXT_UNCARRIABLE, INNER_MARGIN_SECONDS, SNAPSHOT_IDENTITY, buildExtUrl, createTransferSession, innerSeconds, line,
@@ -13,10 +12,12 @@ import {
 import type { HostGit } from './code-transfer.js';
 import type { CommandOptions } from './command-contracts.js';
 import type { AllowedNameOptions, ApplyCall, ApplyChangesResult, ApplyRequest, ApplyState, ChangeLimits, ChangeRefusals, CodeOutOptions, CodeOutRequest, CodeOutSummary, ComparedPath, FileReading, GitSide, NameNode, NameOptions, ReadFailureState, RedirectedFolderOptions, ReportedPaths, TransferStepDetails } from './code-out-contracts.js';
+import { listIgnoredPathsWithin } from '../git/ignored-paths.js';
 import { SpaceError } from './errors.js';
 import { tail } from './exec-http.js';
 import { requireSpaceId } from './labels.js';
 import { IMAGE_GIT, IMAGE_ONLY_PATH, IMAGE_SH, IMAGE_TIMEOUT, requireSpaceProjectPath } from './layout.js';
+import { conflictedPaths } from './patch-conflicts.js';
 
 const FETCH_TIMEOUT_MS = 10 * 60_000;
 const SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
@@ -295,24 +296,6 @@ export function nameNotAllowedHere(created: string[], all: string[], { platform 
     }
   }
   return null;
-}
-
-async function conflictedPaths(patch: string) {
-  const paths = [];
-  let file = '';
-  const lines = readline.createInterface({ input: createReadStream(patch), crlfDelay: Infinity });
-  try {
-    for await (const text of lines) {
-      if (text.startsWith('+++ b/')) file = text.slice('+++ b/'.length);
-      else if (file !== '' && text.startsWith('+<<<<<<< ')) {
-        paths.push(file);
-        file = '';
-      }
-    }
-  } finally {
-    lines.close();
-  }
-  return reported(paths);
 }
 
 const reported = (paths: string[]): ReportedPaths => {
@@ -1164,10 +1147,8 @@ export function createCodeOut({ git, place, temporaryDirectory = os.tmpdir(), re
       for (const file of change.created) {
         if (await exists(path.join(top, ...file.split('/')))) inTheWay.push(file);
       }
-      const asked = inTheWay.length === 0 ? null : await g.run(top, ['check-ignore', '-z', '--stdin'], {
-        stdin: inTheWay.map((file) => `${file}\0`).join(''), maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
-      }).catch(() => null);
-      const ignored = asked === null ? [] : asked.stdout.split('\0').filter(Boolean);
+      const ignored = await listIgnoredPathsWithin((args, { input, indexFile, timeoutMs, signal }) => g.run(top, args, { stdin: input, timeoutMs, signal, killTree: indexFile !== undefined, maxOutputBytes: LIST_MAX_OUTPUT_BYTES, env: indexFile === undefined ? {} : { GIT_INDEX_FILE: indexFile } })
+        .then(({ code, stdout }) => ({ exitCode: code, stdout })), inTheWay, APPLY_TIMEOUT_MS).catch(() => []);
       const said = `Git said: ${tail(check.stderr) || `exit code ${check.code}`}`;
       const filtered = ignored.length > 0 ? [] : await filteredInTheWay(call, readingBack(call), from, result).catch(() => []);
       if (filtered.length > 0) {
@@ -1214,7 +1195,7 @@ export function createCodeOut({ git, place, temporaryDirectory = os.tmpdir(), re
       appliedPaths: change.changedPaths,
       remembered: remembered.code === 0,
       nestedRepositories: change.nestedRepositories,
-      conflicted: await conflictedPaths(patch),
+      conflicted: reported(await conflictedPaths(patch)),
     };
   };
 

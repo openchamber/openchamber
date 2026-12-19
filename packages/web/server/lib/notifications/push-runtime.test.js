@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createPushFanout } from './push-fanout.js';
+import { createPushTags } from './push-tags.js';
 import { createPushRuntime } from './push-runtime.js';
 
-const createRuntime = ({ fsPromises } = {}) => createPushRuntime({
+const createRuntime = ({ fsPromises, sendNotification = vi.fn(async () => {}) } = {}) => createPushRuntime({
   fsPromises: fsPromises ?? {
     mkdir: vi.fn(async () => {}),
     readFile: vi.fn(async () => JSON.stringify({ version: 1, subscriptionsBySession: {} })),
@@ -11,7 +13,7 @@ const createRuntime = ({ fsPromises } = {}) => createPushRuntime({
   path: { dirname: () => '/tmp' },
   loadWebPush: async () => ({
     generateVAPIDKeys: vi.fn(() => ({ publicKey: 'public', privateKey: 'private' })),
-    sendNotification: vi.fn(async () => {}),
+    sendNotification,
     setVapidDetails: vi.fn(),
   }),
   PUSH_SUBSCRIPTIONS_FILE_PATH: '/tmp/push-subscriptions.json',
@@ -162,6 +164,88 @@ describe('push runtime visibility tracking', () => {
 
     runtime.updateUiVisibility('shared', false, 'desktop', 'window-a');
     expect(runtime.isAnyUiVisible()).toBe(false);
+  });
+
+  it('treats an unfocused but active desktop as interactive without marking the UI visible', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const runtime = createRuntime();
+    runtime.updateUiVisibility('desktop', false, 'desktop', 'window-a', true);
+
+    expect(runtime.isAnyUiVisible()).toBe(false);
+    expect(runtime.isUiVisible('desktop')).toBe(false);
+    expect(runtime.isAnyInteractiveClientVisible()).toBe(false);
+    expect(runtime.isAnyInteractiveClientVisible(true)).toBe(true);
+
+    runtime.updateUiVisibility('desktop', false, 'desktop', 'window-a', false);
+    expect(runtime.isAnyInteractiveClientVisible(true)).toBe(false);
+  });
+
+  it('expires an unfocused active desktop like any other visibility heartbeat', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const runtime = createRuntime();
+    runtime.updateUiVisibility('desktop', false, 'desktop', 'window-a', true);
+    expect(runtime.isAnyInteractiveClientVisible(true)).toBe(true);
+
+    vi.advanceTimersByTime(30_001);
+
+    expect(runtime.isAnyUiVisible()).toBe(false);
+    expect(runtime.isAnyInteractiveClientVisible(true)).toBe(false);
+  });
+
+  it('never counts a phone as interactive, even when it reports an active desktop', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+
+    const runtime = createRuntime();
+    runtime.updateUiVisibility('phone', false, 'ios', 'phone', true);
+    runtime.updateUiVisibility('browser', false, 'web', 'tab', true);
+
+    expect(runtime.isAnyInteractiveClientVisible(true)).toBe(false);
+  });
+});
+
+describe('mobile push delivery while the desktop is active', () => {
+  it('applies the server setting to native and mobile web push, and leaves desktop web push alone', async () => {
+    const mobileEndpoint = 'https://push.test/mobile';
+    const desktopEndpoint = 'https://push.test/desktop';
+    const subscriptionsBySession = {
+      phone: [{ endpoint: mobileEndpoint, p256dh: 'p', auth: 'a', platform: 'android' }],
+      browser: [{ endpoint: desktopEndpoint, p256dh: 'p', auth: 'a', platform: 'web' }],
+    };
+    const sendNotification = vi.fn(async () => {});
+    const runtime = createRuntime({
+      fsPromises: {
+        readFile: async () => JSON.stringify({ version: 1, subscriptionsBySession }),
+        mkdir: async () => {},
+        writeFile: async () => {},
+      },
+      sendNotification,
+    });
+    runtime.setPushInitialized(true);
+    runtime.updateUiVisibility('desktop', false, 'desktop', 'window-a', true);
+
+    let setting;
+    const sendApnsToAllUiSessions = vi.fn(async () => true);
+    const fanout = createPushFanout({
+      pushTags: createPushTags(null, null),
+      isAnyInteractiveClientVisible: runtime.isAnyInteractiveClientVisible,
+      readSettings: async () => ({ suppressMobilePushWhileDesktopActive: setting }),
+      sendPushToAllUiSessions: runtime.sendPushToAllUiSessions,
+      sendApnsToAllUiSessions,
+    });
+    const payload = { title: 'Ready', body: 'Done', phoneBody: 'Done', tag: 'ready-ses_1', data: { url: '/', type: 'ready' } };
+    for (const enabled of [undefined, true, false]) {
+      setting = enabled;
+      sendNotification.mockClear();
+      sendApnsToAllUiSessions.mockClear();
+      await fanout(payload, { requireNoSse: true });
+      expect(sendNotification.mock.calls.map(([subscription]) => subscription.endpoint)).toEqual(enabled ? [desktopEndpoint] : [mobileEndpoint, desktopEndpoint]);
+      expect(sendApnsToAllUiSessions).toHaveBeenCalledTimes(enabled ? 0 : 1);
+    }
   });
 });
 

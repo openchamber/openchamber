@@ -18,12 +18,25 @@ send preview requests through the message's list overlay.
 
 ## Invariants
 
-- A live part reveals at most once per 400 ms, counted from its first shown
-  block: until a block is on screen nothing is paced, because the turn's work
-  folds when that block exists (`lib/turns`) and the text lands with it. Its displayed source does not
-  get shorter before settlement. A part end, message finish, or completed
-  phase releases the full text immediately. A slice boundary change resets
-  the view to the new range.
+- A live part shows completed blocks (`lib/streamTextCommit.ts`) and checks
+  for a newly completed one at most once per animation frame; its first block
+  paints at once, because the turn's work folds when it exists (`lib/turns`)
+  and the text lands with it. A block that lands while the part is on screen
+  does not appear at its full height: the part grows from its old height to
+  the new one on the row spring (`HeightMotion`, 0.32 s, its bottom edge
+  feathered), and blocks landing meanwhile extend the same motion. A part
+  whose text was still invisible when it entered (a hosted model that waits
+  seconds for its first token) grows from nothing when its first text shows:
+  the motion its row slot started ran out at zero height while it waited, and
+  the text then landed in one frame and threw the following transcript up. The end
+  follow pins the scroll to the end each frame, so the transcript rises with
+  the growing part (`lib/scroll`, *Why the follow pins and the content
+  moves*). While a selection touches the part, it does not repaint (a
+  repaint rebuilds the last block and would drop the selection); the
+  selection ending paints what arrived meanwhile. Its displayed source does
+  not get shorter before settlement. A part end, message finish, or completed
+  phase releases the full text immediately, growing the same way. A slice
+  boundary change resets the view to the new range.
 - Stable part keys keep text, tool rows, and their disclosure state in place.
   Plain token growth does not write outside the streaming text part. Expanded
   reasoning uses its own 100 ms body throttle, shared with the React renderer.
@@ -63,10 +76,11 @@ existing sheet and menu primitives only when requested.
 
 ### Why most model marks are native
 
-Bundled, remote and custom icon marks need only the shared source lookup and
-an image error listener. Uploaded and guest marks keep `ProviderLogo` for its
-runtime asset loader, object URL lifetime and fallback behavior. Both renderers
-use the same facts fitting logic and refit on changes in text, size or fonts.
+The native footer draws bundled and custom marks directly. It subscribes to
+`providerLogoCache` for decoded remote marks, so rows share the React renderer's
+retry and recovery work without mounting an island. Uploaded and guest marks
+keep `ProviderLogo` for its runtime asset loader, object URL lifetime and
+fallback behavior. Both renderers refit facts when text, size or fonts change.
 
 ### Why some island hosts use `display: contents`
 
@@ -116,6 +130,17 @@ when they had left the end.
 
 The current React assistant body does not render a header. The native view
 keeps the model, provider, and agent display values sticky for the footer.
+
+A footer that appears on a message already drawn (the turn ends while it is
+on screen) grows in on the row spring (`HeightMotion`) instead of landing at
+full height, so the pinned end is not pushed by one jump. It moves inside a
+temporary `flow-root` box that holds its margins, so the clip covers them
+too, and is put back in place when it lands. A long answer is cut into slice
+rows when it completes, so its footer lands in a slice row built in that same
+pass: a drawn view that sees its message stop marks the message id
+for its own list (`finishedOnScreen`, keyed by the list's island sink and
+cleared in a microtask), and a view built in that pass
+grows its footer too. A footer built with the row otherwise appears at once.
 
 ### Why only attachment thumbnails mount React
 

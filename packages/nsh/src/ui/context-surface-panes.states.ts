@@ -16,7 +16,7 @@ export const SIMPLE_GUEST: InstalledGuest = { ...GUEST, id: "fixture-page", serv
 export const SURFACE_GUEST: InstalledGuest = { ...GUEST, id: "fixture-surface", entry: undefined };
 
 function tab(id: string, descriptor: ContextPanelTabDescriptor): ContextPanelTab {
-  return { id, targetPath: null, targetDirectory: null, label: null, sessionTitleFallback: null, readOnly: false, stagedDiff: false, diffScope: null, preview: false, ownerSessionId: null, ...descriptor, dedupeKey: descriptor.dedupeKey ?? id, touchedAt: 1 };
+  return { id, targetPath: null, targetDirectory: null, label: null, sessionTitleFallback: null, readOnly: false, stagedDiff: false, diffScope: null, preview: false, ownerSessionId: null, targetSessionId: null, ...descriptor, dedupeKey: descriptor.dedupeKey ?? id, touchedAt: 1 };
 }
 const emptyFile = tab("files", { mode: "file" });
 const file = tab("file", { mode: "file", targetPath: FILE });

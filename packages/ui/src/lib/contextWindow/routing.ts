@@ -14,6 +14,7 @@ export const ROUTED_CONTEXT_ACTIONS = [
   'openNewContextBrowserTab',
   'openAgentBrowserTab',
   'openProjectKnowledgePlan',
+  'openWorkflowRunInPanel',
   'pinContextPanelTab',
   'setContextPanelTabTargetPath',
   'moveContextFilePaths',
@@ -65,6 +66,11 @@ export const withContextWindowRouting = (store: UIStore): UIStore => ({
     openNewContextBrowserTab: routed('openNewContextBrowserTab', store.openNewContextBrowserTab, undefined),
     openAgentBrowserTab: routed('openAgentBrowserTab', store.openAgentBrowserTab, null),
     openProjectKnowledgePlan: routed('openProjectKnowledgePlan', store.openProjectKnowledgePlan, 'forwarded'),
+    openWorkflowRunInPanel: (directory, selectionKey, runId, scope, revalidate) => (
+      forwarder?.('openWorkflowRunInPanel', [directory, selectionKey, runId, scope])
+        ? Promise.resolve(true)
+        : store.openWorkflowRunInPanel(directory, selectionKey, runId, scope, revalidate)
+    ),
     pinContextPanelTab: routed('pinContextPanelTab', store.pinContextPanelTab, undefined),
     setContextPanelTabTargetPath: routed('setContextPanelTabTargetPath', store.setContextPanelTabTargetPath, undefined),
     moveContextFilePaths: routed('moveContextFilePaths', store.moveContextFilePaths, undefined),

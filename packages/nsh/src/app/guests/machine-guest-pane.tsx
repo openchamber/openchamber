@@ -6,6 +6,7 @@ import { useChatSessionSelection } from "@/components/chat/chatColumnSession";
 import { useThemeSystem } from "@/contexts/useThemeSystem";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { usePageColors } from "@/hooks/usePageColors";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { useTabletLayout } from "@/lib/device";
 import { guestMay, isGuestActive } from "@/lib/guests/capabilities";
 import { createGuestFrameSubscriptions } from "@/lib/guests/frame-subscriptions";
@@ -14,7 +15,7 @@ import { answerMachineGuest } from "@/lib/guests/machine-bridge";
 import { loadMachineGuestDocument } from "@/lib/guests/machine-client";
 import { machineGuestOfMode, useMachineGuest } from "@/lib/guests/machine-store";
 import { useI18n } from "@/lib/i18n/useI18n";
-import { machinePathOf, nodeIdOfLocation } from "@/lib/locations/location";
+import { machinePathOf, nodeDirectoryKey, nodeIdOfLocation } from "@/lib/locations/location";
 import { isNodeUnreachable, useNodeMark } from "@/lib/locations/nodes-store";
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch";
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface";
@@ -29,6 +30,7 @@ import { Button } from "../../ui/button";
 import { cx } from "../../ui/class-names";
 import { GuestFrameView } from "../../ui/guest-frame-view";
 import { guestHostDevice, guestHostTheme } from "./ready-context";
+import { showGuestToast } from "./toast";
 
 type MachineGuestPaneProps = { nodeId: string; guestId: string; active: boolean; testID?: string };
 
@@ -205,7 +207,14 @@ function MachineFrame(props: MachineGuestPaneProps & {
                   subscriptions,
                   post,
                   isOpen: isCurrent,
-                  clicked: () => false,
+                  isActive: isCurrent,
+                  copy: copyTextToClipboard,
+                  toast: (request, owner, from) => showGuestToast(request, owner, (key) => t(key), from),
+                  directory: () => {
+                    const directory = props.ready?.directory;
+                    return directory ? nodeDirectoryKey(nodeId, directory) : null;
+                  },
+                  clicked: false,
                   maySeeSessions: () => guestMay(currentGuest(), "sessions"),
                 }).then((reply) => { if (reply) post(reply); });
               },

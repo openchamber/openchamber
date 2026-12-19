@@ -33,10 +33,10 @@ describe('parseGuestCatalogJson', () => {
     expect(invalid?.tools?.[1]?.card).toEqual(card.card);
   });
 
-  test('a block keeps whether its frame answers', () => {
-    const block = { name: 'Card', description: 'Asks', args: ['title'], entry: 'card.html', answers: true };
+  test('the catalog keeps a block\'s answer and JSON argument declarations', () => {
+    const block = { name: 'DeskCard', description: 'Asks', args: ['title', 'spec'], jsonArgs: ['spec'], entry: 'card.html', answers: true };
     const guest = { id: 'hello', name: 'Hello', icon: 'window', capabilities: { requested: [], granted: [] }, source: 'path', blocks: [block] };
-    expect(readGuests(JSON.stringify({ guests: [guest] }))?.[0]?.blocks?.[0]?.answers).toBe(true);
+    expect(readGuests(JSON.stringify({ guests: [guest] }))?.[0]?.blocks).toEqual([block]);
   });
 
   test('a row keeps its phone opt-in, and the phone shows only what opted in', () => {

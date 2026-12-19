@@ -164,7 +164,7 @@ interface SkillsStore {
 
   setSelectedSkill: (name: string | null) => void;
   setSkillDraft: (draft: SkillDraft | null) => void;
-  loadSkills: (directory?: string | null) => Promise<boolean>;
+  loadSkills: (directory?: string | null, options?: { interactive?: boolean }) => Promise<boolean>;
   setSkillEnabled: (skill: DiscoveredSkill, enabled: boolean, directory?: string | null) => Promise<boolean>;
   getSkillDetail: (name: string, directory?: string | null) => Promise<SkillDetail | null>;
   createSkill: (config: SkillConfig, directory?: string | null) => Promise<boolean>;
@@ -406,7 +406,7 @@ export const useSkillsStore = create<SkillsStore>()(
           set({ skillDraft: draft });
         },
 
-        loadSkills: async (requestedDirectory?: string | null) => {
+        loadSkills: async (requestedDirectory?: string | null, options?: { interactive?: boolean }) => {
           const directory = resolveDirectory(requestedDirectory);
           const cacheKey = getSkillsCacheKey(directory);
           const isAmbient = cacheKey === getSkillsCacheKey(getRequestDirectory());
@@ -416,6 +416,10 @@ export const useSkillsStore = create<SkillsStore>()(
 
           if (hasCachedSkills && now - loadedAt < SKILLS_LOAD_CACHE_TTL_MS) {
             return true;
+          }
+
+          if (!options?.interactive) {
+            return (await runBackgroundNetworkTask(() => get().loadSkills(directory, { interactive: true }))) ?? false;
           }
 
           const inFlight = skillsLoadInFlight.get(cacheKey);
@@ -443,12 +447,8 @@ export const useSkillsStore = create<SkillsStore>()(
               if (generation !== skillsGeneration) return false;
               try {
                 const queryParams = skillDirectoryQuery(directory);
-
-                const response = await runBackgroundNetworkTask(() => runtimeFetch(`/api/config/skills${queryParams}`, {
-                  priority: 'low',
-                  headers: directory ? { 'x-opencode-directory': directory } : undefined,
-                }));
-                if (response === undefined) return false;
+                const headers = directory ? { 'x-opencode-directory': directory } : undefined;
+                const response = await runtimeFetch(`/api/config/skills${queryParams}`, { headers });
                 if (!response.ok) {
                   throw new Error(`Failed to list skills: ${response.status}`);
                 }

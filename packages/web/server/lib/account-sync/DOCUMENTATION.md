@@ -147,8 +147,8 @@ External OpenCode's policy entries are outside the managed switch file.
 
 ### skill-catalogs
 
-`<catalog id>` carries a custom catalog's label, portable source and relative
-subpath. Git identity is a device selection and never enters the object. A
+`<catalog id>` carries a custom catalog's label, portable source and exact relative
+subpath, including spaces. Git identity is a device selection and never enters the object. A
 feature write to settings preserves the local identity on a matching catalog.
 These adapters run on the OpenChamber server for web, Electron, hosted mobile and Capacitor. VS Code has no account-sync server. The server exposes per-machine switches and deferred or skipped items through `/api/openchamber-account/sync/status`.
 

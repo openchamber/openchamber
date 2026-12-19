@@ -267,7 +267,7 @@ export const registerPwaManifestRoute = (app: Application, dependencies: PwaMani
     const manifest = {
       name: appName,
       short_name: shortName,
-      description: 'Web interface companion for OpenCode AI coding agent',
+      description: 'Work with one coding agent or coordinate dozens. Continue the same session from your browser or phone.',
       id: '/',
       start_url: '/',
       scope: '/',

@@ -3,6 +3,7 @@ import type { Session } from '@/lib/opencode/model';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { streamPerfMark } from '@/stores/utils/streamDebug';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { DeleteSessionConfirmState } from '../shell/ConfirmDialogs';
@@ -81,20 +82,22 @@ export const useSessionActions = (args: Args) => {
         void vscodeApi.executeCommand('openchamber.openSessionInEditor', sessionId, title);
         return;
       }
-      useUIStore.getState().closeMainSurfaces();
-      if (mobileVariant) {
-        setSessionSwitcherOpen(false);
-      }
-
-      if (sessionId === useSessionUIStore.getState().currentSessionId) {
-        if (allowReselect) {
-          onSessionSelected?.(sessionId);
+      guardGuestPageLeave(() => {
+        useUIStore.getState().closeMainSurfaces();
+        if (mobileVariant) {
+          setSessionSwitcherOpen(false);
         }
-        return;
-      }
-      streamPerfMark('navigation.session_state_set');
-      setCurrentSession(sessionId, sessionDirectory ?? null);
-      onSessionSelected?.(sessionId);
+
+        if (sessionId === useSessionUIStore.getState().currentSessionId) {
+          if (allowReselect) {
+            onSessionSelected?.(sessionId);
+          }
+          return;
+        }
+        streamPerfMark('navigation.session_state_set');
+        setCurrentSession(sessionId, sessionDirectory ?? null);
+        onSessionSelected?.(sessionId);
+      });
     },
     [allowReselect, mobileVariant, onSessionSelected, setCurrentSession, setSessionSwitcherOpen, vscodeApi],
   );

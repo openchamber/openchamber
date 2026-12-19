@@ -112,7 +112,7 @@ const { createChatDraftIdentity, readChatDraft, writeChatDraft } = await import(
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { readLinkedReferences, useLinkedReferenceDrafts } = await import('../composer/linkedReferenceDrafts');
 const { usePendingComposerReferences } = await import('../composer/pendingComposerReferences');
-const { ChatColumnSessionContext, ChatColumnActionsContext } = await import('../chatColumnSession');
+const { ChatColumnIdentityContext, ChatColumnSessionContext, ChatColumnActionsContext } = await import('../chatColumnSession');
 const { OpenCode } = await import('@opencode/client');
 
 const sdk = OpenCode.make({ baseUrl: 'https://sync.test', fetch: async (request) => responseFor(request) });
@@ -167,13 +167,17 @@ const withComposer = async (run: (container: HTMLElement) => Promise<void>, pinn
     await act(async () => root.render(
       <RuntimeAPIContext.Provider value={runtimeAPIs}><ThemeSystemProvider><I18nProvider>
         <SyncProvider sdk={sdk} directory={DIRECTORY}>
-          <ChatInput />
+          <ChatColumnIdentityContext.Provider value="main-column">
+            <ChatInput />
+          </ChatColumnIdentityContext.Provider>
           {pinnedSessionId ? (
-            <ChatColumnSessionContext.Provider value={{ sessionId: pinnedSessionId, directory: DIRECTORY }}>
-              <ChatColumnActionsContext.Provider value={{ pinned: true, openSession: () => {}, openTimelineDialog: () => {}, focusInput: () => {} }}>
-                <ChatInput />
-              </ChatColumnActionsContext.Provider>
-            </ChatColumnSessionContext.Provider>
+            <ChatColumnIdentityContext.Provider value="pinned-column">
+              <ChatColumnSessionContext.Provider value={{ sessionId: pinnedSessionId, directory: DIRECTORY }}>
+                <ChatColumnActionsContext.Provider value={{ pinned: true, openSession: () => {}, openTimelineDialog: () => {}, focusInput: () => {} }}>
+                  <ChatInput />
+                </ChatColumnActionsContext.Provider>
+              </ChatColumnSessionContext.Provider>
+            </ChatColumnIdentityContext.Provider>
           ) : null}
         </SyncProvider>
       </I18nProvider></ThemeSystemProvider></RuntimeAPIContext.Provider>,
@@ -262,6 +266,40 @@ test('a pending guest waits through expanded btw and appears on the parent after
     expect(useLinkedReferenceDrafts.getState().drafts.size).toBe(1);
     expect(container.textContent).toContain(guest.title);
   });
+});
+
+test('an attach clicked in a pinned chat lands in that pinned composer and stays there through a main switch', async () => {
+  const { useGuestsStore } = await import('@/lib/guests/store');
+  const { runGuestLink } = await import('@/components/chat/markdown/guestLinkClick');
+  const previousGuests = useGuestsStore.getState().guests;
+  try {
+    await withComposer(async (container) => {
+      const url = 'https://example.com/pinned-77';
+      useGuestsStore.setState({
+        guests: [{ id: 'extension', name: 'Extension', icon: 'task', capabilities: { requested: ['links'], granted: ['links'] } }],
+      });
+      await act(async () => {
+        expect(runGuestLink({ guestId: 'extension', action: 'attach', identifier: 'EXT-7', url }, 'identifier', (key: string) => key, 'session-b')).toBe(true);
+      });
+      expect(useInputStore.getState().pendingGuestIssue).toBeNull();
+      expect(readLinkedReferences(identity('session-b'))).toMatchObject([{ kind: 'guest', providerId: 'extension', id: 'EXT-7', title: 'EXT-7', url }]);
+      expect(readLinkedReferences(identity('session-a'))).toEqual([]);
+
+      const contents = Array.from(container.querySelectorAll<HTMLElement>('.cm-content'))
+        .map((element) => EditorView.findFromDOM(element)?.state.doc.toString() ?? '');
+      expect(contents).toHaveLength(2);
+      expect(contents[0]).not.toContain(url);
+      expect(contents[1]).toContain(url);
+
+      await act(async () => selectSession('session-c'));
+      expect(readLinkedReferences(identity('session-b'))).toMatchObject([{ kind: 'guest', id: 'EXT-7', url }]);
+      expect(readLinkedReferences(identity('session-a'))).toEqual([]);
+      expect(readLinkedReferences(identity('session-c'))).toEqual([]);
+      expect(useInputStore.getState().pendingGuestIssue).toBeNull();
+    }, 'session-b');
+  } finally {
+    useGuestsStore.setState({ guests: previousGuests });
+  }
 });
 
 test('a session handoff waits for the parent while btw owns the composer', async () => {
@@ -484,3 +522,52 @@ for (const answer of ['remap', 'none'] as const) {
     }
   });
 }
+
+test('a pinned scoped handoff lands in the pinned composer, not the main composer on the same session', async () => {
+  await withComposer(async (container) => {
+    const reference = {
+      kind: 'repository-issue' as const, provider: 'github', number: 7, title: issue.title, url: issue.url, contextText: 'Pinned context',
+    };
+    await act(async () => usePendingComposerReferences.getState().push([reference], {
+      kind: 'session', sessionId: 'session-b', columnId: 'pinned-column',
+    }));
+    expect(usePendingComposerReferences.getState().pending).toEqual([]);
+    expect(readLinkedReferences(identity('session-b'))).toMatchObject([{ kind: 'repository-issue', number: 7 }]);
+    expect(readLinkedReferences(identity('session-a'))).toEqual([]);
+    const contents = Array.from(container.querySelectorAll<HTMLElement>('.cm-content'))
+      .map((element) => EditorView.findFromDOM(element)?.state.doc.toString() ?? '');
+    expect(contents[0]).not.toContain(issue.url);
+    expect(contents[1]).toContain(issue.url);
+
+    await act(async () => selectSession('session-c'));
+    expect(readLinkedReferences(identity('session-b'))).toMatchObject([{ kind: 'repository-issue', number: 7 }]);
+    expect(readLinkedReferences(identity('session-c'))).toEqual([]);
+  }, 'session-b');
+});
+
+test('a scoped handoff on the same session as main is consumed once and switches away without leaking to main', async () => {
+  const { usePendingComposerReferences: pending } = await import('../composer/pendingComposerReferences');
+  await withComposer(async (container) => {
+    const reference = {
+      kind: 'repository-issue' as const, provider: 'github', number: 8, title: issue.title, url: 'https://github.com/acme/app/issues/8', contextText: 'Same session context',
+    };
+    await act(async () => pending.getState().push([reference], {
+      kind: 'session', sessionId: 'session-a', columnId: 'pinned-column',
+    }));
+    expect(pending.getState().pending).toEqual([]);
+    expect(readLinkedReferences(identity('session-a'))).toMatchObject([{ kind: 'repository-issue', number: 8 }]);
+    const contents = Array.from(container.querySelectorAll<HTMLElement>('.cm-content'))
+      .map((element) => EditorView.findFromDOM(element)?.state.doc.toString() ?? '');
+    expect(contents.filter((text) => text.includes(reference.url))).toHaveLength(2);
+
+    const stale = {
+      kind: 'repository-issue' as const, provider: 'github', number: 9, title: 'Stale', url: 'https://github.com/acme/app/issues/9', contextText: 'Stale context',
+    };
+    await act(async () => pending.getState().push([stale], {
+      kind: 'session', sessionId: 'session-other', columnId: 'pinned-column',
+    }));
+    await act(async () => selectSession('session-c'));
+    expect(pending.getState().pending).toEqual([]);
+    expect(readLinkedReferences(identity('session-c'))).toEqual([]);
+  }, 'session-a');
+});

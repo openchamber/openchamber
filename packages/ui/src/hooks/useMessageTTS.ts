@@ -1,6 +1,8 @@
 
 import { useCallback, useEffect, useId, useRef } from 'react';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { toast } from '@/components/ui';
+import { formatMessage, useI18nStore } from '@/lib/i18n';
 import { useServerTTS } from './useServerTTS';
 import { useSayTTS } from './useSayTTS';
 import { useLocalTTS } from './useLocalTTS';
@@ -18,6 +20,10 @@ import {
 const TTS_SUMMARIZE_MIN_CHARS = 600;
 
 const SUMMARIZE_SYSTEM_PROMPT = 'Summarize the assistant reply for text-to-speech listening. Reply with 2-4 sentences of plain spoken prose in the same language as the reply. No markdown, no lists, no code — mention code changes briefly in words instead.';
+
+const reportReadingFailed = (description: string) => {
+    toast.error(formatMessage(useI18nStore.getState().dictionary, 'chat.messageBody.tts.readFailed'), { description });
+};
 
 async function summarizeForSpeech(
     text: string,
@@ -74,6 +80,8 @@ export function usePlayMessageTTS() {
     const localTtsVoiceId = useConfigStore((state) => state.localTtsVoiceId);
     const localTtsModelId = useConfigStore((state) => state.localTtsModelId);
     const ttsFollowTextLanguage = useConfigStore((state) => state.ttsFollowTextLanguage);
+    const opencodeTtsModel = useConfigStore((state) => state.opencodeTtsModel);
+    const opencodeTtsVoice = useConfigStore((state) => state.opencodeTtsVoice);
     const browserVoice = useConfigStore((state) => state.browserVoice);
     const openaiVoice = useConfigStore((state) => state.openaiVoice);
     const openaiCompatibleVoice = useConfigStore((state) => state.openaiCompatibleVoice);
@@ -92,7 +100,7 @@ export function usePlayMessageTTS() {
 
     const { speak: speakServerTTS, stop: stopServerTTS, isAvailable: isServerTTSAvailable } = useServerTTS({
         enabled: shouldCheckOpenAIAvailability,
-        availabilityMode: voiceProvider === 'openai-compatible' ? 'openai-compatible' : 'openai',
+        availabilityMode: voiceProvider === 'openai-compatible' ? voiceProvider : 'openai',
     });
     const { speak: speakSayTTS, stop: stopSayTTS, isAvailable: isSayTTSAvailable } = useSayTTS({
         enabled: shouldCheckSayAvailability,
@@ -137,11 +145,25 @@ export function usePlayMessageTTS() {
                 }
             }
 
-            const shouldUseRaw = ttsInputMode === 'raw' && isServerProvider;
-            const sanitizedText = sanitizeForTTS(sourceText);
+            const shouldUseRaw = ttsInputMode === 'raw' && (isServerProvider || voiceProvider === 'opencode');
+            const sanitizedText = sanitizeForTTS(sourceText, voiceProvider === 'local' ? localTtsModelId : undefined);
             const textToSpeak = shouldUseRaw ? sourceText : sanitizedText;
 
-            if (isServerProvider && isServerTTSAvailable) {
+            if (voiceProvider === 'opencode') {
+                await speakServerTTS(textToSpeak, {
+                    opencodeModel: opencodeTtsModel,
+                    voice: opencodeTtsVoice,
+                    speed: speechRate,
+                    pitch: speechPitch,
+                    volume: speechVolume,
+                    beforePlayback,
+                    onEnd: finish,
+                    onError: (error) => {
+                        finish();
+                        reportReadingFailed(error);
+                    },
+                });
+            } else if (isServerProvider && isServerTTSAvailable) {
                 const voice = voiceProvider === 'openai-compatible' ? openaiCompatibleVoice : openaiVoice;
                 const baseURL = voiceProvider === 'openai-compatible' ? openaiCompatibleUrl : undefined;
                 const model = voiceProvider === 'openai-compatible' ? openaiCompatibleTtsModel : undefined;
@@ -166,6 +188,8 @@ export function usePlayMessageTTS() {
                     model: localTtsModelId,
                     speakerId: localTtsVoiceId,
                     speed: speechRate,
+                    pitch: speechPitch,
+                    volume: speechVolume,
                     language: ttsFollowTextLanguage ? 'auto' : undefined,
                     beforePlayback,
                     onEnd: finish,
@@ -216,6 +240,8 @@ export function usePlayMessageTTS() {
         sayVoice,
         browserVoice,
         openaiVoice,
+        opencodeTtsModel,
+        opencodeTtsVoice,
         openaiCompatibleVoice,
         openaiCompatibleUrl,
         openaiCompatibleTtsModel,

@@ -28,7 +28,7 @@ function tab(dedupeKey: string, label: string, targetPath: string | null, mode: 
     stagedDiff: false,
     diffScope: null,
     preview: false,
-    ownerSessionId: null,
+    ownerSessionId: null, targetSessionId: null,
     touchedAt: 0,
   };
 }

@@ -27,9 +27,9 @@ test('picks made while one is saving show the latest at once and send only the l
     return reply.promise;
   });
   const failed: string[] = [];
-  pick('ses_a', { at: 1, avatar: face('cat') }, () => failed.push('cat'));
-  pick('ses_a', { at: 1, avatar: face('bear') }, () => failed.push('bear'));
-  pick('ses_a', { at: 1, avatar: face('bunny', 'string') }, () => failed.push('bunny'));
+  pick('ses_a', { at: 1, avatar: face('cat'), directory: '/repo' }, () => failed.push('cat'));
+  pick('ses_a', { at: 1, avatar: face('bear'), directory: '/repo' }, () => failed.push('bear'));
+  pick('ses_a', { at: 1, avatar: face('bunny', 'string'), directory: '/repo' }, () => failed.push('bunny'));
   expect(shown('ses_a')).toEqual(face('bunny', 'string'));
   expect(sent.map(({ avatar }) => avatar.icon)).toEqual(['cat']);
 
@@ -48,7 +48,7 @@ test('a failed save drops the shown pick and reports once', async () => {
   const reply = deferred();
   const pick = createLeadAvatarPicks(() => reply.promise);
   const failed: string[] = [];
-  pick('ses_b', { at: 1, avatar: face('cat') }, () => failed.push('cat'));
+  pick('ses_b', { at: 1, avatar: face('cat'), directory: '/repo' }, () => failed.push('cat'));
   expect(shown('ses_b')).toEqual(face('cat'));
   reply.settle(false);
   await drained();

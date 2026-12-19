@@ -22,6 +22,12 @@ export function ExtensionProviderPermissions({ guest }: { guest: InstalledGuest 
           <p className={SETTINGS_HELPER_CLASS}>{t('settings.extensions.capability.providerAccounts.detail')}</p>
         </div>
       ) : null}
+      {guest.capabilities.requested.includes('notify') && guest.capabilities.granted.includes('notify') ? (
+        <div>
+          <p className="typography-ui-label text-foreground">{t('settings.extensions.capability.notify')}</p>
+          <p className={SETTINGS_HELPER_CLASS}>{t('settings.extensions.capability.notify.detail')}</p>
+        </div>
+      ) : null}
     </>
   );
 }

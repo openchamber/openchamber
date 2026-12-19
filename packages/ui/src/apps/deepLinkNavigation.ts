@@ -22,6 +22,7 @@ import { useQuotaStore } from '@/stores/useQuotaStore';
 import type { QuotaProviderId } from '@/types';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { openSession, openSessionForNotice } from '@/lib/router/openSessionFromRoute';
 import { openWorkflowRunFromLink } from '@/lib/workflows/panel';
 import { isLinkIdentifier } from '@/lib/router/messageFocus';
@@ -105,19 +106,25 @@ const execute = (intent: NavigationIntent): boolean => {
   switch (intent.type) {
     case 'shortcut-new-session':
       if (!handlers.showChat) return false;
-      handlers.showChat();
-      openShortcutSession(intent);
+      guardGuestPageLeave(() => {
+        handlers.showChat?.();
+        openShortcutSession(intent);
+      });
       return true;
 
     case 'session': {
       const { sessionId, workflowRunId } = intent;
       if (!workflowRunId) {
-        void openSessionForNotice(sessionId, { directory: intent.directory ?? null, messageId: intent.messageId ?? null });
+        guardGuestPageLeave(() => {
+          void openSessionForNotice(sessionId, { directory: intent.directory ?? null, messageId: intent.messageId ?? null });
+        });
         return true;
       }
       if (!handlers.showChat) return false;
-      handlers.showChat();
-      void openSession(sessionId, { directory: intent.directory ?? null }).then(() => openWorkflowRunFromLink(sessionId, workflowRunId));
+      guardGuestPageLeave(() => {
+        handlers.showChat?.();
+        void openSession(sessionId, { directory: intent.directory ?? null }).then(() => openWorkflowRunFromLink(sessionId, workflowRunId));
+      });
       return true;
     }
 
@@ -130,25 +137,35 @@ const execute = (intent: NavigationIntent): boolean => {
 
     case 'workflow-run':
       if (!handlers.showChat) return false;
-      handlers.showChat();
-      openTriggeredRunFromLink(intent.directory, intent.runId);
+      guardGuestPageLeave(() => {
+        handlers.showChat?.();
+        openTriggeredRunFromLink(intent.directory, intent.runId);
+      });
       return true;
 
     case 'new-session': {
-      const store = useSessionUIStore.getState();
-      store.openNewSessionDraft();
-      if (intent.directory || intent.projectId) {
-        store.setNewSessionDraftTarget({
-          directoryOverride: intent.directory ?? null,
-          projectId: intent.projectId ?? null,
-          selectedProjectId: intent.projectId ?? null,
-        });
-      }
+      guardGuestPageLeave(() => {
+        const store = useSessionUIStore.getState();
+        store.openNewSessionDraft();
+        if (intent.directory || intent.projectId) {
+          store.setNewSessionDraftTarget({
+            directoryOverride: intent.directory ?? null,
+            projectId: intent.projectId ?? null,
+            selectedProjectId: intent.projectId ?? null,
+          });
+        }
+      });
       return true;
     }
 
     case 'sessions':
       if (!handlers.openSessions) return false;
+      if (intent.filter === 'attention') {
+        guardGuestPageLeave(() => {
+          handlers.openSessions?.(intent.filter);
+        });
+        return true;
+      }
       handlers.openSessions(intent.filter);
       return true;
 
@@ -160,7 +177,9 @@ const execute = (intent: NavigationIntent): boolean => {
 
     case 'pages':
       if (!handlers.openPages) return false;
-      handlers.openPages();
+      guardGuestPageLeave(() => {
+        handlers.openPages?.();
+      });
       return true;
 
     case 'view':
@@ -191,8 +210,10 @@ const execute = (intent: NavigationIntent): boolean => {
   }
 };
 
+type LinkReadiness = 'offline' | 'connected' | 'initialized';
+
 export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTarget>(run: (intent: Intent) => boolean) => {
-  let ready = false;
+  let readiness: LinkReadiness = 'offline';
   let pending: Intent | null = null;
   let switchToServer: InstanceSwitcher | null = null;
   let switching: Promise<void> | null = null;
@@ -207,7 +228,7 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
     }
     if (outcome === 'switched') {
       waitingForSwitchedRuntime = true;
-      ready = false;
+      readiness = 'offline';
       return undefined;
     }
     pending.serverId = undefined;
@@ -227,13 +248,14 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
       switching = switchThenFlush(switchToServer, { serverId: intent.serverId, instanceId: intent.instanceId }, key);
       return switching;
     }
-    if (!ready) return Promise.resolve();
+    if (readiness === 'offline' || (readiness === 'connected' && intent.type !== 'session')) return Promise.resolve();
     pending = null;
     if (!run(intent)) pending = intent;
     return Promise.resolve();
   };
 
   return {
+    hasPendingSession: () => pending?.type === 'session',
     take: (matches: (intent: Intent) => boolean): Intent | null => {
       if (!pending || switching || !matches(pending)) return null;
       const taken = pending;
@@ -244,10 +266,10 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
       pending = intent;
       return flush();
     },
-    setReady: (value: boolean, switcher: InstanceSwitcher | null): Promise<void> => {
-      ready = value;
+    setReady: (value: LinkReadiness, switcher: InstanceSwitcher | null): Promise<void> => {
+      readiness = value;
       switchToServer = switcher;
-      if (value) waitingForSwitchedRuntime = false;
+      if (value !== 'offline') waitingForSwitchedRuntime = false;
       return flush();
     },
     flush,
@@ -255,6 +277,7 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
 };
 
 const queue = createDeepLinkQueue<NavigationIntent>(execute);
+export const hasPendingSessionLink = queue.hasPendingSession;
 const shareQueue = createDeepLinkQueue<SharedFilesIntent>(openSharedFilesSession);
 useProjectsStore.subscribe((state, previous) => {
   if (
@@ -393,13 +416,11 @@ export const useDeepLinkHandlers = (next: DeepLinkHandlers): void => {
   }, [next]);
 };
 
-export const useDeepLinkSource = (options: { ready: boolean }): void => {
-  const { ready: isReady } = options;
-
+export const useDeepLinkSource = (readiness: LinkReadiness): void => {
   React.useEffect(() => {
-    void queue.setReady(isReady, switchToNotifiedInstance);
-    void shareQueue.setReady(isReady, null);
-  }, [isReady]);
+    void queue.setReady(readiness, switchToNotifiedInstance);
+    void shareQueue.setReady(readiness, null);
+  }, [readiness]);
 
   React.useEffect(() => {
     if (!isCapacitorApp()) return;

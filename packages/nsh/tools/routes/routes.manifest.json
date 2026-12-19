@@ -350,6 +350,60 @@
   },
   {
    "method": "GET",
+   "path": "/api/client-auth/clients",
+   "owner": "openchamber",
+   "name": "get_client_auth_clients",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "unknown",
+    "via": "no direct success body read"
+   },
+   "sites": [
+    "packages/web/src/api/clientAuth.ts:31"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/api/client-auth/pairing/sessions",
+   "owner": "openchamber",
+   "name": "get_client_auth_pairing_sessions",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "unknown",
+    "via": "no direct success body read"
+   },
+   "sites": [
+    "packages/web/src/api/clientAuth.ts:76"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/api/client-auth/pairing/transports",
+   "owner": "openchamber",
+   "name": "get_client_auth_pairing_transports",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "unknown",
+    "via": "no direct success body read"
+   },
+   "sites": [
+    "packages/web/src/api/clientAuth.ts:88"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/api/config/agents/:name",
    "owner": "openchamber",
    "name": "get_config_agents_name",
@@ -439,7 +493,7 @@
             "type": "string"
            },
            "entry": {
-            "$ref": "#/defs/CommandEntityEnvelope#293141"
+            "$ref": "#/defs/CommandEntityEnvelope#68718"
            }
           },
           "required": [
@@ -475,7 +529,7 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/CommandEntityEnvelope#293141"
+     "$ref": "#/defs/CommandEntityEnvelope#68718"
     },
     "type": "CommandEntityEnvelope",
     "via": "cast"
@@ -540,7 +594,7 @@
        {
         "allOf": [
          {
-          "$ref": "#/defs/McpLocalConfig#292944"
+          "$ref": "#/defs/McpLocalConfig#69070"
          },
          {
           "type": "object",
@@ -603,7 +657,7 @@
        {
         "allOf": [
          {
-          "$ref": "#/defs/McpRemoteConfig#292946"
+          "$ref": "#/defs/McpRemoteConfig#69072"
          },
          {
           "type": "object",
@@ -675,6 +729,25 @@
   },
   {
    "method": "GET",
+   "path": "/api/config/mcp-apps",
+   "owner": "openchamber",
+   "name": "get_config_mcp_apps",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "json",
+    "via": "override: experimental flag; read as JSON with no type"
+   },
+   "sites": [
+    "packages/ui/src/hooks/useExperimentalFlagSetting.ts:34"
+   ],
+   "why": "useExperimentalFlagSetting reads the route from the setting it is given."
+  },
+  {
+   "method": "GET",
    "path": "/api/config/plugins",
    "owner": "openchamber",
    "name": "get_config_plugins",
@@ -698,6 +771,26 @@
   },
   {
    "method": "GET",
+   "path": "/api/config/provider-account-switch/:providerId",
+   "owner": "openchamber",
+   "name": "get_config_provider_account_switch_provider_id",
+   "params": [
+    "providerId"
+   ],
+   "query": [],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "unknown",
+    "via": "no direct success body read"
+   },
+   "sites": [
+    "packages/ui/src/components/sections/providers/ProviderAccountSwitchToggle.tsx:29"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/api/config/settings",
    "owner": "openchamber",
    "name": "get_config_settings",
@@ -712,16 +805,35 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/DesktopSettings#36620"
+     "$ref": "#/defs/DesktopSettings#226401"
     },
     "type": "DesktopSettings",
     "via": "call sanitizePayload"
    },
    "sites": [
-    "packages/ui/src/lib/persistence.ts:509",
+    "packages/ui/src/lib/persistence.ts:503",
     "packages/ui/src/lib/debug.ts:282",
     "packages/web/src/api/settings.ts:20"
    ]
+  },
+  {
+   "method": "GET",
+   "path": "/api/config/skill-mcp",
+   "owner": "openchamber",
+   "name": "get_config_skill_mcp",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "json",
+    "via": "override: experimental flag; read as JSON with no type"
+   },
+   "sites": [
+    "packages/ui/src/hooks/useExperimentalFlagSetting.ts:33"
+   ],
+   "why": "useExperimentalFlagSetting reads the route from the setting it is given."
   },
   {
    "method": "GET",
@@ -734,11 +846,11 @@
     "kind": "none"
    },
    "response": {
-    "kind": "unknown",
-    "via": "no direct success body read"
+    "kind": "json",
+    "via": "variable (any); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/stores/useSkillsStore.ts:448"
+    "packages/ui/src/stores/useSkillsStore.ts:451"
    ]
   },
   {
@@ -756,7 +868,7 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/SkillDetail#292336"
+     "$ref": "#/defs/SkillDetail#69543"
     },
     "type": "SkillDetail",
     "via": "cast"
@@ -834,7 +946,7 @@
     "schema": {
      "type": "array",
      "items": {
-      "$ref": "#/defs/Snippet#349010"
+      "$ref": "#/defs/Snippet#362560"
      }
     },
     "type": "Snippet[]",
@@ -896,12 +1008,225 @@
    },
    "response": {
     "kind": "json",
-    "via": "variable (any); read as JSON with no type"
+    "schema": {
+     "type": "object",
+     "properties": {
+      "models": {
+       "anyOf": [
+        {
+         "x-undefined": true
+        },
+        {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "description": {
+            "anyOf": [
+             {
+              "x-undefined": true
+             },
+             {
+              "type": "string"
+             }
+            ]
+           },
+           "installed": {
+            "type": "boolean"
+           },
+           "downloading": {
+            "type": "boolean"
+           },
+           "downloadProgress": {
+            "anyOf": [
+             {
+              "type": "null"
+             },
+             {
+              "type": "number"
+             }
+            ]
+           },
+           "downloadError": {
+            "anyOf": [
+             {
+              "type": "null"
+             },
+             {
+              "type": "string"
+             }
+            ]
+           },
+           "downloadBytes": {
+            "anyOf": [
+             {
+              "x-undefined": true
+             },
+             {
+              "type": "number"
+             }
+            ]
+           },
+           "speakers": {
+            "anyOf": [
+             {
+              "x-undefined": true
+             },
+             {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             }
+            ]
+           },
+           "languages": {
+            "anyOf": [
+             {
+              "x-undefined": true
+             },
+             {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             }
+            ]
+           }
+          },
+          "required": [
+           "id",
+           "installed",
+           "downloading",
+           "downloadProgress",
+           "downloadError"
+          ]
+         }
+        }
+       ]
+      },
+      "ttsModels": {
+       "anyOf": [
+        {
+         "x-undefined": true
+        },
+        {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "description": {
+            "anyOf": [
+             {
+              "x-undefined": true
+             },
+             {
+              "type": "string"
+             }
+            ]
+           },
+           "installed": {
+            "type": "boolean"
+           },
+           "downloading": {
+            "type": "boolean"
+           },
+           "downloadProgress": {
+            "anyOf": [
+             {
+              "type": "null"
+             },
+             {
+              "type": "number"
+             }
+            ]
+           },
+           "downloadError": {
+            "anyOf": [
+             {
+              "type": "null"
+             },
+             {
+              "type": "string"
+             }
+            ]
+           },
+           "downloadBytes": {
+            "anyOf": [
+             {
+              "x-undefined": true
+             },
+             {
+              "type": "number"
+             }
+            ]
+           },
+           "speakers": {
+            "anyOf": [
+             {
+              "x-undefined": true
+             },
+             {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             }
+            ]
+           },
+           "languages": {
+            "anyOf": [
+             {
+              "x-undefined": true
+             },
+             {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             }
+            ]
+           }
+          },
+          "required": [
+           "id",
+           "installed",
+           "downloading",
+           "downloadProgress",
+           "downloadError"
+          ]
+         }
+        }
+       ]
+      },
+      "activeModel": {
+       "anyOf": [
+        {
+         "x-undefined": true
+        },
+        {
+         "type": "null"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      }
+     },
+     "required": []
+    },
+    "type": "{ models?: { id: string; description?: string | undefined; installed: boolean; downloading: boolean; downloadProgress: number | null; downloadError: string | null; downloadBytes?: number | undefined; speakers?: string[] | undefined; languages?: string[] | undefined; }[] | undefined; ttsModels?: { ...; }[] | undefine...",
+    "via": "call statusSchema.safeParse"
    },
    "sites": [
-    "packages/ui/src/components/dictation/ComposerDictation.tsx:60",
-    "packages/ui/src/components/sections/openchamber/VoiceSettings.tsx:139",
-    "packages/ui/src/components/sections/openchamber/VoiceSettings.tsx:342"
+    "packages/ui/src/components/dictation/ComposerDictation.tsx:62",
+    "packages/ui/src/hooks/useLocalSttModels.ts:27"
    ]
   },
   {
@@ -1163,7 +1488,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/web/src/api/files.ts:230"
+    "packages/web/src/api/runtime-files.ts:314"
    ]
   },
   {
@@ -1236,50 +1561,16 @@
     "schema": {
      "type": "object",
      "properties": {
-      "home": {
-       "type": "string"
-      },
-      "chatsRoot": {
-       "anyOf": [
-        {
-         "x-undefined": true
-        },
-        {
-         "type": "string"
-        }
-       ]
-      },
-      "canonicalChatsRoot": {
-       "anyOf": [
-        {
-         "x-undefined": true
-        },
-        {
-         "type": "string"
-        }
-       ]
-      },
-      "canonicalLegacyChatsRoot": {
-       "anyOf": [
-        {
-         "x-undefined": true
-        },
-        {
-         "type": "string"
-        }
-       ]
-      }
+      "home": {}
      },
-     "required": [
-      "home"
-     ]
+     "required": []
     },
-    "type": "{ home: string; chatsRoot?: string | undefined; canonicalChatsRoot?: string | undefined; canonicalLegacyChatsRoot?: string | undefined; }",
-    "via": "call fsHomeResponseSchema.parse"
+    "type": "{ home?: unknown; }",
+    "via": "cast"
    },
    "sites": [
-    "packages/ui/src/lib/opencode/client.ts:2113",
-    "packages/ui/src/lib/opencode/client.ts:2139",
+    "packages/ui/src/lib/filesystemHomeInfo.ts:16",
+    "packages/ui/src/lib/opencode/client.ts:2102",
     "packages/ui/src/components/session/DirectoryExplorerDialog.tsx:157"
    ]
   },
@@ -1304,83 +1595,6 @@
   },
   {
    "method": "GET",
-   "path": "/api/fs/raw",
-   "owner": "openchamber",
-   "name": "get_fs_raw",
-   "params": [],
-   "query": [],
-   "body": {
-    "kind": "json",
-    "schema": {
-     "type": "object",
-     "properties": {
-      "path": {
-       "type": "string"
-      },
-      "download": {
-       "anyOf": [
-        {
-         "x-undefined": true
-        },
-        {
-         "const": true
-        }
-       ]
-      },
-      "allowOutsideWorkspace": {
-       "anyOf": [
-        {
-         "x-undefined": true
-        },
-        {
-         "const": true
-        }
-       ]
-      },
-      "outsideFileGrant": {
-       "anyOf": [
-        {
-         "x-undefined": true
-        },
-        {
-         "type": "string"
-        }
-       ]
-      }
-     },
-     "required": [
-      "path"
-     ]
-    },
-    "type": "{ path: string; download: true | undefined; allowOutsideWorkspace: true | undefined; outsideFileGrant: string | undefined; }"
-   },
-   "response": {
-    "kind": "json",
-    "schema": {
-     "type": "string"
-    },
-    "type": "string",
-    "via": "helper http"
-   },
-   "sites": [
-    "packages/ui/src/lib/runtime-url.ts:173",
-    "packages/ui/src/components/chat/markdown/markdownImageAssets.ts:217",
-    "packages/ui/src/components/chat/markdown/markdownImageAssets.ts:266",
-    "packages/ui/src/components/chat/markdown/markdown-media-context.ts:90",
-    "packages/ui/src/components/chat/markdown/markdown-media-context.ts:92",
-    "packages/ui/src/components/chat/markdown/MarkdownMedia.tsx:361",
-    "packages/ui/src/components/chat/markdown/MarkdownMedia.tsx:370",
-    "packages/ui/src/components/chat/message/ToolOutputDialog.tsx:662",
-    "packages/ui/src/components/chat/composer/input/useComposerMentionAttachments.ts:163",
-    "packages/ui/src/components/views/files/useRawAssetUrl.ts:21",
-    "packages/ui/src/components/views/files/useRawAssetUrl.ts:58",
-    "packages/ui/src/components/views/files/view/useFileAssets.tsx:133",
-    "packages/ui/src/components/views/files/view/useFileImageLoading.tsx:43",
-    "packages/web/src/api/files.ts:492"
-   ]
-  },
-  {
-   "method": "GET",
    "path": "/api/fs/read",
    "owner": "openchamber",
    "name": "get_fs_read",
@@ -1397,13 +1611,31 @@
     "via": "text"
    },
    "sites": [
-    "packages/ui/src/lib/gitApi.ts:353",
+    "packages/ui/src/lib/gitApi.ts:347",
     "packages/ui/src/lib/contextFileOpenGuard.ts:90",
     "packages/ui/src/components/session/project-context/PlansSection.tsx:115",
+    "packages/ui/src/components/views/files/view/useFileSaving.tsx:76",
     "packages/ui/src/lib/detectDevServer.ts:148",
     "packages/ui/src/lib/detectDevServer.ts:170",
-    "packages/ui/src/components/views/files/view/useFileSaving.tsx:76",
-    "packages/web/src/api/files.ts:324"
+    "packages/web/src/api/runtime-files.ts:381"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/api/fs/reveal",
+   "owner": "openchamber",
+   "name": "get_fs_reveal",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "json",
+    "via": "annotation (any); read as JSON with no type"
+   },
+   "sites": [
+    "packages/web/src/api/runtime-files.ts:517"
    ]
   },
   {
@@ -1421,7 +1653,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/web/src/api/files.ts:182"
+    "packages/web/src/api/runtime-files.ts:266"
    ]
   },
   {
@@ -1472,7 +1704,7 @@
     "packages/ui/src/components/chat/markdown/markdownImageAssets.ts:249",
     "packages/ui/src/components/chat/fileReferenceStat.ts:43",
     "packages/ui/src/components/chat/fileReferenceStat.ts:93",
-    "packages/web/src/api/files.ts:292"
+    "packages/web/src/api/runtime-files.ts:191"
    ]
   },
   {
@@ -1488,13 +1720,13 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/GitBranchBaseResponse#111808"
+     "$ref": "#/defs/GitBranchBaseResponse#71394"
     },
     "type": "GitBranchBaseResponse",
     "via": "function result"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1196"
+    "packages/ui/src/lib/gitApiHttp.ts:1187"
    ]
   },
   {
@@ -1510,13 +1742,13 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/GitBranch#111865"
+     "$ref": "#/defs/GitBranch#71459"
     },
     "type": "GitBranch",
     "via": "function result"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1355"
+    "packages/ui/src/lib/gitApiHttp.ts:1346"
    ]
   },
   {
@@ -1546,7 +1778,7 @@
     "via": "call gitRangeDiffSchema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1158"
+    "packages/ui/src/lib/gitApiHttp.ts:1149"
    ]
   },
   {
@@ -1613,7 +1845,7 @@
     "via": "call gitCommitFilesSchema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:2100"
+    "packages/ui/src/lib/gitApiHttp.ts:2091"
    ]
   },
   {
@@ -1734,7 +1966,7 @@
     "via": "call contributorDestinationCandidatesSchema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1905"
+    "packages/ui/src/lib/gitApiHttp.ts:1895"
    ]
   },
   {
@@ -1752,7 +1984,7 @@
     "via": "variable (any); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:2197"
+    "packages/ui/src/lib/gitApiHttp.ts:2188"
    ]
   },
   {
@@ -1842,7 +2074,7 @@
     "via": "call gitPathDiffSchema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1091"
+    "packages/ui/src/lib/gitApiHttp.ts:1082"
    ]
   },
   {
@@ -1950,7 +2182,7 @@
     "via": "call gitFileDiffSchema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1213"
+    "packages/ui/src/lib/gitApiHttp.ts:1204"
    ]
   },
   {
@@ -1968,7 +2200,7 @@
     "via": "variable (any); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:2221"
+    "packages/ui/src/lib/gitApiHttp.ts:2212"
    ]
   },
   {
@@ -2128,7 +2360,7 @@
     }
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:2147"
+    "packages/ui/src/lib/gitApiHttp.ts:2138"
    ]
   },
   {
@@ -2278,7 +2510,7 @@
     "via": "call gitLogSchema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:2064"
+    "packages/ui/src/lib/gitApiHttp.ts:2055"
    ]
   },
   {
@@ -2308,7 +2540,7 @@
     "via": "call gitRangeDiffSchema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1139"
+    "packages/ui/src/lib/gitApiHttp.ts:1130"
    ]
   },
   {
@@ -2373,7 +2605,7 @@
     "via": "call gitRangeFilesSchema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1177"
+    "packages/ui/src/lib/gitApiHttp.ts:1168"
    ]
   },
   {
@@ -2419,7 +2651,7 @@
     }
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:2250"
+    "packages/ui/src/lib/gitApiHttp.ts:2241"
    ]
   },
   {
@@ -2440,19 +2672,72 @@
       "stashes": {
        "type": "array",
        "items": {
-        "$ref": "#/defs/GitStashEntry#115333"
+        "$ref": "#/defs/GitStashEntry#74935"
        }
+      },
+      "hashActions": {
+       "anyOf": [
+        {
+         "x-undefined": true
+        },
+        {
+         "type": "object",
+         "properties": {
+          "available": {
+           "const": true
+          }
+         },
+         "required": [
+          "available"
+         ]
+        },
+        {
+         "type": "object",
+         "properties": {
+          "available": {
+           "const": false
+          },
+          "reason": {
+           "anyOf": [
+            {
+             "const": "git-too-old"
+            },
+            {
+             "const": "git-version-unknown"
+            },
+            {
+             "const": "multiple-stashes"
+            }
+           ]
+          },
+          "version": {
+           "anyOf": [
+            {
+             "x-undefined": true
+            },
+            {
+             "type": "string"
+            }
+           ]
+          }
+         },
+         "required": [
+          "available",
+          "reason"
+         ]
+        }
+       ]
       }
      },
      "required": [
       "stashes"
      ]
     },
-    "type": "{ stashes: GitStashEntry[]; }",
+    "type": "{ stashes: GitStashEntry[]; hashActions?: GitStashHashActions | undefined; }",
     "via": "function result"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1962"
+    "packages/ui/src/lib/gitApiHttp.ts:1956"
    ]
   },
   {
@@ -2468,7 +2753,7 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/GitStatus#111380"
+     "$ref": "#/defs/GitStatus#70959"
     },
     "type": "GitStatus",
     "via": "call parseGitStatus",
@@ -2478,7 +2763,8 @@
     }
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:998"
+    "packages/ui/src/lib/gitApiHttp.ts:988",
+    "packages/ui/src/lib/gitApiHttp.ts:989"
    ]
   },
   {
@@ -2496,8 +2782,8 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1036",
-    "packages/ui/src/lib/gitApiHttp.ts:1049"
+    "packages/ui/src/lib/gitApiHttp.ts:1027",
+    "packages/ui/src/lib/gitApiHttp.ts:1040"
    ]
   },
   {
@@ -2517,7 +2803,7 @@
     "via": "call schema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1664"
+    "packages/ui/src/lib/gitApiHttp.ts:1655"
    ]
   },
   {
@@ -3023,7 +3309,7 @@
     "via": "call worktreeBootstrapStatusSchema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1540"
+    "packages/ui/src/lib/gitApiHttp.ts:1531"
    ]
   },
   {
@@ -3047,7 +3333,7 @@
          "const": true
         },
         "guest": {
-         "$ref": "#/defs/InstalledGuest#339572"
+         "$ref": "#/defs/InstalledGuest#353192"
         },
         "replaced": {
          "anyOf": [
@@ -3303,7 +3589,7 @@
        "const": 1
       },
       "overrides": {
-       "$ref": "#/defs/MagicPromptOverrides#103825"
+       "$ref": "#/defs/MagicPromptOverrides#65836"
       }
      },
      "required": [
@@ -3315,8 +3601,8 @@
     "via": "helper request"
    },
    "sites": [
-    "packages/ui/src/lib/magicPrompts.ts:1038",
-    "packages/ui/src/lib/magicPrompts.ts:1047"
+    "packages/ui/src/lib/magicPrompts.ts:1028",
+    "packages/ui/src/lib/magicPrompts.ts:1037"
    ]
   },
   {
@@ -3555,13 +3841,13 @@
                        "openchamberContext": {
                         "anyOf": [
                          {
-                          "$ref": "#/defs/ChangeRequestContext#61840"
+                          "$ref": "#/defs/ChangeRequestContext#36244"
                          },
                          {
-                          "$ref": "#/defs/RepositoryIssueContext#61724"
+                          "$ref": "#/defs/RepositoryIssueContext#36242"
                          },
                          {
-                          "$ref": "#/defs/TrackerItemContext#61957"
+                          "$ref": "#/defs/TrackerItemContext#36245"
                          },
                          {
                           "type": "object",
@@ -3924,6 +4210,16 @@
                      },
                      "text": {
                       "type": "string"
+                     },
+                     "id": {
+                      "anyOf": [
+                       {
+                        "x-undefined": true
+                       },
+                       {
+                        "type": "string"
+                       }
+                      ]
                      }
                     },
                     "required": [
@@ -4220,13 +4516,13 @@
                        "openchamberContext": {
                         "anyOf": [
                          {
-                          "$ref": "#/defs/ChangeRequestContext#61840"
+                          "$ref": "#/defs/ChangeRequestContext#36244"
                          },
                          {
-                          "$ref": "#/defs/RepositoryIssueContext#61724"
+                          "$ref": "#/defs/RepositoryIssueContext#36242"
                          },
                          {
-                          "$ref": "#/defs/TrackerItemContext#61957"
+                          "$ref": "#/defs/TrackerItemContext#36245"
                          },
                          {
                           "type": "object",
@@ -4589,6 +4885,16 @@
                      },
                      "text": {
                       "type": "string"
+                     },
+                     "id": {
+                      "anyOf": [
+                       {
+                        "x-undefined": true
+                       },
+                       {
+                        "type": "string"
+                       }
+                      ]
                      }
                     },
                     "required": [
@@ -4813,6 +5119,47 @@
   },
   {
    "method": "GET",
+   "path": "/api/model/default",
+   "owner": "opencode",
+   "name": "get_model_default",
+   "params": [],
+   "query": [
+    "location"
+   ],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "json",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "location": {
+       "$ref": "#/components/schemas/Location.PublicRef"
+      },
+      "data": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/Model.Info"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "location",
+      "data"
+     ],
+     "additionalProperties": false
+    },
+    "via": "OpenCode OpenAPI"
+   },
+   "sites": []
+  },
+  {
+   "method": "GET",
    "path": "/api/notifications/channels",
    "owner": "openchamber",
    "name": "get_notifications_channels",
@@ -4827,6 +5174,49 @@
    },
    "sites": [
     "packages/ui/src/lib/notifications/channels.ts:75"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/api/openchamber-account/status",
+   "owner": "openchamber",
+   "name": "get_openchamber_account_status",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "json",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "headers": {
+       "type": "object",
+       "properties": {
+        "Accept": {
+         "type": "string"
+        },
+        "Authorization": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "Accept",
+        "Authorization"
+       ]
+      }
+     },
+     "required": [
+      "headers"
+     ]
+    },
+    "type": "{ headers: { Accept: string; Authorization: string; }; }"
+   },
+   "response": {
+    "kind": "unknown",
+    "via": "no direct success body read"
+   },
+   "sites": [
+    "packages/ui/src/lib/account/serverAccount.ts:42",
+    "packages/ui/src/lib/desktopHostWake.ts:12"
    ]
   },
   {
@@ -5015,8 +5405,8 @@
     "via": "no direct success body read"
    },
    "sites": [
-    "packages/ui/src/lib/openchamberEvents.ts:292",
-    "packages/ui/src/lib/openchamberEvents.ts:688"
+    "packages/ui/src/lib/openchamberEvents.ts:308",
+    "packages/ui/src/lib/openchamberEvents.ts:731"
    ]
   },
   {
@@ -5237,6 +5627,629 @@
   },
   {
    "method": "GET",
+   "path": "/api/openchamber/node/account-consent",
+   "owner": "openchamber",
+   "name": "get_openchamber_node_account_consent",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "json",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "signal": {
+       "anyOf": [
+        {
+         "x-undefined": true
+        },
+        {
+         "x-ts": "AbortSignal"
+        }
+       ]
+      }
+     },
+     "required": []
+    },
+    "type": "{ signal: AbortSignal | undefined; }"
+   },
+   "response": {
+    "kind": "json",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "requests": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "hub": {
+          "type": "string"
+         },
+         "email": {
+          "anyOf": [
+           {
+            "type": "null"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "expiresAt": {
+          "type": "number"
+         }
+        },
+        "required": [
+         "id",
+         "hub",
+         "email",
+         "expiresAt"
+        ]
+       }
+      }
+     },
+     "required": [
+      "requests"
+     ]
+    },
+    "type": "{ requests: { id: string; hub: string; email: string | null; expiresAt: number; }[]; }",
+    "via": "helper request"
+   },
+   "sites": [
+    "packages/ui/src/lib/locations/machine-work-api.ts:62"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/api/openchamber/node/status",
+   "owner": "openchamber",
+   "name": "get_openchamber_node_status",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "json",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "signal": {
+       "x-ts": "AbortSignal"
+      }
+     },
+     "required": [
+      "signal"
+     ]
+    },
+    "type": "{ signal: AbortSignal; }"
+   },
+   "response": {
+    "kind": "json",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "name": {
+       "anyOf": [
+        {
+         "x-undefined": true
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "slots": {
+       "type": "object",
+       "properties": {
+        "total": {
+         "type": "number"
+        },
+        "busy": {
+         "type": "number"
+        },
+        "free": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "total",
+        "busy",
+        "free"
+       ]
+      }
+     },
+     "required": [
+      "slots"
+     ]
+    },
+    "type": "{ name?: string | undefined; slots: { total: number; busy: number; free: number; }; }",
+    "via": "helper request"
+   },
+   "sites": [
+    "packages/ui/src/lib/locations/nodes-api.ts:110"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/api/openchamber/nodes",
+   "owner": "openchamber",
+   "name": "get_openchamber_nodes",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "json",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "signal": {
+       "x-ts": "AbortSignal"
+      }
+     },
+     "required": [
+      "signal"
+     ]
+    },
+    "type": "{ signal: AbortSignal; }"
+   },
+   "response": {
+    "kind": "json",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "nodes": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "linked": {
+          "type": "boolean"
+         },
+         "removal": {
+          "anyOf": [
+           {
+            "type": "null"
+           },
+           {
+            "const": "pending"
+           }
+          ]
+         },
+         "name": {
+          "type": "string"
+         },
+         "serverId": {
+          "type": "string"
+         },
+         "source": {
+          "type": "string"
+         },
+         "routes": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "kind": {
+             "anyOf": [
+              {
+               "const": "direct"
+              },
+              {
+               "const": "relay"
+              },
+              {
+               "const": "ssh"
+              }
+             ]
+            },
+            "label": {
+             "type": "string"
+            },
+            "url": {
+             "anyOf": [
+              {
+               "x-undefined": true
+              },
+              {
+               "type": "null"
+              },
+              {
+               "type": "string"
+              }
+             ]
+            }
+           },
+           "required": [
+            "kind",
+            "label"
+           ]
+          }
+         },
+         "auto": {
+          "type": "boolean"
+         },
+         "agents": {
+          "type": "boolean"
+         },
+         "addedAt": {
+          "type": "string"
+         },
+         "lastSeenAt": {
+          "anyOf": [
+           {
+            "type": "null"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "last": {
+          "anyOf": [
+           {
+            "type": "null"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "version": {
+              "type": "string"
+             },
+             "platform": {
+              "type": "string"
+             },
+             "capabilities": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             }
+            },
+            "required": [
+             "version",
+             "platform",
+             "capabilities"
+            ]
+           }
+          ]
+         },
+         "reach": {
+          "anyOf": [
+           {
+            "const": "checking"
+           },
+           {
+            "const": "needs_update"
+           },
+           {
+            "const": "online"
+           },
+           {
+            "const": "refused"
+           },
+           {
+            "const": "unreachable"
+           }
+          ]
+         },
+         "route": {
+          "anyOf": [
+           {
+            "type": "null"
+           },
+           {
+            "const": "direct"
+           },
+           {
+            "const": "relay"
+           },
+           {
+            "const": "ssh"
+           }
+          ]
+         },
+         "error": {
+          "anyOf": [
+           {
+            "type": "null"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "errorCode": {
+          "anyOf": [
+           {
+            "type": "null"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         },
+         "slots": {
+          "anyOf": [
+           {
+            "type": "null"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "total": {
+              "type": "number"
+             },
+             "busy": {
+              "type": "number"
+             },
+             "free": {
+              "type": "number"
+             }
+            },
+            "required": [
+             "total",
+             "busy",
+             "free"
+            ]
+           }
+          ]
+         },
+         "projects": {
+          "anyOf": [
+           {
+            "type": "null"
+           },
+           {
+            "type": "array",
+            "items": {
+             "type": "object",
+             "properties": {
+              "directory": {
+               "type": "string"
+              },
+              "name": {
+               "type": "string"
+              },
+              "identity": {
+               "anyOf": [
+                {
+                 "type": "null"
+                },
+                {
+                 "type": "string"
+                }
+               ]
+              },
+              "defaultBranch": {
+               "anyOf": [
+                {
+                 "type": "null"
+                },
+                {
+                 "type": "string"
+                }
+               ]
+              },
+              "worktrees": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "directory": {
+                  "type": "string"
+                 },
+                 "branch": {
+                  "anyOf": [
+                   {
+                    "type": "null"
+                   },
+                   {
+                    "type": "string"
+                   }
+                  ]
+                 }
+                },
+                "required": [
+                 "directory",
+                 "branch"
+                ]
+               }
+              }
+             },
+             "required": [
+              "directory",
+              "name",
+              "identity",
+              "defaultBranch",
+              "worktrees"
+             ]
+            }
+           }
+          ]
+         },
+         "satellite": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "identity": {
+             "type": "string"
+            },
+            "files": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "state": {
+             "anyOf": [
+              {
+               "const": "cloning"
+              },
+              {
+               "const": "failed"
+              },
+              {
+               "const": "files_refused"
+              },
+              {
+               "const": "needs_sign_in"
+              },
+              {
+               "const": "ready"
+              },
+              {
+               "const": "removing"
+              },
+              {
+               "const": "sending_files"
+              },
+              {
+               "const": "unknown"
+              }
+             ]
+            },
+            "directory": {
+             "anyOf": [
+              {
+               "type": "null"
+              },
+              {
+               "type": "string"
+              }
+             ]
+            },
+            "fetchedAt": {
+             "anyOf": [
+              {
+               "type": "null"
+              },
+              {
+               "type": "string"
+              }
+             ]
+            },
+            "error": {
+             "anyOf": [
+              {
+               "type": "null"
+              },
+              {
+               "type": "string"
+              }
+             ]
+            },
+            "refusedFiles": {
+             "anyOf": [
+              {
+               "x-undefined": true
+              },
+              {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "properties": {
+                 "path": {
+                  "type": "string"
+                 },
+                 "reason": {
+                  "type": "string"
+                 },
+                 "code": {
+                  "anyOf": [
+                   {
+                    "x-undefined": true
+                   },
+                   {
+                    "const": "insecure_route"
+                   }
+                  ]
+                 }
+                },
+                "required": [
+                 "path",
+                 "reason"
+                ]
+               }
+              }
+             ]
+            },
+            "keptFiles": {
+             "anyOf": [
+              {
+               "x-undefined": true
+              },
+              {
+               "type": "array",
+               "items": {
+                "type": "string"
+               }
+              }
+             ]
+            }
+           },
+           "required": [
+            "identity",
+            "files",
+            "state",
+            "directory",
+            "fetchedAt",
+            "error"
+           ]
+          }
+         },
+         "checkedAt": {
+          "anyOf": [
+           {
+            "type": "null"
+           },
+           {
+            "type": "string"
+           }
+          ]
+         }
+        },
+        "required": [
+         "id",
+         "linked",
+         "removal",
+         "name",
+         "serverId",
+         "source",
+         "routes",
+         "auto",
+         "agents",
+         "addedAt",
+         "lastSeenAt",
+         "last",
+         "reach",
+         "route",
+         "error",
+         "errorCode",
+         "slots",
+         "projects",
+         "satellite",
+         "checkedAt"
+        ]
+       }
+      }
+     },
+     "required": [
+      "nodes"
+     ]
+    },
+    "type": "{ nodes: { id: string; linked: boolean; removal: \"pending\" | null; name: string; serverId: string; source: string; routes: { kind: \"direct\" | \"relay\" | \"ssh\"; label: string; url?: string | null | undefined; }[]; ... 12 more ...; checkedAt: string | null; }[]; }",
+    "via": "helper request"
+   },
+   "sites": [
+    "packages/ui/src/lib/locations/nodes-api.ts:83"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/api/openchamber/received-pages",
    "owner": "openchamber",
    "name": "get_openchamber_received_pages",
@@ -5265,6 +6278,28 @@
    "sites": [
     "packages/ui/src/lib/received-pages/api.ts:112",
     "packages/ui/src/lib/received-pages/api.ts:122"
+   ]
+  },
+  {
+   "method": "GET",
+   "path": "/api/openchamber/relay/status",
+   "owner": "openchamber",
+   "name": "get_openchamber_relay_status",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "json",
+    "schema": {
+     "$ref": "#/defs/RelayHostStatus#307414"
+    },
+    "type": "RelayHostStatus",
+    "via": "helper requestRelayHostStatus"
+   },
+   "sites": [
+    "packages/web/src/api/clientAuth.ts:134"
    ]
   },
   {
@@ -6216,7 +7251,7 @@
     "via": "helper request"
    },
    "sites": [
-    "packages/ui/src/lib/spaces/spaces-api.ts:294"
+    "packages/ui/src/lib/spaces/spaces-api.ts:316"
    ]
   },
   {
@@ -6236,7 +7271,7 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/UpdateInfo#300094"
+     "$ref": "#/defs/UpdateInfo#308887"
     },
     "type": "UpdateInfo",
     "via": "call parseUpdateCheckResponse",
@@ -6982,7 +8017,7 @@
     "via": "no direct success body read"
    },
    "sites": [
-    "packages/ui/src/lib/opencode/client.ts:1866"
+    "packages/ui/src/lib/opencode/client.ts:1855"
    ]
   },
   {
@@ -7130,13 +8165,14 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/ProjectContextData#329067"
+     "$ref": "#/defs/ProjectContextData#331046"
     },
     "type": "ProjectContextData",
     "via": "call parseContext"
    },
    "sites": [
-    "packages/ui/src/lib/projectContextApi.ts:176"
+    "packages/ui/src/lib/projectContextApi.ts:181",
+    "packages/ui/src/lib/projectContextApi.ts:198"
    ]
   },
   {
@@ -7378,6 +8414,36 @@
   },
   {
    "method": "GET",
+   "path": "/api/quota/accounts/readable",
+   "owner": "openchamber",
+   "name": "get_quota_accounts_readable",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "json",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "readable": {
+       "$ref": "#/defs/Record<string, number>#43159"
+      }
+     },
+     "required": [
+      "readable"
+     ]
+    },
+    "type": "{ readable: Record<string, number>; }",
+    "via": "call readableAccountsSchema.parse"
+   },
+   "sites": [
+    "packages/ui/src/lib/quota/fetchQuota.ts:57"
+   ]
+  },
+  {
+   "method": "GET",
    "path": "/api/quota/credentials/:providerId",
    "owner": "openchamber",
    "name": "get_quota_credentials_provider_id",
@@ -7391,7 +8457,7 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/RefObject<string>#305867"
+     "$ref": "#/defs/RefObject<string>#335811"
     },
     "type": "RefObject<string>",
     "via": "helper useRef"
@@ -7688,7 +8754,7 @@
        "type": "null"
       },
       {
-       "$ref": "#/defs/Partial<SessionKnowledgeSummary>#103459"
+       "$ref": "#/defs/Partial<SessionKnowledgeSummary>#299341"
       }
      ]
     },
@@ -7896,7 +8962,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/opencode/client.ts:1467"
+    "packages/ui/src/lib/opencode/client.ts:1457"
    ]
   },
   {
@@ -7989,7 +9055,7 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/RepositoryBindingDTO#273882"
+     "$ref": "#/defs/RepositoryBindingDTO#298396"
     },
     "type": "RepositoryBindingDTO",
     "via": "helper repositoryRequest"
@@ -7997,6 +9063,25 @@
    "sites": [
     "packages/web/src/api/source-control.ts:1163"
    ]
+  },
+  {
+   "method": "GET",
+   "path": "/api/source-control/github/auth",
+   "owner": "openchamber",
+   "name": "get_source_control_github_auth",
+   "params": [],
+   "query": [],
+   "body": {
+    "kind": "none"
+   },
+   "response": {
+    "kind": "json",
+    "via": "override: sign-in state; read as JSON with no type"
+   },
+   "sites": [
+    "packages/web/src/api/source-control.ts"
+   ],
+   "why": "web/src/api/source-control.ts builds every path from a provider prefix at runtime."
   },
   {
    "method": "GET",
@@ -8011,7 +9096,7 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/SourceControlInstancesResponse#274366"
+     "$ref": "#/defs/SourceControlInstancesResponse#298869"
     },
     "type": "SourceControlInstancesResponse",
     "via": "annotation"
@@ -8055,7 +9140,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/terminalApi.ts:625"
+    "packages/ui/src/lib/terminalApi.ts:619"
    ]
   },
   {
@@ -8073,7 +9158,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/terminalApi.ts:644"
+    "packages/ui/src/lib/terminalApi.ts:629"
    ]
   },
   {
@@ -8132,8 +9217,8 @@
     "via": "no direct success body read"
    },
    "sites": [
-    "packages/ui/src/hooks/useSayTTS.ts:32",
-    "packages/ui/src/components/sections/openchamber/VoiceSettings.tsx:772"
+    "packages/ui/src/hooks/useSayTTS.ts:33",
+    "packages/ui/src/components/sections/openchamber/VoiceSettings.tsx:293"
    ]
   },
   {
@@ -8446,7 +9531,7 @@
    "body": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/Record<string, unknown>#2695"
+     "$ref": "#/defs/Record<string, unknown>#2707"
     },
     "type": "Record<string, unknown>"
    },
@@ -8470,7 +9555,7 @@
    "body": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/Record<string, unknown>#2695"
+     "$ref": "#/defs/Record<string, unknown>#2707"
     },
     "type": "Record<string, unknown>"
    },
@@ -8514,7 +9599,7 @@
    "body": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/Record<string, unknown>#2695"
+     "$ref": "#/defs/Record<string, unknown>#2707"
     },
     "type": "Record<string, unknown>"
    },
@@ -8677,7 +9762,7 @@
    "body": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/Record<string, unknown>#2695"
+     "$ref": "#/defs/Record<string, unknown>#2707"
     },
     "type": "Record<string, unknown>"
    },
@@ -8701,7 +9786,7 @@
    "body": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/Record<string, unknown>#2695"
+     "$ref": "#/defs/Record<string, unknown>#2707"
     },
     "type": "Record<string, unknown>"
    },
@@ -8745,7 +9830,7 @@
    "body": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/Record<string, unknown>#2695"
+     "$ref": "#/defs/Record<string, unknown>#2707"
     },
     "type": "Record<string, unknown>"
    },
@@ -8768,7 +9853,7 @@
    "body": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/SkillsRepoScanRequest#292627"
+     "$ref": "#/defs/SkillsRepoScanRequest#69836"
     },
     "type": "SkillsRepoScanRequest"
    },
@@ -8922,7 +10007,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/web/src/api/files.ts:367"
+    "packages/web/src/api/runtime-files.ts:424"
    ]
   },
   {
@@ -8952,8 +10037,8 @@
     "via": "no direct success body read"
    },
    "sites": [
-    "packages/ui/src/lib/chatDirectories.ts:167",
-    "packages/web/src/api/files.ts:422"
+    "packages/ui/src/lib/chatDirectories.ts:58",
+    "packages/web/src/api/runtime-files.ts:479"
    ]
   },
   {
@@ -8987,8 +10072,8 @@
    },
    "sites": [
     "packages/ui/src/lib/locations/folderPresence.ts:44",
-    "packages/ui/src/lib/opencode/client.ts:454",
-    "packages/ui/src/lib/opencode/client.ts:846"
+    "packages/ui/src/lib/opencode/client.ts:453",
+    "packages/ui/src/lib/opencode/client.ts:836"
    ]
   },
   {
@@ -9018,7 +10103,7 @@
     "via": "variable (any); read as JSON with no type"
    },
    "sites": [
-    "packages/web/src/api/files.ts:265"
+    "packages/web/src/api/runtime-files.ts:349"
    ]
   },
   {
@@ -9082,7 +10167,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/web/src/api/files.ts:438"
+    "packages/web/src/api/runtime-files.ts:495"
    ]
   },
   {
@@ -9106,7 +10191,7 @@
       "turns": {
        "type": "array",
        "items": {
-        "$ref": "#/defs/RevertTurn#108573"
+        "$ref": "#/defs/RevertTurn#255427"
        }
       }
      },
@@ -9122,7 +10207,7 @@
     "via": "no direct success body read"
    },
    "sites": [
-    "packages/ui/src/sync/revert-stage.ts:35"
+    "packages/ui/src/sync/revert-stage.ts:180"
    ]
   },
   {
@@ -9141,7 +10226,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/web/src/api/files.ts:391"
+    "packages/web/src/api/runtime-files.ts:448"
    ]
   },
   {
@@ -9191,7 +10276,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/web/src/api/files.ts:342"
+    "packages/web/src/api/runtime-files.ts:399"
    ]
   },
   {
@@ -9235,11 +10320,11 @@
     "type": "{ path: string; patch: string; action: \"discard\" | \"stage\" | \"unstage\"; }"
    },
    "response": {
-    "kind": "unknown",
-    "via": "no direct success body read"
+    "kind": "json",
+    "via": "helper fetchStatusMutation (untyped); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1328"
+    "packages/ui/src/lib/gitApiHttp.ts:1319"
    ]
   },
   {
@@ -9270,13 +10355,13 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/GitUnpushedBranchCounts#111870"
+     "$ref": "#/defs/GitUnpushedBranchCounts#71464"
     },
     "type": "GitUnpushedBranchCounts",
     "via": "function result"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1363"
+    "packages/ui/src/lib/gitApiHttp.ts:1354"
    ]
   },
   {
@@ -9312,11 +10397,11 @@
     "type": "{ name: string; startPoint: string | undefined; }"
    },
    "response": {
-    "kind": "unknown",
-    "via": "no direct success body read"
+    "kind": "json",
+    "via": "helper fetchStatusMutation (untyped); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:2031"
+    "packages/ui/src/lib/gitApiHttp.ts:2022"
    ]
   },
   {
@@ -9342,11 +10427,11 @@
     "type": "{ branch: string; }"
    },
    "response": {
-    "kind": "unknown",
-    "via": "no direct success body read"
+    "kind": "json",
+    "via": "helper fetchStatusMutation (untyped); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:2014"
+    "packages/ui/src/lib/gitApiHttp.ts:2005"
    ]
   },
   {
@@ -9402,11 +10487,11 @@
     "type": "{ message: string; addAll: boolean; files: string[] | undefined; stageFiles: string[] | undefined; }"
    },
    "response": {
-    "kind": "unknown",
-    "via": "no direct success body read"
+    "kind": "json",
+    "via": "helper fetchStatusMutation (untyped); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1717"
+    "packages/ui/src/lib/gitApiHttp.ts:1708"
    ]
   },
   {
@@ -9576,7 +10661,7 @@
     "via": "call gitPathDiffsSchema.parse"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1113"
+    "packages/ui/src/lib/gitApiHttp.ts:1104"
    ]
   },
   {
@@ -9629,7 +10714,7 @@
           {
            "type": "array",
            "items": {
-            "$ref": "#/defs/ProjectOverviewResponse#111363"
+            "$ref": "#/defs/ProjectOverviewResponse#70942"
            }
           }
          ]
@@ -9643,7 +10728,7 @@
     "via": "cast"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:859"
+    "packages/ui/src/lib/gitApiHttp.ts:848"
    ]
   },
   {
@@ -9704,11 +10789,11 @@
     "type": "{ path: string; scope: \"all\" | \"unstaged\" | \"working\" | undefined; }"
    },
    "response": {
-    "kind": "unknown",
-    "via": "no direct success body read"
+    "kind": "json",
+    "via": "helper fetchStatusMutation (untyped); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1237"
+    "packages/ui/src/lib/gitApiHttp.ts:1228"
    ]
   },
   {
@@ -9737,11 +10822,11 @@
     "type": "{ paths: string[]; }"
    },
    "response": {
-    "kind": "unknown",
-    "via": "no direct success body read"
+    "kind": "json",
+    "via": "helper fetchStatusMutation (untyped); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1264"
+    "packages/ui/src/lib/gitApiHttp.ts:1255"
    ]
   },
   {
@@ -9772,11 +10857,11 @@
     "type": "{ message?: string | undefined; }"
    },
    "response": {
-    "kind": "unknown",
-    "via": "no direct success body read"
+    "kind": "json",
+    "via": "helper fetchStatusMutation (untyped); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1984"
+    "packages/ui/src/lib/gitApiHttp.ts:1978"
    ]
   },
   {
@@ -9848,7 +10933,7 @@
      "type": "object",
      "properties": {
       "counts": {
-       "$ref": "#/defs/Record<string, number>#45290"
+       "$ref": "#/defs/Record<string, number>#43159"
       }
      },
      "required": [
@@ -9859,7 +10944,7 @@
     "via": "function result"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1971"
+    "packages/ui/src/lib/gitApiHttp.ts:1965"
    ]
   },
   {
@@ -9902,7 +10987,7 @@
     "via": "no direct success body read"
    },
    "sites": [
-    "packages/ui/src/lib/git-status/batch.ts:113"
+    "packages/ui/src/lib/git-status/batch.ts:117"
    ]
   },
   {
@@ -9931,11 +11016,11 @@
     "type": "{ paths: string[]; }"
    },
    "response": {
-    "kind": "unknown",
-    "via": "no direct success body read"
+    "kind": "json",
+    "via": "helper fetchStatusMutation (untyped); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/gitApiHttp.ts:1289"
+    "packages/ui/src/lib/gitApiHttp.ts:1280"
    ]
   },
   {
@@ -10072,7 +11157,7 @@
          "const": true
         },
         "guest": {
-         "$ref": "#/defs/InstalledGuest#339572"
+         "$ref": "#/defs/InstalledGuest#353192"
         },
         "replaced": {
          "anyOf": [
@@ -10437,7 +11522,7 @@
      "type": "object",
      "properties": {
       "patch": {
-       "$ref": "#/defs/Metadata#108498"
+       "$ref": "#/defs/Metadata#255322"
       },
       "expected": {
        "anyOf": [
@@ -10445,7 +11530,7 @@
          "x-undefined": true
         },
         {
-         "$ref": "#/defs/Metadata#108498"
+         "$ref": "#/defs/Metadata#255322"
         }
        ]
       }
@@ -10666,13 +11751,33 @@
          "type": "string"
         }
        ]
+      },
+      "clientId": {
+       "anyOf": [
+        {
+         "x-undefined": true
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "desktopActive": {
+       "anyOf": [
+        {
+         "x-undefined": true
+        },
+        {
+         "type": "boolean"
+        }
+       ]
       }
      },
      "required": [
       "visible"
      ]
     },
-    "type": "{ visible: boolean; platform?: string | undefined; }"
+    "type": "{ visible: boolean; platform?: string | undefined; clientId?: string | undefined; desktopActive?: boolean | undefined; }"
    },
    "response": {
     "kind": "json",
@@ -10731,7 +11836,7 @@
    "body": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/SessionKnowledgeSyncBody#103456"
+     "$ref": "#/defs/SessionKnowledgeSyncBody#299338"
     },
     "type": "SessionKnowledgeSyncBody"
    },
@@ -10781,7 +11886,7 @@
     "via": "no direct success body read"
    },
    "sites": [
-    "packages/ui/src/sync/session-ui-store.ts:330"
+    "packages/ui/src/sync/session-ui-store.ts:280"
    ]
   },
   {
@@ -10821,7 +11926,7 @@
     "via": "helper command (untyped); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/terminalApi.ts:670"
+    "packages/ui/src/lib/terminalApi.ts:655"
    ]
   },
   {
@@ -10857,7 +11962,7 @@
     "via": "helper command (untyped); read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/terminalApi.ts:667"
+    "packages/ui/src/lib/terminalApi.ts:652"
    ]
   },
   {
@@ -10872,10 +11977,10 @@
     "schema": {
      "anyOf": [
       {
-       "$ref": "#/defs/CommandCreateTerminalOptions#352433"
+       "$ref": "#/defs/CommandCreateTerminalOptions#354247"
       },
       {
-       "$ref": "#/defs/InteractiveCreateTerminalOptions#352431"
+       "$ref": "#/defs/InteractiveCreateTerminalOptions#354245"
       }
      ]
     },
@@ -10886,7 +11991,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/lib/terminalApi.ts:617"
+    "packages/ui/src/lib/terminalApi.ts:611"
    ]
   },
   {
@@ -10994,20 +12099,63 @@
    "body": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/Partial<DesktopSettings>#74995"
+     "allOf": [
+      {
+       "$ref": "#/defs/Partial<DesktopSettings>#299428"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "removedProjectIds": {
+         "anyOf": [
+          {
+           "x-undefined": true
+          },
+          {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         ]
+        },
+        "projectAdditions": {
+         "anyOf": [
+          {
+           "x-undefined": true
+          },
+          {
+           "$ref": "#/defs/Record<string, number>#43159"
+          }
+         ]
+        },
+        "projectRemovals": {
+         "anyOf": [
+          {
+           "x-undefined": true
+          },
+          {
+           "$ref": "#/defs/Record<string, number>#43159"
+          }
+         ]
+        }
+       },
+       "required": []
+      }
+     ]
     },
-    "type": "Partial<DesktopSettings>"
+    "type": "SettingsUpdatePayload"
    },
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/DesktopSettings#36620"
+     "$ref": "#/defs/DesktopSettings#226401"
     },
     "type": "DesktopSettings",
     "via": "call sanitizePayload"
    },
    "sites": [
-    "packages/ui/src/lib/persistence.ts:669",
+    "packages/ui/src/lib/persistence.ts:664",
     "packages/ui/src/lib/debug.ts:282",
     "packages/web/src/api/settings.ts:37"
    ]
@@ -11054,7 +12202,7 @@
     "via": "untyped; read as JSON with no type"
    },
    "sites": [
-    "packages/ui/src/stores/useSkillsStore.ts:341"
+    "packages/ui/src/stores/useSkillsStore.ts:339"
    ]
   },
   {
@@ -11192,7 +12340,7 @@
         {
          "type": "array",
          "items": {
-          "$ref": "#/defs/OpenChamberProjectAction#290077"
+          "$ref": "#/defs/OpenChamberProjectAction#297773"
          }
         }
        ]
@@ -11218,7 +12366,7 @@
         {
          "type": "array",
          "items": {
-          "$ref": "#/defs/DraftStarterRef#45166"
+          "$ref": "#/defs/DraftStarterRef#268196"
          }
         }
        ]
@@ -11338,7 +12486,7 @@
         {
          "type": "array",
          "items": {
-          "$ref": "#/defs/OpenChamberProjectAction#290077"
+          "$ref": "#/defs/OpenChamberProjectAction#297773"
          }
         }
        ]
@@ -11351,7 +12499,7 @@
         {
          "type": "array",
          "items": {
-          "$ref": "#/defs/DraftStarterRef#45166"
+          "$ref": "#/defs/DraftStarterRef#268196"
          }
         }
        ]
@@ -11416,7 +12564,7 @@
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/RefObject<string>#305867"
+     "$ref": "#/defs/RefObject<string>#335811"
     },
     "type": "RefObject<string>",
     "via": "helper useRef"
@@ -11560,20 +12708,63 @@
    "body": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/Partial<DesktopSettings>#74995"
+     "allOf": [
+      {
+       "$ref": "#/defs/Partial<DesktopSettings>#299428"
+      },
+      {
+       "type": "object",
+       "properties": {
+        "removedProjectIds": {
+         "anyOf": [
+          {
+           "x-undefined": true
+          },
+          {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         ]
+        },
+        "projectAdditions": {
+         "anyOf": [
+          {
+           "x-undefined": true
+          },
+          {
+           "$ref": "#/defs/Record<string, number>#43159"
+          }
+         ]
+        },
+        "projectRemovals": {
+         "anyOf": [
+          {
+           "x-undefined": true
+          },
+          {
+           "$ref": "#/defs/Record<string, number>#43159"
+          }
+         ]
+        }
+       },
+       "required": []
+      }
+     ]
     },
-    "type": "Partial<DesktopSettings>"
+    "type": "SettingsUpdatePayload"
    },
    "response": {
     "kind": "json",
     "schema": {
-     "$ref": "#/defs/DesktopSettings#36620"
+     "$ref": "#/defs/DesktopSettings#226401"
     },
     "type": "DesktopSettings",
     "via": "call sanitizePayload"
    },
    "sites": [
-    "packages/ui/src/lib/persistence.ts:669",
+    "packages/ui/src/lib/persistence.ts:664",
     "packages/web/src/api/settings.ts:37"
    ]
   },
@@ -11625,15 +12816,15 @@
     "via": "helper sameOriginCookieWebSocket"
    },
    "sites": [
-    "packages/ui/src/lib/terminalApi.ts:582",
-    "packages/ui/src/lib/terminalApi.ts:597",
-    "packages/ui/src/lib/terminalApi.ts:601",
-    "packages/ui/src/lib/terminalApi.ts:601"
+    "packages/ui/src/lib/terminalApi.ts:576",
+    "packages/ui/src/lib/terminalApi.ts:591",
+    "packages/ui/src/lib/terminalApi.ts:595",
+    "packages/ui/src/lib/terminalApi.ts:595"
    ]
   }
  ],
  "defs": {
-  "CommandEntityEnvelope#293141": {
+  "CommandEntityEnvelope#68718": {
    "type": "object",
    "properties": {
     "source": {
@@ -11676,7 +12867,7 @@
      "type": "boolean"
     },
     "config": {
-     "$ref": "#/defs/Omit<CommandConfig, \"name\" | \"scope\" | \"source\">#293158"
+     "$ref": "#/defs/Omit<CommandConfig, \"name\" | \"scope\" | \"source\">#68740"
     }
    },
    "required": [
@@ -11687,7 +12878,7 @@
     "config"
    ]
   },
-  "Omit<CommandConfig, \"name\" | \"scope\" | \"source\">#293158": {
+  "Omit<CommandConfig, \"name\" | \"scope\" | \"source\">#68740": {
    "type": "object",
    "properties": {
     "description": {
@@ -11749,7 +12940,7 @@
    },
    "required": []
   },
-  "McpLocalConfig#292944": {
+  "McpLocalConfig#69070": {
    "type": "object",
    "properties": {
     "type": {
@@ -11817,7 +13008,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/McpTimeout#293102"
+       "$ref": "#/defs/McpTimeout#69234"
       }
      ]
     },
@@ -11851,7 +13042,7 @@
     "type": "string"
    }
   },
-  "McpTimeout#293102": {
+  "McpTimeout#69234": {
    "type": "object",
    "properties": {
     "startup": {
@@ -11887,7 +13078,7 @@
    },
    "required": []
   },
-  "McpRemoteConfig#292946": {
+  "McpRemoteConfig#69072": {
    "type": "object",
    "properties": {
     "type": {
@@ -11915,7 +13106,7 @@
        "const": false
       },
       {
-       "$ref": "#/defs/McpOAuthConfig#293112"
+       "$ref": "#/defs/McpOAuthConfig#69248"
       }
      ]
     },
@@ -11965,7 +13156,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/McpTimeout#293102"
+       "$ref": "#/defs/McpTimeout#69234"
       }
      ]
     },
@@ -11991,7 +13182,7 @@
     "url"
    ]
   },
-  "McpOAuthConfig#293112": {
+  "McpOAuthConfig#69248": {
    "type": "object",
    "properties": {
     "client_id": {
@@ -12057,7 +13248,7 @@
    },
    "required": []
   },
-  "DesktopSettings#36620": {
+  "DesktopSettings#226401": {
    "type": "object",
    "properties": {
     "accountSwitchProviders": {
@@ -12332,6 +13523,22 @@
       }
      ]
     },
+    "attachmentSaveMode": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "const": "all"
+      },
+      {
+       "const": "none"
+      },
+      {
+       "const": "pasted-images"
+      }
+     ]
+    },
     "autoCreateWorktree": {
      "anyOf": [
       {
@@ -12422,6 +13629,9 @@
       },
       {
        "const": "default"
+      },
+      {
+       "const": "full"
       },
       {
        "const": "wider"
@@ -12547,7 +13757,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/Record<string, \"ai\" | \"cloud\" | \"code\" | \"database\" | \"server\" | \"terminal\">#46600"
+       "$ref": "#/defs/Record<string, \"ai\" | \"cloud\" | \"code\" | \"database\" | \"server\" | \"terminal\">#236146"
       }
      ]
     },
@@ -12870,7 +14080,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/DraftStarterRef#45357"
+        "$ref": "#/defs/DraftStarterRef#234916"
        }
       }
      ]
@@ -12996,7 +14206,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ModelRef#67157"
+        "$ref": "#/defs/ModelRef#255863"
        }
       }
      ]
@@ -13171,7 +14381,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ModelRef#67157"
+        "$ref": "#/defs/ModelRef#255863"
        }
       }
      ]
@@ -13183,6 +14393,22 @@
       },
       {
        "type": "string"
+      }
+     ]
+    },
+    "imageExportTarget": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "const": "both"
+      },
+      {
+       "const": "clipboard"
+      },
+      {
+       "const": "file"
       }
      ]
     },
@@ -13499,7 +14725,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ManagedRemoteTunnelPreset#55832"
+        "$ref": "#/defs/ManagedRemoteTunnelPreset#244919"
        }
       }
      ]
@@ -13868,7 +15094,7 @@
        "type": "object",
        "properties": {
         "sessions": {
-         "$ref": "#/defs/Record<string, \"ask\" | \"auto\" | \"safety\" | boolean>#43284"
+         "$ref": "#/defs/Record<string, \"ask\" | \"auto\" | \"safety\" | boolean>#232913"
         },
         "revision": {
          "type": "number"
@@ -13910,6 +15136,16 @@
       }
      ]
     },
+    "projectMembershipRevision": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "number"
+      }
+     ]
+    },
     "projects": {
      "anyOf": [
       {
@@ -13918,7 +15154,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ProjectEntry#2986"
+        "$ref": "#/defs/ProjectEntry#3012"
        }
       }
      ]
@@ -14013,7 +15249,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ModelRef#67157"
+        "$ref": "#/defs/ModelRef#255863"
        }
       }
      ]
@@ -14109,16 +15345,6 @@
       }
      ]
     },
-    "savePastedImagesAsFiles": {
-     "anyOf": [
-      {
-       "x-undefined": true
-      },
-      {
-       "type": "boolean"
-      }
-     ]
-    },
     "securityScopedBookmarks": {
      "anyOf": [
       {
@@ -14139,6 +15365,19 @@
       },
       {
        "type": "string"
+      }
+     ]
+    },
+    "selectionQuickReplies": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "array",
+       "items": {
+        "$ref": "#/defs/SelectionQuickReply#236198"
+       }
       }
      ]
     },
@@ -14192,6 +15431,29 @@
       },
       {
        "type": "boolean"
+      }
+     ]
+    },
+    "sessionGoalAuditTimeout": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "const": "custom"
+      },
+      {
+       "const": "default"
+      }
+     ]
+    },
+    "sessionGoalAuditTimeoutSeconds": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "number"
       }
      ]
     },
@@ -14557,7 +15819,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/SidebarPinList#57806"
+        "$ref": "#/defs/SidebarPinList#246905"
        }
       }
      ]
@@ -14607,7 +15869,7 @@
        "items": {
         "anyOf": [
          {
-          "$ref": "#/defs/CustomSidebarSection#57802"
+          "$ref": "#/defs/CustomSidebarSection#246901"
          },
          {
           "type": "object",
@@ -14668,6 +15930,16 @@
       }
      ]
     },
+    "sidebarShowOtherMachines": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "boolean"
+      }
+     ]
+    },
     "sidebarShowPinnedSection": {
      "anyOf": [
       {
@@ -14689,6 +15961,16 @@
      ]
     },
     "sidebarShowWorkSection": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "boolean"
+      }
+     ]
+    },
+    "sidebarSplitByComputer": {
      "anyOf": [
       {
        "x-undefined": true
@@ -14729,7 +16011,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/SkillCatalogConfig#41701"
+        "$ref": "#/defs/SkillCatalogConfig#231363"
        }
       }
      ]
@@ -14761,6 +16043,16 @@
       },
       {
        "type": "string"
+      }
+     ]
+    },
+    "snippetPickerEnabled": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "boolean"
       }
      ]
     },
@@ -14834,6 +16126,16 @@
       }
      ]
     },
+    "sttOpencodeModel": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "string"
+      }
+     ]
+    },
     "sttPrompt": {
      "anyOf": [
       {
@@ -14854,6 +16156,9 @@
       },
       {
        "const": "openai-compatible"
+      },
+      {
+       "const": "opencode"
       }
      ]
     },
@@ -14894,6 +16199,16 @@
       },
       {
        "type": "number"
+      }
+     ]
+    },
+    "suppressMobilePushWhileDesktopActive": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "boolean"
       }
      ]
     },
@@ -15471,7 +16786,7 @@
    },
    "required": []
   },
-  "Record<string, \"ai\" | \"cloud\" | \"code\" | \"database\" | \"server\" | \"terminal\">#46600": {
+  "Record<string, \"ai\" | \"cloud\" | \"code\" | \"database\" | \"server\" | \"terminal\">#236146": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -15498,7 +16813,7 @@
     ]
    }
   },
-  "DraftStarterRef#45357": {
+  "DraftStarterRef#234916": {
    "type": "object",
    "properties": {
     "type": {
@@ -15520,7 +16835,7 @@
     "name"
    ]
   },
-  "ModelRef#67157": {
+  "ModelRef#255863": {
    "type": "object",
    "properties": {
     "providerID": {
@@ -15558,7 +16873,7 @@
     "type": "string"
    }
   },
-  "ManagedRemoteTunnelPreset#55832": {
+  "ManagedRemoteTunnelPreset#244919": {
    "type": "object",
    "properties": {
     "id": {
@@ -15680,7 +16995,7 @@
     "waitingOnYou"
    ]
   },
-  "Record<string, \"ask\" | \"auto\" | \"safety\" | boolean>#43284": {
+  "Record<string, \"ask\" | \"auto\" | \"safety\" | boolean>#232913": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -15701,7 +17016,7 @@
     ]
    }
   },
-  "ProjectEntry#2986": {
+  "ProjectEntry#3012": {
    "type": "object",
    "properties": {
     "id": {
@@ -15709,6 +17024,16 @@
     },
     "path": {
      "type": "string"
+    },
+    "membershipVersion": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "number"
+      }
+     ]
     },
     "label": {
      "anyOf": [
@@ -15885,7 +17210,50 @@
     }
    }
   },
-  "SidebarPinList#57806": {
+  "SelectionQuickReply#236198": {
+   "type": "object",
+   "properties": {
+    "icon": {
+     "anyOf": [
+      {
+       "const": "book-open"
+      },
+      {
+       "const": "bug"
+      },
+      {
+       "const": "check"
+      },
+      {
+       "const": "fire"
+      },
+      {
+       "const": "lightbulb"
+      },
+      {
+       "const": "question-mark"
+      },
+      {
+       "const": "search"
+      },
+      {
+       "const": "sparkling"
+      },
+      {
+       "const": "thumb-up"
+      }
+     ]
+    },
+    "prompt": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "icon",
+    "prompt"
+   ]
+  },
+  "SidebarPinList#246905": {
    "type": "object",
    "properties": {
     "id": {
@@ -15900,7 +17268,7 @@
     "name"
    ]
   },
-  "CustomSidebarSection#57802": {
+  "CustomSidebarSection#246901": {
    "type": "object",
    "properties": {
     "kind": {
@@ -15923,7 +17291,7 @@
      ]
     },
     "filter": {
-     "$ref": "#/defs/SidebarSectionFilter#275968"
+     "$ref": "#/defs/SidebarSectionFilter#300038"
     },
     "claims": {
      "type": "boolean"
@@ -15942,7 +17310,158 @@
     "hideWhenEmpty"
    ]
   },
-  "SidebarSectionFilter#275968": {
+  "SidebarSectionFilter#300038": {
+   "type": "object",
+   "properties": {
+    "exclude": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "$ref": "#/defs/SidebarSectionFilterValues#300047"
+      }
+     ]
+    },
+    "states": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "const": "failed"
+       },
+       {
+        "const": "looks-done"
+       },
+       {
+        "const": "needs-answer"
+       },
+       {
+        "const": "running"
+       },
+       {
+        "const": "unread"
+       }
+      ]
+     }
+    },
+    "work": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "const": "done"
+       },
+       {
+        "const": "in-work"
+       }
+      ]
+     }
+    },
+    "pins": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "kinds": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "const": "lead"
+       },
+       {
+        "const": "run"
+       },
+       {
+        "const": "scheduled"
+       },
+       {
+        "const": "session"
+       },
+       {
+        "const": "space"
+       },
+       {
+        "const": "worktree"
+       }
+      ]
+     }
+    },
+    "links": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "const": "goal"
+       },
+       {
+        "const": "issue"
+       },
+       {
+        "const": "plan"
+       },
+       {
+        "const": "pr"
+       },
+       {
+        "const": "tracker"
+       }
+      ]
+     }
+    },
+    "projectIds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "folders": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "activity": {
+     "anyOf": [
+      {
+       "const": "any"
+      },
+      {
+       "const": "stalled"
+      },
+      {
+       "const": "today"
+      },
+      {
+       "const": "two-days"
+      },
+      {
+       "const": "week"
+      }
+     ]
+    },
+    "text": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "states",
+    "work",
+    "pins",
+    "kinds",
+    "links",
+    "projectIds",
+    "folders",
+    "activity",
+    "text"
+   ]
+  },
+  "SidebarSectionFilterValues#300047": {
    "type": "object",
    "properties": {
     "states": {
@@ -16083,7 +17602,7 @@
     "text"
    ]
   },
-  "SkillCatalogConfig#41701": {
+  "SkillCatalogConfig#231363": {
    "type": "object",
    "properties": {
     "id": {
@@ -16189,14 +17708,14 @@
     "required": []
    }
   },
-  "SkillDetail#292336": {
+  "SkillDetail#69543": {
    "type": "object",
    "properties": {
     "name": {
      "type": "string"
     },
     "sources": {
-     "$ref": "#/defs/SkillSources#292337"
+     "$ref": "#/defs/SkillSources#69544"
     },
     "scope": {
      "anyOf": [
@@ -16239,7 +17758,7 @@
     "sources"
    ]
   },
-  "SkillSources#292337": {
+  "SkillSources#69544": {
    "type": "object",
    "properties": {
     "md": {
@@ -16312,7 +17831,7 @@
       "supportingFiles": {
        "type": "array",
        "items": {
-        "$ref": "#/defs/SupportingFile#292473"
+        "$ref": "#/defs/SupportingFile#69681"
        }
       },
       "name": {
@@ -16514,7 +18033,7 @@
     "md"
    ]
   },
-  "SupportingFile#292473": {
+  "SupportingFile#69681": {
    "type": "object",
    "properties": {
     "name": {
@@ -16533,7 +18052,7 @@
     "fullPath"
    ]
   },
-  "Snippet#349010": {
+  "Snippet#362560": {
    "type": "object",
    "properties": {
     "name": {
@@ -16580,7 +18099,7 @@
     "source"
    ]
   },
-  "GitBranchBaseResponse#111808": {
+  "GitBranchBaseResponse#71394": {
    "type": "object",
    "properties": {
     "base": {
@@ -16598,7 +18117,7 @@
     "base"
    ]
   },
-  "GitBranch#111865": {
+  "GitBranch#71459": {
    "type": "object",
    "properties": {
     "all": {
@@ -16611,7 +18130,7 @@
      "type": "string"
     },
     "branches": {
-     "$ref": "#/defs/Record<string, GitBranchDetails>#111868"
+     "$ref": "#/defs/Record<string, GitBranchDetails>#71462"
     },
     "defaultBranches": {
      "anyOf": [
@@ -16630,15 +18149,15 @@
     "branches"
    ]
   },
-  "Record<string, GitBranchDetails>#111868": {
+  "Record<string, GitBranchDetails>#71462": {
    "type": "object",
    "properties": {},
    "required": [],
    "additionalProperties": {
-    "$ref": "#/defs/GitBranchDetails#111867"
+    "$ref": "#/defs/GitBranchDetails#71461"
    }
   },
-  "GitBranchDetails#111867": {
+  "GitBranchDetails#71461": {
    "type": "object",
    "properties": {
     "current": {
@@ -16691,7 +18210,7 @@
     "label"
    ]
   },
-  "GitStashEntry#115333": {
+  "GitStashEntry#74935": {
    "type": "object",
    "properties": {
     "ref": {
@@ -16714,7 +18233,7 @@
     "hash"
    ]
   },
-  "GitStatus#111380": {
+  "GitStatus#70959": {
    "type": "object",
    "properties": {
     "current": {
@@ -16758,14 +18277,14 @@
        "type": "null"
       },
       {
-       "$ref": "#/defs/GitRemoteComparison#111392"
+       "$ref": "#/defs/GitRemoteComparison#70971"
       }
      ]
     },
     "files": {
      "type": "array",
      "items": {
-      "$ref": "#/defs/GitStatusFile#111395"
+      "$ref": "#/defs/GitStatusFile#70974"
      }
     },
     "isClean": {
@@ -16790,10 +18309,10 @@
        "type": "object",
        "properties": {
         "staged": {
-         "$ref": "#/defs/Record<string, { insertions: number; deletions: number; }>#111400"
+         "$ref": "#/defs/Record<string, { insertions: number; deletions: number; }>#70979"
         },
         "working": {
-         "$ref": "#/defs/Record<string, { insertions: number; deletions: number; }>#111403"
+         "$ref": "#/defs/Record<string, { insertions: number; deletions: number; }>#70982"
         }
        },
        "required": [
@@ -16812,7 +18331,7 @@
        "type": "null"
       },
       {
-       "$ref": "#/defs/GitMergeInProgress#111405"
+       "$ref": "#/defs/GitMergeInProgress#70984"
       }
      ]
     },
@@ -16825,7 +18344,7 @@
        "type": "null"
       },
       {
-       "$ref": "#/defs/GitRebaseInProgress#111408"
+       "$ref": "#/defs/GitRebaseInProgress#70987"
       }
      ]
     },
@@ -16864,7 +18383,7 @@
     "isClean"
    ]
   },
-  "GitRemoteComparison#111392": {
+  "GitRemoteComparison#70971": {
    "type": "object",
    "properties": {
     "remote": {
@@ -16887,7 +18406,7 @@
     "behind"
    ]
   },
-  "GitStatusFile#111395": {
+  "GitStatusFile#70974": {
    "type": "object",
    "properties": {
     "path": {
@@ -16916,7 +18435,7 @@
     "working_dir"
    ]
   },
-  "Record<string, { insertions: number; deletions: number; }>#111400": {
+  "Record<string, { insertions: number; deletions: number; }>#70979": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -16936,7 +18455,7 @@
     ]
    }
   },
-  "Record<string, { insertions: number; deletions: number; }>#111403": {
+  "Record<string, { insertions: number; deletions: number; }>#70982": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -16956,7 +18475,7 @@
     ]
    }
   },
-  "GitMergeInProgress#111405": {
+  "GitMergeInProgress#70984": {
    "type": "object",
    "properties": {
     "head": {
@@ -16971,7 +18490,7 @@
     "message"
    ]
   },
-  "GitRebaseInProgress#111408": {
+  "GitRebaseInProgress#70987": {
    "type": "object",
    "properties": {
     "headName": {
@@ -16986,7 +18505,7 @@
     "onto"
    ]
   },
-  "InstalledGuest#339572": {
+  "InstalledGuest#353192": {
    "type": "object",
    "properties": {
     "id": {
@@ -17099,7 +18618,7 @@
        "const": "panel"
       },
       {
-       "$ref": "#/defs/AttachContributionObject#339738"
+       "$ref": "#/defs/AttachContributionObject#353320"
       },
       {
        "type": "boolean"
@@ -17224,7 +18743,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/PublicIntegration#379625"
+       "$ref": "#/defs/PublicIntegration#395818"
       }
      ]
     },
@@ -17273,7 +18792,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/PublicService#379636"
+       "$ref": "#/defs/PublicService#395829"
       }
      ]
     },
@@ -17283,7 +18802,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/PublicSourceControl#379659"
+       "$ref": "#/defs/PublicSourceControl#395850"
       }
      ]
     },
@@ -17293,7 +18812,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/PublicSessionEvents#379661"
+       "$ref": "#/defs/PublicSessionEvents#395852"
       }
      ]
     },
@@ -17305,7 +18824,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/Pick<PublicWait, \"id\" | \"title\">#379685"
+        "$ref": "#/defs/Pick<PublicWait, \"id\" | \"title\">#395876"
        }
       }
      ]
@@ -17316,7 +18835,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/PublicNotifications#379689"
+       "$ref": "#/defs/PublicNotifications#395880"
       }
      ]
     },
@@ -17326,7 +18845,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/PublicTracker#379290"
+       "$ref": "#/defs/PublicTracker#395483"
       }
      ]
     },
@@ -17336,7 +18855,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/PublicQuota#379704"
+       "$ref": "#/defs/PublicQuota#395895"
       }
      ]
     },
@@ -17398,6 +18917,19 @@
       }
      ]
     },
+    "opencodePluginOptions": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "array",
+       "items": {
+        "$ref": "#/defs/OpenCodePluginOptionField#395899"
+       }
+      }
+     ]
+    },
     "providerLogos": {
      "anyOf": [
       {
@@ -17432,7 +18964,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/PublicGuestLinks#379710"
+       "$ref": "#/defs/PublicGuestLinks#395913"
       }
      ]
     },
@@ -17454,7 +18986,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/GuestBlockContribution#379718"
+        "$ref": "#/defs/GuestBlockContribution#395921"
        }
       }
      ]
@@ -17467,7 +18999,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/GuestActionContribution#379721"
+        "$ref": "#/defs/GuestActionContribution#395924"
        }
       }
      ]
@@ -17480,7 +19012,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/GuestCommandContribution#379736"
+        "$ref": "#/defs/GuestCommandContribution#395937"
        }
       }
      ]
@@ -17493,7 +19025,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/GuestToolContribution#379739"
+        "$ref": "#/defs/GuestToolContribution#395940"
        }
       }
      ]
@@ -17516,13 +19048,13 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/FileEditorContribution#379772"
+        "$ref": "#/defs/FileEditorContribution#395973"
        }
       }
      ]
     },
     "capabilities": {
-     "$ref": "#/defs/PublicGuestCapabilities#379778"
+     "$ref": "#/defs/PublicGuestCapabilities#395979"
     },
     "enterpriseBlocked": {
      "anyOf": [
@@ -17562,6 +19094,9 @@
          },
          {
           "const": "network"
+         },
+         {
+          "const": "notify"
          },
          {
           "const": "opencode"
@@ -17604,6 +19139,9 @@
          },
          {
           "const": "wake"
+         },
+         {
+          "const": "workflows"
          }
         ]
        }
@@ -17652,6 +19190,16 @@
       }
      ]
     },
+    "notifyEnabled": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "boolean"
+      }
+     ]
+    },
     "folders": {
      "anyOf": [
       {
@@ -17671,7 +19219,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/GuestGitOrigin#379823"
+       "$ref": "#/defs/GuestGitOrigin#396048"
       }
      ]
     },
@@ -17681,7 +19229,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/GuestUpdate#339586"
+       "$ref": "#/defs/GuestUpdate#359829"
       }
      ]
     }
@@ -17693,7 +19241,7 @@
     "capabilities"
    ]
   },
-  "AttachContributionObject#339738": {
+  "AttachContributionObject#353320": {
    "type": "object",
    "properties": {
     "mode": {
@@ -17721,7 +19269,7 @@
     "mode"
    ]
   },
-  "PublicIntegration#379625": {
+  "PublicIntegration#395818": {
    "type": "object",
    "properties": {
     "name": {
@@ -17749,7 +19297,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/PublicIntegrationToken#379628"
+       "$ref": "#/defs/PublicIntegrationToken#395821"
       }
      ]
     },
@@ -17771,7 +19319,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/IntegrationSettingField#379633"
+        "$ref": "#/defs/IntegrationSettingField#395826"
        }
       }
      ]
@@ -17783,7 +19331,7 @@
     "auth"
    ]
   },
-  "PublicIntegrationToken#379628": {
+  "PublicIntegrationToken#395821": {
    "type": "object",
    "properties": {
     "scheme": {
@@ -17814,7 +19362,7 @@
     "scheme"
    ]
   },
-  "IntegrationSettingField#379633": {
+  "IntegrationSettingField#395826": {
    "type": "object",
    "properties": {
     "id": {
@@ -17839,7 +19387,7 @@
     "label"
    ]
   },
-  "PublicService#379636": {
+  "PublicService#395829": {
    "type": "object",
    "properties": {
     "runtime": {
@@ -17851,7 +19399,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/PublicServicePermissions#379638"
+       "$ref": "#/defs/PublicServicePermissions#395831"
       }
      ]
     },
@@ -17863,7 +19411,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/PublicSocketBinding#379640"
+        "$ref": "#/defs/PublicSocketBinding#395833"
        }
       }
      ]
@@ -17928,7 +19476,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ServiceScheduleEntry#379656"
+        "$ref": "#/defs/ServiceScheduleEntry#395847"
        }
       }
      ]
@@ -17942,7 +19490,7 @@
     "granted"
    ]
   },
-  "PublicServicePermissions#379638": {
+  "PublicServicePermissions#395831": {
    "type": "object",
    "properties": {
     "sockets": {
@@ -17974,7 +19522,7 @@
    },
    "required": []
   },
-  "PublicSocketBinding#379640": {
+  "PublicSocketBinding#395833": {
    "type": "object",
    "properties": {
     "id": {
@@ -18014,7 +19562,7 @@
     "override"
    ]
   },
-  "ServiceScheduleEntry#379656": {
+  "ServiceScheduleEntry#395847": {
    "type": "object",
    "properties": {
     "id": {
@@ -18039,7 +19587,7 @@
     "cron"
    ]
   },
-  "PublicSourceControl#379659": {
+  "PublicSourceControl#395850": {
    "type": "object",
    "properties": {
     "label": {
@@ -18061,7 +19609,7 @@
     "custom"
    ]
   },
-  "PublicSessionEvents#379661": {
+  "PublicSessionEvents#395852": {
    "type": "object",
    "properties": {
     "events": {
@@ -18104,7 +19652,7 @@
     "content"
    ]
   },
-  "Pick<PublicWait, \"id\" | \"title\">#379685": {
+  "Pick<PublicWait, \"id\" | \"title\">#395876": {
    "type": "object",
    "properties": {
     "id": {
@@ -18119,7 +19667,7 @@
     "title"
    ]
   },
-  "PublicNotifications#379689": {
+  "PublicNotifications#395880": {
    "type": "object",
    "properties": {
     "label": {
@@ -18221,7 +19769,7 @@
     "token"
    ]
   },
-  "PublicTracker#379290": {
+  "PublicTracker#395483": {
    "type": "object",
    "properties": {
     "label": {
@@ -18382,7 +19930,7 @@
     "authMethods"
    ]
   },
-  "PublicQuota#379704": {
+  "PublicQuota#395895": {
    "type": "object",
    "properties": {
     "providers": {
@@ -18396,7 +19944,143 @@
     "providers"
    ]
   },
-  "PublicGuestLinks#379710": {
+  "OpenCodePluginOptionField#395899": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    },
+    "type": {
+     "anyOf": [
+      {
+       "const": "boolean"
+      },
+      {
+       "const": "number"
+      },
+      {
+       "const": "select"
+      },
+      {
+       "const": "string"
+      }
+     ]
+    },
+    "description": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "string"
+      }
+     ]
+    },
+    "placeholder": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "string"
+      }
+     ]
+    },
+    "default": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "string"
+      },
+      {
+       "type": "number"
+      },
+      {
+       "type": "boolean"
+      }
+     ]
+    },
+    "secret": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "const": true
+      }
+     ]
+    },
+    "min": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "number"
+      }
+     ]
+    },
+    "max": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "number"
+      }
+     ]
+    },
+    "step": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "number"
+      }
+     ]
+    },
+    "choices": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "array",
+       "items": {
+        "$ref": "#/defs/OpenCodePluginOptionChoice#395908"
+       }
+      }
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "label",
+    "type"
+   ]
+  },
+  "OpenCodePluginOptionChoice#395908": {
+   "type": "object",
+   "properties": {
+    "value": {
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "value",
+    "label"
+   ]
+  },
+  "PublicGuestLinks#395913": {
    "type": "object",
    "properties": {
     "action": {
@@ -18488,7 +20172,7 @@
     "urls"
    ]
   },
-  "GuestBlockContribution#379718": {
+  "GuestBlockContribution#395921": {
    "type": "object",
    "properties": {
     "name": {
@@ -18502,6 +20186,19 @@
      "items": {
       "type": "string"
      }
+    },
+    "jsonArgs": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     ]
     },
     "entry": {
      "type": "string"
@@ -18534,7 +20231,7 @@
     "entry"
    ]
   },
-  "GuestActionContribution#379721": {
+  "GuestActionContribution#395924": {
    "type": "object",
    "properties": {
     "id": {
@@ -18641,7 +20338,7 @@
     "where"
    ]
   },
-  "GuestCommandContribution#379736": {
+  "GuestCommandContribution#395937": {
    "type": "object",
    "properties": {
     "name": {
@@ -18662,7 +20359,7 @@
     "name"
    ]
   },
-  "GuestToolContribution#379739": {
+  "GuestToolContribution#395940": {
    "type": "object",
    "properties": {
     "match": {
@@ -18797,7 +20494,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/GuestToolCard#379752"
+       "$ref": "#/defs/GuestToolCard#395953"
       }
      ]
     }
@@ -18806,7 +20503,7 @@
     "match"
    ]
   },
-  "GuestToolCard#379752": {
+  "GuestToolCard#395953": {
    "type": "object",
    "properties": {
     "label": {
@@ -18846,7 +20543,7 @@
            "x-undefined": true
           },
           {
-           "$ref": "#/defs/Record<string, \"error\" | \"info\" | \"neutral\" | \"success\" | \"warning\">#379762"
+           "$ref": "#/defs/Record<string, \"error\" | \"info\" | \"neutral\" | \"success\" | \"warning\">#395963"
           }
          ]
         }
@@ -18929,7 +20626,7 @@
    },
    "required": []
   },
-  "Record<string, \"error\" | \"info\" | \"neutral\" | \"success\" | \"warning\">#379762": {
+  "Record<string, \"error\" | \"info\" | \"neutral\" | \"success\" | \"warning\">#395963": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -18943,7 +20640,7 @@
     ]
    }
   },
-  "FileEditorContribution#379772": {
+  "FileEditorContribution#395973": {
    "type": "object",
    "properties": {
     "id": {
@@ -18982,7 +20679,7 @@
     "entry"
    ]
   },
-  "PublicGuestCapabilities#379778": {
+  "PublicGuestCapabilities#395979": {
    "type": "object",
    "properties": {
     "requested": {
@@ -19018,6 +20715,9 @@
        },
        {
         "const": "network"
+       },
+       {
+        "const": "notify"
        },
        {
         "const": "opencode"
@@ -19060,6 +20760,9 @@
        },
        {
         "const": "wake"
+       },
+       {
+        "const": "workflows"
        }
       ]
      }
@@ -19099,6 +20802,9 @@
         "const": "network"
        },
        {
+        "const": "notify"
+       },
+       {
         "const": "opencode"
        },
        {
@@ -19139,6 +20845,9 @@
        },
        {
         "const": "wake"
+       },
+       {
+        "const": "workflows"
        }
       ]
      }
@@ -19149,7 +20858,7 @@
     "granted"
    ]
   },
-  "GuestGitOrigin#379823": {
+  "GuestGitOrigin#396048": {
    "type": "object",
    "properties": {
     "url": {
@@ -19170,7 +20879,7 @@
     "url"
    ]
   },
-  "GuestUpdate#339586": {
+  "GuestUpdate#359829": {
    "type": "object",
    "properties": {
     "version": {
@@ -19181,7 +20890,7 @@
     "version"
    ]
   },
-  "MagicPromptOverrides#103825": {
+  "MagicPromptOverrides#65836": {
    "type": "object",
    "properties": {
     "size": {
@@ -19192,7 +20901,7 @@
     "size"
    ]
   },
-  "ChangeRequestContext#61840": {
+  "ChangeRequestContext#36244": {
    "type": "object",
    "properties": {
     "kind": {},
@@ -19209,7 +20918,7 @@
     "url"
    ]
   },
-  "RepositoryIssueContext#61724": {
+  "RepositoryIssueContext#36242": {
    "type": "object",
    "properties": {
     "kind": {},
@@ -19225,7 +20934,7 @@
     "url"
    ]
   },
-  "TrackerItemContext#61957": {
+  "TrackerItemContext#36245": {
    "type": "object",
    "properties": {
     "kind": {},
@@ -19243,7 +20952,18 @@
     "url"
    ]
   },
-  "UpdateInfo#300094": {
+  "RelayHostStatus#307414": {
+   "type": "object",
+   "properties": {
+    "identityConflict": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "identityConflict"
+   ]
+  },
+  "UpdateInfo#308887": {
    "type": "object",
    "properties": {
     "available": {
@@ -19387,25 +21107,25 @@
     "currentVersion"
    ]
   },
-  "ProjectContextData#329067": {
+  "ProjectContextData#331046": {
    "type": "object",
    "properties": {
     "notes": {
      "type": "array",
      "items": {
-      "$ref": "#/defs/ProjectNote#329077"
+      "$ref": "#/defs/ProjectNote#331056"
      }
     },
     "todos": {
      "type": "array",
      "items": {
-      "$ref": "#/defs/ProjectTodoItem#329080"
+      "$ref": "#/defs/ProjectTodoItem#331059"
      }
     },
     "plans": {
      "type": "array",
      "items": {
-      "$ref": "#/defs/ProjectPlanLink#329083"
+      "$ref": "#/defs/ProjectPlanLink#331062"
      }
     },
     "sharedPlansDir": {
@@ -19448,7 +21168,7 @@
     "notesTodosStore"
    ]
   },
-  "ProjectNote#329077": {
+  "ProjectNote#331056": {
    "type": "object",
    "properties": {
     "id": {
@@ -19527,7 +21247,7 @@
     "pinned"
    ]
   },
-  "ProjectTodoItem#329080": {
+  "ProjectTodoItem#331059": {
    "type": "object",
    "properties": {
     "id": {
@@ -19573,7 +21293,7 @@
     "createdAt"
    ]
   },
-  "ProjectPlanLink#329083": {
+  "ProjectPlanLink#331062": {
    "type": "object",
    "properties": {
     "id": {
@@ -19610,7 +21330,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/ProjectPlanProgress#329092"
+       "$ref": "#/defs/ProjectPlanProgress#331071"
       }
      ]
     },
@@ -19620,7 +21340,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/ProjectPlanSession#329094"
+       "$ref": "#/defs/ProjectPlanSession#331073"
       }
      ]
     }
@@ -19633,7 +21353,7 @@
     "pinned"
    ]
   },
-  "ProjectPlanProgress#329092": {
+  "ProjectPlanProgress#331071": {
    "type": "object",
    "properties": {
     "done": {
@@ -19648,7 +21368,7 @@
     "total"
    ]
   },
-  "ProjectPlanSession#329094": {
+  "ProjectPlanSession#331073": {
    "type": "object",
    "properties": {
     "sessionId": {
@@ -19663,7 +21383,15 @@
     "linkedAt"
    ]
   },
-  "RefObject<string>#305867": {
+  "Record<string, number>#43159": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": {
+    "type": "number"
+   }
+  },
+  "RefObject<string>#335811": {
    "type": "object",
    "properties": {
     "current": {
@@ -19674,7 +21402,7 @@
     "current"
    ]
   },
-  "Partial<SessionKnowledgeSummary>#103459": {
+  "Partial<SessionKnowledgeSummary>#299341": {
    "type": "object",
    "properties": {
     "notes": {
@@ -19752,11 +21480,11 @@
    },
    "required": []
   },
-  "RepositoryBindingDTO#273882": {
+  "RepositoryBindingDTO#298396": {
    "type": "object",
    "properties": {
     "repository": {
-     "$ref": "#/defs/RepositoryContextDTO#273879"
+     "$ref": "#/defs/RepositoryContextDTO#298393"
     },
     "revision": {
      "type": "number"
@@ -19767,7 +21495,7 @@
        "type": "null"
       },
       {
-       "$ref": "#/defs/SourceControlRepositoryBinding#259093"
+       "$ref": "#/defs/SourceControlRepositoryBinding#265008"
       }
      ]
     },
@@ -19808,7 +21536,7 @@
     "binding"
    ]
   },
-  "RepositoryContextDTO#273879": {
+  "RepositoryContextDTO#298393": {
    "type": "object",
    "properties": {
     "supported": {
@@ -19833,7 +21561,7 @@
     "remotes": {
      "type": "array",
      "items": {
-      "$ref": "#/defs/SourceControlRepositoryRemote#4431"
+      "$ref": "#/defs/SourceControlRepositoryRemote#4466"
      }
     },
     "error": {
@@ -19874,17 +21602,17 @@
     "remotes"
    ]
   },
-  "SourceControlRepositoryRemote#4431": {
+  "SourceControlRepositoryRemote#4466": {
    "type": "object",
    "properties": {
     "name": {
      "type": "string"
     },
     "fetch": {
-     "$ref": "#/defs/SourceControlRepositoryEndpoint#4439"
+     "$ref": "#/defs/SourceControlRepositoryEndpoint#4474"
     },
     "push": {
-     "$ref": "#/defs/SourceControlRepositoryEndpoint#4439"
+     "$ref": "#/defs/SourceControlRepositoryEndpoint#4474"
     },
     "sshHostName": {
      "anyOf": [
@@ -19903,7 +21631,7 @@
     "push"
    ]
   },
-  "SourceControlRepositoryEndpoint#4439": {
+  "SourceControlRepositoryEndpoint#4474": {
    "type": "object",
    "properties": {
     "displayUrl": {
@@ -19918,7 +21646,7 @@
     "fingerprint"
    ]
   },
-  "SourceControlRepositoryBinding#259093": {
+  "SourceControlRepositoryBinding#265008": {
    "type": "object",
    "properties": {
     "repositoryId": {
@@ -19932,7 +21660,7 @@
      "items": {
       "allOf": [
        {
-        "$ref": "#/defs/SourceControlProviderBinding#273988"
+        "$ref": "#/defs/SourceControlProviderBinding#298498"
        },
        {
         "type": "object",
@@ -19959,7 +21687,7 @@
             "type": "null"
            },
            {
-            "$ref": "#/defs/SourceControlRepositoryEndpoint#4439"
+            "$ref": "#/defs/SourceControlRepositoryEndpoint#4474"
            }
           ]
          }
@@ -19979,7 +21707,7 @@
        {
         "allOf": [
          {
-          "$ref": "#/defs/SourceControlRepositoryRemote#4431"
+          "$ref": "#/defs/SourceControlRepositoryRemote#4466"
          },
          {
           "type": "object",
@@ -20114,7 +21842,7 @@
        {
         "allOf": [
          {
-          "$ref": "#/defs/SourceControlRepositoryRemote#4431"
+          "$ref": "#/defs/SourceControlRepositoryRemote#4466"
          },
          {
           "type": "object",
@@ -20166,7 +21894,7 @@
        {
         "allOf": [
          {
-          "$ref": "#/defs/SourceControlRepositoryRemote#4431"
+          "$ref": "#/defs/SourceControlRepositoryRemote#4466"
          },
          {
           "type": "object",
@@ -20238,7 +21966,7 @@
             ]
            },
            "endpoint": {
-            "$ref": "#/defs/SourceControlRepositoryEndpoint#4439"
+            "$ref": "#/defs/SourceControlRepositoryEndpoint#4474"
            },
            "readiness": {
             "anyOf": [
@@ -20290,7 +22018,7 @@
             ]
            },
            "endpoint": {
-            "$ref": "#/defs/SourceControlRepositoryEndpoint#4439"
+            "$ref": "#/defs/SourceControlRepositoryEndpoint#4474"
            },
            "readiness": {
             "anyOf": [
@@ -20341,7 +22069,7 @@
             ]
            },
            "endpoint": {
-            "$ref": "#/defs/SourceControlRepositoryEndpoint#4439"
+            "$ref": "#/defs/SourceControlRepositoryEndpoint#4474"
            },
            "readiness": {
             "anyOf": [
@@ -20403,7 +22131,7 @@
     "configRevision"
    ]
   },
-  "SourceControlProviderBinding#273988": {
+  "SourceControlProviderBinding#298498": {
    "type": "object",
    "properties": {
     "accountId": {
@@ -20481,13 +22209,13 @@
     "instance"
    ]
   },
-  "SourceControlInstancesResponse#274366": {
+  "SourceControlInstancesResponse#298869": {
    "type": "object",
    "properties": {
     "instances": {
      "type": "array",
      "items": {
-      "$ref": "#/defs/SourceControlIdentity#4129"
+      "$ref": "#/defs/SourceControlIdentity#4164"
      }
     },
     "error": {
@@ -20525,7 +22253,7 @@
     "instances"
    ]
   },
-  "SourceControlIdentity#4129": {
+  "SourceControlIdentity#4164": {
    "type": "object",
    "properties": {
     "provider": {
@@ -20573,13 +22301,13 @@
     "instance"
    ]
   },
-  "Record<string, unknown>#2695": {
+  "Record<string, unknown>#2707": {
    "type": "object",
    "properties": {},
    "required": [],
    "additionalProperties": {}
   },
-  "SkillsRepoScanRequest#292627": {
+  "SkillsRepoScanRequest#69836": {
    "type": "object",
    "properties": {
     "source": {
@@ -20610,7 +22338,7 @@
     "source"
    ]
   },
-  "RevertTurn#108573": {
+  "RevertTurn#255427": {
    "type": "object",
    "properties": {
     "since": {
@@ -20632,26 +22360,18 @@
     "until"
    ]
   },
-  "GitUnpushedBranchCounts#111870": {
+  "GitUnpushedBranchCounts#71464": {
    "type": "object",
    "properties": {
     "counts": {
-     "$ref": "#/defs/Record<string, number>#45290"
+     "$ref": "#/defs/Record<string, number>#43159"
     }
    },
    "required": [
     "counts"
    ]
   },
-  "Record<string, number>#45290": {
-   "type": "object",
-   "properties": {},
-   "required": [],
-   "additionalProperties": {
-    "type": "number"
-   }
-  },
-  "ProjectOverviewResponse#111363": {
+  "ProjectOverviewResponse#70942": {
    "type": "object",
    "properties": {
     "directory": {
@@ -20691,7 +22411,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/GitWorktreeInfo#111366"
+        "$ref": "#/defs/GitWorktreeInfo#70945"
        }
       }
      ]
@@ -20734,7 +22454,7 @@
     "directory"
    ]
   },
-  "GitWorktreeInfo#111366": {
+  "GitWorktreeInfo#70945": {
    "type": "object",
    "properties": {
     "head": {
@@ -20795,7 +22515,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/GitContributorWorktreeProvenance#111370"
+       "$ref": "#/defs/GitContributorWorktreeProvenance#70949"
       }
      ]
     }
@@ -20807,7 +22527,7 @@
     "path"
    ]
   },
-  "GitContributorWorktreeProvenance#111370": {
+  "GitContributorWorktreeProvenance#70949": {
    "type": "object",
    "properties": {
     "kind": {
@@ -20840,7 +22560,7 @@
     "push"
    ]
   },
-  "Metadata#108498": {
+  "Metadata#255322": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -21031,7 +22751,7 @@
     ]
    }
   },
-  "SessionKnowledgeSyncBody#103456": {
+  "SessionKnowledgeSyncBody#299338": {
    "type": "object",
    "properties": {
     "directory": {
@@ -21059,7 +22779,7 @@
     "sessionId"
    ]
   },
-  "CommandCreateTerminalOptions#352433": {
+  "CommandCreateTerminalOptions#354247": {
    "type": "object",
    "properties": {
     "mode": {
@@ -21238,7 +22958,7 @@
     "cwd"
    ]
   },
-  "InteractiveCreateTerminalOptions#352431": {
+  "InteractiveCreateTerminalOptions#354245": {
    "type": "object",
    "properties": {
     "mode": {
@@ -21419,7 +23139,7 @@
     "cwd"
    ]
   },
-  "Partial<DesktopSettings>#74995": {
+  "Partial<DesktopSettings>#299428": {
    "type": "object",
    "properties": {
     "accountSwitchProviders": {
@@ -21694,6 +23414,22 @@
       }
      ]
     },
+    "attachmentSaveMode": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "const": "all"
+      },
+      {
+       "const": "none"
+      },
+      {
+       "const": "pasted-images"
+      }
+     ]
+    },
     "autoCreateWorktree": {
      "anyOf": [
       {
@@ -21784,6 +23520,9 @@
       },
       {
        "const": "default"
+      },
+      {
+       "const": "full"
       },
       {
        "const": "wider"
@@ -21909,7 +23648,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/Record<string, \"ai\" | \"cloud\" | \"code\" | \"database\" | \"server\" | \"terminal\">#45249"
+       "$ref": "#/defs/Record<string, \"ai\" | \"cloud\" | \"code\" | \"database\" | \"server\" | \"terminal\">#268278"
       }
      ]
     },
@@ -22232,7 +23971,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/DraftStarterRef#45166"
+        "$ref": "#/defs/DraftStarterRef#268196"
        }
       }
      ]
@@ -22358,7 +24097,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ModelRef#66144"
+        "$ref": "#/defs/ModelRef#287933"
        }
       }
      ]
@@ -22533,7 +24272,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ModelRef#66144"
+        "$ref": "#/defs/ModelRef#287933"
        }
       }
      ]
@@ -22545,6 +24284,22 @@
       },
       {
        "type": "string"
+      }
+     ]
+    },
+    "imageExportTarget": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "const": "both"
+      },
+      {
+       "const": "clipboard"
+      },
+      {
+       "const": "file"
       }
      ]
     },
@@ -22708,7 +24463,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/Record<string, string | null>#45257"
+       "$ref": "#/defs/Record<string, string | null>#63277"
       }
      ]
     },
@@ -22861,7 +24616,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ManagedRemoteTunnelPreset#54733"
+        "$ref": "#/defs/ManagedRemoteTunnelPreset#277041"
        }
       }
      ]
@@ -23057,7 +24812,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/NotificationTemplates#70263"
+       "$ref": "#/defs/NotificationTemplates#63301"
       }
      ]
     },
@@ -23230,7 +24985,7 @@
        "type": "object",
        "properties": {
         "sessions": {
-         "$ref": "#/defs/Record<string, \"ask\" | \"auto\" | \"safety\" | boolean>#43091"
+         "$ref": "#/defs/Record<string, \"ask\" | \"auto\" | \"safety\" | boolean>#266197"
         },
         "revision": {
          "type": "number"
@@ -23272,6 +25027,16 @@
       }
      ]
     },
+    "projectMembershipRevision": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "number"
+      }
+     ]
+    },
     "projects": {
      "anyOf": [
       {
@@ -23280,7 +25045,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ProjectEntry#38782"
+        "$ref": "#/defs/ProjectEntry#63829"
        }
       }
      ]
@@ -23363,7 +25128,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/Record<string, string[]>#45255"
+       "$ref": "#/defs/Record<string, string[]>#63163"
       }
      ]
     },
@@ -23375,7 +25140,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/ModelRef#66144"
+        "$ref": "#/defs/ModelRef#287933"
        }
       }
      ]
@@ -23471,16 +25236,6 @@
       }
      ]
     },
-    "savePastedImagesAsFiles": {
-     "anyOf": [
-      {
-       "x-undefined": true
-      },
-      {
-       "type": "boolean"
-      }
-     ]
-    },
     "securityScopedBookmarks": {
      "anyOf": [
       {
@@ -23501,6 +25256,19 @@
       },
       {
        "type": "string"
+      }
+     ]
+    },
+    "selectionQuickReplies": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "array",
+       "items": {
+        "$ref": "#/defs/SelectionQuickReply#268330"
+       }
       }
      ]
     },
@@ -23554,6 +25322,29 @@
       },
       {
        "type": "boolean"
+      }
+     ]
+    },
+    "sessionGoalAuditTimeout": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "const": "custom"
+      },
+      {
+       "const": "default"
+      }
+     ]
+    },
+    "sessionGoalAuditTimeoutSeconds": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "number"
       }
      ]
     },
@@ -23919,7 +25710,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/SidebarPinList#56750"
+        "$ref": "#/defs/SidebarPinList#279027"
        }
       }
      ]
@@ -23969,7 +25760,7 @@
        "items": {
         "anyOf": [
          {
-          "$ref": "#/defs/CustomSidebarSection#56746"
+          "$ref": "#/defs/CustomSidebarSection#279023"
          },
          {
           "type": "object",
@@ -24030,6 +25821,16 @@
       }
      ]
     },
+    "sidebarShowOtherMachines": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "boolean"
+      }
+     ]
+    },
     "sidebarShowPinnedSection": {
      "anyOf": [
       {
@@ -24051,6 +25852,16 @@
      ]
     },
     "sidebarShowWorkSection": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "boolean"
+      }
+     ]
+    },
+    "sidebarSplitByComputer": {
      "anyOf": [
       {
        "x-undefined": true
@@ -24091,7 +25902,7 @@
       {
        "type": "array",
        "items": {
-        "$ref": "#/defs/SkillCatalogConfig#41475"
+        "$ref": "#/defs/SkillCatalogConfig#264947"
        }
       }
      ]
@@ -24123,6 +25934,16 @@
       },
       {
        "type": "string"
+      }
+     ]
+    },
+    "snippetPickerEnabled": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "boolean"
       }
      ]
     },
@@ -24196,6 +26017,16 @@
       }
      ]
     },
+    "sttOpencodeModel": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "string"
+      }
+     ]
+    },
     "sttPrompt": {
      "anyOf": [
       {
@@ -24216,6 +26047,9 @@
       },
       {
        "const": "openai-compatible"
+      },
+      {
+       "const": "opencode"
       }
      ]
     },
@@ -24256,6 +26090,16 @@
       },
       {
        "type": "number"
+      }
+     ]
+    },
+    "suppressMobilePushWhileDesktopActive": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "boolean"
       }
      ]
     },
@@ -24568,7 +26412,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/Record<string, string[]>#45255"
+       "$ref": "#/defs/Record<string, string[]>#63163"
       }
      ]
     },
@@ -24604,7 +26448,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/Record<string, string[]>#45255"
+       "$ref": "#/defs/Record<string, string[]>#63163"
       }
      ]
     },
@@ -24614,7 +26458,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/UsageModelGroups#72134"
+       "$ref": "#/defs/UsageModelGroups#63634"
       }
      ]
     },
@@ -24637,7 +26481,7 @@
        "x-undefined": true
       },
       {
-       "$ref": "#/defs/Record<string, string[]>#45255"
+       "$ref": "#/defs/Record<string, string[]>#63163"
       }
      ]
     },
@@ -24833,7 +26677,7 @@
    },
    "required": []
   },
-  "Record<string, \"ai\" | \"cloud\" | \"code\" | \"database\" | \"server\" | \"terminal\">#45249": {
+  "Record<string, \"ai\" | \"cloud\" | \"code\" | \"database\" | \"server\" | \"terminal\">#268278": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -24860,7 +26704,7 @@
     ]
    }
   },
-  "DraftStarterRef#45166": {
+  "DraftStarterRef#268196": {
    "type": "object",
    "properties": {
     "type": {
@@ -24882,7 +26726,7 @@
     "name"
    ]
   },
-  "ModelRef#66144": {
+  "ModelRef#287933": {
    "type": "object",
    "properties": {
     "providerID": {
@@ -24897,7 +26741,7 @@
     "modelID"
    ]
   },
-  "Record<string, string | null>#45257": {
+  "Record<string, string | null>#63277": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -24912,7 +26756,7 @@
     ]
    }
   },
-  "ManagedRemoteTunnelPreset#54733": {
+  "ManagedRemoteTunnelPreset#277041": {
    "type": "object",
    "properties": {
     "id": {
@@ -24931,7 +26775,7 @@
     "hostname"
    ]
   },
-  "NotificationTemplates#70263": {
+  "NotificationTemplates#63301": {
    "type": "object",
    "properties": {
     "completion": {
@@ -25034,7 +26878,7 @@
     "waitingOnYou"
    ]
   },
-  "Record<string, \"ask\" | \"auto\" | \"safety\" | boolean>#43091": {
+  "Record<string, \"ask\" | \"auto\" | \"safety\" | boolean>#266197": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -25055,7 +26899,7 @@
     ]
    }
   },
-  "ProjectEntry#38782": {
+  "ProjectEntry#63829": {
    "type": "object",
    "properties": {
     "id": {
@@ -25063,6 +26907,16 @@
     },
     "path": {
      "type": "string"
+    },
+    "membershipVersion": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "type": "number"
+      }
+     ]
     },
     "label": {
      "anyOf": [
@@ -25228,7 +27082,7 @@
     "path"
    ]
   },
-  "Record<string, string[]>#45255": {
+  "Record<string, string[]>#63163": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -25239,7 +27093,50 @@
     }
    }
   },
-  "SidebarPinList#56750": {
+  "SelectionQuickReply#268330": {
+   "type": "object",
+   "properties": {
+    "icon": {
+     "anyOf": [
+      {
+       "const": "book-open"
+      },
+      {
+       "const": "bug"
+      },
+      {
+       "const": "check"
+      },
+      {
+       "const": "fire"
+      },
+      {
+       "const": "lightbulb"
+      },
+      {
+       "const": "question-mark"
+      },
+      {
+       "const": "search"
+      },
+      {
+       "const": "sparkling"
+      },
+      {
+       "const": "thumb-up"
+      }
+     ]
+    },
+    "prompt": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "icon",
+    "prompt"
+   ]
+  },
+  "SidebarPinList#279027": {
    "type": "object",
    "properties": {
     "id": {
@@ -25254,7 +27151,7 @@
     "name"
    ]
   },
-  "CustomSidebarSection#56746": {
+  "CustomSidebarSection#279023": {
    "type": "object",
    "properties": {
     "kind": {
@@ -25277,7 +27174,7 @@
      ]
     },
     "filter": {
-     "$ref": "#/defs/SidebarSectionFilter#75026"
+     "$ref": "#/defs/SidebarSectionFilter#310213"
     },
     "claims": {
      "type": "boolean"
@@ -25296,7 +27193,158 @@
     "hideWhenEmpty"
    ]
   },
-  "SidebarSectionFilter#75026": {
+  "SidebarSectionFilter#310213": {
+   "type": "object",
+   "properties": {
+    "exclude": {
+     "anyOf": [
+      {
+       "x-undefined": true
+      },
+      {
+       "$ref": "#/defs/SidebarSectionFilterValues#310224"
+      }
+     ]
+    },
+    "states": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "const": "failed"
+       },
+       {
+        "const": "looks-done"
+       },
+       {
+        "const": "needs-answer"
+       },
+       {
+        "const": "running"
+       },
+       {
+        "const": "unread"
+       }
+      ]
+     }
+    },
+    "work": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "const": "done"
+       },
+       {
+        "const": "in-work"
+       }
+      ]
+     }
+    },
+    "pins": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "kinds": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "const": "lead"
+       },
+       {
+        "const": "run"
+       },
+       {
+        "const": "scheduled"
+       },
+       {
+        "const": "session"
+       },
+       {
+        "const": "space"
+       },
+       {
+        "const": "worktree"
+       }
+      ]
+     }
+    },
+    "links": {
+     "type": "array",
+     "items": {
+      "anyOf": [
+       {
+        "const": "goal"
+       },
+       {
+        "const": "issue"
+       },
+       {
+        "const": "plan"
+       },
+       {
+        "const": "pr"
+       },
+       {
+        "const": "tracker"
+       }
+      ]
+     }
+    },
+    "projectIds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "folders": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "activity": {
+     "anyOf": [
+      {
+       "const": "any"
+      },
+      {
+       "const": "stalled"
+      },
+      {
+       "const": "today"
+      },
+      {
+       "const": "two-days"
+      },
+      {
+       "const": "week"
+      }
+     ]
+    },
+    "text": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "states",
+    "work",
+    "pins",
+    "kinds",
+    "links",
+    "projectIds",
+    "folders",
+    "activity",
+    "text"
+   ]
+  },
+  "SidebarSectionFilterValues#310224": {
    "type": "object",
    "properties": {
     "states": {
@@ -25437,7 +27485,7 @@
     "text"
    ]
   },
-  "SkillCatalogConfig#41475": {
+  "SkillCatalogConfig#264947": {
    "type": "object",
    "properties": {
     "id": {
@@ -25476,7 +27524,7 @@
     "source"
    ]
   },
-  "UsageModelGroups#72134": {
+  "UsageModelGroups#63634": {
    "type": "object",
    "properties": {},
    "required": [],
@@ -25543,7 +27591,7 @@
     "required": []
    }
   },
-  "OpenChamberProjectAction#290077": {
+  "OpenChamberProjectAction#297773": {
    "type": "object",
    "properties": {
     "id": {

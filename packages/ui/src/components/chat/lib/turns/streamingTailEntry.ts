@@ -1,4 +1,5 @@
 import type { Part } from '@/lib/opencode/model';
+import { isLeadProjection } from '@/lib/leadConversation';
 import { isSessionNoticePart, sessionNoticePlacement } from '@/lib/opencode/session-notices';
 
 import { getNormalizedMessageForDisplay } from '../messageDisplayNormalization';
@@ -34,7 +35,7 @@ const withLiveParts = (
     livePartsByMessageId: Readonly<Record<string, Part[]>>,
 ): ChatMessageEntry => {
     const liveParts = livePartsByMessageId[message.info.id];
-    if (!liveParts || liveParts.length === 0 || message.parts === liveParts) {
+    if (!liveParts || liveParts.length === 0 || message.parts === liveParts || isLeadProjection(message.info)) {
         return message;
     }
 

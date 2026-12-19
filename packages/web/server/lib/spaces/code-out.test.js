@@ -821,14 +821,40 @@ describe('applyAsChanges after round four', () => {
 
   it('says so when a file the user keeps out of git is in the way, and still closes the route', async () => {
     const host = createTestHost();
-    const { repo, g } = await hostResult(host, { edit: (scratch) => fs.writeFileSync(path.join(scratch, 'generated.txt'), 'from the space\n') });
-    fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'generated.txt\n');
-    fs.writeFileSync(path.join(repo, 'generated.txt'), 'the user\'s own\n');
+    const { repo, g } = await hostResult(host, { edit: (scratch) => fs.writeFileSync(path.join(scratch, 'generated[1].txt'), 'from the space\n') });
+    fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'generated*.txt\n');
+    fs.writeFileSync(path.join(repo, 'generated[1].txt'), 'the user\'s own\n');
+    fs.writeFileSync(path.join(repo, 'generated1.txt'), 'tracked\n');
+    g(['add', '-f', 'generated1.txt']);
     const failure = await host.codeOut().applyAsChanges({ repository: repo, spaceId: SPACE_ID }).catch((error) => error);
-    expect(failure).toMatchObject({ code: 'changes_do_not_apply', details: { ignoredInTheWay: { count: 1, paths: ['generated.txt'] } } });
-    expect(failure.message).toMatch(/^Your project already has generated.txt, which git ignores here, and the work of the space adds a file of the same name, so nothing was changed\./);
-    expect(fs.readFileSync(path.join(repo, 'generated.txt'), 'utf8')).toBe('the user\'s own\n');
+    expect(failure).toMatchObject({ code: 'changes_do_not_apply', details: { ignoredInTheWay: { count: 1, paths: ['generated[1].txt'] } } });
+    expect(failure.message).toMatch(/^Your project already has generated\[1\]\.txt, which git ignores here, and the work of the space adds a file of the same name, so nothing was changed\./);
+    expect(fs.readFileSync(path.join(repo, 'generated[1].txt'), 'utf8')).toBe('the user\'s own\n');
     expect(g(['for-each-ref', CLOSED])).not.toBe('');
+  });
+
+  it('names a file in the way that a rule only the index holds ignores', async () => {
+    const host = createTestHost();
+    const { repo, g } = await hostResult(host, {
+      prepare: ({ repo: bait, g: b }) => {
+        fs.mkdirSync(path.join(bait, 'out/hidden'), { recursive: true });
+        fs.writeFileSync(path.join(bait, 'out/.gitignore'), 'hidden/\n');
+        fs.writeFileSync(path.join(bait, 'out/hidden/file1.env'), 'tracked\n');
+        b(['add', '-f', 'out']);
+        b(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'out']);
+      },
+      edit: (scratch, s) => {
+        fs.writeFileSync(path.join(scratch, 'out/hidden/file[1].env'), 'from the space\n');
+        s(['add', '-f', 'out/hidden/file[1].env']);
+      },
+    });
+    g(['sparse-checkout', 'set', '--no-cone', '/*', '!/out/']);
+    fs.mkdirSync(path.join(repo, 'out/hidden'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'out/hidden/file1.env'), 'tracked\n');
+    fs.writeFileSync(path.join(repo, 'out/hidden/file[1].env'), 'the user\'s own\n');
+    const failure = await host.codeOut().applyAsChanges({ repository: repo, spaceId: SPACE_ID }).catch((error) => error);
+    expect(failure).toMatchObject({ code: 'changes_do_not_apply', details: { ignoredInTheWay: { count: 1, paths: ['out/hidden/file[1].env'] } } });
+    expect(fs.readFileSync(path.join(repo, 'out/hidden/file[1].env'), 'utf8')).toBe('the user\'s own\n');
   });
 
   describe('an apply the host did not live to record', () => {
@@ -3487,6 +3513,20 @@ describe.skipIf(WIN)('bringCodeOut from a local stand-in for a space', () => {
       nestedRepositories: { count: 1, paths: ['made-by-the-agent'] },
       conflicted: { count: 1, paths: ['README.md'] },
     });
+  });
+
+  // Git quotes a name with a character outside ASCII in the patch and puts a tab
+  // after a name with a space; a line of content that reads like a file header,
+  // also after a bare carriage return, names no file.
+  it('reports conflict markers in a file whose name git quotes or follows with a tab by its real name', async () => {
+    const host = createTestHost();
+    const space = await spaceWithCode(host);
+    const markers = '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n';
+    space.write('crème brûlée.md', `++ "b/decoy.md"\n${markers}`);
+    space.write('two words.md', `++ b/decoy.md\nx\rdiff --git a/decoy.md b/decoy.md\r+++ b/decoy.md\n${markers}`);
+    await space.out();
+    const applied = await space.codeOut.applyAsChanges({ repository: space.repo, spaceId: SPACE_ID });
+    expect(applied.conflicted).toEqual({ count: 2, paths: ['crème brûlée.md', 'two words.md'] });
   });
 
   it.each([

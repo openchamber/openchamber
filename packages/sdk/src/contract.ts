@@ -3,11 +3,20 @@ import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-vers
 import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSnapshotResultPayload } from './file-editor.ts';
 import type { GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
 import type { GuestModelPickerFeatures, GuestPickModelMessage, PickModelResult } from './model-picker.ts';
+import type { GuestNotifyFeatures, GuestNotifyMessage, GuestNotifyResult } from './notify.ts';
+import type {
+  GuestOpenCodePluginOptionsFeatures,
+  GuestOpenCodePluginOptionsMessage,
+  HostOpenCodePluginOptionsMessage,
+  OpenCodePluginOptionsResult,
+} from './opencode-plugin.ts';
 import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
+import type { GuestPageDirtyFeatures, GuestPageDirtyMessage } from './page-dirty.ts';
 import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
 import type { GuestKnowledgeMessage, GuestKnowledgeResult, HostKnowledgeMessage } from './knowledge.ts';
+import type { GuestWorkflowMessage, GuestWorkflowRunsSnapshot, HostWorkflowRunsMessage } from './workflows.ts';
 import type { SessionSnapshot, GuestProjectIcon, GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
 import type { Envelope, GuestCall } from './wire.ts';
 export type { GuestCall } from './wire.ts';
@@ -166,7 +175,7 @@ export type LateGenerateResult = { request: GenerateRequest } & (
 
 export type HostResultPayload =
   | GuestStorageResult
-  | GuestWorkspaceSnapshot | GuestProjectIcon | GuestKnowledgeResult
+  | GuestWorkspaceSnapshot | GuestProjectIcon | GuestKnowledgeResult | GuestWorkflowRunsSnapshot
   | GuestShellOutputResult
   | GuestShellStopResult
   | GuestServiceResult
@@ -180,7 +189,9 @@ export type HostResultPayload =
   | GenerateResult
   | MicrophoneOpenResult
   | PickModelResult
-  | GuestTrackerResult;
+  | OpenCodePluginOptionsResult
+  | GuestTrackerResult
+  | GuestNotifyResult;
 
 export const isStartSessionResult = (
   value: HostResultPayload | undefined,
@@ -206,7 +217,7 @@ export type HostReadyContext = {
   item: GuestItem | null;
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
-  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & Partial<Record<
+  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & GuestNotifyFeatures & GuestOpenCodePluginOptionsFeatures & GuestPageDirtyFeatures & Partial<Record<
     'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor' | 'serviceBytes' | 'urlSchemes', true
   >>;
   device?: HostDevice;
@@ -344,6 +355,7 @@ export const HOST_REQUEST_ERROR_CODES = [
   'DENIED',
   'NO_MODEL',
   'MODEL_FAILED',
+  'TOO_MANY_NOTIFICATIONS',
   'UNSUPPORTED',
 ] as const;
 
@@ -503,7 +515,7 @@ export type HostMicrophoneEndedMessage = Envelope & { type: 'microphone-ended'; 
 export type HostMessage =
   | (Envelope & { type: 'workspace'; payload: GuestWorkspaceUpdate })
   | HostShellsMessage
-  | HostKnowledgeMessage
+  | HostKnowledgeMessage | HostWorkflowRunsMessage
   | HostMicrophoneAudioMessage
   | HostMicrophoneEndedMessage
   | HostReadyMessage
@@ -511,6 +523,7 @@ export type HostMessage =
   | HostSessionMessage
   | HostConnectionMessage
   | HostSettingsMessage
+  | HostOpenCodePluginOptionsMessage
   | HostSessionLifecycleMessage
   | HostItemMessage
   | HostServiceEventMessage
@@ -576,14 +589,16 @@ export type GuestMessage =
   | GuestShellsUnsubscribeMessage
   | GuestShellOutputMessage
   | GuestShellStopMessage
-  | GuestKnowledgeMessage
+  | GuestKnowledgeMessage | GuestWorkflowMessage
   | GuestMicrophoneOpenMessage
   | GuestMicrophoneCloseMessage
   | GuestPickModelMessage
+  | GuestOpenCodePluginOptionsMessage
   | GuestCall<'storage', GuestStorageRequest>
   | GuestCall<'open-session', { sessionId: string; messageId?: string }>
   | GuestHelloMessage
   | GuestToastMessage
+  | GuestNotifyMessage
   | GuestOpenUrlMessage
   | GuestOpenSurfaceMessage
   | GuestBlockAnswerMessage
@@ -618,6 +633,7 @@ export type GuestMessage =
   | GuestFileChangeMessage
   | GuestFileSaveMessage
   | GuestFileUnsupportedMessage
+  | GuestPageDirtyMessage
   | GuestGenerateLateListenMessage
   | GuestTrackerMessage;
 
@@ -652,8 +668,8 @@ export const isGenerateResult = (
 ): value is GenerateResult => Boolean(value && 'text' in value && String(value.text) === value.text && !('status' in value));
 
 const HOST_PUSH_TYPES: ReadonlySet<string> = new Set([
-  'workspace', 'shells', 'knowledge',
-  'ready', 'directory', 'session', 'connection', 'settings', 'session-lifecycle', 'item', 'resolve', 'action', 'service-event',
+  'workspace', 'shells', 'knowledge', 'workflow-runs',
+  'ready', 'directory', 'session', 'connection', 'settings', 'opencode-plugin-options', 'session-lifecycle', 'item', 'resolve', 'action', 'service-event',
   'status-control-event', 'popover-closed',
   'file-open', 'file-snapshot', 'file-saved',
   'generate-late',

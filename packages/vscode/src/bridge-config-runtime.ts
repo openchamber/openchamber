@@ -30,7 +30,6 @@ import {
   getSkillSources,
   createSkill,
   updateSkill,
-  deleteSkill,
   renameSkill,
   type SkillScope,
   type DiscoveredSkill,
@@ -76,7 +75,8 @@ import { magicPromptRequestSchema, type MagicPromptHttpResponse, type MagicPromp
 import type { BridgeContext, BridgeResponse } from './bridge';
 import type { readSettingsForBridge } from './bridge-settings-runtime';
 import { normalizeWindowsDriveLetter } from './pathUtils';
-import { appendInstalledSources, removeInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
+import { appendInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
+import { deleteBridgeSkill } from './bridge-skill-deletion';
 import { buildSkillsListResponse } from './skills-list-response';
 
 type BridgeMessageInput = {
@@ -124,7 +124,7 @@ const parseSkillsCatalogSources = (settings: Record<string, unknown>): SkillsCat
       const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
       const label = typeof candidate.label === 'string' ? candidate.label.trim() : '';
       const source = typeof candidate.source === 'string' ? candidate.source.trim() : '';
-      const subpath = typeof candidate.subpath === 'string' ? candidate.subpath.trim() : '';
+      const subpath = typeof candidate.subpath === 'string' ? candidate.subpath : '';
       if (!id || !label || !source) return null;
       const normalized: SkillsCatalogSourceConfig = {
         id,
@@ -746,18 +746,7 @@ export async function handleConfigBridgeMessage(
       }
 
       if (normalizedMethod === 'DELETE') {
-        deleteSkill(skillName, workingDirectory);
-        try {
-          removeInstalledSources(skillName);
-        } catch (error) {
-          console.error('Failed to forget skill install provenance:', error);
-        }
-        return {
-          id,
-          type,
-          success: true,
-          data: buildAppliedResponse(`Skill ${skillName} deleted successfully.`),
-        };
+        return { id, type, ...deleteBridgeSkill(payload, workingDirectory) };
       }
 
       return { id, type, success: false, error: `Unsupported method: ${normalizedMethod}` };
@@ -821,7 +810,10 @@ export async function handleConfigBridgeMessage(
         const sourceId = z.string().trim().min(1).safeParse(body.sourceId).data;
         if (installedAny && sourceId) {
           try {
-            appendInstalledSources(installed.map((entry) => ({ ...entry, sourceId, sourceRef: String(body.source || '') })));
+            appendInstalledSources(installed.map((entry) => ({
+              ...entry, sourceId, sourceRef: String(body.source || ''),
+              directory: entry.scope === 'project' ? workingDirectory : undefined,
+            })));
           } catch (error) {
             console.error('Failed to record skill install provenance:', error);
           }

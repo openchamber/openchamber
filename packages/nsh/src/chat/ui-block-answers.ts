@@ -3,12 +3,11 @@ import type { Accessor } from "nsh";
 
 import {
   stableReplyInputId,
-  UI_BLOCK_ANSWER_METADATA_KEY,
-  uiBlockAnswerRecord,
   type UiBlockReplyAnswerData,
 } from "@/components/chat/uiBlocks/answer";
 import { opencodeClient } from "@/lib/opencode/client";
 import { ascendingId } from "@/lib/opencode/ids";
+import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord } from "@/lib/uiBlockReply";
 import { waitForPendingRevert } from "@/sync/session-actions";
 
 import { getRuntimeKey } from "../state/runtime-switch";

@@ -4,13 +4,14 @@ import { SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/Settin
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { machineGuestChatPermissions, setMachineGuestChatPermission } from '@/lib/guests/machine-client';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import { removeMachine, retryMachine, updateMachine, type Machine } from '@/lib/locations/nodes-api';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { locationOf, machinePathOf } from '@/lib/locations/location';
@@ -73,7 +74,21 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   const [busy, setBusy] = React.useState(false);
   const [name, setName] = React.useState('');
   const [slotCount, setSlotCount] = React.useState(1);
+  const menuRead = React.useRef(0);
+  const [chatPermissions, setChatPermissions] = React.useState<Awaited<ReturnType<typeof machineGuestChatPermissions>>>({});
   const hub = machine?.linked ? machine : null;
+  const hubId = listedOnOtherServer === undefined ? hub?.id : null;
+  const onMenuOpen = (open: boolean) => {
+    const read = ++menuRead.current;
+    setChatPermissions({});
+    if (!open || !hubId) return;
+    const runtime = getRuntimeKey();
+    void machineGuestChatPermissions(hubId).then((permissions) => {
+      if (read === menuRead.current && getRuntimeKey() === runtime) setChatPermissions(permissions);
+    }, () => {
+      if (read === menuRead.current && getRuntimeKey() === runtime) toast.error(t('settings.machines.requestFailed'));
+    });
+  };
   const node = useNodesStore((state) => hub ? state.nodes.get(hub.id) : undefined);
   const registeredProjects = useProjectsStore((state) => state.projects);
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
@@ -93,6 +108,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   }, [localProjects, node?.projects]);
   const fromAccount = machine?.source === 'account';
   const hasWindow = controls.length > 0;
+  const currentWindow = controls.find((entry) => entry.isCurrent);
   const primary = listedOnOtherServer === undefined ? controls[0] : undefined;
   const displayName = machine?.name ?? primary?.label ?? '';
   const direct = machine?.routes.find((route) => route.kind === 'direct');
@@ -114,10 +130,12 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   ]);
   const linkedProjectPaths = new Set([...checkoutByDirectory.keys()].map((directory) => normalizePath(machinePathOf(directory))));
   const needsUpdate = machine !== null && !hub && machine.reach === 'needs_update';
-  const reach = hub || !primary?.status ? machine?.reach ?? 'checking' : primary.status.reach;
-  const reachText = hub || !primary?.status ? t(`settings.machines.reach.${reach}`) : primary.status.text;
+  const selfConnectionStatus = !hub && machine?.errorCode === 'own_server' ? currentWindow?.status : null;
+  const windowStatus = selfConnectionStatus ?? (hub ? null : primary?.status);
+  const reach = windowStatus?.reach ?? machine?.reach ?? 'checking';
+  const reachText = windowStatus?.text ?? t(`settings.machines.reach.${reach}`);
   const sshNotConnected = machine?.errorCode === 'ssh_not_connected';
-  const error = online || sshNotConnected || notice !== null || (machine && !hub && primary) ? null
+  const error = online || sshNotConnected || notice !== null || selfConnectionStatus || (machine && !hub && primary) ? null
     : machineErrorText(t, machine?.errorCode, machine?.error ?? null);
   const satelliteSummary = hub ? satelliteSummaryOf(hub.satellite, Date.now()) : null;
   const expandable = hub !== null && (hub.projects !== null || hub.satellite.length > 0 || online);
@@ -209,7 +227,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
             <span dir="auto" className="truncate typography-ui-label font-medium" title={displayName}>{displayName}</span>
             <span className={cn('size-1.5 shrink-0 rounded-full', reachDot[reach])} title={reachText} role="img" aria-label={reachText} />
-            {controls.some((entry) => entry.isCurrent) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.current')}</span>}
+            {currentWindow && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.current')}</span>}
             {controls.some((entry) => entry.isDefault) && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.default')}</span>}
             {satelliteSummary && (
               <span className={cn('shrink-0 rounded-full px-1.5 py-0.5 typography-micro font-medium', satelliteTone[satelliteSummary])}>
@@ -237,7 +255,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
         </div>
         {accountLink && <AccountMachineConnect {...accountLink} />}
         {hub && <MachineUpdateAction machine={hub} variant="row" className="mt-0.5" onMachineChange={(next) => onChange(hub.id, () => next)} />}
-        <DropdownMenu>
+        <DropdownMenu onOpenChange={onMenuOpen}>
           <DropdownMenuTrigger asChild>
             <Button type="button" size={isMobile ? 'icon' : 'xs'} variant="ghost" className="-me-1.5 shrink-0" disabled={busy} aria-label={t('settings.machines.actions', { name: displayName })}>
               <Icon name="more" className="size-4" />
@@ -245,7 +263,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {firstCheckout ? (
-              <DropdownMenuItem onClick={() => revealMachineCheckout(firstCheckout[1].id)}>{openLabel}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => revealMachineCheckout(firstCheckout[1], firstCheckout[0])}>{openLabel}</DropdownMenuItem>
             ) : canOfferAddProject && (
               localProjects.length <= 1 ? (
                 <DropdownMenuItem disabled={localProjects.length === 0} onClick={() => { if (localProjects[0]) addProject(localProjects[0]); }}>{addLabel}</DropdownMenuItem>
@@ -281,6 +299,20 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             {machine && <DropdownMenuItem onClick={() => { setName(displayName); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>}
             {hub && (
               <DropdownMenuCheckboxItem
+                checked={hub.agents}
+                onCheckedChange={(agents) => void run(async () => {
+                  await updateMachine(hub.id, { agents });
+                  return (previous) => previous && { ...previous, agents };
+                })}
+              >
+                <span>
+                  <span className="block">{t('settings.machines.agents')}</span>
+                  <span className="block max-w-48 typography-meta text-muted-foreground">{t('settings.machines.agentsInfo')}</span>
+                </span>
+              </DropdownMenuCheckboxItem>
+            )}
+            {hub && (
+              <DropdownMenuCheckboxItem
                 checked={hub.auto}
                 onCheckedChange={(auto) => void run(async () => {
                   await updateMachine(hub.id, { auto });
@@ -295,6 +327,22 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             )}
             {hub && (
               <DropdownMenuItem disabled={!online || !hub.slots} onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
+            )}
+            {hubId && Object.keys(chatPermissions).length > 0 && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>{t('chat.modelControls.permissions')}</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  {Object.entries(chatPermissions).map(([id, { allowed }]) => (
+                    <DropdownMenuItem key={id} onClick={() => {
+                      void setMachineGuestChatPermission(hubId, id, null).then((saved) => {
+                        if (!saved) toast.error(t('settings.machines.requestFailed'));
+                      }, () => toast.error(t('settings.machines.requestFailed')));
+                    }}>
+                      {id} · {t(allowed ? 'settings.common.permission.allow' : 'settings.common.permission.deny')} · {t('settings.common.actions.reset')}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
             )}
             {machine && !online && (
               <DropdownMenuItem onClick={retry}>{t('settings.machines.retry')}</DropdownMenuItem>
@@ -341,7 +389,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
               key={directory}
               type="button"
               className="oc-tile-inset inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 typography-meta text-foreground hover:text-foreground/80"
-              onClick={() => revealMachineCheckout(project.id)}
+              onClick={() => revealMachineCheckout(project, directory)}
             >
               <Icon name="folder" className="size-3.5 shrink-0 text-muted-foreground" />
               <span dir="auto" className="truncate">{getProjectLabel(project, null)}</span>

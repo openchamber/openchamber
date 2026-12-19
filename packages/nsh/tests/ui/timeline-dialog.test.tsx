@@ -108,7 +108,7 @@ describe("TimelineDialog", () => {
     const id = "timeline-dialog-narrow";
     expect(app.count(selector(`${id}-description`))).toBe(0);
     expect(app.count(selector(`${id}-help-jump`))).toBe(0);
-    expectButton(app, `${id}-row-first-revert`, "Revert from here");
+    expectButton(app, `${id}-row-first-revert`, "Rewind conversation and files");
     expectButton(app, `${id}-row-first-fork`, "Fork from here");
   });
 
@@ -151,7 +151,7 @@ describe("TimelineDialog", () => {
           expect(app.accessibility(selector(`${from}-row-first`))?.selected).toBe(true);
           break;
         case "timeline-dialog-tooltip":
-          expect(app.texts()).toContain("Revert from here");
+          expect(app.texts()).toContain("Rewind conversation and files");
           break;
         case "timeline-dialog-forking":
           expect(app.accessibility(selector(`${from}-row-first-fork`))?.disabled).toBe(true);
@@ -185,7 +185,7 @@ describe("TimelineDialog", () => {
     expectButton(app, `${id}-latest`, "Latest");
     expectButton(app, `${id}-row-first`, "Review the release notes");
     await app.hover(selector(`${id}-row-first`));
-    expectButton(app, `${id}-row-first-revert`, "Revert from here");
+    expectButton(app, `${id}-row-first-revert`, "Rewind conversation and files");
     expectButton(app, `${id}-row-first-fork`, "Fork from here");
   });
 });

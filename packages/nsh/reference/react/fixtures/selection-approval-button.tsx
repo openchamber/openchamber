@@ -3,11 +3,10 @@ import * as React from "react";
 import { ChatColumnActionsContext } from "@/components/chat/chatColumnSession";
 import { MobileCommentComposerContext } from "@/components/chat/composer/comment/MobileCommentComposerContext";
 import { createMobileCommentDraftController } from "@/components/chat/composer/comment/mobileCommentDraft";
-import { SelectionApprovalButton } from "@/components/chat/message/SelectionApprovalButton";
+import { SelectionQuickReplyButton } from "@/components/chat/message/SelectionQuickReplyButton";
 import { I18nProvider, useI18nStore } from "@/lib/i18n";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
-import { useUIStore } from "@/stores/useUIStore";
 
 import {
   APPROVAL_DIRECTORY,
@@ -20,7 +19,7 @@ import { PortalsInFixture } from "./portals";
 import { Tag } from "./tag";
 
 function ApprovalExample({ state, markTooltip }: { state: SelectionApprovalButtonState; markTooltip: (id: string) => void }) {
-  const { id, width, direction, mobile, sessionKey, selection, approvalText, failure } = state;
+  const { id, width, direction, mobile, sessionKey, selection, reply, failure } = state;
   const [done, setDone] = React.useState(false);
   const currentSelection = React.useRef(selection);
   const frame = React.useRef<HTMLDivElement>(null);
@@ -56,12 +55,11 @@ function ApprovalExample({ state, markTooltip }: { state: SelectionApprovalButto
         <MobileCommentComposerContext.Provider value={controller}>
           {done ? null : (
             <Tag id={id}>
-              <SelectionApprovalButton
+              <SelectionQuickReplyButton
                 mobile={mobile}
-                getSelection={() => {
-                  useUIStore.setState({ selectionApprovalText: approvalText });
-                  return currentSelection.current;
-                }}
+                reply={reply}
+                labeled
+                getSelection={() => currentSelection.current}
                 onSuccess={() => {
                   currentSelection.current = null;
                   setDone(true);

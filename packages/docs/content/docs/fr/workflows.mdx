@@ -15,7 +15,7 @@ Les workflows conviennent au travail fait de nombreux morceaux semblables, comme
 
 L'outil de workflows est désactivé par défaut. Ouvrez le panneau **Workflows** de la barre latérale droite et choisissez **Activer les workflows**, ou ouvrez **Paramètres → Général → Outils OpenChamber** et activez **Outil de workflows**. Les sessions en cours le reçoivent à leur prochain tour ; le désactiver retire l'outil et les instructions qui le concernent de toutes les sessions, et le panneau Workflows ne propose plus alors que de le réactiver. Les exécutions existantes reviennent quand vous le réactivez.
 
-Les workflows fonctionnent automatiquement avec le serveur OpenCode géré par OpenChamber, et fonctionnent aussi sur un serveur OpenCode local externe ou partagé une fois que vous avez enregistré le plugin OpenChamber dans votre configuration globale OpenCode depuis **Paramètres → Général → Serveur OpenCode** (voir [Serveur OpenCode](/fr/opencode-server/#activer-les-outils-openchamber-sur-un-serveur-local-externe)). Ils ne sont pas disponibles sur un serveur OpenCode distant ni dans l'extension VS Code.
+Les workflows fonctionnent automatiquement avec le serveur OpenCode géré par OpenChamber, et fonctionnent aussi sur un serveur OpenCode local externe ou partagé une fois que vous avez enregistré le plugin OpenChamber dans votre configuration globale OpenCode depuis **Paramètres → Général → Serveur OpenCode** (voir [Serveur OpenCode](/fr/opencode-server/#comment-openchamber-trouve-un-serveur)). Ils ne sont pas disponibles sur un serveur OpenCode distant ni dans l'extension VS Code.
 
 ## Créer un workflow
 
@@ -88,7 +88,7 @@ Sous **Outil de workflows**, **Lancer les exécutions sans mon accord** décide 
 
 Une exécution qui démarre aussitôt apparaît en cours sur sa carte, sans bouton **Lancer le workflow**, et vous pouvez toujours l'arrêter avec **Arrêter**. C'est fait pour un travail convenu que vous laissez ensuite avancer seul : par exemple, vous demandez à l'agent d'essayer quelques modèles sur un petit pilote puis de lancer tout le travail avec le meilleur, et il peut lancer cette exécution pendant votre absence.
 
-Une session ordinaire propose toujours le plan et les modèles dans le chat avant de lancer une exécution ; le réglage ne fait que sauter le clic. Un lead mène son travail seul, donc avec **Pour les leads** il peut lancer une exécution sans demander d'abord. Le serveur lit le réglage à chaque exécution : revenez à **Non**, et chaque exécution vous attend de nouveau. Les limites ci-dessous restent les mêmes.
+Convenez d’abord avec l’agent ou le lead du plan et du modèle de chaque phase. Seul le clic de confirmation disparaît. Avec **Non**, chaque exécution attend de nouveau votre accord. Les limites ci-dessous restent les mêmes.
 
 ## Modèles et coût
 
@@ -99,6 +99,15 @@ Au plus 8 agents travaillent en même temps, et une exécution lance au plus 200
 ## Exécuter des agents sur d'autres machines
 
 [Ajoutez la machine](/fr/remote-instances/) et [préparez le projet](/fr/projects-on-machines/). Utilisez `agent(prompt, { target: { kind: 'node', node: 'studio' } })` avec le nom affiché dans **Machines**. Avec `target: { kind: 'auto' }`, OpenChamber choisit la machine admissible ayant le plus de places libres. Cet ordinateur peut être choisi. C’est la **Sélection automatique de machine**.
+
+```js
+const readme = await agent('Summarize README.md.', {
+  target: { kind: 'node', node: 'studio' },
+})
+const license = await agent('Summarize LICENSE.', {
+  target: { kind: 'auto' },
+})
+```
 
 Indiquez les chemins par rapport au projet. **Progression** affiche où l'agent a travaillé. Omettez `target` avec `forkFrom` : l'agent dérivé s'exécute sur la même machine que l'original.
 
@@ -174,7 +183,7 @@ La page affiche alors chaque déclencheur avec la prochaine heure planifiée, et
 - Une exécution déclenchée n'appartient à aucune session. Elle se trouve dans l'historique du panneau, sous son workflow ; sa ligne indique comment elle a démarré (selon sa planification, sur un événement, depuis un webhook). Son rapport ne va dans aucun chat, et aucune notification n'arrive à la fin ; lisez son résultat et son journal dans le panneau.
 - Ses agents démarrent avec le modèle et l'agent par défaut du projet, sauf si le script en indique d'autres. Ils n'apparaissent pas dans la barre latérale des sessions ; ouvrez-les depuis l'exécution.
 - Ses questions attendent sur l'exécution dans le panneau Workflows et dans **Besoin de vous**.
-- L'app de bureau sous macOS, Windows et dans les builds Linux `.deb` et `.rpm` garde son serveur actif après que vous l'avez quittée (voir [Installation](/fr/install/)), donc les planifications et les événements lancent des exécutions même fenêtre fermée. Ailleurs, les déclencheurs ne se produisent que pendant que le serveur OpenChamber tourne.
+- L'app de bureau sous macOS, Windows et dans les builds Linux `.deb` et `.rpm` garde son serveur actif après que vous l'avez quittée (voir [Installation](/fr/install/#quand-vous-quittez)), donc les planifications et les événements lancent des exécutions même fenêtre fermée. Ailleurs, les déclencheurs ne se produisent que pendant que le serveur OpenChamber tourne.
 
 ## Démarrer depuis un webhook
 

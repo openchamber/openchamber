@@ -35,6 +35,7 @@ interface ProjectContextEntry {
   sharedPlansError: string | null;
   notesTodosStore: ProjectNotesTodosStore | null;
   loaded: boolean;
+  plansLoaded: boolean;
   loading: boolean;
   error: string | null;
 }
@@ -80,6 +81,7 @@ export const EMPTY_PROJECT_CONTEXT_ENTRY: ProjectContextEntry = {
   sharedPlansError: null,
   notesTodosStore: null,
   loaded: false,
+  plansLoaded: false,
   loading: false,
   error: null,
 };
@@ -127,13 +129,14 @@ export const useProjectContextStore = create<ProjectContextStore>((set, get) => 
     get().entries[projectId] ?? EMPTY_PROJECT_CONTEXT_ENTRY
   );
 
-  const plansOf = (projectId: string, context: ProjectContextData, movedPlanId?: string): Pick<ProjectContextEntry, 'plans' | 'sharedPlansDir' | 'sharedPlansError'> => {
-    if (!context.sharedPlansError) return { plans: context.plans, sharedPlansDir: context.sharedPlansDir, sharedPlansError: null };
+  const plansOf = (projectId: string, context: ProjectContextData, movedPlanId?: string): Pick<ProjectContextEntry, 'plans' | 'sharedPlansDir' | 'sharedPlansError' | 'plansLoaded'> => {
+    if (!context.sharedPlansError) return { plans: context.plans, sharedPlansDir: context.sharedPlansDir, sharedPlansError: null, plansLoaded: true };
     const committed = currentEntry(projectId);
     return {
       plans: [...context.plans, ...committed.plans.filter((plan) => plan.source === 'shared' && plan.id !== movedPlanId)],
       sharedPlansDir: committed.sharedPlansDir,
       sharedPlansError: context.sharedPlansError,
+      plansLoaded: committed.plansLoaded,
     };
   };
 

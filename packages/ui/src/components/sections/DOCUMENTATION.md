@@ -68,6 +68,9 @@ Set up action at the tile's foot; a machine in the account keeps the account
 facts and Remove from your account in its menu, so a settled fact takes no
 space at rest. Connected devices are rows in one tile, set apart by space.
 
+When enrollment refuses a self-link, the current saved window uses its own
+probe for reach. The refusal describes the pairing attempt.
+
 ## Autosave on the OpenCode configuration pages
 
 `agents/`, `commands/`, `skills/`, `mcp/`, `plugins/` and `behavior/` edit files
@@ -171,6 +174,13 @@ refresh, so filling on each run reset a typed name, location and pending files
 back to the draft's `new-skill` in User when a list read landed mid-form.
 
 ## Providers
+
+New custom providers default to Automatic on OpenCode 2.6 and later. The
+selected machine supplies the version. Existing entries without `discovery`
+stay Manual, including the one-shot Find models flow. Automatic reads only
+stored model overrides into the editor: copying the live list into config
+would keep removed gateway models forever. The built-in Bifrost, Kong,
+LiteLLM and Portkey IDs have their own discovery plugins.
 
 Source-control cards whose descriptor carries `auth.login` show its service-owned sign-in hint when that instance has no account. With no PAT method, the instance renders its signed-in user without token, add-account or CLI-switch controls. The service owns sign-in outside the app. Opening that card rechecks status; a failed read keeps the auth store's prior account metadata and reports an error, while only a successful empty result removes the displayed login. The same card is used by the web, desktop and mobile Integrations pages.
 
@@ -1201,6 +1211,7 @@ that deletes the tunnels the page never read.
 
 - Either desktop restart action (the network section's Save + restart, Restart now under a changed app option) writes every pending restart draft together. Invalid network drafts block restart so another section's restart cannot discard them. Restart now appears only under the option that changed, so a section at rest shows no disabled button.
 - The Server section exists only while the desktop server runs as its own process; otherwise Start at login stays in Desktop app. Its status says loading, running since, restarting, not responding or unavailable, and an unanswered status read is "unavailable", never "running".
+- Keep computer awake saves the mode through Electron IPC. The picker shows the new value immediately and restores the previous value if the save fails.
 - The network password is write-only and omitted when unchanged. LAN access requires a valid password draft, and enterprise restrictions remain server-enforced.
 - Global Mini Chat and Quake combos participate in in-app conflict checks. Replacement releases an in-app binding only after the global combo is stored, preserving the working action on failure.
 - Releasing a global combo stores it as unassigned because clearing the setting restores its default and takes the combo back.
@@ -1223,6 +1234,8 @@ that deletes the tunnels the page never read.
 - Retention fields remain editable with automatic cleanup off because manual cleanup uses them too. The In work block never includes archived sessions.
 - Message-search status reads continue beyond an initially settled answer after a switch because the debounced save can start indexing later.
 - Voice keys stay on the server. Dictation cleanup starts off because it sends text to the small-model provider, and without that model the server retains the transcription. Voice pickers share install state and list installed models plus the default; dictation displays the server's choice when no saved model is available.
+- The local voice picker searches the full speaker bank and saves model and speaker IDs. Reopening settings preserves legacy speakers. Supertonic 3 requires accepting the linked OpenRAIL-M terms before each installation. Keep the acceptance control beside its download in Voice settings; playback never prompts for consent.
+- Voice input and Assistant voice share a single model status request. Each card opens its own provider settings and searchable model list. Mobile uses the settings header to return to the cards. Conversation speaks independently of message playback, so both pickers remain available when playback is off. Settings search and direct jumps open the matching screen before locating the control.
 - A custom speech server that lists its voices gets a voice dropdown ending in Custom…; a server without a list keeps the text field. The saved voice changes only when the user picks or types one, so a voice missing from the list shows as Custom… with its value. Typing in the field keeps it in Custom mode until a listed voice is picked, and a list that arrives while the cursor is in the field keeps the field, its text and the focus; the dropdown appears beside it. A failed read names its reason in the line reserved under the field, and a Retry that clears the line hands focus to the voice control. The list is read for a finished address only (on open, when the URL field loses focus, on Enter); whether the stored key goes along is the server's decision (`packages/web/server/lib/tts/DOCUMENTATION.md`). A list longer than 100 voices uses `LongVoicePicker`, with search and rows mounted as it scrolls; its Custom… item stays in view.
 - Usage panels show only their provider's error, so Console budgets survive a failed Go usage read. Balance-only windows omit percentage bars and used captions because they report no usage share.
 - Usage reset times follow one preference: absolute clock times by default, or the time left before the reset when the user picks it under Settings → Usage. The countdown stays on the shared minute ticker and falls back to the clock time once the reset passes.
@@ -1239,7 +1252,7 @@ that deletes the tunnels the page never read.
 - Exact plugin pins update through npm; reinstallable names, ranges, tags and Git targets update through OpenCode. Runtime matching keeps package strings verbatim and resolves relative local paths against their declaring config file.
 - A failed plugin revision outranks a still-active older revision so its failed update remains visible.
 - Failed catalog-list reads disable mutations because an assumed empty list would overwrite other sources. Only identities with their own credential change cloning; System transport uses ordinary Git setup.
-- Catalog skill paths already include their source subpath; prepending it again breaks repository links.
+- Catalog skill paths already include their source subpath. View on GitHub encodes each path segment as listed, including spaces at either end and URL delimiters within names.
 
 ### Isolated spaces and remote connections
 

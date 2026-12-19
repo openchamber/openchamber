@@ -29,6 +29,18 @@ const runtimeCtx = {
 };
 
 describe('settings search', () => {
+  test('finds the desktop activity switch on every Notifications page that has it', () => {
+    for (const [context, expected] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isMobile: true }, true],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const results = buildSettingsSearchResults({ query: 'desktop idle', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.some((result) => result.id === 'notifications.desktop-active' && result.page === 'notifications')).toBe(expected);
+    }
+  });
+
   test('finds the Machines list only where the policy allows other machines, the desktop included', () => {
     for (const context of [
       runtimeCtx,
@@ -112,8 +124,16 @@ describe('settings search', () => {
     }).map((result) => result.id);
     expect(endpointIds(true)).toContain('voice.tts-endpoint-path');
     expect(endpointIds(true)).toContain('voice.stt-endpoint-path');
-    expect(endpointIds(false)).not.toContain('voice.tts-endpoint-path');
-    expect(endpointIds(false)).not.toContain('voice.stt-endpoint-path');
+    expect(endpointIds(false)).toContain('voice.tts-endpoint-path');
+    expect(endpointIds(false)).toContain('voice.stt-endpoint-path');
+    for (const voiceProvider of ['local', 'say', 'browser'] as const) {
+      const results = buildSettingsSearchResults({
+        query: 'add language', runtimeCtx: { ...runtimeCtx, voiceSettings: { ...voiceSettings, voiceProvider } },
+        t, getPageTitle: (page) => page,
+      });
+      expect(results.some(item => item.id === 'voice.languages')).toBe(voiceProvider !== 'browser');
+      expect(results.some(item => item.id === 'voice.preferences')).toBe(false);
+    }
   });
 
   test('indexes the retention target under its current label and existing anchor', () => {
@@ -140,8 +160,8 @@ describe('settings search', () => {
             for (const query of ['endpoint path', 'custom endpoint', 'resource path', ukDict['settings.voice.page.field.endpointPath']]) {
               const results = buildSettingsSearchResults({ query, runtimeCtx: context, t: (key) => ukDict[key], getPageTitle: (page) => page });
               const ids = results.map((result) => result.id);
-              expect(ids.includes('voice.tts-endpoint-path')).toBe(enabled && custom && !context.isVSCode);
-              expect(ids.includes('voice.stt-endpoint-path')).toBe(enabled && custom && !context.isVSCode);
+              expect(ids.includes('voice.tts-endpoint-path')).toBe(custom && !context.isVSCode);
+              expect(ids.includes('voice.stt-endpoint-path')).toBe(custom && !context.isVSCode);
             }
           }
         }

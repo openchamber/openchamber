@@ -1,14 +1,13 @@
 # Work-status panel
 
-A card rendered to the right of the transcript, in the right slot it shares
-with the context panel. It reports the state of the current session, its branch, its quotas and its
+A column inside the chat frame beside the transcript. It reports the state of the current session, its branch, its quotas and its
 subagents.
 
 ## Ownership
 
 This module owns work-status readouts, section composition and the shared row
 controls used by the desktop card and phone Status tab. Stores and sync modules
-own data fetching and reconciliation; the layout's right slot owns column width.
+own data fetching and reconciliation; Work status owns its column width.
 
 ## Invariants
 
@@ -64,7 +63,7 @@ own data fetching and reconciliation; the layout's right slot owns column width.
 - A total is shown only when every session under it has a known cost. A child
   the server's index lists and the window has not loaded, and a record restored
   from the saved session list (it carries no cost), make the total unknown
-  (`isSubtreeCostKnown`): the readouts then show no cost, as for a session with
+  (`computeRollup`): the readouts then show no cost, as for a session with
   no spend, until the child window has read those children
   (`sync/DOCUMENTATION.md`, *Child sessions on demand*). A subagent row whose
   own subtree is unknown shows no cost either. Summing the unread children as
@@ -122,10 +121,9 @@ own data fetching and reconciliation; the layout's right slot owns column width.
 - Overlay dismissal listeners run only while visible and ignore the header
   toggle, which closes the overlay itself. Otherwise a press can be swallowed or
   close and immediately reopen it.
-- The card clips its internal scroll shadows to its rounded edge and hides the
-  scrollbar, which would consume trailing-value space. Horizontal margins leave
-  room for its shadow, and the overlay stays outside flex flow so it cannot push
-  the transcript.
+- The column clips its scroll shadows and hides the scrollbar, which would
+  consume trailing-value space. The overlay stays outside flex flow so it
+  cannot push the transcript.
 
 ## Decisions
 
@@ -182,34 +180,27 @@ selected session even without metrics, so a saved collapsed state can reopen.
 
 It is **not** a context-panel surface. It is not registered in
 `lib/surfaces/registry.ts`, has no rail icon, no tab, no persisted width and no
-resizer. It is a card inside the chat column — rounded, with the dropdown's
-hairline ring (`oc-panel-edge`, shared with the context panel card), a faint
-fill and its own margin — rather than a docked pane flush against the window
-edge. Opened over the transcript it is a dropdown and takes the dropdown's
+resizer. The inline column fills the chat frame from top to bottom, with a
+quiet divider and a slight tint. Sections flow from the top in the configured
+order, even when there are only a few. Over the transcript it takes the dropdown's
 full edge, lit top and tight shadows included (`data-edge-floating`).
 When it overlays the transcript, it uses the shared `oc-glass-panel` surface;
 the inline card keeps its lighter, non-blurred fill instead.
 
 ## Placement
 
-`ChatContainer` owns the card's state, but the inline card renders through a
-portal into the right slot (`components/layout/rightSlot.ts`): the context
-panel's `aside` in `MainLayout`, which holds a right-anchored host for the card
-under the panel's content. The slot animates one width for both, from the
-card's column (`WORK_STATUS_COLUMN_WIDTH`, the card and its margins) to the
-panel's width and back, while the card fades out and the panel fades in over
-it. The chat column therefore narrows or widens once, in one direction.
+`ChatContainer` owns the state and renders through a portal into the chat
+frame in `MainLayout`, outside the transcript's width pin. The pin includes
+both the column and the right zone in its calculation of the final width.
 
 The card tells the slot whether it wants its column through `reserved`:
 switched on, room beside the chat (`roomy`, see below), and something to
-show. It stays reserved while the context panel covers it, so closing the
-panel goes straight back to the card's column instead of to nothing first.
+show. The layout remembers this preference while the context panel covers
+it, but the column itself shrinks to zero.
 
 When the chat area also fits the context panel (`roomyBesidePanel`), the card
-keeps its column beside the open panel (`besidePanel`). The slot then grows
-to the panel plus the card's column, the card's host anchors to the slot's
-start and the panel card is offset past it, so the card stays between the
-chat and the panel. Opening the panel slides it in from the window's edge
+keeps its column beside the open panel (`besidePanel`).
+Opening the panel slides it in from the window's edge
 while the card moves with the chat's edge; closing reverses that. The
 answer is known while the panel is closed too, so the commit that opens it
 already animates to the final width.
@@ -249,7 +240,7 @@ overlay.
 - the runtime is mobile. The phone shows the sections in its own tab, see
   below;
 - the row cannot fit `WORK_STATUS_MIN_CHAT_WIDTH` of transcript alongside
-  `WORK_STATUS_PANEL_WIDTH` of panel. Only the threshold decisions are state
+  `WORK_STATUS_COLUMN_WIDTH` of panel. Only the threshold decisions are state
   (`roomy`, `roomyBesidePanel`); the width itself is not, because it changes
   on every frame of a sidebar animation and storing it re-rendered the whole
   chat each frame;
@@ -888,8 +879,9 @@ describes the current frame, not a preference.
 
 ## Appearing and disappearing
 
-The card keeps its width and only fades, on the slot's duration and curve
-(`LAYOUT_ANIMATION_MS` and `LAYOUT_ANIMATION_EASING` through `useLayoutAnimationMs`; zero when the `layoutAnimations` setting is off); the slot animates the width. It stays
+The column reveals fixed-width content by animating its own width and opacity
+on the sidebar's duration and curve (`LAYOUT_ANIMATION_MS` and
+`LAYOUT_ANIMATION_EASING`; zero when `layoutAnimations` is off). It stays
 mounted wherever it could ever show, so the fade has something to animate;
 its content is dropped once the fade finishes. A card whose sections all
 reported nothing gives its column back. When it is shown again the presence
@@ -1300,9 +1292,11 @@ store that never needs refreshing. A repository row opens its link in the
 Tracker. Its live colour comes from the same repository thread the sidebar
 follows (`getRepositoryThreadRef`, `repositoryThread`), whatever the provider,
 and the heading speaks a provider's word for change requests only when every
-attached change shares it, else pull requests. A tracker row (a Linear issue)
-wears its tracker's mark and, once the server follows it, the tracker's own
-state name in the colour of its category (`getTrackerItemStateLook`). It opens
+attached change shares it, else pull requests. Repository rows share compact
+status labels with session and group references, leaving more room for titles.
+A tracker row (a Linear issue) wears its tracker's mark and, once the server
+follows it, the tracker's own state name in the colour of its category
+(`getTrackerItemStateLook`). It opens
 as a Tracker tab beside the chat on desktop and web, on the issues and PRs
 board on the phone, and in the browser otherwise (VS Code, a tracker the
 server does not serve, or one that is disconnected).
@@ -1394,3 +1388,7 @@ animation frame.
 
 - Test/build/dev-server status and LSP diagnostics — a separate track. Note
   that `state.lsp` already exists in the sync state.
+
+## Session images
+
+Context sources reads one distinct image count while the gallery is collapsed. If other sources already establish the section's presence, opening Context sources starts that read. Only the expanded grid pages through the image index. OpenCode 2.6 applies `distinct` before reversing the order, so the grid deduplicates the descending results by key to keep the newest message link. Visible cells use the background network lane for previews. The viewer snapshots the gallery at open. A missing or disabled index never triggers a transcript scan.

@@ -3,9 +3,11 @@ import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
 import { z } from 'zod';
+import type { OpenCodeManager } from './opencode';
 import type { BridgeResponse } from './bridge';
-import { readUntrackedFolders, removeRevertedFolders, revertedFoldersBodySchema } from '../../web/server/lib/fs/reverted-folders.js';
+import { checkRevertRestorePaths, readUntrackedFolders, removeRevertedFolders, revertRestorePathsSchema, revertedFoldersBodySchema } from '../../web/server/lib/fs/reverted-folders.js';
 
+const revertRestorePathsPayloadSchema = revertRestorePathsSchema.extend({ directory: z.string().trim().min(1) });
 const revertedFoldersPayloadSchema = revertedFoldersBodySchema.extend({ directory: z.string().trim().min(1) });
 
 type BridgeMessageInput = {
@@ -51,10 +53,12 @@ const GIT_CHECK_IGNORE_TIMEOUT_MS = createGitCheckIgnoreTimeoutMs();
 const searchAbortControllers = new Map<string, AbortController>();
 
 type FsDeps = {
+  getOpenCodeConnection: () => Pick<ReturnType<OpenCodeManager['getDebugInfo']>, 'mode' | 'status'> | undefined;
   resolveUserPath: (value: string, baseDirectory: string) => string;
   listDirectoryEntries: (directoryPath: string) => Promise<DirectoryEntry[]>;
   normalizeFsPath: (value: string) => string;
   execGit: (args: string[], cwd: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  listGitIgnored: (cwd: string, paths: string[]) => Promise<Set<string>>;
   searchDirectory: (
     directory: string,
     query: string,
@@ -151,28 +155,9 @@ export async function handleFsBridgeMessage(
         return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
       }
 
-      const pathsToCheck = entries.map((entry) => entry.name).filter(Boolean);
-      if (pathsToCheck.length === 0) {
-        return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-      }
-
-      try {
-        const result = await runGitWithinTimeout(deps.execGit, ['check-ignore', '--', ...pathsToCheck], normalized);
-        if (!result) {
-          return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-        }
-        const ignoredNames = new Set(
-          result.stdout
-            .split('\n')
-            .map((name) => name.trim())
-            .filter(Boolean)
-        );
-
-        const filteredEntries = entries.filter((entry) => !ignoredNames.has(entry.name));
-        return { id, type, success: true, data: { entries: filteredEntries, directory: normalized, path: normalized } };
-      } catch {
-        return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-      }
+      const ignoredNames = await deps.listGitIgnored(resolvedPath, entries.map((entry) => entry.name).filter(Boolean));
+      const filteredEntries = entries.filter((entry) => !ignoredNames.has(entry.name));
+      return { id, type, success: true, data: { entries: filteredEntries, directory: normalized, path: normalized } };
     }
 
     case 'api:fs:search': {
@@ -406,6 +391,18 @@ export async function handleFsBridgeMessage(
       await vscode.workspace.fs.writeFile(saveUri, Buffer.from(content, 'utf8'));
 
       return { id, type, success: true, data: { saved: true, path: saveUri.fsPath || saveUri.toString() } };
+    }
+
+    case 'api:fs:reverted-folders:check-restore': {
+      const input = revertRestorePathsPayloadSchema.safeParse(payload);
+      if (!input.success) return { id, type, success: false, error: 'directory and files are required' };
+      const connection = deps.getOpenCodeConnection();
+      if (connection?.status !== 'connected' || connection.mode === 'external') {
+        return { id, type, success: false, error: 'Cannot verify that OpenCode shares this filesystem' };
+      }
+      const directory = await fs.promises.realpath(input.data.directory);
+      const data = await checkRevertRestorePaths(directory, input.data.files, { fsPromises: fs.promises, path });
+      return { id, type, success: true, data };
     }
 
     case 'api:fs:reverted-folders:remove': {

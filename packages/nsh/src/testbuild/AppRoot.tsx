@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { ChatScreen } from "../app/chat/ChatScreen";
 import { bootLikeReact } from "../app/boot";
-import { followOwnerOpenchamberControlStream } from "@/lib/openchamberEvents";
+import { followOwnerOpenchamberControlStream } from "@/lib/ownerControlStream";
 import { loadSurface } from "../app/load-surface";
 import { lastSessionRestore } from "../app/last-session-restore";
 import { CommentsProvider } from "../app/comments/CommentsProvider";

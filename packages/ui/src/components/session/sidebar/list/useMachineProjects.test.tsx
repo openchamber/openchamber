@@ -3,19 +3,29 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { applyNodeMarks, parseNodeMarks, useNodesStore } from '@/lib/locations/nodes-store';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { installHookTestDom } from '../test-utils/testDom';
-import { useHasSidebarProjects, useMachineProjects } from './useMachineProjects';
+import { useMachineProjects, useMergedHubRoots, useMobileSidebarProjects } from './useMachineProjects';
+import { useSidebarRemoteWorks } from './useSidebarRemoteWorks';
 
 const ID = 'a1b2c3d4e5f6';
 let dom: ReturnType<typeof installHookTestDom>;
 let root: Root;
 let listed: string[];
+let icons: (string | undefined)[];
 
 const NONE: { path: string }[] = [];
-let hasProjects: boolean;
-const Probe: React.FC = () => {
-  listed = useMachineProjects(NONE).map((project) => project.path);
-  hasProjects = useHasSidebarProjects(NONE);
+const HUB = [{ path: '/Users/me/app' }];
+let mobile: ReturnType<typeof useMobileSidebarProjects>;
+let mergedRoots: ReadonlySet<string>;
+let remoteWorks: ReturnType<typeof useSidebarRemoteWorks>;
+const Probe: React.FC<{ registered?: { path: string }[] }> = ({ registered = NONE }) => {
+  const projects = useMachineProjects(registered);
+  listed = projects.map((project) => project.path);
+  icons = projects.map((project) => project.icon);
+  mobile = useMobileSidebarProjects(registered);
+  mergedRoots = useMergedHubRoots(registered);
+  remoteWorks = useSidebarRemoteWorks(registered, false);
   return null;
 };
 
@@ -27,6 +37,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   useEnterprisePolicyStore.getState().resetForRuntime();
+  useSessionDisplayStore.setState(useSessionDisplayStore.getInitialState());
   useNodesStore.getState().resetForRuntimeSwitch();
   dom.restore();
 });
@@ -45,8 +56,69 @@ test("a machine's projects leave the sidebar when the administrator turns other 
 
 test('a hub with only a machine\'s projects is not an empty sidebar', async () => {
   await act(async () => root.render(<Probe />));
-  expect(hasProjects).toBe(false);
+  expect(mobile).toEqual({ hasProjects: false, hasMachines: false });
 
   await act(async () => applyNodeMarks(parseNodeMarks([{ id: ID, state: 'complete', reach: 'online', projects: [{ directory: `/nodes/${ID}/srv/notes`, path: '/srv/notes' }] }])));
-  expect(hasProjects).toBe(true);
+  expect(mobile).toEqual({ hasProjects: true, hasMachines: true });
+
+  await act(async () => useSessionDisplayStore.setState({ showOtherMachines: false }));
+  expect(mobile).toEqual({ hasProjects: false, hasMachines: true });
+  expect(useNodesStore.getState().nodes.has(ID)).toBe(true);
+
+  await act(async () => useSessionDisplayStore.setState({ showOtherMachines: true }));
+  expect(listed).toEqual([`/nodes/${ID}/srv/notes`]);
+});
+
+test('separating by machine lists the repositories both computers have on the machine too, with the icons set there', async () => {
+  applyNodeMarks(parseNodeMarks([{ id: ID, state: 'complete', reach: 'online', projects: [
+    { directory: `/nodes/${ID}/srv/app`, path: '/srv/app', icon: 'rocket', hubProjectDirectory: '/Users/me/app' },
+    { directory: `/nodes/${ID}/srv/notes`, path: '/srv/notes' },
+  ] }]));
+  await act(async () => root.render(<Probe registered={HUB} />));
+  expect([listed, icons]).toEqual([[`/nodes/${ID}/srv/notes`], ['server']]);
+  expect(remoteWorks.machineWorks.worksByProject.get(HUB[0].path)?.map((work) => work.directory)).toEqual([`/nodes/${ID}/srv/app`]);
+  expect(remoteWorks.machineSidebars).toEqual([]);
+
+  await act(async () => useSessionDisplayStore.getState().setSplitByComputer(true));
+  expect([listed, icons]).toEqual([[`/nodes/${ID}/srv/app`, `/nodes/${ID}/srv/notes`], ['rocket', undefined]]);
+  expect(remoteWorks.machineSidebars.map((sidebar) => sidebar.nodeId)).toEqual([ID]);
+  expect(remoteWorks.machineWorks.worksByProject.size).toBe(0);
+
+  await act(async () => useSessionDisplayStore.getState().setShowOtherMachines(false));
+  expect(listed).toEqual([]);
+  expect(remoteWorks.machineNodes.size).toBe(0);
+  expect(remoteWorks.machineSidebars).toEqual([]);
+  expect(remoteWorks.machineWorks.worksByProject.size).toBe(0);
+  expect(remoteWorks.machineWorks.hiddenFolderScopes.get(HUB[0].path)).toEqual([
+    { scopeKey: `/nodes/${ID}/srv/app`, directory: `/nodes/${ID}/srv/app` },
+  ]);
+
+  await act(async () => useSessionDisplayStore.getState().setShowOtherMachines(true));
+  expect([listed, icons]).toEqual([[`/nodes/${ID}/srv/app`, `/nodes/${ID}/srv/notes`], ['rocket', undefined]]);
+  expect(remoteWorks.machineSidebars.map((sidebar) => sidebar.nodeId)).toEqual([ID]);
+
+  await act(async () => useSessionDisplayStore.getState().setSidebarGrouping('time'));
+  expect([listed, icons]).toEqual([[`/nodes/${ID}/srv/notes`], ['server']]);
+  expect(remoteWorks.machineWorks.worksByProject.size).toBe(1);
+
+  await act(async () => useSessionDisplayStore.getState().setShowOtherMachines(false));
+  expect(listed).toEqual([]);
+  expect(remoteWorks.machineWorks.worksByProject.size).toBe(0);
+});
+
+test('enterprise off with stored split keeps local roots and drops cached machine works', async () => {
+  applyNodeMarks(parseNodeMarks([{ id: ID, state: 'complete', reach: 'online', projects: [
+    { directory: `/nodes/${ID}/srv/app`, path: '/srv/app', hubProjectDirectory: '/Users/me/app' },
+    { directory: `/nodes/${ID}/srv/notes`, path: '/srv/notes' },
+  ] }]));
+  useSessionDisplayStore.setState({ splitByComputer: true });
+  useEnterprisePolicyStore.setState({ status: 'known', remoteMachines: false });
+  await act(async () => root.render(<Probe registered={HUB} />));
+  expect(listed).toEqual([]);
+  expect([...mergedRoots]).toEqual(['/Users/me/app']);
+  expect(remoteWorks.machineNodes.size).toBe(0);
+  expect(remoteWorks.machineSidebars).toEqual([]);
+  expect(remoteWorks.machineWorks.ownership).toEqual([]);
+  expect(remoteWorks.machineWorks.worktrees.size).toBe(0);
+  expect(remoteWorks.machineNames.size).toBe(0);
 });

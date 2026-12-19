@@ -234,6 +234,51 @@ describe('sidebar project sections keep references across unrelated updates', ()
     expect(childIds()).toEqual(['b2', 'b1']);
   });
 
+  test('a review that turns active rises above an older subagent under its origin', async () => {
+    // Project c has no worktrees, so a rank change alone does not rebuild its section.
+    const origin = session('rise-origin', '/c');
+    const review = {
+      ...session('rise-review', '/c'),
+      metadata: { openchamber: { kind: 'review', originalSessionID: 'rise-origin' } },
+      time: { created: 1, updated: 2 },
+    };
+    const subagent = { ...session('rise-subagent', '/c'), parentID: 'rise-origin', time: { created: 1, updated: 3 } };
+    const sessions = new Map([['c', [origin, review, subagent]]]);
+    const owners = ownersFor({ 'rise-origin': '/c', 'rise-review': '/c', 'rise-subagent': '/c' });
+    const childIds = () => section('c')?.groups.flatMap((group) => group.sessions)
+      .find((node) => node.session.id === 'rise-origin')?.children.map((node) => node.session.id);
+
+    await render({ ranks: new Map(), owners, sessions });
+    expect(childIds()).toEqual(['rise-subagent', 'rise-review']);
+
+    await render({ ranks: new Map([['rise-review', 10]]), owners, sessions });
+
+    expect(childIds()).toEqual(['rise-review', 'rise-subagent']);
+  });
+
+  test('a promoted /btw session that turns active rises above an older subagent under its origin', async () => {
+    // Project c has no worktrees, so a rank change alone does not rebuild its section.
+    const origin = session('rise-btw-origin', '/c');
+    const btw = {
+      ...session('rise-btw', '/c'),
+      fork: { sessionID: 'rise-btw-origin', boundary: { type: 'through' as const, messageID: 'message' } },
+      metadata: { openchamber: { btwPromoted: true } },
+      time: { created: 1, updated: 2 },
+    };
+    const subagent = { ...session('rise-btw-subagent', '/c'), parentID: 'rise-btw-origin', time: { created: 1, updated: 3 } };
+    const sessions = new Map([['c', [origin, btw, subagent]]]);
+    const owners = ownersFor({ 'rise-btw-origin': '/c', 'rise-btw': '/c', 'rise-btw-subagent': '/c' });
+    const childIds = () => section('c')?.groups.flatMap((group) => group.sessions)
+      .find((node) => node.session.id === 'rise-btw-origin')?.children.map((node) => node.session.id);
+
+    await render({ ranks: new Map(), owners, sessions });
+    expect(childIds()).toEqual(['rise-btw-subagent', 'rise-btw']);
+
+    await render({ ranks: new Map([['rise-btw', 10]]), owners, sessions });
+
+    expect(childIds()).toEqual(['rise-btw', 'rise-btw-subagent']);
+  });
+
   test('a foreign child arriving after a newer review invalidates only affected project trees', async () => {
     const review = {
       ...session('review', a1.directory),

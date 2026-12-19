@@ -21,6 +21,7 @@ import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { buildGuestMessageItem, guestMessageActionsFor } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
+import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 import type { AgentMentionInfo } from './message/types';
 import type { StreamPhase, ToolPopupContent } from './message/types';
 import { deriveMessageRole } from './message/messageRole';
@@ -388,11 +389,16 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
             return flattenUserTextParts(visibleParts);
         }
 
+        const text = flattenAssistantTextParts(visibleParts);
+        if (text.length > 0) {
+            return text;
+        }
+
         if (assistantErrorText && assistantErrorText.trim().length > 0) {
             return assistantErrorText;
         }
 
-        return flattenAssistantTextParts(visibleParts);
+        return '';
     }, [assistantErrorText, visibleParts, isUser]);
 
     const hasTextContent = messageTextContent.length > 0;
@@ -432,6 +438,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     }, [sessionId, message.info.id]);
 
     const guestActionEntries = useGuestActions();
+    const chatScope = useChatGuestScope();
     const messageRecordRef = React.useRef(message);
     messageRecordRef.current = message;
     const guestMessageActions = React.useMemo<MessageExtraAction[] | undefined>(() => {
@@ -446,10 +453,10 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                 const sessionTitle = useGlobalSessionsStore.getState().entityById.get(sessionId)?.title ?? null;
                 const directory = useSessionUIStore.getState().getDirectoryForSession(sessionId);
                 const item = buildGuestMessageItem(entry.action.id, { sessionId, sessionTitle, directory }, messageRecordRef.current);
-                void runGuestAction(entry, item, t);
+                void runGuestAction(entry, item, t, undefined, chatScope);
             },
         }));
-    }, [guestActionEntries, isUser, sessionId, t]);
+    }, [chatScope, guestActionEntries, isUser, sessionId, t]);
 
     const { onSelectMessages, promptUnitKey } = useMessageSelectionEntry({
         sessionId, messageId: message.info.id, isUser, turnId: turnGroupingContext?.turnId, hasTextContent,

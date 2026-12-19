@@ -12,6 +12,11 @@ export const createGitPathError = (code: keyof typeof GIT_PATH_ERROR_MESSAGES, f
 
 export const literalPathspec = (repoPath: string) => `:(literal)${repoPath}`;
 
+export const PATHSPEC_MODE_ENV_NAMES = new Set(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']);
+export const clearedPathspecSettings = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => Object.fromEntries(Object.keys(env)
+  .filter((name) => PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase()))
+  .map((name) => [name, undefined]));
+
 type ListFiles = (cwd: string, args: string[], options: { timeoutMs: number }) => Promise<{ success: boolean; stdout: string; message?: string }>;
 
 const LISTING_TIMEOUT_MS = 60_000;

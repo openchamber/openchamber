@@ -22,7 +22,6 @@ import {
   cancelAnnotationSession,
   runAnnotationSession,
   type AnnotationHost,
-  type PageCapture,
 } from '@/lib/browser/annotationSession';
 import { resolveAnnotationOverlayTheme } from '@/lib/browser/overlayTheme';
 import { registerBrowserController } from '@/lib/browser/controlClient';
@@ -45,6 +44,8 @@ import { createPageDriver, pageActionParametersSchema, type DriveStep, type Json
 import type { JsonValue } from '@openchamber/sdk';
 import { stageBrowserUpload, type UploadTicket } from '@/lib/browser/uploads';
 import { BrowserToolbar } from './BrowserToolbar';
+import { captureAgentWebview, captureWebview, GUEST_TRANSFORM, revealStage, waitForTwoFrames, type ActiveCapture } from './webviewCapture';
+import { useBrowserCaptureViewport, useCancelCaptureOnVisibilityChange } from '@/hooks/useBrowserCaptureLifecycle';
 import { BrowserDeviceBar, type BrowserColorScheme } from './BrowserDeviceBar';
 import {
   FILL_VIEWPORT,
@@ -107,8 +108,6 @@ const PAGE_QUIET_MS = 500;
 const OPEN_QUIET_MAX_MS = 5_000;
 const OPEN_SETTLE_BUDGET_MS = 30_000;
 const CAPTURE_QUIET_MAX_MS = 3_000;
-const CAPTURE_FRAME_WAIT_MAX_MS = 1_000;
-const CAPTURE_FRAME_TIMER_LATE_MS = 250;
 const quietResultSchema = z.object({ quiet: z.boolean() });
 const answeredDialogsSchema = z.array(z.object({ answer: z.string() }).catchall(z.json()));
 let keyboardTurn: Promise<void> = Promise.resolve();
@@ -116,57 +115,15 @@ const jsonObjectSchema = z.record(z.string(), z.json());
 const discardedReplySchema = z.object({ discarded: z.literal(true) });
 const annotateReplySchema = z.object({ value: z.json().nullable() });
 
-// external: https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_surface-request-frame A compositor may withhold frame callbacks for an invisible surface.
-const waitForTwoFrames = (): Promise<boolean> => new Promise((resolve) => {
-  let frames = 0;
-  let framesAtArm = 0;
-  let due = 0;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const finish = (drawn: boolean) => {
-    clearTimeout(timer);
-    resolve(drawn);
-  };
-  const onFrame = () => {
-    frames += 1;
-    if (frames >= 2) finish(true);
-    else requestAnimationFrame(onFrame);
-  };
-  const arm = () => {
-    framesAtArm = frames;
-    due = performance.now() + CAPTURE_FRAME_WAIT_MAX_MS;
-    timer = setTimeout(check, CAPTURE_FRAME_WAIT_MAX_MS);
-  };
-  const check = () => {
-    if (frames > framesAtArm || performance.now() - due > CAPTURE_FRAME_TIMER_LATE_MS) arm();
-    else finish(false);
-  };
-  requestAnimationFrame(onFrame);
-  arm();
-});
-
-const revealStage = (stage: HTMLElement | null, purpose: 'capture' | 'input'): (() => void) => {
-  if (!stage || isStageShown(stage)) return () => {};
-  const rect = stage.getBoundingClientRect();
-  const previousStyle = stage.style.cssText;
-  Object.assign(stage.style, {
-    position: 'fixed',
-    top: `${rect.top}px`,
-    left: `${Math.max(0, Math.min(rect.left, window.innerWidth - rect.width))}px`,
-    width: `${rect.width}px`,
-    height: `${rect.height}px`,
-    visibility: 'visible',
-    opacity: '0',
-    ...(purpose === 'input' ? { pointerEvents: 'auto', zIndex: '-1' } : { pointerEvents: 'none' }),
-  });
-  return () => { stage.style.cssText = previousStyle; };
-};
-
 const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabsDirectory, siteDirectory: directory, tabID, ownerSessionId, usesUserLogins = false, visible, panelOpen = visible }) => {
   const { t } = useI18n();
   const { currentTheme } = useThemeSystem();
   const webviewRef = React.useRef<WebviewElement | null>(null);
+  const activeCaptureRef = React.useRef<ActiveCapture | null>(null);
+  useCancelCaptureOnVisibilityChange(visible, activeCaptureRef);
   const [webviewElement, setWebviewElement] = React.useState<WebviewElement | null>(null);
   const attachWebview = React.useCallback((node: WebviewElement | null) => {
+    activeCaptureRef.current?.controller.abort();
     webviewRef.current = node;
     setWebviewElement(node);
   }, []);
@@ -186,8 +143,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
   const zoomLevelRef = React.useRef(0);
   const [showDeviceBar, setShowDeviceBar] = React.useState(false);
   const [viewport, setViewport] = React.useState<BrowserViewport>(FILL_VIEWPORT);
-  const viewportRef = React.useRef(viewport);
-  viewportRef.current = viewport;
+  const viewportRef = useBrowserCaptureViewport(viewport, activeCaptureRef);
   const consoleProblemsRef = React.useRef<Array<{ level: string; message: string; source: string }>>([]);
   const [colorScheme, setColorScheme] = React.useState<BrowserColorScheme>('system');
   const stageRef = React.useRef<HTMLDivElement | null>(null);
@@ -378,13 +334,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
       if (!webview) throw new Error('Browser view is not available');
       return webview.executeJavaScript(code, userGesture);
     },
-    capturePage: async (): Promise<PageCapture | null> => {
-      const webview = webviewRef.current;
-      if (!webview) return null;
-      const webContentsId = webview.getWebContentsId();
-      if (!Number.isFinite(webContentsId)) return null;
-      return await invokeDesktopCommand<PageCapture>('desktop_browser_capture_page', { webContentsId });
-    },
+    capturePage: () => captureWebview(webviewRef.current),
   }), []);
 
   const { channel: voiceChannel, open: openVoice, close: closeVoice, discard: discardVoice } = useAnnotationVoiceRun({
@@ -517,24 +467,35 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     }
 
     if (action === 'browser.capture') {
-      const restoreStage = revealStage(stageRef.current, 'capture');
+      if (webviewRef.current !== webview) throw new Error('The browser panel is not ready');
+      const controller = new AbortController();
+      const captureViewport = viewportRef.current;
+      const fixedViewport = captureViewport.kind !== 'fill';
+      activeCaptureRef.current = { controller, fixedViewport };
+      const stage = stageRef.current;
       try {
-        if (!await waitForTwoFrames()) {
-          throw new Error('The OpenChamber window is not being drawn (minimized, on a workspace or tab that is not shown, or the screen is locked or off), so nothing can be captured. browser.snapshot still reads the page.');
-        }
-        if (await waitForIdle()) await waitForQuiet(webview, CAPTURE_QUIET_MAX_MS);
-        const capture = await annotationHost.capturePage();
-        if (!capture) throw new Error('The page could not be captured');
+        const capture = await captureAgentWebview({
+          webview,
+          fixedViewport,
+          showPreview: stage !== null && isStageShown(stage),
+          signal: controller.signal,
+          prepareStage: () => revealStage(stage, 'capture'),
+          waitForFrames: () => waitForTwoFrames(controller.signal),
+          waitForQuiet: async () => {
+            if (await waitForIdle()) await waitForQuiet(webview, CAPTURE_QUIET_MAX_MS);
+          },
+        });
+        controller.signal.throwIfAborted();
         let title = '';
         try { title = webview.getTitle() || ''; } catch { title = ''; }
         return {
           ...capture,
           url: toDisplayUrl(webview.getURL()),
           title,
-          viewport: viewportSummary(viewportRef.current),
+          viewport: viewportSummary(captureViewport),
         };
       } finally {
-        restoreStage();
+        activeCaptureRef.current = null;
       }
     }
 
@@ -638,7 +599,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     await new Promise((resolve) => setTimeout(resolve, 150));
     await waitForIdle();
     return { url: toDisplayUrl(webview.getURL()), ...result };
-  }, [annotationHost, loadUrl, pageDriver, settlePage, stageUpload, waitForIdle, waitForQuiet, waitForView, withPageDrawn]);
+  }, [loadUrl, pageDriver, settlePage, stageUpload, waitForIdle, waitForQuiet, waitForView, withPageDrawn]);
 
   React.useEffect(() => {
     if (!webviewElement || ownerSessionId === null) return;
@@ -885,6 +846,11 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
   const failed = navigation.status.kind === 'failed' && !isWaitingForServer ? navigation.status : null;
   const stageSize = useSteadyStage(stageRef, webviewRef, viewportSize(viewport) !== null);
   const layout = fitViewport(viewport, stageSize);
+  const previewStyle: (React.CSSProperties & { '--browser-preview-transform': string }) | undefined = layout ? {
+    width: layout.width,
+    height: layout.height,
+    '--browser-preview-transform': `scale(${layout.scale})`,
+  } : undefined;
 
   const handleReloadShortcut = (event: React.KeyboardEvent): void => {
     const mod = isMacOS() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
@@ -947,25 +913,30 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         )}
       >
         {initialSrc !== null && sessionReady ? (
-          <webview
-            ref={attachWebview}
-            src={initialReferrer ? BLANK_URL : initialSrc}
-            partition={partition}
-            // @ts-expect-error @types/react's WebViewHTMLAttributes requires boolean, which React omits from the DOM.
-            allowpopups="true"
-            // external: https://www.electronjs.org/docs/latest/api/browser-window#new-browserwindowoptions Background throttling slows hidden agent pages, so only agent tabs disable it.
-            webpreferences={ownerSessionId !== null ? 'backgroundThrottling=no' : undefined}
-            style={layout
-              ? {
-                width: `${layout.width}px`,
-                height: `${layout.height}px`,
-                transform: `scale(${layout.scale})`,
-                border: 'none',
-                flex: 'none',
-                boxShadow: '0 2px 18px rgba(0,0,0,.28)',
-              }
-              : { width: '100%', height: '100%', border: 'none' }}
-          />
+          <div
+            className={layout ? 'relative flex flex-none' : 'contents'}
+            style={previewStyle}
+          >
+            <webview
+              ref={attachWebview}
+              src={initialReferrer ? BLANK_URL : initialSrc}
+              partition={partition}
+              // @ts-expect-error @types/react's WebViewHTMLAttributes requires boolean, which React omits from the DOM.
+              allowpopups="true"
+              // external: https://www.electronjs.org/docs/latest/api/browser-window#new-browserwindowoptions Background throttling slows hidden agent pages, so only agent tabs disable it.
+              webpreferences={ownerSessionId !== null ? 'backgroundThrottling=no' : undefined}
+              style={layout
+                ? {
+                  width: `${layout.width}px`,
+                  height: `${layout.height}px`,
+                  transform: GUEST_TRANSFORM,
+                  border: 'none',
+                  flex: 'none',
+                  boxShadow: '0 2px 18px rgba(0,0,0,.28)',
+                }
+                : { width: '100%', height: '100%', border: 'none' }}
+            />
+          </div>
         ) : null}
         {initialSrc !== null && !startUrl && !navigation.url && !isLoading ? (
           <BrowserEmptyState onOpen={loadUrlFromUser} directory={directory} visible={visible} />
@@ -993,7 +964,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         {isLoading ? (
           <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden"><div className="h-full w-1/3 bg-[var(--primary)]" /></div>
         ) : null}
-        <BrowserAuthPrompt webview={webviewElement} />
+        <BrowserAuthPrompt webview={webviewElement} visible={visible} />
       </div>
     </div>
   );

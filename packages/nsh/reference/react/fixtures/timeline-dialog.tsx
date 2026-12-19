@@ -52,8 +52,7 @@ function tagTimeline(frame: HTMLElement, state: TimelineDialogState, revertLabel
     tag(footer?.firstElementChild, "actions-title");
     const help = footer?.lastElementChild?.children;
     tag(help?.[0]?.querySelector("span"), "help-jump");
-    tag(help?.[1]?.querySelector("span"), "help-revert");
-    tag(help?.[2]?.querySelector("span"), "help-fork");
+    tag(help?.[1]?.querySelector("span"), "help-fork");
   }
   const tips = [...document.querySelectorAll('[data-slot="tooltip-content"]')];
   for (const row of popup.querySelectorAll<HTMLElement>("[data-timeline-message-id]")) {

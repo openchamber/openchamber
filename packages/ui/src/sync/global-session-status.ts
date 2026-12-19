@@ -116,14 +116,14 @@ const hasSelfOrDescendant = (
   candidates: ReadonlySet<string> | ReadonlyMap<string, unknown>,
   resolveParentId: SessionParentResolver = resolveSessionParentId,
 ): boolean => (
-  candidates.size > 0 && (candidates.has(sessionId) || hasDescendantIn(sessionId, candidates.keys(), resolveParentId))
+  !!sessionId && candidates.size > 0 && (candidates.has(sessionId) || hasDescendantIn(sessionId, candidates.keys(), resolveParentId))
 );
 
 export const hasActiveSubagent = (
   sessionId: string,
   activeSessionIds: ReadonlySet<string>,
   resolveParentId: SessionParentResolver = resolveSessionParentId,
-): boolean => activeSessionIds.size > 0 && hasDescendantIn(sessionId, activeSessionIds, resolveParentId);
+): boolean => !!sessionId && activeSessionIds.size > 0 && hasDescendantIn(sessionId, activeSessionIds, resolveParentId);
 
 const withBackgroundWork = (activeSessionIds: ReadonlySet<string>): ReadonlySet<string> => {
   let extended: Set<string> | null = null;

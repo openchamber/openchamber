@@ -60,7 +60,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
             <TooltipTrigger asChild>
               <button
                 type="button"
-                onClick={() => openWorkflowRunInPanel(run.directory, run.parentSessionId ?? `directory:${run.directory}`, run.id)}
+                 onClick={() => void openWorkflowRunInPanel(run.directory, run.parentSessionId ?? `directory:${run.directory}`, run.id)}
                 aria-label={t('chat.workStatus.workflow.openRun', { name: run.name })}
                 className="min-w-0 truncate text-start typography-ui-label text-foreground/80 hover:text-foreground"
                 dir="auto"

@@ -3,7 +3,7 @@ import type { JSX, ViewRef } from "nsh";
 
 import type { FileEntry } from "@/components/views/diffView/types";
 
-export const STACKED_DIFF_WINDOW_THRESHOLD = 1000;
+export const STACKED_DIFF_WINDOW_THRESHOLD = 40;
 
 export type StackedEntryHandles = {
   retentionRef: (keep: boolean | null) => void;

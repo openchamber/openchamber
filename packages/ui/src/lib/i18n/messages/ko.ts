@@ -12,6 +12,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -58,6 +60,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -177,6 +180,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.projectAction.active': '프로젝트 작업 실행 중',
   ...settingsDict,
   ...selectionApprovalI18n.ko,
+  ...pendingSteerI18n.ko,
   'gitView.operation.title': 'Git 작업',
   'gitView.operation.recovery.storage': 'OpenChamber가 여기에 Git 전송 상태를 저장할 수 없습니다. 사이트 저장소를 허용하고 새로 고치세요. 그때까지 push와 pull은 일시 중지됩니다.',
   'gitView.operation.recovery.capacity': '끝나지 않은 Git 전송이 너무 많이 저장되어 있습니다. 새로 시작하기 전에 아래 항목을 확인하세요.',
@@ -250,6 +254,7 @@ export const dict: Record<I18nKey, string> = {
   ...pluginPanelI18n.ko,
   ...surfacePanelI18n.ko,
   ...fileArtifactsI18n.ko,
+  ...imageViewerI18n.ko,
   ...fileContentSearchI18n.ko,
   ...fileDownloadsI18n.ko,
   ...fileEditorAidsI18n.ko,
@@ -283,6 +288,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.ko,
   ...consoleBudgetsI18n.ko,
   ...imageToolI18n.ko,
+  ...openCodeVoiceI18n.ko,
   ...sharePagesI18n.ko,
   ...receivedPagesI18n.ko,
   ...accountPagesI18n.ko,
@@ -1014,19 +1020,19 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.group.pr.mergeable': '병합 가능',
   'sessions.sidebar.group.pr.mergeState': '병합 상태: {state}',
   'sessions.sidebar.group.pr.status.merged': '병합됨',
-  'sessions.sidebar.group.pr.status.readyToMerge': '병합 준비됨',
-  'sessions.sidebar.group.pr.status.open': 'PR 열림',
-  'sessions.sidebar.group.mr.status.open': 'MR 열림',
-  'sessions.sidebar.group.pr.status.mergeConflicts': '병합 충돌',
-  'sessions.sidebar.group.pr.status.mergeBlocked': '병합 차단됨',
-  'sessions.sidebar.group.pr.status.checksFailing': '검사 실패',
-  'sessions.sidebar.group.pr.status.checksRunning': '검사 실행 중',
-  'sessions.sidebar.group.issue.status.open': 'Issue 열림',
+  'sessions.sidebar.group.pr.status.readyToMerge': '병합 가능',
+  'sessions.sidebar.group.pr.status.open': '열림',
+  'sessions.sidebar.group.mr.status.open': '열림',
+  'sessions.sidebar.group.pr.status.mergeConflicts': '충돌',
+  'sessions.sidebar.group.pr.status.mergeBlocked': '차단됨',
+  'sessions.sidebar.group.pr.status.checksFailing': '실패',
+  'sessions.sidebar.group.pr.status.checksRunning': '실행 중',
+  'sessions.sidebar.group.issue.status.open': '열림',
   'sessions.sidebar.group.issue.status.completed': '완료됨',
-  'sessions.sidebar.group.issue.status.notPlanned': '계획 없음',
+  'sessions.sidebar.group.issue.status.notPlanned': '미계획',
   'sessions.sidebar.group.issue.status.duplicate': '중복',
-  'sessions.sidebar.group.pr.status.draft': '드래프트 PR',
-  'sessions.sidebar.group.mr.status.draft': '드래프트 MR',
+  'sessions.sidebar.group.pr.status.draft': '초안',
+  'sessions.sidebar.group.mr.status.draft': '초안',
   'sessions.sidebar.group.pr.status.closed': '닫힘',
   'sessions.sidebar.group.empty.noArchivedSessions': '보관된 세션이 없습니다',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': '아직 이 워크스페이스에 세션 없음',
@@ -1089,6 +1095,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': '워크트리 경로를 사용할 수 없습니다.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '커밋하지 않은 변경 사항은 버려집니다.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '커밋되지 않은 변경 사항을 확인할 수 없습니다. 변경 사항이 손실됩니다.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': '{paths}의 푸시되지 않은 커밋이 손실됩니다.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '리모트 브랜치 삭제',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '리모트 브랜치 정보를 사용할 수 없음',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '로컬 브랜치 삭제',
@@ -1346,6 +1353,9 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.description': 'Save, restore, and clean up Git stashes for this repository.',
   'gitView.stashes.empty.list': 'No stashes yet.',
   'gitView.stashes.empty.search': 'No matching stashes.',
+  'gitView.stashes.hashActions.multipleStashes': 'stash가 여러 개 나열된 동안에는 Drop과 Pop을 사용할 수 없습니다. Apply는 변경 사항을 복원하고 stash를 남깁니다.',
+  'gitView.stashes.hashActions.gitTooOld': 'Drop과 Pop에는 Git 2.33.1 이상이 필요합니다. 현재 Git은 {version}입니다. Apply는 변경 사항을 복원하고 stash를 남깁니다.',
+  'gitView.stashes.hashActions.gitVersionUnknown': 'Git 버전을 읽을 수 없어 Drop과 Pop을 사용할 수 없습니다. Git 2.33.1 이상이 필요합니다. Apply는 변경 사항을 복원하고 stash를 남깁니다.',
   'gitView.stashes.includeUntrackedHint': 'Untracked files are included automatically.',
   'gitView.stashes.fileCount': '{count} files',
   'gitView.stashes.fileCountLoading': 'counting files...',
@@ -2159,6 +2169,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': '{title} 대기 중',
   'chat.extensionWait.status.waking': '에이전트를 깨우는 중',
   'chat.extensionWait.actions.stop': '대기 중지',
+  'chat.extensionWait.actions.stopAll': '모두 중지',
   'chat.extensionWait.toast.stopFailed': '대기를 중지하려고 서버에 연결하지 못했습니다. 다시 시도하세요.',
   'chat.draftDirtyNotice.tooltip': '이 브랜치에 커밋되지 않은 변경 사항이 있습니다.\n새 세션의 변경 사항과 충돌할 수 있습니다. 먼저 커밋하거나 다른 워크트리를 사용하는 것이 좋습니다.',
   'chat.draftDirtyNotice.label': '커밋되지 않은 변경 사항',
@@ -2624,12 +2635,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.timeline.empty.session': '아직 이 세션에 메시지 없음',
   'chat.timeline.noTextContent': '[텍스트 내용 없음]',
   'chat.timeline.actions.title': '작업',
-  'chat.timeline.actions.revertFromHere': '여기부터 되돌리기',
   'chat.timeline.actions.forkFromHere': '여기서 분기 시작',
   'chat.timeline.actions.previousTurn': '이전 턴',
   'chat.timeline.actions.latest': '최신',
   'chat.timeline.help.clickMessage': '메시지를 클릭하면 대화의 해당 위치로 이동합니다',
-  'chat.timeline.help.undoToPoint': '이 지점으로 되돌립니다(메시지 텍스트가 입력창에 채워집니다)',
   'chat.timeline.help.createSessionFromHere': '여기서 새 세션 생성',
   'chat.statusRow.todo.status.inProgress': '진행 중',
   'chat.statusRow.todo.status.pending': '대기 중',
@@ -2655,6 +2664,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': '다시 실행',
   'chat.revert.toast.restored': '모든 메시지 복원됨',
   'chat.revert.toast.filesUnchanged': '채팅을 되돌렸습니다. 파일은 변경되지 않았습니다.',
+  "chat.revert.actions.conversationOnly": "대화만 되감기",
+  "chat.revert.actions.conversationAndFiles": "대화와 파일 되감기",
+  "chat.revert.toast.stagedFiles": "이 세션 또는 하위 에이전트에 진행 중인 파일 되감기가 있습니다. 대화만 되감기 전에 복원하거나 새 메시지를 보내세요.",
+  "chat.revert.toast.cascade": "이 되감기는 하위 에이전트에도 영향을 줍니다. OpenCode는 여러 대화를 한꺼번에 안전하게 되감을 수 없습니다.",
+  "chat.revert.toast.unsupported": "이 OpenCode 서버에서는 대화만 되감을 수 없습니다.",
   'chat.revert.toast.failed': '해당 메시지로 되돌리지 못했습니다',
   'chat.toast.opencodeRestartInterrupted.title': '채팅이 중단되었습니다',
   'chat.toast.opencodeRestartInterrupted.description': '응답이 진행 중인 동안 OpenCode가 다시 시작되었습니다. 계속하려면 메시지를 보내세요.',
@@ -2688,7 +2702,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '안내형 대화를 통해 예약 작업을 정의합니다.',
   'chat.chatInput.toast.craftGoalFailed': 'Goal 만들기를 시작하지 못했습니다',
   'chat.chatInput.toast.scheduleTaskFailed': '예약 작업 설정을 시작하지 못했습니다',
-  'chat.commandAutocomplete.command.catchUpDescription': '맥락을 다시 파악합니다: 무엇을 하고 있었고 어디서 이어서 할지.',
+  'chat.commandAutocomplete.command.catchUpDescription': '새 채팅에서는 진행 중인 작업을 요약합니다. 기존 채팅에서는 에이전트가 변경 사항을 푸시하고 PR과 이슈를 닫고 채팅을 완료로 표시할 수 있습니다.',
   'chat.commandAutocomplete.command.debugDescription': '수정안을 제시하기 전에 버그의 근본 원인을 단계적으로 조사합니다.',
   'chat.commandAutocomplete.command.weighDescription': '결정하기 전에 2~3가지 접근 방식을 장단점과 함께 비교하고 추천을 제시합니다.',
   'chat.commandAutocomplete.command.btwDescription': '이 채팅을 방해하지 않고 임시 하위 세션에서 별도 질문하기',
@@ -2803,6 +2817,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.toast.copied': '클립보드에 복사됨',
   'chat.messageBody.actions.savingImage': '이미지 저장 중…',
   'chat.messageBody.actions.saveAsImage': '이미지로 저장',
+  'chat.messageBody.actions.copyAsImage': '이미지로 복사',
+  'chat.messageBody.actions.saveAndCopyAsImage': '이미지 저장 및 복사',
   'chat.messageSelection.action': '메시지 선택',
   'chat.messageSelection.count': '{count}개 선택됨',
   'chat.messageSelection.empty': '선택한 항목 없음',
@@ -2810,6 +2826,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageSelection.copyMarkdown': 'Markdown 복사',
   'chat.messageSelection.copyMarkdownShort': 'Markdown',
   'chat.messageSelection.saveImage': '이미지 저장',
+  'chat.messageSelection.copyImage': '이미지 복사',
+  'chat.messageSelection.saveAndCopyImage': '이미지 저장 및 복사',
   'chat.messageSelection.saveImageShort': '이미지',
   'chat.messageSelection.selectPrompt': '프롬프트 선택',
   'chat.messageSelection.selectAnswer': '답변 선택',
@@ -2842,6 +2860,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.toast.savePlanFailed': '플랜 저장 실패',
   'chat.messageBody.toast.planSaved': '플랜이 저장되었습니다',
   'chat.messageBody.toast.imageSaved': '이미지 저장된',
+  'chat.messageBody.toast.imageCopied': '이미지 복사됨',
+  'chat.messageBody.toast.imageSavedAndCopied': '이미지 저장 및 복사됨',
+  'chat.messageBody.toast.imageCopyFailed': '이미지를 클립보드에 복사하지 못했습니다',
+  'chat.messageBody.toast.imageSavedCopyFailed': '이미지는 저장했지만 클립보드에 복사하지 못했습니다',
   'chat.messageBody.toast.generateImageFailed': '이미지 생성 실패',
   'chat.chatInput.actions.commands': '명령',
   'chat.chatInput.actions.attachFiles': '파일 첨부',
@@ -2857,6 +2879,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '계획하고, 만들고, 질문하세요. @ 멘션, $ 스킬, / 명령',
   'chat.chatInput.placeholder.chatCompact': '계획하고, 만들고, 질문하세요',
   'chat.chatInput.placeholder.selectSession': '채팅을 시작할 세션을 선택하거나 새로 만드세요',
+  'voice.chat.mode': '음성 대화',
+  'voice.chat.starting': '시작 중…',
+  'voice.chat.speaking': '말씀 중',
+  'voice.chat.reading': '에이전트가 말하는 중',
+  'voice.chat.working': '에이전트 작업 중',
+  'voice.chat.failed': '음성 오류입니다. 다시 시도하세요.',
+  'voice.chat.paused': '마이크 꺼짐',
+  'voice.chat.listening': '듣는 중 · 자동 전송',
+  'voice.chat.stop': '에이전트 중지',
+  'voice.chat.mute': '음소거',
+  'voice.chat.resume': '계속',
+  'voice.chat.end': '종료',
+  'voice.chat.switchHere': '여기서 대화',
   'chat.dictation.start': '받아쓰기 시작',
   'chat.dictation.overlayAria': '받아쓰기',
   'chat.dictation.downloadingModel': '음성 모델 다운로드 중...',
@@ -3987,6 +4022,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': '항상 허용',
   'chat.permissionCard.alwaysAllowPatterns': '항상: {patterns}',
   'chat.permissionCard.deny': '거부',
+  'chat.permissionCard.denyReasonPlaceholder': '대신 어떻게 할지 에이전트에게 알려주세요 (선택)',
   'chat.permissionCard.replaceAll': '모든 항목을 바꿉니다',
   'chat.compaction.running': '대화를 압축하는 중',
   'chat.compaction.completed': '대화가 압축되었습니다',

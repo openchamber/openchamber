@@ -35,6 +35,14 @@ describe('git-commit-message', () => {
     assert.equal(commitPathUsesStagedDiff({ path: 'new.ts', index: '?', working_dir: '?' }), false);
   });
 
+  test('keeps exact file names including names made only of spaces', () => {
+    assert.deepEqual(selectCommitFilePaths([
+      { path: 'note ', index: 'A', working_dir: ' ' },
+      { path: ' note', index: 'A', working_dir: ' ' },
+      { path: '   ', index: 'A', working_dir: ' ' },
+    ]), ['   ', ' note', 'note ']);
+  });
+
   test('formats a subject and optional highlight body for the SCM input', () => {
     assert.equal(formatCommitMessageForScm({
       subject: 'fix: handle empty diffs',

@@ -15,7 +15,7 @@ Bir çalıştırma yanıtınızı günlerce, OpenChamber yeniden başlasa bile b
 
 İş akışı aracı varsayılan olarak kapalıdır. Sağ raydaki **İş akışları** panelini açıp **İş akışlarını aç** seçeneğini seçin ya da **Ayarlar → Genel → OpenChamber Araçları** bölümünü açın ve **Workflow aracı** ayarını açın. Çalışan oturumlar aracı bir sonraki turda alır; aracı yeniden kapattığınızda araç ve onunla ilgili talimatlar tüm oturumlardan kalkar ve İş akışları paneli yalnızca aracı yeniden açmayı önerir. Mevcut çalıştırmalar aracı yeniden açtığınızda geri gelir.
 
-İş akışları OpenChamber'ın yönetilen OpenCode sunucusuyla otomatik olarak çalışır ve OpenChamber eklentisini **Ayarlar → Genel → OpenCode Sunucusu** bölümünden genel OpenCode yapılandırmanıza kaydettikten sonra yerel bir harici veya paylaşılan OpenCode sunucusunda da çalışır (bkz. [OpenCode Sunucusu](/tr/opencode-server/#harici-yerel-bir-sunucuda-openchamber-araçlarını-etkinleştirin)). Uzak bir OpenCode sunucusunda ya da VS Code eklentisi içinde kullanılamaz.
+İş akışları OpenChamber'ın yönetilen OpenCode sunucusuyla otomatik olarak çalışır ve OpenChamber eklentisini **Ayarlar → Genel → OpenCode Sunucusu** bölümünden genel OpenCode yapılandırmanıza kaydettikten sonra yerel bir harici veya paylaşılan OpenCode sunucusunda da çalışır (bkz. [OpenCode Sunucusu](/tr/opencode-server/#openchamber-sunucuyu-nasıl-bulur)). Uzak bir OpenCode sunucusunda ya da VS Code eklentisi içinde kullanılamaz.
 
 ## İş akışı oluşturma
 
@@ -88,7 +88,7 @@ OpenChamber bir çalıştırma sürerken yeniden başlar ya da güncellenirse, �
 
 Hemen başlayan bir çalıştırma kartında çalışıyor olarak görünür, **Workflow'u çalıştır** düğmesi olmaz ve yine de **Durdur** ile durdurabilirsiniz. Bu, üzerinde anlaşıp sonra başından ayrıldığınız işler içindir: örneğin agent'tan küçük bir pilotta birkaç modeli denemesini ve tüm işi en iyisiyle çalıştırmasını istersiniz, o da siz yokken bu çalıştırmayı başlatabilir.
 
-Normal bir oturum bir çalıştırmayı başlatmadan önce planı ve modelleri yine sohbette önerir; ayar yalnızca tıklamayı atlar. Lider işini kendisi yürütür, bu yüzden **Liderler için** seçiliyken önce sormadan bir çalıştırma başlatabilir. Sunucu ayarı her çalıştırmada okur, bu yüzden **Hayır** seçeneğine döndüğünüzde her çalıştırma yeniden sizi bekler. Aşağıdaki sınırlar aynı kalır.
+Önce ajan veya liderle planı ve her aşamanın modelini kararlaştırın. Yalnızca ayrı onay adımı atlanır. **Hayır** seçeneğine dönünce her çalıştırma yeniden onay bekler. Aşağıdaki sınırlar değişmez.
 
 ## Modeller ve maliyet
 
@@ -99,6 +99,15 @@ Aynı anda en fazla 8 agent çalışır ve bir çalıştırma tüm denemeleri bo
 ## Ajanları başka makinelerde çalıştırma
 
 [Makineyi ekleyin](/tr/remote-instances/) ve [projeyi orada hazırlayın](/tr/projects-on-machines/). `agent(prompt, { target: { kind: 'node', node: 'studio' } })` çağrısında **Makineler** bölümündeki adı kullanın. `target: { kind: 'auto' }`, ajanlar için en çok boş yeri olan uygun makineyi seçer. Bu bilgisayar da seçilebilir. Bu yöntem **Otomatik makine seçimi** olarak adlandırılır.
+
+```js
+const readme = await agent('Summarize README.md.', {
+  target: { kind: 'node', node: 'studio' },
+})
+const license = await agent('Summarize LICENSE.', {
+  target: { kind: 'auto' },
+})
+```
 
 Dosya yollarını projeye göre yazın. **İlerleme** bölümünde ajanın nerede çalıştığı görünür. `forkFrom` ile `target` kullanmayın; çatallanan oturum ilk ajanın makinesinde çalışır.
 
@@ -174,7 +183,7 @@ Sayfa bundan sonra her tetikleyiciyi bir sonraki zamanlanmış saatle ve bir tet
 - Tetikleyiciyle başlayan bir çalıştırma hiçbir oturuma ait değildir. Onu panelin geçmişinde kendi iş akışının altında bulursunuz; satırı nasıl başladığını söyler (zamanlamasıyla, bir olayla, bir webhook'tan). Raporu hiçbir sohbete gitmez ve bittiğinde bildirim gelmez; sonucunu ve günlüğünü panelde okuyun.
 - Agent'ları, betik başkalarını belirtmedikçe projenin varsayılan modeli ve agent'ıyla başlar. Oturum kenar çubuğunda görünmezler; onları çalıştırmadan açarsınız.
 - Soruları İş akışları panelindeki çalıştırmada ve **Seni bekliyor** bölümünde bekler.
-- macOS, Windows ve Linux'un `.deb` ve `.rpm` sürümlerindeki masaüstü uygulaması, siz çıktıktan sonra da sunucusunu çalışır halde tutar ([Kurulum](/tr/install/) sayfasına bakın), bu yüzden zamanlamalar ve olaylar pencere kapalıyken de çalıştırma başlatır. Diğer durumlarda tetikleyiciler yalnızca OpenChamber sunucusu çalışırken çalışır.
+- macOS, Windows ve Linux'un `.deb` ve `.rpm` sürümlerindeki masaüstü uygulaması, siz çıktıktan sonra da sunucusunu çalışır halde tutar ([Kurulum](/tr/install/#çıktığınızda) sayfasına bakın), bu yüzden zamanlamalar ve olaylar pencere kapalıyken de çalıştırma başlatır. Diğer durumlarda tetikleyiciler yalnızca OpenChamber sunucusu çalışırken çalışır.
 
 ## Webhook ile başlatma
 

@@ -19,6 +19,7 @@ import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, switchRunt
 export { logMobileConnectEvent } from './mobileConnectionRequests';
 import { MOBILE_CONNECT_TIMEOUT_MS, RELAY_CONNECT_TIMEOUT_MS, logMobileConnectEvent as logConnect, normalizeConnectionUrl, raceWithTimeout, readHealthServerId, requestWithTimeout } from './mobileConnectionRequests';
 import { accountMachineCandidates } from './mobileAccountMachines';
+import { readLastTransports, writeLastTransport } from './mobileLastTransport';
 import { redeemClientToken, type ClientTokenRedeemBody } from './mobileClientTokenRedeem';
 import { KEYCHAIN_ACCESS_WHEN_UNLOCKED, MOBILE_SECURE_STORAGE_PREFIX, deleteSecureHeaders, deleteSecureToken, logStorage, nativeSecure, readSecureToken, withTimeout, writeSecureToken } from './mobileSecureStorage';
 import { fetchThroughRelayOnce, fetchThroughRelayWithRetry } from './mobileRelayFetch';
@@ -111,6 +112,7 @@ type MobilePendingConnection = {
   label: string;
   candidates: MobileTransportCandidate[];
   serverId?: string;
+  pushServerId?: string;
   relay?: MobileRelayConfig;
   relayGrant?: string;
   requestHeaders?: MobileRequestHeaders;
@@ -664,58 +666,29 @@ type ProbeResult =
 
 const RELAY_RACE_HEADSTART_MS = 1_500;
 
-const MOBILE_LAST_TRANSPORT_STORAGE_KEY = 'openchamber.mobile.lastTransport.v1';
-
-const lastTransportSchema = z.enum(['direct', 'relay']);
-
-const readLastTransports = (): Map<string, z.infer<typeof lastTransportSchema>> => {
-  const transports = new Map<string, z.infer<typeof lastTransportSchema>>();
-  if (typeof window === 'undefined') return transports;
-  try {
-    const parsed: unknown = JSON.parse(window.localStorage.getItem(MOBILE_LAST_TRANSPORT_STORAGE_KEY) || '{}');
-    if (!parsed || typeof parsed !== 'object') return transports;
-    for (const [runtimeKey, value] of Object.entries(parsed)) {
-      const kind = lastTransportSchema.safeParse(value);
-      if (kind.success) transports.set(runtimeKey, kind.data);
-    }
-  } catch {
-    // An unreadable record reads as none.
-  }
-  return transports;
-};
-
-const writeLastTransport = (runtimeKey: string, kind: ChosenTransport['kind'] | null): void => {
-  const next = readLastTransports();
-  if (kind) next.set(runtimeKey, kind);
-  else next.delete(runtimeKey);
-  try {
-    window.localStorage.setItem(MOBILE_LAST_TRANSPORT_STORAGE_KEY, JSON.stringify(Object.fromEntries(next)));
-  } catch {
-    // Without the record the next launch gives direct its head start, as before.
-  }
-};
+const directHealth = (url: string, headers: Record<string, string>, redirect?: RequestRedirect, options?: { totalTimeoutMs: number }) =>
+  requestWithTimeout(`${url}/health`, { method: 'GET', credentials: 'omit', cache: 'no-store', headers, redirect }, options);
 
 const probeConnectionCandidates = async (
   candidates: MobileTransportCandidate[],
   token: string | undefined,
-  options?: { fast?: boolean; requestHeaders?: MobileRequestHeaders; relayFirst?: boolean; expectedServerId?: string; beforeRelay?: RelayWake },
+  options: { fast?: boolean; requestHeaders?: MobileRequestHeaders; relayFirst?: boolean; expectedServerId: string | null; beforeRelay?: RelayWake },
 ): Promise<ProbeResult> => {
-  const requestOptions = options?.fast ? { totalTimeoutMs: MOBILE_FAST_PROBE_TIMEOUT_MS } : undefined;
-  const expectedServerId = options?.expectedServerId ?? relayCandidateOf({ candidates })?.serverId ?? null;
+  const requestOptions = options.fast ? { totalTimeoutMs: MOBILE_FAST_PROBE_TIMEOUT_MS } : undefined;
+  const expectedServerId = options.expectedServerId ?? relayCandidateOf({ candidates })?.serverId ?? null;
   const relayCandidate = candidates.find((c): c is Extract<MobileTransportCandidate, { kind: 'relay' }> => c.kind === 'relay') ?? null;
   const directList = candidates.filter((c): c is Extract<MobileTransportCandidate, { kind: 'direct' }> => c.kind === 'direct');
 
   const probeDirectChain = async (): Promise<ProbeResult> => {
     const directProbes = directList.map((candidate) => {
       const url = normalizeConnectionUrl(candidate.url) || candidate.url;
-      const headers = mobileHeadersForUrl(url, options?.requestHeaders);
-      const redirect: RequestRedirect | undefined = Object.keys(headers).length ? 'error' : undefined;
-      const health = requestWithTimeout(`${url}/health`, { method: 'GET', headers: mobileHeadersForUrl(url, options?.requestHeaders), redirect }, requestOptions);
+      const headers = mobileHeadersForUrl(url, options.requestHeaders);
+      const redirect: RequestRedirect | undefined = expectedServerId || token || Object.keys(headers).length ? 'error' : undefined;
+      const health = directHealth(url, headers, redirect, requestOptions);
       return { url, headers, redirect, health };
     });
     for (const probe of directProbes) {
-      const { url, headers, redirect } = probe;
-      if (token) headers.Authorization = `Bearer ${token}`;
+      const { url, redirect } = probe;
       const health = await probe.health;
       logConnect('probe:direct:health', { url, ok: health?.ok === true, status: health?.status ?? null, source: health?.source ?? null });
       if (!health?.ok) continue;
@@ -724,7 +697,8 @@ const probeConnectionCandidates = async (
         logConnect('probe:server-id-mismatch', { url });
         continue;
       }
-      const { response: session } = await untilAccessReady(options?.fast, async () => ({ response: await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions) }));
+      const headers = token ? { ...probe.headers, Authorization: `Bearer ${token}` } : probe.headers;
+      const { response: session } = await untilAccessReady(options.fast, async () => ({ response: await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions) }));
       logConnect('probe:direct:session', { url, ok: session?.ok === true, status: session?.status ?? null, source: session?.source ?? null, hasToken: Boolean(token) });
       if (session?.status === 401) return { status: 'needs-login' };
       if (!session || (!session.ok && session.status !== 404)) continue;
@@ -738,13 +712,13 @@ const probeConnectionCandidates = async (
   };
 
   const probeRelay = async (): Promise<ProbeResult> => {
-    if (!relayCandidate) return { status: 'unreachable' };
-    const woke = await options?.beforeRelay?.() === true;
+    if (!relayCandidate || (expectedServerId && relayCandidate.relay.serverId !== expectedServerId)) return { status: 'unreachable' };
+    const woke = await options.beforeRelay?.() === true;
     const { outcome, tunnel } = await probeRelaySession(
       relayCandidate.relay,
       token,
       undefined,
-      options?.fast && !woke ? MOBILE_FAST_PROBE_TIMEOUT_MS : MOBILE_CONNECT_TIMEOUT_MS,
+      options.fast && !woke ? MOBILE_FAST_PROBE_TIMEOUT_MS : MOBILE_CONNECT_TIMEOUT_MS,
       { keepTunnel: true },
     );
     if (outcome === 'ok') return { status: 'ok', transport: { kind: 'relay', relay: relayCandidate.relay, tunnel } };
@@ -809,7 +783,7 @@ const probeConnectionCandidates = async (
       startRelayProbe();
     });
 
-    if (options?.relayFirst) startRelayProbe();
+    if (options.relayFirst) startRelayProbe();
     else headstartTimer = window.setTimeout(startRelayProbe, RELAY_RACE_HEADSTART_MS);
   });
 };
@@ -875,7 +849,7 @@ const connectSavedConnection = async (
   }
   const relayFirst = readLastTransports().get(secureTokenKeyOf(candidate)) === 'relay';
   const result = await probeConnectionCandidates(candidate.candidates, token, {
-    fast: options.fast, requestHeaders, relayFirst, expectedServerId: options.expectedServerId, beforeRelay: accountRelayWake(candidate.instanceId),
+    fast: options.fast, requestHeaders, relayFirst, expectedServerId: pushServerIdOf(candidate) ?? options.expectedServerId ?? null, beforeRelay: accountRelayWake(candidate.instanceId),
   });
   logConnect('auto-connect:probe', { status: result.status, candidates: candidate.candidates.map((c) => c.kind), relayFirst });
   if (result.status === 'needs-login') return { status: 'needs-login', label: candidate.label };
@@ -966,7 +940,7 @@ const savedConnectionsAnsweringAs = async (serverId: string): Promise<MobileSave
     for (const candidate of directCandidates(entry)) {
       const url = normalizeConnectionUrl(candidate.url) || candidate.url;
       const headers = mobileHeadersForUrl(url, requestHeaders);
-      const health = await requestWithTimeout(`${url}/health`, { method: 'GET', headers, redirect: Object.keys(headers).length ? 'error' : undefined });
+      const health = await directHealth(url, headers, 'error');
       if (health?.ok && await readHealthServerId(health) === serverId) return [entry];
     }
     return [];
@@ -1016,10 +990,11 @@ const switchToConnections = async (connections: MobileSavedConnection[], serverI
   }
 };
 
-type ActiveSessionCheck = 'valid' | 'needs-login' | 'unreachable' | 'relay-limit';
+type ActiveSessionCheck = 'valid' | 'needs-login' | 'unreachable' | 'relay-limit' | 'identity-mismatch';
 
 const checkDirectSession = async (input: {
   url: string;
+  expectedServerId?: string | null;
   clientToken?: string | null;
   requestHeaders?: MobileRequestHeaders;
 }, options?: { fast?: boolean; warm?: boolean }): Promise<ActiveSessionCheck> => {
@@ -1032,15 +1007,16 @@ const checkDirectSession = async (input: {
   if (!url) return 'unreachable';
 
   const token = input.clientToken?.trim() || undefined;
-  const headers = mobileHeadersForUrl(url, input.requestHeaders);
-  const redirect = Object.keys(headers).length ? 'error' : undefined;
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const proxyHeaders = mobileHeadersForUrl(url, input.requestHeaders);
+  const redirect = input.expectedServerId || token || Object.keys(proxyHeaders).length ? 'error' : undefined;
   const requestOptions = options?.fast ? { totalTimeoutMs: MOBILE_FAST_PROBE_TIMEOUT_MS } : undefined;
 
-  const health = await requestWithTimeout(`${url}/health`, { method: 'GET', headers, redirect }, requestOptions);
+  const health = await directHealth(url, proxyHeaders, redirect, requestOptions);
   if (options?.warm && health?.status === 401) return 'needs-login';
   if (!health?.ok) return 'unreachable';
+  if (input.expectedServerId && await readHealthServerId(health) !== input.expectedServerId) return 'identity-mismatch';
 
+  const headers = token ? { ...proxyHeaders, Authorization: `Bearer ${token}` } : proxyHeaders;
   const { response: session } = await untilAccessReady(options?.fast, async () => ({ response: await requestWithTimeout(`${url}/auth/session`, { method: 'GET', credentials: token ? 'omit' : 'include', headers, redirect }, requestOptions) }));
   if (session?.status === 401) return 'needs-login';
   if (!session || (!session.ok && session.status !== 404)) return 'unreachable';
@@ -1097,6 +1073,7 @@ const establishLiveTransport = async (
   const expectedServerId = requiredServerId ?? relayCandidateOf({ candidates })?.serverId ?? null;
   for (const candidate of candidates) {
     if (candidate.kind === 'relay') {
+      if (expectedServerId && candidate.relay.serverId !== expectedServerId) continue;
       const runtimeTunnel = connectedRuntimeTunnelFor(candidate.relay);
       if (runtimeTunnel) {
         const shared = await fetchThroughRelayOnce(runtimeTunnel, '/health', undefined, MOBILE_CONNECT_TIMEOUT_MS);
@@ -1113,7 +1090,7 @@ const establishLiveTransport = async (
     }
     const url = normalizeConnectionUrl(candidate.url) || candidate.url;
     const headers = mobileHeadersForUrl(url, requestHeaders);
-    const health = await requestWithTimeout(`${url}/health`, { method: 'GET', headers, redirect: requiredServerId || Object.keys(headers).length ? 'error' : undefined });
+    const health = await directHealth(url, headers, 'error');
     logConnect('establish:direct:health', { ok: health?.ok === true, status: health?.status ?? null });
     if (!health?.ok) continue;
     const serverId = await readHealthServerId(health);
@@ -1155,7 +1132,7 @@ export const isActiveRuntimeConnection = (connection: MobileSavedConnection): bo
   return Boolean(runtimeKey) && secureTokenKeyOf(connection) === runtimeKey;
 };
 
-type ReprobeOutcome = 'switched' | 'unchanged' | 'unreachable' | 'relay-limit' | 'needs-login' | 'no-connection';
+type ReprobeOutcome = 'switched' | 'unchanged' | 'unreachable' | 'relay-limit' | 'needs-login' | 'no-connection' | 'identity-mismatch';
 
 export const reprobeActiveConnection = async (options?: { fast?: boolean; warm?: boolean }): Promise<ReprobeOutcome> => {
   if (notificationSwitchCount > 0) return 'unchanged';
@@ -1186,14 +1163,14 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean; warm?:
   try { requestHeaders = await readConnectionHeaders(active); } catch { return 'unreachable'; }
   if (superseded()) return 'unchanged';
   const beforeRelay = accountRelayWake(active.instanceId);
+  const expectedServerId = pushServerIdOf(active);
   const probeCurrent = async () => {
     if (isRelayModeActive()) await beforeRelay?.();
-    return validateActiveRuntimeSession({ url: getRuntimeApiBaseUrl(), clientToken: token, requestHeaders }, { fast, warm });
+    return validateActiveRuntimeSession({ url: getRuntimeApiBaseUrl(), clientToken: token, requestHeaders, expectedServerId }, { fast, warm });
   };
   const currentBeforeRouteChange = warm && currentIndex >= 0 ? await probeCurrent() : null;
   if (superseded()) return 'unchanged';
   if (currentBeforeRouteChange === 'needs-login') return currentBeforeRouteChange;
-  const expectedServerId = relayCandidateOf(active)?.serverId;
   const probe = (candidates: MobileTransportCandidate[]) => probeConnectionCandidates(candidates, token, { fast, requestHeaders, beforeRelay, expectedServerId });
   const adopt = async (transport: ChosenTransport): Promise<ReprobeOutcome> => {
     let adopted = false;
@@ -1223,6 +1200,7 @@ export const reprobeActiveConnection = async (options?: { fast?: boolean; warm?:
   logConnect('reprobe:fallback', { status: fallback.status, probed: lower.length });
   if (fallback.status === 'ok') return adopt(fallback.transport);
   if (fallback.status === 'needs-login') return fallback.status;
+  if (live === 'identity-mismatch') return live;
   return [better.status, fallback.status, live].includes('relay-limit') ? 'relay-limit' : 'unreachable';
 };
 
@@ -1384,9 +1362,10 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
         setError(t('mobile.connect.error.urlRequired'));
         return;
       }
+      const connections = readConnections(true);
       const saved = input.id
-        ? connectionsRef.current.find((c) => c.id === input.id)
-        : connectionsRef.current.find((c) => candidateSetsMatch(c.candidates, candidates));
+        ? connections.find((c) => c.id === input.id)
+        : connections.find((c) => candidateSetsMatch(c.candidates, candidates));
       const label = input.label?.trim() || saved?.label || getConnectionLabel(connectionDisplayUrl({ candidates }));
       const requestHeaders = await resolveConnectionHeaders(input, candidates, saved);
       const headerUpdate = input.requestHeaders === undefined ? undefined : requestHeaders ?? null;
@@ -1404,7 +1383,9 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       }
 
       logConnect('connect:start', { candidates: candidates.map((c) => c.kind), hasToken: Boolean(token) });
-      const result = await probeConnectionCandidates(candidates, token, { requestHeaders, beforeRelay: accountRelayWake(saved?.instanceId) });
+      const result = await probeConnectionCandidates(candidates, token, {
+        requestHeaders, expectedServerId: saved ? pushServerIdOf(saved) : null, beforeRelay: accountRelayWake(saved?.instanceId),
+      });
       if (result.status === 'ok' && result.transport.kind === 'relay') heldTunnel = result.transport.tunnel;
       logConnect('connect:probe', { status: result.status });
 
@@ -1423,6 +1404,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
           label,
           candidates,
           serverId: saved?.serverId,
+          pushServerId: saved?.pushServerId,
           relay: relayCandidateOf({ candidates }) ?? undefined,
           relayGrant: grant,
           requestHeaders,
@@ -1465,7 +1447,9 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
     let chosen: LiveTransport | null = null;
     let adopted = false;
     try {
-      const established = await establishLiveTransport(deviceCandidates);
+      const identity = payload.serverId || relayCandidateOf({ candidates: deviceCandidates })?.serverId;
+      const saved = !identity && readConnections(true).find((entry) => candidateSetsMatch(entry.candidates, deviceCandidates));
+      const established = await establishLiveTransport(deviceCandidates, undefined, identity || (saved ? pushServerIdOf(saved) : null));
       if (!established || established === 'relay-limit') {
         setError(t(established ? 'mobile.connect.error.relayLimit' : 'mobile.connect.error.unreachable'));
         return;
@@ -1517,7 +1501,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
     let chosen: LiveTransport | null = null;
     let adopted = false;
     try {
-      const established = await establishLiveTransport(candidates, requestHeaders);
+      const established = await establishLiveTransport(candidates, requestHeaders, pushServerIdOf(pendingConnection));
       if (established !== 'relay-limit') chosen = established;
       if (!isCurrentOperation()) return;
       if (!chosen) {
@@ -1526,7 +1510,7 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
       }
       const loginHeaders: Record<string, string> = {};
       if (chosen.kind === 'direct') Object.assign(loginHeaders, mobileHeadersForUrl(chosen.url, requestHeaders));
-      const redirect: RequestRedirect | undefined = Object.keys(loginHeaders).length ? 'error' : undefined;
+      const redirect: RequestRedirect = 'error';
       loginHeaders['Content-Type'] = 'application/json';
       loginHeaders.Accept = 'application/json';
       const loginInit = {

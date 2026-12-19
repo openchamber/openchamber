@@ -2,6 +2,16 @@ import React from 'react';
 
 import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
 import { refreshRecentGlobalSessions } from '@/stores/useGlobalSessionsStore';
+import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
+
+export function useClearHiddenMachineSelections(hidingMachines: boolean, visibleSessions: ReadonlyMap<string, unknown>) {
+  React.useLayoutEffect(() => {
+    if (!hidingMachines) return;
+    const selection = useSessionMultiSelectStore.getState();
+    if (!selection.selectedIds.size) return;
+    selection.removeMany([...selection.selectedIds].filter((id) => !visibleSessions.has(id)));
+  }, [hidingMachines, visibleSessions]);
+}
 
 export function useLoadMachineMarks(enabled: boolean) {
   const loaded = useNodesStore((state) => state.loaded);

@@ -5,7 +5,9 @@
 [![Discord](https://img.shields.io/badge/Discord-join.png?style=flat&labelColor=100F0F&color=8B7EC8&logo=discord&logoColor=FFFCF0)](https://discord.gg/ZYRSdnwwKA)
 [![Support the project](https://img.shields.io/badge/Support-Project-black?style=flat&labelColor=100F0F&color=EC8B49&logo=patreon&logoColor=FFFCF0)](https://www.patreon.com/openchamber)
 
-[OpenCode](https://opencode.ai) AI coding agent, right inside your editor. No tab-switching, no context loss.
+Select code in VS Code and ask an agent to explain it or make a change. Review the diff in your editor. For a second opinion, send the same task to several models and compare their solutions side by side.
+
+The extension uses your installed [OpenCode CLI](https://opencode.ai).
 
 ![VS Code Extension](https://github.com/openchamber/openchamber/raw/HEAD/packages/vscode/extension.jpg)
 
@@ -126,7 +128,19 @@ bun x esbuild src/opencode-restart.integration.ts --bundle --platform=node \
 Use the VS Code launch arguments above with `OPENCHAMBER_RESTART_TEST_DIR` set
 to `<scratch>` and `--extensionTestsPath` pointing to `restart.cjs`. The fixture
 requires `node` on `PATH`. The test checks that a failed startup reports failure
-and that a retry reports success once the server is ready.
+and that a retry reports success once the server is ready. It then makes the
+server exit on its own three times, each time leaving a child that ignores
+SIGTERM in its process group. The status must turn to `error` at once, and the
+child must get no signal until a start, a Restart or a stop ends it. The second
+time a detached descendant also keeps stderr open, so cleanup cannot finish:
+the registry entry must stay and Restart must still bring a new server back.
+The third time the exit comes while a CLI upgrade holds the manager and a stop
+waits behind it. Between the second and third exits it stops the server with
+SIGSTOP: the health check must answer false and the status turn to `error`, a
+start must keep `error`, and after SIGCONT the health check must answer true
+and the status return to `connected`. The test also starts with OpenCode still
+running and stderr held open by a detached descendant. Both Stop and Restart
+must report the cleanup timeout and keep the registry record.
 
 </details>
 

@@ -148,4 +148,25 @@ describe('extension links', () => {
     const patch = buildExtensionLinksPatch(metadata, unlink('obsidian://open?vault=V&file=A').data, owner);
     expect(patch.openchamber.linked_issues.map((entry) => entry.url)).toEqual(['obsidian://open?vault=V&file=B']);
   });
+
+  test('stores a machine panel provider key and canonical link id without duplicating it', () => {
+    const panel = 'node:abcdef123456:tasknotes';
+    const request = { ...note('a', 'obsidian://open?vault=V&file=A'), providerId: panel };
+    const parsed = link(request);
+    expect(parsed.success).toBe(true);
+    let metadata = buildExtensionLinksPatch({}, parsed.data, owner);
+    expect(metadata.openchamber.linked_issues).toMatchObject([{
+      id: `guest:${panel}:a`, providerId: panel, identifier: 'a', extensionLinkOwner: owner,
+    }]);
+    expect(buildExtensionLinksPatch(metadata, parsed.data, owner)).toBeNull();
+
+    const legacy = {
+      ...note('a', 'obsidian://open?vault=V&file=A'),
+      id: 'guest:tasknotes:a', providerId: 'tasknotes', extensionLinkOwner: owner,
+    };
+    const migrated = buildExtensionLinksPatch({ openchamber: { linked_issues: [legacy] } }, parsed.data, owner);
+    expect(migrated.openchamber.linked_issues).toMatchObject([{
+      id: `guest:${panel}:a`, providerId: panel, extensionLinkOwner: owner,
+    }]);
+  });
 });

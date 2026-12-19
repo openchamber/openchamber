@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hostMessage, location } from './hostMessage.fixture';
 
 type BridgeRequest = { id: string; type: string };
 
@@ -21,6 +22,7 @@ describe('VS Code webview settings API', () => {
       },
     };
     const testWindow = Object.assign(new EventTarget(), {
+      location,
       __VSCODE_CONFIG__: { theme: 'light', workspaceFolder: '/workspace' },
     });
 
@@ -44,26 +46,22 @@ describe('VS Code webview settings API', () => {
       const failedLoad = api.load();
       const failedRequest = messages.shift();
       assert.ok(failedRequest);
-      testWindow.dispatchEvent(new MessageEvent('message', {
-        data: {
+      testWindow.dispatchEvent(hostMessage({
           id: failedRequest.id,
           type: failedRequest.type,
           success: false,
           error: 'settings unavailable',
-        },
       }));
       await assert.rejects(failedLoad, /settings unavailable/);
 
       const successfulLoad = api.load();
       const successfulRequest = messages.shift();
       assert.ok(successfulRequest);
-      testWindow.dispatchEvent(new MessageEvent('message', {
-        data: {
+      testWindow.dispatchEvent(hostMessage({
           id: successfulRequest.id,
           type: successfulRequest.type,
           success: true,
           data: { defaultModel: 'provider/model' },
-        },
       }));
       await assert.doesNotReject(successfulLoad);
       const result = await successfulLoad;

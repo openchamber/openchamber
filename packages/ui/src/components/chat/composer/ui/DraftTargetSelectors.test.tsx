@@ -11,6 +11,7 @@ import type { DraftTargetProject } from '../state/useDraftTarget';
 import { useMachineWorktreeOptions } from '../state/useMachineWorktreeOptions';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { MobileDraftTargetSheets } from './DraftTargetSelectors';
+import { MobileDraftTargetTriggers } from './MobileDraftTargetTriggers';
 import { DraftFolderTarget } from './DraftFolderTarget';
 import { ComposerDraftTargets } from './ComposerDraftTargets';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
@@ -236,6 +237,62 @@ describe('draft folder destination', () => {
             await act(async () => root.unmount());
             useSessionFoldersStore.setState({ foldersMap: previousFolders });
             useSessionUIStore.setState({ newSessionDraft: previousDraft });
+        }
+    });
+});
+
+describe('mobile draft target triggers', () => {
+    test('show machine, project and branch labels for fitting instead of icon-only triggers', async () => {
+        const win = new Window({ url: 'http://localhost' });
+        for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator, IS_REACT_ACT_ENVIRONMENT: true })) {
+            Object.defineProperty(globalThis, key, { configurable: true, value });
+        }
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        try {
+            await act(async () => root.render(
+                <I18nProvider>
+                    <MobileDraftTargetTriggers
+                        selectedMachineId={null}
+                        machineOptions={[{ id: 'local', label: 'This computer', isLocal: true }, { id: 'node-1', label: 'island' }]}
+                        selectedProject={project}
+                        selectedDirectory="/repo"
+                        selectedBranchLabel="main"
+                        worktreeBranchOptions={[]}
+                        machineWorktreeOptions={[]}
+                        hasUncommittedChanges={false}
+                        showBranchSelector
+                        theme={themes[0]}
+                        onOpenPicker={() => {}}
+                    />
+                </I18nProvider>,
+            ));
+            expect(container.querySelector('[data-fit-label="machine"]')?.textContent).toBe('This computer');
+            expect(container.querySelector('[data-fit-label="project"]')?.textContent).toBe('repo');
+            expect(container.querySelector('[data-fit-label="branch"]')?.textContent).toBe('main');
+
+            await act(async () => root.render(
+                <I18nProvider>
+                    <MobileDraftTargetTriggers
+                        selectedMachineId={null}
+                        machineOptions={[]}
+                        selectedProject={{ id: 'chat', path: '', label: 'Chat', kind: 'chat' }}
+                        selectedDirectory={null}
+                        selectedBranchLabel={null}
+                        worktreeBranchOptions={[]}
+                        machineWorktreeOptions={[]}
+                        hasUncommittedChanges={false}
+                        showBranchSelector={false}
+                        theme={themes[0]}
+                        onOpenPicker={() => {}}
+                    />
+                </I18nProvider>,
+            ));
+            expect(container.querySelector('[data-fit-label="project"]')?.textContent).toBe('Choose project');
+            expect(container.querySelector('[data-fit-label="branch"]')).toBeNull();
+        } finally {
+            await act(async () => root.unmount());
         }
     });
 });

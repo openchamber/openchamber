@@ -11,7 +11,7 @@ import reactLight from "../../units/selection-approval-button/react.light.layout
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const UNIT = "selection-approval-button";
-const LABEL = "Approuver la sélection";
+const labelOf = (id: string) => selectionApprovalButtonStates.find((state) => state.id === id)?.reply.prompt.trim();
 const ATTACH_FAILED = "Impossible de joindre le commentaire. Raccourcissez-le ou retirez du contexte joint, puis réessayez.";
 const NO_ROOM = "Impossible d'enregistrer le commentaire : les commentaires non envoyés occupent tout l'espace disponible. Envoyez-en ou supprimez-en quelques-uns, dans cette session ou une autre, puis réessayez.";
 
@@ -85,9 +85,9 @@ describe("SelectionApprovalButton", () => {
         if (!layout) throw new Error(`Missing button: ${id}`);
         expect(Math.abs(layout.height - expected.bounds.height)).toBeLessThanOrEqual(1);
         expect(canvasColor(app.viewStyle(`id:${id}`)?.backgroundColor ?? null)).toEqual(canvasColor(expected.background));
-        expect(expected.text).toBe(mobile ? LABEL : null);
+        expect(expected.text !== null).toBe(mobile);
       }
-      expect(app.texts()).toEqual(selectionApprovalButtonStates.filter(({ mobile }) => mobile).map(() => LABEL));
+      expect(app.texts()).toEqual(selectionApprovalButtonStates.filter(({ mobile }) => mobile).map(({ id }) => labelOf(id)));
     });
 
     test(`shows the desktop label on hover and uses React's hover fill in ${scheme}`, async () => {
@@ -96,15 +96,15 @@ describe("SelectionApprovalButton", () => {
       const expected = referenceNode(scheme, id).states?.hover?.background ?? null;
       expect(expected).not.toBeNull();
       expect(canvasColor(app.viewStyle(`id:${id}`)?.backgroundColor ?? null)).toEqual(canvasColor(expected));
-      expect(app.texts().filter((text) => text === LABEL)).toHaveLength(4);
+      expect(app.texts().filter((text) => text === labelOf(id))).toHaveLength(1);
       expect(probeCount(app, `${id}:getSelection`)).toBe(0);
     });
   }
 
-  test("all states expose an enabled button with the translated accessible name", async () => {
+  test("all states expose an enabled button named by its reply", async () => {
     const app = await openApproval();
     for (const { id } of selectionApprovalButtonStates) {
-      expect(app.accessibility(`id:${id}`)).toMatchObject({ role: "button", name: LABEL, disabled: false });
+      expect(app.accessibility(`id:${id}`)).toMatchObject({ role: "button", name: labelOf(id), disabled: false });
     }
   });
 
@@ -131,7 +131,7 @@ describe("SelectionApprovalButton", () => {
   }
 
   for (const interaction of ["desktop-press", "enter"]) {
-    test(`${interaction} attaches one anchored quote with default text to the pinned composer and restores focus`, async () => {
+    test(`${interaction} attaches one anchored quote with its reply to the pinned composer and restores focus`, async () => {
       const app = await openApproval();
       const id = await play(app, interaction);
       await app.waitUntil(() => probeCount(app, `${id}:focusInput`) === 1);
@@ -146,7 +146,7 @@ describe("SelectionApprovalButton", () => {
   }
 
   for (const interaction of ["mobile-press", "space"]) {
-    test(`${interaction} attaches one page quote with trimmed custom text without focusing the composer`, async () => {
+    test(`${interaction} attaches one page quote with its trimmed reply without focusing the composer`, async () => {
       const app = await openApproval();
       const id = await play(app, interaction);
       expectApproval(app, id, "mobile-btw", "message-1", "picked", "Ship this", {

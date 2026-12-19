@@ -12,6 +12,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -58,6 +60,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -176,6 +179,7 @@ export const dict: LocaleDictionary = {
   "sessions.sidebar.projectAction.active": "Acción do proxecto en curso",
   ...settingsDict,
   ...selectionApprovalI18n.gl,
+  ...pendingSteerI18n.gl,
   "gitView.context.configure": "Configurar o repositorio",
   "gitView.context.description": "Remotos que a identidade do repositorio non alcanza e acceso para submódulos e Git LFS. As identidades están nos axustes de Git.",
   "gitView.context.needsAttention": "Require atención",
@@ -259,6 +263,7 @@ export const dict: LocaleDictionary = {
   ...pluginPanelI18n.gl,
   ...surfacePanelI18n.gl,
   ...fileArtifactsI18n.gl,
+  ...imageViewerI18n.gl,
   ...fileContentSearchI18n.gl,
   ...fileDownloadsI18n.gl,
   ...fileEditorAidsI18n.gl,
@@ -295,6 +300,7 @@ export const dict: LocaleDictionary = {
   ...heapSnapshotI18n.gl,
   ...consoleBudgetsI18n.gl,
   ...imageToolI18n.gl,
+  ...openCodeVoiceI18n.gl,
   ...sharePagesI18n.gl,
   ...receivedPagesI18n.gl,
   ...accountPagesI18n.gl,
@@ -1020,19 +1026,19 @@ export const dict: LocaleDictionary = {
   "sessions.sidebar.group.pr.mergeable": "Pódese facer merge",
   "sessions.sidebar.group.pr.mergeState": "Estado do merge: {state}",
   "sessions.sidebar.group.pr.status.merged": "Fusionada",
-  "sessions.sidebar.group.pr.status.readyToMerge": "Lista para fusionar",
-  "sessions.sidebar.group.pr.status.open": "PR aberta",
-  "sessions.sidebar.group.mr.status.open": "MR aberta",
-  "sessions.sidebar.group.pr.status.mergeConflicts": "Conflitos de merge",
-  "sessions.sidebar.group.pr.status.mergeBlocked": "Fusión bloqueada",
-  "sessions.sidebar.group.pr.status.checksFailing": "Checks fallidos",
-  "sessions.sidebar.group.pr.status.checksRunning": "Checks en curso",
-  "sessions.sidebar.group.issue.status.open": "Issue aberta",
+  "sessions.sidebar.group.pr.status.readyToMerge": "Lista",
+  "sessions.sidebar.group.pr.status.open": "Aberta",
+  "sessions.sidebar.group.mr.status.open": "Aberta",
+  "sessions.sidebar.group.pr.status.mergeConflicts": "Conflitos",
+  "sessions.sidebar.group.pr.status.mergeBlocked": "Bloqueada",
+  "sessions.sidebar.group.pr.status.checksFailing": "Fallidos",
+  "sessions.sidebar.group.pr.status.checksRunning": "En curso",
+  "sessions.sidebar.group.issue.status.open": "Aberta",
   "sessions.sidebar.group.issue.status.completed": "Completado",
   "sessions.sidebar.group.issue.status.notPlanned": "Non planificado",
   "sessions.sidebar.group.issue.status.duplicate": "Duplicada",
-  "sessions.sidebar.group.pr.status.draft": "PR en borrador",
-  "sessions.sidebar.group.mr.status.draft": "MR en borrador",
+  "sessions.sidebar.group.pr.status.draft": "Borrador",
+  "sessions.sidebar.group.mr.status.draft": "Borrador",
   "sessions.sidebar.group.pr.status.closed": "Pechado",
   "sessions.sidebar.group.empty.noArchivedSessions": "Aínda non hai sesións arquivadas.",
   "sessions.sidebar.group.empty.noSessionsInWorkspace": "Aínda non hai sesións neste espazo de traballo.",
@@ -1095,6 +1101,7 @@ export const dict: LocaleDictionary = {
   "sessions.sidebar.sessionDialogs.worktree.pathUnavailable": "Ruta do worktree non dispoñible.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedWarning": "Os cambios sen commit perderanse.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning": "Non se puido comprobar se hai cambios sen commit. Perderanse.",
+  "sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning": "Os commits sen push de {paths} perderanse.",
   "sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch": "Eliminar a rama remota",
   "sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable": "Información da rama remota non dispoñible",
   "sessions.sidebar.sessionDialogs.actions.deleteLocalBranch": "Eliminar a rama local",
@@ -1341,6 +1348,9 @@ export const dict: LocaleDictionary = {
   "gitView.stashes.description": "Garda, restaura e limpa os stashes de Git deste repositorio.",
   "gitView.stashes.empty.list": "Aínda non hai stashes.",
   "gitView.stashes.empty.search": "Non hai stashes coincidentes.",
+  "gitView.stashes.hashActions.multipleStashes": "Descartar e Pop non están dispoñibles mentres haxa máis dun stash na lista. Aplicar restaura os cambios e conserva o stash.",
+  "gitView.stashes.hashActions.gitTooOld": "Descartar e Pop necesitan Git 2.33.1 ou posterior; este Git é {version}. Aplicar restaura os cambios e conserva o stash.",
+  "gitView.stashes.hashActions.gitVersionUnknown": "Descartar e Pop non están dispoñibles porque non se puido ler a versión de Git. Necesítase Git 2.33.1 ou posterior; Aplicar restaura os cambios e conserva o stash.",
   "gitView.stashes.includeUntrackedHint": "Os ficheiros sen seguimento inclúense automaticamente.",
   "gitView.stashes.fileCount": "{count} ficheiros",
   "gitView.stashes.fileCountLoading": "contando os ficheiros...",
@@ -2079,6 +2089,19 @@ export const dict: LocaleDictionary = {
   "diffView.reviewDialog.actions.starting": "Iniciando...",
   "diffView.reviewDialog.toast.noSessionDirectory": "O directorio da sesión non está dispoñible",
   "diffView.reviewDialog.toast.startFailed": "Non se puido iniciar o fluxo de revisión",
+  'voice.chat.mode': 'Conversa',
+  'voice.chat.starting': 'Iniciando…',
+  'voice.chat.speaking': 'Estás a falar',
+  'voice.chat.reading': 'O axente fala',
+  'voice.chat.working': 'O axente traballa',
+  'voice.chat.failed': 'Fallou o son. Téntao de novo.',
+  'voice.chat.paused': 'Micro apagado',
+  'voice.chat.listening': 'Escoitando · Envío automático',
+  'voice.chat.stop': 'Deter axente',
+  'voice.chat.mute': 'Silenciar',
+  'voice.chat.resume': 'Retomar',
+  'voice.chat.end': 'Rematar',
+  'voice.chat.switchHere': 'Falar aquí',
   "chat.dictation.start": "Iniciar o ditado",
   "chat.dictation.overlayAria": "Ditado",
   "chat.dictation.downloadingModel": "Descargando o modelo de voz...",
@@ -2127,6 +2150,7 @@ export const dict: LocaleDictionary = {
   "chat.extensionWait.title": "Agardando {title}",
   "chat.extensionWait.status.waking": "espertando o axente",
   "chat.extensionWait.actions.stop": "Deixar de agardar",
+  "chat.extensionWait.actions.stopAll": "Deter todas",
   "chat.extensionWait.toast.stopFailed": "Non se puido contactar co servidor para deixar de agardar. Téntao de novo.",
   "chat.draftDirtyNotice.tooltip": "Tes cambios sen confirmar nesta rama.\nUnha nova sesión podería entrar en conflito con eles. Quizais queiras confirmalos primeiro ou usar outro worktree.",
   "chat.draftDirtyNotice.label": "Cambios sen confirmar",
@@ -2592,12 +2616,10 @@ export const dict: LocaleDictionary = {
   "chat.timeline.empty.session": "Aínda non hai mensaxes nesta sesión",
   "chat.timeline.noTextContent": "[Non hai contido de texto]",
   "chat.timeline.actions.title": "Accións",
-  "chat.timeline.actions.revertFromHere": "Reverter dende aquí",
   "chat.timeline.actions.forkFromHere": "Crear unha rama dende aquí",
   "chat.timeline.actions.previousTurn": "Quenda anterior",
   "chat.timeline.actions.latest": "Último",
   "chat.timeline.help.clickMessage": "Fai clic nunha mensaxe para desprazarte ata ela na conversa",
-  "chat.timeline.help.undoToPoint": "Desfacer ata este punto (o texto da mensaxe encherase na entrada)",
   "chat.timeline.help.createSessionFromHere": "Crear unha nova sesión dende aquí",
   "chat.statusRow.todo.status.inProgress": "En curso",
   "chat.statusRow.todo.status.pending": "Pendente",
@@ -2623,6 +2645,11 @@ export const dict: LocaleDictionary = {
   "chat.revert.toast.redo": "Refeito",
   "chat.revert.toast.restored": "Todas as mensaxes restauradas",
   "chat.revert.toast.filesUnchanged": "Chat revertido. Os ficheiros non se modificaron.",
+  "chat.revert.actions.conversationOnly": "Retroceder só na conversa",
+  "chat.revert.actions.conversationAndFiles": "Retroceder na conversa e nos ficheiros",
+  "chat.revert.toast.stagedFiles": "Hai unha reversión de ficheiros pendente nesta sesión ou nun subaxente. Desfaina ou envía unha mensaxe nova antes de retroceder só na conversa.",
+  "chat.revert.toast.cascade": "Esta acción afecta a subaxentes. OpenCode non pode retroceder en varias conversas á vez con seguridade.",
+  "chat.revert.toast.unsupported": "Este servidor de OpenCode non permite retroceder só na conversa.",
   "chat.revert.toast.failed": "Non se puido reverter a esa mensaxe",
   "chat.toast.opencodeRestartInterrupted.title": "Conversa interrompida",
   "chat.toast.opencodeRestartInterrupted.description": "OpenCode reiniciouse mentres aínda se estaba xerando unha resposta. Envía unha mensaxe para continuar.",
@@ -2656,7 +2683,7 @@ export const dict: LocaleDictionary = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Define unha tarefa programada mediante un diálogo guiado.",
   "chat.chatInput.toast.craftGoalFailed": "Non se puido iniciar a creación do Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "Non se puido iniciar a configuración da tarefa programada",
-  "chat.commandAutocomplete.command.catchUpDescription": "Recupera o contexto: que estabas facendo e por onde continuar.",
+  "chat.commandAutocomplete.command.catchUpDescription": "Nun chat novo, revisa o traballo en curso. Nun existente, o axente pode subir cambios, pechar PR e incidencias e marcar o chat como rematado.",
   "chat.commandAutocomplete.command.debugDescription": "Investigación guiada da causa raíz dun erro antes de propoñer unha solución.",
   "chat.commandAutocomplete.command.weighDescription": "Compara 2-3 enfoques coas súas vantaxes e desvantaxes e unha recomendación antes de decidir.",
   "chat.commandAutocomplete.command.btwDescription": "Fai unha pregunta paralela nunha sesión filla temporal sen desviar este chat.",
@@ -3988,6 +4015,7 @@ export const dict: LocaleDictionary = {
   "chat.permissionCard.alwaysAllow": "Permitir sempre",
   "chat.permissionCard.alwaysAllowPatterns": "Sempre: {patterns}",
   "chat.permissionCard.deny": "Denegar",
+  "chat.permissionCard.denyReasonPlaceholder": "Dille ao axente que facer no seu lugar (opcional)",
   "chat.permissionCard.replaceAll": "Substitúe todas as aparicións",
   "chat.compaction.running": "Compactando a conversa",
   "chat.compaction.completed": "Conversa compactada",
@@ -4206,4 +4234,18 @@ export const dict: LocaleDictionary = {
   "chat.promptHistorySearch.attachmentsPlural": "{count} ficheiros anexos",
   "chat.promptHistorySearch.hint": "↑ ↓ para explorar · Enter para cargar · Esc para pechar",
   "helpDialog.item.searchPromptHistory": "Buscar no historial de prompts (entrada do chat)",
+  "chat.messageBody.actions.copyAsImage": "Copiar como imaxe",
+  "chat.messageBody.actions.saveAndCopyAsImage": "Gardar e copiar imaxe",
+  "chat.messageSelection.copyImage": "Copiar imaxe",
+  "chat.messageSelection.saveAndCopyImage": "Gardar e copiar imaxe",
+  "chat.messageBody.toast.imageCopied": "Imaxe copiada",
+  "chat.messageBody.toast.imageSavedAndCopied": "Imaxe gardada e copiada",
+  "chat.messageBody.toast.imageCopyFailed": "Non se puido copiar a imaxe ao portapapeis",
+  "chat.messageBody.toast.imageSavedCopyFailed": "Imaxe gardada, pero a copia ao portapapeis fallou",
+  "settings.openchamber.visual.field.imageExportTarget": "Gardar unha imaxe",
+  "settings.openchamber.visual.field.imageExportTargetAria": "Que acontece ao gardar unha imaxe",
+  "settings.openchamber.visual.field.imageExportTargetInfo": "A acción de imaxe no menú dunha mensaxe escribe un ficheiro PNG, pon a imaxe no portapapeis ou fai as dúas cousas, e a súa etiqueta segue esta escolla.",
+  "settings.openchamber.visual.option.imageExportTarget.file.label": "Gardar nun ficheiro",
+  "settings.openchamber.visual.option.imageExportTarget.clipboard.label": "Copiar ao portapapeis",
+  "settings.openchamber.visual.option.imageExportTarget.both.label": "Facelo todo",
 };

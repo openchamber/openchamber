@@ -1,4 +1,4 @@
-import { beforeEach, expect, spyOn, test } from 'bun:test';
+import { beforeEach, afterEach, expect, spyOn, test } from 'bun:test';
 
 import { HostRequestError, type GuestKnowledgeSnapshot } from '@openchamber/sdk';
 import { Window } from 'happy-dom';
@@ -47,6 +47,10 @@ beforeEach(() => {
   useProjectContextStore.getState().reset();
   useUIStore.setState({ contextPanelByDirectory: {}, projectContextTab: 'notes', projectKnowledgePlanRequest: null });
   useSessionUIStore.setState({ currentSessionDirectory: project.path });
+});
+
+afterEach(() => {
+  useSessionUIStore.setState({ currentSessionDirectory: null });
 });
 
 test('a one-shot knowledge read refreshes a cached empty result and reports failure with retained data', async () => {

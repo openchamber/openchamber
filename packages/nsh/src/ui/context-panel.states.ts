@@ -17,7 +17,7 @@ type FixtureState = {
 function entry(mode: ContextPanelMode, id: string, targetPath: string | null): ContextPanelTab {
   return {
     mode, id, targetPath, targetDirectory: null, dedupeKey: id, label: null, sessionTitleFallback: null,
-    readOnly: false, stagedDiff: false, diffScope: null, preview: false, ownerSessionId: null, touchedAt: 0,
+    readOnly: false, stagedDiff: false, diffScope: null, preview: false, ownerSessionId: null, targetSessionId: null, touchedAt: 0,
   };
 }
 

@@ -101,12 +101,6 @@
       ],
       "cases": 2
     },
-    "apps/mobileDirtySwitch.ts": {
-      "tests": [
-        "apps/mobileDirtySwitch.test.ts"
-      ],
-      "cases": 1
-    },
     "apps/mobileFileRequest.ts": {
       "tests": [
         "apps/mobileFileRequest.test.ts"

@@ -275,3 +275,132 @@ test('a local TypeScript plugin outside node_modules keeps its package format', 
     assertLoads(entry, 'loaded from a local CommonJS TypeScript plugin');
   });
 });
+
+// Provider plugins installed under node_modules (and their transitive deps like
+// @opencode/ai) carry their own nested copy of `effect`. Redirecting `effect`
+// and `effect/*` to the server's copies keeps Schema and Effect instance identity
+// identical across the plugin/server boundary.
+test('an installed plugin under node_modules shares the host effect modules over its nested copy', () => {
+  withRoot('oc-plugin-effect-shared-', (root) => {
+    const pluginDir = path.join(root, 'node_modules', 'opencode-provider');
+    const nestedEffectDir = path.join(pluginDir, 'node_modules', 'effect');
+    mkdirSync(nestedEffectDir, { recursive: true });
+    writeFileSync(
+      path.join(nestedEffectDir, 'package.json'),
+      JSON.stringify({
+        name: 'effect',
+        version: '4.1.0',
+        type: 'module',
+        exports: {
+          '.': './index.js',
+          './Schema': './schema.js',
+          './Effect': './effect.js',
+          './http': './http.js',
+          './http/HttpClient': './http-client.js',
+          './ai': './ai.js',
+        },
+      }),
+    );
+    writeFileSync(path.join(nestedEffectDir, 'index.js'), 'export const Schema = { nested: true }; export const Effect = { nested: true };\n');
+    writeFileSync(path.join(nestedEffectDir, 'schema.js'), 'export const nested = true;\n');
+    writeFileSync(path.join(nestedEffectDir, 'effect.js'), 'export const nested = true;\n');
+    writeFileSync(path.join(nestedEffectDir, 'http.js'), 'export const HttpClient = { nested: true };\n');
+    writeFileSync(path.join(nestedEffectDir, 'http-client.js'), 'export const nested = true;\n');
+    writeFileSync(path.join(nestedEffectDir, 'ai.js'), 'export const LanguageModel = { nested: true };\n');
+
+    const entry = installPlugin(
+      root,
+      'opencode-provider',
+      'index.mjs',
+      [
+        "import { Effect, Schema } from 'effect';",
+        "import * as SchemaSub from 'effect/Schema';",
+        "import * as EffectSub from 'effect/Effect';",
+        "import { HttpClient } from 'effect/http';",
+        "import * as HttpClientSub from 'effect/http/HttpClient';",
+        "import { LanguageModel } from 'effect/ai';",
+        'const Payload = Schema.Struct({ content: Schema.String });',
+        'export const check = (host) => {',
+        '  const decoded = host.effect.Schema.decodeUnknownSync(host.effect.Schema.fromJsonString(Payload))(\'{"content":"ok"}\');',
+        '  return JSON.stringify({',
+        '    sameSchema: Schema === host.effect.Schema,',
+        '    sameSchemaSub: SchemaSub.String === host.effect.Schema.String,',
+        '    sameEffectTry: EffectSub.try === host.effect.Effect.try && EffectSub.catch === host.effect.Effect.catch,',
+        '    sameEffectRoot: Effect === host.effect.Effect,',
+        '    sameHttpClient: HttpClient === host.http.HttpClient && HttpClientSub.get === host.http.HttpClient.get,',
+        '    sameAi: LanguageModel === host.ai.LanguageModel,',
+        '    isSchema: host.effect.Schema.isSchema(Payload),',
+        '    decoded: decoded.content,',
+        '  });',
+        '};',
+        '',
+      ].join('\n'),
+    );
+    assertLoads(
+      entry,
+      JSON.stringify({
+        sameSchema: true,
+        sameSchemaSub: true,
+        sameEffectTry: true,
+        sameEffectRoot: true,
+        sameHttpClient: true,
+        sameAi: true,
+        isSchema: true,
+        decoded: 'ok',
+      }),
+    );
+  });
+});
+
+test('a CommonJS require of effect from a plugin under node_modules receives the host copy', () => {
+  withRoot('oc-plugin-effect-cjs-', (root) => {
+    const entry = installPlugin(
+      root,
+      'opencode-provider-cjs',
+      'index.cjs',
+      [
+        "const effect = require('effect');",
+        "const schema = require('effect/Schema');",
+        'exports.check = (host) => String(effect.Schema === host.effect.Schema && schema.String === host.effect.Schema.String);',
+        '',
+      ].join('\n'),
+      'commonjs',
+    );
+    assertLoads(entry, 'true');
+  });
+});
+
+test('a local plugin loaded through prepareSource resolves effect to the host copy', () => {
+  withRoot('oc-plugin-effect-local-', (root) => {
+    const entry = writePackage(
+      path.join(root, 'plugins', 'local-effect'),
+      'local-effect',
+      'module',
+      'index.mjs',
+      [
+        "import { Schema } from 'effect';",
+        "import * as EffectSub from 'effect/Effect';",
+        'export const check = (host) => String(Schema === host.effect.Schema && EffectSub.try === host.effect.Effect.try);',
+        '',
+      ].join('\n'),
+    );
+    assertLoads(entry, 'true', 'local');
+  });
+});
+
+test('a non-plugin file outside node_modules keeps its own local effect resolution', () => {
+  withRoot('oc-plugin-effect-outside-', (root) => {
+    const nestedEffectDir = path.join(root, 'outside', 'node_modules', 'effect');
+    mkdirSync(nestedEffectDir, { recursive: true });
+    writeFileSync(path.join(nestedEffectDir, 'package.json'), JSON.stringify({ name: 'effect', version: '4.1.0', type: 'module', exports: { '.': './index.js' } }));
+    writeFileSync(path.join(nestedEffectDir, 'index.js'), 'export const marker = "local-copy";\n');
+    const entry = writePackage(
+      path.join(root, 'outside'),
+      'outside',
+      'module',
+      'index.mjs',
+      "import { marker } from 'effect';\nexport { marker };\n",
+    );
+    assertLoads(entry, 'local-copy');
+  });
+});

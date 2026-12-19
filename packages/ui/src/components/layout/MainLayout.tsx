@@ -18,7 +18,8 @@ import { ContextPanelRail } from './ContextPanelRail';
 import { DetachedPanelRail } from './DetachedPanelRail';
 import { GuestHosts } from './GuestHosts';
 import { PluginPane } from './PluginPane';
-import { useGuestPages } from '@/hooks/useGuestSurfaces';
+import { useOpenGuestPage } from '@/hooks/useGuestSurfaces';
+import { resetGuestPageDirtyForRuntimeSwitch } from '@/lib/guests/page-dirty';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { SessionSidebar } from '@/components/session/SessionSidebar';
@@ -37,11 +38,12 @@ import { useUpdatePolling } from '@/hooks/useUpdatePolling';
 import { useGuestUpdateNotice } from '@/hooks/useGuestUpdateNotice';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useDeviceInfo } from '@/lib/device';
+import { WorkspaceFrame } from './WorkspaceFrame';
 import { cn } from '@/lib/utils';
 import { useOnDemandComponent } from '@/hooks/useOnDemandComponent';
 import { usePaletteShortcuts } from '@/hooks/usePaletteShortcuts';
 import { useSessionListSync } from '@/components/session/sidebar/list/useSessionListSync';
-import { setChatCovered } from './rightSlot';
+import { setChatCovered, setWorkStatusHost } from './rightSlot';
 
 import { ChatView } from '@/components/views/ChatView';
 import { DiagnosticDialogAvailableContext } from '@/lib/diagnostics/dialog-availability';
@@ -89,7 +91,6 @@ const LeftSidebar = React.memo<{ isMobile: boolean }>(({ isMobile }) => {
         <Sidebar
             isOpen={isSidebarOpen}
             isMobile={isMobile}
-            className="border-border"
             topBar={<SidebarTopBar actionsSlotRef={setListControlsSlot} />}
             peek={peek}
         >
@@ -126,12 +127,14 @@ export const MainLayout: React.FC = () => {
     const isSpaceApplyDialogOpen = useSpacesStore((state) => state.applyDialog !== null);
     const isSpaceSetupOutputDialogOpen = useSpacesStore((state) => state.setupOutputDialog !== null);
     const openGuestPageId = useUIStore((state) => state.openGuestPageId);
-    const guestPages = useGuestPages();
-    const guestPage = guestPages.find((guest) => guest.id === openGuestPageId);
+    const guestPage = useOpenGuestPage(openGuestPageId);
     React.useEffect(() => {
-        if (openGuestPageId && !guestPage) useUIStore.getState().setOpenGuestPage(null);
+        if (openGuestPageId && !guestPage) useUIStore.getState().forceCloseGuestPage(openGuestPageId);
     }, [openGuestPageId, guestPage]);
-    React.useEffect(() => subscribeRuntimeEndpointChanged(() => useUIStore.getState().setOpenGuestPage(null)), []);
+    React.useEffect(() => subscribeRuntimeEndpointChanged(() => {
+        resetGuestPageDirtyForRuntimeSwitch();
+        useUIStore.getState().forceCloseGuestPage();
+    }), []);
     React.useEffect(() => followZonePlacementOfOtherWindows(), []);
     useContextWindowOwner();
     const contextPanelDetached = useContextWindowStore((state) => state.detached);
@@ -175,10 +178,7 @@ export const MainLayout: React.FC = () => {
     return (
         <DiagnosticDialogAvailableContext.Provider value><DiffWorkerProvider>
             <ProjectActionsProvider>
-            <div
-                data-page-scroll-lock="true"
-                className="main-content-safe-area relative flex h-[100dvh] bg-background"
-            >
+            <WorkspaceFrame>
                 <OnDemand needed={isCommandPaletteOpen} load={loadCommandPalette} onFailure={() => useUIStore.getState().setCommandPaletteOpen(false)} />
                 <OnDemand needed={isFileContentSearchOpen} load={loadFileContentSearchPalette} onFailure={() => useUIStore.getState().setFileContentSearchOpen(false)} />
                 <OnDemand needed={isHelpDialogOpen} load={loadHelpDialog} onFailure={() => useUIStore.getState().setHelpDialogOpen(false)} />
@@ -198,18 +198,19 @@ export const MainLayout: React.FC = () => {
                 ) : null}
 
                 <TitlebarLeftControls />
-                <div className="flex flex-1 overflow-hidden" data-page-scroll-lock="true">
+                <div className="oc-workspace flex flex-1 overflow-hidden" data-page-scroll-lock="true">
                     <LeftSidebar isMobile={isMobile} />
-                    <div className="relative flex flex-1 min-w-0 flex-col overflow-hidden" data-page-scroll-lock="true">
-                        <ThemeBackdrop />
+                    <div className="relative flex flex-1 min-w-0 flex-col overflow-y-clip" data-page-scroll-lock="true">
                         <Header />
-                        <div className={cn('relative flex flex-1 min-h-0 overflow-hidden', railAtBottom && 'flex-col')} data-page-scroll-lock="true">
-                            <div className="relative flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden" data-page-scroll-lock="true">
-                                <div className="relative flex flex-1 min-h-0 overflow-hidden" data-page-scroll-lock="true" data-workspace-row="true">
+                        <div className={cn('relative flex flex-1 min-h-0 overflow-y-clip', railAtBottom && 'flex-col')} data-page-scroll-lock="true">
+                            <div className="relative flex flex-1 min-h-0 min-w-0 flex-col overflow-y-clip" data-page-scroll-lock="true">
+                                <div className="relative flex flex-1 min-h-0 overflow-y-clip" data-page-scroll-lock="true" data-workspace-row="true">
                                     {contextPanelDetached ? null : <ContextPanel zone="left" />}
-                                    <div className="relative flex flex-1 min-h-0 min-w-0 overflow-hidden" data-page-scroll-lock="true" data-chat-area="true">
-                                        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-workspace-chat="true">
-                                        <main ref={mainRef} className="min-h-0 flex-1 overflow-hidden relative" data-page-scroll-lock="true">
+                                    <div className="relative flex flex-1 min-h-0 min-w-0 overflow-y-clip" data-page-scroll-lock="true" data-chat-area="true">
+                                        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-workspace-chat="true">
+                                        <div className={cn('oc-chat-frame oc-workspace-panel relative flex min-h-0 flex-1 overflow-hidden', contextPanelDetached && 'mb-2')}>
+                                        {!isSurfacePageOpen && <ThemeBackdrop />}
+                                        <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-hidden relative" data-page-scroll-lock="true">
                                             <div ref={pinChatWidth} className={cn('absolute inset-0', isSurfacePageOpen && 'invisible')}>
                                                 <ErrorBoundary><ChatView active={!isSettingsDialogOpen && !isSurfacePageOpen} /></ErrorBoundary>
                                             </div>
@@ -228,9 +229,15 @@ export const MainLayout: React.FC = () => {
                                             {isSpacesPageOpen ? <ErrorBoundary><OnDemand needed load={loadSpacesView} onFailure={closeMainSurfaces} /></ErrorBoundary> : null}
                                             {guestPage && <div className="absolute inset-0 z-10 bg-background">
                                                 <ErrorBoundary><PluginPane mode={`plugin:${guestPage.id}`} surface="page" item={null}
-                                                    onDismiss={() => useUIStore.getState().setOpenGuestPage(null)} /></ErrorBoundary>
+                                                    onDismiss={() => {
+                                                        if (useUIStore.getState().openGuestPageId === guestPage.id) {
+                                                            useUIStore.getState().setOpenGuestPage(null);
+                                                        }
+                                                    }} /></ErrorBoundary>
                                             </div>}
                                         </main>
+                                        <div ref={setWorkStatusHost} className={isSurfacePageOpen ? 'hidden' : 'oc-status-host contents'} />
+                                        </div>
                                         {contextPanelDetached ? null : <ContextPanel zone="bottom" />}
                                         </div>
                                         <ContextPanel zone="right" />
@@ -261,7 +268,7 @@ export const MainLayout: React.FC = () => {
                 {MotionTuningPanel ? (
                     <React.Suspense fallback={null}><MotionTuningPanel /></React.Suspense>
                 ) : null}
-            </div>
+            </WorkspaceFrame>
             </ProjectActionsProvider>
         </DiffWorkerProvider></DiagnosticDialogAvailableContext.Provider>
     );

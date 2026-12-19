@@ -27,7 +27,7 @@ export function buildDigest(sections: DiffSection[]) {
   for (const section of sections) {
     const parsed = parseDiffFiles(section.patch, section.scope);
     for (const file of parsed.files) {
-      files.push({ ...file, scope: section.scope, generated: isGeneratedArtifact(file.path) });
+      files.push({ ...file, scope: section.scope, generated: isGeneratedArtifact(file.key) });
     }
   }
 

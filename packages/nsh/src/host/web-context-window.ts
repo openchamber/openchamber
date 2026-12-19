@@ -8,7 +8,7 @@ import { withComposerReferences, type ComposerReference } from "@/components/cha
 import { readLinkedReferences, useLinkedReferenceDrafts } from "@/components/chat/composer/linkedReferenceDrafts";
 import type { ChatDraftIdentity } from "@/lib/chatDraftPersistence";
 import { parseBrowserControlEvent } from "@/lib/browser/controlEvents";
-import { deliverOwnerOpenchamberControlEvent, observeOpenchamberControlStream } from "@/lib/openchamberEvents";
+import { deliverOwnerOpenchamberControlEvent, observeOpenchamberControlStream } from "@/lib/ownerControlStream";
 import { carryShownSurfaces, contextPanelsSchema, contextWindowRecordSchema, panelWindowPlacement, sizesSchema } from "@/lib/contextWindow/layoutState";
 import { isWindowId } from "@/lib/contextWindow/role";
 import { ROUTED_CONTEXT_ACTIONS, setContextActionForwarder } from "@/lib/contextWindow/routing";

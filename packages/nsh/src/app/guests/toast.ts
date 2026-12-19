@@ -17,18 +17,21 @@ export const allowGuestToast = (guestId: string, now: number): boolean => {
   return allowed;
 };
 
-export const showGuestToast = (request: ToastRequest, guestId: string, translate: (key: ToastLabel) => string): void => {
+export const showGuestToast = (request: ToastRequest, guestId: string, translate: (key: ToastLabel) => string, from?: { name: string }): void => {
   if (!allowGuestToast(guestId, Date.now())) return;
-  const copyText = request.copy === true ? request.message : request.copy ? request.copy.text : undefined;
+  const copiesByDefault = from !== undefined && request.kind === "error";
+  const copyText = request.copy === true ? request.message : request.copy ? request.copy.text : copiesByDefault ? request.message : undefined;
   const dismiss = request.dismiss === true || request.persistent === true;
   if (copyText === undefined && !dismiss) {
-    toast[request.kind](request.message);
+    if (from) toast[request.kind](request.message, { description: from.name });
+    else toast[request.kind](request.message);
     return;
   }
   shown += 1;
   const id = `guest-toast:${guestId}:${shown}`;
   toast[request.kind](request.message, {
     id,
+    description: from?.name,
     action: copyText === undefined ? undefined : { label: translate("contextPanel.plugin.toast.copy"), onClick: () => void copyTextToClipboard(copyText) },
     cancel: dismiss ? { label: translate("contextPanel.plugin.toast.ok"), onClick: () => toast.dismiss(id) } : undefined,
     duration: request.persistent ? Infinity : undefined,

@@ -12,6 +12,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
@@ -45,6 +46,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -58,6 +60,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -177,6 +180,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.projectAction.active': 'Trwa wykonywanie akcji projektu',
   ...settingsDict,
   ...selectionApprovalI18n.pl,
+  ...pendingSteerI18n.pl,
   'gitView.operation.title': 'Operacja Git',
   'gitView.operation.recovery.storage': 'OpenChamber nie może tu zapisać stanu przesyłów Git. Zezwól na pamięć witryny i odśwież; do tego czasu push i pull są wstrzymane.',
   'gitView.operation.recovery.capacity': 'Zapisano zbyt wiele niedokończonych przesyłów Git. Sprawdź te poniżej, zanim zaczniesz kolejny.',
@@ -250,6 +254,7 @@ export const dict: Record<I18nKey, string> = {
   ...pluginPanelI18n.pl,
   ...surfacePanelI18n.pl,
   ...fileArtifactsI18n.pl,
+  ...imageViewerI18n.pl,
   ...fileContentSearchI18n.pl,
   ...fileDownloadsI18n.pl,
   ...fileEditorAidsI18n.pl,
@@ -283,6 +288,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.pl,
   ...consoleBudgetsI18n.pl,
   ...imageToolI18n.pl,
+  ...openCodeVoiceI18n.pl,
   ...sharePagesI18n.pl,
   ...receivedPagesI18n.pl,
   ...accountPagesI18n.pl,
@@ -1014,19 +1020,19 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.group.pr.mergeable': 'Można scalć',
   'sessions.sidebar.group.pr.mergeState': 'Stan scalania: {state}',
   'sessions.sidebar.group.pr.status.merged': 'Scalone',
-  'sessions.sidebar.group.pr.status.readyToMerge': 'Gotowe do scalenia',
-  'sessions.sidebar.group.pr.status.open': 'PR otwarty',
-  'sessions.sidebar.group.mr.status.open': 'MR otwarty',
-  'sessions.sidebar.group.pr.status.mergeConflicts': 'Konflikty scalania',
-  'sessions.sidebar.group.pr.status.mergeBlocked': 'Scalanie zablokowane',
-  'sessions.sidebar.group.pr.status.checksFailing': 'Sprawdzenia nie przeszły',
-  'sessions.sidebar.group.pr.status.checksRunning': 'Sprawdzenia w toku',
-  'sessions.sidebar.group.issue.status.open': 'Zgłoszenie otwarte',
+  'sessions.sidebar.group.pr.status.readyToMerge': 'Gotowe',
+  'sessions.sidebar.group.pr.status.open': 'Otwarty',
+  'sessions.sidebar.group.mr.status.open': 'Otwarty',
+  'sessions.sidebar.group.pr.status.mergeConflicts': 'Konflikty',
+  'sessions.sidebar.group.pr.status.mergeBlocked': 'Zablokowane',
+  'sessions.sidebar.group.pr.status.checksFailing': 'Nieudane',
+  'sessions.sidebar.group.pr.status.checksRunning': 'Trwają',
+  'sessions.sidebar.group.issue.status.open': 'Otwarte',
   'sessions.sidebar.group.issue.status.completed': 'Ukończone',
   'sessions.sidebar.group.issue.status.notPlanned': 'Nieplanowane',
   'sessions.sidebar.group.issue.status.duplicate': 'Duplikat',
-  'sessions.sidebar.group.pr.status.draft': 'Szkic PR',
-  'sessions.sidebar.group.mr.status.draft': 'Szkic MR',
+  'sessions.sidebar.group.pr.status.draft': 'Szkic',
+  'sessions.sidebar.group.mr.status.draft': 'Szkic',
   'sessions.sidebar.group.pr.status.closed': 'Zamknięty',
   'sessions.sidebar.group.empty.noArchivedSessions': 'Brak zarchiwizowanych sesji.',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': 'Brak sesji w tej przestrzeni roboczej.',
@@ -1089,6 +1095,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Ścieżka drzewa pracy niedostępna.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Niezatwierdzone zmiany zostaną odrzucone.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Nie udało się sprawdzić niezatwierdzonych zmian. Zostaną utracone.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'Niewypchnięte commity w {paths} zostaną utracone.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Usuń zdalną gałąź',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Informacje o zdalnej gałęzi niedostępne',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Usuń lokalną gałąź',
@@ -1149,12 +1156,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.timeline.empty.session': 'Brak wiadomości w tej sesji',
   'chat.timeline.noTextContent': '[Brak treści tekstowej]',
   'chat.timeline.actions.title': 'Akcje',
-  'chat.timeline.actions.revertFromHere': 'Cofnij od tego miejsca',
   'chat.timeline.actions.forkFromHere': 'Rozwidl od tego miejsca',
   'chat.timeline.actions.previousTurn': 'Poprzednia tura',
   'chat.timeline.actions.latest': 'Najnowsze',
   'chat.timeline.help.clickMessage': 'Kliknij na wiadomość aby przewinąć do niej w rozmowie',
-  'chat.timeline.help.undoToPoint': 'Cofnij do tego punktu (tekst wiadomości wypełni pole wejściowe)',
   'chat.timeline.help.createSessionFromHere': 'Utwórz nową sesję zaczynając od tego miejsca',
   'chat.statusRow.todo.status.inProgress': 'W toku',
   'chat.statusRow.todo.status.pending': 'Oczekujące',
@@ -1180,6 +1185,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': 'Ponowione',
   'chat.revert.toast.restored': 'Przywrócono wszystkie wiadomości',
   'chat.revert.toast.filesUnchanged': 'Czat cofnięty. Pliki nie zostały zmienione.',
+  "chat.revert.actions.conversationOnly": "Cofnij tylko rozmowę",
+  "chat.revert.actions.conversationAndFiles": "Cofnij rozmowę i pliki",
+  "chat.revert.toast.stagedFiles": "W tej sesji lub w sesji podagenta trwa już cofanie plików. Przywróć je lub wyślij nową wiadomość, zanim cofniesz samą rozmowę.",
+  "chat.revert.toast.cascade": "Ta operacja obejmuje podagentów. OpenCode nie może bezpiecznie cofnąć kilku rozmów jednocześnie.",
+  "chat.revert.toast.unsupported": "Ten serwer OpenCode nie pozwala cofnąć samej rozmowy.",
   'chat.revert.toast.failed': 'Nie udało się cofnąć do tej wiadomości',
   'chat.toast.opencodeRestartInterrupted.title': 'Czat został przerwany',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode uruchomił się ponownie podczas generowania odpowiedzi. Wyślij wiadomość, aby kontynuować.',
@@ -1212,7 +1222,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Zdefiniuj zaplanowane zadanie w prowadzonym dialogu.',
   'chat.chatInput.toast.craftGoalFailed': 'Nie udało się rozpocząć tworzenia Goal',
   'chat.chatInput.toast.scheduleTaskFailed': 'Nie udało się rozpocząć konfiguracji zaplanowanego zadania',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Przywróć kontekst: nad czym pracowałeś i od czego kontynuować.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'W nowym czacie przejrzyj prace w toku. W istniejącym agent może wysłać zmiany, zamknąć PR-y i zgłoszenia oraz oznaczyć czat jako zakończony.',
   'chat.commandAutocomplete.command.debugDescription': 'Prowadzone badanie pierwotnej przyczyny błędu przed zaproponowaniem poprawki.',
   'chat.commandAutocomplete.command.weighDescription': 'Rozważ 2-3 podejścia z kompromisami i rekomendacją, zanim się zdecydujesz.',
   'chat.commandAutocomplete.command.btwDescription': 'Zadaj pytanie poboczne w tymczasowej sesji potomnej, nie przerywając tego czatu.',
@@ -1327,6 +1337,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.toast.copied': 'Skopiowano do schowka',
   'chat.messageBody.actions.savingImage': 'Zapisywanie obrazu...',
   'chat.messageBody.actions.saveAsImage': 'Zapisz jako obraz',
+  'chat.messageBody.actions.copyAsImage': 'Kopiuj jako obraz',
+  'chat.messageBody.actions.saveAndCopyAsImage': 'Zapisz i skopiuj obraz',
   'chat.messageSelection.action': 'Zaznacz wiadomości',
   'chat.messageSelection.count': 'Zaznaczono: {count}',
   'chat.messageSelection.empty': 'Nic nie zaznaczono',
@@ -1334,6 +1346,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageSelection.copyMarkdown': 'Kopiuj Markdown',
   'chat.messageSelection.copyMarkdownShort': 'Markdown',
   'chat.messageSelection.saveImage': 'Zapisz obraz',
+  'chat.messageSelection.copyImage': 'Kopiuj obraz',
+  'chat.messageSelection.saveAndCopyImage': 'Zapisz i skopiuj obraz',
   'chat.messageSelection.saveImageShort': 'Obraz',
   'chat.messageSelection.selectPrompt': 'Zaznacz prompt',
   'chat.messageSelection.selectAnswer': 'Zaznacz odpowiedź',
@@ -1366,6 +1380,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.messageBody.toast.savePlanFailed': 'Nie udało się zapisać planu',
   'chat.messageBody.toast.planSaved': 'Plan zapisany',
   'chat.messageBody.toast.imageSaved': 'Obraz zapisany',
+  'chat.messageBody.toast.imageCopied': 'Obraz skopiowany',
+  'chat.messageBody.toast.imageSavedAndCopied': 'Obraz zapisany i skopiowany',
+  'chat.messageBody.toast.imageCopyFailed': 'Nie udało się skopiować obrazu do schowka',
+  'chat.messageBody.toast.imageSavedCopyFailed': 'Obraz zapisany, ale kopiowanie do schowka nie powiodło się',
   'chat.messageBody.toast.generateImageFailed': 'Nie udało się wygenerować obrazu',
   'miniChat.window.title': 'Mini-czat',
   'miniChat.header.newSession': 'Nowa sesja',
@@ -1618,6 +1636,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.shell': 'Wpisz polecenie powłoki...',
   'chat.chatInput.agentStatus.nextMessage': 'Następna wiadomość trafi do {agent}',
   'chat.chatInput.agentStatus.selected': 'Wybrany agent: {agent}',
+  'voice.chat.mode': 'Rozmowa',
+  'voice.chat.starting': 'Uruchamianie…',
+  'voice.chat.speaking': 'Mówisz',
+  'voice.chat.reading': 'Agent mówi',
+  'voice.chat.working': 'Agent pracuje',
+  'voice.chat.failed': 'Błąd dźwięku. Spróbuj ponownie.',
+  'voice.chat.paused': 'Mikrofon wyłączony',
+  'voice.chat.listening': 'Słucham · Autowysyłanie',
+  'voice.chat.stop': 'Zatrzymaj agenta',
+  'voice.chat.mute': 'Wycisz',
+  'voice.chat.resume': 'Wznów',
+  'voice.chat.end': 'Zakończ',
+  'voice.chat.switchHere': 'Rozmawiaj tutaj',
   'chat.dictation.start': 'Rozpocznij dyktowanie',
   'chat.dictation.overlayAria': 'Dyktowanie',
   'chat.dictation.downloadingModel': 'Pobieranie modelu mowy...',
@@ -2374,6 +2405,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.extensionWait.title': 'Czeka na {title}',
   'chat.extensionWait.status.waking': 'budzi agenta',
   'chat.extensionWait.actions.stop': 'Przestań czekać',
+  'chat.extensionWait.actions.stopAll': 'Zatrzymaj wszystkie',
   'chat.extensionWait.toast.stopFailed': 'Nie udało się połączyć z serwerem, aby przerwać czekanie. Spróbuj ponownie.',
   'chat.draftDirtyNotice.tooltip': 'Masz niezacommitowane zmiany w tej gałęzi.\nNowa sesja może z nimi kolidować. Być może warto najpierw je zacommitować albo użyć innego worktree.',
   'chat.draftDirtyNotice.label': 'Niezatwierdzone zmiany',
@@ -3708,6 +3740,9 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.description': 'Zarządzaj schowanymi zmianami Git.',
   'gitView.stashes.empty.list': 'Brak stashy.',
   'gitView.stashes.empty.search': 'Brak wyników dla tego wyszukiwania.',
+  'gitView.stashes.hashActions.multipleStashes': 'Usuń i Przywróć i usuń są niedostępne, gdy na liście jest więcej niż jeden stash. Zastosuj przywraca zmiany i zostawia stash.',
+  'gitView.stashes.hashActions.gitTooOld': 'Usuń i Przywróć i usuń wymagają Git 2.33.1 lub nowszego; ten Git to {version}. Zastosuj przywraca zmiany i zostawia stash.',
+  'gitView.stashes.hashActions.gitVersionUnknown': 'Usuń i Przywróć i usuń są niedostępne, bo nie udało się odczytać wersji Git. Wymagany jest Git 2.33.1 lub nowszy; Zastosuj przywraca zmiany i zostawia stash.',
   'gitView.stashes.includeUntrackedHint': 'Uwzględnij nieśledzone pliki',
   'gitView.stashes.fileCount': '{count} plików',
   'gitView.stashes.fileCountLoading': 'Ładowanie liczby plików...',
@@ -3992,6 +4027,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.permissionCard.alwaysAllow': 'Zezwalaj zawsze',
   'chat.permissionCard.alwaysAllowPatterns': 'Zawsze: {patterns}',
   'chat.permissionCard.deny': 'Odmów',
+  'chat.permissionCard.denyReasonPlaceholder': 'Powiedz agentowi, co zrobić zamiast tego (opcjonalne)',
   'chat.permissionCard.replaceAll': 'Zastępuje każde wystąpienie',
   'chat.compaction.running': 'Kompaktowanie rozmowy',
   'chat.compaction.completed': 'Rozmowa została skompaktowana',

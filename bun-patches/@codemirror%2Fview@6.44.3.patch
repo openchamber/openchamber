@@ -1,0 +1,148 @@
+Temporary OpenChamber patch for @codemirror/view 6.44.3 (issue #5746).
+
+An iOS keyboard cleaning up dictation inserts a paragraph DIV and keeps writing
+into it. Since 6.44 CodeMirror defers reading such a paragraph by one frame,
+but focusing the editor or reading its layout within that frame still reads
+it early and replaces the DIV with its own line, so the keyboard's later text
+lands in a detached node and is lost. The patch keeps the pending change when
+the editor takes focus or reads its layout within that frame, and guards the
+pending-change apply against a missing Android key.
+
+Remove this patch once a @codemirror/view release fixes it upstream. When
+bumping @codemirror/view before then, carry it over and rerun
+packages/ui/src/components/chat/composer/editor/__tests__/iosNativeParagraph.test.ts.
+
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 472714603988533bff6a1ff122b5035962f80a84..d3941babc207c6750301101e475d60ee1f1004c8 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -7331,6 +7331,7 @@ class DOMObserver {
+         // Set when a selection change is detected, cleared on flush
+         this.selectionChanged = false;
+         this.delayedFlush = -1;
++        this.iosParagraphPending = false;
+         this.resizeTimeout = -1;
+         this.queue = [];
+         this.delayedAndroidKey = null;
+@@ -7363,8 +7364,15 @@ class DOMObserver {
+                     m.type == "characterData" && m.oldValue.length > m.target.nodeValue.length))
+                 this.flushSoon();
+             else if (browser.ios && mutations.some(m => m.type == "childList" &&
+-                Array.prototype.some.call(m.addedNodes, isBlockElement)))
++                Array.prototype.some.call(m.addedNodes, isBlockElement))) {
++                // OpenChamber patch (temporary, drop once @codemirror/view
++                // fixes it upstream): the keyboard keeps writing into the
++                // paragraph it just inserted, so focusing the editor or
++                // reading its layout within this frame must still read the
++                // paragraph with the rest of its batch instead of dropping it.
++                this.iosParagraphPending = true;
+                 this.flushSoon();
++            }
+             else
+                 this.flush();
+         });
+@@ -7555,6 +7563,10 @@ class DOMObserver {
+         }
+     }
+     ignore(f) {
++        // OpenChamber patch: read a deferred iOS paragraph before the
++        // records are cleared below.
++        if (this.iosParagraphPending && this.view.updateState == 0 /* UpdateState.Idle */)
++            this.forceFlush();
+         if (!this.active)
+             return f();
+         try {
+@@ -7649,6 +7661,7 @@ class DOMObserver {
+         return this.queue;
+     }
+     processRecords() {
++        this.iosParagraphPending = false;
+         let records = this.pendingRecords();
+         if (records.length) {
+             this.queue = [];
+@@ -8295,7 +8308,7 @@ class EditorView {
+                 if (dispatchFocus && this.state == dispatchFocus.startState)
+                     this.dispatch(dispatchFocus);
+                 if (domChange) {
+-                    if (!applyDOMChange(this, domChange) && pendingKey.force)
++                    if (!applyDOMChange(this, domChange) && pendingKey && pendingKey.force)
+                         dispatchKey(this.contentDOM, pendingKey.key, pendingKey.keyCode);
+                 }
+             });
+@@ -8399,7 +8412,8 @@ class EditorView {
+             return;
+         }
+         this.measureScheduled = 0; // Prevent requestMeasure calls from scheduling another animation frame
+-        if (flush)
++        // OpenChamber patch: a layout read must not drop a deferred iOS paragraph.
++        if (flush || this.observer.iosParagraphPending)
+             this.observer.forceFlush();
+         let updated = null;
+         let scroll = this.viewState.scrollParent, scrollOffset = this.viewState.getScrollOffset();
+diff --git a/dist/index.js b/dist/index.js
+index 71fdc3208232c21d0133c49f8f67f8be66557395..8176ca86a7fa5765109d7a9162658f1c167fe485 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -7326,6 +7326,7 @@ class DOMObserver {
+         // Set when a selection change is detected, cleared on flush
+         this.selectionChanged = false;
+         this.delayedFlush = -1;
++        this.iosParagraphPending = false;
+         this.resizeTimeout = -1;
+         this.queue = [];
+         this.delayedAndroidKey = null;
+@@ -7358,8 +7359,15 @@ class DOMObserver {
+                     m.type == "characterData" && m.oldValue.length > m.target.nodeValue.length))
+                 this.flushSoon();
+             else if (browser.ios && mutations.some(m => m.type == "childList" &&
+-                Array.prototype.some.call(m.addedNodes, isBlockElement)))
++                Array.prototype.some.call(m.addedNodes, isBlockElement))) {
++                // OpenChamber patch (temporary, drop once @codemirror/view
++                // fixes it upstream): the keyboard keeps writing into the
++                // paragraph it just inserted, so focusing the editor or
++                // reading its layout within this frame must still read the
++                // paragraph with the rest of its batch instead of dropping it.
++                this.iosParagraphPending = true;
+                 this.flushSoon();
++            }
+             else
+                 this.flush();
+         });
+@@ -7550,6 +7558,10 @@ class DOMObserver {
+         }
+     }
+     ignore(f) {
++        // OpenChamber patch: read a deferred iOS paragraph before the
++        // records are cleared below.
++        if (this.iosParagraphPending && this.view.updateState == 0 /* UpdateState.Idle */)
++            this.forceFlush();
+         if (!this.active)
+             return f();
+         try {
+@@ -7644,6 +7656,7 @@ class DOMObserver {
+         return this.queue;
+     }
+     processRecords() {
++        this.iosParagraphPending = false;
+         let records = this.pendingRecords();
+         if (records.length) {
+             this.queue = [];
+@@ -8290,7 +8303,7 @@ class EditorView {
+                 if (dispatchFocus && this.state == dispatchFocus.startState)
+                     this.dispatch(dispatchFocus);
+                 if (domChange) {
+-                    if (!applyDOMChange(this, domChange) && pendingKey.force)
++                    if (!applyDOMChange(this, domChange) && pendingKey && pendingKey.force)
+                         dispatchKey(this.contentDOM, pendingKey.key, pendingKey.keyCode);
+                 }
+             });
+@@ -8394,7 +8407,8 @@ class EditorView {
+             return;
+         }
+         this.measureScheduled = 0; // Prevent requestMeasure calls from scheduling another animation frame
+-        if (flush)
++        // OpenChamber patch: a layout read must not drop a deferred iOS paragraph.
++        if (flush || this.observer.iosParagraphPending)
+             this.observer.forceFlush();
+         let updated = null;
+         let scroll = this.viewState.scrollParent, scrollOffset = this.viewState.getScrollOffset();

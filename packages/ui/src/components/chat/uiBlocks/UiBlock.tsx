@@ -11,15 +11,22 @@ import { Input as FieldInput } from '@/components/ui/input';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
 import { useI18n } from '@/lib/i18n';
-import { ensureKitStyles, kitVariables, seriesColor } from '../lib/visualKit';
+import { ensureKitStyles, kitVariables } from '../lib/visualKit';
+import { formatNumber, formatWithUnit, InCardContext, lastPoint, linePath, plotColor, segmentsOf, seriesOf, stripedFill, unitLeads, unitSuffix, type Series } from './chartKit';
+import { ChartFrame } from './ChartFrame';
+import { Gantt, Heatmap, Waterfall } from './RangeCharts';
+import { Bars, Donut } from './BarPlots';
+import { Sparkline } from './Sparkline';
+import { TableCellContent } from '../markdown/TableCellContent';
 import { cn } from '@/lib/utils';
 import { MarkdownContent } from '../MarkdownRenderer';
 import { MarkdownPresentationContext } from '../markdown/MarkdownPresentationContext';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { axisTicks } from './axisTicks';
 import { ExtensionBlockFrame } from './ExtensionBlockFrame';
+import { extensionArgs } from './extensionArgs';
 import { useExtensionBlocks } from './useExtensionBlocks';
-import { localizedProblem } from './strayQuote';
+import { NotDrawn } from './NotDrawn';
 import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from './NoteField';
 import { FormContext, useBlockProps, type Chosen, type FormState, type NodeProps, type Notes } from './blockForm';
 import { Choice } from './ChoiceField';
@@ -78,11 +85,6 @@ const toneFill = {
   error: 'bg-[var(--status-error-background)]',
 } satisfies Record<Tone, string>;
 
-const numberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 });
-const formatNumber = (value: number) => numberFormat.format(value).replace(/,/g, ' ');
-const unitSuffix = (unit?: string) => (!unit ? '' : /^[%°]/.test(unit) ? unit : ` ${unit}`);
-const unitLeads = (unit?: string) => unit === '$' || unit === '£';
-const formatWithUnit = (value: number, unit?: string) => (unitLeads(unit) ? `${unit}${formatNumber(value)}` : `${formatNumber(value)}${unitSuffix(unit)}`);
 const number = z.number();
 const display = (value: string | number) => {
   const parsed = number.safeParse(value);
@@ -159,7 +161,7 @@ function Row({ props }: NodeProps) {
     <div
       className={stats
         ? 'grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-3 [&>div]:w-full'
-        : 'flex flex-wrap items-stretch gap-3 [&>div]:min-w-[12rem] [&>div]:flex-1 [&>button]:self-center [&>span]:self-center'}
+        : 'flex flex-wrap items-stretch gap-3 [&>div]:min-w-[min(12rem,100%)] [&>div]:flex-1 [&>label]:min-w-[min(12rem,100%)] [&>label]:flex-1 [&>button]:self-center [&>span]:self-center'}
     >
       <RowTrailingContext.Provider value={null}><Children nodes={value.children} /></RowTrailingContext.Provider>
       {trailing}
@@ -189,12 +191,12 @@ function Card({ props }: NodeProps) {
   return (
     <div className="oc-box flex flex-col gap-2">
       {value.title && (
-        <div className="flex items-start gap-2">
-          <CardTitle title={value.title} className="min-w-0 flex-1" />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <CardTitle title={value.title} className="min-w-0 w-fit! max-w-full" />
           {headerBadges > 0 && (
-            <span className="flex shrink-0 flex-wrap justify-end gap-1">
+            <span className="flex min-w-0 flex-wrap gap-2">
               {value.children.slice(0, headerBadges).map((child, index) => (
-                <PathContext.Provider key={index} value={blockPath(path, index)}><Node value={child} /></PathContext.Provider>
+                <PathContext.Provider key={index} value={blockPath(path, index)}><Badge props={blockNode.parse(child).props} inline /></PathContext.Provider>
               ))}
             </span>
           )}
@@ -282,9 +284,18 @@ function Text({ props }: NodeProps) {
   return value && <Markdown source={value.markdown} />;
 }
 
-function Badge({ props }: NodeProps) {
+function Badge({ props, inline }: NodeProps & { inline?: boolean }) {
   const value = useBlockProps(blockProps.Badge, props);
   if (!value) return null;
+  if (inline) {
+    const tone = value.tone ?? 'neutral';
+    return (
+      <span dir="auto" className="inline-flex min-w-0 items-center gap-1.5 typography-meta break-words"
+        style={{ color: tone === 'neutral' ? 'var(--muted-foreground)' : `var(--oc-${tone}-text)` }}>
+        <span className="size-1.5 shrink-0 rounded-full bg-current" /><span className="min-w-0 [overflow-wrap:anywhere]">{value.label}</span>
+      </span>
+    );
+  }
   return (
     <span dir="auto" className="oc-badge w-fit" data-tone={value.tone && value.tone !== 'neutral' ? value.tone : undefined}>
       {value.label}
@@ -301,9 +312,9 @@ function Callout({ props }: NodeProps) {
   return (
     <div className={cn('flex gap-2', banner ? cn('rounded-xl px-3 py-2', toneFill[tone]) : 'px-1')}>
       <Icon name={icon} className={cn('mt-[3px] size-4 shrink-0', toneText[tone])} />
-      <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
         {value.title && <div dir="auto" className={cn('font-medium', banner && toneText[tone])}>{value.title}</div>}
-        <Markdown source={value.markdown} />
+        <div className="min-w-0"><Markdown source={value.markdown} /></div>
       </div>
     </div>
   );
@@ -313,16 +324,12 @@ function KeyValue({ props }: NodeProps) {
   const value = useBlockProps(blockProps.KeyValue, props);
   if (!value) return null;
   return (
-    <dl className="m-0 grid max-w-lg grid-cols-[fit-content(55%)_minmax(0,1fr)] gap-y-0.5">
+    <dl className="m-0 grid max-w-lg grid-cols-[fit-content(55%)_minmax(0,1fr)] items-baseline gap-x-6 gap-y-1.5 typography-meta">
       {value.items.map((item, index) => (
         <React.Fragment key={index}>
-          <dt className="flex min-w-0 items-baseline gap-3 text-muted-foreground">
-            <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">{item.label}</span>
-            <span aria-hidden className="min-w-4 flex-1 border-b border-dotted border-border" />
-          </dt>
-          <dd className="m-0 flex min-w-0 items-baseline">
-            <span aria-hidden className="min-w-0 flex-1 border-b border-dotted border-border" />
-            <span className="ps-3 text-end tabular-nums [overflow-wrap:anywhere]">{display(item.value)}</span>
+          <dt className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]"><bdi>{item.label}</bdi></dt>
+          <dd className={cn('m-0 min-w-0 font-medium tabular-nums [overflow-wrap:anywhere]', number.safeParse(item.value).success && 'text-end')}>
+            <bdi>{display(item.value)}</bdi>
           </dd>
         </React.Fragment>
       ))}
@@ -338,12 +345,20 @@ function Table({ props }: NodeProps) {
   const value = useBlockProps(blockProps.Table, props);
   if (!value || value.columns.length === 0) return null;
   const numeric = value.columns.map((_, index) => value.rows.length > 0 && value.rows.every((row) => number.safeParse(row[index]).success));
+  const charts = new Map<string, React.ReactNode>();
+  const cellText = (cell: typeof value.rows[number][number] | undefined) => {
+    if (!Array.isArray(cell)) return tableCell(cell);
+    const text = `\u200B${JSON.stringify(cell)}`;
+    charts.set(text, <Sparkline values={cell} />);
+    return text;
+  };
   const lines = [
     `| ${value.columns.map((column) => tableCell(column)).join(' | ')} |`,
     `| ${numeric.map((isNumeric) => (isNumeric ? '---:' : '---')).join(' | ')} |`,
-    ...value.rows.map((row) => `| ${value.columns.map((_, index) => tableCell(row[index])).join(' | ')} |`),
+    ...value.rows.map((row) => `| ${value.columns.map((_, index) => cellText(row[index])).join(' | ')} |`),
   ];
-  return <TableMarkdown source={lines.join('\n')} />;
+  const table = <TableMarkdown source={lines.join('\n')} />;
+  return charts.size ? <TableCellContent.Provider value={charts}>{table}</TableCellContent.Provider> : table;
 }
 
 const TABLE_IN_CARD = [
@@ -362,18 +377,24 @@ const deltaDirection = (delta: string) => (/^\+/.test(delta) ? 'up' : /^[-\u2212
 
 function Stat({ props }: NodeProps) {
   const value = useBlockProps(blockProps.Stat, props);
+  const [point, setPoint] = React.useState<number | null>(null);
   if (!value) return null;
+  const history = value.history;
+  const current = history && point !== null && point < history.length ? history[point] : value.value;
   const direction = value.delta ? deltaDirection(value.delta) : null;
   return (
-    <div className="oc-box flex w-fit min-w-[10rem] flex-col gap-1">
-      <span dir="auto" className="typography-meta text-muted-foreground">{value.label}</span>
-      <span className="text-[1.625rem] font-semibold leading-tight tracking-[-0.01em] tabular-nums">{display(value.value)}</span>
-      {value.delta && (
-        <span className="oc-badge w-fit gap-0.5 tabular-nums" data-tone={value.tone && value.tone !== 'neutral' ? value.tone : undefined}>
-          {direction && <Icon name={direction === 'up' ? 'arrow-up' : 'arrow-down'} className="size-3" />}
-          {direction ? value.delta.slice(1) : value.delta}
-        </span>
-      )}
+    <div className={cn('oc-box flex max-w-full min-w-0 items-center justify-between gap-3', history ? 'w-80' : 'w-fit min-w-[min(10rem,100%)]')}>
+      <div className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
+        <span dir="auto" className="typography-meta text-muted-foreground">{value.label}</span>
+        <span className="text-[1.625rem] font-semibold leading-tight tracking-[-0.01em] tabular-nums">{current === null ? '–' : display(current)}</span>
+        {value.delta && (
+          <span className="oc-badge w-fit gap-0.5 tabular-nums" data-tone={value.tone && value.tone !== 'neutral' ? value.tone : undefined}>
+            {direction && <Icon name={direction === 'up' ? 'arrow-up' : 'arrow-down'} className="size-3" />}
+            {direction ? value.delta.slice(1) : value.delta}
+          </span>
+        )}
+      </div>
+      {history && <Sparkline values={history} onPoint={setPoint} />}
     </div>
   );
 }
@@ -385,6 +406,7 @@ function Progress({ props }: NodeProps) {
   const max = value.max ?? 100;
   const share = Math.max(0, Math.min(1, value.value / max));
   const done = share >= 1;
+  const segmented = Number.isInteger(max) && max >= 2 && max <= 40 && Number.isInteger(value.value);
   const percent = done ? 100 : Math.max(0, Math.min(99, Math.floor((value.value * 100) / max)));
   return (
     <div className="flex flex-col gap-1.5">
@@ -402,10 +424,12 @@ function Progress({ props }: NodeProps) {
           </span>
         </span>
       </div>
-      <div className="oc-track h-2 overflow-hidden rounded-full" role="progressbar" aria-valuenow={value.value} aria-valuemax={max} aria-label={value.label}>
+      <div className={cn('oc-track overflow-hidden', segmented ? 'h-3.5 rounded-sm' : 'h-2 rounded-full')}
+        style={segmented ? { maskImage: `repeating-linear-gradient(var(--oc-to-inline-end),currentColor 0 calc(${100 / max}% - 2px),transparent calc(${100 / max}% - 2px) ${100 / max}%)` } : undefined}
+        role="progressbar" aria-valuenow={share * max} aria-valuemax={max} aria-label={value.label}>
         <div
-          className="oc-bar-grow h-full rounded-full"
-          style={{ width: `${share * 100}%`, background: done ? 'var(--status-success)' : seriesColor(0) }}
+          className="oc-bar-grow h-full rounded-[inherit]"
+          style={{ width: `${share * 100}%`, background: done ? 'var(--status-success)' : plotColor(0) }}
         />
       </div>
     </div>
@@ -417,15 +441,15 @@ type StepStatus = z.infer<typeof blockProps.Steps>['items'][number]['status'];
 function StepMark({ status, index }: { status: StepStatus; index: number }) {
   const base = 'flex size-[1.125rem] shrink-0 items-center justify-center rounded-full';
   if (status === 'done') {
-    return <span className={cn(base, 'bg-[var(--status-success)] text-background')}><Icon name="check" className="size-3" /></span>;
+    return <span className={cn(base, 'bg-[var(--status-success-background)] text-[var(--status-success-text)]')}><Icon name="check" className="size-3" /></span>;
   }
   if (status === 'blocked') {
     return <span className={cn(base, 'bg-[var(--status-error)] text-[0.6875rem] font-bold text-background')}>!</span>;
   }
   if (status === 'current') {
     return (
-      <span className={cn(base, 'bg-[var(--primary)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--primary)_22%,transparent)]')}>
-        <span className="size-1.5 rounded-full bg-background" />
+      <span className={cn(base, 'bg-[var(--status-info-background)]')}>
+        <span className="size-2 rounded-full bg-[var(--status-info)]" />
       </span>
     );
   }
@@ -438,12 +462,11 @@ function StepMark({ status, index }: { status: StepStatus; index: number }) {
 
 const stepTitleTone = {
   done: '',
-  current: 'text-[var(--primary-text)]',
+  current: 'text-[var(--status-info-text)]',
   blocked: 'text-[var(--status-error-text)]',
   todo: 'text-muted-foreground',
 } satisfies Record<NonNullable<StepStatus>, string>;
 
-const stepLine = (status: StepStatus) => (status === 'done' ? 'bg-[var(--status-success)]' : 'bg-[color-mix(in_srgb,var(--foreground)_12%,transparent)]');
 
 const STEP_MIN_WIDTH_REM = 7;
 
@@ -478,7 +501,10 @@ type StepItems = z.infer<typeof blockProps.Steps>['items'];
 function StepText({ item }: { item: StepItems[number] }) {
   return (
     <>
-      <div dir="auto" className={cn('font-medium', item.status ? stepTitleTone[item.status] : '')}>{item.title}</div>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <div dir="auto" className={cn('min-w-0 font-medium break-words', item.status ? stepTitleTone[item.status] : '')}>{item.title}</div>
+        {item.duration && <span dir="auto" className="typography-meta text-muted-foreground tabular-nums">{item.duration}</span>}
+      </div>
       <Markdown source={item.markdown} className="typography-meta text-muted-foreground" />
     </>
   );
@@ -491,7 +517,7 @@ function StepsRow({ items }: { items: StepItems }) {
         <div key={index} className="flex min-w-0 flex-col gap-1.5" role="listitem">
           <div className="flex items-center">
             <StepMark status={item.status} index={index} />
-            {index < items.length - 1 && <span className={cn('mx-1.5 h-0.5 flex-1 rounded-full', stepLine(item.status))} />}
+            {index < items.length - 1 && <span className="mx-1.5 h-px flex-1 bg-edge" />}
           </div>
           <div className="min-w-0 pe-3"><StepText item={item} /></div>
         </div>
@@ -507,7 +533,7 @@ function StepsColumn({ items }: { items: StepItems }) {
         <div key={index} className="flex gap-2.5" role="listitem">
           <div className="flex flex-col items-center pt-[3px]">
             <StepMark status={item.status} index={index} />
-            {index < items.length - 1 && <span className={cn('my-1 min-h-3 w-0.5 flex-1 rounded-full', stepLine(item.status))} />}
+            {index < items.length - 1 && <span className="my-1 min-h-3 w-px flex-1 bg-edge" />}
           </div>
           <div className={cn('min-w-0 flex-1', index < items.length - 1 && 'pb-3')}><StepText item={item} /></div>
         </div>
@@ -515,13 +541,6 @@ function StepsColumn({ items }: { items: StepItems }) {
     </div>
   );
 }
-
-type Series = z.infer<typeof blockProps.Series>;
-
-const seriesOf = (nodes: BlockValue[]): Series[] => nodes.flatMap((node) => {
-  const series = blockProps.Series.safeParse(blockNode.safeParse(node).data?.props);
-  return series.success ? [series.data] : [];
-});
 
 type SeriesFocus = {
   focused: number | null;
@@ -560,18 +579,17 @@ function useSeriesFocus(count: number): SeriesFocus {
   };
 }
 
-function ChartHeader({ series, focus }: { series: Series[]; focus?: SeriesFocus }) {
+function ChartHeader({ series, focus, bars = false }: { series: Series[]; focus: SeriesFocus; bars?: boolean }) {
   if (series.length < 2) return null;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 typography-meta text-muted-foreground">
       {series.length > 1 && series.map((item, index) => {
         const content = (
           <>
-            <span className="size-2 shrink-0 rounded-full" style={{ background: seriesColor(index) }} />
+            <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: bars && !index ? stripedFill(plotColor(index)) : plotColor(index) }} />
             {item.name}
           </>
         );
-        if (!focus) return <span key={index} className="inline-flex items-center gap-1.5">{content}</span>;
         const dimmed = focus.focused !== null && focus.focused !== index;
         return (
           <button
@@ -579,7 +597,7 @@ function ChartHeader({ series, focus }: { series: Series[]; focus?: SeriesFocus 
             type="button"
             aria-pressed={focus.picked === index}
             className={cn(
-              'inline-flex items-center gap-1.5 transition-[opacity,color] duration-150 hover:text-foreground',
+              'inline-flex min-w-0 items-center gap-1.5 break-words transition-opacity duration-150 hover:text-foreground motion-reduce:transition-none pointer-coarse:min-h-9',
               focus.focused === index && 'text-foreground',
               dimmed && 'opacity-40',
             )}
@@ -595,20 +613,11 @@ function ChartHeader({ series, focus }: { series: Series[]; focus?: SeriesFocus 
   );
 }
 
-const InCardContext = React.createContext(false);
-
-function ChartFrame({ className, ...props }: React.ComponentProps<'div'>) {
-  const inCard = React.useContext(InCardContext);
-  return <div {...props} className={cn(className, !inCard && 'oc-box')} />;
-}
-
 function HeadlineUnit({ unit, leading = false }: { unit?: string; leading?: boolean }) {
   if (!unit || unitLeads(unit) !== leading) return null;
   if (leading) return unit;
   return <span className="typography-meta font-normal text-muted-foreground">{unitSuffix(unit)}</span>;
 }
-
-const formatShare = (share: number) => (share > 0 && share < 0.005 ? '<1%' : `${Math.round(share * 100)}%`);
 
 const pointsOf = (series: Series[]) => series.flatMap((item) => item.values.filter((point) => point !== null));
 
@@ -639,95 +648,32 @@ function BarSummary({ points, unit, total }: { points: number[]; unit?: string; 
 
 function BarChart({ props }: NodeProps) {
   const value = useBlockProps(blockProps.BarChart, props);
+  const series = value ? seriesOf(value.series) : [];
+  const focus = useSeriesFocus(series.length);
   if (!value) return null;
-  const series = seriesOf(value.series);
   const points = pointsOf(series);
   if (points.length === 0) return null;
-  const ticks = axisTicks(0, Math.max(0, ...points));
-  const scale = ticks[ticks.length - 1] || 1;
   const single = series.length === 1;
-  const largest = Math.max(...points);
   const smallest = Math.min(...points);
-  const width = (point: number) => `${Math.max(0, Math.min(1, point / scale)) * 100}%`;
-  const strength = (point: number) => (largest === smallest ? 100 : Math.round(30 + (70 * (point - smallest)) / (largest - smallest)));
   const sum = points.reduce((total, point) => total + point, 0);
   const total = value.whole && single && smallest >= 0 && sum > 0 ? sum : null;
-  const barWidth = (point: number) => (total === null ? width(point) : `${(point / total) * 100}%`);
+  const data = { labels: value.labels, series, points, unit: value.unit };
+  if (total !== null && points.length === value.labels.length && points.length >= 2 && points.length <= 6
+    && smallest / total >= 0.02 && (Math.max(...points) - smallest) / total >= 0.05) {
+    return <Donut {...data} total={total} />;
+  }
   return (
     <ChartFrame className="flex flex-col gap-3">
-      {single ? <BarSummary points={points} unit={value.unit} total={total} /> : <ChartHeader series={series} />}
-      <div className="flex flex-col gap-3">
-        {value.labels.map((label, labelIndex) => {
-          const values = series.map((item) => item.values[labelIndex] ?? null);
-          const top = single && values[0] === largest;
-          return (
-            <div key={labelIndex} className="group/bar flex flex-col gap-1.5">
-              <div className="flex items-baseline justify-between gap-3 typography-meta">
-                <span
-                  className={cn('min-w-0 truncate transition-colors duration-150', top ? 'font-semibold text-foreground' : 'text-muted-foreground group-hover/bar:text-foreground')}
-                  title={label}
-                >
-                  {label}
-                </span>
-                <span className="flex shrink-0 items-baseline gap-2.5 tabular-nums">
-                  {values.map((point, seriesIndex) => (
-                    <span key={seriesIndex} className={cn(top && 'font-semibold')} style={single ? undefined : { color: seriesColor(seriesIndex) }}>
-                      {point === null ? '–' : formatWithUnit(point, value.unit)}
-                    </span>
-                  ))}
-                  {total !== null && values[0] !== null && (
-                    <span className="min-w-[2.5em] text-end font-normal text-muted-foreground">{formatShare(values[0] / total)}</span>
-                  )}
-                </span>
-              </div>
-              {values.map((point, seriesIndex) => (
-                <div key={seriesIndex} className="oc-track h-1.5 rounded-full">
-                  {point !== null && (
-                    <div
-                      className="oc-bar-grow h-full rounded-full transition-[filter] duration-150 group-hover/bar:brightness-125"
-                      style={{
-                        width: barWidth(point),
-                        animationDelay: `${Math.min(labelIndex, 12) * 45}ms`,
-                        background: single
-                          ? `color-mix(in srgb, ${seriesColor(0)} ${strength(point)}%, transparent)`
-                          : seriesColor(seriesIndex),
-                      }}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-          );
-        })}
-      </div>
+      {single ? <BarSummary points={points} unit={value.unit} total={total} /> : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ChartHeader series={series} focus={focus} bars />
+          {value.unit?.includes(' ') && <span dir="auto" className="typography-meta text-muted-foreground">{value.unit}</span>}
+        </div>
+      )}
+      <Bars {...data} total={total} focused={focus.focused} />
     </ChartFrame>
   );
 }
-
-const segmentsOf = (values: Array<number | null>): Array<Array<{ index: number; point: number }>> => {
-  const segments: Array<Array<{ index: number; point: number }>> = [];
-  let current: Array<{ index: number; point: number }> = [];
-  values.forEach((point, index) => {
-    if (point === null) {
-      if (current.length) segments.push(current);
-      current = [];
-    } else {
-      current.push({ index, point });
-    }
-  });
-  if (current.length) segments.push(current);
-  return segments;
-};
-
-const MAX_DOTTED_POINTS = 12;
-
-const lastPoint = (values: Array<number | null>) => {
-  for (let index = values.length - 1; index >= 0; index--) {
-    const point = values[index];
-    if (point !== null && point !== undefined) return { index, point };
-  }
-  return null;
-};
 
 function TrendHeader({ series, labels, unit }: { series: Series; labels: string[]; unit?: string }) {
   const { t } = useI18n();
@@ -754,12 +700,12 @@ function TrendHeader({ series, labels, unit }: { series: Series; labels: string[
 function LineChart({ props }: NodeProps) {
   const value = useBlockProps(blockProps.LineChart, props);
   const [pointed, setHovered] = React.useState<number | null>(null);
-  const focus = useSeriesFocus(value ? seriesOf(value.series).length : 0);
+  const series = value ? seriesOf(value.series) : [];
+  const focus = useSeriesFocus(series.length);
   const gradientId = `oc-area-${React.useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   if (!value) return null;
   const { labels } = value;
   const hovered = pointed !== null && pointed < labels.length ? pointed : null;
-  const series = seriesOf(value.series);
   const area = series.length === 1;
   const points = pointsOf(series);
   if (points.length === 0) return null;
@@ -774,7 +720,7 @@ function LineChart({ props }: NodeProps) {
   const step = Math.max(1, Math.ceil((labels.length - 1) / 5));
   const axisLabels = labels.map((label, index) => ({ label, index }))
     .filter(({ index }) => index % step === 0 || index === labels.length - 1);
-  const dotted = labels.length <= MAX_DOTTED_POINTS;
+  const path = (segment: ReturnType<typeof segmentsOf>[number]) => linePath(segment, (i) => xShare(i) * width, (v) => yShare(v) * height);
   const pointAt = (event: React.PointerEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     if (box.width <= 0 || labels.length === 0) return;
@@ -804,59 +750,55 @@ function LineChart({ props }: NodeProps) {
           onPointerDown={pointAt}
           onPointerLeave={(event) => { if (event.pointerType === 'mouse') setHovered(null); }}
         >
-          <svg viewBox={`0 0 ${width} ${height}`} className="absolute inset-0 h-full w-full overflow-visible" preserveAspectRatio="none" aria-hidden="true">
+          <svg viewBox={`0 0 ${width} ${height}`} className="oc-chart-enter absolute inset-0 h-full w-full overflow-visible" preserveAspectRatio="none" aria-hidden="true">
             {ticks.map((tick) => (
               <line
                 key={tick}
                 x1={0} x2={width} y1={yShare(tick) * height} y2={yShare(tick) * height}
-                stroke="var(--interactive-border)" strokeWidth={1} strokeOpacity={tick === 0 && !area ? 1 : 0.5} vectorEffect="non-scaling-stroke"
+                stroke="var(--interactive-border)" strokeDasharray={tick === 0 ? undefined : '3 5'} strokeWidth={1} strokeOpacity={tick === 0 && !area ? 1 : 0.7} vectorEffect="non-scaling-stroke"
               />
             ))}
             {area && (
               <>
                 <defs>
                   <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
-                    <stop offset="0%" stopColor={seriesColor(0)} stopOpacity={0.28} />
-                    <stop offset="100%" stopColor={seriesColor(0)} stopOpacity={0} />
+                    <stop offset="0%" stopColor={plotColor(0)} stopOpacity={0.36} />
+                    <stop offset="100%" stopColor={plotColor(0)} stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 {segmentsOf(series[0].values.slice(0, labels.length)).map((segment, segmentIndex) => (
-                  <polygon
+                  <path
                     key={segmentIndex}
                     fill={`url(#${gradientId})`}
-                    points={[
-                      `${xShare(segment[0].index) * width},${height}`,
-                      ...segment.map(({ index, point }) => `${xShare(index) * width},${yShare(point) * height}`),
-                      `${xShare(segment[segment.length - 1].index) * width},${height}`,
-                    ].join(' ')}
+                    d={`${path(segment)} L${xShare(segment[segment.length - 1].index) * width},${height} H${xShare(segment[0].index) * width} Z`}
                   />
                 ))}
               </>
             )}
             {hovered !== null && (
-              <line x1={hoveredShare * width} x2={hoveredShare * width} y1={0} y2={height} stroke="var(--muted-foreground)" strokeWidth={1} strokeOpacity={0.6} vectorEffect="non-scaling-stroke" />
+              <line x1={hoveredShare * width} x2={hoveredShare * width} y1={0} y2={height} stroke="var(--muted-foreground)" strokeDasharray="3 3" strokeWidth={1} strokeOpacity={0.6} vectorEffect="non-scaling-stroke" />
             )}
             {series.map((item, seriesIndex) => (
               <g
                 key={seriesIndex}
-                className="transition-opacity duration-150"
+                className="transition-opacity duration-150 motion-reduce:transition-none"
                 opacity={dimmedSeries(seriesIndex) ? 0.15 : 1}
                 onPointerEnter={area ? undefined : (event) => { if (event.pointerType === 'mouse') focus.rest(seriesIndex); }}
                 onPointerLeave={area ? undefined : (event) => { if (event.pointerType === 'mouse') focus.rest(null); }}
               >
                 {segmentsOf(item.values.slice(0, labels.length)).map((segment, segmentIndex) => {
-                  const line = segment.map(({ index, point }) => `${xShare(index) * width},${yShare(point) * height}`).join(' ');
+                  const line = path(segment);
                   return (
                     <React.Fragment key={segmentIndex}>
-                      {!area && <polyline fill="none" stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" points={line} />}
-                      <polyline
+                      {!area && <path fill="none" stroke="transparent" strokeWidth={14} vectorEffect="non-scaling-stroke" d={line} />}
+                      <path
                         fill="none"
-                        stroke={seriesColor(seriesIndex)}
-                        strokeWidth={area ? 2.5 : 2}
+                        stroke={plotColor(seriesIndex)}
+                        strokeWidth={2.5}
                         strokeLinejoin="round"
                         strokeLinecap="round"
                         vectorEffect="non-scaling-stroke"
-                        points={line}
+                        d={line}
                       />
                     </React.Fragment>
                   );
@@ -867,38 +809,25 @@ function LineChart({ props }: NodeProps) {
           {series.map((item, seriesIndex) => item.values.slice(0, labels.length).map((point, index) => {
             if (point === null) return null;
             const alone = (item.values[index - 1] ?? null) === null && (item.values[index + 1] ?? null) === null;
-            const isEnd = end?.index === index;
-            if (!dotted && !alone && !isEnd && hovered !== index) return null;
-            const hollow = area && !isEnd && hovered !== index;
+            const isEnd = hovered === null && (end?.index ?? labels.length - 1) === index;
+            const gapEdge = item.values[index - 1] === null || item.values[index + 1] === null;
+            if (!gapEdge && !alone && !isEnd && hovered !== index) return null;
             return (
               <span
                 key={`${seriesIndex}-${index}`}
                 className={cn(
                   'pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full',
-                  hovered === index || isEnd ? 'size-2.5 ring-2 ring-[var(--surface-elevated)]' : hollow ? 'size-2' : 'size-1.5',
+                  hovered === index || isEnd ? 'size-2.5 ring-2 ring-[var(--surface-elevated)]' : 'size-1.5',
                 )}
                 style={{
                   opacity: dimmedSeries(seriesIndex) ? 0.15 : 1,
                   left: `${xShare(index) * 100}%`,
                   top: `${yShare(point) * 100}%`,
-                  background: hollow ? 'var(--surface-elevated)' : seriesColor(seriesIndex),
-                  border: hollow ? `1.5px solid ${seriesColor(seriesIndex)}` : undefined,
+                  background: plotColor(seriesIndex),
                 }}
               />
             );
           }))}
-          {end && hovered === null && (
-            <span
-              className={cn(
-                'pointer-events-none absolute typography-meta font-semibold tabular-nums',
-                yShare(end.point) < 0.2 ? 'pt-2' : '-translate-y-full pb-2',
-                xShare(end.index) > 0.9 ? '-translate-x-full' : '-translate-x-1/2',
-              )}
-              style={{ left: `${xShare(end.index) * 100}%`, top: `${yShare(end.point) * 100}%` }}
-            >
-              {formatWithUnit(end.point, value.unit)}
-            </span>
-          )}
           {hovered !== null && (
             <div
               className={cn(
@@ -912,7 +841,7 @@ function LineChart({ props }: NodeProps) {
                 const point = item.values[hovered];
                 return (
                   <span key={seriesIndex} className={cn('flex items-center gap-1.5', dimmedSeries(seriesIndex) && 'opacity-40')}>
-                    <span className="size-2 shrink-0 rounded-full" style={{ background: seriesColor(seriesIndex) }} />
+                    <span className="size-2 shrink-0 rounded-full" style={{ background: plotColor(seriesIndex) }} />
                     {series.length > 1 && <span className="min-w-0 truncate text-muted-foreground">{item.name}</span>}
                     <span className="ms-auto ps-2 tabular-nums">
                       {point === null || point === undefined ? '–' : formatWithUnit(point, value.unit)}
@@ -1146,11 +1075,11 @@ function Button({ props }: NodeProps) {
 
 const renderers = {
   Stack, Row, Card, Tabs, Details, Text, Badge, Callout, KeyValue, Table, Stat, Progress, Steps, BarChart, LineChart, Choice, Input,
-  DateInput, Slider, Button,
+  DateInput, Slider, Button, Heatmap, Waterfall, Gantt,
 } satisfies Partial<Record<BlockName, React.FC<NodeProps>>>;
 const drawn = blockName.extract([
   'Stack', 'Row', 'Card', 'Tabs', 'Details', 'Text', 'Badge', 'Callout', 'KeyValue', 'Table', 'Stat', 'Progress', 'Steps', 'BarChart',
-  'LineChart', 'Choice', 'Input', 'DateInput', 'Slider', 'Button',
+  'LineChart', 'Heatmap', 'Waterfall', 'Gantt', 'Choice', 'Input', 'DateInput', 'Slider', 'Button',
 ]);
 
 const ExtensionBlocksContext = React.createContext<{
@@ -1160,47 +1089,17 @@ const ExtensionBlocksContext = React.createContext<{
   answer: (name: string, text: string) => Promise<void>;
 }>({ blocks: NO_EXTENSION_BLOCKS, complete: false, answered: () => null, answer: () => Promise.reject(new Error('This block cannot take an answer.')) });
 
-const extensionArgs = (props: Record<string, BlockValue>): Record<string, string> => Object.fromEntries(
-  Object.entries(props).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-);
-
 function Node({ value }: { value: BlockValue }) {
   const extensions = React.useContext(ExtensionBlocksContext);
   const node = blockNode.safeParse(value);
   const extension = node.data ? extensions.blocks.get(node.data.typeName) : undefined;
   const nodeProps = node.data?.props;
-  const args = React.useMemo(() => (extension && nodeProps ? extensionArgs(nodeProps) : null), [extension, nodeProps]);
+  const args = React.useMemo(() => (extension && nodeProps ? extensionArgs(extension, nodeProps) : null), [extension, nodeProps]);
   if (extension && args) return <ExtensionBlockFrame block={extension} args={args} complete={extensions.complete} answered={extensions.answered(extension.name)} answer={extensions.answer} />;
   const name = drawn.safeParse(node.data?.typeName);
   if (!node.success || !name.success) return null;
   const Renderer = renderers[name.data];
   return <Renderer props={node.data.props} />;
-}
-
-function NotDrawn({ source, errors, partial = false }: { source: string; errors: string[]; partial?: boolean }) {
-  const { t } = useI18n();
-  const image = React.useContext(MarkdownPresentationContext)?.purpose === 'image';
-  const [open, setOpen] = React.useState(image);
-  const panelId = React.useId();
-  const shown = errors.map((error) => localizedProblem(error, t));
-  return (
-    <div className="flex flex-col gap-1 typography-meta">
-      <div className={partial ? 'text-muted-foreground' : 'text-[var(--status-error)]'}>{t(partial ? 'chat.uiBlock.partial' : 'chat.uiBlock.invalid')}</div>
-      {[...new Set(shown)].map((error) => <div key={error} className="text-muted-foreground">{error}</div>)}
-      <button
-        type="button"
-        data-export-ignore
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((current) => !current)}
-        className="flex w-fit items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <Icon name="arrow-right-s" className={cn('size-4 shrink-0 transition-transform duration-150', open && 'rotate-90 rtl:-rotate-90')} />
-        {t('chat.uiBlock.source')}
-      </button>
-      <pre id={panelId} hidden={!open} dir="ltr"><code>{source}</code></pre>
-    </div>
-  );
 }
 
 class BlockErrorBoundary extends React.Component<
@@ -1240,8 +1139,10 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const currentTheme = themeSystem?.currentTheme ?? presentation?.theme;
   if (!currentTheme) throw new Error('useThemeSystem must be used within a ThemeSystemProvider');
   const salvage = host.kind === 'reply';
-  const availableExtensions = useExtensionBlocks();
-  const extensionBlocks = presentation?.purpose === 'image' ? NO_EXTENSION_BLOCKS : availableExtensions;
+  const extensions = useExtensionBlocks();
+  const image = presentation?.purpose === 'image';
+  const extensionBlocks = image ? NO_EXTENSION_BLOCKS : extensions.blocks;
+  const unread = image ? null : extensions.unread;
   const parsed = React.useMemo(() => parseUiBlock(source, complete, salvage, extensionBlocks), [source, complete, salvage, extensionBlocks]);
   const blockRef = React.useRef<HTMLDivElement>(null);
   React.useInsertionEffect(ensureKitStyles, []);
@@ -1250,7 +1151,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     if (!element) return;
     for (const [name, color] of Object.entries(kitVariables(currentTheme))) element.style.setProperty(name, color);
   }, [currentTheme, parsed.kind]);
-  const notDrawnErrors = parsed.kind === 'invalid' ? parsed.errors : null;
+  const notDrawnErrors = parsed.kind === 'invalid' && !unread ? parsed.errors : null;
   React.useEffect(() => {
     if (notDrawnErrors) onNotDrawn?.(notDrawnErrors);
   }, [notDrawnErrors, onNotDrawn]);
@@ -1421,7 +1322,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const replyForm = host.kind === 'reply' && complete && decisions.length === 0 && fields.length > 0 && Boolean(host.submit || sent);
   const hasValue = answerNotes !== undefined
     || Object.values(answerValues).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ''));
-  const fallback = <NotDrawn source={source} errors={notDrawnErrors ?? []} />;
+  const fallback = <NotDrawn source={source} errors={notDrawnErrors ?? []} unread={parsed.kind === 'invalid' ? unread : null} />;
   const rootChildren = blockProps.Stack.safeParse(blockNode.safeParse(root).data?.props).data?.children ?? [];
   const endsWithTabs = blockNode.safeParse(rootChildren.at(-1)).data?.typeName === 'Tabs';
   const sendInTabs = sendButton !== null && !frameName && endsWithTabs;
@@ -1479,7 +1380,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
           ) : null}
         </div>
       ) : null}
-      {parsed.dropped.length > 0 ? <div className="mt-2"><NotDrawn source={source} errors={parsed.dropped} partial /></div> : null}
+      {parsed.dropped.length > 0 ? <div className="mt-2"><NotDrawn source={source} errors={parsed.dropped} unread={unread} partial /></div> : null}
       {parsed.unused.length > 0 ? <p className="mt-2 typography-meta text-muted-foreground">{t('chat.uiBlock.unusedNames', { names: parsed.unused.join(', ') })}</p> : null}
     </div>
   );

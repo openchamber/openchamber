@@ -2,8 +2,8 @@ import { cleanup, effect, Image, inputModality, keymap, signal, Text, token, Vie
 
 import type { MobileCommentScope } from "@/components/chat/composer/comment/mobileCommentDraft";
 import type { ChatQuoteAnchor } from "@/lib/chatQuoteAnchor";
+import type { SelectionQuickReply } from "@/lib/selectionQuickReplies";
 import type { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
-import { DEFAULT_SELECTION_APPROVAL_TEXT, useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
 import { getRuntimeKey } from "../state/runtime-switch";
@@ -14,6 +14,8 @@ import { toast } from "./toast";
 import { TOOLTIP_DELAY } from "./tooltip";
 
 export type SelectionApprovalButtonProps = {
+  reply: SelectionQuickReply;
+  labeled?: boolean;
   mobile: boolean;
   getSelection: () => { markdownText: string; messageId: string | null; anchor: ChatQuoteAnchor | null } | null;
   onSuccess: () => void;
@@ -28,7 +30,7 @@ const MOBILE = "flex-row max-w-full min-w-0 items-center gap-2 rounded-xl bg-for
 const DESKTOP = "flex-row size-8 shrink-0 items-center justify-center rounded-full text-btn-ghost-fg hover:bg-btn-ghost-bg-hover focus-visible:bg-btn-ghost-bg-hover";
 
 export function SelectionApprovalButton(props: SelectionApprovalButtonProps) {
-  const label = () => t("chat.textSelection.title.approveSelection");
+  const label = () => props.reply.prompt.trim();
   const mobileFocusStyle = () => {
     const fill = token("interactive-hover");
     return { backgroundImage: `linear-gradient(${fill}, ${fill})` };
@@ -51,7 +53,7 @@ export function SelectionApprovalButton(props: SelectionApprovalButtonProps) {
 
   const approve = () => {
     const selection = props.getSelection();
-    if (!selection?.markdownText) return;
+    if (!selection?.markdownText || !label()) return;
     const target = props.getScope?.();
     if (!target || target.runtimeKey !== getRuntimeKey()) {
       toast.error(t("chat.textSelection.comment.attachFailed"));
@@ -67,7 +69,7 @@ export function SelectionApprovalButton(props: SelectionApprovalButtonProps) {
         endLine: 1,
         code: selection.markdownText,
         language: "",
-        text: useUIStore.getState().selectionApprovalText.trim() || DEFAULT_SELECTION_APPROVAL_TEXT,
+        text: label(),
         anchor: selection.anchor ?? undefined,
       },
     );
@@ -87,7 +89,7 @@ export function SelectionApprovalButton(props: SelectionApprovalButtonProps) {
       role="button"
       focusable
       accessibilityLabel={label()}
-      class={cx(props.mobile ? MOBILE : DESKTOP, props.class)}
+      class={cx(props.mobile ? cx(MOBILE, props.labeled ? undefined : "justify-center") : DESKTOP, props.class)}
       focusVisibleStyle={props.mobile ? mobileFocusStyle() : undefined}
       onPress={(event) => {
         if (!props.mobile && event.clickCount > 0) closeTooltip();
@@ -111,8 +113,8 @@ export function SelectionApprovalButton(props: SelectionApprovalButtonProps) {
         testID: props.testID ? `${props.testID}-tooltip` : undefined,
       })}
     >
-      <Image src={icons["thumb-up"]} accessibilityElementsHidden class={props.mobile ? "size-5 shrink-0 tint-current" : "size-4 shrink-0 tint-current"} />
-      {props.mobile ? <Text class="min-w-0 shrink whitespace-normal">{label()}</Text> : null}
+      <Image src={icons[props.reply.icon]} accessibilityElementsHidden class={props.mobile ? "size-5 shrink-0 tint-current" : "size-4 shrink-0 tint-current"} />
+      {props.mobile && props.labeled ? <Text class="min-w-0 shrink whitespace-nowrap truncate">{label()}</Text> : null}
     </View>
   );
 }

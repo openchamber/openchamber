@@ -1,7 +1,6 @@
 import { computed, effect, platform, signal, View } from "nsh";
 import type { JSX, PressEvent } from "nsh";
 
-import { rowPlaceMark } from "@/components/session/sidebar/sessions/rowPlace";
 import { resolveSessionRowActionLayout } from "@/components/session/sidebar/sessions/sessionRowLayout";
 import type { SessionNodeItemProps as ReactProps } from "@/components/session/sidebar/sessions/sessionNodeItemProps";
 import type { useSessionRowContext } from "@/components/session/sidebar/sessions/useSessionRowContext";
@@ -29,6 +28,7 @@ import { MenuTooltipScope, tooltipBlockedByMenu } from "./dropdown-menu/menu-win
 import { GuestRowMarks } from "./guest-row-marks";
 import { Icon } from "./icon";
 import { ListedSessionRow } from "./listed-session-row";
+import { rowPlaceMark } from "./row-place-mark";
 import { SessionActivityDuration } from "./session-activity-duration";
 import { SessionActivityIndicator } from "./session-activity-indicator";
 import { DraggableSessionRow } from "./session-folder-dnd";

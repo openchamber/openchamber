@@ -13,7 +13,6 @@ import {
   userMessageCollapsedPartIds,
   userMessageContexts,
   userMessageExtraAction,
-  userMessageLeadReturn,
   userMessageHandlers,
   userMessageProps,
   type UserMessageBodyState,
@@ -30,11 +29,6 @@ const formatTimestamp = (timestamp: number, preference: TimeFormatPreference) =>
 const readContextPart = (part: Part) => userMessageContexts.get(part.id) ?? null;
 const contextPartsPastCollapse = (parts: Part[]) => new Set(parts.filter((part) => userMessageCollapsedPartIds.has(part.id)));
 const attachmentBasename = (value: string) => value.split("/").pop() ?? value;
-
-const leadReturnText = () => t("chat.message.context.leadReturn", {
-  duration: t("common.relative.hoursAgoCompact", { count: Math.round(userMessageLeadReturn.awayMinutes / 60) }),
-  count: userMessageLeadReturn.turns,
-});
 
 function StateFrame(props: { state: UserMessageBodyState }) {
   const { id, width, direction, options } = props.state;
@@ -57,7 +51,6 @@ function StateFrame(props: { state: UserMessageBodyState }) {
         readContextPart={readContextPart}
         contextPartsPastCollapse={contextPartsPastCollapse}
         contextPartClipsWhenCollapsed={() => false}
-        leadReturnText={options.leadReturn ? leadReturnText() : null}
         attachmentBasename={attachmentBasename}
         formatTimestampForDisplay={formatTimestamp}
         onRowExpand={probe(`${id}:row-expand`)}

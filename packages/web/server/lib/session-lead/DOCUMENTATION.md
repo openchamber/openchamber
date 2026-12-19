@@ -1,5 +1,13 @@
 # Session lead
 
+`lead.publish` stages the invoking assistant step in `lead_publications` under
+the calling lead and its current mark. Code Mode nested call IDs differ from
+the outer tool ID, so use the plugin's message ID. On idle or reconnect,
+read through that step in descending history. Only its immediate final text
+answer in a successful turn qualifies. Steering or another tool cancels it.
+Merge `openchamber.leadPublished[answerID] = true` before removing the request;
+replay writes the same key. No inbox entry or model wake is involved.
+
 ## Ownership
 
 A lead is a session the user marked, or asked an agent to start, to own a direction of work
@@ -20,6 +28,222 @@ entries (`../session-knowledge/`), the control service routes the actions
 (`../openchamber-sessions/work-naming.js`).
 
 ## Invariants
+
+### Decisions and Overview
+
+- Workflow announcements keep their public summary. The server passes run
+  identity separately so `roster` can compare the last committed remote
+  members for that run. Apply changes in one transaction; only then publish
+  invalidations and advance the comparison point. Disconnect discards it.
+- Live sessions and background jobs track their path to a lead, including
+  a missing ancestor. Revisit that branch on a tree change. A full rebuild
+  reconciles all paths. A ready, empty lead index skips activity recovery;
+  adding the first lead must recover jobs and sessions already running.
+- Pool events carry one committed summary. Only a complete owner listing
+  can remove a missing pool. Reconcile reservations and remote members per
+  pool so one update cannot settle workers in its siblings.
+
+- `lead.poolDetails` is a user read, never an agent action. Validate the
+  lead before reading its pool. The overview carries only pool summaries
+  and revisions. See `../pools/DOCUMENTATION.md` for the two detail levels.
+
+- `journal.ts` owns the `lead_` tables in `<dataDir>/openchamber.sqlite`.
+  `../orchestrator/` handles schema changes and imports the previous journal.
+  Each row belongs to one session. Archive keeps it, deletion removes it.
+  A fork or child gets no rows. The user-only control actions `lead.overview`, `lead.readBrief`,
+  `lead.refreshOverview` and `lead.strategy` require a lead and reject agent calls.
+- `lead.decisions` reads the caller's own history in descending sequence order,
+  30 at a time. Pass `nextBefore` as `before` for the next page. A write needs
+  `topic`, `decision` and `reason`. A replacement points at a current decision
+  from this lead. The original stays readable. The lead cannot supersede a
+  user's choice. The brief entry includes up to 2,000 characters of current
+  decisions at compaction, outside the editable brief and its size limit.
+- `lead.answer` stages the card revision, question, pick and note under the
+  synthetic message ID. Both inbox admission and the sender's acknowledgement
+  confirm the same batch transactionally. After reconnect, pending batches
+  are compared with the synthetic inbox item or stored message by session,
+  message ID and reply contents. A missing or unreadable message cannot
+  confirm a batch. Rollback checks admission first and clears only revisions
+  staged under the message ID it reconciles.
+  A lost response cannot reopen a confirmed card. Older clients can still
+  send revision keys alone. A user note stays a note, since it can add a
+  condition without giving a reason.
+- `recordReport` receives the original report before Watch chooses delivery.
+  Deduplication uses owner and original message ID on local and remote paths.
+  Only quota events come back from Watch. Their cursor commits with each page.
+  A Pool revision contributes its goal and counts. Its questions stay with the
+  owner agent. A failed source marks the projection stale and keeps prior facts.
+  New reports and changes to the Pool snapshot emit `openchamber:lead-overview-changed`
+  with `properties.sessionId` after storage. Reading the panel never emits it.
+- Reading or paging `lead.overview` costs no model call. Only a visible panel
+  requests `lead.refreshOverview`. New facts, direction changes and decisions permit a refresh after the
+  15-minute cooldown. A durable claim precedes catalog discovery. Clients
+  share a pending generation and a failed attempt retains the previous summary.
+  `configured-only` accepts the user's Small Model or OpenCode's configured
+  title model. The default chat model and other providers are never substitutes.
+
+### Why an outdated summary stays visible
+
+The summary describes the lead's current directions, results and decisions.
+Worker excerpts provide context, not the current state. A fingerprint of the
+lead's input at generation time and the fact cursor travel with the summary.
+`summaryOutdated` marks the last success if either changed, a source is stale or
+an older summary lacks a fingerprint. `refresh.needed` compares the same inputs
+and requires something to summarize. Incomplete sources prevent a start.
+Each success stores the start time, fingerprint and fact cursor of its input.
+Changes during generation stay pending for the next visible Overview refresh,
+at least 15 minutes after the attempt started. Failures keep the previous success.
+Writing a summary does not change its own inputs.
+
+### Directions and team statistics
+
+`lead.overview` without selectors keeps the full response. `compact: true`
+on Overview, refresh or strategy returns direction previews (including results,
+stats and machine-qualified session labels). `directionId` reads one complete
+direction or null. With `compact: true`, `before` returns just the decision
+page. A successful brief write emits `openchamber:lead-brief-changed` for that
+session independently of statistics.
+
+### Why activity changes reuse history
+
+The projection belongs to one server instance and lead. Its bounded working
+set holds indexed intervals and assignments, not a copy per client. Refresh
+only the changed member's persisted tail, keeping the live interval separate
+from minute checkpoints. Rebuild affected rows on transitions and advance
+the union once while a matching live span remains open. A measured parent
+does not inherit its next turn. A descendant's live state can still change
+whether its own usage was contained in a measured window.
+
+Structure, ownership, assignment changes, index replacement, external database
+writes and reconnect invalidate historical inputs. Usage and idle changes use
+a dedicated index listener, never the session-list notification channel.
+Evidence pages deduplicate citations, assignments and Pool membership before
+applying the per-direction limit. An older client can still request every
+direction in one query batch. On restart SQLite supplies history and only
+new live observations supply activity.
+
+Keep up to four owners with a five-minute reuse window. Above 10,000 workers,
+500 directions, 50,000 assignment and measurement rows or 100,000 intervals,
+serve the complete result without retaining the projection. Retain only the
+last detail page per owner, up to 500,000 serialized characters. Remote waits
+also depend on background events that can change without a status transition,
+so those pages are read fresh. An older decision page never asks for a tree.
+
+### Why publication recovery walks once per owner
+
+Several staged steps can belong to the same chat. A descending walk keeps
+the nearest idle marker and at most two intervening non-system steps: a
+second step already rules out publication. Another idle during the walk
+requests one follow-up, so a newly completed turn is not lost.
+
+### Directions and team statistics: attribution
+
+Track IDs survive closure. Reusing one resumes that direction. Pass
+`directionId` with an owned create or a send with result delivery. The hub
+records the returned prompt message ID (`assignmentId`) against the caller,
+machine and worker. `lead.digest` accepts `assignmentIds` for previous work,
+`reportIds` for citations only and `poolIds` for complete pools. Reading it
+also lists recent report references. `sessionIds` are navigation only:
+sharing a session never imports its previous work. Decisions and questions
+use `directionId`.
+
+A message from another worker of the same lead can arrive during an active
+local assignment. Keep that assignment visible only for the uninterrupted
+live interval. The durable supersession still excludes later runs and mixed
+usage. A new assignment, user prompt, disconnect or idle ends the exception.
+
+Only the latest open, unsuperseded assignment can expose a wait. Its start
+time bounds the sidebar signals. Only descendants born in its window without
+their own assignment inherit that scope. A waiting report alone is not a
+signal. Remote jobs come from the machine's observed events, never from a
+local session with the same ID. A wait adds no active agent.
+
+Dispatch reads the existing newest-first result page through the target idle
+record. Only a single identifiable user prompt can own a turn. A later
+synthetic wake can extend the measurement for that prompt. The latest
+cumulative measurement replaces previous ones; delivery retries never add
+usage twice. Missing prompt boundaries, incomplete counters and older nodes
+without measurements leave gaps. Descendants need a recorded parent and a
+birth inside the measured window. Only a child fully contained in the window
+can contribute its lifetime counters. Activity is the union of observed
+intervals intersecting the assignment, never the wall time between messages.
+The session index and owned remote records identify unique descendants,
+including archived, idle and nested sessions. Only observed running sessions
+count as active. A disconnected worker can make its live count uncertain;
+unrelated machines have no bearing on coverage. Team usage and elapsed time
+include the lead, agent counts exclude it. Direction time merges overlapping
+intervals and stops at closure. No projection reads chat history.
+
+`stats.gaps` counts missing observations separately for each metric. An
+unobserved remote worker is not evidence of inactivity. An interval for a
+background job covers its owner's time without counting another agent.
+Usage sums each session's own OpenCode counters once, including repeated
+cache reads and writes. `cacheReadTokens` is the known read portion, not
+additional tokens. Recorded zero prices are distinct from missing prices;
+the sum is not a provider invoice.
+
+### Why index readiness and active status refresh Overview separately
+
+A cold read can see the durable clock before the session list is available.
+Publish the completed inventory to those readers even if every worker is idle.
+Retry an unavailable live snapshot while connected and notify again when it
+establishes activity. Neither an old session's creation and idle timestamps nor
+its token usage reconstruct its active intervals. `missingTime` counts sessions
+with nonzero or unknown usage and no observed interval, not missing minutes.
+
+### Strategic review
+
+- Team time is the union of active intervals from the lead, its descendants,
+  delegated workers and running Pool tasks. A pending permission or form
+  suspends that participant. A disconnect checkpoints elapsed time and clears
+  live membership. Reconnect reconciles active sessions with outstanding
+  requests and the current index. Stored history cannot start a clock.
+- `lead.strategy` takes `sessionId` and boolean `enabled`. Every lead starts
+  opted out. Only enabled time advances its independent three-hour clock.
+  Disabling pauses that clock and cancels outstanding work. A review starts
+  with a fresh prompt, the lead's exact model and variant, the brief, current
+  decisions and evidence. A fresh hidden `lead-review` session uses Dreaming's
+  request client, creation and turn validation, interrupt and delete lifecycle.
+  No parent, inherited history, default model or failover. The private agent
+  is installed alongside the title agent and by the external bridge. Missing
+  plugin support fails closed. The session denies every permission except
+  provider access and `review_read` and `review_submit`. The context hook
+  removes unrelated tools, instructions and injected user messages. Ordinary
+  sessions do not see either private tool.
+- The shared session index reports hidden private reviews, including those
+  left by a crash. There is no second list walk. Before deleting an expired
+  candidate, recheck its ID, agent, hidden mark, kind and expiry. Keep failed
+  deletes for retry and cancel scheduled cleanup on disconnect.
+- Only a live review ID can use the authenticated callback. Its server closure
+  fixes the owner, upper sequence and interval. The first input includes
+  interval counts, queue changes, waiting episodes and their first reports.
+  Status spans are not durations of inactivity. The adviser may read five
+  pages of five records each, with eight calls, nine model steps, 60,000
+  supplied characters and a three-minute deadline. A typed submission is the
+  only result. No `report.send`, dispatch follower or ordinary child wake.
+- The existing OpenCode activity probe reconciles background jobs with
+  `experimental.job.updated`. A shell, image, video or Code Mode job keeps
+  its owner engaged after idle without adding a running agent. Subagent turns
+  count through session status. Only observed execution advances time.
+  Passive watches, estimates, timers and human requests alone add none.
+  Remote jobs are event-only. A failed job read is unknown. The separate
+  dispatch wait watchdog uses wall time for registered waits even when the
+  team clock is stopped. It does not judge whether a live dependency progressed.
+- The journal retains review records. Recommendations must cite known evidence.
+  Review compares the first recorded objective with current constraints and
+  challenges methods and measurements. Each experiment needs a success check.
+  Capacity advice requires a parallelism objective, a ready task and cited
+  feasibility. A concurrency limit alone says nothing about free machines.
+  Empty advice is valid. Reviews never request progress reports.
+  The lead reads them in its knowledge entry. A nonempty review can send one
+  `openchamber-strategy` notice with the review ID while the team is active;
+  an idle team gets the knowledge without a wake. The wake itself adds no time.
+
+### Why the journal lives outside session metadata
+
+Every metadata update reaches every client. History grows with each decision
+and report. Keeping it in a local journal lets the open panel read a bounded
+page and lets other clients pay only for the digest they already show.
 
 - The user makes an existing session a lead (the session menu, or a draft
   opened with New lead). An agent can start a new lead with `session.create`
@@ -154,7 +378,11 @@ entries (`../session-knowledge/`), the control service routes the actions
   instead of compacting, and the next readable read decides. The wait
   follows the model of the last turn, the threshold the one selected when it ends. A turn that starts
   cancels the timer; a session the user keeps warm, one that is running again,
-  one that is archived and one that is no lead any more are left alone. Overflow compaction during
+  one that is archived and one that is no lead any more are left alone.
+  Sleep requires a confirmed empty OpenCode inbox just before the request.
+  Compaction drains queued input, including quiet `waiting` reports sent with
+  `resume: false`, and can start an assistant turn. Leave that input for the
+  next turn, whose idle event schedules sleep again. Overflow compaction during
   a turn stays with the model. A sleep compaction is a quiet turn
   (`../event-stream/quiet-compaction.ts`): the lead shows no activity, no
   notification goes out, and a lead that was read stays read.
@@ -300,10 +528,28 @@ child's agent may do: users give their subagents permissions on purpose.
 A lead left to pick "a strong one" and "a cheaper one" chose differently from
 one child to the next, a cheap model where the user wanted their strong one,
 and the user saw the mix only in the sidebar. Which model spends whose money
-is the user's call, so the lead settles it once per direction. It brings a
-proposal built from the user's favorites, recent models and limits, so the
+is the user's call, so the lead settles it once per lead session. It brings a
+proposal based on the task, model capabilities, available providers and
+remaining quotas when known, so the
 user answers "yes" or changes one line, and it keeps the agreement in the
-brief, so it survives compaction.
+brief, so it survives compaction. New tasks and tracks reuse the agreement
+unless the user limited its scope. Reopen it only at the user's request, when
+the approved models are unavailable or when the lead can explain why they
+may not handle the work. A different model needs approval before dispatch.
+The instruction to end the turn after asking matters: in live trials a lead
+that was only told to agree on models dispatched immediately, even with a
+reminder on the optional model parameter.
+
+### Why authority comes first and constraints carry their scope
+
+With the lead's mandate described as "routine matters" far below the
+procedures, a lead took an unfamiliar technical choice for the user's, passed
+its children's questions on, and applied a limit kept for other work as a ban.
+So what it decides stands before the procedures, an earlier constraint is
+checked at its source before it is carried over, and the brief keeps whose it
+is and what it covers. Leave to work autonomously was not made a blanket
+approval: a prohibition that does cover the work, a refusal and the model
+agreement stay the user's to lift.
 
 ### Why the rules are ordered by what woke the lead
 
@@ -369,7 +615,9 @@ to one line, and the user does not open them. Prose a lead wrote there was
 never read, and a later "see the cards above" pointed at nothing the user had
 seen. So in those turns the lead updates the digest and ends with the one
 line the chat shows, and everything that waits on the user is a question
-card.
+card. The rules have it settle who the reply is for first: leads greeted the
+user in such notes and later counted the result as told. A finished answer to
+a user's request goes out through `lead.publish`, also while other work runs.
 
 ### Why the lead rules name wait.start and leave its children to the server
 
@@ -387,9 +635,10 @@ say that a child that ended its turn has stopped, because a lead read
 ### Why a lead gets no general dispatch, wake and workflow guidance
 
 Those texts tell an ordinary session to do small work itself, to repeat what
-waits on the user in every reply after a wake, and never to start a workflow
-unasked. A lead's rules say the opposite on all three: work goes out, the
-digest holds what waits, and a lead starts a workflow its direction needs.
+waits on the user in every reply after a wake, and to ask through forms and
+pages that hold the turn. A lead's rules differ: work goes out, the digest
+holds what waits, and questions go on its cards. A workflow still needs the
+user's agreement to its plan and models, which the lead's own rules say.
 Both in one context, models followed whichever they read last, so a lead
 gets its own rules only (`buildGuidance` in `../session-knowledge/`).
 

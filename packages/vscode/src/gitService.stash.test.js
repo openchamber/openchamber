@@ -48,6 +48,8 @@ describe('VS Code stash file counts', () => {
     const response = await call('api:git/stashes/file-counts', { refs: [stash.ref, stash.ref, stash.hash] });
     expect(response.success).toBe(true);
     expect(response.data.counts).toEqual({ [stash.ref]: count, [stash.hash]: count });
+    await expect(call('api:git/stash/drop', { ref: stash.ref })).rejects.toThrow('Invalid stash reference');
+    await expect(call('api:git/stash/pop', { ref: stash.ref })).rejects.toThrow('Invalid stash reference');
     expect((await call('api:git/stash/apply', { ref: stash.ref })).success).toBe(true);
     if (tracked) expect(fs.readFileSync(path.join(repo, 'tracked.txt'), 'utf8')).toBe('modified\n');
     if (untracked) expect(fs.readFileSync(path.join(repo, 'untracked.txt'), 'utf8')).toBe('new\n');

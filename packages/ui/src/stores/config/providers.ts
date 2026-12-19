@@ -263,7 +263,7 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
                             isActive ? state.opencodeDefaultModel : baseSnapshot.opencodeDefaultModel,
                         ),
                         allowFallback: state.settingsDefaultsLoaded,
-                        fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded),
+                        fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded, fromDirectoryKey(directoryKey)),
                     });
                     const currentSelectedProviderId = state.activeDirectoryKey === directoryKey
                         ? state.selectedProviderId

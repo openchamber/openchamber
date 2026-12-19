@@ -17,7 +17,7 @@ import { isForegroundShellStopping } from "@/components/chat/message/parts/foreg
 import { openGuestFrameSurface } from "@/components/layout/openGuestFrameSurface";
 import { usePanelItem } from "@/components/layout/usePanelItem";
 import { useThemeSystem } from "@/contexts/useThemeSystem";
-import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
+import { useEffectiveDirectory, useVisibleDirectory } from "@/hooks/useEffectiveDirectory";
 import { usePageColors } from "@/hooks/usePageColors";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { useTabletLayout } from "@/lib/device";
@@ -39,8 +39,8 @@ import {
   toGuestSessionSnapshot,
 } from "@/lib/guests/host-bridge";
 import { fetchHostLinearIssueGet } from "@/lib/guests/host-linear-request";
-import { guestKnowledgeEffects } from "@/lib/guests/knowledge-effects";
 import { guestNavigationEffects } from "@/lib/guests/navigation";
+import { guestNotifyEffect } from "@/lib/guests/notify";
 import {
   AUTHORIZATION_POLL_MS,
   AUTHORIZATION_WATCH_MS,
@@ -50,6 +50,7 @@ import {
   startGuestOauth,
 } from "@/lib/guests/oauth";
 import { useGuestOauthStore } from "@/lib/guests/oauth-store";
+import { guestOpenCodePluginEffects, pushGuestOpenCodePluginOptions } from "@/lib/guests/opencode-plugin-effects";
 import { openGuestLink } from "@/lib/guests/open-url";
 import { registerGuestResolver, type GuestResolveOutcome } from "@/lib/guests/resolve";
 import { loadGuestServiceStatus, proxyPanelServiceRequest } from "@/lib/guests/service";
@@ -64,6 +65,7 @@ import { closeGuestTabsEverywhere } from "@/lib/guests/tabs";
 import { useGuestFrameUrl } from "@/lib/guests/useGuestFrameUrl";
 import { useGuestTracker } from "@/lib/guests/useGuestTracker";
 import { openGuestSessionFromFrame } from "@/lib/guests/workspace";
+import { guestReadEffects } from "@/lib/guests/workflows-effects";
 import { guestWorkspaceEffects } from "@/lib/guests/workspace-effects";
 import { useI18n } from "@/lib/i18n/useI18n";
 import { subscribeOpenchamberEvents } from "@/lib/openchamberEvents";
@@ -221,6 +223,9 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
   themeRef.current = currentTheme;
   const effectiveDirectoryRef = useRef(effectiveDirectory);
   effectiveDirectoryRef.current = effectiveDirectory;
+  const visibleDirectory = useVisibleDirectory();
+  const visibleDirectoryRef = useRef(visibleDirectory);
+  visibleDirectoryRef.current = visibleDirectory;
   const showTrackerItemRef = useRef(showTrackerItem);
   showTrackerItemRef.current = showTrackerItem;
   const sessionIdRef = useRef(currentSessionId);
@@ -399,6 +404,10 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
       stopOauthPoll();
     });
     const unsubscribeEvents = ownerFrame && subscribeOpenchamberEvents((event) => {
+      if (event.type === "guest-plugin-options-changed" && event.guestId === requestingGuestId && ownsFrame()) {
+        pushGuestOpenCodePluginOptions({ guestId: requestingGuestId, currentGuest, canDeliver: ownsFrame, postToGuest });
+        return;
+      }
       if (event.type !== "guest-service-event" || event.guestId !== requestingGuestId || !ownsFrame()) return;
       postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: "service-event", payload: { topic: event.topic, data: event.data } });
     });
@@ -506,7 +515,12 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
           });
           return { stopped: true as const };
         },
-        ...guestKnowledgeEffects({ currentGuest, ownsFrame, isCurrentDocument, postToGuest, subscribeTo, unsubscribeFrom, directoryRef, effectiveDirectoryRef }),
+        ...guestReadEffects({
+          currentGuest, ownsFrame, isCurrentDocument, postToGuest, subscribeTo, unsubscribeFrom, directoryRef, effectiveDirectoryRef, visibleDirectoryRef,
+          workflowIdentity: installation?.storageId ? { guestId: requestingGuestId, storageId: installation.storageId } : null,
+        }),
+        ...guestNotifyEffect(() => ({ guestId: guestIdRef.current, enabled: guestEnabledRef.current, guest: guestRef.current })),
+        ...guestOpenCodePluginEffects({ guestId: requestingGuestId, currentGuest }),
         microphoneOpen: async () => {
           if (!guestMay(currentGuest(), "microphone")) throw new HostRequestError("NOT_GRANTED", NOT_GRANTED_MESSAGE);
           throw unsupported("This app cannot open the microphone for an extension.");

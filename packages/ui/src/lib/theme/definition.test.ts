@@ -69,6 +69,7 @@ describe('compact theme definitions', () => {
     expect(theme.colors.surface.background).toBe('#101010');
     expect('css' in theme).toBe(false);
     expect(theme.corners).toBeUndefined();
+    expect(requireTheme({ ...minimal, windowTint: '#12345' }).windowTint).toBeUndefined();
     expect(theme.background).toEqual({ image: 'forest.jpg' });
     expect(theme.parts).toEqual({ composer: { shadow: { color: '#000', blur: 12 } } });
   });

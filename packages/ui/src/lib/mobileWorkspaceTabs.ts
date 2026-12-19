@@ -1,10 +1,13 @@
+import { createContext } from 'react';
 import { isPluginContextPanelMode, type PluginContextPanelMode } from '@/lib/surfaces/modes';
 
 const ALL_BUILT_IN_MOBILE_WORKSPACE_TABS = ['status', 'changes', 'files', 'terminal', 'preview', 'notes'] as const;
 
 export type BuiltInMobileWorkspaceTab = (typeof ALL_BUILT_IN_MOBILE_WORKSPACE_TABS)[number];
 
-export type MobileWorkspaceTab = OrderedMobileWorkspaceTab | 'pages' | 'workflows';
+export type MobileWorkspaceTab = OrderedMobileWorkspaceTab | 'pages' | 'workflows' | 'lead';
+
+export const MobileWorkspaceContext = createContext<MobileWorkspaceTab | null | undefined>(undefined);
 
 type OrderedMobileWorkspaceTab = BuiltInMobileWorkspaceTab | PluginContextPanelMode;
 
@@ -81,11 +84,17 @@ export const withReceivedPagesTab = (tabs: readonly MobileWorkspaceTab[]): Mobil
   return next;
 };
 
+export const withLeadTab = (tabs: readonly MobileWorkspaceTab[]): MobileWorkspaceTab[] => {
+  const next: MobileWorkspaceTab[] = tabs.filter((id) => id !== 'lead');
+  next.splice(Math.max(next.indexOf('status'), next.indexOf('pages'), next.indexOf('workflows')) + 1, 0, 'lead');
+  return next;
+};
+
 export type MobileWorkspaceRequest =
   | { tab: Exclude<MobileWorkspaceTab, 'changes'> }
   | { tab: 'changes'; commit?: { directory: string } };
 
-type MobileWorkspaceOpener = (request: MobileWorkspaceRequest) => void;
+type MobileWorkspaceOpener = (request: MobileWorkspaceRequest, revalidate?: () => Promise<void>) => void | Promise<boolean>;
 
 let workspaceOpener: MobileWorkspaceOpener | null = null;
 
@@ -98,6 +107,10 @@ export const connectMobileWorkspaceOpener = (opener: MobileWorkspaceOpener): (()
 
 export const openMobileWorkspace = (request: MobileWorkspaceRequest): boolean => {
   if (!workspaceOpener) return false;
-  workspaceOpener(request);
+  void workspaceOpener(request);
   return true;
 };
+
+export const openMobileWorkspaceAfterLeave = (request: MobileWorkspaceRequest, revalidate?: () => Promise<void>): Promise<boolean> | null => (
+  workspaceOpener ? workspaceOpener(request, revalidate) ?? Promise.resolve(true) : null
+);

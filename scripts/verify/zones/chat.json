@@ -7,14 +7,14 @@
       "id": "lead-digest",
       "name": "Lead digest and phone header menus",
       "sources": ["packages/ui/src/apps/MobileApp.tsx", "packages/ui/src/apps/MobileHeader.tsx", "packages/ui/src/apps/MobileSessionSwitcher.tsx", "packages/ui/src/components/chat/column/LeadDigestRow.tsx"],
-      "what": "The phone's session switcher opens over the collapsed digest, with the whole first title available to tap.",
+      "what": "The phone's session switcher opens over the lead strip, with the whole first title available to tap.",
       "reach": "Open a lead with a digest and tap the current session title in the phone header.",
       "proof": "Tapping the first title where it crosses the digest switches sessions without opening the digest.",
       "scenarios": [
         {
           "id": "mobile-switcher",
           "kind": "path",
-          "title": "The first switcher title can be tapped over the collapsed lead digest",
+          "title": "The first switcher title can be tapped over the lead strip",
           "steps": [
             {"do": "settings", "values": {"fontSize": 80}},
             {"do": "session.create", "as": "lead", "title": "Sample lead"},
@@ -23,7 +23,7 @@
             {"do": "session.create", "as": "target", "title": "Sample session for the layout preview"},
             {"do": "open", "session": "lead", "phone": true},
             {"do": "see", "on": "phone.switcherToggle", "text": "Sample lead", "exact": true},
-            {"do": "see", "on": "chat.leadDigestCollapsed", "text": "Preparing the next preview"},
+            {"do": "see", "on": "chat.leadDigestCollapsed", "text": "Open overview"},
             {"do": "click", "on": "phone.switcherToggle"},
             {"do": "see", "on": "phone.switcherFirstTitle", "text": "Sample session for the layout preview", "exact": true},
             {"do": "click", "on": "phone.switcherFirstTitle", "text": "Sample session for the layout preview", "exact": true},
@@ -124,7 +124,7 @@
     {
       "id": "live",
       "name": "A streaming answer",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/streamingTailEntry.ts", "packages/ui/src/components/chat/message/parts/AssistantTextPart.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/liveFollow.ts", "packages/ui/src/components/chat/lib/scroll/followGlide.ts", "packages/ui/src/components/chat/lib/scroll/followStops.ts"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/streamingTailEntry.ts", "packages/ui/src/components/chat/message/parts/AssistantTextPart.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/liveFollow.ts", "packages/ui/src/components/chat/lib/scroll/keyboardFollowGlide.ts", "packages/ui/src/components/chat/lib/scroll/retireScrollContent.ts", "packages/ui/src/components/chat/lib/scroll/followStops.ts"],
       "what": "While the agent answers, the text grows in place and the composer shows Stop. A reply taller than the screen stops the follow at its start and offers Scroll to bottom. While the view follows it, the transcript fades out above the composer. A prompt steered into a running reply takes the top of the screen at once and stays there while the reply it interrupts keeps growing above it.",
       "reach": "Send a prompt to a model that streams for a few seconds, watch the open session.",
       "proof": "Stop shows during the stream; after it the reply's start is on screen, Scroll to bottom is offered and brings the reply's last sentence into view. The fade is on while the reply streams and the view follows, off as soon as the reader scrolls away, and off once the reply ends. A steered prompt is on screen when it is sent, when the reply above it has finished, and after its own answer.",
@@ -241,7 +241,7 @@
     {
       "id": "scroll",
       "name": "Scrolling a long chat",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/column/useColumnTimelineScroll.ts", "packages/ui/src/components/chat/column/useColumnHistory.ts", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/liveFollow.ts", "packages/ui/src/components/chat/lib/scroll/followGlide.ts", "packages/ui/src/components/chat/lib/scroll/followStops.ts", "packages/ui/src/components/chat/lib/scroll/messageViewportAnchor.ts", "packages/ui/src/components/chat/lib/scroll/sessionScrollMemory.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollAnchoring.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollIntent.ts", "packages/ui/src/components/chat/engine/transcriptList.ts"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/column/useColumnTimelineScroll.ts", "packages/ui/src/components/chat/column/useColumnHistory.ts", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/liveFollow.ts", "packages/ui/src/components/chat/lib/scroll/keyboardFollowGlide.ts", "packages/ui/src/components/chat/lib/scroll/retireScrollContent.ts", "packages/ui/src/components/chat/lib/scroll/followStops.ts", "packages/ui/src/components/chat/lib/scroll/messageViewportAnchor.ts", "packages/ui/src/components/chat/lib/scroll/sessionScrollMemory.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollAnchoring.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollIntent.ts", "packages/ui/src/components/chat/engine/transcriptList.ts"],
       "what": "A long session opens at its end; scrolled up, an arrow brings the reader back to the end. Scrolled to the start, the older history that was not loaded on opening (past the first 100 messages) loads.",
       "reach": "Open a session with several turns, scroll up.",
       "proof": "The last answer is on screen after opening, Scroll to bottom appears after scrolling up and brings the end back. In a session longer than the first page, scrolling to the start brings its first prompt.",
@@ -357,9 +357,9 @@
       "id": "actions",
       "name": "Message actions",
       "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/message/body/AssistantMessageBody.tsx", "packages/ui/src/components/chat/message/body/AssistantMessageActionButtons.tsx", "packages/ui/src/components/chat/message/body/AssistantTurnActionButtons.tsx", "packages/ui/src/components/chat/message/body/AssistantCopyButton.tsx", "packages/ui/src/components/chat/message/body/UserMessageBody.tsx"],
-      "what": "Under each message: copy its text; under a prompt: revert the session to before it.",
+      "what": "Copy a message or open the rewind menu at a prompt to rewind with or without files.",
       "reach": "Hover a message and use the buttons under it.",
-      "proof": "Copy puts the message text on the clipboard; Revert removes the prompt and its answer from the transcript and puts the prompt back in the composer.",
+      "proof": "Copy puts the message text on the clipboard. Rewind puts the prompt back in the composer. Conversation-only rewind keeps workspace bytes and refuses an existing file rewind.",
       "scenarios": [
         {
           "id": "copy",
@@ -388,10 +388,123 @@
             {"do": "see", "on": "chat.answer", "text": "split the file into 5 MB parts"},
             {"do": "hover", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
             {"do": "click", "on": "chat.revert"},
+            {"do": "click", "on": "menu.item", "text": "Rewind conversation and files"},
             {"do": "gone", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
             {"do": "gone", "on": "chat.answer", "text": "split the file into 5 MB parts"},
             {"do": "see", "on": "chat.answer", "text": "The palette shortcut is now registered"},
             {"do": "editor", "contains": "Attachments over 10 MB time out"}
+          ]
+        },
+        {
+          "id": "rewind-conversation-only",
+          "kind": "path",
+          "title": "Conversation-only rewind, redo and restore keep workspace bytes",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Conversation-only rewind"},
+            {"do": "session.send", "session": "s", "prompt": "Attachments over 10 MB time out. Can we upload them in chunks?"},
+            {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
+            {"do": "open", "session": "s"},
+            {"do": "file.expect", "path": "notes/verify-notes.md", "contains": "second-note-line"},
+            {"do": "file.write", "path": "notes/verify-notes.md", "content": "My note after the agent\n"},
+            {"do": "file.write", "path": "src/api/retry.ts", "content": "My tracked edit\n"},
+            {"do": "file.write", "path": "perf-read/private.txt", "content": "My ignored note\n"},
+            {"do": "hover", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "click", "on": "chat.revert"},
+            {"do": "see", "on": "menu.item", "text": "Rewind conversation only"},
+            {"do": "press", "key": "Escape"},
+            {"do": "see", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "hover", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "click", "on": "chat.revert"},
+            {"do": "click", "on": "menu.item", "text": "Rewind conversation only"},
+            {"do": "gone", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "editor", "equals": "Attachments over 10 MB time out. Can we upload them in chunks?"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "press", "key": "a", "mods": ["mod"]},
+            {"do": "type", "text": "/redo"},
+            {"do": "click", "on": "composer.send"},
+            {"do": "see", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "gone", "on": "chat.userBubble", "text": "Write the verify notes file."},
+            {"do": "file.expect", "path": "notes/verify-notes.md", "equals": "My note after the agent\n"},
+            {"do": "file.expect", "path": "src/api/retry.ts", "equals": "My tracked edit\n"},
+            {"do": "file.expect", "path": "perf-read/private.txt", "equals": "My ignored note\n"},
+            {"do": "click", "on": "chat.restoreRewind"},
+            {"do": "see", "on": "chat.userBubble", "text": "Write the verify notes file."},
+            {"do": "file.expect", "path": "notes/verify-notes.md", "equals": "My note after the agent\n"},
+            {"do": "file.expect", "path": "src/api/retry.ts", "equals": "My tracked edit\n"},
+            {"do": "file.expect", "path": "perf-read/private.txt", "equals": "My ignored note\n"}
+          ]
+        },
+        {
+          "id": "rewind-conversation-refuses-staged-files",
+          "kind": "path",
+          "title": "Conversation-only rewind leaves a staged file rewind and the current workspace in place",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Earlier file rewind"},
+            {"do": "session.send", "session": "s", "prompt": "Attachments over 10 MB time out. Can we upload them in chunks?"},
+            {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
+            {"do": "open", "session": "s"},
+            {"do": "file.expect", "path": "notes/verify-notes.md", "contains": "second-note-line"},
+            {"do": "hover", "on": "chat.userBubble", "text": "Write the verify notes file."},
+            {"do": "click", "on": "chat.revert"},
+            {"do": "click", "on": "menu.item", "text": "Rewind conversation and files"},
+            {"do": "gone", "on": "chat.userBubble", "text": "Write the verify notes file."},
+            {"do": "file.expect", "path": "notes/verify-notes.md", "exists": false},
+            {"do": "file.write", "path": "notes/verify-notes.md", "content": "A newer note after rewind\n"},
+            {"do": "file.write", "path": "src/api/retry.ts", "content": "My tracked edit\n"},
+            {"do": "file.write", "path": "perf-read/private.txt", "content": "My ignored note\n"},
+            {"do": "hover", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "click", "on": "chat.revert"},
+            {"do": "click", "on": "menu.item", "text": "Rewind conversation only"},
+            {"do": "see", "on": "toast.error", "text": "A file rewind is already staged"},
+            {"do": "see", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "editor", "equals": "Write the verify notes file."},
+            {"do": "file.expect", "path": "notes/verify-notes.md", "equals": "A newer note after rewind\n"},
+            {"do": "file.expect", "path": "src/api/retry.ts", "equals": "My tracked edit\n"},
+            {"do": "file.expect", "path": "perf-read/private.txt", "equals": "My ignored note\n"}
+          ]
+        },
+        {
+          "id": "rewind-conversation-refuses-subagent-staged-files",
+          "kind": "path",
+          "title": "Conversation-only rewind refuses an affected subagent and preserves its staged file rewind",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Earlier subagent file rewind"},
+            {"do": "session.send", "session": "s", "prompt": "Attachments over 10 MB time out. Can we upload them in chunks?"},
+            {"do": "session.create", "as": "child", "parent": "s", "title": "Notes subagent"},
+            {"do": "session.send", "session": "child", "prompt": "Write the verify notes file."},
+            {"do": "session.idle", "session": "s"},
+            {"do": "open", "session": "s"},
+            {"do": "wheel", "on": "chat.scroller", "dy": -9000, "times": 2},
+            {"do": "hover", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "click", "on": "chat.revert"},
+            {"do": "click", "on": "menu.item", "text": "Rewind conversation only"},
+            {"do": "see", "on": "toast.error", "text": "cannot safely rewind several conversations together"},
+            {"do": "see", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "file.expect", "path": "notes/verify-notes.md", "contains": "second-note-line"},
+            {"do": "open", "session": "child", "subsession": true},
+            {"do": "see", "on": "chat.parent"},
+            {"do": "file.expect", "path": "notes/verify-notes.md", "contains": "second-note-line"},
+            {"do": "hover", "on": "chat.userBubble", "text": "Write the verify notes file."},
+            {"do": "click", "on": "chat.revert"},
+            {"do": "click", "on": "menu.item", "text": "Rewind conversation and files"},
+            {"do": "gone", "on": "chat.userBubble", "text": "Write the verify notes file."},
+            {"do": "file.expect", "path": "notes/verify-notes.md", "exists": false},
+            {"do": "file.write", "path": "notes/verify-notes.md", "content": "A newer note after rewind\n"},
+            {"do": "file.write", "path": "src/api/retry.ts", "content": "My tracked edit\n"},
+            {"do": "file.write", "path": "perf-read/private.txt", "content": "My ignored note\n"},
+            {"do": "open", "session": "s"},
+            {"do": "wheel", "on": "chat.scroller", "dy": -9000, "times": 2},
+            {"do": "hover", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "click", "on": "chat.revert"},
+            {"do": "click", "on": "menu.item", "text": "Rewind conversation only"},
+            {"do": "see", "on": "toast.error", "text": "cannot safely rewind several conversations together"},
+            {"do": "see", "on": "chat.userBubble", "text": "Attachments over 10 MB"},
+            {"do": "open", "session": "child", "subsession": true},
+            {"do": "see", "on": "chat.parent"},
+            {"do": "gone", "on": "chat.userBubble", "text": "Write the verify notes file."},
+            {"do": "file.expect", "path": "notes/verify-notes.md", "equals": "A newer note after rewind\n"},
+            {"do": "file.expect", "path": "src/api/retry.ts", "equals": "My tracked edit\n"},
+            {"do": "file.expect", "path": "perf-read/private.txt", "equals": "My ignored note\n"}
           ]
         }
       ]
@@ -543,10 +656,11 @@
             {"do": "open", "session": "s"},
             {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "Knowledge"},
-            {"do": "see", "on": "chat.toolRow", "text": "knowledge.save"},
+            {"do": "see", "on": "chat.toolRow", "text": "Saved to project knowledge"},
             {"do": "click", "on": "chat.toolRow", "text": "Knowledge"},
             {"do": "see", "on": "chat.toolAction", "text": "Open in Project knowledge"},
             {"do": "click", "on": "chat.toolAction", "text": "Show the raw answer"},
+            {"do": "see", "on": "chat.message", "text": "knowledge.save"},
             {"do": "gone", "on": "chat.toolAction", "text": "Open in Project knowledge"},
             {"do": "see", "on": "chat.toolAction", "text": "Show the summary"},
             {"do": "click", "on": "chat.toolAction", "text": "Show the summary"},
@@ -579,9 +693,9 @@
             {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "see", "on": "chat.toolRow", "text": "Listed worktrees ×2"},
             {"do": "click", "on": "chat.toolRow", "text": "Listed worktrees ×2"},
-            {"do": "see", "on": "chat.message", "text": "const second = await tools.opencode.worktree_list()"},
-            {"do": "see", "on": "chat.message", "text": "Tool calls"},
-            {"do": "see", "on": "chat.toolCall", "text": "opencode.worktree_list", "count": 2}
+            {"do": "see", "on": "chat.toolCall", "text": "Listed worktrees", "count": 2},
+            {"do": "click", "on": "chat.toolAction", "text": "Script code"},
+            {"do": "see", "on": "chat.message", "text": "const second = await tools.opencode.worktree_list()"}
           ]
         },
         {
@@ -594,7 +708,7 @@
             {"do": "open", "session": "s"},
             {"do": "click", "on": "chat.fold", "mods": ["alt"]},
             {"do": "click", "on": "chat.toolRow", "text": "Script"},
-            {"do": "see", "on": "chat.message", "text": "Output was truncated — "},
+            {"do": "see", "on": "chat.message", "text": "Output was truncated"},
             {"do": "see", "on": "chat.message", "text": "/tool-output/", "pathText": true}
           ]
         },
@@ -1175,7 +1289,7 @@
         {
           "id": "arrows",
           "kind": "path",
-          "title": "Arrow Up and Down after clicking the transcript step from prompt to prompt",
+          "title": "Plain arrows scroll the transcript and Alt+Up and Alt+Down step between prompts",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Chat prompts"},
             {"do": "session.send", "session": "s", "prompt": "First turn", "model": "perf/code-20000cps"},
@@ -1185,11 +1299,15 @@
             {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
             {"do": "click", "on": "chat.scroller"},
             {"do": "press", "key": "ArrowUp"},
+            {"do": "see", "on": "chat.userBubble", "text": "Second turn", "inView": true, "count": 0},
+            {"do": "press", "key": "ArrowUp", "mods": ["alt"]},
             {"do": "see", "on": "chat.userBubble", "text": "Second turn", "inView": true},
-            {"do": "press", "key": "ArrowUp"},
+            {"do": "press", "key": "ArrowUp", "mods": ["alt"]},
             {"do": "see", "on": "chat.userBubble", "text": "First turn", "inView": true},
             {"do": "see", "on": "chat.userBubble", "text": "Second turn", "inView": true, "count": 0},
             {"do": "press", "key": "ArrowDown"},
+            {"do": "see", "on": "chat.userBubble", "text": "First turn", "inView": true},
+            {"do": "press", "key": "ArrowDown", "mods": ["alt"]},
             {"do": "see", "on": "chat.userBubble", "text": "Second turn", "inView": true},
             {"do": "see", "on": "chat.userBubble", "text": "First turn", "inView": true, "count": 0}
           ]
@@ -1423,6 +1541,58 @@
             {"do": "gone", "on": "draft.heading"},
             {"do": "see", "on": "chat.userBubble", "text": "Give me a high-level tour of this codebase."},
             {"do": "see", "on": "composer.floating"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "permission-reason",
+      "name": "Denying a permission with a reason",
+      "sources": ["packages/ui/src/components/chat/PermissionDock.tsx", "packages/ui/src/components/chat/PermissionCard.tsx", "packages/ui/src/components/chat/usePermissionResponse.ts"],
+      "what": "A permission request above the composer has a Notes button. It reveals an optional note for Deny.",
+      "reach": "Send a prompt that makes the agent read a guarded file. Open the note, type feedback, then click Deny.",
+      "proof": "Enter in the note leaves the request pending. The fixture sees a rejected read with the exact feedback before answering. Deny without opening the note ends the turn.",
+      "scenarios": [
+        {
+          "id": "deny-with-reason",
+          "kind": "path",
+          "title": "A note typed on the permission request goes out with Deny",
+          "steps": [
+            {"do": "file.write", "path": "notes.secret", "content": "rotate the staging key on Friday\n"},
+            {"do": "session.create", "as": "s", "title": "Permission reason"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Check permission feedback on a guarded read.", "wait": false},
+            {"do": "see", "on": "chat.permissionButton", "text": "Deny", "timeout": 40},
+            {"do": "gone", "on": "chat.denyReason"},
+            {"do": "click", "on": "chat.addDenyReason"},
+            {"do": "click", "on": "chat.denyReason"},
+            {"do": "type", "text": "Use the public notes instead"},
+            {"do": "press", "key": "Enter"},
+            {"do": "press", "key": "Enter", "mods": ["alt"]},
+            {"do": "press", "key": "Enter", "mods": ["alt", "shift"]},
+            {"do": "field", "on": "chat.denyReason", "equals": "Use the public notes instead"},
+            {"do": "see", "on": "chat.permissionButton", "text": "Deny"},
+            {"do": "click", "on": "chat.permissionButton", "text": "Deny"},
+            {"do": "gone", "on": "chat.permissionButton", "text": "Deny"},
+            {"do": "see", "on": "chat.answer", "text": "Guarded read result: rejected with the exact note.", "timeout": 40},
+            {"do": "gone", "on": "chat.denyReason"}
+          ]
+        },
+        {
+          "id": "deny-without-reason",
+          "kind": "path",
+          "title": "Deny without opening the note ends the turn",
+          "steps": [
+            {"do": "file.write", "path": "notes.secret", "content": "rotate the staging key on Friday\n"},
+            {"do": "session.create", "as": "s", "title": "Permission no reason"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Check permission feedback on a guarded read.", "wait": false},
+            {"do": "see", "on": "chat.permissionButton", "text": "Deny", "timeout": 40},
+            {"do": "gone", "on": "chat.denyReason"},
+            {"do": "click", "on": "chat.permissionButton", "text": "Deny"},
+            {"do": "gone", "on": "chat.permissionButton", "text": "Deny"},
+            {"do": "session.idle", "session": "s", "timeout": 60},
+            {"do": "see", "on": "chat.answer", "text": "Guarded read result:", "count": 0, "timeout": 2}
           ]
         }
       ]
@@ -2063,7 +2233,7 @@
     {
       "id": "markdown-links-media",
       "name": "Links and media in answers",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.ts", "packages/ui/src/components/chat/engine/native/markdown/markdownIslands.tsx", "packages/ui/src/components/chat/markdown/markdownLinkActions.ts", "packages/ui/src/components/chat/markdown/MarkdownMedia.tsx", "packages/ui/src/components/chat/markdown/MarkdownMermaid.tsx", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.ts", "packages/ui/src/components/chat/engine/native/markdown/markdownIslands.tsx", "packages/ui/src/components/chat/markdown/markdownLinkActions.ts", "packages/ui/src/components/chat/markdown/MarkdownMedia.tsx", "packages/ui/src/components/chat/markdown/MarkdownMermaid.tsx", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx", "packages/ui/src/components/chat/message/ImagePreviewCard.tsx"],
       "what": "An answer can link to a project file or another session, show an image with a gallery preview, and render a Mermaid diagram.",
       "reach": "Ask for a reply that includes a file link, a link to a second session, an embedded image and a Mermaid fence.",
       "proof": "The diagram shows its labels, the image opens in the gallery, the file opens in Files with its contents, and the session link selects the target session.",
@@ -2569,10 +2739,12 @@
             {"do": "click", "on": "composer.agentSuggestion", "text": "@prompt-helper", "exact": true},
             {"do": "click", "on": "composer.send"},
             {"do": "see", "on": "chat.answer", "text": "The review prompt arrived.", "timeout": 60},
-            {"do": "see", "on": "chat.promptAttachment", "name": "review-notes.txt", "text": "review-notes.txt"},
+            {"do": "gone", "on": "chat.promptAttachment", "name": "review-notes.txt"},
+            {"do": "see", "on": "chat.promptAttachmentChip", "name": "review-notes.txt", "text": "review-notes.txt", "count": 1, "exact": true},
             {"do": "see", "on": "chat.promptSkill", "name": "prompt-guide", "text": "prompt-guide", "exact": true},
             {"do": "see", "on": "chat.promptAgent", "text": "@prompt-helper", "exact": true},
             {"do": "style", "on": "chat.promptProse", "text": "בבקשה קראו את ההערות לפני הסקירה", "property": "direction", "equals": "rtl"},
+            {"do": "screenshot", "name": "sent-prompt"},
             {"do": "click", "on": "chat.promptAttachmentChip", "name": "review-notes.txt", "text": "review-notes.txt", "exact": true},
             {"do": "see", "on": "dialog", "text": "review-notes.txt"},
             {"do": "see", "on": "dialog", "text": "The notes are ready for review."}

@@ -66,6 +66,33 @@ const mountConnectionHarness = async (answer: (url: string, method: string, head
   return { connection, requests, state, unmount };
 };
 
+test('manual reconnect and password submission each verify the identity learned at first sign-in', async () => {
+  let serverId = 'saved';
+  let authenticated = true;
+  const { connection, requests, unmount } = await mountConnectionHarness((url) =>
+    Response.json(url.endsWith('/health') ? { serverId } : { authenticated }));
+  try {
+    const url = 'https://saved.example';
+    await act(async () => connection().connect({ url, clientToken: 'fixture' }));
+    const { id, pushServerId } = connection().connections[0];
+    expect(pushServerId).toBe('saved');
+    requests.length = 0;
+    serverId = 'other';
+    await act(async () => connection().connect({ id, url }));
+    expect(requests.map((r) => [r.url, r.headers.has('Authorization')])).toEqual([[`${url}/health`, false]]);
+    serverId = 'saved';
+    authenticated = false;
+    await act(async () => connection().connect({ id, url }));
+    expect(connection().pendingConnection).not.toBeNull();
+    requests.length = 0;
+    serverId = 'other';
+    await act(async () => connection().submitPassword('fixture'));
+    expect(requests.map((r) => r.url)).toEqual([`${url}/health`]);
+  } finally {
+    await unmount();
+  }
+});
+
 test('password sign-in keeps proxy headers, editing clears them, and deletion removes the connection', async () => {
   const harness = await mountConnectionHarness((url, method, headers) => {
     if (url.endsWith('/health')) return Response.json({ status: 'ok' });

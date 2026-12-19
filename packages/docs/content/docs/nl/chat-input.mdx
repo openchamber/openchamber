@@ -69,6 +69,19 @@ U kunt ook een afbeelding plakken of een bestand rechtstreeks op het chatvak sle
 
 Bij Word-, PowerPoint-, Excel- en OpenDocument-bestanden (docx, pptx, xlsx, odt, odp, ods) die je neerzet, plakt of kiest, vraagt OpenChamber wat ermee moet. **Ongewijzigd bijvoegen** zet het origineel waar OpenCode draait en linkt het via het pad, zodat de agent het met eigen tools opent. **Omzetten naar tekst** stuurt de uitgehaalde tekst. Een vaste keuze maak je in **Instellingen → Chat**, bij **Office-documenten**. Een bestand dat je uit het Files-paneel sleept of met `@` noemt, werkt zoals voorheen.
 
+## Opgemaakte tekst plakken
+
+Kopieer opgemaakte tekst, bijvoorbeeld uit Word, Outlook, Google Docs of van een webpagina, en plak die in het chatvak. OpenChamber behoudt de opmaak als Markdown (platte tekst met eenvoudige tekens), zodat de agent ziet wat je hebt benadrukt: vet, cursief, links, koppen, lijsten en codeblokken. Een lang geplakt stuk tekst dat het chatvak als bestand wil bijvoegen, behoudt dezelfde Markdown.
+
+Sommige dingen die je plakt blijven platte tekst: code die je uit een editor of terminal kopieert, cellen uit een spreadsheet en alles wat uit de chat van OpenChamber komt. In shell-modus (een bericht dat met `!` begint) is plakken altijd platte tekst.
+
+Zo plak je alleen platte tekst:
+
+- In een browser druk je op **Ctrl+Shift+V** in Windows en Linux, of op **Cmd+Option+Shift+V** in macOS (**Cmd+Shift+V** in Firefox).
+- In de desktop-app druk je in Windows en Linux op **Ctrl+Shift+V**. Op elk systeem kun je met de rechtermuisknop op het chatvak klikken en **Plak en pas stijl aan** kiezen.
+
+OpenChamber voegt in de VS Code-extensie en de telefoon-apps geen eigen manier toe om platte tekst te plakken.
+
 ## Een shell-opdracht uitvoeren
 
 Begin het bericht met `!`; OpenChamber voert het uit als shell-opdracht en stuurt niets naar de agent. Druk op **Esc**, of verwijder terug tot een leeg vak, om de shellmodus te verlaten.

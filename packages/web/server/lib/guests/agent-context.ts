@@ -2,13 +2,24 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { GUEST_BLOCK_RESERVED_NAMES, isGuestApproved, parseOpenChamberVersion, requestedGuestCapabilities } from '@openchamber/sdk';
+import { GUEST_BLOCK_RESERVED_NAMES, GUEST_OPENCODE_PLUGIN_OPTION_SUBSTITUTION, isGuestApproved, parseOpenChamberVersion, requestedGuestCapabilities, resolveOpenCodePluginEntry } from '@openchamber/sdk';
 
 import { listInstalledGuests } from './catalog.js';
 import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
+import {
+  flushPendingGuestPluginSecretDeletions,
+  guestPluginOptionsPersistPathFromExtensions,
+  readGuestPluginOptionsStore,
+  readGuestPluginSecretOptions,
+  rememberGuestPluginSecretKeys,
+  resolveEffectivePluginOptions,
+} from './opencode-plugin-options.js';
+import { writePluginSecretBindings, type PluginSecretBinding, type PluginSecretMarker } from './plugin-secret-vault.js';
 import { withGuestCheckoutLock } from './persist.js';
-import type { GuestBlockContribution } from '@openchamber/sdk';
+import type { GuestBlockContribution, OpenCodePluginOptionsObject } from '@openchamber/sdk';
+import type { ManagedPluginEntry } from '../opencode/managed-plugin-config.js';
 import type { GuestRecord } from './contracts.js';
+import type { PluginSecretVault } from './plugin-secret-vault.js';
 
 
 const AUTHORING_SKILL_NAME = 'openchamber-extensions';
@@ -19,7 +30,7 @@ export const EXTENSION_AUTHORING_COMMAND = 'new-extension';
 const isActive = (guest: GuestRecord) => guest.enabled !== false
   && isGuestApproved({ requested: requestedGuestCapabilities(guest), granted: guest.capabilityGrants ?? [] });
 
-const blockSignature = (block: GuestBlockContribution) => `${block.name}(${block.args.map((arg) => `${arg}: string`).join(', ')})`;
+const blockSignature = (block: GuestBlockContribution) => `${block.name}(${block.args.map((arg) => `${arg}: ${block.jsonArgs?.includes(arg) ? 'json' : 'string'}`).join(', ')})`;
 
 export const describeExtensionBlocks = (guests: GuestRecord[]) => {
   const blocks = new Map<string, GuestBlockContribution>();
@@ -41,14 +52,27 @@ export const describeExtensionBlocks = (guests: GuestRecord[]) => {
 type AgentContextOptions = {
   instructions: { forDirectory: (directory: string | null, guestIds: Set<string>) => Promise<Array<{ guestId: string; text: string }>> };
   fsPromises?: Pick<typeof fs, 'realpath' | 'stat' | 'readFile'>;
+  pluginSecretVault?: PluginSecretVault;
 } & ({ persistPath: string; listGuests?: never } | { listGuests: () => Promise<GuestRecord[]>; persistPath?: never });
 
-export const createGuestAgentContext = ({ listGuests, persistPath, instructions, fsPromises = fs }: AgentContextOptions) => {
+export const createGuestAgentContext = ({ listGuests, persistPath, instructions, fsPromises = fs, pluginSecretVault }: AgentContextOptions) => {
   const listCurrent = (underCheckoutLock: boolean): Promise<GuestRecord[]> => persistPath === undefined
     ? listGuests()
     : listInstalledGuests({ persistPath, underCheckoutLock });
 
-  const readContributionDirectories = async (read: (guests: GuestRecord[]) => Promise<string[]> | string[]) => {
+  const optionsPath = persistPath ? guestPluginOptionsPersistPathFromExtensions(persistPath) : undefined;
+
+  const readPluginOptions = async <T,>(read: (file: string) => Promise<T>, fallback: T): Promise<T> => {
+    if (!optionsPath) return fallback;
+    try {
+      return await read(optionsPath);
+    } catch (error) {
+      console.warn('[guests] Could not read stored OpenCode plugin options:', error instanceof Error ? error.message : error);
+      return fallback;
+    }
+  };
+
+  const readContributions = async <T,>(read: (guests: GuestRecord[]) => Promise<T[]> | T[]): Promise<T[]> => {
     const collect = async (underCheckoutLock: boolean) => read(await listCurrent(underCheckoutLock).catch((): GuestRecord[] => []));
     if (persistPath === undefined) return collect(false);
     try {
@@ -76,21 +100,81 @@ export const createGuestAgentContext = ({ listGuests, persistPath, instructions,
     ].filter(Boolean).join('\n\n');
   };
 
-  const skillDirectories = () => readContributionDirectories((guests) => guests
+  const skillDirectories = () => readContributions((guests) => guests
     .filter((guest): guest is GuestRecord & { skills: string } => !!(isActive(guest) && guest.skills && guest.capabilityGrants?.includes('skills')))
     .map((guest) => path.resolve(guest.packageRoot, guest.skills)));
 
-  const pluginDirectories = () => readContributionDirectories(async (guests) => {
-    const directories = [];
+  const pluginDirectories = () => readContributions(async (guests) => {
+    const directories: string[] = [];
     for (const guest of guests) {
       if (!isActive(guest) || !guest.opencodePlugin || !guest.capabilityGrants?.includes('opencodePlugin')) continue;
-      const directory = await resolveOpenCodePluginFolder(fsPromises, guest.packageRoot, guest.opencodePlugin);
+      const entry = resolveOpenCodePluginEntry(guest.opencodePlugin);
+      if (!entry) continue;
+      const directory = await resolveOpenCodePluginFolder(fsPromises, guest.packageRoot, entry);
       if (directory) directories.push(directory);
     }
     return directories;
   });
 
-  return { instructionText, skillDirectories, pluginDirectories };
+  const pluginEntries = () => readContributions<ManagedPluginEntry>(async (guests) => {
+    const dataDir = optionsPath ? path.dirname(optionsPath) : null;
+    const writeBindings = async (bindings: PluginSecretBinding[]): Promise<boolean> => {
+      if (!dataDir) return bindings.length === 0;
+      try {
+        await writePluginSecretBindings(dataDir, bindings);
+        return true;
+      } catch (error) {
+        console.warn('[guests] Could not write OpenCode plugin secret bindings:', error instanceof Error ? error.message : error);
+        return false;
+      }
+    };
+    if (optionsPath) {
+      await flushPendingGuestPluginSecretDeletions(optionsPath, pluginSecretVault).catch((error) => {
+        console.warn('[guests] Could not flush pending OpenCode plugin secret deletions:', error instanceof Error ? error.message : error);
+      });
+    }
+    const activePlugins = guests.filter((guest) => (
+      isActive(guest) && Boolean(guest.opencodePlugin) && guest.capabilityGrants?.includes('opencodePlugin')
+    ));
+    if (activePlugins.length === 0) {
+      await writeBindings([]);
+      return [];
+    }
+    const storedByGuest = await readPluginOptions<Record<string, OpenCodePluginOptionsObject>>(async (file) => (await readGuestPluginOptionsStore(file)).guests, {});
+    const bindings: PluginSecretBinding[] = [];
+    const pendingEntries: Array<{
+      directory: string;
+      options: OpenCodePluginOptionsObject;
+      markers: Record<string, PluginSecretMarker>;
+    }> = [];
+    for (const guest of activePlugins) {
+      const entry = resolveOpenCodePluginEntry(guest.opencodePlugin);
+      if (!entry) continue;
+      const directory = await resolveOpenCodePluginFolder(fsPromises, guest.packageRoot, entry);
+      if (!directory) continue;
+      const secretOptions = GUEST_OPENCODE_PLUGIN_OPTION_SUBSTITUTION.test(directory) || !optionsPath
+        ? { markers: {}, binding: null }
+        : await readPluginOptions(
+          (file) => readGuestPluginSecretOptions(guest, directory, file, pluginSecretVault),
+          { markers: {}, binding: null },
+        );
+      rememberGuestPluginSecretKeys(directory, Object.keys(secretOptions.markers));
+      if (secretOptions.binding) bindings.push(secretOptions.binding);
+      pendingEntries.push({
+        directory,
+        options: resolveEffectivePluginOptions(guest, storedByGuest[guest.id]),
+        markers: secretOptions.markers,
+      });
+    }
+    const bindingsWritten = await writeBindings(bindings);
+    return pendingEntries.map(({ directory, options, markers }): ManagedPluginEntry => {
+      const effective = { ...options };
+      if (bindingsWritten) Object.assign(effective, markers);
+      return Object.keys(effective).length > 0 ? { package: directory, options: effective } : directory;
+    });
+  });
+
+  return { instructionText, skillDirectories, pluginDirectories, pluginEntries };
 };
 
 const pinAuthoringSkill = (template: string, openchamberVersion = '') => {

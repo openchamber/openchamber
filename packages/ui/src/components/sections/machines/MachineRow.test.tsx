@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
-import { act } from 'react';
+import { act, type ComponentProps } from 'react';
 import '@/stores/useDirectoryStore';
 import type { Machine } from '@/lib/locations/nodes-api';
 
 const machine = (overrides: Partial<Machine>): Machine => ({
   id: '0123456789ab', linked: true, removal: null, name: 'Workshop', serverId: 'server-test', source: 'pairing',
-  routes: [{ kind: 'ssh', label: 'workshop → 127.0.0.1:3000', url: null }], auto: true, addedAt: '', lastSeenAt: null, last: { version: '2.9.0', platform: 'linux', capabilities: [] },
+  routes: [{ kind: 'ssh', label: 'workshop → 127.0.0.1:3000', url: null }], auto: true, agents: true, addedAt: '', lastSeenAt: null, last: { version: '2.9.0', platform: 'linux', capabilities: [] },
   reach: 'online', route: 'ssh', error: null, errorCode: null, slots: { total: 4, busy: 0, free: 4 }, projects: [], satellite: [], checkedAt: null,
   ...overrides,
 });
@@ -43,8 +43,12 @@ test('shows one row per project, the offline and revoked states with their actio
     label: 'Workshop', address: 'relay://server-test', isDefault: false, isCurrent: false, status: { reach: 'online' as const, text: 'Connected' },
     switchTo: () => undefined, openWindow: () => undefined, setDefault: () => undefined, edit: () => undefined, remove: async () => undefined,
   });
-  const render = (value: Machine, account?: { siteUrl: string; hasKeys: boolean } | null) => act(async () => root.render(
-    <I18nProvider><MachineRow machine={value} controls={value.linked ? [] : [savedWindow()]} account={account} onSetUpAccount={() => { setup += 1; }} onChange={() => undefined} onPairAgain={() => { pairedAgain += 1; }} /></I18nProvider>,
+  const render = (
+    value: Machine,
+    account?: { siteUrl: string; hasKeys: boolean } | null,
+    windowRow?: Pick<ComponentProps<typeof MachineRow>, 'controls' | 'listedOnOtherServer'>,
+  ) => act(async () => root.render(
+    <I18nProvider><MachineRow machine={value} controls={value.linked ? [] : [savedWindow()]} account={account} onSetUpAccount={() => { setup += 1; }} onChange={() => undefined} onPairAgain={() => { pairedAgain += 1; }} {...windowRow} /></I18nProvider>,
   ));
   try {
     const recent = new Date().toISOString();
@@ -96,6 +100,36 @@ test('shows one row per project, the offline and revoked states with their actio
     await render(machine({ linked: false, reach: 'unreachable', errorCode: 'account_access_revoked', error: 'Account access was revoked on this computer' }));
     expect(host.textContent).toContain("Workshop revoked this computer's access. To connect again, create a new link on Workshop.");
     expect(host.querySelector('[aria-label="Connected"]')).not.toBeNull();
+
+    const currentWindow = { ...savedWindow(), isCurrent: true, isDefault: true };
+    const refusedSelfLink = machine({ linked: false, reach: 'unreachable', errorCode: 'own_server' });
+    const selfLinkError = "This is the machine you're already using.";
+    const listedOnOtherServer = 'Workshop';
+
+    await render(refusedSelfLink, undefined, {
+      listedOnOtherServer,
+      controls: [{ ...savedWindow(), address: 'http://localhost:3000', status: null }, currentWindow],
+    });
+    expect(host.textContent).toContain('Current');
+    expect(host.textContent).toContain('Default');
+    expect(host.querySelector('[aria-label="Connected"]')).not.toBeNull();
+    expect(host.textContent).not.toContain(selfLinkError);
+
+    await render(refusedSelfLink, undefined, {
+      listedOnOtherServer,
+      controls: [{ ...currentWindow, status: { reach: 'unreachable', text: 'Unreachable' } }],
+    });
+    expect(host.querySelector('[aria-label="Unreachable"]')).not.toBeNull();
+    expect(host.textContent).not.toContain(selfLinkError);
+
+    await render(refusedSelfLink, undefined, { listedOnOtherServer, controls: [savedWindow()] });
+    expect(host.querySelector('[aria-label="Not reachable"]')).not.toBeNull();
+    expect(host.textContent).toContain(selfLinkError);
+
+    const unreachableMachine = machine({ linked: false, reach: 'unreachable', errorCode: 'node_unreachable' });
+    await render(unreachableMachine, undefined, { listedOnOtherServer, controls: [currentWindow] });
+    expect(host.querySelector('[aria-label="Not reachable"]')).not.toBeNull();
+    expect(host.textContent).toContain("Couldn't reach the machine.");
   } finally {
     await act(async () => root.unmount());
     browser.close();

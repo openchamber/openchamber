@@ -4,7 +4,8 @@ import type { Message } from '@/lib/opencode/model';
 import type { LeadQuestion } from '@/lib/sessionLead';
 import { EMPTY_DIGEST_DRAFT, keepDigestItems, sendsOnLastChoice, type DigestDraft } from './leadDigestDraft';
 import { readLeadReplies } from './leadReplies';
-import { countTrackStates, trackState } from './leadTracks';
+import { carryMessageFold, leadHistory } from '@/sync/message-fold';
+import { trackState } from './leadTracks';
 
 const user = (at: number): Message => ({ id: `u${at}`, sessionID: 's', role: 'user', time: { created: at } });
 const reply = (at: number, value: unknown): Message => ({
@@ -12,6 +13,22 @@ const reply = (at: number, value: unknown): Message => ({
 });
 
 describe('lead replies', () => {
+  test('append shares the reply projection, while replacement and rewind discard obsolete answers', () => {
+    const messages = [user(1), reply(2, { question: 'First?', answer: 'Yes' })];
+    const first = readLeadReplies(messages, 1);
+    const report = reply(3, undefined);
+    const next = [...messages, report];
+    carryMessageFold(messages, next, report);
+    expect(readLeadReplies(next, 1)).toBe(first);
+    expect(leadHistory(next).latest).toBe(report.id);
+    const answer = reply(4, { question: 'Second?', answer: 'Yes' });
+    const extended = [...next, answer];
+    carryMessageFold(next, extended, answer);
+    expect([...readLeadReplies(extended, 3).answered]).toEqual(['Second?']);
+    expect([...readLeadReplies(extended, 1).answered]).toEqual(['First?', 'Second?']);
+    expect([...readLeadReplies([user(1), report, answer], 1).answered]).toEqual(['Second?']);
+    expect([...readLeadReplies(messages, 1).answered]).toEqual(['First?']);
+  });
   test('answers sent since the digest close their questions by id, older ones by their text, and the last own message dates the news', () => {
     const replies = readLeadReplies([
       user(10),
@@ -81,8 +98,4 @@ describe('track state', () => {
     expect(trackState(null, false, null)).toBeNull();
   });
 
-  test('the row counts tracks by state and skips those without one', () => {
-    expect(countTrackStates([{ kind: 'done' }, { kind: 'working' }, null, undefined, { kind: 'working' }, { kind: 'failed' }]))
-      .toEqual([{ kind: 'working', count: 2 }, { kind: 'failed', count: 1 }, { kind: 'done', count: 1 }]);
-  });
 });

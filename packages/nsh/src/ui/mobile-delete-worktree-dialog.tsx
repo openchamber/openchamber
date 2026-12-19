@@ -27,7 +27,7 @@ export type MobileDeleteWorktreeDialogProps = {
   worktree: WorktreeMetadata | null;
   onClose: () => void;
   onDeleted?: () => void;
-  worktreeStatus?: { outcome: UncommittedChangesCheck["outcome"]; remoteName?: string | null };
+  worktreeStatus?: { outcome: UncommittedChangesCheck["outcome"]; unpushedSubmodules?: readonly string[]; remoteName?: string | null };
   canDeleteBranch?: boolean;
   linkedSessionIds?: readonly string[];
   removeWorktreeInBackground?: (request: WorktreeRemovalRequest) => Promise<boolean>;
@@ -71,6 +71,7 @@ export function MobileDeleteWorktreeDialog(props: MobileDeleteWorktreeDialogProp
   });
 
   const outcome = () => props.worktreeStatus?.outcome ?? "checking";
+  const unpushed = () => props.worktreeStatus?.unpushedSubmodules ?? [];
   const remoteName = () => props.worktreeStatus?.remoteName?.trim() || undefined;
   const count = () => props.linkedSessionIds?.length ?? 0;
   const disabled = () => outcome() === "checking" || !props.removeWorktreeInBackground;
@@ -87,7 +88,7 @@ export function MobileDeleteWorktreeDialog(props: MobileDeleteWorktreeDialogProp
       worktree,
       sessionIds,
       keepInProject: sessionIds.length > 0 && keepSessions(),
-      discardChanges: outcome() === "dirty" || outcome() === "failed",
+      discardChanges: outcome() !== "clean" || unpushed().length > 0,
       deleteLocalBranch: props.canDeleteBranch === true && deleteLocalBranch(),
       deleteRemoteBranch: props.canDeleteBranch === true && remote !== undefined && deleteRemoteBranch(),
       remoteName: remote,
@@ -146,6 +147,13 @@ export function MobileDeleteWorktreeDialog(props: MobileDeleteWorktreeDialogProp
               {outcome() === "dirty"
                 ? t("mobile.projectEdit.deleteWorktreeDirty")
                 : t("sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning")}
+            </Text>
+          </View>
+        ) : null}
+        {unpushed().length > 0 ? (
+          <View testID={id("submodules-warning")} class="rounded-[9px] bg-status-warning-background px-3 py-2.5">
+            <Text class="text-start text-[16px] leading-[23px] text-foreground">
+              {t("sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning", { paths: unpushed().join(", ") })}
             </Text>
           </View>
         ) : null}

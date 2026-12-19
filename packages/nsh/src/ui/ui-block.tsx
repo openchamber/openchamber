@@ -44,6 +44,7 @@ import { Input as FieldInput } from "./input/input";
 import { MarkdownContent } from "./markdown-renderer";
 import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from "./note-field";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
+import { sparkline } from "./ui-block-sparkline";
 
 export type UiBlockHost =
   | { kind: "page"; submit: ((answer: UiBlockAnswer) => Promise<void>) | null; answered: UiBlockAnswerData | null }
@@ -511,10 +512,9 @@ function KeyValue(props: NodeProps) {
   };
 }
 
-const tableCell = (cell: string | number | undefined) =>
-  cell === undefined
-    ? ""
-    : numberSchema.safeParse(cell).success
+const tableCell = (cell: string | number | (number | null)[] | undefined) =>
+  cell === undefined ? ""
+    : Array.isArray(cell) ? sparkline(cell) : numberSchema.safeParse(cell).success
       ? display(cell)
       : String(cell)
           .replace(/(\\*)\|/g, (match, slashes: string) => (slashes.length % 2 ? match : `${slashes}\\|`))

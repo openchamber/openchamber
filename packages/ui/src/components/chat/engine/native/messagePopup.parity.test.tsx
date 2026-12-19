@@ -71,7 +71,10 @@ for (const path of ['user tile', 'user citation', 'assistant attachment', 'expan
             const view = user ? createNativeUserMessage(prompt, context) : createNativeAssistantMessage(answer, context);
             dispose = view.dispose;
             await harness.commit(() => harness.native.append(view.element));
-            expect(harness.nativeHtml()).toBe(harness.oracleHtml());
+            const nativeMarkup = harness.nativeHtml();
+            const rewindMenu = 'aria-expanded="false" aria-haspopup="menu" aria-label="Revert to this message"';
+            if (user) expect(nativeMarkup).toContain(rewindMenu);
+            expect(nativeMarkup.replace(rewindMenu, 'aria-label="Revert to this message"')).toBe(harness.oracleHtml());
             const oracle = document.querySelector('[data-parity-oracle]');
             if (!oracle) throw new Error('Missing React message');
 

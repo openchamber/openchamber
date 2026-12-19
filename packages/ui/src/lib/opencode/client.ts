@@ -72,6 +72,7 @@ import { subagentCancellationNote } from "./subagent-run"
 import { toJsonRecord } from "./json"
 import { projectProviderCatalog, type ProviderCatalog } from "./provider-catalog"
 import { readMessageThroughAncestors } from "./message-ownership"
+import { readRevertRestorePaths } from "./revert-restore-paths"
 import {
   mergeConfigDocuments,
   projectAgent,
@@ -512,13 +513,14 @@ export type SyntheticContextInput = {
 const pageCursor = (cursor: { previous?: string | null; next?: string | null }) =>
   compact({ previous: cursor.previous ?? undefined, next: cursor.next ?? undefined })
 
-const dedupeById = <T extends { id: string }>(lists: T[][]): T[] => {
+const dedupeSessionRequests = <T extends { id: string; sessionID: string }>(lists: T[][]): T[] => {
   const merged: T[] = []
   const seen = new Set<string>()
   for (const list of lists) {
     for (const item of list) {
-      if (!item?.id || seen.has(item.id)) continue
-      seen.add(item.id)
+      const key = `${item?.sessionID}\0${item?.id}`
+      if (!item?.id || seen.has(key)) continue
+      seen.add(key)
       merged.push(item)
     }
   }
@@ -736,7 +738,7 @@ class OpencodeService {
     const client = this.clientFor(this.currentDirectory)
     await requireModelCatalogLocations([client], captureRuntimeInstance())
     const models = await call("model.list", () => client.model.list({ types: ["image"] }).then((r) => r.data))
-    return models.map((model) => ({ value: `${model.providerID}/${model.modelID}`, name: model.name, providerID: model.providerID }))
+    return models.map((model) => ({ value: `${model.providerID}/${model.id}`, name: model.name, providerID: model.providerID }))
   }
 
   async writeHeapSnapshot(): Promise<{ path: string }> {
@@ -887,7 +889,7 @@ class OpencodeService {
     const marks = options.global ? sessionPageMarksSchema.safeParse(response).data : undefined
     const projected = response.data.map(projectSession)
     return {
-      sessions: rootsOnly ? projected.filter((session) => !isWindowedChildSession(session)) : projected,
+      sessions: rootsOnly ? projected.filter((session) => !isWindowedChildSession(session) || Boolean(session.time?.archived)) : projected,
       cursor: pageCursor(response.cursor),
       ...marks,
     }
@@ -1221,12 +1223,12 @@ class OpencodeService {
     delivery?: SessionInboxDelivery
     directory?: string | null
     skills?: SkillMentions
+    assertPending?: () => void
     beforeSend?: () => void | Promise<void>
     commitRevert?: () => Promise<void>
     onContextAdmitted?: (id: string) => void
   }): Promise<string> {
-    const { assertCanSend, isCurrent } = captureSendRuntime(params.runtimeKey)
-
+    const { assertCanSend, isCurrent, admit } = captureSendRuntime(params.runtimeKey, params.assertPending)
     const context = (params.context ?? [])
       .filter((item) => item.text.trim())
       .map((item) => ({ ...item, id: item.id ?? ascendingId("msg") }))
@@ -1247,16 +1249,16 @@ class OpencodeService {
 
     let commitRevert = params.commitRevert
     const admitSynthetic = async (item: SyntheticContextInput) => {
-      assertCanSend()
       if (commitRevert) {
+        assertCanSend()
         await commitRevert()
         commitRevert = undefined
-        assertCanSend()
       }
+      admit()
       await this.sendContextItem(params, { ...item, id: noteSentMessage(item.id ?? ascendingId("msg")) })
     }
     const prompt = async (skills: readonly SkillAttachmentRef[]) => {
-      assertCanSend()
+      admit()
       await params.beforeSend?.()
       return resendWhileUndelivered(params.id, () => call("session.prompt", () =>
         this.clientFor(params.directory).session.prompt({
@@ -1410,6 +1412,7 @@ class OpencodeService {
     return id
   }
 
+  readRevertRestorePaths = readRevertRestorePaths
   async stageRevert(sessionId: string, messageId: string, options?: { files?: boolean; directory?: string | null }): Promise<SessionRevert> {
     return call("session.revert.stage", () =>
       this.clientFor(options?.directory).session.revert.stage({
@@ -1419,11 +1422,9 @@ class OpencodeService {
       }),
     )
   }
-
   async clearRevert(sessionId: string, directory?: string | null): Promise<void> {
     await call("session.revert.clear", () => this.clientFor(directory).session.revert.clear({ sessionID: sessionId }))
   }
-
   async commitRevert(sessionId: string, directory?: string | null): Promise<void> {
     await call("session.revert.commit", () => this.clientFor(directory).session.revert.commit({ sessionID: sessionId }))
   }
@@ -1553,9 +1554,8 @@ class OpencodeService {
         ),
       ),
     )
-    return dedupeById(lists)
+    return dedupeSessionRequests(lists)
   }
-
 
   async replyToForm(sessionID: string, formID: string, answer: FormAnswer, directory?: string | null): Promise<boolean> {
     await call("session.form.reply", () => this.clientFor(directory).session.form.reply({ sessionID, formID, answer }))
@@ -1576,7 +1576,7 @@ class OpencodeService {
         ),
       ),
     )
-    return dedupeById(lists)
+    return dedupeSessionRequests(lists)
   }
 
 
@@ -1638,7 +1638,7 @@ class OpencodeService {
     ensureRuntime()
     const remove = async (shell: ShellToStop) => { ensureRuntime(); return call("shell.remove", () => this.clientFor(shell.shellDirectory).shell.remove({ id: shell.shellID })) }
     const removals = await Promise.allSettled(params.shells.map((shell) => (jobs.has(shell.shellID)
-      ? this.clientFor(shell.shellDirectory).experimental.job.cancel({ id: shell.shellID }).catch(() => remove(shell))
+      ? this.clientFor(shell.shellDirectory).experimental.job.cancel({ id: shell.shellID, quiet: true }).catch(() => remove(shell))
       : remove(shell))))
     const failure = removals.find((result) => result.status === "rejected")
     if (failure) throw failure.reason

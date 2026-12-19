@@ -1,4 +1,5 @@
 import type { ControlInput } from '../openchamber-control/contracts.js';
+import { poolActions } from '../pools/actions.js';
 import { SCHEDULE_PARAMETER_NAMES } from './schedule-parameters.js';
 
 export const LINK_PARAMETER = {
@@ -15,7 +16,7 @@ export const LINK_PARAMETER = {
 
 const project = ['projectId', 'directory'];
 const session = [...project, 'sessionId'];
-const dispatch = ['prompt', 'model', 'agent', 'variant', 'goal', 'goalTokenBudget', 'returnResult'];
+const dispatch = ['prompt', 'model', 'agent', 'variant', 'goal', 'goalTokenBudget', 'returnResult', 'directionId'];
 const checkout = ['worktree', 'branch', 'startRef', 'existingBranch', 'folder'];
 const task = [...project, 'taskId', 'target'];
 const target = ['ref', 'selector'];
@@ -24,6 +25,7 @@ const browser = ['tabId', 'dialog'];
 export const SECRET_RUN_FIELDS = ['program', 'args', 'reason', 'inputs', 'timeoutMs'];
 
 export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
+  ...Object.fromEntries(poolActions.map(({ action }) => [action, action === 'pool.list' ? [] : action === 'pool.create' ? ['pool'] : ['poolId', 'pool']])),
   'projects.list': ['target'],
   'models.list': ['target'],
   'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset', 'target'],
@@ -41,10 +43,16 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'session.link': [...session, 'link', 'url', 'title', 'kind', 'identifier'],
   'session.unlink': [...session, 'link', 'url', 'title', 'kind', 'identifier'],
   'wait.list': [],
+  'watch.start': ['watchId', 'mode', 'childIds', 'minutes', 'providerId', 'window', 'remainingPercent', 'reset'],
+  'watch.list': [],
+  'watch.read': ['watchId', 'cursor', 'limit'],
+  'watch.stop': ['watchId'],
   'wait.start': ['source', 'args'],
   'wait.stop': ['waitId', 'url'],
   'work.name': ['sessionId', 'title', 'branch'],
   'lead.brief': [...session, 'brief', 'edits', 'strands'],
+  'lead.publish': [],
+  'lead.decisions': [...session, 'topic', 'decision', 'reason', 'supersedes', 'directionId', 'before'],
   'lead.digest': [...session, 'questions', 'tracks', 'news', 'suggestions'],
   'file.open': ['path', 'directory'],
   'folder.list': project,
@@ -95,8 +103,9 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'actions.run': ['name'],
   'actions.logs': ['name', 'maxBytes'],
   'actions.stop': ['name'],
-  'workflow.check': ['script', 'name'],
-  'workflow.run': ['script', 'name', 'args'],
+  'workflow.check': ['script', 'name', 'roundPlan'],
+  'workflow.run': ['script', 'name', 'args', 'roundPlan'],
+  'workflow.advance': ['runId', 'args'],
   'workflow.status': ['runId'],
   'workflow.result': ['runId', 'agent'],
   'workflow.stop': ['runId'],

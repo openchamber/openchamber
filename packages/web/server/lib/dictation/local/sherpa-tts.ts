@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { loadSherpaOnnxNode } from './sherpa-loader.js';
 import type { SherpaNodeModule } from './sherpa-loader.js';
 import { phonemizeWithEspeak } from './espeak-phonemizer.js';
+import { japaneseReadings } from './japanese-readings.js';
+import { kokoroLanguage, kokoroSpeakers } from './speech-models.js';
 import { kokoroPhonemes, loadKokoroLexicon, loadKokoroTokens } from './kokoro-frontend.js';
 
 interface TtsFilePair {
@@ -20,6 +22,7 @@ export type SherpaTtsConfig<LexiconRole extends string> = {
   | { type: 'vits'; files: TtsFilePair }
   | {
     type?: 'kokoro';
+    multilingual?: boolean;
     files: TtsFilePair & { voices: string } & Record<LexiconRole, string>;
     lexicon?: LexiconRole[] | undefined;
   }
@@ -103,15 +106,27 @@ function phonemizerFor<LexiconRole extends string>(config: SherpaTtsConfig<Lexic
   const lexicon = config.lexicon?.length
     ? loadKokoroLexicon(config.lexicon.map((key) => modelFile(config.modelDir, config.files[key], 'TTS lexicon')), tokens)
     : null;
-  return (text: string) => kokoroPhonemes(text, voice, tokens, lexicon);
+  if (!config.multilingual) return (text: string) => kokoroPhonemes(text, voice, tokens, lexicon);
+  let readings: ReturnType<typeof japaneseReadings> | undefined;
+  return (text: string, speaker: number) => {
+    const language = kokoroLanguage(speaker);
+    if (language === 'zh') return kokoroPhonemes(text, 'en-us', tokens, lexicon);
+    if (language === 'ja') {
+      readings ??= japaneseReadings(config.modelDir);
+      text = readings(text);
+    }
+    return kokoroPhonemes(text, language, tokens, null);
+  };
 }
 
 export class SherpaTtsEngine<LexiconRole extends string> {
   tts: OfflineTts;
-  phonemize: (text: string) => number[][];
+  phonemize: (text: string, speaker: number) => number[][];
+  private readonly multilingual: boolean;
 
   constructor(config: SherpaTtsConfig<LexiconRole>) {
     const model = buildModelConfig(config);
+    this.multilingual = config.type === 'kokoro' && config.multilingual === true;
 
     const sherpa = loadSherpaOnnxNode();
     if (!hasOfflineTts(sherpa)) {
@@ -144,12 +159,14 @@ export class SherpaTtsEngine<LexiconRole extends string> {
       throw new Error('Cannot synthesize empty text');
     }
 
-    const phonemeCodepoints = this.phonemize(trimmed);
+    const requested = isSpeakerId(options.speakerId) ? options.speakerId : 0;
+    const speaker = this.multilingual && !kokoroSpeakers[requested] ? 3 : requested;
+    const phonemeCodepoints = this.phonemize(trimmed, speaker);
     const audio = phonemeCodepoints.length === 0 ? null : this.tts.generate({
       text: '',
       generationConfig: {
         phonemeCodepoints,
-        sid: isSpeakerId(options.speakerId) ? options.speakerId : 0,
+        sid: speaker,
         speed: isPositiveNumber(options.speed) ? options.speed : 1.0,
       },
       enableExternalBuffer: false,

@@ -1,0 +1,689 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createLeadJournal } from './journal.js';
+import { measureAssignment } from '../dispatch-results/assignment.js';
+import { createLeadOverview } from './overview.js';
+import { createDirections } from './directions.js';
+import { createStrategy } from './strategy.js';
+import { createLeadTeam } from './team.js';
+import { createLeadActions } from './actions.js';
+import { createSessionLeadServer } from './server.js';
+import { reviewContext } from './review.js';
+import { reviewWindow } from './review-window.js';
+import { createPoolStore } from '../pools/store.js';
+import { create } from '../pools/queue.js';
+import { createRoster } from './roster.js';
+import { createPublications } from './publication.js';
+import { createSessionActivityProbe } from '../opencode/session-activity.js';
+import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
+
+const HOUR = 3_600_000;
+const owner = 'ses_owner';
+const message = { text: 'Passed on the phone', metadata: { sessionID: 'ses_child', state: 'completed', origin: { name: 'node' } } };
+const createError = (message, status) => Object.assign(new Error(message), { status });
+let dataDir;
+let journal;
+
+beforeEach(async () => {
+  dataDir = await mkdtemp(path.join(os.tmpdir(), 'lead-journal-'));
+  journal = createLeadJournal(dataDir, createError);
+});
+afterEach(async () => {
+  vi.useRealTimers();
+  journal.close();
+  await rm(dataDir, { force: true, recursive: true });
+});
+
+const sources = {
+  readDirections: () => new Map(),
+  listPools: () => [],
+  readWatch: () => [],
+  clock: () => ({ active: false, activeMs: 0 }),
+  eligible: () => true,
+};
+
+describe('lead history', () => {
+  it('shares a large inventory across compact readers, retaining closed history and updating only the active assignment', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100);
+    const rows = Array.from({ length: 1726 }, (_, i) => ({ id: `w${i}`, title: `Worker ${i}`, parentID: owner, tokens: 1, created: 1 }));
+    const entries = vi.fn(() => [{ id: owner, tokens: 10 }, ...rows]);
+    const tracks = createDirections({ journal, entries, complete: () => true, createError, ...sources });
+    const roster = createRoster(journal, () => {}, tracks);
+    const actions = createLeadActions({ journal, directions: tracks, changedOverview: () => {} });
+    const items = Array.from({ length: 8 }, (_, i) => ({ id: `d${i}`, title: `Title ${i}`, line: 'Ready' }));
+    tracks.save(owner, undefined, items, 1);
+    tracks.save(owner, undefined, items.slice(3).map(({ id }) => ({ id, close: true })), 50);
+    journal.database().transaction(() => rows.forEach(({ id }, i) => {
+      actions.assign(owner, `a${i}`, id, `d${i % 8}`, 10);
+      journal.database().run('INSERT INTO lead_intervals VALUES(?,?,?,?)', [owner, id, 2, 8]);
+    }));
+    const read = (compact = true, directionId) => tracks.project(owner, undefined, [], 20, roster.live(owner), () => true,
+      undefined, undefined, { compact, directionId });
+    const cold = read();
+    const closed = cold.directions.find(item => item.id === 'd5');
+    expect(closed).not.toHaveProperty('evidence');
+    roster.transition(owner, 'w0', true);
+    vi.setSystemTime(120);
+    for (let client = 0; client < 3; client++) {
+      const view = read();
+      expect(view.stats).toMatchObject({ activeAgents: 1, agents: 1726, tokens: 1736 });
+      expect(view.directions.find(item => item.id === 'd5')).toBe(closed);
+      expect(view.directions.find(item => item.id === 'd0').stats).toMatchObject({ activeAgents: 1, activeMs: 20 });
+    }
+    vi.setSystemTime(130);
+    expect(read().directions.find(item => item.id === 'd0').stats.activeMs).toBe(30);
+    expect(read(true, 'd0').directions[0].sessions[0]).toMatchObject({ sessionId: 'w0', active: true });
+    roster.transition(owner, 'w0', false);
+    tracks.usageChanged({ ...rows[0], tokens: 9 });
+    const idle = read();
+    expect(idle.stats).toMatchObject({ activeAgents: 0, tokens: 1744 });
+    expect(entries).toHaveBeenCalledTimes(1);
+    rows[0].tokens = 9;
+    expect(idle.stats).toEqual(read(false).stats);
+    actions.assign(owner, 'later', 'w0', 'd2', 140);
+    vi.setSystemTime(150);
+    roster.transition(owner, 'w0', true);
+    expect(read().directions.find(item => item.id === 'd2').stats.activeAgents).toBe(1);
+    expect(read().directions.find(item => item.id === 'd0').stats.activeAgents).toBe(0);
+  });
+
+  it('recovers multiple publications in one descending walk across page boundaries and concurrent idle signals', async () => {
+    const answer = id => ({ id, type: 'assistant', content: [{ type: 'text', text: id }], finish: 'stop', time: { completed: 1 } });
+    const idle = { id: 'idle', type: 'idle', outcome: 'succeeded' };
+    const list = vi.fn(async ({ cursor }) => cursor
+      ? { data: [answer('step1'), { ...idle, id: 'earlier' }, answer('second'), answer('step2')] }
+      : { data: [idle, answer('first')], cursor: { next: 'next' } });
+    const published = [];
+    const runtime = createPublications(journal, () => ({ message: { list } }), async () => dataDir, async (_, decide) => {
+      published.push(...Object.keys(decide({ openchamber: { lead: { at: 1 } } }).openchamber.leadPublished));
+    });
+    journal.stagePublication(owner, 'step1', 1);
+    journal.stagePublication(owner, 'step2', 1);
+    runtime.recover();
+    runtime.idle(owner);
+    await vi.waitFor(() => expect(journal.publications.has(owner)).toBe(false));
+    expect(published.sort()).toEqual(['first', 'second']);
+    expect(list).toHaveBeenCalledTimes(2);
+    runtime.stop();
+  });
+  it('orders working agents by the same assignment-scoped membership as the footer', () => {
+    const entries = () => [{ id: owner }, { id: 'worker', parentID: owner }, { id: 'idle', parentID: owner }];
+    const tracks = createDirections({ journal, entries, complete: () => true, createError, ...sources });
+    const roster = createRoster(journal, () => {});
+    roster.record(owner, { sessionId: 'worker', nodeId: 'node', parentSessionId: owner, settled: false });
+    const actions = createLeadActions({ journal, changedOverview: () => {} });
+    tracks.save(owner, undefined, [
+      { id: 'a', title: 'First', line: 'First' },
+      { id: 'b', title: 'Second', line: 'Second', sessionIds: ['worker'] },
+    ], 1);
+    actions.assign(owner, 'local', 'worker', 'a', 2);
+    actions.assign(owner, 'remote', 'node:worker', 'a', 3);
+    actions.assign(owner, 'idle', 'idle', 'a', 4);
+    const read = (id) => tracks.project(owner, undefined, [], 0, roster.live(owner), () => true).directions.find((d) => d.id === id);
+    roster.transition(owner, 'worker', true);
+    roster.transition(owner, 'node:worker', true);
+    expect(read('a')).toMatchObject({ stats: { activeAgents: 2 }, sessions: [
+      { machineId: 'node', active: true }, { machineId: null, active: true }, { sessionId: 'idle', active: false },
+    ] });
+    expect(read('b').sessions.every((session) => !session.active)).toBe(true);
+    actions.assign(owner, 'reuse', 'worker', 'b', 5);
+    expect(read('a')).toMatchObject({ stats: { activeAgents: 1 }, sessions: [
+      { machineId: 'node', active: true }, { sessionId: 'idle', active: false }, { sessionId: 'worker', active: false },
+    ] });
+    roster.transition(owner, 'node:worker', false);
+    expect(read('a').stats.activeAgents).toBe(0);
+    expect(read('a').sessions.every((session) => !session.active)).toBe(true);
+  });
+
+  it('separates reused workers by prompt across restart and allows a citation without importing its session', () => {
+    const entries = () => [
+      { id: owner, tokens: 1 }, { id: 'w', parentID: owner, tokens: 900, idle: 40 },
+      { id: 'old', parentID: 'w', created: 2, idle: 8, tokens: 80 },
+      { id: 'check', parentID: 'w', created: 12, idle: 18, tokens: 7, cost: 0.25 },
+    ];
+    const make = () => createDirections({ journal, entries, complete: () => true, createError, ...sources });
+    const tracks = make();
+    const overview = createLeadOverview({ journal, ...sources });
+    const actions = createLeadActions({ journal, changedOverview: () => {} });
+    const record = (id, assignment) => overview.recordReport(owner, id, { text: id,
+      metadata: { sessionID: 'w', state: 'completed', assignment } });
+    record('legacy', undefined);
+    for (const [id, start] of [['a', 10], ['b', 30]]) {
+      tracks.save(owner, undefined, [{ id, title: id, line: id }], start);
+      actions.assign(owner, id, 'w', id, start);
+      journal.database().run('INSERT INTO lead_intervals VALUES(?,?,?,?)', [owner, 'w', start, start + 10]);
+      const measured = measureAssignment([
+        { type: 'idle', id: 'stop', time: { created: start + 10 } },
+        { type: 'assistant', id: 'answer', time: { created: start + 1 }, cost: 1,
+          tokens: { input: start, output: 1, reasoning: 0, cache: { read: 1, write: 0 } } },
+        { type: 'user', id, time: { created: start } },
+      ]);
+      record(id, measured);
+      record(id, measured);
+    }
+    tracks.save(owner, undefined, [{ id: 'a', close: true }], 21);
+    tracks.save(owner, undefined, [
+      { id: 'old', title: 'Old', line: 'Old', sessionIds: ['w'] },
+      { id: 'cite', title: 'Cite', line: 'Cite', assignmentIds: ['b'], reportIds: ['legacy'] },
+    ], 45);
+    journal.close();
+    journal = createLeadJournal(dataDir, createError);
+    const result = make().project(owner, undefined, [], 20, new Map([['w', Date.now()]]), () => true);
+    const find = (id) => result.directions.find((row) => row.id === id);
+    expect(find('a')).toMatchObject({ evidence: [{ id: 'a' }], stats: { agents: 2, activeAgents: 0, tokens: 19, cost: 1.25, activeMs: 10 } });
+    expect(find('b')).toMatchObject({ evidence: [{ id: 'b' }], stats: { agents: 1, tokens: 32, cost: 1 } });
+    expect(find('old')).toMatchObject({ sessions: [{ sessionId: 'w' }], evidence: [], stats: { agents: 0, tokens: null } });
+    expect(find('cite')).toMatchObject({ evidence: [{ id: 'b' }, { id: 'legacy' }], stats: { agents: 1, tokens: 32 } });
+    expect(result.stats).toMatchObject({ agents: 3, tokens: 988, activeAgents: 1 });
+    expect(() => make().validate('another', undefined, { questions: [], tracks: [{ id: 'x', assignmentIds: ['a'] }] })).toThrow();
+  });
+  it('keeps the team clock moving across an idle shell without adding an active agent', async () => {
+    vi.useFakeTimers();
+    const job = { sessionID: 'child', kind: 'shell', id: 'sh_one', status: 'running', time: { started: Date.now() } };
+    const probe = createSessionActivityProbe({
+      buildOpenCodeUrl: (route) => `http://localhost${route}`, getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: vi.fn().mockResolvedValueOnce(Response.json({ data: [job] }))
+        .mockResolvedValueOnce(new Response(null, { status: 503 })).mockImplementation(async () => Response.json({ data: [job] })),
+    });
+    const roster = createRoster(journal, () => {});
+    const strategy = createStrategy({ journal, eligible: () => true, checkpointMembers: roster.flush });
+    const team = createLeadTeam({
+      journal, roster, probe, strategy, overview: createLeadOverview({ journal, ...sources }), isQuiet: () => false,
+      indexed: (id) => id === owner ? { id, leadDirectory: '/repo' } : id === 'child' ? { id, leadDirectory: null, parentID: owner } : null,
+    });
+    const status = (type) => team.observe({ type: 'session.status', properties: { sessionID: 'child', status: { type } } });
+    try {
+      strategy.toggle(owner, true);
+      status('busy');
+      await team.background.recover();
+      await vi.advanceTimersByTimeAsync(500);
+      status('idle');
+      expect(team.activity(owner)).toMatchObject({ executing: 0, observedBackgroundOwners: 1 });
+      await team.background.recover();
+      expect(team.activity(owner).localJobSnapshot).toBe('unknown');
+      // A failed read retries a full minute after it failed.
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(team.activity(owner).localJobSnapshot).toBe('unknown');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(team.activity(owner)).toMatchObject({ localJobSnapshot: 'known', observedBackgroundOwners: 1 });
+      await vi.advanceTimersByTimeAsync(500);
+      team.background.observe({ data: { info: { ...job, status: 'completed' } } });
+      await vi.advanceTimersByTimeAsync(HOUR * 4);
+      expect(strategy.clock(owner)).toEqual({ active: false, activeMs: 1000 });
+      expect(strategy.state(owner).activeMs).toBe(1000);
+    } finally {
+      team.disconnect();
+    }
+  });
+
+  it('separates repeated reports from elapsed time and validates only advice about the wait against its start', () => {
+    let at = 100;
+    const overview = createLeadOverview({ journal, ...sources, now: () => at });
+    const add = (id, state) => overview.recordReport(owner, id, { text: id, metadata: { sessionID: 'worker', status: state, state: 'completed' } });
+    add('initial', 'waiting');
+    for (let i = 0; i < 50; i++) {
+      at += 10;
+      add(`repeat-${i}`, 'waiting');
+    }
+    overview.recordReport('other', 'foreign', message);
+    const context = reviewContext(journal, owner, 'Release', overview.inputs(owner), at);
+    const snapshot = JSON.parse(context.prompt);
+    expect(snapshot.interval.waits).toMatchObject({ episodes: 1, maxReportsInOneEpisode: 51, oldestUnresolvedStatusAgeMs: 500 });
+    expect(snapshot.waitingStarts[0].id).toBe('initial');
+    const item = { action: 'Remove the relay', reason: 'Independent work', check: 'Verify output', evidenceIds: ['repeat-49'] };
+    const accept = (recommendations) => context.accept({ recommendations }).recommendations;
+    expect(accept([])).toEqual([]);
+    expect(accept([{ kind: 'method', ...item }])).toHaveLength(1);
+    expect(accept([{ kind: 'waiting', ...item }])).toHaveLength(0);
+    expect(accept([{ kind: 'waiting', ...item, evidenceIds: ['initial', 'repeat-49'] }])).toHaveLength(1);
+    expect(accept([{ kind: 'method', ...item, evidenceIds: ['repeat-1'] }])).toHaveLength(0);
+    const page = JSON.parse(context.read({ read: 'reports', order: 'oldest', offset: 0 }));
+    expect(page.reports.map((row) => row.id)).toEqual(['initial', 'repeat-0', 'repeat-1', 'repeat-2', 'repeat-3']);
+    expect(accept([{ kind: 'method', ...item, evidenceIds: ['repeat-1'] }])).toHaveLength(1);
+    expect(accept([{ kind: 'method', ...item, evidenceIds: ['foreign'] }])).toHaveLength(0);
+    journal.database().run('INSERT INTO lead_strategy(owner,enabled,windowStart) VALUES(?,1,?)', [owner, at - 10]);
+    at += 10;
+    add('done', 'done');
+    const closed = reviewWindow(journal, owner, overview.inputs(owner).through, at);
+    expect(closed.snapshot.waits).toMatchObject({ episodes: 1, longestClosedStatusMs: 20, oldestUnresolvedStatusAgeMs: null });
+    expect(closed.starts[0].id).toBe('initial');
+    journal.database().run('UPDATE lead_strategy SET windowStart=? WHERE owner=?', [at + 1, owner]);
+    const empty = reviewWindow(journal, owner, overview.inputs(owner).through, at + 2);
+    expect(empty.snapshot.waits.episodes).toBe(0);
+    expect(empty.starts).toEqual([]);
+  });
+
+  it('counts nested live agents once, recovers remote edges and preserves closed work', async () => {
+    const metadata = { openchamber: { lead: { at: 1 } } };
+    const rows = [owner, 'child', 'nested', 'archived'].map((id) => ({
+      id, parentID: id === owner ? null : id === 'nested' ? 'child' : owner, leadDirectory: id === owner ? dataDir : null,
+      archived: id === 'archived' ? 1 : null, tokens: 10, cacheReadTokens: 7, cost: 0.5,
+    }));
+    const make = () => createSessionLeadServer({
+      dataDir, createError, listPools: () => [], readWatch: () => [], isQuiet: () => false,
+      entries: () => rows, complete: () => true, indexed: (id) => rows.find((row) => row.id === id),
+      resolveSessionDirectory: async () => dataDir, readSessionMetadata: async () => metadata,
+      updateMetadata: async (_, decide) => {
+        Object.assign(metadata.openchamber.lead, decide(metadata).openchamber.lead);
+        return { changed: true };
+      },
+    });
+    vi.useFakeTimers();
+    let server = make();
+    const read = () => server.actions.execute('lead.overview', { sessionId: owner }, null);
+    const status = (sessionID, type) => ({ type: 'session.status', properties: { sessionID, status: { type } } });
+    const change = (track) => server.actions.execute('lead.digest', { tracks: [track] }, owner);
+    try {
+      await server.actions.execute('lead.brief', { brief: 'Goal' }, owner);
+      await expect(change({ id: 'bad', title: 'Wrong', line: 'No', sessionId: 'foreign' })).rejects.toMatchObject({ status: 409 });
+      await change({ id: 'api', title: 'API', line: 'Testing', sessionIds: ['child', 'nested'], goal: 'Ship' });
+      server.processPayload(status('child', 'busy'), dataDir);
+      await vi.advanceTimersByTimeAsync(1000);
+      server.processPayload(status('nested', 'busy'), dataDir);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect((await read()).stats).toMatchObject({ agents: 3, activeAgents: 2, tokens: 40, cost: 2, activeMs: 2000 });
+      server.waitingPage({ type: 'waiting', sessionId: 'child', callId: 'page' });
+      expect((await read()).stats.activeAgents).toBe(1);
+      server.processPayload(status('nested', 'idle'), dataDir);
+      await change({ id: 'api', close: true, results: ['Passed'] });
+      server.stop();
+      server = make();
+      expect((await read()).directions[0]).toMatchObject({
+        state: 'closed', goal: 'Ship', results: ['Passed'], stats: { activeAgents: 0, agents: 0, activeMs: 0, tokens: null },
+      });
+      server.observeRemote(status('remote', 'busy'), 'node', owner);
+      server.observeRemote({ type: 'session.created', properties: { sessionID: 'sub', info: { parentID: 'remote' } } }, 'node', null);
+      server.observeRemote(status('sub', 'busy'), 'node', null);
+      const snapshot = (await read()).stats;
+      expect(snapshot).toMatchObject({ agents: 5, activeAgents: 2, coverage: { agents: 'complete', tokens: 'partial' } });
+      server.dropNode('other');
+      expect((await read()).stats).toEqual(snapshot);
+      server.dropNode('node');
+      expect(server.needsRemoteStatus('node', 'sub')).toBe(true);
+      expect((await read()).stats).toMatchObject({
+        activeAgents: 0, tokens: 40, coverage: { activeAgents: 'partial' },
+        gaps: { unknownRemoteActive: 2, missingTokens: 2, missingCost: 2, usageSessions: 6, cacheReadTokens: 28 },
+      });
+      server.observeRemote(status('sub', 'busy'), 'node', null);
+      expect((await read()).stats.activeAgents).toBe(1);
+      server.recordReport(owner, 'remote-result', { text: 'Done', metadata: {
+        sessionID: 'remote', state: 'completed', origin: { id: 'node', name: 'Preview machine' },
+      } });
+      await change({ id: 'remote', title: 'Remote', line: 'Done', sessionId: 'remote' });
+      expect((await read()).directions.find((item) => item.id === 'remote').sessions).toContainEqual(
+        expect.objectContaining({ sessionId: 'remote', machine: 'Preview machine', machineId: 'node' }),
+      );
+    } finally {
+      server.stop();
+    }
+  });
+
+  it('requires a ready task, explicit objective and cited feasibility for a capacity experiment', () => {
+    const store = createPoolStore(dataDir);
+    const pool = create(owner, dataDir, { goal: 'Release', approvedModels: ['opencode-go/deepseek-v4.1-flash'],
+      tasks: [{ key: 'build', brief: 'Build' }, { key: 'verify', brief: 'Check', dependsOn: ['build'] }] });
+    const run = (goal, stale = false) => {
+      store.transaction((save) => save(pool));
+      const context = reviewContext(journal, owner, goal, { stale, pools: store.owned(owner),
+        evidence: [{ id: 'fact', source: 'session', text: 'Isolated runner available now' }] });
+      const experiment = { kind: 'capacity', action: 'Run verify', check: 'Compare validation latency', reason: 'Avoid delay',
+        objectiveQuote: 'Verify in parallel', taskKey: 'verify', feasibilityQuote: 'Isolated runner available now',
+        evidenceIds: ['fact', `pool:${pool.poolId}:${pool.revision}`] };
+      expect(context.accept({ recommendations: [] }).recommendations).toEqual([]);
+      return context.accept({ recommendations: [experiment] }).recommendations;
+    };
+    try {
+      pool.tasks[0].state = 'blocked';
+      expect(run('Verify in parallel')).toHaveLength(0);
+      pool.tasks[0].state = 'done';
+      expect(run('Verify in parallel')).toHaveLength(1);
+      expect(run('Verify in parallel', true)).toHaveLength(0);
+      expect(run('Release')).toHaveLength(0);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('invalidates the open panel only for new reports and changed Pool snapshots', async () => {
+    const pools = [];
+    const broadcast = vi.fn();
+    const server = createSessionLeadServer({
+      dataDir, createError, broadcast, listPools: () => pools, readWatch: () => [], isQuiet: () => false,
+      entries: () => [{ id: owner }], complete: () => true,
+      indexed: (id) => ({ id, leadDirectory: dataDir }), resolveSessionDirectory: async () => dataDir,
+      readSessionMetadata: async () => ({ openchamber: { lead: { at: 1 } } }),
+    });
+    const read = () => server.actions.execute('lead.overview', { sessionId: owner }, null);
+    try {
+      server.recordReport(owner, 'original', message);
+      server.recordReport(owner, 'original', message);
+      expect((await read()).evidence).toHaveLength(1);
+      expect(broadcast).toHaveBeenCalledExactlyOnceWith({ type: 'openchamber:lead-overview-changed', properties: { sessionId: owner } });
+      pools.push({ poolId: 'pool', goal: 'Verify', revision: 1, state: 'running', total: 1, running: 1, done: 0, blocked: 0 });
+      server.poolChanged(owner);
+      server.poolChanged(owner);
+      expect((await read()).active).toBe(true);
+      expect(broadcast).toHaveBeenCalledTimes(2);
+      pools.length = 0;
+      server.poolChanged(owner);
+      expect((await read()).active).toBe(false);
+      expect(broadcast).toHaveBeenCalledTimes(3);
+    } finally {
+      server.stop();
+    }
+  });
+
+  it('notifies a cold Overview when the index arrives and recovers an unavailable activity snapshot without a session event', async () => {
+    vi.useFakeTimers();
+    const broadcast = vi.fn();
+    const rows = [{ id: owner, leadDirectory: dataDir, tokens: 10 }, { id: 'child', parentID: owner, leadDirectory: null, tokens: 20 }];
+    let ready = false;
+    let unavailable = true;
+    vi.stubGlobal('fetch', async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname.endsWith('/active')) return unavailable ? new Response(null, { status: 503 }) : Response.json({ data: {} });
+      return Response.json({ data: [] });
+    });
+    const server = createSessionLeadServer({
+      dataDir, createError, broadcast, listPools: () => [], readWatch: () => [], isQuiet: () => false,
+      entries: () => ready ? rows : [], complete: () => ready, ready: async () => ready,
+      indexed: (id) => ready ? rows.find((row) => row.id === id) : null, resolveSessionDirectory: async () => dataDir,
+      readSessionMetadata: async () => ({ openchamber: { lead: { at: 1 } } }),
+      buildOpenCodeUrl: (route) => `http://localhost${route}`, getOpenCodeAuthHeaders: () => ({}),
+      listLeads: async () => [{ id: owner, directory: dataDir }], pendingRequests: () => ({}),
+      readInstanceSettings: async () => ({ leadsAutoCompact: false }),
+    });
+    const read = async () => (await server.actions.execute('lead.overview', { sessionId: owner }, null)).stats;
+    try {
+      server.onStreamStatus({ type: 'connect' });
+      expect(await read()).toMatchObject({ tokens: null, coverage: { activeAgents: 'unknown' } });
+      ready = true;
+      server.indexChanged();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(broadcast).toHaveBeenCalledWith({ type: 'openchamber:lead-overview-changed', properties: { sessionId: owner } });
+      expect(await read()).toMatchObject({ tokens: 30, coverage: { activeAgents: 'unknown' } });
+      broadcast.mockClear();
+      unavailable = false;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(broadcast).toHaveBeenCalled();
+      expect(await read()).toMatchObject({ activeAgents: 0, coverage: { activeAgents: 'complete' } });
+    } finally {
+      server.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('recovers only matching admitted replies when both acknowledgements were lost', async () => {
+    const ids = ['queued', 'history', 'different', 'absent'];
+    const replies = new Map();
+    for (const id of ids) {
+      const card = { id, title: id, question: 'Choose', at: 1, options: [{ label: 'A' }] };
+      const reply = { answers: [{ id, question: id, answer: 'A', at: 1 }], suggestions: [] };
+      replies.set(id, reply);
+      journal.stage(owner, { digest: { questions: [card] } }, id, reply, 1);
+    }
+    journal.close();
+    const metadata = (id) => ({ openchamberLeadAnswer: replies.get(id) });
+    vi.stubGlobal('fetch', async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const id = url.pathname.split('/').pop();
+      const send = (data) => Response.json({ location: { directory: dataDir, project: { id: 'p', directory: dataDir, canonical: dataDir } }, data });
+      if (id === 'active') return send({});
+      if (id === 'inbox') return send([{ id: 'queued', type: 'synthetic', payload: { metadata: metadata('queued') } }]);
+      if (id === 'absent') return Response.json({ _tag: 'MessageNotFoundError' }, { status: 404 });
+      return send({ id, type: 'synthetic', metadata: metadata('history') });
+    });
+    try {
+      for (let pass = 0; pass < 2; pass++) {
+        const server = createSessionLeadServer({
+          dataDir, createError, buildOpenCodeUrl: (route) => `http://localhost${route}`, getOpenCodeAuthHeaders: () => ({}),
+          complete: () => true, ready: async () => true, listLeads: async () => [], pendingRequests: () => ({}), resolveSessionDirectory: async () => dataDir,
+        });
+        try {
+          server.onStreamStatus({ type: 'connect' });
+          await vi.waitFor(() => expect(journal.page(owner).decisions.map((d) => d.messageId).sort()).toEqual(['history', 'queued']));
+          expect(journal.pending().map((row) => row.id).sort()).toEqual(['absent', 'different']);
+        } finally {
+          server.stop();
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([true, false])('reconciles only the staged answer after a lost response (admitted: %s)', async (admitted) => {
+    const card = { id: 'q', title: 'Layout', about: 'The layout', question: 'Which layout?', at: 1, options: [{ label: 'List' }] };
+    let metadata = { openchamber: { lead: { at: 1, digest: { questions: [card], tracks: [], suggestions: [], news: [], updatedAt: 1 } } } };
+    const actions = createLeadActions({
+      journal, createError, getSession: async () => ({ id: owner, directory: '/repo', metadata }),
+      updateMetadata: async (_id, decide) => {
+        const patch = decide(metadata);
+        if (patch) metadata = mergeMetadataPatch(metadata, patch);
+        return { changed: Boolean(patch) };
+      },
+      answerAdmitted: async (_session, _directory, messageId) => admitted && messageId === 'msg',
+    });
+    const send = (params) => actions.execute('lead.answer', { sessionId: owner, messageId: 'msg', ...params }, null);
+    await send({ reply: { answers: [{ id: 'q', at: 1, question: 'Layout', answer: 'List' }], suggestions: [] } });
+    await send({ messageId: 'unrelated', remove: ['q@1'] });
+    expect(metadata.openchamber.lead.answered).toEqual(['q@1']);
+    const result = admitted ? { confirmed: true } : { answered: [] };
+    expect(await send({ remove: ['q@1'] })).toMatchObject(result);
+    expect(await send({ remove: ['q@1'] })).toMatchObject(result);
+    expect(metadata.openchamber.lead.answered).toEqual(admitted ? ['q@1'] : []);
+    expect(journal.pending()).toEqual([]);
+    expect(journal.page(owner).decisions).toHaveLength(admitted ? 1 : 0);
+  });
+
+  it('resumes quota history at the committed cursor across pages and read failure', () => {
+    const events = Array.from({ length: 83 }, (_, index) => ({
+      seq: index + 1, watchId: 'watch', id: String(index), state: 'quota', at: index, text: `Quota ${index}`,
+    }));
+    let failed = false;
+    const readWatch = (_, cursor) => {
+      if (cursor === 40 && !failed) {
+        failed = true;
+        throw new Error('Unavailable');
+      }
+      return events.slice(cursor, cursor + 40);
+    };
+    const overview = createLeadOverview({ ...sources, journal, readWatch });
+    expect(overview.overview(owner)).toMatchObject({ stale: true, evidence: expect.arrayContaining([expect.objectContaining({ text: 'Quota 39' })]) });
+    expect(overview.overview(owner).evidence[0].text).toBe('Quota 82');
+    expect(overview.overview(owner).evidence).toHaveLength(40);
+  });
+
+  it('restores blocked executions without counting them as working', async () => {
+    const overview = createLeadOverview({ journal, ...sources });
+    let time = 0;
+    const strategy = createStrategy({ journal, now: () => time, eligible: () => true });
+    const team = createLeadTeam({
+      journal, strategy, overview, isQuiet: () => false, live: async () => [owner], ready: async () => true,
+      leads: async () => [{ id: owner }], indexed: (id) => ({ id, leadDirectory: '/repo' }),
+      pendingRequests: () => ({ [owner]: { permissions: [{ id: 'p' }], forms: [{ id: 'f' }] } }),
+    });
+    await team.recover();
+    time += 4 * HOUR;
+    team.observe({ type: 'permission.replied', properties: { sessionID: owner, requestID: 'p' } });
+    expect(strategy.clock(owner)).toEqual({ active: false, activeMs: 0 });
+    team.observe({ type: 'form.settled', properties: { sessionID: owner, formID: 'f' } });
+    time += HOUR;
+    expect(strategy.clock(owner)).toEqual({ active: true, activeMs: HOUR });
+    team.disconnect();
+  });
+
+  it('keeps the reasons but only indexes current decisions and refuses a second replacement', () => {
+    const initial = journal.add(owner, { topic: 'Layout', decision: 'List', reason: 'One item per row' }, 1);
+    const changed = { topic: 'Layout', decision: 'Grid', reason: 'Items have previews', supersedes: initial.id };
+    const next = journal.add(owner, changed, 2);
+    expect(() => journal.add(owner, changed, 3)).toThrow();
+    expect(() => journal.add('ses_other', changed, 3)).toThrow();
+    expect(journal.index(owner)).not.toContain('List');
+    expect(journal.page(owner).decisions).toMatchObject([next, { ...initial, supersededBy: next.id }]);
+    for (let i = 0; i < 40; i++) journal.add(owner, { topic: 'Choices', decision: 'x'.repeat(400), reason: String(i) }, i);
+    expect(journal.index(owner).length).toBeLessThanOrEqual(2000);
+    expect(journal.page(owner, journal.page(owner).nextBefore).decisions).toHaveLength(12);
+  });
+
+  it('records a user choice only on delivery and does not let the lead replace it', () => {
+    const card = { id: 'q', title: 'Layout', question: 'Which layout?', at: 1, options: [{ label: 'List' }] };
+    const lead = { digest: { questions: [card] } };
+    const reply = { answers: [{ id: 'q', at: 1, question: card.title, answer: 'List', note: 'On phones' }], suggestions: [] };
+    journal.stage(owner, lead, 'failed', reply, 10);
+    journal.discard(owner, 'failed');
+    journal.confirm(owner, 'failed');
+    journal.stage(owner, lead, 'ok', reply, 20);
+    expect(journal.page(owner).decisions).toEqual([]);
+    journal.close();
+    journal = createLeadJournal(dataDir, createError);
+    journal.confirm(owner, 'ok');
+    journal.confirm(owner, 'ok');
+    const { decisions } = journal.page(owner);
+    expect(decisions).toMatchObject([{ authority: 'user', decision: 'List', note: 'On phones', questionRevision: 'q@1', messageId: 'ok' }]);
+    expect(() => journal.add(owner, { topic: 'Layout', decision: 'Grid', reason: 'Cards', supersedes: decisions[0].id }, 21)).toThrow();
+    journal.remove(owner);
+    expect(journal.page(owner).decisions).toEqual([]);
+  });
+
+  it('publishes the starting snapshot and leaves later reports and decisions pending', async () => {
+    let at = HOUR;
+    let stale = false;
+    const pending = Promise.withResolvers();
+    const directions = createDirections({ journal });
+    const generate = vi.fn().mockResolvedValueOnce({ text: 'Waiting for a build' })
+      .mockReturnValueOnce(pending.promise).mockImplementationOnce(async () => {
+        stale = true;
+        throw new Error('Offline');
+      }).mockResolvedValue({ text: 'Manual stop still needs work' });
+    const overview = createLeadOverview({ journal, ...sources, readDirections: directions.read, generate, now: () => at,
+      readWatch: () => { if (stale) throw new Error('Offline'); return []; },
+    });
+    const refresh = () => overview.refreshOverview(owner, '/repo');
+    const read = () => overview.overview(owner);
+    directions.save(owner, undefined, [{ id: 'chat', title: 'Chat', line: 'Waiting for a build' }], 1);
+    expect(read().refresh.needed).toBe(true);
+    expect(generate).not.toHaveBeenCalled();
+    const answer = `Short result\n\n${'Full answer. '.repeat(400)}`;
+    overview.recordReport(owner, 'done', { text: `Status: done\n${answer}`, metadata: { ...message.metadata, status: 'done' } });
+    const first = await refresh();
+    expect(first.evidence[0].text).toBe(answer);
+    expect(first.summaryOutdated).toBe(false);
+    directions.save(owner, undefined, [{ id: 'chat', close: true, line: 'Chat is clear', results: ['Manual stop may call the model'] }], 2);
+    const previous = { summary: first.summary, summaryAt: first.summaryAt, summaryOutdated: true, refresh: { needed: true } };
+    at += 899_999;
+    expect(await refresh()).toMatchObject(previous);
+    expect(generate).toHaveBeenCalledTimes(1);
+    at++;
+    const clients = Promise.all([refresh(), refresh()]);
+    expect(read().refresh.running).toBe(true);
+    expect(generate).toHaveBeenCalledTimes(2);
+    journal.add(owner, { topic: 'Chat', decision: 'Keep manual stop', reason: 'User control' }, at);
+    const started = at;
+    at += 2580;
+    overview.recordReport(owner, 'later', message);
+    pending.resolve({ text: 'Chat is clear' });
+    const snapshot = { ...previous, summary: 'Chat is clear', summaryAt: started,
+      refresh: { needed: true, nextAllowedAt: started + 900_000 } };
+    for (const page of await clients) expect(page).toMatchObject(snapshot);
+    at = started + 899_999;
+    expect(await refresh()).toMatchObject(snapshot);
+    expect(generate).toHaveBeenCalledTimes(2);
+    at++;
+    expect(await refresh()).toMatchObject({ ...previous, summary: snapshot.summary, summaryAt: started, stale: true });
+    stale = false;
+    at += 900_000;
+    expect(await refresh()).toMatchObject({ summary: 'Manual stop still needs work', summaryAt: at, refresh: { needed: false } });
+    at += 900_000;
+    await refresh();
+    expect(generate).toHaveBeenCalledTimes(4);
+  });
+
+  it.each(['replacement', 'deletion', 'newer attempt'])('rejects a late summary after %s', async (kind) => {
+    let at = HOUR;
+    let identity = 'original';
+    const pending = Promise.withResolvers();
+    const options = { journal, ...sources, identity: () => identity, now: () => at };
+    const first = createLeadOverview({ ...options, generate: () => pending.promise });
+    first.recordReport(owner, 'first', message);
+    const late = first.refreshOverview(owner, '/repo');
+    if (kind === 'replacement') identity = 'other';
+    if (kind === 'deletion') journal.remove(owner);
+    if (kind === 'newer attempt') {
+      at += 900_000;
+      const next = createLeadOverview({ ...options, generate: async () => ({ text: 'Fresh' }) });
+      await next.refreshOverview(owner, '/repo');
+    }
+    pending.resolve({ text: 'Late' });
+    expect((await late).summary).toBe(kind === 'newer attempt' ? 'Fresh' : '');
+  });
+
+  it('coalesces explicit reads across clients and respects failed attempts on restart', async () => {
+    let at = HOUR;
+    const generate = vi.fn().mockResolvedValueOnce({ text: 'Working' }).mockRejectedValueOnce(new Error('Offline'));
+    const open = () => createLeadOverview({ journal, ...sources, now: () => at, generate });
+    const overview = open();
+    overview.recordReport(owner, 'original', message);
+    overview.recordReport(owner, 'original', message);
+    expect(overview.overview(owner).evidence).toHaveLength(1);
+    expect(generate).not.toHaveBeenCalled();
+    const refresh = () => overview.refreshOverview(owner, '/repo');
+    await Promise.all([refresh(), refresh()]);
+    at += HOUR;
+    await refresh();
+    expect(generate).toHaveBeenCalledTimes(1);
+    journal.add(owner, { topic: 'Chat', decision: 'Keep manual stop', reason: 'User control' }, at);
+    expect(overview.overview(owner).summaryOutdated).toBe(true);
+    expect(await refresh()).toMatchObject({ summary: 'Working', refresh: { error: 'failed', needed: true } });
+    overview.recordReport(owner, 'second', message);
+    journal.close();
+    journal = createLeadJournal(dataDir, createError);
+    await open().refreshOverview(owner, '/repo');
+    expect(generate).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts overlaps once, pauses on disable, and drops a late review after opt-out', async () => {
+    vi.useFakeTimers();
+    const overview = createLeadOverview({ ...sources, journal });
+    overview.recordReport(owner, 'id', message);
+    const response = Promise.withResolvers();
+    const generate = vi.fn(() => response.promise);
+    const notify = vi.fn();
+    const strategy = createStrategy({
+      journal, inputs: overview.inputs, brief: async () => 'Ship it', eligible: () => true, consult: generate, activity: () => ({}), notify, sync: async () => true,
+      selection: async () => ({ directory: '/repo', model: 'opencode-go/deepseek-v4.1-flash', variant: 'low' }),
+    });
+    const team = createLeadTeam({
+      journal, strategy, overview, isQuiet: () => false,
+      indexed: (id) => id === owner ? { id, leadDirectory: '/repo' } : { id, parentID: owner, leadDirectory: null },
+    });
+    const status = (sessionID, type) => team.observe({ type: 'session.status', properties: { sessionID, status: { type } } });
+    status(owner, 'busy');
+    await vi.advanceTimersByTimeAsync(HOUR * 4);
+    expect(generate).not.toHaveBeenCalled();
+    strategy.toggle(owner, true);
+    status('ses_child', 'busy');
+    await vi.advanceTimersByTimeAsync(HOUR);
+    status(owner, 'idle');
+    strategy.toggle(owner, false);
+    await vi.advanceTimersByTimeAsync(HOUR * 5);
+    strategy.toggle(owner, true);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    status('ses_child', 'idle');
+    await vi.advanceTimersByTimeAsync(HOUR * 10);
+    expect(strategy.state(owner).nextReviewInMs).toBe(HOUR);
+    expect(generate).not.toHaveBeenCalled();
+    status(owner, 'busy');
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: 'opencode-go/deepseek-v4.1-flash', variant: 'low' }), expect.anything(), expect.any(AbortSignal));
+    strategy.toggle(owner, false);
+    response.resolve({ recommendations: [{ kind: 'method', action: 'Verify', reason: 'Missing proof', check: 'Reproduce on the phone', evidenceIds: ['id'] }] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notify).not.toHaveBeenCalled();
+    expect(strategy.withAdvice(owner, 'goal')).toBe('goal');
+    team.disconnect();
+  });
+});

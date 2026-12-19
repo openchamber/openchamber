@@ -3,6 +3,7 @@ import type { UIStoreSlice } from './types';
 export const createNotificationActions: UIStoreSlice<
   | 'setNativeNotificationsEnabled'
   | 'setNotificationMode'
+  | 'setSuppressMobilePushWhileDesktopActive'
   | 'setNotifyOnSubtasks'
   | 'setDockBadgeEnabled'
   | 'setNotifyOnCompletion'
@@ -24,6 +25,8 @@ export const createNotificationActions: UIStoreSlice<
   setNotificationMode: (mode) => {
     set({ notificationMode: mode });
   },
+
+  setSuppressMobilePushWhileDesktopActive: (value) => { set({ suppressMobilePushWhileDesktopActive: value }); },
 
   setNotifyOnSubtasks: (value) => {
     set({ notifyOnSubtasks: value });

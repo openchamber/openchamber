@@ -11,10 +11,12 @@ export const useMobileAutocompleteMaxHeight = (
     enabled: boolean,
     normalMaxHeight = 256,
     minimumHeight = 120,
-    belowLeadDigest = false,
+    mode: 'default' | 'btw' = 'default',
 ): number | undefined => {
     const [maxHeight, setMaxHeight] = React.useState<number | undefined>(undefined);
+    const isBtw = mode === 'btw';
     const measureRef = React.useRef<() => void>(() => {});
+    const bodyBottomOffsetRef = React.useRef(0);
     const resizeObserverRef = React.useRef<ResizeObserver | null>(null);
 
     React.useLayoutEffect(() => {
@@ -30,9 +32,17 @@ export const useMobileAutocompleteMaxHeight = (
             if (!main) return;
             const visualTop = window.visualViewport?.offsetTop ?? 0;
             const mainTop = main.getBoundingClientRect().top;
-            const digestBottom = belowLeadDigest ? leadDigestBottom(el, mainTop) : undefined;
+            const digestBottom = isBtw ? leadDigestBottom(el, mainTop) : undefined;
             const boundaryTop = Math.max(mainTop, visualTop, digestBottom ?? mainTop);
-            const available = Math.max(0, Math.floor(el.getBoundingClientRect().bottom - boundaryTop - 8));
+            const rect = el.getBoundingClientRect();
+            const panelRoot = isBtw ? el.closest('[data-floating-panel-root]') : null;
+            let measuredBottom = rect.bottom;
+            if (panelRoot) {
+                const rootBottom = panelRoot.getBoundingClientRect().bottom;
+                if (rect.height > 0) bodyBottomOffsetRef.current = rootBottom - rect.bottom;
+                measuredBottom = rootBottom - bodyBottomOffsetRef.current;
+            }
+            const available = Math.max(0, Math.floor(measuredBottom - boundaryTop - 8));
             const next = available < normalMaxHeight ? Math.max(minimumHeight, available) : undefined;
             setMaxHeight((prev) => (prev === next ? prev : next));
         };
@@ -42,7 +52,7 @@ export const useMobileAutocompleteMaxHeight = (
         window.addEventListener('oc:keyboard-settled', measure);
         window.visualViewport?.addEventListener('resize', measure);
         window.visualViewport?.addEventListener('scroll', measure);
-        const observed = belowLeadDigest
+        const observed = isBtw
             ? containerRef.current?.closest('[data-composer-bound]')?.querySelectorAll('[data-scrollbar="chat"], [data-composer-slot]')
             : undefined;
         const ResizeObserverCtor = globalThis.ResizeObserver;

@@ -258,9 +258,8 @@ describe("UserMessageBody", () => {
     expect(app.accessibility(toggle)?.name).toBe(t("chat.message.userText.showLess"));
   });
 
-  test("the lead-return note replaces its part, and the prompt origin opens its session", async () => {
+  test("the lead-return note is not shown, and the prompt origin opens its session", async () => {
     const lead = await openState("lead-return");
-    expect(lead.count(`id:${sid("lead-return")}-lead-return`)).toBe(1);
     expect(lead.texts()).not.toContain("lead return");
     const origin = await openState("prompt-origin");
     const link = `id:${sid("prompt-origin")}-origin`;

@@ -13,7 +13,9 @@ export interface DictationStartOptions {
   provider?: unknown;
   language?: unknown;
   localModel?: unknown;
+  localVocabulary?: unknown;
   openaiCompatible?: unknown;
+  opencode?: unknown;
   correct?: unknown;
 }
 
@@ -103,8 +105,8 @@ const DEFAULT_IDLE_RELEASE_MS = 5 * 60 * 1000;
 const STREAM_RELEASED = 'stream_released';
 const DEFAULT_SEGMENT_MIN_SECONDS = 15;
 const DEFAULT_SEGMENT_MAX_SECONDS = 25;
-const OPENAI_SEGMENT_MIN_SECONDS = 60;
-const OPENAI_SEGMENT_MAX_SECONDS = 120;
+const REMOTE_SEGMENT_MIN_SECONDS = 60;
+const REMOTE_SEGMENT_MAX_SECONDS = 120;
 const FINAL_TIMEOUT_MAX_MS = 5 * 60 * 1000;
 const FINAL_TIMEOUT_PER_PENDING_SEGMENT_MS = 15 * 1000;
 const FINAL_TIMEOUT_PER_PENDING_AUDIO_SECOND_MS = 1500;
@@ -296,9 +298,9 @@ export class DictationStreamManager {
     if (stt === undefined) {
       throw new TypeError("Cannot read properties of undefined (reading 'on')");
     }
-    const openaiCompatible = startOptions.provider === 'openai-compatible';
-    const segmentMinSeconds = this.segmentMinSeconds ?? (openaiCompatible ? OPENAI_SEGMENT_MIN_SECONDS : DEFAULT_SEGMENT_MIN_SECONDS);
-    const segmentMaxSeconds = this.segmentMaxSeconds ?? (openaiCompatible ? OPENAI_SEGMENT_MAX_SECONDS : DEFAULT_SEGMENT_MAX_SECONDS);
+    const remote = startOptions.provider === 'openai-compatible' || startOptions.provider === 'opencode';
+    const segmentMinSeconds = this.segmentMinSeconds ?? (remote ? REMOTE_SEGMENT_MIN_SECONDS : DEFAULT_SEGMENT_MIN_SECONDS);
+    const segmentMaxSeconds = this.segmentMaxSeconds ?? (remote ? REMOTE_SEGMENT_MAX_SECONDS : DEFAULT_SEGMENT_MAX_SECONDS);
 
     stt.on('committed', ({ segmentId }) => {
       const state = this.streams.get(dictationId);

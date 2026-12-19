@@ -1,3 +1,97 @@
+## [2.11.0] - 2026-12-18
+
+### New
+
+- Settings: when adding or editing a custom provider, choose Automatic to keep its model list up to date. Requires OpenCode 2.6 or later.
+
+### Improvements
+
+- **Chat:** switching chats is faster, and scrolling is smoother while the agent writes a long reply.
+- Code Mode: see the result of each step as a script runs. Earlier steps stay open while you read them.
+- Chat: arrow keys scroll the chat. Use `Alt+Up` and `Alt+Down` to jump between your messages.
+
+### Fixes
+
+- Chat: switching chats no longer flashes a blank screen or loses your place.
+- Composer: pressing Up while typing no longer replaces your draft. To browse earlier messages, press Up in an empty text box.
+- Chat: Submit and Cancel stay visible when the agent asks a question while working. (thanks to @yulia-ivashko)
+- Skills: typing `$` opens the skill list faster in a new chat or worktree. (thanks to @yulia-ivashko)
+- Windows: you can delete a worktree even if tools opened the same folder as both `Repo` and `repo`.
+
+## [2.10.2] - 2026-12-16
+
+### New
+
+- **Chat:** select text and pick a quick reply to quote it in your draft. Customize up to 5 replies in Settings > Chat > Composer (thanks to @gaojunran).
+- Chat: include a reason when you deny an agent permission (thanks to @white0521).
+- Chat: choose All attachments under Save attachments as files to give agent tools a path to each upload (thanks to @Edigorin).
+- Chat: save a message as a PNG, copy it to the clipboard or do both in one step (thanks to @gaojunran).
+- Chat: replies can include heatmaps, waterfall charts, Gantt charts and trends in table cells.
+- Chat: when connected to OpenChamber's bundled OpenCode server, choose Rewind conversation only to keep your files. The standard OpenCode CLI doesn't support this option (thanks to @herbkk).
+- Sidebar: click a selected filter again to exclude it from a custom section (thanks to @EgilSandfeld).
+
+### Improvements
+
+- Chat: zoom pictures in the sidebar or an editor tab, browse thumbnails and open images from pages an agent draws (thanks to @deatheros and @mv2sa).
+- Composer: paste formatted text as Markdown. Code copied from the editor stays plain text (thanks to @sergiopadure).
+
+### Fixes
+
+- **OpenCode:** the extension now tells you when the server it started stops responding and reconnects after a restart (thanks to @IbrahimKhan12).
+- Rewind: the extension asks before deleting an ignored folder that contains files (thanks to @KonTy).
+- Security: embedded pages can't issue editor commands or trigger app shortcuts. Removing a skill deletes only the copy you selected.
+- Chat: questions and permission requests from subagents in other folders appear in the parent chat (thanks to @Cyneric).
+- Chat: quoted comments, delayed replies and changing tool previews no longer make the conversation jump.
+- Chat: a file linked in a sent message no longer appears twice (thanks to @D0ktay).
+- Chat: interactive blocks render even when the agent puts the language label inside the code block (thanks to @itzrnvr).
+- Chat: provider logos stay visible after a temporary connection failure (thanks to @Hayston1001).
+- Git: generating a commit message or installing a skill no longer picks up the wrong files when names contain brackets (thanks to @IbrahimKhan12).
+- Files: the extension refuses file reads over 50 MiB that could freeze the extension host (thanks to @DeryFerd).
+- OpenCode: startup cleanup leaves unrelated server processes running (thanks to @IbrahimKhan12).
+
+## [2.10.1] - 2026-12-14
+
+### New
+
+- Chat: edit, send after the current reply, or delete a message the agent has not received yet from its menu.
+
+### Improvements
+
+- **Chat: replies and tool rows open smoothly as they arrive, and folds open and close smoothly.** Labels such as "3 tools" roll their numbers as they change.
+
+### Fixes
+
+- Chat: Copy on a stopped or failed reply now copies the answer text, and still copies the notice when there is no answer (thanks to @Gautam0507).
+
+## [2.10.0] - 2026-12-11
+
+### New
+
+- **Share one OpenCode between windows.** Turn on `openchamber.useSharedOpenCodeService` in VS Code settings and reload to share it with Desktop and other VS Code windows (thanks to @catan271).
+- Languages: OpenChamber speaks Italian and Galician (thanks to @DeoEsor, @B1NAR10).
+- Chat: search your prompts in the prompt navigator once a session has more than 20 (thanks to @svileng).
+- Themes: OpenChamber Low Contrast, light and dark.
+
+### Improvements
+
+- **Chat: keep reading and writing when the connection drops.** The open chat stays on screen with one line about the connection, and your draft waits until you send it (thanks to @sergiopadure).
+- Composer: the thinking level has its own menu beside the model again, and replies show the level after the model name.
+- Chat: Show N earlier opens all steps of a running group, and you can close the group while the agent works.
+- Archive: archiving a session stops the background commands it started (thanks to @yulia-ivashko).
+- Chat: addresses without `https://`, such as `localhost:5173`, are links (thanks to @deatheros).
+
+### Fixes
+
+- Chat: a queued message is sent once when two editor tabs are open (thanks to @IbrahimKhan12).
+- Connection: password-protected OpenCode services connect again when the OpenCode CLI starts slowly (thanks to @yulia-ivashko).
+- Chat: a file dropped from the Explorer on Windows is added once (thanks to @yulia-ivashko).
+- Chat: background Code Mode scripts now show their status in the Script row. Expand it to see formatted output with line breaks (thanks to @40960).
+- Chat: a sent prompt stays above its reply, and sending one mid-turn no longer makes the chat jump (thanks to @IbrahimKhan12).
+- Chat: queueing a follow-up keeps your reading position (thanks to @mv2sa).
+- Composer: `#3` followed by Enter sends your message and no longer opens the snippet dialog.
+- Composer: capitalized slash commands such as `/Init` work (thanks to @mv2sa).
+- Settings: an agent's temperature, Top P and max steps are saved (thanks to @audioscavenger).
+
 ## [2.9.1] - 2026-12-08
 
 ### New

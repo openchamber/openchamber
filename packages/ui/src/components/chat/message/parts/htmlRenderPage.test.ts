@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { Window, type Event as HappyEvent, type Node as HappyNode, type Range as HappyRange } from 'happy-dom';
+import { Window, type Element as HappyElement, type Event as HappyEvent, type Node as HappyNode, type Range as HappyRange } from 'happy-dom';
 
 import { locateChatQuote } from '@/lib/chatQuoteAnchor';
 
@@ -705,6 +705,129 @@ describe('the page scrollbar', () => {
         expect(root.hasAttribute('data-oc-pointer')).toBe(true);
         page.send(htmlRenderPointerMessage(false));
         expect(root.hasAttribute('data-oc-pointer')).toBe(false);
+    });
+});
+
+describe('clicking images inside a rendered page', () => {
+    const markLoaded = (img: HappyElement | null, loaded: boolean) => {
+        if (!img) return;
+        Object.defineProperty(img, 'complete', { value: loaded, configurable: true });
+        Object.defineProperty(img, 'naturalWidth', { value: loaded ? 800 : 0, configurable: true });
+    };
+
+    test('opens the clicked raster data image with the page gallery, skipping interactive, remote, hidden, and unloaded images', () => {
+        const body = [
+            '<img id="a" src="data:image/png;base64,AA==" alt="First shot" />',
+            '<a href="https://example.test"><img id="linked" src="data:image/png;base64,AA==" alt="Link" /></a>',
+            '<button type="button"><img id="btn" src="data:image/png;base64,AA==" alt="Btn" /></button>',
+            '<div class="oc-option"><img id="opt" src="data:image/png;base64,AA==" alt="Opt" /></div>',
+            '<div role="option"><img id="aria-opt" src="data:image/png;base64,AA==" alt="Picker" /></div>',
+            '<div role="radio"><img id="aria-radio" src="data:image/png;base64,AA==" alt="Radio" /></div>',
+            '<div role="tab"><img id="aria-tab" src="data:image/png;base64,AA==" alt="Tab" /></div>',
+            '<div tabindex="0"><img id="focus-card" src="data:image/png;base64,AA==" alt="Card" /></div>',
+            '<img id="remote" src="https://example.test/remote.png" alt="Remote" />',
+            '<img id="hidden" aria-hidden="true" src="data:image/png;base64,AA==" alt="Hidden" />',
+            '<img id="broken" src="data:image/png;base64,AA==" alt="Broken" />',
+            '<img id="b" src="data:image/webp;base64,UklGRg==" title="Second shot" />',
+        ].join('');
+        const page = mountPage(undefined, body);
+        const { win } = page;
+        for (const id of ['a', 'linked', 'btn', 'opt', 'aria-opt', 'aria-radio', 'aria-tab', 'focus-card', 'remote', 'hidden', 'b']) {
+            markLoaded(win.document.getElementById(id), true);
+        }
+        markLoaded(win.document.getElementById('broken'), false);
+
+        const openImageReports = () => page.reports.filter((report) => report?.kind === 'open-image');
+
+        for (const id of ['linked', 'btn', 'opt', 'aria-opt', 'aria-radio', 'aria-tab', 'focus-card', 'remote', 'hidden', 'broken']) {
+            win.document.getElementById(id)?.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+        }
+        expect(openImageReports()).toEqual([]);
+
+        win.document.getElementById('b')?.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+        expect(openImageReports()).toEqual([{
+            kind: 'open-image',
+            images: [
+                { src: 'data:image/png;base64,AA==', title: 'First shot' },
+                { src: 'data:image/webp;base64,UklGRg==', title: 'Second shot' },
+            ],
+            index: 1,
+        }]);
+    });
+
+    test('respects defaultPrevented from page click handlers on img, document, and window, and stopPropagation', () => {
+        const page = mountPage(undefined, '<img id="pic" src="data:image/png;base64,AA==" alt="Custom" />');
+        const { win } = page;
+        const pic = win.document.getElementById('pic');
+        markLoaded(pic, true);
+        expect(win.document.documentElement.hasAttribute('data-oc-image-preview')).toBe(true);
+
+        const openReports = () => page.reports.filter((report) => report?.kind === 'open-image');
+        const clickPic = () => pic?.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+
+        const prevent = (event: HappyEvent) => event.preventDefault();
+        const stop = (event: HappyEvent) => event.stopPropagation();
+
+        pic?.addEventListener('click', prevent);
+        clickPic();
+        pic?.removeEventListener('click', prevent);
+        expect(openReports()).toEqual([]);
+
+        win.document.addEventListener('click', prevent);
+        clickPic();
+        win.document.removeEventListener('click', prevent);
+        expect(openReports()).toEqual([]);
+
+        win.addEventListener('click', prevent);
+        clickPic();
+        win.removeEventListener('click', prevent);
+        expect(openReports()).toEqual([]);
+
+        pic?.addEventListener('click', stop);
+        clickPic();
+        pic?.removeEventListener('click', stop);
+        expect(openReports()).toEqual([]);
+
+        clickPic();
+        expect(openReports()).toHaveLength(1);
+    });
+
+    test('does not open a clicked image removed by the page click handler', () => {
+        const page = mountPage(undefined, '<img id="pic" src="data:image/png;base64,AA==" />');
+        const { win } = page;
+        const pic = win.document.getElementById('pic');
+        if (!pic) throw new Error('Expected image');
+        markLoaded(pic, true);
+        pic.addEventListener('click', () => pic.remove());
+
+        pic.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+
+        expect(page.reports.filter((report) => report?.kind === 'open-image')).toEqual([]);
+    });
+
+    test('registers a direct click listener on initial and dynamically loaded images for Mobile WebKit taps', () => {
+        const page = mountPage(undefined, '<img id="init" src="data:image/png;base64,AA==" alt="Initial" />');
+        const { win } = page;
+        const registered: string[] = [];
+        const proto = win.HTMLImageElement.prototype;
+        const originalAdd = proto.addEventListener;
+        const addSpy: typeof originalAdd = function addSpy(this: typeof proto, type, listener, options) {
+            if (type === 'click') registered.push(this.id);
+            return originalAdd.call(this, type, listener, options);
+        };
+        proto.addEventListener = addSpy;
+        try {
+            win.document.dispatchEvent(new win.Event('DOMContentLoaded'));
+            const dynamicImg = win.document.createElement('img');
+            dynamicImg.id = 'dyn';
+            dynamicImg.setAttribute('src', 'data:image/png;base64,AA==');
+            win.document.body.append(dynamicImg);
+            dynamicImg.dispatchEvent(new win.Event('load'));
+            expect(registered).toContain('init');
+            expect(registered).toContain('dyn');
+        } finally {
+            proto.addEventListener = originalAdd;
+        }
     });
 });
 

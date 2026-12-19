@@ -106,7 +106,6 @@ function Frame() {
       set(content, `${id}-content`);
       const footer = content?.nextElementSibling;
       set(footer, `${id}-footer`);
-      set(footer?.querySelector("span[title]"), `${id}-lead-return`);
     }
     const state = activeState;
     if (!state) return;

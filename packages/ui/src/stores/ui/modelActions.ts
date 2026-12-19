@@ -1,3 +1,4 @@
+import { upstreamKeyOf } from '@/lib/locations/location';
 import type { UIStoreSlice } from './types';
 
 const MAX_LAST_USED_EFFORTS = 512;
@@ -194,6 +195,9 @@ export const createModelActions: UIStoreSlice<
 
   addRecentModel: (providerID, modelID) => {
     set((state) => {
+      if (state.recentModels[0]?.providerID === providerID && state.recentModels[0]?.modelID === modelID) {
+        return state;
+      }
       const filtered = state.recentModels.filter(
         (m) => !(m.providerID === providerID && m.modelID === modelID)
       );
@@ -203,10 +207,12 @@ export const createModelActions: UIStoreSlice<
     });
   },
 
-  setLastSelectedModel: (providerID, modelID) => {
+  setLastSelectedModel: (providerID, modelID, directory) => {
     const next = `${providerID}/${modelID}`;
-    if (get().lastSelectedModel === next) return;
-    set({ lastSelectedModel: next });
+    const upstream = upstreamKeyOf(directory);
+    const { lastSelectedModel, lastSelectedModelOrigin } = get();
+    if (lastSelectedModel === next && lastSelectedModelOrigin?.model === next && lastSelectedModelOrigin.upstream === upstream) return;
+    set({ lastSelectedModel: next, lastSelectedModelOrigin: { model: next, upstream } });
   },
 
   toggleFavoriteAgent: (agentName) => {

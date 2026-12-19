@@ -2,10 +2,14 @@ import { z } from 'zod';
 import { PERMISSION_MODES, type PermissionMode } from '../permission-auto-accept/modes.js';
 import { leadMarkSchema } from '../session-lead/metadata.js';
 import { sessionParentId } from '../session-lineage.js';
-import { asNonEmptyString } from '../shared/guards.js';
+import { asNonEmptyString, isRecord } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 
 export interface IndexedSession {
+  tokens?: number | undefined;
+  cacheReadTokens?: number | undefined;
+  cost?: number | undefined;
+  poolId?: string | undefined;
   id: string;
   parentID: string | null;
   kind: string | null;
@@ -37,7 +41,7 @@ export interface SessionIndexDependencies {
   listPage: (cursor: string | null) => Promise<ListPage>;
   getSession: (sessionID: string) => Promise<JsonValue | null>;
   readArchiveOverlay: () => Promise<ArchiveOverlay>;
-  onEntry?: (entry: IndexedSession) => void;
+  onEntry?: (entry: IndexedSession, record: JsonValue) => void;
   onChange?: (change?: SessionIndexChange) => void;
   onStale?: () => void;
   refreshDelayMs?: number;
@@ -46,8 +50,17 @@ export interface SessionIndexDependencies {
 }
 
 const time = z.number().catch(0);
+const amount = z.number().nonnegative();
+const sessionTokens = z.object({
+  input: amount, output: amount, reasoning: amount, cache: z.object({ read: amount, write: amount }),
+});
+const totalTokens = (value: z.infer<typeof sessionTokens>) => value.input + value.output + value.reasoning + value.cache.read + value.cache.write;
+export const sessionTokenCount = sessionTokens.transform(totalTokens);
+const usage = z.object({ sessionID: z.string(), tokens: sessionTokens, cost: amount });
 
 const recordSchema = z.object({
+  tokens: sessionTokens.optional().catch(undefined),
+  cost: amount.optional().catch(undefined),
   id: z.string().min(1),
   parentID: z.string().nullish().catch(null),
   title: z.string().catch(''),
@@ -61,6 +74,7 @@ const recordSchema = z.object({
       pinned: z.object({ at: z.number(), list: z.string().min(1).optional() }).nullish().catch(null),
       work: z.object({ state: z.string() }).nullish().catch(null),
       kind: z.string().nullish().catch(null),
+      poolId: z.string().optional().catch(undefined),
       parentID: z.unknown().optional(),
       lead: leadMarkSchema.nullish().catch(null),
     }).nullish().catch(null),
@@ -68,6 +82,7 @@ const recordSchema = z.object({
 });
 
 const listedFieldsDiffer = (left: IndexedSession, right: IndexedSession) => left.title !== right.title
+  || left.leadDirectory !== right.leadDirectory
   || left.directory !== right.directory || left.archived !== right.archived || left.hidden !== right.hidden
   || left.parentID !== right.parentID || left.pin?.at !== right.pin?.at || left.pin?.list !== right.pin?.list;
 
@@ -91,6 +106,10 @@ export const toIndexedSession = (value: JsonValue, overlay: ArchiveOverlay): Ind
     : null;
   return {
     id: record.id,
+    tokens: record.tokens && totalTokens(record.tokens),
+    cacheReadTokens: record.tokens?.cache.read,
+    cost: record.cost,
+    poolId: record.metadata?.openchamber?.poolId,
     parentID,
     kind: record.metadata?.openchamber?.kind ?? null,
     directory: record.location?.directory ?? record.directory ?? '',
@@ -146,6 +165,14 @@ export function createSessionIndex({
   maxPages = 10_000,
 }: SessionIndexDependencies) {
   const entries = new Map<string, IndexedSession>();
+  const usageListeners = new Set<(entry: IndexedSession) => void>();
+  const children = new Map<string, Set<string>>();
+  const unlink = (entry: IndexedSession | undefined) => {
+    if (!entry?.parentID) return;
+    const siblings = children.get(entry.parentID);
+    siblings?.delete(entry.id);
+    if (!siblings?.size) children.delete(entry.parentID);
+  };
   const leads = new Map<string, IndexedSession>();
   const dirty = new Set<string>();
   const deleted = new Set<string>();
@@ -164,7 +191,7 @@ export function createSessionIndex({
   const indexed = (record: JsonValue, archiveOverlay: ArchiveOverlay) => {
     const entry = toIndexedSession(record, archiveOverlay);
     if (!entry) throw new Error('Invalid session record');
-    onEntry(entry);
+    onEntry(entry, record);
     return entry;
   };
 
@@ -172,6 +199,7 @@ export function createSessionIndex({
     const before = target.get(sessionID);
     target.delete(sessionID);
     if (target !== entries) return;
+    unlink(before);
     leads.delete(sessionID);
     if (before && state === 'ready') onChange({ before, after: null });
   };
@@ -180,9 +208,21 @@ export function createSessionIndex({
     const previous = target.get(entry.id);
     target.set(entry.id, entry);
     if (target !== entries) return;
-    if (state === 'ready' && (!previous || listedFieldsDiffer(previous, entry))) onChange({ before: previous ?? null, after: entry });
+    if (entry.parentID !== previous?.parentID) {
+      unlink(previous);
+      if (entry.parentID) {
+        const siblings = children.get(entry.parentID) ?? new Set<string>();
+        siblings.add(entry.id);
+        children.set(entry.parentID, siblings);
+      }
+    }
     if (entry.leadDirectory === null) leads.delete(entry.id);
     else leads.set(entry.id, entry);
+    if (state === 'ready' && (!previous || listedFieldsDiffer(previous, entry))) onChange({ before: previous ?? null, after: entry });
+    if (previous && (previous.idle !== entry.idle || previous.created !== entry.created || previous.poolId !== entry.poolId
+      || previous.tokens !== entry.tokens || previous.cacheReadTokens !== entry.cacheReadTokens || previous.cost !== entry.cost)) {
+      for (const listener of usageListeners) listener(entry);
+    }
   };
 
   const readInto = async (target: Map<string, IndexedSession>, walk: number, sessionID: string, archiveOverlay: ArchiveOverlay) => {
@@ -293,6 +333,7 @@ export function createSessionIndex({
       if (!(await reconcileInto(next, walk)) || walk !== generation) return false;
       for (const sessionID of deleted) next.delete(sessionID);
       entries.clear();
+      children.clear();
       leads.clear();
       for (const entry of next.values()) putEntry(entries, entry);
       state = 'ready';
@@ -311,7 +352,24 @@ export function createSessionIndex({
 
   return {
     rebuild,
+    onUsage(listener: (entry: IndexedSession) => void) {
+      usageListeners.add(listener);
+      return () => usageListeners.delete(listener);
+    },
     observe(payload: JsonValue | undefined) {
+      if (isRecord(payload) && payload.type === 'session.usage.updated') {
+        const update = usage.safeParse(payload.data).data;
+        const entry = update && entries.get(update.sessionID);
+        if (entry && update) {
+          const tokens = totalTokens(update.tokens);
+          if (entry.tokens === tokens && entry.cacheReadTokens === update.tokens.cache.read && entry.cost === update.cost) return;
+          entry.tokens = tokens;
+          entry.cacheReadTokens = update.tokens.cache.read;
+          entry.cost = update.cost;
+          for (const listener of usageListeners) listener(entry);
+        }
+        return;
+      }
       const parsed = wireEventSchema.safeParse(payload);
       if (!parsed.success || STREAMING_EVENTS.has(parsed.data.type)) return;
       if (state !== 'building' && parsed.data.type !== 'session.deleted' && !INDEXED_FIELD_EVENTS.has(parsed.data.type)) return;
@@ -356,6 +414,14 @@ export function createSessionIndex({
     whenReady,
     get: (sessionID: string) => entries.get(sessionID) ?? null,
     entries: (): Iterable<IndexedSession> => entries.values(),
+    *tree(root: string): Iterable<IndexedSession> {
+      const visit = new Set([root]);
+      for (const id of visit) {
+        const session = entries.get(id);
+        if (session) yield session;
+        for (const child of children.get(id) ?? []) visit.add(child);
+      }
+    },
     leads: (): Iterable<IndexedSession> => leads.values(),
   };
 }

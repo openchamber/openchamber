@@ -56,9 +56,9 @@ export function liveForms(session: () => string | null, location: () => string, 
     return result;
   }
   const groupedForms = computed(() => grouped(snapshot()?.owner === scope() ? snapshot()?.forms ?? [] : []));
-  const forms = memo(() => [...collectScopedBlockingRequests(tree(), groupedForms(), scope().id, []), ...(groupedForms()[globalId] ?? [])], areRequestArraysReferentiallyEqual);
+  const forms = memo(() => [...collectScopedBlockingRequests(ids(), groupedForms(), []), ...(groupedForms()[globalId] ?? [])], areRequestArraysReferentiallyEqual);
   const children = signal<{ owner: ReturnType<typeof scope>; items: PermissionRequest[] } | null>(null);
-  const childPermissions = computed(() => children()?.owner === scope() ? collectScopedBlockingRequests(tree(), grouped(children()?.items ?? []), scope().id, []) : []);
+  const childPermissions = computed(() => children()?.owner === scope() ? collectScopedBlockingRequests(ids(), grouped(children()?.items ?? []), []) : []);
   let refreshPermissions = () => {};
   const parts = signal<Record<string, Part[]>>({});
   const recovery = select(useRecoverableQuestionsStore, state => state);

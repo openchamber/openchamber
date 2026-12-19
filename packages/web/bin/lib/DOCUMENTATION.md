@@ -34,8 +34,10 @@ Command modules implement user-facing commands and preserve output contracts acr
 - `commands-serve.ts`
   - Implements `openchamber serve`.
   - Owns OpenCode CLI checks, port resolution, log rotation, PID/instance registry writes, foreground/background server launch, startup summaries, and foreground shutdown behavior.
-  - The effective UI password is resolved before either launch path, so a password generated for `--ui-password` with no value is in the server environment before it spawns and in the instance state file that restart and status read.
+  - For `--ui-password` and environment passwords, the CLI resolves the value before launch. A password generated for `--ui-password` with no value reaches the server environment before it spawns and the instance state file that restart and status read.
+  - With `OPENCHAMBER_UI_PASSWORD_FILE`, the CLI hands the server only the path and leaves authentication validation to server startup. Daemon restart and update retain the absolute path in `launchEnv`, and status records that authentication is configured. The file contents never enter the instance state.
   - In `--quiet`, a generated password is result data: it is part of the one-line output as `<port> pass:<password>`, the same token form `status --quiet` uses. A configured password is never echoed. In foreground `--quiet` mode the server's stdout/stderr go to the log file so runtime output cannot pollute that line, and CLI output writes through a saved reference to the real stream. Human mode leaves stdout/stderr inherited and closes the log fd.
+  - For passwordless LAN, the foreground terminal shows the listener's warning. The daemon writes it to its log and reports the exposure in its readiness message, so the CLI can emit `UI_PASSWORD_MISSING` using the child's resolved authentication. Quiet terminal output suppresses the notice. Passwordless loopback keeps its CLI hint.
   - A server started from another OpenChamber's shell does not record `OPENCODE_BINARY` as injected, so a startup service enabled from that terminal keeps the same OpenCode binary.
 
 - `commands-lifecycle.ts`
@@ -107,6 +109,7 @@ Command modules implement user-facing commands and preserve output contracts acr
   - Implements `openchamber tunnel` and its subcommands: `profile`, `providers`, `ready`, `doctor`, `status`, `start`, `stop`, and `completion`.
   - Owns tunnel-specific command flow, interactive prompt decisions, managed-local/managed-remote startup, QR display rules, tunnel start/stop API calls, and tunnel profile command handling.
   - A public tunnel refuses an instance without a UI password, so an instance this command starts gets a generated one and shows it once. `--ui-password` cannot change a server that is already running, so an existing passwordless instance is a loud error carrying the stop/retry command.
+  - When `OPENCHAMBER_UI_PASSWORD_FILE` is set, tunnel auto-start stops before launching a server. A generated password would lose to the file and could not authenticate the tunnel request. Serve first, then start the tunnel from a signed-in UI session.
   - The spinner is cleared rather than completed before the structured success output, so a started tunnel produces one `Tunnel started` report.
   - Receives `serveCommand` and `stopCommand` by dependency injection. Do not reach back into `cli.js` command globals from this module.
 

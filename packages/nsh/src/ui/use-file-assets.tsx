@@ -49,7 +49,7 @@ export type FileAssetsHost = {
   runtimeAssetsNeedFetch?: () => boolean;
   useHtmlPreviewUrl?: (request: HtmlPreviewRequest, errorFallback: string) => HtmlPreviewState;
   useHtmlPreviewAnnotation?: (args: { frameRef: { current: unknown }; directory: string; pageKey: string; filePath?: string }) => HtmlPreviewAnnotation;
-  useRawAssetUrl?: (request: RawAssetRequest, reportError: (message: string | null) => void, errorFallback: string) => RawAsset;
+  useRawAssetUrl?: (request: RawAssetRequest, reportError: (message: string | null) => void) => RawAsset;
   runtimeFetch?: (path: string, init: RawFetchInit) => Promise<Response>;
   readAssetBlob?: (response: Response, maxBytes: number, signal: AbortSignal) => Promise<Blob>;
   desktopLocalOriginActive?: boolean;
@@ -152,7 +152,11 @@ export function useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scop
       annotateWhenLoadedRef.current = null;
     }
   }, [htmlViewMode, selectedFile?.path]);
-  const rawAsset: RawAsset = host.useRawAssetUrl ? host.useRawAssetUrl(rawAssetRequest, setFileError, assetAuthErrorFallback) : NO_RAW_ASSET;
+  const reportRawAssetError = React.useCallback(
+    (message: string | null) => setFileError(message === "filesView.error.readFileFailed" ? assetAuthErrorFallback : message),
+    [assetAuthErrorFallback, setFileError],
+  );
+  const rawAsset: RawAsset = host.useRawAssetUrl ? host.useRawAssetUrl(rawAssetRequest, reportRawAssetError) : NO_RAW_ASSET;
   const isPdfAssetAuthLoading = rawAsset.loading;
 
   const pdfSrc = rawAsset.src;

@@ -102,8 +102,10 @@ Each step is one send and the end of the turn it starts.
 The loop rules (`LOOP_RULES`) and their markers live here, since only this
 module reads them. A send that fails five times in a row settles as failed; a
 404 settles at once (the session is gone). Status events (`session.status`
-idle) arm a 500 ms quiet timer for the session a run watches; a hub reconnect
-and startup re-arm every running run; after a send the run checks once on its
+idle) arm a 500 ms quiet timer for the session a run watches; startup settles
+`startupLoad` without ticking OpenCode before the hub connects (`isConnected()`
+when provided), and each hub `connect` clears retry backoff timers and failure
+counts so running runs re-arm immediately; after a send the run checks once on its
 own, so a turn that ends inside the send is still read. `session.deleted` of
 the reviewed session removes its run.
 

@@ -27,7 +27,7 @@ node scripts/reference/ref.mjs status   # state, namespaces, reads in progress, 
 node scripts/reference/ref.mjs down
 ```
 
-`up` is safe to call when the stand is up or starting: it reports it and waits for it. The stand takes a slot in the machine's heavy-run queue (`packages/web/server/lib/heavy-runs`) only for its heavy moments: the cold start with Vite's warm-up ("Reference stand", released once it is ready) and starting another namespace ("Reference stand: namespace N", released once it answers). Reads on a warm stand and cache reads take none, so an idle stand never keeps the queue waiting; `up` waits behind whatever holds the queue at start. Start it with `up`, not under the queue's `claim` wrapper: a claimed ticket lives as long as the wrapped command, which for the stand is its whole life, and `serve` ignores it.
+`up` is safe to call when the stand is up or starting: it reports it and waits for it. The stand takes one of the machine's stand slots (`scripts/verify/slots.mjs`) only for its heavy moments: the cold start with Vite's warm-up, and starting another namespace. Reads on a warm stand and cache reads take none, so an idle stand never keeps others waiting; `up` waits while every slot is taken.
 
 Targets:
 

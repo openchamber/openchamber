@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -64,6 +64,24 @@ describe('git output and failures', () => {
       const bytes = await host.execFile('git', ['hash-object', '--stdin'], { encoding: 'buffer', input: 'hello\n' });
       expect(Buffer.isBuffer(bytes.stdout)).toBe(true);
       expect(bytes.stdout.toString().trim()).toBe('ce013625030ba8dba906f756967f9e9ca394464a');
+    } finally {
+      host.stop();
+    }
+  });
+
+  it('starts nothing once its deadline passed, also when the helper starts later than that, and runs a buffered git only for the time left', async () => {
+    const { host } = hostWithHelpers();
+    const marker = path.join(repository, 'started-late');
+    try {
+      const late = await host.execFile(process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`], { deadline: Date.now() + 1 }).catch((error) => error);
+      expect(late.killed).toBe(true);
+      const lateStream = host.spawn(process.execPath, ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`], { deadline: Date.now() - 1 });
+      const streamError = new Promise((resolve) => lateStream.on('error', resolve));
+      await new Promise((resolve) => lateStream.on('close', resolve));
+      expect(await streamError).toMatchObject({ killed: true });
+      expect(existsSync(marker)).toBe(false);
+      const slow = await host.execFile(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { deadline: Date.now() + 1000, killSignal: 'SIGKILL' }).catch((error) => error);
+      expect(slow).toMatchObject({ killed: true, signal: 'SIGKILL' });
     } finally {
       host.stop();
     }

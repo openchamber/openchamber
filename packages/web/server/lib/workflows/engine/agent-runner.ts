@@ -2,12 +2,13 @@ import { parseNodeKey } from '../../nodes/paths.js';
 import { WORKFLOW_ANSWER_TOOL } from '../../openchamber-control/actions.js';
 import { agentCallKey, agentDirectory, agentTurnRequestId, publishCallName, readAgentOptions, resolveForkSource } from '../agent-call.js';
 import { WorkflowAgentStopped } from '../agent-session.js';
-import type { AgentOptions, AnswerSlot, Execution, WorkflowRuntimeOptions, WorkflowSchema, WorkflowTurnOutcome } from '../contracts.js';
+import type { AgentOptions, AnswerSlot, Execution, WorkflowCallWork, WorkflowRuntimeOptions, WorkflowSchema, WorkflowTurnOutcome } from '../contracts.js';
 import { agentTurnKey } from '../machine-agents.js';
 import { findSchemaContradiction, parseJsonAnswer, validateJsonSchema } from '../json-schema.js';
 import type { WorkflowAgentCall } from '../sandbox.js';
 import type { WorkflowAgent, WorkflowRun } from '../store.js';
 import { truncate } from './report.js';
+import { checkRoundCall, roundBudget } from './round.js';
 
 const SCHEMA_ATTEMPTS = 3;
 const STORED_PROMPT_LIMIT = 20_000;
@@ -99,9 +100,17 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
     return { current, value };
   };
 
-  const work = async (run: WorkflowRun, execution: Execution, record: WorkflowAgent, { prompt, options, forkFromSessionId, counted, reattach }: Work): Promise<WorkflowAgent['result']> => {
+  const work = async (run: WorkflowRun, execution: Execution, record: WorkflowAgent, { prompt, options, forkFromSessionId, counted, reattach }: Work, reportWork: (state: WorkflowCallWork) => void): Promise<WorkflowAgent['result']> => {
     const { signal } = execution.controller;
-    const acquire = (nodeId: string | null) => execution.limiter.acquire(signal, nodeId);
+    const acquire = async (nodeId: string | null) => {
+      reportWork('blocked');
+      const release = await execution.limiter.acquire(signal, nodeId);
+      if (!nodeId) reportWork('local');
+      return release;
+    };
+    const waitForTurn = (sessionId: string) => {
+      reportWork(parseNodeKey(agentDirectory(run, record)) ? 'blocked' : { localSessionId: sessionId });
+    };
     const source = forkFromSessionId ? [...run.agents, ...run.carried?.agents ?? []].find((agent) => agent.sessionId === forkFromSessionId) : undefined;
     const targetNode = parseNodeKey(agentDirectory(run, source ?? record))?.nodeId ?? null;
     const routed = Boolean(targetNode || (options.target && options.target.kind !== 'local'));
@@ -114,10 +123,12 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
     };
     try {
       if (forkFromSessionId && options.target) throw new Error('forkFrom runs on the machine of the agent it forks; drop target');
+      if (routed) reportWork('blocked');
       if (reattach || !routed) release = await acquire(targetNode);
-      if (!counted && (run.agentsStarted ?? 0) >= maxAgentsPerRun) {
-        Object.assign(record, { state: 'failed', endedAt: now(), error: `A run starts at most ${maxAgentsPerRun} agents across its attempts` });
-        log(run, `agent() refused: a run starts at most ${maxAgentsPerRun} agents across its attempts. Split the work into several runs.`);
+      const budget = run.round ? roundBudget(run.round) : maxAgentsPerRun;
+      if (!counted && (run.agentsStarted ?? 0) >= budget) {
+        Object.assign(record, { state: 'failed', endedAt: now(), error: `A run starts at most ${budget} agents across its attempts` });
+        log(run, `agent() refused: a run starts at most ${budget} agents across its attempts. Split the work into several runs.`);
         return null;
       }
       if (!routed) charge();
@@ -144,6 +155,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
         execution.sessions.add(sessionId);
         if (slot) answerSlots.set(sessionId, slot);
         const afterIdleId = record.afterIdleId ?? null;
+        waitForTurn(sessionId);
         outcome = record.delivered?.turn === agentTurnKey(sessionId, afterIdleId)
           ? record.delivered.outcome
           : await agentSessions.attach({
@@ -174,6 +186,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
           title: record.label,
           agent: options.agent,
           model: options.model,
+          approvedRound: Boolean(run.round),
           allowTools: slot ? [WORKFLOW_ANSWER_TOOL] : [],
           readOnly: run.readOnly === true,
           text,
@@ -185,7 +198,10 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
             await persist(run, { immediate: true });
             if (slot) answerSlots.set(id, slot);
           },
-          onPrompt: rememberPrompt(run, record, 1),
+          onPrompt: async (idleId) => {
+            await rememberPrompt(run, record, 1)(idleId);
+            if (record.sessionId) waitForTurn(record.sessionId);
+          },
           onPlaced: async (placement) => {
             record.node = placement;
             await persist(run);
@@ -221,6 +237,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
       if (!stopped) log(run, `${record.label} failed: ${record.error}`);
       return null;
     } finally {
+      if (!execution.parkAs) reportWork('local');
       release?.();
       if (record.sessionId) answerSlots.delete(record.sessionId);
       if (!execution.parkAs) {
@@ -246,7 +263,7 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
     if (index !== -1) carried.splice(index, 1);
   };
 
-  const settle = async (run: WorkflowRun, execution: Execution, call: WorkflowAgentCall, options: AgentOptions, forkFromSessionId: string | null, key: string): Promise<WorkflowAgent['result']> => {
+  const settle = async (run: WorkflowRun, execution: Execution, call: WorkflowAgentCall, options: AgentOptions, forkFromSessionId: string | null, key: string, reportWork: (state: WorkflowCallWork) => void): Promise<WorkflowAgent['result']> => {
     const { prompt, phase } = call;
     const current = run.agents.find((agent) => agent.key === key);
     if (current) {
@@ -265,11 +282,11 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
         delete current.turnAttempt;
         current.state = 'queued';
       }
-      return work(run, execution, current, { prompt, options, forkFromSessionId, counted, reattach });
+      return work(run, execution, current, { prompt, options, forkFromSessionId, counted, reattach }, reportWork);
     }
 
     let reused = findCarried(run, key);
-    if (reused && options.id && reused.sessionId
+    if (!run.round && reused && options.id && reused.sessionId
       && await agentSessions.sessionGone({ directory: agentDirectory(run, reused), sessionId: reused.sessionId, signal: execution.controller.signal })
       && !execution.controller.signal.aborted) {
       dropCarried(run, reused);
@@ -304,16 +321,20 @@ export const createAgentRunner = ({ agentSessions, answerSlots, persist, announc
       return null;
     }
     announce(run);
-    return work(run, execution, record, { prompt, options, forkFromSessionId, counted: false, reattach: false });
+    return work(run, execution, record, { prompt, options, forkFromSessionId, counted: false, reattach: false }, reportWork);
   };
 
-  return (run: WorkflowRun, execution: Execution, call: WorkflowAgentCall): Promise<WorkflowAgent['result']> => {
+  return (run: WorkflowRun, execution: Execution, call: WorkflowAgentCall, reportWork: (state: WorkflowCallWork) => void): Promise<WorkflowAgent['result']> => {
     const options = readAgentOptions(call.options);
+    if (run.round) checkRoundCall(run.round, options);
     const forkFromSessionId = resolveForkSource(execution.named, options);
     const key = agentCallKey(call, forkFromSessionId);
     const inflight = execution.calls.get(key);
-    if (inflight) return inflight;
-    const running = settle(run, execution, call, options, forkFromSessionId, key);
+    if (inflight) {
+      reportWork('blocked');
+      return inflight;
+    }
+    const running = settle(run, execution, call, options, forkFromSessionId, key, reportWork);
     execution.calls.set(key, running);
     const forget = () => execution.calls.delete(key);
     void running.then(forget, forget);

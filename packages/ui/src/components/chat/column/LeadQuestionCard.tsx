@@ -32,10 +32,10 @@ export const AnsweredQuestionCard: React.FC<{
   const note = draft.note.trim();
   return (
     <li className="oc-box flex flex-col gap-0.5 py-2" data-lead-question={item.id} data-lead-question-state={onChange ? 'staged' : 'sent'}>
+      <span dir="auto" className={cn(TITLE_CLASS, 'oc-ui-start-align')}>{item.title}</span>
       <div className="flex min-w-0 items-center gap-2">
-        <span dir="auto" className={cn(TITLE_CLASS, 'flex-1 truncate')} title={item.title}>{item.title}</span>
         <Icon name="checkbox-circle" className="size-3.5 shrink-0 text-[var(--status-success)]" />
-        <span dir="auto" className="min-w-0 max-w-[50%] truncate typography-meta font-medium text-[var(--primary-text)]">
+        <span dir="auto" className="min-w-0 flex-1 typography-meta font-medium text-[var(--primary-text)] oc-ui-start-align">
           {draft.pick ?? t('chat.uiBlock.note.label')}
         </span>
         {onChange ? (
@@ -136,14 +136,14 @@ export const LeadQuestionCard: React.FC<{
             <Button
               type="button"
               size="sm"
-              variant={option === recommended ? 'default' : 'outline'}
+              variant="outline"
               className="h-auto min-h-7 w-fit max-w-full whitespace-normal py-1 text-start typography-meta"
               disabled={disabled}
               onClick={() => onPick(option.label)}
             >
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 {option.label}
-                {option === recommended ? <>{' '}<span className="whitespace-nowrap font-normal opacity-70">{t('chat.leadDigest.recommended')}</span></> : null}
+                {option === recommended ? <>{' '}<span className="font-normal text-muted-foreground">({t('chat.leadDigest.recommended')})</span></> : null}
               </span>
             </Button>
           );

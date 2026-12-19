@@ -39,15 +39,16 @@ export const beginZoneDrag = (drag: Omit<ActiveZoneDrag, 'targets' | 'frames'>):
   const chatColumn = rectOf(document.querySelector('[data-workspace-chat]'));
   if (!rowElement || !row || !chatColumn) return false;
   const bottomZone = document.querySelector('[data-context-zone="bottom"][data-context-panel-open="true"]');
+  const cards = { left: openZoneCard('left'), right: openZoneCard('right'), bottom: openZoneCard('bottom') };
+  const rtl = isRightToLeft(rowElement);
   const measured = document.querySelector('[data-workspace-center]')
     ? computeCenterDropTargets(row, chatColumn)
-    : computeZoneDropTargets(row, chatColumn, rectOf(bottomZone));
-  const targets = isRightToLeft(rowElement) ? { ...measured, left: measured.right, right: measured.left } : measured;
-  const frames = computeZoneDropFrames(targets, {
-    left: openZoneCard('left'),
-    right: openZoneCard('right'),
-    bottom: openZoneCard('bottom'),
-  });
+    : computeZoneDropTargets(row, chatColumn, {
+      left: Boolean(rtl ? cards.right : cards.left),
+      right: Boolean(rtl ? cards.left : cards.right),
+    }, rectOf(bottomZone));
+  const targets = rtl ? { ...measured, left: measured.right, right: measured.left } : measured;
+  const frames = computeZoneDropFrames(targets, cards);
   useZoneDragStore.setState({ drag: { ...drag, targets, frames }, hovered: null });
   return true;
 };

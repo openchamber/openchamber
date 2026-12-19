@@ -46,6 +46,6 @@ export const formatDateTimeForPreference = (
 
   return date.toLocaleString(getCurrentIntlLocale(), {
     ...options,
-    hour12: options.hour ? getHour12Option(preference) : options.hour12,
+    hour12: options.hour || options.timeStyle ? getHour12Option(preference) : options.hour12,
   });
 };

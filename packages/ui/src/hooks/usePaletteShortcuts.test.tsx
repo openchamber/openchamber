@@ -13,9 +13,14 @@ for (const [key, value] of Object.entries({
   descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
   Object.defineProperty(globalThis, key, { value, configurable: true });
 }
-// The store graph starts directory work on import; keep it off the network.
+// The store graph starts directory work on import; keep it off the network. A settings
+// answer with a body resets the instance fields it omits, overviewFeatureAvailable too.
 const originalFetch = globalThis.fetch;
-globalThis.fetch = async () => Response.json({ data: [], project: { directory: '/project' } });
+globalThis.fetch = async (input) => (
+  String(input instanceof Request ? input.url : input).includes('/api/config/settings')
+    ? new Response(null, { status: 204 })
+    : Response.json({ data: [], project: { directory: '/project' } })
+);
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');

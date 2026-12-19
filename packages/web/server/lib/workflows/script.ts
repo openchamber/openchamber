@@ -1,12 +1,12 @@
-import vm from 'node:vm';
+import { globalNames, parseProgram, Runtime } from 'psychoscript';
+import { z } from 'zod';
 
-import { parseProgram } from 'psychoscript';
-
-import { isPlainObject, isString } from '../shared/guards.js';
+import { isBoolean, isPlainObject, isRecord, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { WorkflowArgsError, readArgsMeta } from './args.js';
 import type { WorkflowArgsSpec } from './args.js';
 import { workflowProgram } from './sandbox.js';
+import { locatedError, scriptDiagnostic } from './diagnostics.js';
 import { WorkflowTriggerError, readTriggerMeta } from './triggers/meta.js';
 import type { WorkflowTriggerMeta } from './triggers/meta.js';
 
@@ -27,6 +27,7 @@ const isMetaObject = (value: unknown): value is { name?: unknown; description?: 
 export interface WorkflowScript {
   meta: { name: string; description: string; phases: string[]; args: WorkflowArgsSpec | null } & WorkflowTriggerMeta;
   body: string;
+  typescript: boolean;
 }
 
 export class WorkflowScriptError extends Error {
@@ -42,8 +43,7 @@ const skipBlank = (source: WorkflowText, index: number) => {
     if (/\s/.test(source[position] ?? '')) {
       position += 1;
     } else if (source.startsWith('//', position)) {
-      const end = source.indexOf('\n', position);
-      position = end === -1 ? source.length : end + 1;
+      while (position < source.length && !/[\r\n\u2028\u2029]/.test(source[position] ?? '')) position += 1;
     } else if (source.startsWith('/*', position)) {
       const end = source.indexOf('*/', position + 2);
       if (end === -1) throw new WorkflowScriptError('The script has an unclosed comment');
@@ -55,36 +55,59 @@ const skipBlank = (source: WorkflowText, index: number) => {
   return position;
 };
 
-const objectLiteralEnd = (source: WorkflowText, start: number) => {
-  let depth = 0;
-  let position = start;
-  while (position < source.length) {
-    const char = source[position];
-    if (char === '"' || char === "'" || char === '`') {
-      position += 1;
-      while (position < source.length && source[position] !== char) {
-        position += source[position] === '\\' ? 2 : 1;
+type Statement = Extract<ReturnType<typeof parseProgram>, { ok: true }>['program']['body'][number];
+type Expression = NonNullable<Extract<Statement, { type: 'ReturnStatement' }>['argument']>;
+type ArrayElement = Extract<Expression, { type: 'ArrayExpression' }>['elements'][number];
+const staticMetaError = () => new WorkflowScriptError('meta must be a plain object literal with static values and fixed keys');
+
+const numberSchema = z.number();
+const isNumber = (value: unknown): value is number => numberSchema.safeParse(value).success;
+
+const literalNumber = (value: number) => Number.isFinite(value) ? value || 0 : null;
+
+const literalValue = (node: Expression): JsonValue | undefined => {
+  switch (node.type) {
+    case 'Literal':
+      if (isNumber(node.value)) return literalNumber(node.value);
+      if (node.value === null || isBoolean(node.value) || isString(node.value)) return node.value;
+      break;
+    case 'Identifier':
+      if (node.name === 'undefined') return undefined;
+      break;
+    case 'UnaryExpression':
+      if ((node.operator === '-' || node.operator === '+') && node.argument.type === 'Literal' && isNumber(node.argument.value)) {
+        return literalNumber(node.operator === '-' ? -node.argument.value : node.argument.value);
       }
-    } else if (source.startsWith('//', position) || source.startsWith('/*', position)) {
-      position = skipBlank(source, position) - 1;
-    } else if (char === '{') {
-      depth += 1;
-    } else if (char === '}') {
-      depth -= 1;
-      if (depth === 0) return position + 1;
+      break;
+    case 'TemplateLiteral': {
+      const cooked = node.quasis[0]?.value.cooked;
+      if (!node.expressions.length && isString(cooked)) return cooked;
+      break;
     }
-    position += 1;
+    case 'ArrayExpression':
+      return node.elements.map((item: ArrayElement) => {
+        if (!item) return null;
+        if (item.type === 'SpreadElement') throw staticMetaError();
+        return literalValue(item) ?? null;
+      });
+    case 'ObjectExpression': {
+      const entries = new Map<string, JsonValue>();
+      for (const property of node.properties) {
+        if (property.type !== 'Property' || property.kind !== 'init' || property.method || property.shorthand || property.computed) throw staticMetaError();
+        const key = property.key.type === 'Identifier' ? property.key.name : literalValue(property.key);
+        if (!isString(key) && !isNumber(key)) throw staticMetaError();
+        const value = literalValue(property.value);
+        if (key === '__proto__') continue;
+        if (value === undefined) entries.delete(String(key));
+        else entries.set(String(key), value);
+      }
+      return Object.fromEntries(entries);
+    }
   }
-  throw new WorkflowScriptError('The meta object is never closed');
+  throw staticMetaError();
 };
 
-const readMeta = (literal: string) => {
-  let value: unknown;
-  try {
-    value = JSON.parse(vm.runInNewContext(`JSON.stringify(${literal})`, {}, { timeout: 50 }) ?? 'null');
-  } catch (error) {
-    throw new WorkflowScriptError(`meta must be a plain object literal: ${error instanceof Error ? error.message : String(error)}`);
-  }
+const readMeta = (value: JsonValue | undefined) => {
   if (!isMetaObject(value)) throw new WorkflowScriptError('meta must be a plain object literal');
   const name = isWorkflowString(value.name) ? value.name.trim() : '';
   if (!NAME_PATTERN.test(name)) {
@@ -117,7 +140,14 @@ const readMeta = (literal: string) => {
   return { name, description, phases: phases.map((phase) => phase.trim()), args, ...triggers };
 };
 
-export const parseWorkflowScript = (source: string): WorkflowScript => {
+const compiler = Runtime.make();
+const availableGlobals = () => {
+  const prelude = compiler.compile(workflowProgram(''));
+  if (!prelude.ok) throw new WorkflowScriptError(prelude.error.message);
+  return new Set([...globalNames, ...prelude.value.globals, 'args']);
+};
+
+export const parseWorkflowScript = (source: string, checkGlobals = true): WorkflowScript => {
   if (!isWorkflowString(source) || !source.trim()) {
     throw new WorkflowScriptError('script is required: export const meta = { name, description, phases } followed by the body');
   }
@@ -127,28 +157,76 @@ export const parseWorkflowScript = (source: string): WorkflowScript => {
   const start = skipBlank(source, 0);
   const declaration = META_DECLARATION.exec(source.slice(start));
   if (!declaration) throw new WorkflowScriptError('The script must start with export const meta = { name, description, phases }');
-  const literalStart = start + declaration[0].length;
+  const literalStart = skipBlank(source, start + declaration[0].length);
   if (source[literalStart] !== '{') throw new WorkflowScriptError('meta must be a plain object literal');
-  const literalEnd = objectLiteralEnd(source, literalStart);
-  const meta = readMeta(source.slice(literalStart, literalEnd));
+  const prefix = 'return ';
+  const code = prefix + source.slice(literalStart);
+  const js = parseProgram(code);
+  const typescript = !js.ok;
+  const parsed = js.ok ? js : parseProgram(code, { typescript });
+  if (!parsed.ok) {
+    throw new WorkflowScriptError(`The script does not compile: ${locatedError(parsed.error.message, source, literalStart, prefix)}`);
+  }
+  if (parsed.program.body.some((statement: Statement) => statement.type === 'ImportDeclaration')) {
+    throw new WorkflowScriptError('A workflow cannot import modules; use agent(), ask(), step(), parallel(), pipeline(), phase(), log() and args');
+  }
+  const first = parsed.program.body[0];
+  if (first?.type !== 'ReturnStatement' || first.argument?.type !== 'ObjectExpression') throw staticMetaError();
+  const meta = readMeta(literalValue(first.argument));
+  const literalEnd = literalStart + first.argument.end - prefix.length;
   let bodyStart = skipBlank(source, literalEnd);
   if (source[bodyStart] === ';') bodyStart += 1;
   const body = source.slice(bodyStart);
-  if (/^\s*import\s[\s\S]*?from\s/m.test(body)) {
-    throw new WorkflowScriptError('A workflow cannot import modules; the body is plain JavaScript with agent(), ask(), step(), parallel(), pipeline(), phase(), log() and args');
-  }
-  const compiled = parseProgram(workflowProgram(body));
+  const compiled = compiler.compile(workflowProgram(body), { typescript });
   if (!compiled.ok) {
-    throw new WorkflowScriptError(`The script does not compile: ${compiled.error.message.replace(/^SyntaxError: /, '')}`);
+    throw new WorkflowScriptError(`The script does not compile: ${locatedError(compiled.error.message, source, bodyStart, '\n')}`);
+  }
+  if (checkGlobals) {
+    const available = availableGlobals();
+    const missing = compiled.value.globals.filter((name) => !available.has(name) || name === 'require');
+    if (missing.length) {
+      const name = missing[0];
+      const message = `Unknown workflow global: ${missing.slice(0, 8).join(', ')}. Use the workflow helpers or declare it locally.`;
+      const positions = identifierPositions(parsed.program.body.slice(1), name).map(({ start, end }) => ({
+        start: literalStart + start - prefix.length,
+        end: literalStart + end - prefix.length,
+      }));
+      if (positions.length === 1 && positions[0]) throw new WorkflowScriptError(scriptDiagnostic(message, source, positions[0].start));
+      for (const { start, end } of positions.slice(0, 4)) {
+        const probe = compiler.compile(workflowProgram(source.slice(bodyStart, start) + 'undefined' + source.slice(end)), { typescript });
+        if (probe.ok && name && !probe.value.globals.includes(name)) throw new WorkflowScriptError(scriptDiagnostic(message, source, start));
+      }
+      const matches = positions.slice(0, 4).map(({ start }) => scriptDiagnostic(`${name}`, source, start));
+      throw new WorkflowScriptError([message, ...matches].join('\n'));
+    }
   }
   for (const title of findPhaseCalls(body)) {
     if (meta.phases.length > 0 && !meta.phases.includes(title)) {
       throw new WorkflowScriptError(`phase("${title}") is not listed in meta.phases; list every phase title exactly as phase() spells it`);
     }
   }
-  return { meta, body };
+  return { meta, body, typescript };
 };
 
+const identifierPositions = (nodes: unknown[], name: string | undefined) => {
+  const positions: { start: number; end: number }[] = [];
+  const pending = nodes.reverse();
+  while (pending.length) {
+    const node = pending.pop();
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i--) pending.push(node[i]);
+    } else if (isRecord(node) && 'type' in node) {
+      if (node.type === 'Identifier' && node.name === name && isNumber(node.start) && isNumber(node.end)) {
+        positions.push({ start: node.start, end: node.end });
+      }
+      for (const [key, child] of Object.entries(node).reverse()) {
+        if ((key === 'property' || key === 'key') && 'computed' in node && !node.computed) continue;
+        if (Array.isArray(child) || isRecord(child)) pending.push(child);
+      }
+    }
+  }
+  return positions;
+};
 const findPhaseCalls = (body: string) => {
   const titles: string[] = [];
   for (const match of body.matchAll(/\bphase\(\s*(["'`])((?:(?!\1).)+)\1\s*\)/g)) {

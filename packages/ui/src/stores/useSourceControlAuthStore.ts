@@ -53,12 +53,13 @@ type SourceControlAuthStore = {
   refreshStatus: (
     sourceControl: Pick<SourceControlAPI, 'authStatus'>,
     identity: ScopedIdentity,
-    options?: { force?: boolean },
+    options?: { force?: boolean; recheckAfterPending?: boolean },
   ) => Promise<SourceControlAuthStatus | null>;
   resetForRuntimeSwitch: () => void;
 };
 
 const inFlight = new Map<string, Promise<SourceControlAuthStatus | null>>();
+const queuedRechecks = new WeakSet<Promise<SourceControlAuthStatus | null>>();
 const inFlightTokens = new Map<string, symbol>();
 const inFlightForced = new Set<string>();
 const versions = new Map<string, number>();
@@ -159,6 +160,21 @@ export const useSourceControlAuthStore = create<SourceControlAuthStore>((set, ge
     const key = getSourceControlAuthKey(identity);
     const current = get().entries[key];
     const pending = inFlight.get(key);
+    if (pending && options?.recheckAfterPending) {
+      if (!queuedRechecks.has(pending)) {
+        queuedRechecks.add(pending);
+        const requestGeneration = generation;
+        const requestVersion = versions.get(key);
+        void pending.then((status) => {
+          if (status?.status !== 'disconnected' || requestGeneration !== generation
+            || requestVersion !== versions.get(key) || key !== getSourceControlAuthKey(identity)) return;
+          if (!get().identities.some((registered) => getSourceControlAuthKey(registered) === key)
+            || !useSourceControlProviderRegistry.getState().byId.get(identity.provider)?.auth.login) return;
+          void get().refreshStatus(sourceControl, identity, { force: true });
+        });
+      }
+      return pending;
+    }
     if (pending && (!options?.force || inFlightForced.has(key))) return pending;
     if (!pending && current?.hasChecked && current.status?.status !== 'unreachable' && !options?.force) return current.status;
 

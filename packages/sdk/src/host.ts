@@ -2,9 +2,13 @@ import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-vers
 import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
 import { isGuestStatusControls, type GuestStatusControl, type GuestStatusControlEvent } from './status-controls.ts';
 import { guestModelPickerCalls, type GuestModelPickerClient } from './model-picker.ts';
+import { guestNotifyCalls, type GuestNotifyClient } from './notify.ts';
+import { guestOpenCodePluginOptionsCalls, type GuestOpenCodePluginOptionsClient } from './opencode-plugin-client.ts';
+import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
 import type { GuestBlockCall, JsonValue } from './contract.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
 import { guestNavigationCalls, type GuestNavigationClient } from './navigation.ts';
+import { createPageDirtyClient, type GuestPageDirtyClient } from './page-dirty.ts';
 import { guestSessionLinkCalls, type GuestSessionLinkClient } from './session-links.ts';
 import { guestServiceRequestCall, isGuestRequestResult, type GuestServiceRequestCall } from './service-bytes.ts';
 import {
@@ -79,12 +83,9 @@ import {
   isStartSessionResult,
 } from './contract.ts';
 import { guestWorkspaceCalls, type GuestWorkspaceClient } from './workspace-client.ts';
-import {
-  createGuestMicrophoneHost,
-  type GuestMicrophone,
-} from './microphone.ts';
+import { createGuestMicrophoneHost, type GuestMicrophone } from './microphone.ts';
 import { GUEST_SHELL_ID_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX, type GuestRunningShellsSnapshot, type GuestShellOutputResult, type GuestShellStopResult, type GuestShellsScope } from './shells.ts';
-import { guestKnowledgeCalls, type GuestKnowledgeClient } from './knowledge-client.ts';
+import { guestReadCalls, type GuestReadClient } from './host-read-client.ts';
 import { HostRequestError, requireIdentity } from './host-errors.ts';
 export { HostRequestError } from './host-errors.ts';
 import { createGuestTrackerReadClient, type GuestTrackerClient } from './tracker-reads.ts';
@@ -92,9 +93,7 @@ import { createGuestTrackerReadClient, type GuestTrackerClient } from './tracker
 export type HostFrame = {
   addEventListener: Window['addEventListener'];
   removeEventListener: Window['removeEventListener'];
-  parent: {
-    postMessage: (message: GuestMessage, targetOrigin: string) => void;
-  };
+  parent: { postMessage: (message: GuestMessage, targetOrigin: string) => void };
 };
 
 export type HostClientOptions = {
@@ -166,11 +165,10 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & GuestKnowledgeClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & Partial<GuestOpenCodePluginOptionsClient> & GuestReadClient & GuestLocaleClient & GuestNotifyClient & GuestPageDirtyClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
-
 const isSaveShortcut = (event: KeyboardEvent): boolean => (
   (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's'
 );
@@ -184,7 +182,6 @@ type Pending = {
 const rejectBadPath = (): Promise<never> => Promise.reject(
   new HostRequestError('BAD_PATH', 'Request path must start with "/" and stay on the declared origin.'),
 );
-
 const rejectBadFilePath = (): Promise<never> => Promise.reject(
   new HostRequestError('BAD_PATH', `File path must be 1 to ${GUEST_FILE_PATH_MAX} characters without NUL or backslash.`),
 );
@@ -288,7 +285,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       return;
     }
 
-    if (message.type === 'knowledge') return knowledge.push(message);
+    if (message.type === 'knowledge' || message.type === 'workflow-runs') return readers.push(message);
+    if (message.type === 'opencode-plugin-options') return opencodePluginOptions.push(message);
     if (message.type === 'microphone-audio' || message.type === 'microphone-ended') {
       microphone.handleMessage(message);
       return;
@@ -297,6 +295,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     if (message.type === 'ready') {
       lastReady = message.payload;
       lastLifecycle = lifecycleFromSession(message.payload.session);
+      pageDirty.onReady(message.payload.features?.pageDirtyGuard === true);
       emit(readyListeners, message.payload);
       emit(directoryListeners, message.payload.directory);
       emit(sessionListeners, message.payload.session);
@@ -511,9 +510,10 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   );
 
   const envelope: Pick<GuestMessage, 'channel' | 'v'> = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION };
-  const notify = (message: Extract<GuestMessage, { type: 'file-change' | 'file-save' | 'file-unsupported' }>): void => {
+  const notify = (message: Extract<GuestMessage, { type: 'file-change' | 'file-save' | 'file-unsupported' | 'page-dirty' }>): void => {
     if (!disposed && target.parent !== target) post(message);
   };
+  const pageDirty = createPageDirtyClient({ envelope, canPost: () => !disposed && target.parent !== target, hasReady: () => lastReady !== null, isSupported: () => lastReady?.features?.pageDirtyGuard === true, post: notify });
   const requestFileSave = (): void => notify({ ...envelope, type: 'file-save' });
 
   const microphone = createGuestMicrophoneHost({
@@ -622,7 +622,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       ? Promise.reject(new HostRequestError('UNSUPPORTED', 'This host does not support popovers.'))
       : request({ ...envelope, type: 'popover-anchor', id: nextId(ids), payload: { id, active } })
   );
-  const knowledge = guestKnowledgeCalls({ send, post, emit, nextId: () => nextId(ids), isDisposed: () => disposed });
+  const readers = guestReadCalls({ send, post, emit, nextId: () => nextId(ids), isDisposed: () => disposed });
+  const opencodePluginOptions = guestOpenCodePluginOptionsCalls({ send, emit, nextId: () => nextId(ids), refuse: (code, message) => Promise.reject(new HostRequestError(code, message)), hostSupportsOptions: () => lastReady?.features?.opencodePluginOptions === true });
   target.addEventListener('message', onMessage);
   post({ ...envelope, type: 'hello' });
   target.addEventListener('keydown', onPopoverEscape, true);
@@ -642,7 +643,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     onWorktrees: (projectId, listener) => subscribeWorkspace({ kind: 'worktrees', projectId }, (snapshot) => { if (snapshot.kind === 'worktrees') listener(snapshot); }),
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
     onRunningShells: (scope, listener) => subscribeShells(scope, listener),
-    ...knowledge.calls,
+    ...readers.calls,
     readShellOutput: async (shellId, options) => {
       requireIdentity(shellId, GUEST_SHELL_ID_MAX);
       const cursor = options?.cursor;
@@ -699,13 +700,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         return result.keys;
       },
     },
-    onReady: (listener) => {
-      readyListeners.add(listener);
-      if (lastReady) listener(lastReady);
-      return () => {
-        readyListeners.delete(listener);
-      };
-    },
+    ...guestReadyCalls(readyListeners, () => lastReady),
     onDirectory: (listener) => {
       directoryListeners.add(listener);
       if (lastReady) listener(lastReady.directory);
@@ -885,6 +880,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     }),
     ...guestSessionLinkCalls(request, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.sessionLinks === true),
     ...guestModelPickerCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.modelPicker === true),
+    ...guestNotifyCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.notify === true),
+    ...opencodePluginOptions.calls,
     close: () => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
@@ -1065,18 +1062,15 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       };
     },
     reportFileChange: (change) => notify({ ...envelope, type: 'file-change', payload: { dirty: change.dirty, edited: change.edited } }),
-    requestFileSave,
-    reportFileUnsupported: () => notify({ ...envelope, type: 'file-unsupported' }),
+    requestFileSave, reportFileUnsupported: () => notify({ ...envelope, type: 'file-unsupported' }), reportPageDirty: pageDirty.report,
     dispose: () => {
-      for (const subscriptionId of workspaceListeners.keys()) {
-        post({ ...envelope, type: 'workspace-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
-      }
+      pageDirty.dispose();
+      for (const subscriptionId of workspaceListeners.keys()) post({ ...envelope, type: 'workspace-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       workspaceListeners.clear();
-      for (const subscriptionId of shellsListeners.keys()) {
-        post({ ...envelope, type: 'shells-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
-      }
+      for (const subscriptionId of shellsListeners.keys()) post({ ...envelope, type: 'shells-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       shellsListeners.clear();
-      knowledge.dispose();
+      readers.dispose();
+      opencodePluginOptions.dispose();
       microphone.release();
       disposed = true;
       resolveHandler = null;

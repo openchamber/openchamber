@@ -53,6 +53,7 @@ import { useSessionMarkedUnread, useSessionUnread } from '@/sync/session-unread'
 import { getSessionDirectory } from '../mobileSessionFields';
 import { MobileProjectIcon } from '../MobileProjectIcon';
 import { MobileSessionRenameForm } from '../MobileSessionRenameForm';
+import { UnderMachineContext } from '@/components/session/sidebar/works/underMachine';
 import { useMachineActionUnavailable } from '@/components/session/sidebar/works/useMachineActionUnavailable';
 import { MenuAvailability } from '@/components/ui/menu-availability';
 import { MobileSessionGoalGlyph, MobileSessionPendingBadgeButtons, MobileSessionPendingBadges } from '../MobileSessionStateBadges';
@@ -156,7 +157,8 @@ export const MobileSessionRow: React.FC<{
       {withLabel && moreRefCount > 0 ? <span className="leading-none tabular-nums text-muted-foreground">+{moreRefCount}</span> : null}
     </span>
   ) : null);
-  const machineMark = place === 'machine'
+  const underMachine = React.useContext(UnderMachineContext);
+  const machineMark = place === 'machine' && !underMachine
     ? <Icon name="server" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine')} />
     : null;
   const projectRoot = useProjectsStore(React.useCallback(
@@ -187,7 +189,7 @@ export const MobileSessionRow: React.FC<{
     selectMobileSession(session, row.projectId, actions.close);
   };
   const stopRename = () => useMobileSidebarRowsStore.getState().stopRename();
-  const guestActions = guestSessionActions(useGuestActions([directory, projectRoot]));
+  const guestActions = guestSessionActions(useGuestActions([directory, projectRoot]), isCurrent);
   const loadRecords = useSessionMessageRecordsForExport();
   const runGuestAction = (entry: GuestActionEntry) => {
     void runGuestSessionAction({

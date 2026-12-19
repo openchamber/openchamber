@@ -193,10 +193,12 @@ describe('OverlayScrollbar', () => {
 
     scroller.style.overflowY = 'visible';
     TestResizeObserver.instances[0]?.trigger();
+    await flushFrames();
     expect(vertical?.hidden).toBe(true);
 
     scroller.style.overflowY = 'auto';
     TestResizeObserver.instances[0]?.trigger();
+    await flushFrames();
     expect(vertical?.hidden).toBe(false);
   });
 
@@ -278,6 +280,8 @@ describe('OverlayScrollbar', () => {
 
   test('moves the thumb without rereading layout during steady scrolling', async () => {
     await renderScrollbar();
+    scroller.dispatchEvent(new window.Event('scroll'));
+    await flushFrames();
     scrollbarCommits = 0;
     verticalLayoutReads = 0;
     horizontalLayoutReads = 0;
@@ -347,7 +351,8 @@ describe('OverlayScrollbar', () => {
     expect(pendingFrames.size).toBe(1);
   });
 
-  test('measures a resize inside the observer callback and leaves unchanged thumbs alone', async () => {
+  test('measures visible resizes on the next frame and leaves unchanged thumbs alone', async () => {
+    useUIStore.getState().setAlwaysShowScrollbars(true);
     await renderScrollbar();
     const vertical = host.querySelector<HTMLElement>('[data-overlay-scrollbar-thumb="vertical"]');
     if (!vertical) throw new Error('Expected the vertical thumb');
@@ -357,6 +362,9 @@ describe('OverlayScrollbar', () => {
     verticalLayoutReads = 0;
 
     TestResizeObserver.instances[0]?.trigger();
+    expect(verticalLayoutReads).toBe(0);
+    expect(pendingFrames.size).toBe(1);
+    await flushFrames();
     await advance(0);
     observer.disconnect();
 
@@ -369,6 +377,7 @@ describe('OverlayScrollbar', () => {
   });
 
   test('reads both axes before writing updated thumb sizes', async () => {
+    useUIStore.getState().setAlwaysShowScrollbars(true);
     let clientHeight = 100;
     let verticalHeightDuringHorizontalRead = '';
     let captureHorizontalRead = false;
@@ -458,6 +467,7 @@ describe('OverlayScrollbar', () => {
   });
 
   test('keeps the minimum thumb size within a short track', async () => {
+    useUIStore.getState().setAlwaysShowScrollbars(true);
     Object.defineProperty(scroller, 'clientHeight', {
       configurable: true,
       get: () => 40,
@@ -566,11 +576,19 @@ describe('OverlayScrollbar', () => {
 
   test('refreshes the vertical thumb on hover after hidden programmatic scrolling', async () => {
     await renderScrollbar({ userIntentOnly: true });
+    scroller.dispatchEvent(new window.PointerEvent('pointerenter', { pointerType: 'mouse' }));
+    await flushFrames();
+    scroller.dispatchEvent(new window.PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    await advance(2000);
+    expect(host.querySelector<HTMLElement>('.overlay-scrollbar')?.dataset.visible).toBe('false');
+    verticalLayoutReads = 0;
+    TestResizeObserver.instances[0]?.trigger();
     scrollTop = 200;
     scroller.dispatchEvent(new window.Event('scroll'));
     await flushFrames();
     const thumb = host.querySelector<HTMLElement>('[data-overlay-scrollbar-thumb="vertical"]');
     expect(thumb?.style.transform).toBe('translate3d(0, 8px, 0)');
+    expect(verticalLayoutReads).toBe(0);
     horizontalLayoutReads = 0;
 
     scroller.dispatchEvent(new window.PointerEvent('pointerenter', { pointerType: 'mouse' }));

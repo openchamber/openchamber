@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useI18n } from '@/lib/i18n';
 import type { PermissionRequest } from '@/types/permission';
 import { useScopedBlockingPermissions } from '@/sync/sync-context';
+import { blockingRequestKey } from '@/sync/scoped-blocking-requests';
 import { useRequestReveal } from '@/sync/request-reveal';
 import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight';
 import {
@@ -42,17 +43,18 @@ const PermissionDockPanel: React.FC<{ permissions: PermissionRequest[] }> = ({ p
 
     const permissionIds = React.useMemo(() => permissions.map((permission) => permission.id), [permissions]);
     useRequestReveal(permissionIds, React.useCallback((id: string) => {
-        setSelectedId(id);
+        const request = permissions.find((permission) => permission.id === id);
+        if (request) setSelectedId(blockingRequestKey(request.sessionID, request.id));
         setCollapsed(false);
-    }, []));
+    }, [permissions]));
 
-    const currentIndex = Math.max(0, permissions.findIndex((permission) => permission.id === selectedId));
+    const currentIndex = Math.max(0, permissions.findIndex((permission) => blockingRequestKey(permission.sessionID, permission.id) === selectedId));
     const current = permissions[currentIndex];
     const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, !collapsed, 320);
 
     return (
         <PermissionDockRequest
-            key={current.id}
+            key={blockingRequestKey(current.sessionID, current.id)}
             permission={current}
             permissions={permissions}
             currentIndex={currentIndex}
@@ -77,7 +79,7 @@ const PermissionDockRequest: React.FC<{
     availableMaxHeight: number | undefined;
     t: ReturnType<typeof useI18n>['t'];
 }> = ({ permission, permissions, currentIndex, collapsed, onToggleCollapsed, onSelect, bodyRef, availableMaxHeight, t }) => {
-    const { isResponding, respond } = usePermissionResponse(permission);
+    const { isResponding, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission);
     const isFromSubagent = useIsRequestFromSubagent(permission.sessionID);
     const tool = getPermissionToolPresentation(permission);
     const title = t('chat.permissionCard.title');
@@ -119,14 +121,14 @@ const PermissionDockRequest: React.FC<{
                         {permissions.map((entry, index) => {
                             const label = t('chat.permissionDock.stepAria', { index: String(index + 1), tool: getPermissionToolPresentation(entry).name });
                             return (
-                                <Tooltip key={entry.id}>
+                                <Tooltip key={blockingRequestKey(entry.sessionID, entry.id)}>
                                     <TooltipTrigger asChild>
                                         <button
                                             type="button"
                                             role="tab"
                                             aria-selected={index === currentIndex}
                                             aria-label={label}
-                                            onClick={() => onSelect(entry.id)}
+                                            onClick={() => onSelect(blockingRequestKey(entry.sessionID, entry.id))}
                                             className="flex size-4 items-center justify-center"
                                         >
                                             <span className={cn('block size-1.5 rounded-full transition-colors', index === currentIndex ? 'bg-primary' : 'bg-foreground/15')} />
@@ -158,9 +160,12 @@ const PermissionDockRequest: React.FC<{
                         <PermissionRequestContent permission={permission} />
                     </ScrollableOverlay>
                     <PermissionActions
+                        actionsRef={actionsRef}
                         permission={permission}
                         isResponding={isResponding}
-                        onRespond={(response) => void respond(response)}
+                        denyReason={denyReason}
+                        onDenyReasonChange={setDenyReason}
+                        onRespond={respond}
                         variant="dock"
                     />
                 </div>

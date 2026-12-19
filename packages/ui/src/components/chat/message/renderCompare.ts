@@ -200,6 +200,7 @@ export const areRelevantTurnGroupingContextsEqual = (
   if (left.isFirstAssistantInTurn !== right.isFirstAssistantInTurn) return false;
   if (!areStringListsEqual(left.earlierAssistantText, right.earlierAssistantText)) return false;
   if (left.isLastAssistantInTurn !== right.isLastAssistantInTurn) return false;
+  if (left.footerMovesOn !== right.footerMovesOn) return false;
   if (left.opensAnswerText !== right.opensAnswerText) return false;
   if (left.isLatestTurn !== right.isLatestTurn) return false;
   if (left.isWorking !== right.isWorking) return false;

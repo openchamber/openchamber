@@ -65,13 +65,28 @@ const gitHubMediaPath = (url: URL, video: boolean, instance: string, project: Re
     return `/uploads/${base64Url(url.toString())}/${encodeURIComponent(mediaFilename(url))}`;
 };
 
+const UPLOAD_PREFIX_RE = /^\/uploads\/([0-9a-f]{32})\//;
+
+const isSafeUploadPath = (path: string): boolean => {
+    const match = UPLOAD_PREFIX_RE.exec(path);
+    if (!match) return false;
+    try {
+        const parsed = new URL(path, 'http://openchamber.local');
+        if (parsed.origin !== 'http://openchamber.local') return false;
+        const prefix = `/uploads/${match[1]}/`;
+        return parsed.pathname.startsWith(prefix) && parsed.pathname.length > prefix.length;
+    } catch {
+        return false;
+    }
+};
+
 export const rewriteProjectUploads = (markdown: string, urls: ProjectUploadUrls): string => {
     const rewrite = (text: string) => {
         const absolute = urls.absolute;
         if (!absolute) {
             return text
-                .replace(MEDIA_UPLOAD_RE, (_match, lead: string, path: string) => `${lead}${urls.media(path)}`)
-                .replace(LINKED_UPLOAD_RE, (_match, lead: string, path: string) => `${lead}${urls.link(path)}`);
+                .replace(MEDIA_UPLOAD_RE, (match, lead: string, path: string) => (isSafeUploadPath(path) ? `${lead}${urls.media(path)}` : match))
+                .replace(LINKED_UPLOAD_RE, (match, lead: string, path: string) => (isSafeUploadPath(path) ? `${lead}${urls.link(path)}` : match));
         }
         return text.replace(ABSOLUTE_MEDIA_RE, (match, lead: string, alt: string | undefined, tag: string | undefined, source: string) => {
             let url: URL;

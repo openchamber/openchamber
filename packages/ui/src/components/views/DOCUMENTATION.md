@@ -462,8 +462,15 @@ one at a time while the bar is open, but on the local scopes the first one asks
 answer while their revision holds; a failed batch, a path it leaves out, or a
 runtime without `getGitDiffs` (VS Code) falls back to the file's own read. The
 batch reader forgets a rejected request so the next read can retry it. The
-range and turn scopes already hold their diffs and read nothing new. While
-files are still being read the total reads `12+`. The active match is followed by what it
+range and turn scopes already hold their diffs and read nothing new.
+
+Find keeps the fetched context when ignoring whitespace in an expanded file.
+It searches whitespace-only pairs as context, using each side's own line and
+character positions. A file revision or context-mode change removes stale
+matches immediately, and a read invalidated by that change cannot publish
+results even if the same context mode is selected again.
+
+While files are still being read the total reads `12+`. The active match is followed by what it
 points at, so a file landing or re-read ahead of it does not move the view. A read that fails is counted in the bar
 and read again the next time the bar opens, so one unreadable file never turns
 into a silent zero. A file Git no longer has, or a folder it keeps as one row,

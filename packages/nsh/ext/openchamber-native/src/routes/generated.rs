@@ -193,6 +193,12 @@ pub struct GetAutoReviewResponse {
     pub runs: Vec<GetAutoReviewResponseRunsItem>,
 }
 
+pub type GetClientAuthClientsResponse = serde_json::Value;
+
+pub type GetClientAuthPairingSessionsResponse = serde_json::Value;
+
+pub type GetClientAuthPairingTransportsResponse = serde_json::Value;
+
 pub type GetConfigAgentsNameResponse = serde_json::Value;
 
 pub type GetConfigAgentsNameConfigResponse = serde_json::Value;
@@ -253,7 +259,11 @@ pub type GetConfigExternalOpencodePluginResponse = serde_json::Value;
 
 pub type GetConfigMcpResponse = Vec<serde_json::Value>;
 
+pub type GetConfigMcpAppsResponse = serde_json::Value;
+
 pub type GetConfigPluginsResponse = String;
+
+pub type GetConfigProviderAccountSwitchProviderIdResponse = serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum GetConfigSettingsResponseRefCustomProviderIconsPresentRefValue {
@@ -437,6 +447,9 @@ pub struct GetConfigSettingsResponseRefProjectsPresentItemRef {
     #[serde(rename = "lastOpenedAt")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub last_opened_at: Option<f64>,
+    #[serde(rename = "membershipVersion")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub membership_version: Option<f64>,
     pub path: String,
     #[serde(rename = "sidebarCollapsed")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
@@ -444,6 +457,34 @@ pub struct GetConfigSettingsResponseRefProjectsPresentItemRef {
 }
 
 pub type GetConfigSettingsResponseRefRecentEffortsPresentRef = std::collections::BTreeMap<String, Vec<String>>;
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum GetConfigSettingsResponseRefSelectionQuickRepliesPresentItemRefIcon {
+    #[serde(rename = "book-open")]
+    BookOpen,
+    #[serde(rename = "bug")]
+    Bug,
+    #[serde(rename = "check")]
+    Check,
+    #[serde(rename = "fire")]
+    Fire,
+    #[serde(rename = "lightbulb")]
+    Lightbulb,
+    #[serde(rename = "question-mark")]
+    QuestionMark,
+    #[serde(rename = "search")]
+    Search,
+    #[serde(rename = "sparkling")]
+    Sparkling,
+    #[serde(rename = "thumb-up")]
+    ThumbUp,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetConfigSettingsResponseRefSelectionQuickRepliesPresentItemRef {
+    pub icon: GetConfigSettingsResponseRefSelectionQuickRepliesPresentItemRefIcon,
+    pub prompt: String,
+}
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct GetConfigSettingsResponseRefSidebarPinListsPresentItemRef {
@@ -592,6 +633,9 @@ pub struct GetConfigSettingsResponseRef {
     #[serde(rename = "allowPromptingSubagentSessions")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub allow_prompting_subagent_sessions: Option<bool>,
+    #[serde(rename = "attachmentSaveMode")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub attachment_save_mode: Option<serde_json::Value>,
     #[serde(rename = "autoCreateWorktree")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub auto_create_worktree: Option<bool>,
@@ -823,6 +867,9 @@ pub struct GetConfigSettingsResponseRef {
     #[serde(rename = "homeDirectory")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub home_directory: Option<String>,
+    #[serde(rename = "imageExportTarget")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub image_export_target: Option<serde_json::Value>,
     #[serde(rename = "inputBarOffset")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub input_bar_offset: Option<f64>,
@@ -995,6 +1042,9 @@ pub struct GetConfigSettingsResponseRef {
     #[serde(rename = "pinnedDirectories")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub pinned_directories: Option<Vec<String>>,
+    #[serde(rename = "projectMembershipRevision")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub project_membership_revision: Option<f64>,
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub projects: Option<Vec<Box<GetConfigSettingsResponseRefProjectsPresentItemRef>>>,
     #[serde(rename = "promptNavigatorEnabled")]
@@ -1042,15 +1092,15 @@ pub struct GetConfigSettingsResponseRef {
     #[serde(rename = "routingFeatureAvailable")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub routing_feature_available: Option<bool>,
-    #[serde(rename = "savePastedImagesAsFiles")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub save_pasted_images_as_files: Option<bool>,
     #[serde(rename = "securityScopedBookmarks")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub security_scoped_bookmarks: Option<Vec<String>>,
     #[serde(rename = "selectionApprovalText")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub selection_approval_text: Option<String>,
+    #[serde(rename = "selectionQuickReplies")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub selection_quick_replies: Option<Vec<Box<GetConfigSettingsResponseRefSelectionQuickRepliesPresentItemRef>>>,
     #[serde(rename = "serverUpdateChannel")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub server_update_channel: Option<serde_json::Value>,
@@ -1066,6 +1116,12 @@ pub struct GetConfigSettingsResponseRef {
     #[serde(rename = "sessionDoneHintEnabled")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub session_done_hint_enabled: Option<bool>,
+    #[serde(rename = "sessionGoalAuditTimeout")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub session_goal_audit_timeout: Option<serde_json::Value>,
+    #[serde(rename = "sessionGoalAuditTimeoutSeconds")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub session_goal_audit_timeout_seconds: Option<f64>,
     #[serde(rename = "sessionGoalChecker")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub session_goal_checker: Option<serde_json::Value>,
@@ -1183,6 +1239,9 @@ pub struct GetConfigSettingsResponseRef {
     #[serde(rename = "sidebarShowChatsSection")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub sidebar_show_chats_section: Option<bool>,
+    #[serde(rename = "sidebarShowOtherMachines")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub sidebar_show_other_machines: Option<bool>,
     #[serde(rename = "sidebarShowPinnedSection")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub sidebar_show_pinned_section: Option<bool>,
@@ -1192,6 +1251,9 @@ pub struct GetConfigSettingsResponseRef {
     #[serde(rename = "sidebarShowWorkSection")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub sidebar_show_work_section: Option<bool>,
+    #[serde(rename = "sidebarSplitByComputer")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub sidebar_split_by_computer: Option<bool>,
     #[serde(rename = "sidebarViewMode")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub sidebar_view_mode: Option<serde_json::Value>,
@@ -1210,6 +1272,9 @@ pub struct GetConfigSettingsResponseRef {
     #[serde(rename = "smallModelVariant")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub small_model_variant: Option<String>,
+    #[serde(rename = "snippetPickerEnabled")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub snippet_picker_enabled: Option<bool>,
     #[serde(rename = "stickyUserHeader")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub sticky_user_header: Option<bool>,
@@ -1231,6 +1296,9 @@ pub struct GetConfigSettingsResponseRef {
     #[serde(rename = "sttModel")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub stt_model: Option<String>,
+    #[serde(rename = "sttOpencodeModel")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub stt_opencode_model: Option<String>,
     #[serde(rename = "sttPrompt")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub stt_prompt: Option<String>,
@@ -1249,6 +1317,9 @@ pub struct GetConfigSettingsResponseRef {
     #[serde(rename = "summaryThreshold")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub summary_threshold: Option<f64>,
+    #[serde(rename = "suppressMobilePushWhileDesktopActive")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub suppress_mobile_push_while_desktop_active: Option<bool>,
     #[serde(rename = "tableCellWrap")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub table_cell_wrap: Option<bool>,
@@ -1366,6 +1437,8 @@ pub struct GetConfigSettingsResponseRef {
 }
 
 pub type GetConfigSettingsResponse = Box<GetConfigSettingsResponseRef>;
+
+pub type GetConfigSkillMcpResponse = serde_json::Value;
 
 pub type GetConfigSkillsResponse = serde_json::Value;
 
@@ -1502,7 +1575,61 @@ pub type GetConfigThemesResponse = serde_json::Value;
 
 pub type GetDebugLocationResponse = Vec<Box<GetAgentResponseLocationRef>>;
 
-pub type GetDictationStatusResponse = serde_json::Value;
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetDictationStatusResponseModelsPresentItem {
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(rename = "downloadBytes")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub download_bytes: Option<f64>,
+    #[serde(rename = "downloadError")]
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub download_error: Option<String>,
+    pub downloading: bool,
+    #[serde(rename = "downloadProgress")]
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub download_progress: Option<f64>,
+    pub id: String,
+    pub installed: bool,
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub languages: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub speakers: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetDictationStatusResponseTtsModelsPresentItem {
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(rename = "downloadBytes")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub download_bytes: Option<f64>,
+    #[serde(rename = "downloadError")]
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub download_error: Option<String>,
+    pub downloading: bool,
+    #[serde(rename = "downloadProgress")]
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub download_progress: Option<f64>,
+    pub id: String,
+    pub installed: bool,
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub languages: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub speakers: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetDictationStatusResponse {
+    #[serde(rename = "activeModel")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub active_model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<GetDictationStatusResponseModelsPresentItem>>,
+    #[serde(rename = "ttsModels")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub tts_models: Option<Vec<GetDictationStatusResponseTtsModelsPresentItem>>,
+}
 
 pub type GetEnvironmentResponse = serde_json::Value;
 
@@ -1576,23 +1703,15 @@ pub struct GetFsGitDirsResponse {
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct GetFsHomeResponse {
-    #[serde(rename = "canonicalChatsRoot")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub canonical_chats_root: Option<String>,
-    #[serde(rename = "canonicalLegacyChatsRoot")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub canonical_legacy_chats_root: Option<String>,
-    #[serde(rename = "chatsRoot")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub chats_root: Option<String>,
-    pub home: String,
+    pub home: Option<serde_json::Value>,
 }
 
 pub type GetFsPreviewResponse = Vec<u8>;
 
-pub type GetFsRawResponse = String;
-
 pub type GetFsReadResponse = String;
+
+pub type GetFsRevealResponse = serde_json::Value;
 
 pub type GetFsSearchResponse = serde_json::Value;
 
@@ -1851,6 +1970,9 @@ pub struct GetGitStashesResponseStashesItemRef {
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct GetGitStashesResponse {
+    #[serde(rename = "hashActions")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub hash_actions: Option<serde_json::Value>,
     pub stashes: Vec<Box<GetGitStashesResponseStashesItemRef>>,
 }
 
@@ -2384,7 +2506,16 @@ pub struct GetModelResponse {
     pub location: Box<GetAgentResponseLocationRef>,
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetModelDefaultResponse {
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub data: Option<Box<GetModelResponseDataItemRef>>,
+    pub location: Box<GetAgentResponseLocationRef>,
+}
+
 pub type GetNotificationsChannelsResponse = String;
+
+pub type GetOpenchamberAccountStatusResponse = serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum GetOpenchamberEnterprisePolicyResponsePermissionModesPresentItem {
@@ -2443,9 +2574,201 @@ pub type GetOpenchamberMessageSearchStatusResponse = serde_json::Value;
 pub type GetOpenchamberModelsMetadataResponse = serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodeAccountConsentResponseRequestsItem {
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub email: Option<String>,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: f64,
+    pub hub: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodeAccountConsentResponse {
+    pub requests: Vec<GetOpenchamberNodeAccountConsentResponseRequestsItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodeStatusResponseSlots {
+    pub busy: f64,
+    pub free: f64,
+    pub total: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodeStatusResponse {
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub slots: GetOpenchamberNodeStatusResponseSlots,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodesResponseNodesItemLastPresent {
+    pub capabilities: Vec<String>,
+    pub platform: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodesResponseNodesItemProjectsPresentItemWorktreesItem {
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub branch: Option<String>,
+    pub directory: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodesResponseNodesItemProjectsPresentItem {
+    #[serde(rename = "defaultBranch")]
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub default_branch: Option<String>,
+    pub directory: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub identity: Option<String>,
+    pub name: String,
+    pub worktrees: Vec<GetOpenchamberNodesResponseNodesItemProjectsPresentItemWorktreesItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum GetOpenchamberNodesResponseNodesItemReach {
+    #[serde(rename = "checking")]
+    Checking,
+    #[serde(rename = "needs_update")]
+    NeedsUpdate,
+    #[serde(rename = "online")]
+    Online,
+    #[serde(rename = "refused")]
+    Refused,
+    #[serde(rename = "unreachable")]
+    Unreachable,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum GetOpenchamberNodesResponseNodesItemRoutesItemKind {
+    #[serde(rename = "direct")]
+    Direct,
+    #[serde(rename = "relay")]
+    Relay,
+    #[serde(rename = "ssh")]
+    Ssh,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodesResponseNodesItemRoutesItem {
+    pub kind: GetOpenchamberNodesResponseNodesItemRoutesItemKind,
+    pub label: String,
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub url: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodesResponseNodesItemSatelliteItemRefusedFilesPresentItem {
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum GetOpenchamberNodesResponseNodesItemSatelliteItemState {
+    #[serde(rename = "cloning")]
+    Cloning,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "files_refused")]
+    FilesRefused,
+    #[serde(rename = "needs_sign_in")]
+    NeedsSignIn,
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "removing")]
+    Removing,
+    #[serde(rename = "sending_files")]
+    SendingFiles,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodesResponseNodesItemSatelliteItem {
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub directory: Option<String>,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub error: Option<String>,
+    #[serde(rename = "fetchedAt")]
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub fetched_at: Option<String>,
+    pub files: Vec<String>,
+    pub identity: String,
+    #[serde(rename = "keptFiles")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub kept_files: Option<Vec<String>>,
+    #[serde(rename = "refusedFiles")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub refused_files: Option<Vec<GetOpenchamberNodesResponseNodesItemSatelliteItemRefusedFilesPresentItem>>,
+    pub state: GetOpenchamberNodesResponseNodesItemSatelliteItemState,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodesResponseNodesItemSlotsPresent {
+    pub busy: f64,
+    pub free: f64,
+    pub total: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodesResponseNodesItem {
+    #[serde(rename = "addedAt")]
+    pub added_at: String,
+    pub agents: bool,
+    pub auto: bool,
+    #[serde(rename = "checkedAt")]
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub checked_at: Option<String>,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub error: Option<String>,
+    #[serde(rename = "errorCode")]
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub error_code: Option<String>,
+    pub id: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub last: Option<GetOpenchamberNodesResponseNodesItemLastPresent>,
+    #[serde(rename = "lastSeenAt")]
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub last_seen_at: Option<String>,
+    pub linked: bool,
+    pub name: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub projects: Option<Vec<GetOpenchamberNodesResponseNodesItemProjectsPresentItem>>,
+    pub reach: GetOpenchamberNodesResponseNodesItemReach,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub removal: Option<String>,
+    pub route: serde_json::Value,
+    pub routes: Vec<GetOpenchamberNodesResponseNodesItemRoutesItem>,
+    pub satellite: Vec<GetOpenchamberNodesResponseNodesItemSatelliteItem>,
+    #[serde(rename = "serverId")]
+    pub server_id: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub slots: Option<GetOpenchamberNodesResponseNodesItemSlotsPresent>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberNodesResponse {
+    pub nodes: Vec<GetOpenchamberNodesResponseNodesItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct GetOpenchamberReceivedPagesResponse {
     pub pages: Vec<serde_json::Value>,
 }
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetOpenchamberRelayStatusResponseRef {
+    #[serde(rename = "identityConflict")]
+    pub identity_conflict: bool,
+}
+
+pub type GetOpenchamberRelayStatusResponse = Box<GetOpenchamberRelayStatusResponseRef>;
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum GetOpenchamberRenderLaterResponsePagesItemStatus {
@@ -3114,6 +3437,13 @@ pub struct GetProviderDisabledResponse {
 
 pub type GetQuotaProviderIdResponse = serde_json::Value;
 
+pub type GetQuotaAccountsReadableResponseReadableRef = std::collections::BTreeMap<String, f64>;
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct GetQuotaAccountsReadableResponse {
+    pub readable: Box<GetQuotaAccountsReadableResponseReadableRef>,
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct GetQuotaCredentialsProviderIdResponseRef {
     pub current: String,
@@ -3313,6 +3643,8 @@ pub struct GetSourceControlBindingResponseRef {
 }
 
 pub type GetSourceControlBindingResponse = Box<GetSourceControlBindingResponseRef>;
+
+pub type GetSourceControlGithubAuthResponse = serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct GetSourceControlInstancesResponseRefInstancesItemRef {
@@ -3596,11 +3928,9 @@ pub struct PostGitApplyHunkRequest {
     pub path: String,
 }
 
-pub type PostGitBranchPushStatusResponseRefCountsRef = std::collections::BTreeMap<String, f64>;
-
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct PostGitBranchPushStatusResponseRef {
-    pub counts: Box<PostGitBranchPushStatusResponseRefCountsRef>,
+    pub counts: Box<GetQuotaAccountsReadableResponseReadableRef>,
 }
 
 pub type PostGitBranchPushStatusResponse = Box<PostGitBranchPushStatusResponseRef>;
@@ -3751,7 +4081,7 @@ pub type PostGitStashPopResponse = serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct PostGitStashesFileCountsResponse {
-    pub counts: Box<PostGitBranchPushStatusResponseRefCountsRef>,
+    pub counts: Box<GetQuotaAccountsReadableResponseReadableRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -3853,6 +4183,12 @@ pub type PostPushVisibilityResponse = Option<PostPushVisibilityResponsePresent>;
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct PostPushVisibilityRequest {
+    #[serde(rename = "clientId")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(rename = "desktopActive")]
+    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
+    pub desktop_active: Option<bool>,
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
     pub visible: bool,
@@ -3914,1115 +4250,7 @@ pub struct PostUsageHistorySyncResponse {
 
 pub type PutConfigSettingsResponse = Box<GetConfigSettingsResponseRef>;
 
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub enum PutConfigSettingsRequestRefCustomProviderIconsPresentRefValue {
-    #[serde(rename = "ai")]
-    Ai,
-    #[serde(rename = "cloud")]
-    Cloud,
-    #[serde(rename = "code")]
-    Code,
-    #[serde(rename = "database")]
-    Database,
-    #[serde(rename = "server")]
-    Server,
-    #[serde(rename = "terminal")]
-    Terminal,
-}
-
-pub type PutConfigSettingsRequestRefCustomProviderIconsPresentRef = std::collections::BTreeMap<String, PutConfigSettingsRequestRefCustomProviderIconsPresentRefValue>;
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub enum PutConfigSettingsRequestRefCustomProviderLogosPresentValueMime {
-    #[serde(rename = "image/jpeg")]
-    ImageJpeg,
-    #[serde(rename = "image/png")]
-    ImagePng,
-    #[serde(rename = "image/svg+xml")]
-    ImageSvgXml,
-    #[serde(rename = "image/webp")]
-    ImageWebp,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefCustomProviderLogosPresentValue {
-    pub mime: PutConfigSettingsRequestRefCustomProviderLogosPresentValueMime,
-    #[serde(rename = "updatedAt")]
-    pub updated_at: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub enum PutConfigSettingsRequestRefDraftStartersPresentItemRefType {
-    #[serde(rename = "command")]
-    Command,
-    #[serde(rename = "skill")]
-    Skill,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefDraftStartersPresentItemRef {
-    pub name: String,
-    #[serde(rename = "type")]
-    pub type_: PutConfigSettingsRequestRefDraftStartersPresentItemRefType,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefFavoriteModelsPresentItemRef {
-    #[serde(rename = "modelID")]
-    pub model_id: String,
-    #[serde(rename = "providerID")]
-    pub provider_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefIsolatedSpacesIdleStopPresent {
-    pub enabled: bool,
-    pub hours: f64,
-}
-
-pub type PutConfigSettingsRequestRefLastUsedEffortsPresentRef = std::collections::BTreeMap<String, Option<String>>;
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefManagedRemoteTunnelPresetsPresentItemRef {
-    pub hostname: String,
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefNotificationTemplatesPresentRefCompletion {
-    pub message: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefNotificationTemplatesPresentRefError {
-    pub message: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefNotificationTemplatesPresentRefQuestion {
-    pub message: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefNotificationTemplatesPresentRefSubtask {
-    pub message: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefNotificationTemplatesPresentRefWaitingOnYou {
-    pub message: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefNotificationTemplatesPresentRefWorkDone {
-    pub message: String,
-    pub title: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefNotificationTemplatesPresentRef {
-    pub completion: PutConfigSettingsRequestRefNotificationTemplatesPresentRefCompletion,
-    pub error: PutConfigSettingsRequestRefNotificationTemplatesPresentRefError,
-    pub question: PutConfigSettingsRequestRefNotificationTemplatesPresentRefQuestion,
-    pub subtask: PutConfigSettingsRequestRefNotificationTemplatesPresentRefSubtask,
-    #[serde(rename = "waitingOnYou")]
-    pub waiting_on_you: PutConfigSettingsRequestRefNotificationTemplatesPresentRefWaitingOnYou,
-    #[serde(rename = "workDone")]
-    pub work_done: PutConfigSettingsRequestRefNotificationTemplatesPresentRefWorkDone,
-}
-
-pub type PutConfigSettingsRequestRefPermissionAutoAcceptPresentSessionsRef = std::collections::BTreeMap<String, serde_json::Value>;
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefPermissionAutoAcceptPresent {
-    pub revision: f64,
-    pub sessions: Box<PutConfigSettingsRequestRefPermissionAutoAcceptPresentSessionsRef>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub enum PutConfigSettingsRequestRefProjectsPresentItemRefIconImagePresentSource {
-    #[serde(rename = "auto")]
-    Auto,
-    #[serde(rename = "custom")]
-    Custom,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefProjectsPresentItemRefIconImagePresent {
-    pub mime: String,
-    pub source: PutConfigSettingsRequestRefProjectsPresentItemRefIconImagePresentSource,
-    #[serde(rename = "updatedAt")]
-    pub updated_at: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefProjectsPresentItemRef {
-    #[serde(rename = "addedAt")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub added_at: Option<f64>,
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub color: Option<Option<String>>,
-    #[serde(rename = "defaultAgent")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub default_agent: Option<String>,
-    #[serde(rename = "defaultModel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub default_model: Option<String>,
-    #[serde(rename = "defaultVariant")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub default_variant: Option<String>,
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub icon: Option<Option<String>>,
-    #[serde(rename = "iconBackground")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub icon_background: Option<Option<String>>,
-    #[serde(rename = "iconImage")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub icon_image: Option<Option<PutConfigSettingsRequestRefProjectsPresentItemRefIconImagePresent>>,
-    pub id: String,
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    #[serde(rename = "labelSource")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub label_source: Option<serde_json::Value>,
-    #[serde(rename = "lastOpenedAt")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub last_opened_at: Option<f64>,
-    pub path: String,
-    #[serde(rename = "sidebarCollapsed")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_collapsed: Option<bool>,
-}
-
-pub type PutConfigSettingsRequestRefRecentEffortsPresentRef = std::collections::BTreeMap<String, Vec<String>>;
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefSidebarPinListsPresentItemRef {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefSkillCatalogsPresentItemRef {
-    #[serde(rename = "gitIdentityId")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub git_identity_id: Option<String>,
-    pub id: String,
-    pub label: String,
-    pub source: String,
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub subpath: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub enum PutConfigSettingsRequestRefTerminalLoginShellsPresentItem {
-    #[serde(rename = "auto")]
-    Auto,
-    #[serde(rename = "bash")]
-    Bash,
-    #[serde(rename = "cmd")]
-    Cmd,
-    #[serde(rename = "dash")]
-    Dash,
-    #[serde(rename = "fish")]
-    Fish,
-    #[serde(rename = "ksh")]
-    Ksh,
-    #[serde(rename = "nu")]
-    Nu,
-    #[serde(rename = "powershell")]
-    Powershell,
-    #[serde(rename = "pwsh")]
-    Pwsh,
-    #[serde(rename = "sh")]
-    Sh,
-    #[serde(rename = "zsh")]
-    Zsh,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefUsageModelGroupsPresentRefValueCustomGroupsPresentItem {
-    pub id: String,
-    pub label: String,
-    pub models: Vec<String>,
-    pub order: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRefUsageModelGroupsPresentRefValue {
-    #[serde(rename = "customGroups")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub custom_groups: Option<Vec<PutConfigSettingsRequestRefUsageModelGroupsPresentRefValueCustomGroupsPresentItem>>,
-    #[serde(rename = "modelAssignments")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub model_assignments: Option<Box<GetGitBranchesResponseRefDefaultBranchesPresentRef>>,
-    #[serde(rename = "renamedGroups")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub renamed_groups: Option<Box<GetGitBranchesResponseRefDefaultBranchesPresentRef>>,
-}
-
-pub type PutConfigSettingsRequestRefUsageModelGroupsPresentRef = std::collections::BTreeMap<String, PutConfigSettingsRequestRefUsageModelGroupsPresentRefValue>;
-
-#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct PutConfigSettingsRequestRef {
-    #[serde(rename = "accountSwitchProviders")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub account_switch_providers: Option<Vec<String>>,
-    #[serde(rename = "activeProjectId")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub active_project_id: Option<String>,
-    #[serde(rename = "activityRenderMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub activity_render_mode: Option<serde_json::Value>,
-    #[serde(rename = "agentActionsToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_actions_tool_enabled: Option<bool>,
-    #[serde(rename = "agentBrowserSharesLogins")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_browser_shares_logins: Option<bool>,
-    #[serde(rename = "agentControlToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_control_tool_enabled: Option<bool>,
-    #[serde(rename = "agentImageModel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_image_model: Option<String>,
-    #[serde(rename = "agentImageToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_image_tool_enabled: Option<bool>,
-    #[serde(rename = "agentKnowledgeToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_knowledge_tool_enabled: Option<bool>,
-    #[serde(rename = "agentMemoryDreamingEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_memory_dreaming_enabled: Option<bool>,
-    #[serde(rename = "agentMemoryDreamingModel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_memory_dreaming_model: Option<String>,
-    #[serde(rename = "agentMemoryDreamingVariant")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_memory_dreaming_variant: Option<String>,
-    #[serde(rename = "agentMemoryFeatureAvailable")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_memory_feature_available: Option<bool>,
-    #[serde(rename = "agentMemoryToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_memory_tool_enabled: Option<bool>,
-    #[serde(rename = "agentNotifyToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_notify_tool_enabled: Option<bool>,
-    #[serde(rename = "agentRenderToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_render_tool_enabled: Option<bool>,
-    #[serde(rename = "agentScheduleToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_schedule_tool_enabled: Option<bool>,
-    #[serde(rename = "agentSecretToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_secret_tool_enabled: Option<bool>,
-    #[serde(rename = "agentTerminalToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_terminal_tool_enabled: Option<bool>,
-    #[serde(rename = "agentUsageToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_usage_tool_enabled: Option<bool>,
-    #[serde(rename = "agentWebToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_web_tool_enabled: Option<bool>,
-    #[serde(rename = "agentWorkflowAutoApprove")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_workflow_auto_approve: Option<bool>,
-    #[serde(rename = "agentWorkflowAutoApproveLeads")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_workflow_auto_approve_leads: Option<bool>,
-    #[serde(rename = "agentWorkflowFeatureAvailable")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_workflow_feature_available: Option<bool>,
-    #[serde(rename = "agentWorkflowToolEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub agent_workflow_tool_enabled: Option<bool>,
-    #[serde(rename = "allowPromptingSubagentSessions")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub allow_prompting_subagent_sessions: Option<bool>,
-    #[serde(rename = "autoCreateWorktree")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub auto_create_worktree: Option<bool>,
-    #[serde(rename = "autoDeleteAfterDays")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub auto_delete_after_days: Option<f64>,
-    #[serde(rename = "autoDeleteEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub auto_delete_enabled: Option<bool>,
-    #[serde(rename = "autoIncludesLocal")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub auto_includes_local: Option<bool>,
-    #[serde(rename = "autoSaveEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub auto_save_enabled: Option<bool>,
-    #[serde(rename = "browserProvider")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub browser_provider: Option<String>,
-    #[serde(rename = "chatFontSize")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub chat_font_size: Option<f64>,
-    #[serde(rename = "chatRenderMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub chat_render_mode: Option<serde_json::Value>,
-    #[serde(rename = "chatsDefaultAgent")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub chats_default_agent: Option<String>,
-    #[serde(rename = "chatsDefaultModel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub chats_default_model: Option<String>,
-    #[serde(rename = "chatsDefaultVariant")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub chats_default_variant: Option<String>,
-    #[serde(rename = "chatWidth")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub chat_width: Option<serde_json::Value>,
-    #[serde(rename = "codeBlockLineWrap")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub code_block_line_wrap: Option<bool>,
-    #[serde(rename = "collapsedModelProviders")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub collapsed_model_providers: Option<Vec<String>>,
-    #[serde(rename = "collapsibleThinkingBlocks")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub collapsible_thinking_blocks: Option<bool>,
-    #[serde(rename = "collapsibleUserMessages")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub collapsible_user_messages: Option<bool>,
-    #[serde(rename = "confirmFileTreeMove")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub confirm_file_tree_move: Option<bool>,
-    #[serde(rename = "copyMessagesAsPlainText")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub copy_messages_as_plain_text: Option<bool>,
-    #[serde(rename = "cornerRadius")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub corner_radius: Option<f64>,
-    #[serde(rename = "customMonoFont")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub custom_mono_font: Option<String>,
-    #[serde(rename = "customProviderIcons")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub custom_provider_icons: Option<Box<PutConfigSettingsRequestRefCustomProviderIconsPresentRef>>,
-    #[serde(rename = "customProviderLogos")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub custom_provider_logos: Option<std::collections::BTreeMap<String, PutConfigSettingsRequestRefCustomProviderLogosPresentValue>>,
-    #[serde(rename = "customUiFont")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub custom_ui_font: Option<String>,
-    #[serde(rename = "darkThemeId")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub dark_theme_id: Option<String>,
-    #[serde(rename = "defaultAgent")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub default_agent: Option<String>,
-    #[serde(rename = "defaultFileViewerPreview")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub default_file_viewer_preview: Option<bool>,
-    #[serde(rename = "defaultGitIdentityId")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub default_git_identity_id: Option<String>,
-    #[serde(rename = "defaultModel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub default_model: Option<String>,
-    #[serde(rename = "defaultVariant")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub default_variant: Option<String>,
-    #[serde(rename = "desktopKeepAwakeEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_keep_awake_enabled: Option<bool>,
-    #[serde(rename = "desktopLanAccessActive")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_lan_access_active: Option<bool>,
-    #[serde(rename = "desktopLanAccessBlockedReason")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_lan_access_blocked_reason: Option<String>,
-    #[serde(rename = "desktopLanAccessEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_lan_access_enabled: Option<bool>,
-    #[serde(rename = "desktopLinuxNativeFrame")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_linux_native_frame: Option<bool>,
-    #[serde(rename = "desktopMacMenuBarEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_mac_menu_bar_enabled: Option<bool>,
-    #[serde(rename = "desktopMinimizeToTrayEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_minimize_to_tray_enabled: Option<bool>,
-    #[serde(rename = "desktopUiPassword")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_ui_password: Option<String>,
-    #[serde(rename = "desktopUpdateChannel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_update_channel: Option<serde_json::Value>,
-    #[serde(rename = "desktopWindowControlsPosition")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_window_controls_position: Option<serde_json::Value>,
-    #[serde(rename = "desktopWindowControlsStyle")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub desktop_window_controls_style: Option<serde_json::Value>,
-    #[serde(rename = "dictationAutoSend")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub dictation_auto_send: Option<bool>,
-    #[serde(rename = "dictationEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub dictation_enabled: Option<bool>,
-    #[serde(rename = "diffHideWhitespace")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub diff_hide_whitespace: Option<bool>,
-    #[serde(rename = "diffLayoutPreference")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub diff_layout_preference: Option<serde_json::Value>,
-    #[serde(rename = "diffWrapLines")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub diff_wrap_lines: Option<bool>,
-    #[serde(rename = "directoryShowHidden")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub directory_show_hidden: Option<bool>,
-    #[serde(rename = "documentAttachBehavior")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub document_attach_behavior: Option<serde_json::Value>,
-    #[serde(rename = "draftStarters")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub draft_starters: Option<Vec<Box<PutConfigSettingsRequestRefDraftStartersPresentItemRef>>>,
-    #[serde(rename = "draftStartersCraftGoalAdded")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub draft_starters_craft_goal_added: Option<bool>,
-    #[serde(rename = "draftStartersScheduleTaskAdded")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub draft_starters_schedule_task_added: Option<bool>,
-    #[serde(rename = "draftStartersVisible")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub draft_starters_visible: Option<bool>,
-    #[serde(rename = "editorFontSize")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub editor_font_size: Option<f64>,
-    #[serde(rename = "enterToSend")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub enter_to_send: Option<bool>,
-    #[serde(rename = "enterToSendConfigured")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub enter_to_send_configured: Option<bool>,
-    #[serde(rename = "expandAllSteps")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub expand_all_steps: Option<bool>,
-    #[serde(rename = "expandReasoningWhileStreaming")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub expand_reasoning_while_streaming: Option<bool>,
-    #[serde(rename = "fallbackModel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub fallback_model: Option<String>,
-    #[serde(rename = "fallbackVariant")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub fallback_variant: Option<String>,
-    #[serde(rename = "favoriteAgents")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub favorite_agents: Option<Vec<String>>,
-    #[serde(rename = "favoriteModels")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub favorite_models: Option<Vec<Box<PutConfigSettingsRequestRefFavoriteModelsPresentItemRef>>>,
-    #[serde(rename = "fileEditorKeymap")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub file_editor_keymap: Option<serde_json::Value>,
-    #[serde(rename = "fileEditorVimMappings")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub file_editor_vim_mappings: Option<String>,
-    #[serde(rename = "fileEditorWrapLines")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub file_editor_wrap_lines: Option<bool>,
-    #[serde(rename = "filesViewShowGitignored")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub files_view_show_gitignored: Option<bool>,
-    #[serde(rename = "fileTreeSide")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub file_tree_side: Option<serde_json::Value>,
-    #[serde(rename = "followUpBehavior")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub follow_up_behavior: Option<serde_json::Value>,
-    #[serde(rename = "fontSize")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub font_size: Option<f64>,
-    #[serde(rename = "gitChangesViewMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub git_changes_view_mode: Option<serde_json::Value>,
-    #[serde(rename = "githubClientId")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub github_client_id: Option<String>,
-    #[serde(rename = "githubScopes")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub github_scopes: Option<String>,
-    #[serde(rename = "gitlabClientId")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub gitlab_client_id: Option<String>,
-    #[serde(rename = "gitmojiEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub gitmoji_enabled: Option<bool>,
-    #[serde(rename = "globalBehaviorPrompt")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub global_behavior_prompt: Option<String>,
-    #[serde(rename = "hasDesktopUiPassword")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub has_desktop_ui_password: Option<bool>,
-    #[serde(rename = "hasManagedRemoteTunnelToken")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub has_managed_remote_tunnel_token: Option<bool>,
-    #[serde(rename = "hiddenModels")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub hidden_models: Option<Vec<Box<PutConfigSettingsRequestRefFavoriteModelsPresentItemRef>>>,
-    #[serde(rename = "homeDirectory")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub home_directory: Option<String>,
-    #[serde(rename = "inputBarOffset")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub input_bar_offset: Option<f64>,
-    #[serde(rename = "inputHistoryLimit")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub input_history_limit: Option<f64>,
-    #[serde(rename = "inputHistoryScope")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub input_history_scope: Option<serde_json::Value>,
-    #[serde(rename = "inputSpellcheckEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub input_spellcheck_enabled: Option<bool>,
-    #[serde(rename = "isolatedSpacesEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub isolated_spaces_enabled: Option<bool>,
-    #[serde(rename = "isolatedSpacesIdleStop")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub isolated_spaces_idle_stop: Option<PutConfigSettingsRequestRefIsolatedSpacesIdleStopPresent>,
-    #[serde(rename = "isolatedSpacesSshHost")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub isolated_spaces_ssh_host: Option<String>,
-    #[serde(rename = "keepEarlierReplies")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub keep_earlier_replies: Option<bool>,
-    #[serde(rename = "keepModelOnAgentSwitch")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub keep_model_on_agent_switch: Option<bool>,
-    #[serde(rename = "keepStepNotes")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub keep_step_notes: Option<bool>,
-    #[serde(rename = "largeTextPasteBehavior")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub large_text_paste_behavior: Option<serde_json::Value>,
-    #[serde(rename = "lastDirectory")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub last_directory: Option<String>,
-    #[serde(rename = "lastSelectedModel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub last_selected_model: Option<String>,
-    #[serde(rename = "lastUsedEfforts")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub last_used_efforts: Option<Box<PutConfigSettingsRequestRefLastUsedEffortsPresentRef>>,
-    #[serde(rename = "layoutAnimations")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub layout_animations: Option<bool>,
-    #[serde(rename = "leadsAutoCompact")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub leads_auto_compact: Option<bool>,
-    #[serde(rename = "lightThemeId")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub light_theme_id: Option<String>,
-    #[serde(rename = "liveBrowserTabLimit")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub live_browser_tab_limit: Option<f64>,
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub locale: Option<serde_json::Value>,
-    #[serde(rename = "machinePreviewDomain")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub machine_preview_domain: Option<String>,
-    #[serde(rename = "managedLocalTunnelConfigPath")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub managed_local_tunnel_config_path: Option<Option<String>>,
-    #[serde(rename = "managedRemoteTunnelHostname")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub managed_remote_tunnel_hostname: Option<String>,
-    #[serde(rename = "managedRemoteTunnelPresets")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub managed_remote_tunnel_presets: Option<Vec<Box<PutConfigSettingsRequestRefManagedRemoteTunnelPresetsPresentItemRef>>>,
-    #[serde(rename = "managedRemoteTunnelPresetTokens")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub managed_remote_tunnel_preset_tokens: Option<Box<GetGitBranchesResponseRefDefaultBranchesPresentRef>>,
-    #[serde(rename = "managedRemoteTunnelSelectedPresetId")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub managed_remote_tunnel_selected_preset_id: Option<String>,
-    #[serde(rename = "managedRemoteTunnelToken")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub managed_remote_tunnel_token: Option<Option<String>>,
-    #[serde(rename = "maxLastMessageLength")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub max_last_message_length: Option<f64>,
-    #[serde(rename = "mergedWorktreeCleanupEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub merged_worktree_cleanup_enabled: Option<bool>,
-    #[serde(rename = "mermaidRenderingMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub mermaid_rendering_mode: Option<serde_json::Value>,
-    #[serde(rename = "messageSearchEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub message_search_enabled: Option<bool>,
-    #[serde(rename = "messageStreamTransport")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub message_stream_transport: Option<serde_json::Value>,
-    #[serde(rename = "mobileKeyboardMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub mobile_keyboard_mode: Option<serde_json::Value>,
-    #[serde(rename = "mobileReturnKeySends")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub mobile_return_key_sends: Option<bool>,
-    #[serde(rename = "monoFont")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub mono_font: Option<serde_json::Value>,
-    #[serde(rename = "nativeNotificationsEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub native_notifications_enabled: Option<bool>,
-    #[serde(rename = "nodeAgentSlots")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub node_agent_slots: Option<f64>,
-    #[serde(rename = "nodeProjectsRoot")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub node_projects_root: Option<String>,
-    #[serde(rename = "notificationMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub notification_mode: Option<serde_json::Value>,
-    #[serde(rename = "notificationTemplates")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub notification_templates: Option<Box<PutConfigSettingsRequestRefNotificationTemplatesPresentRef>>,
-    #[serde(rename = "notifyOnCompletion")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub notify_on_completion: Option<bool>,
-    #[serde(rename = "notifyOnError")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub notify_on_error: Option<bool>,
-    #[serde(rename = "notifyOnPullRequests")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub notify_on_pull_requests: Option<bool>,
-    #[serde(rename = "notifyOnQuestion")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub notify_on_question: Option<bool>,
-    #[serde(rename = "notifyOnSubtasks")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub notify_on_subtasks: Option<bool>,
-    #[serde(rename = "notifyOnWaitingOnYou")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub notify_on_waiting_on_you: Option<bool>,
-    #[serde(rename = "notifyOnWorkDone")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub notify_on_work_done: Option<bool>,
-    #[serde(rename = "opencodeBinary")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub opencode_binary: Option<String>,
-    #[serde(rename = "openCodeUpdateToastDismissedVersion")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub open_code_update_toast_dismissed_version: Option<String>,
-    #[serde(rename = "openInAppId")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub open_in_app_id: Option<String>,
-    #[serde(rename = "openLinksInBrowserPanel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub open_links_in_browser_panel: Option<bool>,
-    #[serde(rename = "openTrackerLinksOnBoard")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub open_tracker_links_on_board: Option<bool>,
-    #[serde(rename = "outboundProxySupported")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub outbound_proxy_supported: Option<bool>,
-    #[serde(rename = "outboundProxyUrl")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub outbound_proxy_url: Option<String>,
-    #[serde(rename = "overviewFeatureAvailable")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub overview_feature_available: Option<bool>,
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub padding: Option<f64>,
-    #[serde(rename = "permissionAutoAccept")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub permission_auto_accept: Option<PutConfigSettingsRequestRefPermissionAutoAcceptPresent>,
-    #[serde(rename = "permissionDefaultMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub permission_default_mode: Option<serde_json::Value>,
-    #[serde(rename = "pinnedDirectories")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub pinned_directories: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub projects: Option<Vec<Box<PutConfigSettingsRequestRefProjectsPresentItemRef>>>,
-    #[serde(rename = "promptNavigatorEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub prompt_navigator_enabled: Option<bool>,
-    #[serde(rename = "providerOrder")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub provider_order: Option<Vec<String>>,
-    #[serde(rename = "pwaAppName")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub pwa_app_name: Option<String>,
-    #[serde(rename = "pwaOrientation")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub pwa_orientation: Option<serde_json::Value>,
-    #[serde(rename = "queueModeEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub queue_mode_enabled: Option<bool>,
-    #[serde(rename = "recentAgents")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub recent_agents: Option<Vec<String>>,
-    #[serde(rename = "recentEfforts")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub recent_efforts: Option<Box<PutConfigSettingsRequestRefRecentEffortsPresentRef>>,
-    #[serde(rename = "recentModels")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub recent_models: Option<Vec<Box<PutConfigSettingsRequestRefFavoriteModelsPresentItemRef>>>,
-    #[serde(rename = "referencePreviewCollapseDescription")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub reference_preview_collapse_description: Option<bool>,
-    #[serde(rename = "referencePreviewNewestFirst")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub reference_preview_newest_first: Option<bool>,
-    #[serde(rename = "reportUsage")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub report_usage: Option<bool>,
-    #[serde(rename = "responseStyleCustomInstructions")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub response_style_custom_instructions: Option<String>,
-    #[serde(rename = "responseStyleEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub response_style_enabled: Option<bool>,
-    #[serde(rename = "responseStylePreset")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub response_style_preset: Option<serde_json::Value>,
-    #[serde(rename = "routingFeatureAvailable")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub routing_feature_available: Option<bool>,
-    #[serde(rename = "savePastedImagesAsFiles")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub save_pasted_images_as_files: Option<bool>,
-    #[serde(rename = "securityScopedBookmarks")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub security_scoped_bookmarks: Option<Vec<String>>,
-    #[serde(rename = "selectionApprovalText")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub selection_approval_text: Option<String>,
-    #[serde(rename = "serverUpdateChannel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub server_update_channel: Option<serde_json::Value>,
-    #[serde(rename = "sessionCostAlertsEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_cost_alerts_enabled: Option<bool>,
-    #[serde(rename = "sessionCostCriticalThreshold")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_cost_critical_threshold: Option<f64>,
-    #[serde(rename = "sessionCostWarnThreshold")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_cost_warn_threshold: Option<f64>,
-    #[serde(rename = "sessionDoneHintEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_done_hint_enabled: Option<bool>,
-    #[serde(rename = "sessionGoalChecker")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_goal_checker: Option<serde_json::Value>,
-    #[serde(rename = "sessionGoalDefaultBudget")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_goal_default_budget: Option<f64>,
-    #[serde(rename = "sessionGoalDefaultBudgetEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_goal_default_budget_enabled: Option<bool>,
-    #[serde(rename = "sessionGoalEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_goal_enabled: Option<bool>,
-    #[serde(rename = "sessionGoalMaxAutoTurns")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_goal_max_auto_turns: Option<f64>,
-    #[serde(rename = "sessionRecapEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_recap_enabled: Option<bool>,
-    #[serde(rename = "sessionRetentionAction")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_retention_action: Option<serde_json::Value>,
-    #[serde(rename = "sessionRetentionIncludeInWork")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_retention_include_in_work: Option<bool>,
-    #[serde(rename = "sessionRetentionOnlyArchived")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_retention_only_archived: Option<bool>,
-    #[serde(rename = "sessionReviewOfferEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_review_offer_enabled: Option<bool>,
-    #[serde(rename = "sessionSuggestionEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_suggestion_enabled: Option<bool>,
-    #[serde(rename = "sessionTabsEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_tabs_enabled: Option<bool>,
-    #[serde(rename = "sessionTabsPerWorkspace")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_tabs_per_workspace: Option<bool>,
-    #[serde(rename = "sessionWorkAutoDoneDays")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_work_auto_done_days: Option<f64>,
-    #[serde(rename = "sessionWorkEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_work_enabled: Option<bool>,
-    #[serde(rename = "sessionWorkIncludesPinned")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub session_work_includes_pinned: Option<bool>,
-    #[serde(rename = "shortcutOverrides")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub shortcut_overrides: Option<Box<GetGitBranchesResponseRefDefaultBranchesPresentRef>>,
-    #[serde(rename = "showDeletionDialog")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub show_deletion_dialog: Option<bool>,
-    #[serde(rename = "showOpenCodeUpdateNotifications")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub show_open_code_update_notifications: Option<bool>,
-    #[serde(rename = "showReasoningTraces")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub show_reasoning_traces: Option<bool>,
-    #[serde(rename = "showSplitAssistantMessageActions")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub show_split_assistant_message_actions: Option<bool>,
-    #[serde(rename = "showTextJustificationActivity")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub show_text_justification_activity: Option<bool>,
-    #[serde(rename = "showToolFileIcons")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub show_tool_file_icons: Option<bool>,
-    #[serde(rename = "showTurnChangedFiles")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub show_turn_changed_files: Option<bool>,
-    #[serde(rename = "sidebarDetailedZoneRows")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_detailed_zone_rows: Option<bool>,
-    #[serde(rename = "sidebarEdgePeekEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_edge_peek_enabled: Option<bool>,
-    #[serde(rename = "sidebarGrouping")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_grouping: Option<serde_json::Value>,
-    #[serde(rename = "sidebarHiddenPages")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_hidden_pages: Option<Vec<String>>,
-    #[serde(rename = "sidebarHiddenSections")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_hidden_sections: Option<Vec<String>>,
-    #[serde(rename = "sidebarKeepPinnedInPlace")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_keep_pinned_in_place: Option<bool>,
-    #[serde(rename = "sidebarKeepWorkInPlace")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_keep_work_in_place: Option<bool>,
-    #[serde(rename = "sidebarListSessionGrouping")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_list_session_grouping: Option<serde_json::Value>,
-    #[serde(rename = "sidebarPageOrder")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_page_order: Option<Vec<String>>,
-    #[serde(rename = "sidebarPinLists")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_pin_lists: Option<Vec<Box<PutConfigSettingsRequestRefSidebarPinListsPresentItemRef>>>,
-    #[serde(rename = "sidebarProjectDisplayMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_project_display_mode: Option<serde_json::Value>,
-    #[serde(rename = "sidebarProjectSortOrder")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_project_sort_order: Option<serde_json::Value>,
-    #[serde(rename = "sidebarSections")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_sections: Option<Vec<serde_json::Value>>,
-    #[serde(rename = "sidebarSessionBatchSize")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_session_batch_size: Option<Option<f64>>,
-    #[serde(rename = "sidebarShowChatsSection")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_show_chats_section: Option<bool>,
-    #[serde(rename = "sidebarShowPinnedSection")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_show_pinned_section: Option<bool>,
-    #[serde(rename = "sidebarShowSubagentSessions")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_show_subagent_sessions: Option<bool>,
-    #[serde(rename = "sidebarShowWorkSection")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_show_work_section: Option<bool>,
-    #[serde(rename = "sidebarViewMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_view_mode: Option<serde_json::Value>,
-    #[serde(rename = "sidebarWorktreeNameByBranch")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sidebar_worktree_name_by_branch: Option<bool>,
-    #[serde(rename = "skillCatalogs")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub skill_catalogs: Option<Vec<Box<PutConfigSettingsRequestRefSkillCatalogsPresentItemRef>>>,
-    #[serde(rename = "smallModelOverride")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub small_model_override: Option<String>,
-    #[serde(rename = "smallModelUseDefault")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub small_model_use_default: Option<bool>,
-    #[serde(rename = "smallModelVariant")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub small_model_variant: Option<String>,
-    #[serde(rename = "stickyUserHeader")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub sticky_user_header: Option<bool>,
-    #[serde(rename = "sttCorrectTranscript")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub stt_correct_transcript: Option<bool>,
-    #[serde(rename = "sttEndpointPath")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub stt_endpoint_path: Option<String>,
-    #[serde(rename = "sttKeyProvider")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub stt_key_provider: Option<String>,
-    #[serde(rename = "sttLanguage")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub stt_language: Option<String>,
-    #[serde(rename = "sttLocalModel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub stt_local_model: Option<String>,
-    #[serde(rename = "sttModel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub stt_model: Option<String>,
-    #[serde(rename = "sttPrompt")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub stt_prompt: Option<String>,
-    #[serde(rename = "sttProvider")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub stt_provider: Option<serde_json::Value>,
-    #[serde(rename = "sttServerUrl")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub stt_server_url: Option<String>,
-    #[serde(rename = "summarizeLastMessage")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub summarize_last_message: Option<bool>,
-    #[serde(rename = "summaryLength")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub summary_length: Option<f64>,
-    #[serde(rename = "summaryThreshold")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub summary_threshold: Option<f64>,
-    #[serde(rename = "tableCellWrap")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub table_cell_wrap: Option<bool>,
-    #[serde(rename = "terminalCloseOnExit")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub terminal_close_on_exit: Option<bool>,
-    #[serde(rename = "terminalFontSize")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub terminal_font_size: Option<f64>,
-    #[serde(rename = "terminalLoginShells")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub terminal_login_shells: Option<Vec<PutConfigSettingsRequestRefTerminalLoginShellsPresentItem>>,
-    #[serde(rename = "terminalOpenOnProjectAction")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub terminal_open_on_project_action: Option<bool>,
-    #[serde(rename = "terminalShell")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub terminal_shell: Option<serde_json::Value>,
-    #[serde(rename = "themeId")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub theme_id: Option<String>,
-    #[serde(rename = "themeVariant")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub theme_variant: Option<serde_json::Value>,
-    #[serde(rename = "timeFormatPreference")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub time_format_preference: Option<serde_json::Value>,
-    #[serde(rename = "toolJsonViewMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub tool_json_view_mode: Option<serde_json::Value>,
-    #[serde(rename = "tunnelBootstrapTtlMs")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub tunnel_bootstrap_ttl_ms: Option<Option<f64>>,
-    #[serde(rename = "tunnelHttpsPort")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub tunnel_https_port: Option<f64>,
-    #[serde(rename = "tunnelMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub tunnel_mode: Option<serde_json::Value>,
-    #[serde(rename = "tunnelProvider")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub tunnel_provider: Option<String>,
-    #[serde(rename = "tunnelSessionTtlMs")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub tunnel_session_ttl_ms: Option<f64>,
-    #[serde(rename = "uiFont")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub ui_font: Option<serde_json::Value>,
-    #[serde(rename = "uiFontWeight")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub ui_font_weight: Option<serde_json::Value>,
-    #[serde(rename = "usageCollapsedFamilies")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub usage_collapsed_families: Option<Box<PutConfigSettingsRequestRefRecentEffortsPresentRef>>,
-    #[serde(rename = "usageDisplayMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub usage_display_mode: Option<serde_json::Value>,
-    #[serde(rename = "usageDropdownProviders")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub usage_dropdown_providers: Option<Vec<String>>,
-    #[serde(rename = "usageExpandedFamilies")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub usage_expanded_families: Option<Box<PutConfigSettingsRequestRefRecentEffortsPresentRef>>,
-    #[serde(rename = "usageModelGroups")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub usage_model_groups: Option<Box<PutConfigSettingsRequestRefUsageModelGroupsPresentRef>>,
-    #[serde(rename = "usageResetDisplay")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub usage_reset_display: Option<serde_json::Value>,
-    #[serde(rename = "usageSelectedModels")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub usage_selected_models: Option<Box<PutConfigSettingsRequestRefRecentEffortsPresentRef>>,
-    #[serde(rename = "useGlobalOpenCodeService")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub use_global_open_code_service: Option<bool>,
-    #[serde(rename = "userMessageRenderingMode")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub user_message_rendering_mode: Option<serde_json::Value>,
-    #[serde(rename = "useSystemTheme")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub use_system_theme: Option<bool>,
-    #[serde(rename = "walkthroughModelOverride")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub walkthrough_model_override: Option<String>,
-    #[serde(rename = "walkthroughModelVariant")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub walkthrough_model_variant: Option<String>,
-    #[serde(rename = "weekStartPreference")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub week_start_preference: Option<serde_json::Value>,
-    #[serde(rename = "wideChatLayoutEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub wide_chat_layout_enabled: Option<bool>,
-    #[serde(rename = "workStatusHiddenSections")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub work_status_hidden_sections: Option<Vec<String>>,
-    #[serde(rename = "workStatusHiddenSectionsExplicit")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub work_status_hidden_sections_explicit: Option<bool>,
-    #[serde(rename = "workStatusPanelEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub work_status_panel_enabled: Option<bool>,
-    #[serde(rename = "workStatusSectionOrder")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub work_status_section_order: Option<Vec<serde_json::Value>>,
-    #[serde(rename = "workStatusSectionOrderExplicit")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub work_status_section_order_explicit: Option<bool>,
-    #[serde(rename = "worktreeArchiveOnDoneEnabled")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub worktree_archive_on_done_enabled: Option<bool>,
-    #[serde(rename = "zenModel")]
-    #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub zen_model: Option<String>,
-}
-
-pub type PutConfigSettingsRequest = Box<PutConfigSettingsRequestRef>;
+pub type PutConfigSettingsRequest = serde_json::Value;
 
 pub type PutConfigSkillSwitchResponse = serde_json::Value;
 
@@ -5051,6 +4279,21 @@ pub struct PutConfigSkillsNameFilesFilePathRequest {
 pub type PutEnvironmentProjectsProjectIdResponse = serde_json::Value;
 
 pub type PutProjectsProjectIdConfigResponse = serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum PutProjectsProjectIdConfigRequestDraftStartersPresentItemRefType {
+    #[serde(rename = "command")]
+    Command,
+    #[serde(rename = "skill")]
+    Skill,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct PutProjectsProjectIdConfigRequestDraftStartersPresentItemRef {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub type_: PutProjectsProjectIdConfigRequestDraftStartersPresentItemRefType,
+}
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum PutProjectsProjectIdConfigRequestProjectActionsPresentItemRefPlatformsPresentItem {
@@ -5094,7 +4337,7 @@ pub struct PutProjectsProjectIdConfigRequest {
     pub create_worktree_command: Option<String>,
     #[serde(rename = "draftStarters")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub draft_starters: Option<Vec<Box<PutConfigSettingsRequestRefDraftStartersPresentItemRef>>>,
+    pub draft_starters: Option<Vec<Box<PutProjectsProjectIdConfigRequestDraftStartersPresentItemRef>>>,
     #[serde(rename = "hiddenSharedActionIds")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub hidden_shared_action_ids: Option<Vec<String>>,
@@ -5132,7 +4375,7 @@ pub type PutProjectsProjectIdConfigSharedResponse = serde_json::Value;
 pub struct PutProjectsProjectIdConfigSharedRequest {
     #[serde(rename = "draftStarters")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
-    pub draft_starters: Option<Vec<Box<PutConfigSettingsRequestRefDraftStartersPresentItemRef>>>,
+    pub draft_starters: Option<Vec<Box<PutProjectsProjectIdConfigRequestDraftStartersPresentItemRef>>>,
     #[serde(rename = "plansDir")]
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     pub plans_dir: Option<Option<String>>,
@@ -5190,7 +4433,7 @@ pub struct PutSessionDraftsIdRequest {
 
 pub type PutStepConfigSettingsResponse = Box<GetConfigSettingsResponseRef>;
 
-pub type PutStepConfigSettingsRequest = Box<PutConfigSettingsRequestRef>;
+pub type PutStepConfigSettingsRequest = serde_json::Value;
 
 impl Client {
     pub fn delete_config_agents_name(&self, params: [&str; 1], query: &Query, body: Option<&DeleteConfigAgentsNameRequest>) -> Result<DeleteConfigAgentsNameResponse, Error> {
@@ -5238,6 +4481,21 @@ impl Client {
         self.json("GET", &path, None)
     }
 
+    pub fn get_client_auth_clients(&self, query: &Query) -> Result<GetClientAuthClientsResponse, Error> {
+        let path = route_path("/api/client-auth/clients", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
+    pub fn get_client_auth_pairing_sessions(&self, query: &Query) -> Result<GetClientAuthPairingSessionsResponse, Error> {
+        let path = route_path("/api/client-auth/pairing/sessions", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
+    pub fn get_client_auth_pairing_transports(&self, query: &Query) -> Result<GetClientAuthPairingTransportsResponse, Error> {
+        let path = route_path("/api/client-auth/pairing/transports", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
     pub fn get_config_agents_name(&self, params: [&str; 1], query: &Query) -> Result<GetConfigAgentsNameResponse, Error> {
         let path = route_path("/api/config/agents/:name", &[("name", params[0])], query)?;
         self.json("GET", &path, None)
@@ -5278,13 +4536,28 @@ impl Client {
         self.json("GET", &path, None)
     }
 
+    pub fn get_config_mcp_apps(&self, query: &Query) -> Result<GetConfigMcpAppsResponse, Error> {
+        let path = route_path("/api/config/mcp-apps", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
     pub fn get_config_plugins(&self, query: &Query) -> Result<GetConfigPluginsResponse, Error> {
         let path = route_path("/api/config/plugins", &[], query)?;
         self.json("GET", &path, None)
     }
 
+    pub fn get_config_provider_account_switch_provider_id(&self, params: [&str; 1], query: &Query) -> Result<GetConfigProviderAccountSwitchProviderIdResponse, Error> {
+        let path = route_path("/api/config/provider-account-switch/:providerId", &[("providerId", params[0])], query)?;
+        self.json("GET", &path, None)
+    }
+
     pub fn get_config_settings(&self, query: &Query) -> Result<GetConfigSettingsResponse, Error> {
         let path = route_path("/api/config/settings", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
+    pub fn get_config_skill_mcp(&self, query: &Query) -> Result<GetConfigSkillMcpResponse, Error> {
+        let path = route_path("/api/config/skill-mcp", &[], query)?;
         self.json("GET", &path, None)
     }
 
@@ -5378,14 +4651,14 @@ impl Client {
         self.bytes(&path)
     }
 
-    pub fn get_fs_raw(&self, query: &Query) -> Result<GetFsRawResponse, Error> {
-        let path = route_path("/api/fs/raw", &[], query)?;
-        self.json("GET", &path, None)
-    }
-
     pub fn get_fs_read(&self, query: &Query) -> Result<GetFsReadResponse, Error> {
         let path = route_path("/api/fs/read", &[], query)?;
         self.text(&path)
+    }
+
+    pub fn get_fs_reveal(&self, query: &Query) -> Result<GetFsRevealResponse, Error> {
+        let path = route_path("/api/fs/reveal", &[], query)?;
+        self.json("GET", &path, None)
     }
 
     pub fn get_fs_search(&self, query: &Query) -> Result<GetFsSearchResponse, Error> {
@@ -5513,9 +4786,19 @@ impl Client {
         self.json("GET", &path, None)
     }
 
+    pub fn get_model_default(&self, query: &Query) -> Result<GetModelDefaultResponse, Error> {
+        let path = route_path("/api/model/default", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
     pub fn get_notifications_channels(&self, query: &Query) -> Result<GetNotificationsChannelsResponse, Error> {
         let path = route_path("/api/notifications/channels", &[], query)?;
         self.text(&path)
+    }
+
+    pub fn get_openchamber_account_status(&self, query: &Query) -> Result<GetOpenchamberAccountStatusResponse, Error> {
+        let path = route_path("/api/openchamber-account/status", &[], query)?;
+        self.json("GET", &path, None)
     }
 
     pub fn get_openchamber_enterprise_policy(&self, query: &Query) -> Result<GetOpenchamberEnterprisePolicyResponse, Error> {
@@ -5538,8 +4821,28 @@ impl Client {
         self.json("GET", &path, None)
     }
 
+    pub fn get_openchamber_node_account_consent(&self, query: &Query) -> Result<GetOpenchamberNodeAccountConsentResponse, Error> {
+        let path = route_path("/api/openchamber/node/account-consent", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
+    pub fn get_openchamber_node_status(&self, query: &Query) -> Result<GetOpenchamberNodeStatusResponse, Error> {
+        let path = route_path("/api/openchamber/node/status", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
+    pub fn get_openchamber_nodes(&self, query: &Query) -> Result<GetOpenchamberNodesResponse, Error> {
+        let path = route_path("/api/openchamber/nodes", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
     pub fn get_openchamber_received_pages(&self, query: &Query) -> Result<GetOpenchamberReceivedPagesResponse, Error> {
         let path = route_path("/api/openchamber/received-pages", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
+    pub fn get_openchamber_relay_status(&self, query: &Query) -> Result<GetOpenchamberRelayStatusResponse, Error> {
+        let path = route_path("/api/openchamber/relay/status", &[], query)?;
         self.json("GET", &path, None)
     }
 
@@ -5633,6 +4936,11 @@ impl Client {
         self.json("GET", &path, None)
     }
 
+    pub fn get_quota_accounts_readable(&self, query: &Query) -> Result<GetQuotaAccountsReadableResponse, Error> {
+        let path = route_path("/api/quota/accounts/readable", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
     pub fn get_quota_credentials_provider_id(&self, params: [&str; 1], query: &Query) -> Result<GetQuotaCredentialsProviderIdResponse, Error> {
         let path = route_path("/api/quota/credentials/:providerId", &[("providerId", params[0])], query)?;
         self.json("GET", &path, None)
@@ -5705,6 +5013,11 @@ impl Client {
 
     pub fn get_source_control_binding(&self, query: &Query) -> Result<GetSourceControlBindingResponse, Error> {
         let path = route_path("/api/source-control/binding", &[], query)?;
+        self.json("GET", &path, None)
+    }
+
+    pub fn get_source_control_github_auth(&self, query: &Query) -> Result<GetSourceControlGithubAuthResponse, Error> {
+        let path = route_path("/api/source-control/github/auth", &[], query)?;
         self.json("GET", &path, None)
     }
 
@@ -6130,8 +5443,11 @@ pub(super) const REPLAY_ROUTES: &[&str] = &[
     "GET /api/config/disabled-agents",
     "GET /api/config/external-opencode-plugin",
     "GET /api/config/mcp",
+    "GET /api/config/mcp-apps",
     "GET /api/config/plugins",
     "GET /api/config/settings",
+    "GET /api/config/skill-mcp",
+    "GET /api/config/skills",
     "GET /api/config/skills/:name",
     "GET /api/config/skills/:name/files/*filePath",
     "GET /api/config/skills/catalog",
@@ -6144,7 +5460,7 @@ pub(super) const REPLAY_ROUTES: &[&str] = &[
     "GET /api/fs/find-in-files",
     "GET /api/fs/git-dirs",
     "GET /api/fs/home",
-    "GET /api/fs/raw",
+    "GET /api/fs/reveal",
     "GET /api/fs/search",
     "GET /api/fs/stat",
     "GET /api/git/branch-base",
@@ -6170,10 +5486,15 @@ pub(super) const REPLAY_ROUTES: &[&str] = &[
     "GET /api/magic-prompts",
     "GET /api/message-queue",
     "GET /api/model",
+    "GET /api/model/default",
     "GET /api/openchamber/enterprise-policy",
     "GET /api/openchamber/message-search",
     "GET /api/openchamber/models-metadata",
+    "GET /api/openchamber/node/account-consent",
+    "GET /api/openchamber/node/status",
+    "GET /api/openchamber/nodes",
     "GET /api/openchamber/received-pages",
+    "GET /api/openchamber/relay/status",
     "GET /api/openchamber/render/later",
     "GET /api/openchamber/session-index/children",
     "GET /api/openchamber/share-pages/waiting",
@@ -6189,6 +5510,7 @@ pub(super) const REPLAY_ROUTES: &[&str] = &[
     "GET /api/provider/:providerId/source",
     "GET /api/provider/disabled",
     "GET /api/quota/:providerId",
+    "GET /api/quota/accounts/readable",
     "GET /api/quota/credentials/:providerId",
     "GET /api/quota/extensions",
     "GET /api/quota/providers",
@@ -6203,6 +5525,7 @@ pub(super) const REPLAY_ROUTES: &[&str] = &[
     "GET /api/small-model",
     "GET /api/source-control",
     "GET /api/source-control/binding",
+    "GET /api/source-control/github/auth",
     "GET /api/source-control/instances",
     "GET /api/source-control/providers",
     "GET /api/terminal/sessions",
@@ -6229,14 +5552,22 @@ pub(super) const REPLAY_ROUTES: &[&str] = &[
     "POST /api/fs/preview",
     "POST /api/fs/rename",
     "POST /api/fs/write",
+    "POST /api/git/apply-hunk",
     "POST /api/git/branch-push-status",
+    "POST /api/git/branches",
+    "POST /api/git/checkout",
+    "POST /api/git/commit",
     "POST /api/git/diffs",
     "POST /api/git/integrate/:action",
     "POST /api/git/project-worktrees",
     "POST /api/git/projects",
+    "POST /api/git/revert",
+    "POST /api/git/stage",
+    "POST /api/git/stash",
     "POST /api/git/stash/apply",
     "POST /api/git/stash/pop",
     "POST /api/git/stashes/file-counts",
+    "POST /api/git/unstage",
     "POST /api/guests",
     "POST /api/integration",
     "POST /api/message-queue/sessions/:sessionId/items",
@@ -6279,8 +5610,11 @@ pub(super) fn replay_response(route: &str, wire: serde_json::Value) -> Option<se
         "GET /api/config/disabled-agents" => round_trip::<GetConfigDisabledAgentsResponse>(wire),
         "GET /api/config/external-opencode-plugin" => round_trip::<GetConfigExternalOpencodePluginResponse>(wire),
         "GET /api/config/mcp" => round_trip::<GetConfigMcpResponse>(wire),
+        "GET /api/config/mcp-apps" => round_trip::<GetConfigMcpAppsResponse>(wire),
         "GET /api/config/plugins" => round_trip::<GetConfigPluginsResponse>(wire),
         "GET /api/config/settings" => round_trip::<GetConfigSettingsResponse>(wire),
+        "GET /api/config/skill-mcp" => round_trip::<GetConfigSkillMcpResponse>(wire),
+        "GET /api/config/skills" => round_trip::<GetConfigSkillsResponse>(wire),
         "GET /api/config/skills/:name" => round_trip::<GetConfigSkillsNameResponse>(wire),
         "GET /api/config/skills/:name/files/*filePath" => round_trip::<GetConfigSkillsNameFilesFilePathResponse>(wire),
         "GET /api/config/skills/catalog" => round_trip::<GetConfigSkillsCatalogResponse>(wire),
@@ -6293,7 +5627,7 @@ pub(super) fn replay_response(route: &str, wire: serde_json::Value) -> Option<se
         "GET /api/fs/find-in-files" => round_trip::<GetFsFindInFilesResponse>(wire),
         "GET /api/fs/git-dirs" => round_trip::<GetFsGitDirsResponse>(wire),
         "GET /api/fs/home" => round_trip::<GetFsHomeResponse>(wire),
-        "GET /api/fs/raw" => round_trip::<GetFsRawResponse>(wire),
+        "GET /api/fs/reveal" => round_trip::<GetFsRevealResponse>(wire),
         "GET /api/fs/search" => round_trip::<GetFsSearchResponse>(wire),
         "GET /api/fs/stat" => round_trip::<GetFsStatResponse>(wire),
         "GET /api/git/branch-base" => round_trip::<GetGitBranchBaseResponse>(wire),
@@ -6319,10 +5653,15 @@ pub(super) fn replay_response(route: &str, wire: serde_json::Value) -> Option<se
         "GET /api/magic-prompts" => round_trip::<GetMagicPromptsResponse>(wire),
         "GET /api/message-queue" => round_trip::<GetMessageQueueResponse>(wire),
         "GET /api/model" => round_trip::<GetModelResponse>(wire),
+        "GET /api/model/default" => round_trip::<GetModelDefaultResponse>(wire),
         "GET /api/openchamber/enterprise-policy" => round_trip::<GetOpenchamberEnterprisePolicyResponse>(wire),
         "GET /api/openchamber/message-search" => round_trip::<GetOpenchamberMessageSearchResponse>(wire),
         "GET /api/openchamber/models-metadata" => round_trip::<GetOpenchamberModelsMetadataResponse>(wire),
+        "GET /api/openchamber/node/account-consent" => round_trip::<GetOpenchamberNodeAccountConsentResponse>(wire),
+        "GET /api/openchamber/node/status" => round_trip::<GetOpenchamberNodeStatusResponse>(wire),
+        "GET /api/openchamber/nodes" => round_trip::<GetOpenchamberNodesResponse>(wire),
         "GET /api/openchamber/received-pages" => round_trip::<GetOpenchamberReceivedPagesResponse>(wire),
+        "GET /api/openchamber/relay/status" => round_trip::<GetOpenchamberRelayStatusResponse>(wire),
         "GET /api/openchamber/render/later" => round_trip::<GetOpenchamberRenderLaterResponse>(wire),
         "GET /api/openchamber/session-index/children" => round_trip::<GetOpenchamberSessionIndexChildrenResponse>(wire),
         "GET /api/openchamber/share-pages/waiting" => round_trip::<GetOpenchamberSharePagesWaitingResponse>(wire),
@@ -6338,6 +5677,7 @@ pub(super) fn replay_response(route: &str, wire: serde_json::Value) -> Option<se
         "GET /api/provider/:providerId/source" => round_trip::<GetProviderProviderIdSourceResponse>(wire),
         "GET /api/provider/disabled" => round_trip::<GetProviderDisabledResponse>(wire),
         "GET /api/quota/:providerId" => round_trip::<GetQuotaProviderIdResponse>(wire),
+        "GET /api/quota/accounts/readable" => round_trip::<GetQuotaAccountsReadableResponse>(wire),
         "GET /api/quota/credentials/:providerId" => round_trip::<GetQuotaCredentialsProviderIdResponse>(wire),
         "GET /api/quota/extensions" => round_trip::<GetQuotaExtensionsResponse>(wire),
         "GET /api/quota/providers" => round_trip::<GetQuotaProvidersResponse>(wire),
@@ -6352,6 +5692,7 @@ pub(super) fn replay_response(route: &str, wire: serde_json::Value) -> Option<se
         "GET /api/small-model" => round_trip::<GetSmallModelResponse>(wire),
         "GET /api/source-control" => round_trip::<GetSourceControlResponse>(wire),
         "GET /api/source-control/binding" => round_trip::<GetSourceControlBindingResponse>(wire),
+        "GET /api/source-control/github/auth" => round_trip::<GetSourceControlGithubAuthResponse>(wire),
         "GET /api/source-control/instances" => round_trip::<GetSourceControlInstancesResponse>(wire),
         "GET /api/source-control/providers" => round_trip::<GetSourceControlProvidersResponse>(wire),
         "GET /api/terminal/sessions" => round_trip::<GetTerminalSessionsResponse>(wire),
@@ -6378,14 +5719,22 @@ pub(super) fn replay_response(route: &str, wire: serde_json::Value) -> Option<se
         "POST /api/fs/preview" => round_trip::<PostFsPreviewResponse>(wire),
         "POST /api/fs/rename" => round_trip::<PostFsRenameResponse>(wire),
         "POST /api/fs/write" => round_trip::<PostFsWriteResponse>(wire),
+        "POST /api/git/apply-hunk" => round_trip::<PostGitApplyHunkResponse>(wire),
         "POST /api/git/branch-push-status" => round_trip::<PostGitBranchPushStatusResponse>(wire),
+        "POST /api/git/branches" => round_trip::<PostGitBranchesResponse>(wire),
+        "POST /api/git/checkout" => round_trip::<PostGitCheckoutResponse>(wire),
+        "POST /api/git/commit" => round_trip::<PostGitCommitResponse>(wire),
         "POST /api/git/diffs" => round_trip::<PostGitDiffsResponse>(wire),
         "POST /api/git/integrate/:action" => round_trip::<PostGitIntegrateResponse>(wire),
         "POST /api/git/project-worktrees" => round_trip::<PostGitProjectWorktreesResponse>(wire),
         "POST /api/git/projects" => round_trip::<PostGitProjectsResponse>(wire),
+        "POST /api/git/revert" => round_trip::<PostGitRevertResponse>(wire),
+        "POST /api/git/stage" => round_trip::<PostGitStageResponse>(wire),
+        "POST /api/git/stash" => round_trip::<PostGitStashResponse>(wire),
         "POST /api/git/stash/apply" => round_trip::<PostGitStashApplyResponse>(wire),
         "POST /api/git/stash/pop" => round_trip::<PostGitStashPopResponse>(wire),
         "POST /api/git/stashes/file-counts" => round_trip::<PostGitStashesFileCountsResponse>(wire),
+        "POST /api/git/unstage" => round_trip::<PostGitUnstageResponse>(wire),
         "POST /api/guests" => round_trip::<PostGuestsResponse>(wire),
         "POST /api/integration" => round_trip::<PostIntegrationResponse>(wire),
         "POST /api/message-queue/sessions/:sessionId/items" => round_trip::<PostMessageQueueSessionsSessionIdItemsResponse>(wire),

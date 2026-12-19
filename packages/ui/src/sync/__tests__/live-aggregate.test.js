@@ -75,6 +75,12 @@ describe('live aggregate', () => {
     const sessions = aggregateLiveSessions(states)
     expect(sessions.map((item) => `${item.id}:${item.title}`)).toEqual(['ses-1:new', 'ses-2:ses-2-title'])
     expect(findLiveSession(states, 'ses-1')?.title).toBe('new')
+    expect(findLiveSession([...states].reverse(), 'ses-1')?.title).toBe('new')
+    const replacement = session('ses-1', '/a', 25, { title: 'tie' })
+    const last = { session: [replacement], session_status: {} }
+    expect(findLiveSession([...states, last], 'ses-1')).toBe(replacement)
+    last.session = []
+    expect(findLiveSession([...states, last], 'ses-1')?.title).toBe('new')
   })
 
   it('prefers busy/retry statuses over stale idle snapshots', () => {

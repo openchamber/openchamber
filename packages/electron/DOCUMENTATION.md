@@ -20,11 +20,81 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 - Main and SSH settings mutations share `settings-writer.mjs`. It holds the server's `settings.json.lock` during the read, mutation and atomic replacement. Main's queue preserves submission order and stays usable after a rejection. Only a missing file counts as empty: other read failures are retried for a few seconds and then reject the write, preserving settings the shell does not own, including the project list (#7454). Display reads may fall back to defaults because they write nothing. Saving the local server port and splash colours only logs a failure; a damaged settings file cannot stop the app from opening. Existing directory permissions and ACLs survive.
 - The saved machines a window can switch to (direct, relay and SSH, with their tokens, request headers and SSH settings) live in the machines registry, `<dataDir>/nodes`, read through `desktop-machines.mjs` and `@openchamber/web/server/lib/nodes/windows.js`; `settings.json` keeps only `desktopDefaultHostId`, `desktopInitialHostChoiceCompleted` and the local token. At start, before the local server, `desktopHosts` and `desktopSshInstances` from `settings.json` are imported once and never written again, so an older build after a downgrade still finds its list. Every write of the list asks the local server to link the machines that have no hub half yet (`nodes/DOCUMENTATION.md`, *Saved windows and linking*). The hub reaches an SSH machine through the shell's own forward: `desktopSshForward` (embedded server) or `sshForward.open` (server service) answers the local port of a forward that is already up and never connects an instance itself. Dropping the last window of a machine that has a hub half asks the local server to remove the machine, so removal anywhere removes both halves.
 - Theme intent takes precedence over the last resolved variant. System mode continues following the OS. Desktop-scoped preferences override base preferences, which override legacy settings. Stored splash colours are validated again when read because they enter a trusted page's CSS, including values persisted before validation existed.
-- Splash defaults match the web loading page and the native frame uses the opening theme's background, so startup does not flash a different appearance. Persisted nested splash colours retain the legacy flat-key fallback.
+- Splash defaults match the web loading page. On macOS the splash document paints its own opaque background over the native effect. Other opaque windows use the opening theme's background for the native frame too. Persisted nested splash colours retain the legacy flat-key fallback.
 - The backend's working directory represents a workspace. Using Electron userData makes managed OpenCode appear to have an empty, separate workspace.
 - Compile-cache failure cannot prevent startup. Cache pruning is confined to the known userData cache root and proceeds only when Node's active directory is its direct child. The cache environment never leaks into user tools. Cache flushing runs off the startup path because it writes synchronously.
 
 ### Windows and navigation
+
+#### Why Acrylic is separate from transparent windows
+
+Windows 11 22H2 (build 22621) introduced the system backdrop material.
+Only windows created with that material get the preload capability to clear
+their workspace. DWM owns the effect; Electron's `transparent` option and
+the Linux theme alpha path must stay off on Windows.
+
+When the focused chat covers at least half the window, two non-activating
+`BaseWindow`s sit behind it: Acrylic at the back and an opaque rectangle
+inside the chat bounds. This cuts DWM blending when the transcript scrolls.
+Neither window runs a renderer. Keep the chat, popovers and input together
+in the original window. Reset its transparent background after removing
+the material: Electron otherwise paints an opaque canvas over the blur.
+
+Use the ordinary material while moving or resizing, when unfocused, in
+fullscreen, on top, or without a reliable opaque chat rectangle. A theme
+can make the chat transparent, and a detached context window has no chat.
+The extra layers cost more when the sidebar itself scrolls. Listen once
+on the opposite surface and switch back when the chat next scrolls.
+Check the actual desktop over a patterned background when measuring:
+`capturePage` alone cannot show whether DWM is still drawing Acrylic.
+
+#### Why macOS appearance belongs to each window
+
+Only the splash may override Electron's process theme. Restore `system`
+when the UI takes over: changing `nativeTheme.themeSource` for a second
+instance also changes `prefers-color-scheme` in every system-following
+window. Set the AppKit appearance on the owner and its backdrop together,
+including panels created later. Only the main window saves splash colours.
+
+#### Why the macOS backdrop uses one shared panel
+
+WindowServer still blurs the entire window behind an opaque chat, even with
+a cutout mask. Put strip-sized effect views in a single non-interactive
+child panel with the owner's frame and level. AppKit samples one continuous
+backdrop across those views while leaving the card interiors uncovered.
+The isolated preload reports only settled, opaque card bounds. Main checks the
+top frame, origin, viewport and zoom before computing disjoint strips. A stale
+layout, a transition, fullscreen or an unavailable addon uses Electron's
+full-window effect. AppKit moves the panel with its owner. It must never
+take focus, appear in the window menu, or outlive its owner.
+
+Keep that panel attached until the owner closes. An empty layout clears
+the effect views while Electron covers the transition. Recreating or
+reordering the panel on theme and sidebar changes makes window switchers
+discover it as a new window. Resize it to the owner's current frame before
+installing the next set of strips.
+
+When enabling transparency after an opaque launch, match the backing
+alpha of an Electron window created with vibrancy (0.001). Changing the
+renderer background alone leaves an opaque NSWindow between the UI and
+the child panel. Compare the composited sidebar after a live toggle with
+a launch with transparency already on. `capturePage` reports the same
+renderer pixels even when the panel is completely hidden.
+
+Separate panels leave visible seams at the sidebar and rail even when each
+has the owner's frame. Overlapping their blur regions darkens the overlap on
+light desktops. Verify with a display crop of the composited window over
+contrasting stripes at several positions and over solid white. Capturing
+individual windows or filtering the capture by application can replace the
+desktop with a flat tint and hide the defect.
+
+The preload observes card sizes, slot visibility and the end of opacity
+transitions. A detached center card can fade in without resizing. Never
+observe the whole workspace subtree: scrolling, streaming and terminal output
+do not change the backdrop. Compute gaps in native points and round opaque
+bounds inward, leaving the top and bottom corner radii over live blur.
+
+#### Window lifecycle
 
 - Main and mini-chat windows run sandboxed with context isolation and Node integration disabled; their preload (`preload.cjs`) is CommonJS because a sandboxed preload cannot be an ES module, and it may require only what a sandboxed preload gets (`contextBridge`, `ipcRenderer`, `webUtils` and the reduced `process`: `argv`, `platform`, `arch`). An unsandboxed preload boots a whole Node environment in the window (module loader, `fs`, `net`, streams): measured on the 5,652-session stand, sandboxing it took 3.6 MB off the idle V8 heap, about 15 MB off the window's footprint and about 2 M characters of script text (three alternating pairs). Browser-panel pages have a separate sandboxed CommonJS preload that exposes nothing to the page.
 - Native macOS control positions change together with the header and mini-chat titlebar geometry in the shared UI. The plain hidden titlebar avoids the extra inset of `hiddenInset`; accepting the first mouse event lets a background window's controls work on the first click.
@@ -53,6 +123,7 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 - Main enforces per-command local-sender gates even though the desktop IPC bridge and shell identity are exposed to remote app pages. Remote-safe commands carry only their permitted window and host-switching capabilities. Filesystem, process, dialog, clipboard selection, local runtime identity, and tunnel-listener capabilities stay local-only.
 - Main and preload agree on the exact local and development HMR origins. Local home paths reveal usernames and are irrelevant to remote workspaces. A remote host switcher may read the local server's origin, but local credentials and machine information remain behind their separate gates.
 - Packaged runtime values are returned only to an app window's top frame through checked IPC. Scheme requests cannot identify the requesting frame, so shared scheme responses contain no credentials. Relative runtime API requests fail closed because the scheme cannot determine the owning window or host.
+- Only windows using the default runtime can inherit its credentials. A resolved null or empty client token means the window has no token, including when Mini Chat opens from it.
 - Empty startup headers remain unexposed until resolved: contextBridge globals are read-only and would otherwise block the real headers. Boot outcomes stay writable through the main-world initialization script so later host navigation can refresh them. Safe-start state is read synchronously before application scripts restore a crashing layout, and the splash never consumes it.
 - Persisted desktop identity deduplicates re-authentication on remote servers. Remote connections use the ordinary desktop client kind; only this machine's embedded server, including its own LAN interfaces on the listening port, receives desktop-local privileges. Display metadata never determines authorization.
 - One install holds one client token per server, shared by all its windows. When a window unlocks and stores the new token (`desktop_hosts_set` with `renewedClientTokenServer`, `client-token-sharing.mjs`), main sends it to the app's other windows (`openchamber:client-token-renewed`), and each adopts it only for the server it is on: a window can switch servers in the renderer without main knowing, and app windows can already read every saved token. Other hosts writes never share a token, because their list may hold a revoked one. Remote-served pages never receive it.
@@ -68,6 +139,7 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 ### Browser panel
 
 - User, agent, and isolated-space pages use separate sessions from the app. A view without an approved partition would share app cookies. Session membership, checked in main, proves a guessed web contents id belongs to a panel view before capture or debugger access. Partition matching is exact, including complete validation of space partition names.
+- The fixed-viewport capture path uses Chromium's visual viewport and measures the returned JPEG in pixels. The viewport clip is in CSS pixels, so its dimensions alone would be wrong on a scaled display. Fill mode keeps Electron's regular capture path and its existing fallback.
 - Open-web panel sessions deny device and location permissions at both check and request stages, including device pickers. Electron's default grant would expose devices without user consent. Denial is intentional until a consent flow exists.
 - Session cookies receive an expiry before quit because Electron otherwise discards logins that rely on them. Host-only cookies remain host-only, and an individual rewrite failure leaves that cookie unchanged.
 - Sign-in popups retain their opener so they can post results back. Converting them to panel tabs or loading them in place loses that relationship. The exception is a GET popup a page opens while an agent's input action (click, hover, typing, a dialog answer) runs on it or within 5 seconds after: it becomes a background tab owned by the acting session, because the agent cannot see, drive or close a native window. That tab keeps the sign-ins of the page that opened it: a popup from the user's tab stays in the user's profile, so a report behind the user's login opens signed in. The user's own key, mouse or touch press on the page ends that window, so a sign-in the user starts right after an agent action keeps its opener. POST navigation stays in place when creating a tab would turn it into a GET. Popups belong to their panel window, do not count as remaining app windows, and cannot recursively open further windows.
@@ -80,7 +152,8 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 - Only shell-staged upload files enter a page. Each file has its own folder and a single-segment filename so duplicate names survive and paths cannot escape staging. Files remain for a day because a form can read them later; age-based cleanup preserves files another app instance still uses.
 - Favicons are fetched with the page's own session and returned as bounded data URLs. This preserves login cookies and avoids third-party requests from the app origin. Space views receive no shell-fetched favicon because that request could reach the user's resources on the space's behalf.
 - A space's session exists only in memory and receives its blocking proxy before any view or tunnel port reaches the renderer. Only its own tunnel ports bypass that proxy. Proxy writes are serialized; closing a tunnel removes its port, and closing its window tears down its listeners. Space popups stay in place to prevent escape into the user's session.
-- A panel page's HTTP authentication challenge (Basic, Digest) goes to the window that shows the page, which asks for a username and password over the page (`browser-panel-challenges.mjs`, which also answers panel certificate errors). Electron has no prompt of its own and cancels a challenge nobody answers, so without this the page shows the server's error body. Only that window can answer; a cancel or no answer leaves Chromium's default, the error body. Proxy challenges, app windows and panel popups without a host window keep the default cancel. Credentials go straight to Chromium, which keeps them for the session as a browser does; main never logs or stores them. Requests of one page that hit the same challenge share one answer.
+- A panel page's HTTP authentication challenge (Basic, Digest) goes to the window that shows the page, which asks for a username and password over the page (`browser-panel-challenges.mjs`). Electron has no prompt of its own and cancels a challenge nobody answers, so without this the page shows the server's error body. Only that window can answer; a cancel or no answer leaves Chromium's default, the error body. Proxy challenges, app windows and panel popups without a host window keep the default cancel. Credentials go straight to Chromium, which keeps them for the session as a browser does; main never logs or stores them. Requests of one page that hit the same challenge share one answer.
+- The panel still allows an untrusted issuer on loopback HTTPS pages. Other certificate exceptions apply only to main-frame HTTPS loads on IPv4 or IPv6 addresses, and only for an untrusted issuer, host mismatch, or invalid date. DNS names, including local names, get no Trust option. Electron does not report whether a name enforces HSTS; HSTS does not apply to IP addresses (RFC 6797 section 8.1.1). Only the local app window that shows the prompt can answer. Trust continues the original load, so a form submission does not need to be replayed. The exception stays in memory, keyed by Electron session, host, port and the SHA-256 leaf fingerprint shown in the prompt. The agent shares this trust when it shares the user's browser session for logins. Chromium reports one error, so proceeding can also accept other problems with the same certificate. Cancel, a replaced or stopped load, and tab teardown deny the pending challenge. The app's own windows keep their existing certificate handling.
 - Clear Cache removes HTTP cache only. Site storage contains device settings, pins, and login cookies that cannot be recovered elsewhere. Browser-panel clearing is scoped to its validated partition and never clears app storage.
 
 ### Shutdown, updates, and SSH
@@ -88,7 +161,7 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 - Every exit path flushes renderer caches, session cookies, and Chromium storage before `app.exit()`, which skips unload handlers. Signals use the same backend teardown as confirmed quit so managed children are not orphaned.
 - A main window that used to hide on Close releases its renderer after a bounded storage flush. The app and server stay available to activation and notifications. A direct remote runtime keeps a native notification stream across window recreation. A private-relay window hides on Close so its renderer can keep the tunnel connected. Mini chats retain their own close lifecycle, and detached context windows close with their owner.
 - The tray and Dock keep their latest renderer snapshot while no main window is present. Native notifications continue independently. The snapshot refreshes when the main window returns.
-- The in-process server gets its bounded stop before the detached OpenCode killer is considered. It owns terminals and other services too; external OpenCode remains externally owned. Update installation bounds all cleanup, including SSH, while preserving the backend's own grace period.
+- The in-process server gets its bounded stop before the detached OpenCode killer is considered. It owns terminals and other services too; external OpenCode remains externally owned. The killer signals the managed OpenCode's process group or tree by its process id and leaves whatever holds its port alone. Update installation bounds all cleanup, including SSH, while preserving the backend's own grace period.
 - One pending update installation owns exit until handoff or failure. Duplicate restart clicks join it. Quit/install flags are set only after backend shutdown succeeds, so closing a window cannot bypass unfinished installation. The IPC result remains pending until quit or an installer error; failure after shutdown relaunches the current version because the embedded server cannot restart in place.
 - The installer error grace period starts after cleanup. Linux package installation detaches the updater error listener because an unrelated check failure during an administrator prompt must not relaunch beneath the running install. Ordinary relaunch defers until its IPC reply can flush; the dev launcher owns dev relaunches and keeps HMR alive.
 - Checks preserve downloaded state for the same version and preserve pending state on feed failure. Only authoritative no-update clears it. The pending record is assigned before fetching notes because download completion can arrive during that await. Cached download completion is authoritative even without an event; an older download never marks a newer record ready.
@@ -108,6 +181,31 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 - Unpackaged Dock branch badges take precedence over unread counts so worktree copies remain distinguishable. The window's development tape ignores pointer input and is reapplied on document readiness because inserted CSS lasts only until reload.
 
 ## Decisions
+
+### Why macOS uses vibrancy rather than window transparency
+
+`desktopWindowTransparency` belongs to the local shell and defaults to on.
+The early window reads it before choosing a material. Keep platform support
+separate from the preference so an opaque window can enable blur in place.
+After a successful write, every workspace drops its old geometry and changes
+material together. While off, layout events cannot restart either backdrop.
+The renderer uses the solid web theme, including any custom window tint.
+
+AppKit's sidebar material blurs what is behind a main window. The renderer lets it show only through the workspace tint. Both the early window and later windows use the same options. Linux's opt-in alpha channel is a separate feature that lets the theme control individual surfaces.
+
+### Why keep-awake follows the local server
+
+The main process owns one blocker: Electron's `prevent-app-suspension` on macOS and Linux, and a system-required request on Windows (next entry). A phone can start a turn after every window closes, and a window can switch to a different machine. Only the local server knows which work still needs this computer. Its private `/api/desktop/work` stream runs only for the two modes that follow tasks. The last work snapshot byte in a read wins. Heartbeats carry no work state. After 15 seconds without bytes, the watcher closes the stale stream and reconnects. Confirmed idle starts a 5-second release delay. New work cancels it, repeated idle snapshots leave it in place, and AC power can hold the blocker independently. A lost or unknown signal keeps an existing working blocker for up to 30 seconds unless confirmed idle already set an earlier deadline. Repeated failures cannot extend either deadline. Resume connects for a fresh snapshot, drops responses from the old connection, and checks the power source again.
+
+Settings take effect after the locked write succeeds. With no `desktopKeepAwakeMode`, `desktopKeepAwakeEnabled` maps true to Always and false or missing to Off. Only Always writes the old flag as true. macOS and Windows report power source changes. Other platforms offer Off, While working and Always. Quitting releases the blocker even when the server keeps running.
+
+### Why Windows keeps awake through a PowerShell helper and not Electron's blocker
+
+On Windows, Electron's `prevent-app-suspension` becomes an execution-required power request. It keeps the process from being suspended but does not stop idle sleep, so the computer slept on its normal timer with the setting on. Electron's other type, `prevent-display-sleep`, would stop sleep but also keeps the screen on, which the setting says it does not do. Electron has no type for a system-required request, so `createWindowsStayAwake` in `keep-awake.mjs` starts a hidden PowerShell that calls `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` and then waits on its stdin. `powercfg /requests` lists it under SYSTEM as `powershell.exe`. The request belongs to that thread, so stopping the helper releases it. When the app exits or crashes, the helper's stdin closes and it exits too. A native addon or FFI would need a new dependency and a build for every Windows architecture. If the helper ends on its own, for example where PowerShell may not compile code, keep-awake reports inactive and the log says so.
+
+### Why a detached panel checks the saved address before inheriting the runtime
+
+A direct panel keeps its selected API URL and credentials. It takes the owner's reported `host:` or `url:` key only when it resolves to a saved host whose normalized `apiUrl` or `url` matches the panel's API URL, including the path. Before the owner reports a key, its creation-time key can qualify if its creation-time API URL also matches. The panel's explicit runtime or relay selection takes precedence. An unknown key or mismatched address leaves bootstrap unchanged; borrowing a stale key can hide the owner's worktree sessions or scope data to a different host.
 
 ### Why the detached panel follows explicit macOS window changes
 

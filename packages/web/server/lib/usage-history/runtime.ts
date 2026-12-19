@@ -14,6 +14,7 @@ import {
   emptyProjectDay,
   historyFileSchema,
   isEmptyProjectDay,
+  nonnegativeCount,
   readHistoryRange,
   type HistoryFile,
   type HistoryRange,
@@ -59,11 +60,11 @@ export interface UsageHistoryStatus {
 }
 
 const statsTokens = (tokens: SessionStatsInfo['tokens']): UsageTokens => ({
-  input: tokens.input,
-  output: tokens.output,
-  reasoning: tokens.reasoning,
-  cacheRead: tokens.cache.read,
-  cacheWrite: tokens.cache.write,
+  input: nonnegativeCount(tokens.input),
+  output: nonnegativeCount(tokens.output),
+  reasoning: nonnegativeCount(tokens.reasoning),
+  cacheRead: nonnegativeCount(tokens.cache.read),
+  cacheWrite: nonnegativeCount(tokens.cache.write),
 });
 
 const toProjectDay = (info: SessionStatsInfo): ProjectDay => {
@@ -71,22 +72,22 @@ const toProjectDay = (info: SessionStatsInfo): ProjectDay => {
     providerID: entry.model.providerID,
     modelID: entry.model.id,
     variant: entry.model.variant ?? null,
-    steps: entry.steps,
+    steps: nonnegativeCount(entry.steps),
     tokens: statsTokens(entry.tokens),
-    cost: entry.cost,
+    cost: nonnegativeCount(entry.cost),
   }));
   const total = statsTokens(info.tokens);
   const attributed = (field: keyof UsageTokens) => models.reduce((sum, model) => sum + model.tokens[field], 0);
   const rest = (field: keyof UsageTokens) => Math.max(0, total[field] - attributed(field));
   return {
-    sessions: info.sessions,
-    subagents: info.subagents,
-    prompts: info.prompts,
-    steps: info.steps,
+    sessions: nonnegativeCount(info.sessions),
+    subagents: nonnegativeCount(info.subagents),
+    prompts: nonnegativeCount(info.prompts),
+    steps: nonnegativeCount(info.steps),
     models,
     unattributed: {
       tokens: { input: rest('input'), output: rest('output'), reasoning: rest('reasoning'), cacheRead: rest('cacheRead'), cacheWrite: rest('cacheWrite') },
-      cost: Math.max(0, info.cost - models.reduce((sum, model) => sum + model.cost, 0)),
+      cost: Math.max(0, nonnegativeCount(info.cost) - models.reduce((sum, model) => sum + model.cost, 0)),
     },
   };
 };
@@ -135,6 +136,7 @@ export function createUsageHistoryRuntime({
   const lockPath = path.join(dataDir, LOCK_NAME);
   let history: HistoryFile | null = null;
   let loadedMtime: number | null = null;
+  let loadedNormalized = false;
   let syncedAt: number | null = null;
   let lastError: string | null = null;
   let running: Promise<void> | null = null;
@@ -162,36 +164,43 @@ export function createUsageHistoryRuntime({
     if (mtime === null) {
       history = emptyHistory(timeZone());
       loadedMtime = null;
+      loadedNormalized = false;
       return history;
     }
     const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = (() => {
       try {
-        return historyFileSchema.safeParse(JSON.parse(raw));
+        const rawData = JSON.parse(raw);
+        const result = historyFileSchema.safeParse(rawData);
+        return result.success ? { data: result.data, normalized: !isDeepStrictEqual(rawData, result.data) } : null;
       } catch {
         return null;
       }
     })();
-    if (parsed?.success) {
+    if (parsed) {
       history = parsed.data;
       loadedMtime = mtime;
+      loadedNormalized = parsed.normalized;
       return history;
     }
     if (!setAsideUnreadable) return emptyHistory(timeZone());
     fs.renameSync(filePath, `${filePath}.unreadable-${now()}`);
     history = emptyHistory(timeZone());
     loadedMtime = null;
+    loadedNormalized = false;
     return history;
   };
 
   const persist = (data: HistoryFile) => {
     fs.mkdirSync(dataDir, { recursive: true });
     try {
-      writeFileAtomic(filePath, JSON.stringify(data));
+      writeFileAtomic(filePath, JSON.stringify(historyFileSchema.parse(data)));
       loadedMtime = fileMtime();
+      loadedNormalized = false;
     } catch (cause) {
       history = null;
       loadedMtime = null;
+      loadedNormalized = false;
       throw cause;
     }
   };
@@ -350,7 +359,7 @@ export function createUsageHistoryRuntime({
       const opencode = client();
       const projects = await opencode.project.list({ archived: true }, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) });
       let failure: string | null = null;
-      let dirty = false;
+      let dirty = loadedNormalized;
       let persistedAt = Date.now();
       const checkpoint = (changed: boolean) => {
         dirty ||= changed;

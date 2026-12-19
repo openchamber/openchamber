@@ -46,7 +46,7 @@ const hubBase: Machine = {
   id: "fixture-hub", serverId: "hub", name: "Studio Server", routes: [], source: "desktop",
   linked: true, removal: null, auto: false, addedAt: "2026-01-01T00:00:00.000Z", lastSeenAt: null,
   last: null, reach: "online", route: null, error: null, errorCode: null, slots: null,
-  projects: null, satellite: [], checkedAt: null,
+  projects: null, satellite: [], agents: true, checkedAt: null,
 };
 export const fixtureHubMachines: Machine[] = [
   { ...hubBase, routes: [{ kind: "direct", label: "LAN", url: "https://studio.example.test" }] },

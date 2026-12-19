@@ -8,6 +8,12 @@ provider directly and never handles a provider credential.
 
 ## Security boundary
 
+Lead Overview and strategy use strict server-side selections. `configured-only`
+stops after the Small Model setting or OpenCode title model. `explicit-only`
+requires the named provider and model. Both require an enabled text model in
+the catalog and reject an unavailable variant. Neither changes providers on
+failure. Other callers retain normal resolution.
+
 The client sends a prompt. This server forwards it to OpenCode, which owns the
 credentials, the provider dispatch and the token refresh. Routes live under
 `/api/*` and are gated by the ui-auth middleware like every other runtime API.
@@ -267,7 +273,10 @@ structured-output retries together. The deadline is a hang guard, not a
 pace-setter: prefill dominates, and issue #5017 measured local-model prefill at
 94-187 tok/s on 4 GB-VRAM hardware (~10.6 ms/token worst observed), so 40 ms/token
 is ~4x headroom that also absorbs the answer decode and one structured-output
-retry. A blown deadline (not caller cancellation) throws `504` with
+retry. Goal's Custom audit passes both its remaining budget and the shared
+abort signal. The SDK fetch keeps that budget on the server-to-OpenCode
+transport; OpenCode and the provider keep their own deadlines.
+A blown generation deadline throws `504` with
 `code: 'generation-timeout'`, naming the model and the budget; the route maps it
 to that message instead of the generic "choose another model" text. The check
 reads the deadline signal, whose reason is always the timeout, because a
@@ -283,7 +292,15 @@ is retried with exponential backoff (0.5, 1,
 2, 4, 8, 16 s, ~31 s in total), with the same model and prompt. The rejection
 precedes provider dispatch, so retries cost no tokens. Cancellation also stops the wait. Other errors are not retried.
 If the model remains unavailable, the route returns 503 with
-`code: 'small-model-unavailable'` and the model-specific reason. Commit and PR
+`code: 'small-model-unavailable'` and the model-specific reason. On an external
+OpenCode whose `/api/experimental/generate/text` still ignores `x-opencode-directory`,
+a custom provider configured only in a project's `opencode.json` fails immediately
+with `ModelNotFoundError` even though it is present in the project's catalog; after
+one short retry (so a transient project reload on the bundled server still recovers)
+`generateSmallModelText` probes the global config catalog once and,
+when the model is absent there, fails fast with a 503 instructing the user to move the
+provider to `~/.config/opencode/opencode.json` or switch to the bundled OpenCode server
+instead of burning ~31 s on retries. Commit and PR
 generation own their error toast and suppress the shared request toast.
 
 ## Structured output

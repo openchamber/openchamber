@@ -1,18 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-    resolveFollowGlideTarget,
     resolveFollowStop,
     resolvePageRevealTarget,
 } from './followScroll';
-
-describe('resolveFollowGlideTarget', () => {
-    test('glides to the true end whenever any of it is hidden', () => {
-        expect(resolveFollowGlideTarget(5000, 5000)).toBeNull();
-        expect(resolveFollowGlideTarget(5001, 5000)).toBeNull();
-        expect(resolveFollowGlideTarget(5010, 5000)).toBe(5010);
-    });
-});
 
 describe('resolveFollowStop', () => {
     const tallReply = { limit: 900, bottom: 1700 };
@@ -39,6 +30,11 @@ describe('resolvePageRevealTarget', () => {
     test('starts a page taller than the screen at the top', () => {
         expect(resolvePageRevealTarget({ top: 2600, bottom: 3600 }, 300, 600, 50)).toBe(2550);
         expect(resolvePageRevealTarget({ top: 2600, bottom: 3600 }, 2550, 600, 50)).toBeNull();
+    });
+
+    test('ends a form taller than the screen at the visible bottom, where its actions are', () => {
+        expect(resolvePageRevealTarget({ top: 2600, bottom: 3600 }, 300, 600, 50, 'end')).toBe(3000);
+        expect(resolvePageRevealTarget({ top: 2600, bottom: 3600 }, 3000, 600, 50, 'end')).toBeNull();
     });
 
     test('leaves a page already in view where it is', () => {

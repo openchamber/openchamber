@@ -1,6 +1,5 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { isString } from '../shared/object-guards.js';
 import type { createTunnelRoutesRuntime, NormalizedTunnelRouteRequest, TunnelRoutesDependencies } from '../tunnels/routes.js';
 
 type TunnelStart = ReturnType<typeof createTunnelRoutesRuntime>['startTunnelWithNormalizedRequest'];
@@ -24,8 +23,15 @@ export interface ServerStartupDependencies extends Pick<TunnelRoutesDependencies
 export interface ListenOptions {
   port: number;
   bindHost: string;
+  unauthenticatedLan: boolean;
   startupTunnelRequest: StartupTunnelRequest | null;
   onTunnelReady: TunnelReady | null;
+}
+
+export interface ServerReadyMessage {
+  type: 'openchamber:ready';
+  port: number;
+  unauthenticatedLan: boolean;
 }
 
 const isIpcSend = (value: NodeJS.Process['send']): value is NonNullable<NodeJS.Process['send']> =>
@@ -58,15 +64,10 @@ export const createServerStartupRuntime = (dependencies: ServerStartupDependenci
     TUNNEL_MODE_MANAGED_REMOTE,
   } = dependencies;
 
-  const resolveBindHost = (host: string | undefined) =>
-    host
-    || (isString(process.env.OPENCHAMBER_HOST) && process.env.OPENCHAMBER_HOST.trim().length > 0
-      ? process.env.OPENCHAMBER_HOST.trim()
-      : '127.0.0.1');
-
   const startListeningAndMaybeTunnel = async ({
     port,
     bindHost,
+    unauthenticatedLan,
     startupTunnelRequest,
     onTunnelReady,
   }: ListenOptions) => {
@@ -92,7 +93,8 @@ export const createServerStartupRuntime = (dependencies: ServerStartupDependenci
 
             await new Promise<void>((resolveReadyNotification, rejectReadyNotification) => {
               try {
-                send.call(process, { type: 'openchamber:ready', port: activePort }, (error: Error | null) => {
+                const ready: ServerReadyMessage = { type: 'openchamber:ready', port: activePort, unauthenticatedLan };
+                send.call(process, ready, (error: Error | null) => {
                   if (error) {
                     rejectReadyNotification(error);
                     return;
@@ -109,6 +111,12 @@ export const createServerStartupRuntime = (dependencies: ServerStartupDependenci
             ? 'localhost'
             : (bindHost.includes(':') ? `[${bindHost}]` : bindHost);
           console.log(`OpenChamber server listening on ${bindHost}:${activePort}`);
+          if (unauthenticatedLan) {
+            console.warn(
+              `OpenChamber is listening on ${bindHost} without UI authentication (OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true). `
+              + 'Anyone who can reach the server can access OpenChamber without a UI password.',
+            );
+          }
           console.log(`Health check: http://${displayHost}:${activePort}/health`);
           console.log(`Web interface: http://${displayHost}:${activePort}`);
 
@@ -206,7 +214,6 @@ export const createServerStartupRuntime = (dependencies: ServerStartupDependenci
   };
 
   return {
-    resolveBindHost,
     startListeningAndMaybeTunnel,
     attachProcessHandlers,
   };

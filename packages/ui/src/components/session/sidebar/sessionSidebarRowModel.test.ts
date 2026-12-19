@@ -4,7 +4,12 @@ import type { SessionGroup, SessionNode } from './types';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import { getWorkFolderOwnerKey } from './sessions/sessionFolderIdentity';
 import type { SessionSidebarBlock } from './sessionSidebarBlocks';
+import { EMPTY_SIDEBAR_SECTION_FILTER, type SidebarWorkFacts } from '@/lib/sidebarSections';
+import { createProjectIdFromPath } from '@/lib/projectId';
+import type { MachineSidebar } from './list/machineProjects';
+import { buildSidebarBlocks, resolveComputersMembership, resolveSidebarComputer } from './sections/sidebarComputers';
 import { buildSessionSidebarRowModel, resolveSessionSidebarStickyHeader, runExpansionKey, type SessionSidebarActivityItem, type SessionSidebarGroupStatus, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from './sessionSidebarRowModel';
+import { getSessionNodesActivityState } from './sessions/collapsedActivityState';
 import { deriveSessionRowBulkSelectAll } from './sessions/sessionRowOrder';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
 import { withMultiRunMembership } from '@/lib/multirun/identity';
@@ -88,6 +93,151 @@ const args = (sections: ProjectSection[]): SessionSidebarRowModelArgs => ({
 });
 
 describe('buildSessionSidebarRowModel', () => {
+  test("folding a machine's heading folds everything listed under it and keeps its running sessions in sight", () => {
+    const remote: ProjectSection = { project: { id: 'remote', normalizedPath: '/nodes/a1b2c3d4e5f6/srv/app' }, groups: [group([node('there')])] };
+    const input = args([project([group([node('here')])]), remote]);
+    input.blocks = [
+      { kind: 'computer', nodeId: null, name: 'desk' },
+      { kind: 'projects', excludedProjectIds: new Set(['remote']) },
+      { kind: 'computer', nodeId: 'a1b2c3d4e5f6', name: 'island' },
+      { kind: 'project-group', id: 'island/projects', name: 'Projects', projectIds: ['remote'], hideWhenEmpty: true, preview: false },
+    ];
+    const sessions = () => buildSessionSidebarRowModel(input).rows.flatMap((row) => (row.kind === 'session' ? [[row.node.session.id, row.underMachine === true]] : []));
+    expect(sessions()).toEqual([['here', false], ['there', true]]);
+
+    input.collapsedActivities = new Set(['computer:a1b2c3d4e5f6']);
+    expect(sessions()).toEqual([['here', false]]);
+    const heading = buildSessionSidebarRowModel(input).rows.at(-1);
+    expect(heading?.kind === 'caption' && heading.collapsedNodes?.map((entry) => entry.session.id)).toEqual(['there']);
+  });
+
+  test("a folded machine's heading counts its hidden pinned, work and custom sessions once", () => {
+    const machineId = 'a1b2c3d4e5f6';
+    const shared = node('shared');
+    const remote: ProjectSection = { project: { id: 'remote', normalizedPath: `/nodes/${machineId}/srv/app` }, groups: [group([shared, node('project-only')])] };
+    const input = args([project([group([node('here')])]), remote]);
+    const entry = (item: SessionNode): SessionSidebarWorkEntry => ({
+      kind: 'session',
+      item: { node: item, projectId: remote.project.id, groupDirectory: remote.project.normalizedPath, secondaryMeta: null },
+    });
+    input.pinnedItems = [timelineItem('hub-pinned')];
+    input.blocks = [
+      { kind: 'computer', nodeId: null, name: 'desk' },
+      { kind: 'pinned' },
+      { kind: 'computer', nodeId: machineId, name: 'island' },
+      { kind: 'pinned', machine: { id: `${machineId}/pinned`, nodeId: machineId, name: 'Pinned', entries: [entry(shared)] } },
+      { kind: 'custom', id: `${machineId}/work`, name: 'In work', entries: [entry(node('work-running'))], hideWhenEmpty: true, preview: false },
+      { kind: 'custom', id: `${machineId}/custom`, name: 'Custom', entries: [entry(shared), entry(node('custom-running'))], hideWhenEmpty: true, preview: false },
+      { kind: 'project-group', id: `${machineId}/projects`, name: 'Projects', projectIds: ['remote'], hideWhenEmpty: true, preview: false },
+    ];
+    input.collapsedActivities = new Set([`computer:${machineId}`]);
+    const model = buildSessionSidebarRowModel(input);
+    const collapsedMachine = model.rows.find((row) => row.kind === 'caption' && row.computer?.nodeId === machineId);
+    const ids = collapsedMachine?.kind === 'caption' ? collapsedMachine.collapsedNodes?.map((item) => item.session.id) : undefined;
+    expect(ids).toEqual(['shared', 'project-only', 'work-running', 'custom-running']);
+    expect(new Set(ids).size).toBe(ids?.length);
+    expect(getSessionNodesActivityState(collapsedMachine?.kind === 'caption' ? [...(collapsedMachine.collapsedNodes ?? [])] : [], new Set(['work-running']), new Set())).toBe('active');
+    expect(model.rows.some((row) => row.kind === 'session' && row.underMachine === true)).toBe(false);
+
+    input.collapsedActivities = new Set(['computer:hub']);
+    const hubHeading = buildSessionSidebarRowModel(input).rows.find((row) => row.kind === 'caption' && row.computer?.nodeId === null);
+    expect(hubHeading?.kind === 'caption' && hubHeading.collapsedNodes?.map((entry) => entry.session.id)).toEqual(['here', 'hub-pinned']);
+  });
+
+  test('a folded machine heading key leaves the unsplit sidebar rows unchanged', () => {
+    const input = args([project([group([node('here')])])]);
+    input.pinnedItems = [timelineItem('pinned')];
+    input.workEntries = sessionWorks([timelineItem('work')]);
+    input.collapsedActivities = new Set(['computer:a1b2c3d4e5f6']);
+    const model = buildSessionSidebarRowModel(input);
+    expect(model.rows.some((row) => row.kind === 'caption' && row.computer)).toBe(false);
+    expect(model.rows.flatMap((row) => (row.kind === 'session' ? [row.node.session.id] : []))).toEqual(['pinned', 'work', 'here']);
+  });
+
+  test('two machine headings and the hub heading keep pinned, work and custom activity apart through real block order', () => {
+    const first = 'a1b2c3d4e5f6';
+    const second = 'b2c3d4e5f6a1';
+    const machineProject = (nodeId: string, path: string, groupNode: SessionNode): ProjectSection => ({
+      project: { id: createProjectIdFromPath(`/nodes/${nodeId}${path}`), normalizedPath: `/nodes/${nodeId}${path}` },
+      groups: [group([groupNode], { directory: `/nodes/${nodeId}${path}`, folderScopeKey: `/nodes/${nodeId}${path}` })],
+    });
+    const projectFirst = machineProject(first, '/srv/app', node('first-project'));
+    const projectSecond = machineProject(second, '/srv/app', node('second-project'));
+    const hubVisible = [
+      { kind: 'pinned' as const, claims: false },
+      { kind: 'work' as const, claims: false },
+      {
+        kind: 'custom' as const,
+        section: { kind: 'custom' as const, id: 'hub-focus', name: 'Hub focus', grouping: 'time' as const, filter: { ...EMPTY_SIDEBAR_SECTION_FILTER }, claims: false, hideWhenEmpty: true },
+        preview: false,
+      },
+      { kind: 'projects' as const },
+    ];
+    const machineSidebar = (nodeId: string, name: string, projectId: string): MachineSidebar => ({
+      nodeId,
+      name,
+      hubName: 'desk',
+      projectIds: new Set([projectId]),
+      hiddenSections: [],
+      sections: [
+        { kind: 'builtin', id: 'pinned' },
+        { kind: 'builtin', id: 'work' },
+        { kind: 'custom', id: 'focus', name: 'Focus', grouping: 'time', filter: { ...EMPTY_SIDEBAR_SECTION_FILTER }, claims: false, hideWhenEmpty: true },
+        { kind: 'builtin', id: 'projects' },
+      ],
+    });
+    const computers = [
+      resolveSidebarComputer(machineSidebar(first, 'island', projectFirst.project.id), { work: true, keepWorkInPlace: true, keepPinnedInPlace: true }),
+      resolveSidebarComputer(machineSidebar(second, 'laptop', projectSecond.project.id), { work: true, keepWorkInPlace: true, keepPinnedInPlace: true }),
+    ];
+    const factsOf = (): SidebarWorkFacts => ({
+      kind: 'session', projectId: null, folderId: null, pins: [], inWork: false, done: false, running: true, needsAnswer: false,
+      unread: false, failed: false, looksDone: false, hasPr: false, hasIssue: false, hasTrackerItem: false, hasPlan: false, planKnown: false, hasGoal: false, lastActivityAt: 0, texts: [], lead: false, scheduled: false,
+    });
+    const membership = resolveComputersMembership({
+      sections: hubVisible,
+      computers,
+      projectIds: new Set(['project-a', projectFirst.project.id, projectSecond.project.id]),
+      candidates: { pinned: [], work: [], all: [] },
+      isPinned: () => false,
+      computerOf: () => null,
+      factsOf,
+      now: 0,
+    });
+    const entry = (id: string): SessionSidebarWorkEntry => ({ kind: 'session', item: timelineItem(id) });
+    const entriesById = new Map<string, readonly SessionSidebarWorkEntry[]>([
+      ['hub-focus', [entry('hub-custom')]],
+      [`${first}/pinned`, [entry('first-pin')]],
+      [`${first}/work`, [entry('first-work')]],
+      [`${first}/focus`, [entry('first-custom')]],
+      [`${second}/pinned`, [entry('second-pin')]],
+      [`${second}/work`, [entry('second-work')]],
+      [`${second}/focus`, [entry('second-custom')]],
+    ]);
+    const blocks = buildSidebarBlocks({
+      sections: hubVisible,
+      computers,
+      membership,
+      entriesById,
+      pages: [],
+      focusPending: undefined,
+      names: { hub: 'desk', machine: 'unnamed', pinned: 'Pinned', work: 'In work', projects: 'Projects' },
+    });
+    const input = args([project([group([node('hub-project')])]), projectFirst, projectSecond]);
+    input.blocks = blocks;
+    input.pinnedItems = [timelineItem('hub-pin')];
+    input.workEntries = sessionWorks([timelineItem('hub-work')]);
+    input.collapsedActivities = new Set(['computer:hub', `computer:${first}`, `computer:${second}`]);
+    const headings = buildSessionSidebarRowModel(input).rows.filter((row) => row.kind === 'caption' && row.computer);
+    const collapsedIds = (nodeId: string | null) => {
+      const row = headings.find((candidate) => candidate.kind === 'caption' && candidate.computer?.nodeId === nodeId);
+      return row?.kind === 'caption' ? row.collapsedNodes?.map((item) => item.session.id) : undefined;
+    };
+    expect(collapsedIds(null)).toEqual(['hub-project', 'hub-pin', 'hub-work', 'hub-custom']);
+    expect(collapsedIds(first)).toEqual(['first-project', 'first-pin', 'first-work', 'first-custom']);
+    expect(collapsedIds(second)).toEqual(['second-project', 'second-pin', 'second-work', 'second-custom']);
+  });
+
   test('a Chats-only sidebar exposes an archived bucket with restore semantics and distinct row keys', () => {
     const active = node('active-chat');
     const archived = node('archived-chat');

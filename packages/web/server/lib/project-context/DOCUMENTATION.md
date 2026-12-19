@@ -102,7 +102,9 @@ sessions and the legacy migration stay in `context.json`.
   a retried or repeated switch converges and keeps the edits made since. `switchNotesTodosStorage` does this under the project's write
   lock and commits the option itself (`projects/project-config.js` hands it
   the write): on, the repository file is written first, then the option, then
-  `context.json` loses its notes and todos; off, `context.json` first, then
+  `context.json` loses its notes and todos if its local file is exclusive.
+  If another project shares it through a symlink, or the server cannot verify
+  that cleanup is safe, the local entries stay. Off, `context.json` first, then
   the option. A failure before the option is written leaves it as it was and
   a retry finishes the move. Turning on over a conflicted file fails; turning
   off copies nothing from one, so it stays the way out.
@@ -133,6 +135,15 @@ sessions and the legacy migration stay in `context.json`.
 
 Changing the option announces `openchamber:project-context-changed`, so open
 panels read the selected store.
+
+### Why app-data saves follow symlinks
+
+The user controls app data and can place `context.json` elsewhere. Saves
+replace its resolved target and retain its mode. If the target holds agent
+memory, a context save is refused to protect that document.
+Repository-backed `notes-todos.json` saves replace a symlink at the file
+path. A checkout could supply that link and redirect a save outside the
+project if the writer followed it.
 
 ### Why a personal option and not a team setting
 

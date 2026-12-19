@@ -1,4 +1,5 @@
 import React from 'react';
+import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 
 export function useMarkdownTableMeasurement(
   tableRef: React.RefObject<HTMLTableElement | null>,
@@ -13,12 +14,21 @@ export function useMarkdownTableMeasurement(
     const container = parent?.hasAttribute('data-oc-island') ? parent.parentElement : parent;
     const view = table?.ownerDocument.defaultView;
     if (!table || !container || !view || !settled) return;
-    const measure = () => read(table, container, view);
-    measure();
+    const runRead = () => read(table, container, view);
+    const measure = () => {
+      if (isLayoutAnimating()) {
+        runWhenLayoutSettled(runRead);
+        return;
+      }
+      runRead();
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(container);
     const chatViewport = measureChat ? wrapper.current?.closest<HTMLElement>('[data-scrollbar="chat"]') : null;
     if (chatViewport) observer.observe(chatViewport);
-    return () => observer.disconnect();
+    return () => {
+      cancelWhenLayoutSettled(runRead);
+      observer.disconnect();
+    };
   }, [tableRef, wrapper, settled, measureChat, read]);
 }

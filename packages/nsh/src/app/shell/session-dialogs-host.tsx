@@ -10,7 +10,6 @@ import {
   canDeleteWorktreeBranch,
   canDeleteWorktreeWithoutConfirm,
   checkUncommittedChanges,
-  getWorktreeStatus,
   type UncommittedChangesCheck,
 } from "@/lib/worktrees/worktreeStatus";
 import { readSessionsInWorktree, subscribeSessionsInWorktree } from "@/lib/worktrees/worktreeUse";
@@ -136,6 +135,7 @@ export function SessionDialogsHost(props: { testID?: string }) {
   const deleteDialog = signal<DeleteDialogState | null>(null);
   const summaries = signal<Summary[]>([]);
   const uncommittedCheck = signal<CheckState>("checking");
+  const unpushedSubmodules = signal<readonly string[]>([]);
   const canDeleteBranch = signal(false);
   const keepSessionCount = signal(0);
 
@@ -196,6 +196,7 @@ export function SessionDialogsHost(props: { testID?: string }) {
       if (!sessions) {
         summaries.set([]);
         uncommittedCheck.set("checking");
+        unpushedSubmodules.set([]);
         return;
       }
       const { getWorktreeMetadata } = useSessionUIStore.getState();
@@ -207,6 +208,7 @@ export function SessionDialogsHost(props: { testID?: string }) {
         .filter((entry): entry is Summary => Boolean(entry));
       summaries.set(next);
       uncommittedCheck.set("checking");
+      unpushedSubmodules.set([]);
       const pathByKey = new Map<string, string>();
       for (const path of [worktreePath, ...next.map(({ metadata }) => metadata.path)]) {
         if (path) pathByKey.set(normalizeProjectDirectory(path), path);
@@ -222,6 +224,7 @@ export function SessionDialogsHost(props: { testID?: string }) {
           return checkedPath ? check.statusByPath.get(checkedPath) : undefined;
         };
         uncommittedCheck.set(check.outcome);
+        unpushedSubmodules.set(check.unpushedSubmodules);
         deleteDialog.update((prev) => {
           if (!prev?.worktree?.path) return prev;
           const nextStatus = statusFor(prev.worktree.path);
@@ -257,6 +260,7 @@ export function SessionDialogsHost(props: { testID?: string }) {
     deleteDialog.set(null);
     summaries.set([]);
     uncommittedCheck.set("checking");
+    unpushedSubmodules.set([]);
   };
 
   const removalEnv = { childStores, t: uiT };
@@ -269,8 +273,8 @@ export function SessionDialogsHost(props: { testID?: string }) {
     if (quickDeletePaths.has(pathKey)) return;
     quickDeletePaths.add(pathKey);
     try {
-      const status = await getWorktreeStatus(worktree.path).catch(() => undefined);
-      if (!canDeleteWorktreeWithoutConfirm(status)) {
+      const check = await checkUncommittedChanges([worktree.path]);
+      if (check.outcome !== "clean" || check.unpushedSubmodules.length > 0 || !canDeleteWorktreeWithoutConfirm(check.statusByPath.get(worktree.path))) {
         openDeleteDialog({ sessions, mode: "worktree", worktree });
         return;
       }
@@ -325,6 +329,7 @@ export function SessionDialogsHost(props: { testID?: string }) {
       deleteDialogSummaries={summaries()}
       worktreeDisplayPath={worktreeDisplayPath()}
       uncommittedCheck={uncommittedCheck()}
+      unpushedSubmodules={unpushedSubmodules()}
       canDeleteBranch={canDeleteBranch()}
       canRemoveRemoteBranches={canRemoveRemoteBranches()}
       keepSessionCount={keepSessionCount()}

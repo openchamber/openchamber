@@ -40,6 +40,7 @@ export type SessionDialogsProps = {
   deleteDialogSummaries?: readonly { session: Session; metadata: WorktreeMetadata }[];
   worktreeDisplayPath?: string;
   uncommittedCheck?: "checking" | "clean" | "dirty" | "failed";
+  unpushedSubmodules?: readonly string[];
   canDeleteBranch?: boolean;
   canRemoveRemoteBranches?: boolean;
   keepSessionCount?: number;
@@ -92,6 +93,7 @@ export function SessionDialogs(props: SessionDialogsProps = {}) {
   const sessions = () => request()?.sessions ?? [];
   const target = () => request()?.worktree ?? props.deleteDialogSummaries?.[0]?.metadata;
   const check = () => props.uncommittedCheck ?? "checking";
+  const unpushed = () => check() === "checking" ? [] : props.unpushedSubmodules ?? [];
   const keepCount = () => props.keepSessionCount ?? 0;
   const keepSessions = () => keep() && keepCount() > 0;
   const remoteAvailable = () => Boolean(props.canDeleteBranch && props.canRemoveRemoteBranches);
@@ -127,7 +129,7 @@ export function SessionDialogs(props: SessionDialogsProps = {}) {
         deleteLocalBranch: local() && props.canDeleteBranch === true,
         deleteRemoteBranch: remote() && remoteAvailable(),
         keepSessions: keepSessions(),
-        discardChanges: check() === "dirty" || check() === "failed",
+        discardChanges: check() !== "clean" || unpushed().length > 0,
       }).catch(() => toast.error(t("sessions.sidebar.sessionDialogs.worktree.errorRemoveTitle")));
       close();
       return;
@@ -213,6 +215,7 @@ export function SessionDialogs(props: SessionDialogsProps = {}) {
           </Text>
           {check() === "dirty" ? <Text class={`${MICRO} text-status-warning`}>{t("sessions.sidebar.sessionDialogs.worktree.uncommittedWarning")}</Text> : null}
           {check() === "failed" ? <Text class={`${MICRO} text-status-warning`}>{t("sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning")}</Text> : null}
+          {unpushed().length > 0 ? <Text class={`${MICRO} text-status-warning`}>{t("sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning", { paths: unpushed().join(", ") })}</Text> : null}
         </View>
       ) : (
         <View testID={id("note")} class={TILE}>

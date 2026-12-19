@@ -18,11 +18,27 @@ services:
       - ./data/opencode/config:/home/openchamber/.config/opencode
       - ./data/ssh:/home/openchamber/.ssh
       - ./workspaces:/home/openchamber/workspaces
+      # For file-based UI auth, keep the password under ./data, which Git
+      # and the Docker build ignore. On the Docker host run:
+      #   sudo chown 1000:1000 ./data/secrets/openchamber_ui_password
+      #   sudo chmod 0400 ./data/secrets/openchamber_ui_password
+      # Then uncomment this read-only bind mount:
+      # - type: bind
+      #   source: ./data/secrets/openchamber_ui_password
+      #   target: /run/secrets/openchamber_ui_password
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
     environment:
       # Docker binds OpenChamber to 0.0.0.0 for port mapping, so UI auth is required.
       # Set this before starting, for example:
       #   OPENCHAMBER_UI_PASSWORD="$(openssl rand -base64 24)" docker compose up -d
       OPENCHAMBER_UI_PASSWORD: ${OPENCHAMBER_UI_PASSWORD:?Set OPENCHAMBER_UI_PASSWORD before exposing OpenChamber through Docker}
+      # OPENCHAMBER_PORT: 3100  # If set, also change the container side of the ports mapping above.
+      # For the mount above, remove the required variable line and uncomment
+      # this one. The file wins over OPENCHAMBER_UI_PASSWORD, which is preferred
+      # over the legacy UI_PASSWORD alias. A blank or unreadable file stops startup.
+      # OPENCHAMBER_UI_PASSWORD_FILE: /run/secrets/openchamber_ui_password
     # OPENCHAMBER_HOST: 0.0.0.0  # Bind address (default in Docker entrypoint: 0.0.0.0)
     # OPENCHAMBER_TUNNEL_PROVIDER: cloudflare
     # OPENCHAMBER_TUNNEL_MODE: quick  # quick | managed-remote | managed-local
@@ -32,4 +48,5 @@ services:
     # OPENCODE_HOST: http://172.17.0.1:4096 # Connect to external OpenCode server
     # OPENCODE_SKIP_START: true # skip start opencode
     # OPENCHAMBER_OPENCODE_HOSTNAME: 0.0.0.0 # Bind OpenCode to all interfaces
+    # Compose inherits the image healthcheck. An unhealthy status alone does not trigger a restart.
     restart: unless-stopped

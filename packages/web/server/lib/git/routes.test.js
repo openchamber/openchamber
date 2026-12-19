@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
+import { registerGitIndexWriteRoutes } from './index-write-routes.js';
 
 const gitLibraries = {
   getPathDiff: vi.fn(),
@@ -37,6 +38,8 @@ const gitLibraries = {
   deleteWorktreeArchive: vi.fn(),
   deleteBranch: vi.fn(),
   inspectContributorCheckoutActions: vi.fn(),
+  listStashesWithActions: vi.fn(),
+  stashPop: vi.fn(),
 };
 
 vi.mock('./index.js', () => ({
@@ -75,6 +78,8 @@ vi.mock('./index.js', () => ({
   deleteWorktreeArchive: gitLibraries.deleteWorktreeArchive,
   deleteBranch: gitLibraries.deleteBranch,
   inspectContributorCheckoutActions: gitLibraries.inspectContributorCheckoutActions,
+  listStashesWithActions: gitLibraries.listStashesWithActions,
+  stashPop: gitLibraries.stashPop,
 }));
 
 const { registerGitRoutes } = await import('./routes.js');
@@ -129,6 +134,60 @@ const createMockResponse = () => {
   };
 };
 
+it.each([
+  ['revert', 'revertFile', { path: 'dirty.txt' }],
+  ['commit', 'commit', { message: 'Save work', addAll: true }],
+])('waits for an accepted %s on its own repository even when its client disconnects', async (route, method, body) => {
+  const { app, getRoute } = createRouteRegistry();
+  const directory = '/returning-repository';
+  let finish;
+  const held = new Promise((resolve) => { finish = resolve; });
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  const write = vi.fn(() => {
+    markStarted();
+    return held;
+  });
+  const unexpectedWrite = vi.fn(() => { throw new Error('Unexpected Git write'); });
+  const waitForWrites = registerGitIndexWriteRoutes(app, async () => ({
+    revertFile: unexpectedWrite, commit: unexpectedWrite, [method]: write,
+  }));
+
+  const abandoned = createMockResponse();
+  const mutation = getRoute('POST', `/api/git/${route}`)({ query: { directory }, body }, abandoned);
+  abandoned.destroyed = true;
+  let settled = false;
+  const read = waitForWrites(directory).then(() => { settled = true; });
+  try {
+    await Promise.race([started, mutation]);
+    expect(await waitForWrites('/other-repository')).toEqual([]);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+  } finally {
+    finish();
+    await Promise.all([mutation, read]);
+  }
+  expect(abandoned.statusCode).toBe(200);
+  expect(settled).toBe(true);
+  expect(await waitForWrites(directory)).toEqual([]);
+});
+
+it.each([
+  ['revert', { directory: ['/repo'] }, { path: 'dirty.txt' }, 400, 'directory parameter is required'],
+  ['revert', { directory: '/repo' }, { path: 1 }, 400, 'path parameter is required'],
+  ['commit', { directory: '/repo' }, { message: [] }, 400, 'message is required'],
+  ['commit', { directory: '/repo' }, null, 500, 'Request body is missing'],
+])('preserves %s validation for invalid request data', async (route, query, body, status, error) => {
+  const { app, getRoute } = createRouteRegistry();
+  const load = vi.fn();
+  registerGitIndexWriteRoutes(app, load);
+  const response = createMockResponse();
+  await getRoute('POST', `/api/git/${route}`)({ query, body }, response);
+  expect(response.statusCode).toBe(status);
+  expect(response.body).toEqual({ error });
+  expect(load).not.toHaveBeenCalled();
+});
+
 it('streams a complete non-repository status beside valid repository statuses', async () => {
   const { app, getRoute } = createRouteRegistry();
   registerGitRoutes(app);
@@ -144,7 +203,7 @@ it('streams a complete non-repository status beside valid repository statuses', 
     write(line) { lines.push(JSON.parse(line)); return true; },
   });
   await getRoute('POST', '/api/git/status/batch')({ body: { directories: ['/plain-folder', '/repo'] } }, response);
-  expect(lines).toEqual([
+  expect(lines.sort((left, right) => left.directory.localeCompare(right.directory))).toEqual([
     { directory: '/plain-folder', isGitRepository: false, status: { ...status, current: '' } },
     { directory: '/repo', isGitRepository: true, status },
   ]);
@@ -202,6 +261,38 @@ describe('git diff failures', () => {
       await getRoute('GET', `/api/git/${endpoint}`)({ query: { directory: '/repo', path: 'file.txt' } }, response);
       expect(response.statusCode).toBe(status);
       expect(response.body).toEqual({ code, error: 'Path unavailable' });
+    }
+  });
+});
+
+describe('stash routes', () => {
+  it('lists stashes with their hash-action availability', async () => {
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const state = { stashes: [{ ref: 'stash@{0}', hash: 'a'.repeat(40), message: 'On main: one', relativeTime: 'now' }], hashActions: { available: false, reason: 'git-too-old', version: '2.33.0' } };
+    gitLibraries.listStashesWithActions.mockResolvedValueOnce(state);
+    const response = createMockResponse();
+
+    await getRoute('GET', '/api/git/stashes')({ query: { directory: '/repo' } }, response);
+
+    expect(gitLibraries.listStashesWithActions).toHaveBeenCalledWith('/repo');
+    expect(response.body).toEqual(state);
+  });
+
+  it('reports when a pop applied the changes before its drop failed', async () => {
+    const { app, getRoute } = createRouteRegistry();
+    registerGitRoutes(app);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const [error, applied] of [[Object.assign(new Error('dropping failed'), { applied: true }), true], [new Error('apply failed'), false]]) {
+        gitLibraries.stashPop.mockRejectedValueOnce(error);
+        const response = createMockResponse();
+        await getRoute('POST', '/api/git/stash/pop')({ query: { directory: '/repo' }, body: { ref: 'a'.repeat(40) } }, response);
+        expect(response.statusCode).toBe(500);
+        expect(response.body).toEqual({ error: error.message, applied });
+      }
+    } finally {
+      log.mockRestore();
     }
   });
 });

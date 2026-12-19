@@ -23,4 +23,5 @@ export const contextMenuItems = {
   showCopyImage: true,
   showCopyLink: true,
   showFileUrlItems: true,
+  showPasteAndMatchStyle: true,
 };

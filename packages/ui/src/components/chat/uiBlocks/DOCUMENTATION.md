@@ -30,6 +30,10 @@ An assistant reply can carry fenced `openui-lang` blocks. This module owns the c
 
 ## Decisions
 
+### Why lead Chat extracts blocks through Markdown
+
+A background message can mix a form with internal notes, quoted examples and unfinished fences. Only closed top-level programs that draw a block belong in Chat. Check them against the same machine's extension list the renderer uses, or Chat drops a machine-only block before it can mount. Keep the original code so the reply key and saved answers agree with Activity.
+
 ### Why image exports draw an inert block
 
 Detached exports use `UiBlock` because they have no session provider. Nested Markdown inherits the image purpose, theme and highlighting. Both renderers load before capture; animations stop so bars retain their full size.
@@ -38,7 +42,15 @@ Extension frames have no offscreen snapshot, so exports keep their source and di
 
 ### Why an extension's component is a frame in the block
 
-An active extension adds components to the block's language (`contributes.blocks`): `parseUiBlock` takes the set, and the agent reads their signatures from the session's `openchamber.extensions` entry, which the server formats because `lang-core` stays out of its package. `ExtensionBlockFrame` draws a call in the extension's own sandboxed page, mounted once the block is finished and on screen, and a row that scrolls away gives the frame back and keeps its height. A name without its extension is an unknown component: a reply draws the rest and says what it lost, as with any other broken part. The phone draws extension components like the desktop, with no manifest opt-in: the server teaches the agent their signatures whatever the client, so a phone that left them out lost part of a reply and failed every waiting page that used one (`notDrawn`). Only VS Code, which loads no extensions, leaves them out. Templates over the catalog were the first design and were dropped, since they draw nothing an agent could not write itself (`packages/sdk/DOCUMENTATION.md`).
+An active extension adds components to the block's language (`contributes.blocks`): `parseUiBlock` takes the set, and the agent reads their signatures from the session's `openchamber.extensions` entry, which the server formats because `lang-core` stays out of its package. `ExtensionBlockFrame` draws a call in the extension's own sandboxed page, mounted once the block is finished and on screen, and a row that scrolls away gives the frame back and keeps its height. A name without its extension is an unknown component: a reply draws the rest and says what it lost, as with any other broken part. The phone draws extension components like the desktop, with no manifest opt-in: the server teaches the agent their signatures whatever the client, so a phone that left them out lost part of a reply and failed every waiting page that used one (`notDrawn`). Only VS Code, which loads no extensions, leaves them out. In a chat of another machine the components and their pages are that machine's, since its server taught the agent: this computer's extension of the same name neither draws the call nor reads it, and the page gets the rules of a machine's panel (`../../../lib/guests/DOCUMENTATION.md`). Until that machine's list is read, a call says why it waits and a waiting page is not failed; once read, the list stays, so a chat keeps its blocks while the machine is away. Templates over the catalog were the first design and were dropped, since they draw nothing an agent could not write itself (`packages/sdk/DOCUMENTATION.md`).
+
+### Why JSON input is declared per argument
+
+The extension lists JSON arguments in `jsonArgs`. They accept JSON values, which the frame gets as JSON text, or strings, which it gets as written. Other arguments keep their string schema: a chart can read CSV, so converting its array to JSON would give it the wrong format. The frame still receives `Record<string, string>`.
+
+The parser supplies an invalid `null` marker when a string argument has the wrong type. Without the marker, lang-core drops the argument as if the writer omitted it, and a salvaged reply would mount a frame with missing data. The final schema check drops only that call.
+
+Lang-core also marks any object with a `steps` array as an action plan. Before evaluation, the renderer serializes those literals in JSON arguments so the extension receives every step and the reply can still salvage the call. The check distinguishes lang-core's AST tags from plain `steps` arrays so an actual expression still prevents salvage.
 
 ### Why OpenUI's language and not our own JSON format
 
@@ -66,6 +78,8 @@ A restored draft can be sent again after a send whose response was lost, so the 
 
 A `Table` in a block becomes a GFM table string drawn by the chat's Markdown renderer, so it gets the same column fitting, copy and download as a table written straight into a reply; a second table implementation drifted from it in every detail. Cells escape the pipes that would split them and keep their own backslashes.
 
+An array in a cell is a history. The table supplies a local replacement for its marked text in both the app and the shared page. The sparkline keeps its readings as accessible text for copying. An ordinary cell with the same numbers stays text. Stat takes history separately from the displayed value and delta, so a single number never implies a trend.
+
 ### Why text with a block stays out of a collapsed Activity
 
 Text the agent wrote before a later step counts as a step, so a collapsed Activity used to fold it away, blocks included: a showcase of eight blocks followed by one question showed only the question. `getShownPages` lists such text with the pages, so it stays in view like them (`message/parts/DOCUMENTATION.md`).
@@ -76,13 +90,17 @@ Chart series colours, badges and their tones, legend dots, bars on their track a
 
 ### Why charts look the way they do
 
-Each chart was picked by the maintainer from variants drawn on the same data. A single LineChart series is an area with its last value and its change since the first point on top, on an axis that spans its own values. Several series stay lines from zero; the legend and the lines bring one forward (a line only after the pointer rests on it, so a sweep does not flicker; a tap on the legend pins it), with a crosshair and a tooltip of every value. BarChart is a ranked list: name and value on a line, a thin bar under them, one series in the accent stronger as the value grows, with its largest and average on top; several series keep their colours. A chart's unit follows each number ("126 k", "42%", "$41.2"), since alone in a corner it read as nothing. Sum and shares show only when the agent marks the values as parts of one whole (`whole`): then the summary is the total and the largest, each bar is its share of the total and shows the percent. They are not inferred, because for percentages or averages a sum is false.
+LineChart puts a single series' latest value and change above the filled curve. Several series share a scale including zero. Hovering a line briefly or pressing a legend entry brings that series forward. The crosshair still shows every value. A missing reading breaks both the curve and its fill.
+
+BarChart puts one series between its labels and values where space permits. For several series the label and values sit above separate full-width tracks. Overlapping bars hid the smaller result. Long units appear once in the header. Only an explicit `whole` allows a sum and shares. Two to six distinct, non-tiny parts can use a ring. Similar, missing or numerous parts stay in the list.
+
+Heatmap uses a common scale across rows. Waterfall calculates each running total from signed changes, including crossings of zero. Gantt uses offsets on one time axis so overlapping work stays visible. A tap pins a reading without committing a form answer. Entrance motion runs once and respects reduced motion.
 
 Stat and Progress were picked the same way. A Stat is a tile: label, large value, and its change as a kit badge with an arrow from the sign and the agent's tone; a Row of Stats is a grid of equal columns, so the last one on a wrapped line does not stretch. A Progress shows its percent on the right (never 100% before it is done) and the count beside it unless the max is 100; a done bar turns success-green with a check.
 
-Steps are marks joined by a line, left to right in a row and top to bottom in a column, the line green after a done step. The current step is an accent disc with a halo and an accent title, and it does not move: a pulse was the first proposal, but a block can stay on screen for a whole session and a loop that never ends keeps the compositor working all that time. A step with no status is a static step: it is not running, so its mark and title stay at normal contrast. Only an explicit `todo` reads as faded and unstarted, because a flow an agent draws to explain an architecture used to look like a progress bar that had stalled (#6606).
+Steps use a quiet connector, a status mark and an optional duration beside the title. The current mark stays still because blocks can remain visible for a whole session. Only an explicit `todo` reads as faded and unstarted, because a flow an agent draws to explain an architecture used to look like a progress bar that had stalled (#6606).
 
-A form looks like the question tool's: a Choice is one option per line with our Radio or Checkbox, so one-or-several is told by the control, and an option may carry a description under its label as the tool's do. Chips were tried first: the chosen state of a chip barely shows in some themes, and a single choice looked the same as a multiple one. The option rows get no fill on hover or when chosen (no hover fills on rows anywhere in the app); the control and a heavier label show the choice. A single Choice's options look like radios but are toggle buttons (`aria-pressed`, `Radio` with `deselectable`) in a plain group: users wanted to take a pick back and answer with the note alone, and a radio that unchecks would tell a screen reader something false. Text fields are the app's own Input and Textarea, the card and page notes too: a flat box of the chat's own looked like no field the app has.
+A Choice uses Radio or Checkbox and highlights the full selected row, including its description. A single Choice's options look like radios but are toggle buttons (`aria-pressed`, `Radio` with `deselectable`) in a plain group: users wanted to take a pick back and answer with the note alone, and a radio that unchecks would tell a screen reader something false. Text fields and notes use the app's Input and Textarea.
 
 A DateInput is the scheduled task editor's calendar and time field (`components/ui/date-time.tsx`), not a copy, so the 12/24-hour and week-start settings hold in both. A Slider is the voice settings' slider with its value beside the label. A field the agent prefills (a Choice's preselected options, an Input's text, a date), or a slider's starting point, is part of the answer until the user changes it, normalised to what the answer carries: a date field holds a time only when it asks for one, a slider starts on a step its thumb can stand on, and a Choice keeps only labels it offers (one for a single Choice, the first known). A block that shows a recorded answer draws that answer alone, without the prefill under it, so a field the answer left out stays empty instead of showing what the agent suggested. Details folds a section under its title, as Markdown folds `<details>`; its fields stay mounted while it is closed.
 
@@ -120,7 +138,11 @@ A triage of five cards was a wall of buttons in which the undecided cards were h
 
 ### Why an `<openui-lang>` tag, an `openui` fence and a bare fence draw as a block
 
-The guidance reaches the agent inside XML context tags, and weaker models (GLM Flash) answered with the block wrapped in `<openui-lang>…</openui-lang>`: the program was valid, but the chat showed it as one paragraph. Other models open the fence as `openui`, the library's name, or drop the language entirely, and the chat showed the program as code. The guidance spells the fence out, and `taggedBlocks.ts` turns all three into an `openui-lang` fence before an assistant or subagent reply renders, so replies already written that way draw too. A bare fence counts only at the top level of the reply, outside list items and quotes, and only when the OpenUI parser accepts its whole body; while it still streams, its first statement after `//` comments has to be `root = Stack(`. The parser loads on demand with the first such fence, so until it arrives the fence shows as code. A fence with any other label, `text` included, stays source: that label is the agent saying it wants to show the program, not run it. Tags and fences inside other code fences never count; fence boundaries come from the Markdown parser, so a quote or list that ends also ends its fence. An image export keeps a prompt's fences as source, as the chat shows them. Rejecting them as model errors was the alternative; the program inside is correct, and the user loses the reply over a label.
+The guidance reaches the agent inside XML context tags, and some models reply with a valid program wrapped in `<openui-lang>` tags. Others label the fence `openui` or omit the label entirely. `taggedBlocks.ts` recovers these as `openui-lang` fences before an assistant or subagent reply renders. The `openui` alias changes only the opener, including in quotes. Other labels such as `text` keep the block as source. Tags and fences inside other code fences stay literal. Fence boundaries come from the Markdown parser, so ending a quote or list also ends its fence. Image exports keep a prompt's fences as source.
+
+An unlabeled fence is eligible only at the top level, outside lists and quotes. When its first nonblank body line is `openui-lang`, recovery moves that label to the opener if the first statement below it starts with `root = Stack(`. Both `//` and `#` comments may precede that statement. The label signals that the agent intended a block, so the renderer does the full parse with the extension catalog and can show source and diagnostics if the program is broken. Other unlabeled fences use the streaming prefix check or, once closed, the on-demand parser.
+
+For chat replies the original body reaches the renderer with a recovery marker in the fence metadata. The renderer drops the label from the program it parses and keeps it in the key for the saved answer, draft and retry. The parser already accepted some of these fences before recovery was added, so changing that key would reopen answered forms. Lead Chat validates the cleaned program but forwards the original unlabeled fence so it gets the same recovery when drawn.
 
 ### Why a subagent's reply draws its blocks
 
@@ -160,7 +182,11 @@ Arguments bind by position, so a missing first argument cannot express a titlele
 
 ### Why guidance shares vocabulary and not repeated signature details
 
-Every session reads the guidance, so child-list rules and tones appear once, and descriptions cover only what signatures leave unclear. Its examples remain valid blocks so the agent learns the same language the parser accepts.
+Every render-enabled session reads the guidance. The catalog supplies argument
+order, optional markers, lists, object shapes and enum values. The compact
+signatures omit simple scalar annotations. Shared rules explain child lists,
+tones and chart data once. Keep examples parseable. The decision example belongs
+with the asking rules so leads get only their own way to ask.
 
 ### Why loaded renderers and parsers stay cached
 
@@ -188,7 +214,7 @@ Each tick is computed from the first and rounded at the step's precision so accu
 
 ### Why chart dots use HTML and steps use their own layout
 
-HTML dots stay circular while the SVG stretches, and chart time stays left to right in every UI language. Steps switch to a column when a row cannot fit because sideways scrolling hides later steps; plain divs avoid surrounding Markdown list styles, and padding protects the current mark's halo from the reply's clipping.
+HTML dots stay circular while the SVG stretches, and chart time stays left to right in every UI language. Steps switch to a column when a row cannot fit because sideways scrolling hides later steps. Plain divs avoid surrounding Markdown list styles.
 
 ### Why source updates reset failures without remounting
 

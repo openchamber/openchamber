@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { spaceIdOfDirectory } from '../locations/directoryKey';
+import { routesToUpstream, spaceIdOfDirectory } from '../locations/directoryKey';
 import type { SpaceTaskTitle, SpaceCatalogProvider, SpaceCustomProvider, SpaceEntry, SpaceFailure, SpaceGrant, SpaceProgress } from './spaces-api';
 
 export type SpaceListState = 'complete' | 'partial' | 'stale' | 'unknown';
@@ -65,31 +65,9 @@ export const EMPTY_SPACE_MARKS: ReadonlyMap<string, SpaceMark> = new Map();
 
 const progressAt = new Map<string, number>();
 
-const routedPath = (directory: string) => {
-  const folders: string[] = [];
-  for (const folder of directory.trim().replace(/\\/g, '/').split('/')) {
-    if (folder === '..') folders.pop();
-    else if (folder !== '' && folder !== '.') folders.push(folder);
-  }
-  return `/${folders.join('/')}`;
-};
-
-const routesIntoSpace = (directory: string, spaceId: string) => {
-  const routed = routedPath(directory);
-  return routed === `/spaces/${spaceId}` || routed.startsWith(`/spaces/${spaceId}/`);
-};
-
-const decodedOnce = (directory: string) => {
-  try {
-    return decodeURIComponent(directory);
-  } catch {
-    return directory;
-  }
-};
-
 const progressDirectory = (entry: SpaceEntry, { step, spaceId, directory }: SpaceProgress) => {
   if (directory === undefined) return entry.directory;
-  if (spaceIdOfDirectory(directory) === spaceId && routesIntoSpace(directory, spaceId) && routesIntoSpace(decodedOnce(directory), spaceId)) return directory;
+  if (routesToUpstream(directory, `space:${spaceId}`)) return directory;
   return step === 'ready' ? null : entry.directory;
 };
 

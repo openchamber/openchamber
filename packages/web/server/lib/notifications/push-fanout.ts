@@ -56,7 +56,8 @@ export const workflowRunPhoneLink = (webUrl: string): string | null => {
 
 interface PushFanoutDependencies {
   pushTags: ReturnType<typeof createPushTags>;
-  isAnyInteractiveClientVisible?: (() => boolean) | undefined;
+  isAnyInteractiveClientVisible?: ((includeDesktopActivity?: boolean) => boolean) | undefined;
+  readSettings?: () => Promise<{ suppressMobilePushWhileDesktopActive?: JsonValue | undefined }>;
   sendPushToAllUiSessions?: ((payload: TriggerPushPayload, options: PushOptions) => PromiseLike<boolean | void> | boolean | void) | undefined;
   sendApnsToAllUiSessions?: ReturnType<typeof createApnsRuntime>['sendApnsToAllUiSessions'] | undefined;
 }
@@ -71,7 +72,7 @@ const sealedContentOf = (payload: FanoutPayload, title: string): PushContent => 
 };
 
 export const createPushFanout = ({
-  pushTags, isAnyInteractiveClientVisible, sendPushToAllUiSessions, sendApnsToAllUiSessions,
+  pushTags, isAnyInteractiveClientVisible, readSettings, sendPushToAllUiSessions, sendApnsToAllUiSessions,
 }: PushFanoutDependencies) => {
   const toApnsGenericPayload = (payload: FanoutPayload & { nid: JsonValue | undefined }, genericTitle: string) => {
     const data = payload.data;
@@ -101,16 +102,19 @@ export const createPushFanout = ({
     return { ...payload, title: genericTitle, body: '', data: rest };
   };
 
-  return ({ phoneBody, scenarioTitle, claim, ...pushPayload }: FanoutPayload & { claim?: PushClaim | undefined }, options: PushOptions): Promise<boolean> => {
+  return async ({ phoneBody, scenarioTitle, claim, ...pushPayload }: FanoutPayload & { claim?: PushClaim | undefined }, options: PushOptions): Promise<boolean> => {
     const tag = pushPayload.tag ?? '';
-    if (claim && !pushTags.isCurrent(tag, claim)) return Promise.resolve(false);
-    const interactiveVisible = isAnyInteractiveClientVisible?.() === true;
+    const suppressWhileActive = options?.suppressMobilePushWhileDesktopActive
+      ?? ((await readSettings?.().catch(() => null))?.suppressMobilePushWhileDesktopActive === true);
+    if (claim && !pushTags.isCurrent(tag, claim)) return false;
+    const interactiveVisible = isAnyInteractiveClientVisible?.(suppressWhileActive) === true;
+    const webOptions = suppressWhileActive ? { ...options, suppressMobilePushWhileDesktopActive: true } : options;
     const clear = pushTags.clearEntriesForPush(tag, !interactiveVisible);
     const payload = clear.length > 0 ? { ...pushPayload, clear } : pushPayload;
     const genericTitle = scenarioTitle ?? genericNotificationTitle(payload.data.type);
     if (claim) pushTags.recordDelivery(claim, !interactiveVisible);
     return Promise.all([
-      Promise.resolve(sendPushToAllUiSessions?.(toWebPushPayload(claim ? { ...payload, data: { ...payload.data, nid: claim.nid } } : payload, genericTitle), options)).catch((error) => {
+      Promise.resolve(sendPushToAllUiSessions?.(toWebPushPayload(claim ? { ...payload, data: { ...payload.data, nid: claim.nid } } : payload, genericTitle), webOptions)).catch((error) => {
         console.warn('[Push] web-push fanout failed:', (hasErrorMessage(error) ? error.message : undefined) ?? error);
       }),
       interactiveVisible

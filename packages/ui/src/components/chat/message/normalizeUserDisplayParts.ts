@@ -5,7 +5,7 @@ import { formatChangeRequestLabel } from '@/lib/source-control/providers/termino
 import type { SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { decodeDataUrlText, repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/attachmentPreview';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
-import { savedFileNoteName } from '@/sync/attachment-files';
+import { isPathNoteDataUrl, savedFileNoteName, withRestoredPathNoteMarker } from '@/sync/attachment-files';
 
 const LEGACY_ISSUE_PROVIDER = 'github';
 
@@ -32,7 +32,8 @@ const repeatsCodeComment = (url: string, comments: readonly CodeComment[]): bool
 };
 
 const isNote = (part: Part): boolean => {
-    return part.type === 'file' && Boolean(part.filename) && (part.mime?.startsWith('text/plain') ?? false) && part.url.startsWith('data:')
+    return part.type === 'file' && Boolean(part.filename) && (part.mime?.startsWith('text/plain') ?? false)
+        && isPathNoteDataUrl(withRestoredPathNoteMarker(part.url));
 };
 
 const savedCopyNotes = (parts: Part[]): Set<Part> => {

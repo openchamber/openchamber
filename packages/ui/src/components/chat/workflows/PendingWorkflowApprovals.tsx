@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { proposedWorkflowRunId } from '@/lib/opencode/tools';
+import { scriptCards } from '@/lib/opencode/script-cards';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { openWorkflowQuestions } from '@/lib/workflows/model';
 import { useSessionWorkflowRuns } from '@/lib/workflows/store';
@@ -43,8 +44,10 @@ function OwnWorkflowApprovals({ sessionId, messages, liveMessageIds = NO_LIVE_ME
     const liveParts = livePartsByMessageId[message.info.id];
     for (const part of liveParts?.length ? liveParts : message.parts) {
       if (part.type !== 'tool') continue;
-      const runId = proposedWorkflowRunId(part.tool, part.state);
-      if (runId) shown.add(runId);
+      for (const card of part.tool === 'execute' ? scriptCards(part) : [part]) {
+        const runId = proposedWorkflowRunId(card.tool, card.state);
+        if (runId) shown.add(runId);
+      }
     }
   }
   const missing = pending.filter((run) => !shown.has(run.id));

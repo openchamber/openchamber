@@ -19,6 +19,7 @@ import { execFile } from "node:child_process"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { analyzeSoak } from "./perf/soak-analyze.mjs"
 import { startMainProfile, startRendererRecorder } from "./perf/soak-cdp.mjs"
@@ -97,6 +98,7 @@ const wait = (milliseconds) => new Promise((resolveWait) => setTimeout(resolveWa
 
 const main = async () => {
   const options = parseArgs(process.argv.slice(2))
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const appPid = options.appPid ?? await findAppPid()
   const stamp = new Date().toISOString().replace(/[:.]/g, "-")
   const outputDir = resolve(options.output ?? join("tmp", "soak", stamp))

@@ -91,6 +91,25 @@ the shared functions, so existing importers are unaffected:
 - When a guard's answer changes, update the behavior matrix test beside this
   file; the test is the contract.
 
+## Atomic JSON writes
+
+App-data JSON writes follow symlinks, create dangling targets when the path
+can be resolved unambiguously, and preserve existing target permissions even
+under a restrictive umask. The temporary file lives beside the target so the
+final rename stays on the same filesystem. Resolution errors other than
+missing paths abort the save.
+
+### Why saves reserve the resolved path
+
+Logical stores keep their own write queues and limits. A symlink can give
+two of those stores the same file, so the app-data runtimes also reserve the
+resolved path before reading a snapshot they will modify. A concurrent save
+that hits a reserved target in this server process gets a conflict and leaves
+the file alone. External editors and other server processes do not share the
+reservation. Reservation keys fold case and normalize Unicode so two first
+saves cannot claim differently cased names for the same missing file on a
+case-insensitive volume.
+
 ## Bounded mapping
 
 `map-limited.ts` owns the identical worker loop used by Gitea and Gerrit resource
@@ -170,6 +189,14 @@ frames. The compiler includes ES2023 array declarations while retaining the
 existing ES2022 emit target and browser web API types. Native fetch's explicit
 undefined body and the DOM/Node `Readable.fromWeb` type mismatch remain separate
 platform declaration boundaries.
+
+## Request-local fetch deadlines
+
+`request-timeout.ts` adjusts native fetch's transport for a caller that already
+enforces a finite total deadline. Node delegates to fetch's own dispatcher with
+per-request header and body timeouts. Bun lets the caller's signal bound the
+request. Native fetch still decides the proxy and bypass rules, and the helper
+does not install a dispatcher or alter unrelated requests.
 
 ## luxon
 

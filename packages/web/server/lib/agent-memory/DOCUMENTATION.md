@@ -78,6 +78,33 @@ hint.
 - A pass's session carries `metadata.hidden: true` and is deleted when the pass
   ends, so no client or server-side consumer ever sees it.
 
+### Why memory follows app-data symlinks
+
+The user controls the app-data directory and can place memory and dream
+state elsewhere. Saves replace the resolved target and keep its mode;
+adoption fills a dangling destination dream-state link as well. Global and
+project memory still have separate limits. A global edit to a file that
+holds more than 60 valid entries is refused so it cannot discard entries
+that only project memory can see.
+
+Dream state names the resolved memory file it describes. Undo and writes
+refuse a foreign record, even when the dream-state path is shared. If the
+memory path moves while a regular local dream-state file still names the old
+target, dreaming uses a separate state file keyed by the new resolved path.
+It leaves the old history and undo intact for when that target returns. If
+the conflicting state is itself a symlink, the scheduler skips the target
+without starting a model session. The pass checks its binding before
+prompting and again before recording. A change during the pass cannot put
+its history or undo on the replacement store. Memory tool mutations in a
+dream session use the verified store for that session. They recheck it at
+commit and refuse a scope outside the pass or a changed binding. A refused
+pass is marked failed; its committed updates and deletions are recorded on
+the original store and can be undone there. Manual edits resolve the
+current store as usual. An older
+record without a binding can still show its last run from its original file,
+but cannot restore entries. Adoption rebinds a verified record to the
+destination memory file and preserves a destination symlink.
+
 ### Why boundary types retain unchecked fields
 
 `contracts.ts` owns stored entries, scope targets and the input guards. Its loose

@@ -476,6 +476,11 @@ const VERIFY_WORKFLOW_SCRIPT = [
   "return parallel(['src/api/retry.ts', 'src/api/client.ts'].map((file) => () => agent('List what ' + file + ' exports.', { label: file, model: 'perf/stream-100cps' })))",
 ].join("\n")
 
+const cardCall = (tool, action, parameters) => ({
+  name: "execute",
+  arguments: { code: `return await tools.${tool}(${JSON.stringify({ action, parameters })})` },
+})
+
 /**
  * Turns the behavior scenarios (`scripts/verify`) play that no design shot
  * shows. `OPERATOR_PROMPT` makes the agent start a worker session as part of
@@ -512,6 +517,21 @@ const operatorWorktreeTurn = (id, prompt, title, worktree, task, model) => ({
 export const SUBAGENT_PROMPT = "Hand the parser review to a subagent."
 export const SUBAGENT_PERMISSION_PROMPT = "Hand the secret notes to a subagent."
 const SECRET_NOTES_PROMPT = "Read the secret notes"
+const PERMISSION_FEEDBACK_PROMPT = "Check permission feedback on a guarded read."
+
+const permissionFeedbackAnswer = (_prompt, [result]) => {
+  // OpenCode's OpenAI-compatible tool message carries the structured error as JSON text.
+  let error
+  try {
+    error = JSON.parse(fixtureMessageText(result?.content))?.error
+  } catch {
+    // A successful read supplies file content, not the rejection envelope.
+  }
+  return error?.type === "permission.rejected" && error.message === "Use the public notes instead"
+    ? "Guarded read result: rejected with the exact note.\n"
+    : "Guarded read result: expected rejection with the exact note was not received.\n"
+}
+
 export const QUESTION_PROMPT = "Ask me which retry policy to use."
 const subagentTurn = (id, prompt, task, model) => ({
   id,
@@ -576,6 +596,12 @@ const VERIFY_TURNS = [
   answer: "The secret notes hold one line.\n",
 },
 {
+  id: "verify_permission_feedback",
+  prompt: PERMISSION_FEEDBACK_PROMPT,
+  steps: [{ text: "Reading the guarded file.", calls: [{ name: "read", arguments: { path: "notes.secret" } }] }],
+  answer: permissionFeedbackAnswer,
+},
+{
   id: "verify_question",
   prompt: QUESTION_PROMPT,
   steps: [{
@@ -600,7 +626,7 @@ const VERIFY_TURNS = [
   prompt: "Run the workflow we agreed on over the API files.",
   steps: [{
     text: "Starting the workflow we agreed on.",
-    calls: [{ name: "openchamber_workflow", arguments: { action: "workflow.run", parameters: { script: VERIFY_WORKFLOW_SCRIPT } } }],
+    calls: [cardCall("openchamber_workflow", "workflow.run", { script: VERIFY_WORKFLOW_SCRIPT })],
   }],
   answer: "The workflow card is in the chat; its report comes back here when the run ends.\n",
 }, {
@@ -779,10 +805,10 @@ const VERIFY_TURNS = [
     prompt: "Show me a page to pick the release day.",
     steps: [{
       text: "Showing the page.",
-      calls: [{
-        name: "openchamber_render",
-        arguments: { action: "render.page", parameters: { title: "Release day", awaitAnswer: true, html: "<p>Which day should the release go out?</p><button class=\"oc-button\" onclick=\"openchamber.submit({ day: 'friday' }, 'Friday')\">Friday</button>" } },
-      }],
+      calls: [cardCall("openchamber_render", "render.page", {
+        title: "Release day", awaitAnswer: true,
+        html: "<p>Which day should the release go out?</p><button class=\"oc-button\" onclick=\"openchamber.submit({ day: 'friday' }, 'Friday')\">Friday</button>",
+      })],
     }],
     answer: "Releasing on the day you picked.\n",
   },
@@ -850,10 +876,9 @@ const VERIFY_TURNS = [
       },
       {
         text: "Putting the checklist here.",
-        calls: [{
-          name: "openchamber_render",
-          arguments: { action: "render.page", parameters: { title: "Release checklist", html: "<p>Review the release notes before publishing.</p>" } },
-        }],
+        calls: [cardCall("openchamber_render", "render.page", {
+          title: "Release checklist", html: "<p>Review the release notes before publishing.</p>",
+        })],
       },
       {
         text: "Checking the release gate next.",
@@ -1213,10 +1238,10 @@ export const planScriptedResponse = (messages) => {
   const prompt = fixtureMessageText(messages[lastPrompt].content)
   const turn = TURNS.find((candidate) => prompt.includes(candidate.prompt))
   if (!turn) return null
-  const toolResults = messages.slice(lastPrompt + 1).filter((message) => message?.role === "tool").length
+  const toolResults = messages.slice(lastPrompt + 1).filter((message) => message?.role === "tool")
   let callsBefore = 0
   for (const [stepIndex, step] of (turn.steps ?? []).entries()) {
-    if (toolResults <= callsBefore) {
+    if (toolResults.length <= callsBefore) {
       return {
         reasoning: step.reasoning,
         reasoningAfter: step.reasoningAfter,
@@ -1227,5 +1252,5 @@ export const planScriptedResponse = (messages) => {
     }
     callsBefore += step.calls.length
   }
-  return { text: typeof turn.answer === "function" ? turn.answer(prompt) : turn.answer, toolCalls: [] }
+  return { text: typeof turn.answer === "function" ? turn.answer(prompt, toolResults) : turn.answer, toolCalls: [] }
 }

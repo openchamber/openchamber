@@ -17,6 +17,7 @@ This module provides notification message preparation utilities for the web serv
 - `packages/web/server/lib/notifications/plugin-push.ts`: `pushPluginNotification`, the push half of plugin notifications: the tag, the session check, the claim caps, see *Plugin notification route*.
 - `packages/web/server/lib/notifications/emitter-runtime.ts`: desktop/stdout + UI SSE notification emission runtime.
 - `packages/web/server/lib/notifications/emit-route.ts`: `POST /api/notifications/emit` for OpenCode plugins.
+- `packages/web/server/lib/notifications/guest-notify.ts`: extension notification emitter (`capabilities: ["notify"]`), shared by `POST /api/guests/:id/notify` and service host `notifications.send`.
 - `packages/web/server/lib/notifications/runtime.ts`: trigger runtime for OpenCode event-driven notification fanout.
 - `packages/web/server/lib/notifications/template-runtime.ts`: notification template variables and session text/title enrichment runtime. Zen-model helpers are retained as compatibility stubs only.
 - `packages/web/server/lib/notifications/template-locales.ts`: the notification text OpenChamber writes itself, per interface language. An empty template field means "no custom text", so the notification uses these defaults and the settings page shows them as placeholders. `settings-runtime.js` no longer seeds English template text into an install; it clears the seed older builds wrote. The server keeps its own list because it cannot import `packages/ui`; an unknown tag falls back to English.
@@ -68,7 +69,7 @@ mode lives in its OpenCode session metadata (`../permission-auto-accept/`).
   - `maybeSendPushForTrigger(payload)`
 - Owns:
   - completion/error/question/permission trigger routing (a page an agent shows that waits for the user's answer, `openchamber:page-waiting` from this server, notifies exactly like a form, with the page title as the ask); permission suppression consults the authoritative permission-auto-accept runtime
-  - an interrupted step marked `aborted` after Stop, steering, or question dismissal emits no external error notification. Terminal execution failures through `session.error` still notify, including exhausted auto-resume attempts with error type `aborted`. In-app `SessionErrorNotice` diagnostics and VS Code's separate notification path are unchanged.
+  - an error notification only for a turn that failed (`session.error`, from `session.execution.failed`), including exhausted auto-resume attempts with error type `aborted`. A failed step (`session.step.failed`) notifies nothing, whether OpenCode retries it or it was interrupted by Stop, steering or question dismissal. In-app `SessionErrorNotice` diagnostics and VS Code's separate notification path are unchanged.
   - session parent cache for subtask suppression
   - no ready notification on a `session.idle` while a subagent of that session is still running (a background-subagent pause; OpenCode runs the parent again with the result and its next idle announces). On OpenCode 2.2.6+ the check also reads the job list, which covers nested subagents and background images; background shells do not hold the notification, since a dev server never ends. Running direct child sessions are asked for in any case: OpenChamber's own child sessions (workflow agents) are no OpenCode jobs, an older OpenCode has no job list, and a space reaches only session routes. The check comes from `../opencode/session-activity.js`; when it cannot be made, the idle announces as before
   - an MCP elicitation form (session id `global`, owned by no session) notifies without a session: no session title lookup, and the deep link opens the app
@@ -204,8 +205,9 @@ The relay has no route for it, and sends only ever start from this server's list
   - `removePushSubscription(uiSessionToken, endpoint)`
   - `removePushDevicesOfSessions(sessionKeys, keep)`
   - `sendPushToAllUiSessions(payload, options?)`
-  - `updateUiVisibility(token, visible, platform?, clientId?)`
+  - `updateUiVisibility(token, visible, platform?, clientId?, desktopActive?)`
   - `isAnyUiVisible()`
+  - `isAnyInteractiveClientVisible()`
   - `isUiVisible(token)`
 
 ### APNs runtime API (apns-runtime.js)
@@ -236,6 +238,15 @@ The relay has no route for it, and sends only ever start from this server's list
 - The pop-ups in open OpenChamber windows follow `nativeNotificationsEnabled` (off: none, and the answer is `{ delivered: false, reason: 'notifications-disabled' }`) and `notificationMode`; focused plugin notices use an in-app info toast, while OS/browser notifications stay hidden until the window is not focused. `showWhenFocused: true` opts into the focused toast.
 - Also goes to web push and the phones through the trigger runtime's `pushPluginNotification`, the same `fanoutPush` a finished turn uses, whatever `nativeNotificationsEnabled` says, as for a finished turn: the presence gates, enterprise stripping and sealed phone text apply as they do there, with kind `plugin` (generic title "Agent update"). The answer does not wait for it, since a relay send can take 15 s. The push tag is `plugin-` plus a digest of the caller's `tag`, so a repeated tag replaces the earlier one, as on the desktop. Without a tag it is `plugin-` plus a new random id, so notifications stack on the phone, one per `notify.send`. The caller's `sessionId` is free-form, so it reaches the push metadata and link only once OpenCode returns a session with that id; otherwise the notice goes out without a session and takes no claim. The claim is taken after that lookup and after the saved tags load, with the room check, trim and insert in one synchronous step, so notices sent together cannot overfill the store. When two notices with the same tag overlap, the one that arrived last goes out. A notice without a session takes no claim and carries a fresh notification id; when it replaces a session notice with the same tag, the old claim is dropped, so opening that session no longer clears the replacement. A session keeps claims for its newest 10 plugin tags (`PLUGIN_PUSH_CLAIMS_PER_SESSION`) and the store for the newest 100 (`PLUGIN_PUSH_CLAIMS_TOTAL`), trimmed before every claim and after every send; a store full of other kinds' claims gives up a plugin claim, and with none to give up the notice goes out without a claim. A dropped claim's banner stays on the phone, and opening the session no longer clears it. Extension channels do not get plugin notifications.
 - Advertised as the `api.notifications.emit.v1` server capability.
+
+### Extension notifications (guest-notify.ts)
+- `createGuestNotificationEmitter(dependencies)` owns authorization, the per-extension opt-in switch (`notifyEnabledGuests` in `extensions.json`, off by default and wiped on uninstall), rate limiting (5 per minute per extension and 20 per minute across all extensions, kept separate from `emit-route.ts` so extensions never exhaust `openchamber_notify`), title prefixing (`<guest.name>: ` capped to 120 chars), and delivery.
+- Shared by `POST /api/guests/:id/notify` (frames) and `service-host-api.ts` `notifications.send` (services, with a live bearer recheck right before dispatch after async reads).
+- Tags hash `${guestId}\0${tag}` under the `plugin-ext-` prefix (`resolvePluginPushTag` in `plugin-push.ts`). Keeping the `plugin-` prefix keeps extension tags in the plugin tag budget in `push-tags.ts` while making collisions with legacy `plugin-<16 hex>` tags impossible.
+- Delivery uses the desktop emitter, UI SSE broadcast (when `nativeNotificationsEnabled !== false`), and `pushPluginNotification`. Extension pushes carry no navigation target. `fanoutPush` strips their content in enterprise mode. Extension notification channels are skipped to prevent delivery loops.
+
+#### Why extension notifications return `{ delivered: false, reason: 'extension-disabled' }` when muted and `{ delivered: true }` when accepted
+Returning `notifications-disabled` while still dispatching phone push contradicted the return value on headless servers with mobile push. Muting an extension in Settings -> Notifications blocks every channel (desktop, toast, web push, and phone push) without spending rate quota, and once enabled a send accepted by the server returns `{ delivered: true }`.
 
 ### Template runtime API (template-runtime.js)
 - `createNotificationTemplateRuntime(dependencies)`: creates shared notification/template runtime. Model-backed summarization was retired after the Zen provider became unavailable.
@@ -378,6 +389,10 @@ Each tag identifies a banner, and one session can have several banners. The abso
 
 A suspended WKWebView cannot reliably report that it is hidden, so native and mobile-PWA push suppression uses fresh visibility from interactive clients. Native iOS suppresses its own foreground banner, and the PWA service worker checks focused clients; non-mobile web subscriptions use the any-visible gate. A heartbeat without a platform preserves the previous platform classification.
 
+### Why desktop activity suppresses mobile push without suppressing desktop banners
+
+An OpenChamber window can sit unfocused while the user is actively working in another app on the same computer. The Electron shell adds its OS idle state to the visibility heartbeat as `desktopActive`. `isAnyInteractiveClientVisible()` treats an active non-mobile client as present even while its window is unfocused, so mobile push stays quiet. `isAnyUiVisible()` and `isUiVisible(token)` deliberately keep reading the window's own visibility: desktop native notifications and open-window toasts must still reach an unfocused but active desktop.
+
 ### Why UI visibility is tracked per window and not per token
 
 Several OpenChamber windows and browser tabs share one UI session token. A single slot per token let a window that lost focus hide the token while another window was still focused, so mobile push went out while the user was reading in the other window. Each window sends a client id and the runtime keeps one recency-ordered slot per client under the token, with the empty slot for older clients that send none. A token keeps at most 32 slots; older windows drop out so a page that opens windows without bound cannot grow the map.
@@ -468,9 +483,9 @@ The `v1.` base64 payload contains a 12-byte nonce, ciphertext and a 16-byte auth
 
 Each window decides from its own focus, and a hidden one shows a notification because it is not focused, so every open tab and device used to alert while the user worked in one of them. The server already keeps every UI's visibility for push, so it skips the window broadcast while any UI is visible; old clients still cached on a phone follow it too. The alternative, sending only to the device used last, was rejected: it drops the notification when the user walks away with the phone. A visible client that disappears without saying so keeps the others quiet until its report expires (30 seconds), as it does for push.
 
-### Why interruption suppression is limited to steps
+### Why an error notifies at the turn's end and not at a failed step
 
-OpenCode uses `aborted` for both interrupted steps and exhausted auto-resume attempts. Only the step event identifies the interruption this filter suppresses; filtering terminal `session.error` events by that type would hide a failure that requires the user's attention.
+OpenCode records a failed step when a provider drops an answer it already started, then retries with a fresh assistant message: up to 10 times, about 90 seconds, for a provider in trouble. Announcing each failed step sent an "error" for turns that went on to succeed and one per attempt for a turn that did not. Every execution ends with exactly one of `succeeded`, `interrupted` or `failed`, so the turn's own end is the one authoritative answer. The type of a step's error cannot tell a retried attempt from a final one, and a filter by type would hide exhausted auto-resume attempts, which OpenCode also marks `aborted`.
 
 ### Adding new notification helpers
 1. Add new helper functions to `packages/web/server/lib/notifications/message.js`.

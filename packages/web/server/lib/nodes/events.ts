@@ -1,13 +1,18 @@
+import { SERVICE_EVENT_DATA_MAX, SERVICE_EVENT_RATE_MAX, SERVICE_EVENT_TOPIC_MAX } from '@openchamber/sdk';
 import { z } from 'zod';
 
 import type { JsonValue, TimeoutMs } from '../event-stream/contracts.js';
 import { isJsonObject, isString } from '../event-stream/guards.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import { UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS } from '../event-stream/upstream-reader.js';
+import { SERVICE_EVENT_CHARS_PER_SECOND, createEventRate } from '../guests/event-rate.js';
 import { autoReviewUpdateSchema, queueUpdateSchema } from '../spaces/space-events.js';
 import { createUpstreamEventSources } from '../upstreams/event-sources.js';
+import { createNoticePacer } from '../upstreams/notice-pacer.js';
 import type { UpstreamPending } from '../upstreams/event-sources.js';
 import { failureCode } from './errors.js';
+import { changesNodeSidebar } from '../node-self/sidebar.js';
+import { GUEST_ID } from './guests.js';
 import type { NodeReach } from './host.js';
 import { adaptEventPayload, eventDirectoryOf, nodeKeyOf } from './paths.js';
 import { TURN_END_EVENT } from './push-rule.js';
@@ -27,14 +32,34 @@ const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
 const WORKTREE_CHANGED = 'openchamber:worktree-changed';
 const GUESTS_CHANGED = 'openchamber:guests-changed';
+const SETTINGS_CHANGED = 'openchamber:settings-changed';
+const PROJECT_CONTEXT_CHANGED = 'openchamber:project-context-changed';
+const GUEST_SERVICE_EVENT = 'openchamber:guest-service-event';
+const TERMINAL_SESSIONS_CHANGED = 'openchamber:terminal-sessions-changed';
+const LEAD_OVERVIEW_CHANGED = 'openchamber:lead-overview-changed';
+const LEAD_BRIEF_CHANGED = 'openchamber:lead-brief-changed';
 
 const SYNC_INTERVAL_MS = 15_000;
 
+const BUSY_EXTENSIONS_PER_MACHINE = 4;
+const EVENT_DEPTH_MAX = 64;
+
+const isShallow = (value: JsonValue | undefined, levels = EVENT_DEPTH_MAX): boolean => (
+  !(value instanceof Object) || (levels > 0 && Object.values(value).every((entry) => isShallow(entry, levels - 1)))
+);
+
 const typeOf = (payload: JsonValue) => (isJsonObject(payload) && isString(payload.type) ? payload.type : null);
 const statusEventSchema = z.object({ type: z.literal(NODE_STATUS_EVENT), properties: z.unknown() });
+const settingsEventSchema = z.object({ properties: z.object({ changedKeys: z.array(z.string()) }) });
+const projectContextEventSchema = z.object({ properties: z.object({ projectId: z.string().min(1), nodeId: z.never().optional() }) });
+const leadChangeEventSchema = z.object({ properties: z.object({ sessionId: z.string().min(1) }) });
 const turnEndEventSchema = z.object({
   type: z.literal(TURN_END_EVENT),
   properties: z.object({ sessionID: z.string().min(1), messageID: z.string().min(1), turnID: z.string().min(1), kind: z.enum(['ready', 'error']), hub: z.string().min(1), replyID: z.string().min(1).nullish().catch(null), announcedAt: z.number().nullish().catch(null) }),
+});
+
+const guestServiceEventSchema = z.object({
+  properties: z.object({ guestId: z.string().regex(GUEST_ID), topic: z.string().min(1).max(SERVICE_EVENT_TOPIC_MAX), data: z.custom<JsonValue>((value) => value !== undefined) }),
 });
 
 export interface NodeEventsHost {
@@ -83,6 +108,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
   const keyOf = upstreamKeyOfNode;
 
   const inject = (nodeId: string, payload: JsonValue, directory: string) => hub.injectEvent({ payload, directory, nodeId });
+  const terminalNotices = createNoticePacer((nodeId) => broadcastUiEvent({ type: TERMINAL_SESSIONS_CHANGED, properties: { nodeId } }));
 
   const announce = (nodeId: string, state: 'connected' | 'disconnected', wasReady: boolean) => {
     inject(nodeId, { type: 'openchamber:node-stream', properties: { nodeId, state, wasReady, timestamp: now() } }, 'global');
@@ -135,6 +161,20 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
       .catch((error) => logger.warn?.(`[nodes] a turn end of machine ${nodeId} was not handled: ${failureCode(error) ?? 'error'}`));
   };
 
+  const underGuestEventCount = createEventRate({ events: BUSY_EXTENSIONS_PER_MACHINE * SERVICE_EVENT_RATE_MAX, chars: Infinity }, now);
+  const underGuestEventChars = createEventRate({ events: Infinity, chars: BUSY_EXTENSIONS_PER_MACHINE * SERVICE_EVENT_CHARS_PER_SECOND }, now);
+
+  const forwardGuestServiceEvent = (nodeId: string, payload: JsonValue) => {
+    if (!underGuestEventCount(nodeId, 0)) return;
+    const parsed = guestServiceEventSchema.safeParse(payload);
+    if (!parsed.success) return;
+    const { guestId, topic, data } = parsed.data.properties;
+    if (!isShallow(data)) return;
+    const chars = JSON.stringify(data).length;
+    if (chars > SERVICE_EVENT_DATA_MAX || !underGuestEventChars(nodeId, chars)) return;
+    broadcastUiEvent({ type: 'openchamber:node-guest-service-event', properties: { nodeId, guestId, topic, data } });
+  };
+
   const connectedBefore = new Set<string>();
   const sources = createUpstreamEventSources({
     logTag: '[nodes]',
@@ -176,6 +216,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
       onConnect(nodeId) {
         host.setControlConnected(nodeId, true);
         broadcastUiEvent({ type: 'openchamber:node-queue-stream', properties: { nodeId, status: 'connected' } });
+        terminalNotices.note(nodeId);
         onOutbox(nodeId);
       },
       onDisconnect(nodeId) {
@@ -185,13 +226,25 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
         const type = typeOf(payload);
         if (type === QUEUE_UPDATED) forwardQueueUpdate(nodeId, payload);
         else if (type === AUTO_REVIEW_UPDATED) forwardAutoReviewUpdate(nodeId, payload);
+        else if (type === TERMINAL_SESSIONS_CHANGED) terminalNotices.note(nodeId);
         else if (type === NODE_STATUS_EVENT) {
           const parsed = statusEventSchema.safeParse(payload);
           if (parsed.success) host.acceptStatus(nodeId, parsed.data.properties);
         } else if (type === DISPATCH_OUTBOX_EVENT) onOutbox(nodeId);
         else if (type === WORKTREE_CHANGED) host.rereadProjects(nodeId);
         else if (type === GUESTS_CHANGED) broadcastUiEvent({ type: 'openchamber:node-guests-changed', properties: { nodeId } });
-        else if (type === TURN_END_EVENT) forwardTurnEnd(nodeId, payload);
+        else if (type === GUEST_SERVICE_EVENT) forwardGuestServiceEvent(nodeId, payload);
+        else if (type === PROJECT_CONTEXT_CHANGED) {
+          const parsed = projectContextEventSchema.safeParse(payload);
+          if (parsed.success) broadcastUiEvent({ type: PROJECT_CONTEXT_CHANGED, properties: { nodeId, projectId: parsed.data.properties.projectId } });
+        } else if (type === SETTINGS_CHANGED) {
+          const parsed = settingsEventSchema.safeParse(payload);
+          if (parsed.success && changesNodeSidebar(parsed.data.properties.changedKeys)) host.rereadProjects(nodeId);
+        } else if (type === TURN_END_EVENT) forwardTurnEnd(nodeId, payload);
+        else if (type === LEAD_OVERVIEW_CHANGED || type === LEAD_BRIEF_CHANGED) {
+          const sessionId = leadChangeEventSchema.safeParse(payload).data?.properties.sessionId;
+          if (sessionId && index.claimedBy(sessionId) === keyOf(nodeId)) broadcastUiEvent({ type, properties: { sessionId } });
+        }
       },
     },
   });
@@ -268,6 +321,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
       unsubscribeHost();
       unsubscribeHostEvents();
       sources.close();
+      terminalNotices.close();
     },
   };
 }

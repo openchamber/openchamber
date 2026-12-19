@@ -1286,4 +1286,86 @@ describe('project-config loop reconciliation', () => {
       await cleanup();
     }
   });
+
+  it('persists runningOwner only while running and ignores client-supplied runningOwner on upsert', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const created = await runtime.upsertScheduledTask('project-owner', {
+        name: 'owner-check',
+        enabled: true,
+        schedule: { kind: 'daily', time: '09:00', timezone: 'UTC' },
+        execution: { prompt: 'Run', providerID: 'openai', modelID: 'gpt-4.1' },
+        state: { lastStatus: 'running', runningOwner: { pid: 99999, instance: 'spoofed' } },
+      });
+      expect(created.task.state.runningOwner).toBeUndefined();
+
+      const running = await runtime.updateScheduledTaskState('project-owner', created.task.id, {
+        lastStatus: 'running',
+        lastRunAt: 5000,
+        runningOwner: { pid: 4242, instance: 'linux:boot:123' },
+      });
+      expect(running.task.state.runningOwner).toEqual({ pid: 4242, instance: 'linux:boot:123' });
+
+      // Client upsert cannot overwrite or strip server-owned runningOwner while running.
+      const edited = await runtime.upsertScheduledTask('project-owner', {
+        ...running.task,
+        name: 'owner-check-edited',
+        state: { ...running.task.state, runningOwner: { pid: 1, instance: 'forged' } },
+      });
+      expect(edited.task.state.runningOwner).toEqual({ pid: 4242, instance: 'linux:boot:123' });
+
+      const toggled = await runtime.upsertScheduledTask('project-owner', { ...created.task, enabled: false, state: { lastStatus: 'idle' } });
+      expect(toggled.task).toMatchObject({
+        enabled: false,
+        state: { lastStatus: 'running', lastRunAt: 5000, runningOwner: { pid: 4242, instance: 'linux:boot:123' } },
+      });
+
+      // Transitioning away from running automatically clears runningOwner.
+      const finished = await runtime.updateScheduledTaskState('project-owner', created.task.id, {
+        lastStatus: 'sent',
+      });
+      expect(finished.task.state.runningOwner).toBeUndefined();
+      await runtime.upsertScheduledTask('project-owner', { ...edited.task, name: 'Renamed after completion' });
+      expect(await runtime.listScheduledTasks('project-owner')).toMatchObject([{
+        name: 'Renamed after completion',
+        state: { lastStatus: 'sent', lastRunAt: 5000 },
+      }]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('consumes a claimed once task in the conditional state write and keeps its edited definition and sync intent', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    runtime.configureTaskSyncDevice('device_a');
+    try {
+      const { task } = await runtime.upsertScheduledTask('project-owner', {
+        name: 'Once',
+        enabled: true,
+        schedule: { kind: 'once', date: '2026-01-01', time: '15:00', timezone: 'UTC' },
+        execution: { prompt: 'Run', useDefaults: true },
+      });
+      const due = Date.UTC(2026, 0, 1, 15);
+      const { task: claimed } = await runtime.updateScheduledTaskState('project-owner', task.id, {
+        lastStatus: 'running', lastRunAt: due, lastScheduledFor: due, nextRunAt: due, runningOwner: { pid: 4242, instance: 'dead' },
+      });
+      await runtime.upsertScheduledTask('project-owner', { ...claimed, name: 'Edited while running' });
+      const recover = (pid) => runtime.updateScheduledTaskStateIf('project-owner', task.id,
+        (current) => current.state.runningOwner?.pid === pid,
+        { lastStatus: 'error', lastError: 'Interrupted' }, { consumeOnce: () => true });
+
+      expect((await recover(1)).updated).toBe(false);
+      expect((await runtime.listScheduledTasks('project-owner'))[0].enabled).toBe(true);
+      expect((await recover(4242)).updated).toBe(true);
+      const [stored] = await runtime.listScheduledTasks('project-owner');
+      expect(stored).toMatchObject({
+        name: 'Edited while running', enabled: false, runsOn: 'device_a', syncEnabled: true,
+        state: { lastStatus: 'error', lastScheduledFor: due },
+      });
+      expect(stored.state.runningOwner).toBeUndefined();
+      expect(stored.state.nextRunAt).toBeUndefined();
+    } finally {
+      await cleanup();
+    }
+  });
 });

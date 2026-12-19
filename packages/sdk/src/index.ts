@@ -3,19 +3,7 @@ export { GUEST_SCROLLBAR_CSS, GUEST_SCROLLBAR_SCRIPT } from './scrollbar-style.t
 export { guestFramePolicy } from './frame-policy.ts';
 export type { GuestLoadState, GuestProject, GuestProjectIcon, GuestWorktree, GuestSessionActivity, GuestSessionRecord, GuestSessionLink, GuestSessionContext, GuestSessionTokenTotals, GuestDirectoryCoverage, GuestProjectsSnapshot, GuestWorktreesSnapshot, GuestSessionsSnapshot, GuestWorkspaceSnapshot, GuestWorkspaceQuery, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestStorageRequest, GuestStorageResult, GuestStorageOptions, GuestStorageScope, GuestSessionWorktree } from './workspace.ts';
 export { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_KEYS_MAX, GUEST_STORAGE_VALUE_BYTES, GUEST_STORAGE_TOTAL_BYTES, GUEST_DEVICE_STORAGE_TOTAL_BYTES, GUEST_PROJECT_ICON_MAX_BYTES, GUEST_PROJECT_ICON_DATA_URL_MAX } from './workspace.ts';
-export type {
-  GuestRunningShell,
-  GuestEndedShell,
-  GuestShellEndStatus,
-  GuestRunningShellsSnapshot,
-  GuestShellsScope,
-  GuestShellsSubscription,
-  GuestShellOutputRequest,
-  GuestShellOutputResult,
-  GuestShellStopResult,
-} from './shells.ts';
-export { GUEST_KNOWLEDGE_ID_MAX, GUEST_KNOWLEDGE_LIST_MAX, type GuestKnowledgeListOptions, type GuestKnowledgeListRequest, type GuestKnowledgePlan, type GuestKnowledgePlanContent, type GuestKnowledgePlanRequest, type GuestKnowledgeSnapshot, type GuestKnowledgeSubscription, type GuestKnowledgeTodo, type GuestKnowledgeListMessage, type GuestKnowledgeSubscribeMessage, type GuestKnowledgeUnsubscribeMessage, type GuestKnowledgeReadPlanMessage, type GuestKnowledgeOpenPlanMessage, type HostKnowledgeMessage } from './knowledge.ts';
-export { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
+export * from './host-read-exports.ts';
 export { GUEST_MICROPHONE_END_REASONS, GUEST_MICROPHONE_FRAME_MAX, GUEST_MICROPHONE_OPEN_TIMEOUT_MS, GUEST_MICROPHONE_SAMPLE_RATE_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MIN, type GuestMicrophone, type GuestMicrophoneEndReason, type MicrophoneOpenRequest, type MicrophoneOpenResult } from './microphone.ts';
 export { GUEST_STATUS_CONTROLS_MAX, GUEST_STATUS_CONTROL_ID, GUEST_STATUS_CONTROL_LABEL_MAX, GUEST_STATUS_CONTROL_OPTIONS_MAX, GUEST_STATUS_CONTROL_VALUE_MAX, type GuestStatusControl, type GuestStatusControlEvent, type GuestStatusControlOption } from './status-controls.ts';
 export {
@@ -192,7 +180,7 @@ export {
   MENTION_ID_MAX,
   MENTION_TEXT_MAX,
   MENTION_TITLE_MAX,
-  OPENCHAMBER_HOST_CALLBACK_URL_ENV,
+  OPENCHAMBER_HOST_CALLBACK_URL_ENV, OPENCHAMBER_LOCALE_ENV, OPENCHAMBER_LOCALE_HEADER, isOpenChamberLocale,
   SERVICE_ANSWER_MESSAGE_MAX,
   SERVICE_EVENT_DATA_MAX,
   SERVICE_EVENT_RATE_MAX,
@@ -252,10 +240,8 @@ export {
   GUEST_WAIT_PARAM_NAME,
   GUEST_WAIT_PARAM_TYPES,
   GUEST_WAIT_TITLE_MAX,
-  WAITS_CHECK_BATCH_MAX,
-  WAITS_CHECK_PATH,
-  WAITS_START_PATH,
-  WAITS_WIRE_VERSION,
+  WAITS_CHECK_BATCH_MAX, WAITS_CHECK_PATH,
+  WAITS_START_PATH, WAITS_STOP_PATH, WAITS_WIRE_VERSION,
   WAIT_CHECK_INTERVAL_DEFAULT,
   WAIT_CHECK_INTERVAL_MAX,
   WAIT_CHECK_INTERVAL_MIN,
@@ -264,8 +250,7 @@ export {
   WAIT_REQUEST_TIMEOUT_MS,
   WAIT_STATE_MAX,
   WAIT_SUMMARY_MAX,
-  readWaitCheckRequest,
-  readWaitStartRequest,
+  readWaitCheckRequest, readWaitStartRequest, readWaitStopRequest,
   resolveWaitInterval,
   toPublicWaits,
 } from './waits.ts';
@@ -276,8 +261,7 @@ export type {
   GuestWaitCheckResult,
   GuestWaitParam,
   GuestWaitParamType,
-  GuestWaitStartRequest,
-  GuestWaitStartResult,
+  GuestWaitStartRequest, GuestWaitStartResult, GuestWaitStopRequest,
   PublicWait,
   WaitContribution,
 } from './waits.ts';
@@ -378,24 +362,24 @@ export {
   GUEST_POPOVER_COORDINATE_MAX,
   GUEST_POPOVER_DATA_DEPTH_MAX,
   GUEST_POPOVER_DATA_MAX,
-  GUEST_POPOVER_HEIGHT_MAX,
-  GUEST_POPOVER_HEIGHT_MIN,
+  GUEST_POPOVER_HEIGHT_MAX, GUEST_POPOVER_HEIGHT_MIN,
   GUEST_POPOVER_ID,
   GUEST_POPOVER_SIDES,
-  GUEST_POPOVER_WIDTH_MAX,
-  GUEST_POPOVER_WIDTH_MIN,
+  GUEST_POPOVER_WIDTH_MAX, GUEST_POPOVER_WIDTH_MIN,
   GUEST_POPOVER_CLOSE_REASONS,
   isGuestPopoverRequest,
 } from './popover.ts';
 export type { GuestPopoverAnchor, GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest, GuestPopoverSide } from './popover.ts';
 export { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX, isGuestCommitSha, PROJECT_KNOWLEDGE_TABS, type OpenCommitRequest, type OpenSurfaceOptions, type OpenWalkthroughRequest, type ProjectKnowledgeTab } from './navigation.ts';
+export { GUEST_PAGE_DIRTY_REASON_MAX, normalizePageDirtyReason, normalizePageDirtyState, type GuestPageDirtyFeatures, type GuestPageDirtyMessage, type PageDirtyState } from './page-dirty.ts';
 export { GUEST_MODEL_ID_MAX, GUEST_MODEL_PICK_TIMEOUT_MS, GUEST_MODEL_PROVIDER_ID_MAX, isGuestModelRef, type GuestModelRef, type PickModelRequest, type PickModelResult } from './model-picker.ts';
+export { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX, isGuestNotifyResult, type GuestNotifyDisabledReason, type GuestNotifyMessage, type GuestNotifyRequest, type GuestNotifyResult } from './notify.ts';
+export { GUEST_OPENCODE_PLUGIN_OPTION_CHOICES_MAX, GUEST_OPENCODE_PLUGIN_OPTION_CHOICE_VALUE_MAX, GUEST_OPENCODE_PLUGIN_OPTION_DESCRIPTION_MAX, GUEST_OPENCODE_PLUGIN_OPTION_ID, GUEST_OPENCODE_PLUGIN_OPTION_LABEL_MAX, GUEST_OPENCODE_PLUGIN_OPTION_PLACEHOLDER_MAX, GUEST_OPENCODE_PLUGIN_OPTION_TYPES, GUEST_OPENCODE_PLUGIN_OPTIONS_BYTES_MAX, GUEST_OPENCODE_PLUGIN_OPTIONS_MAX, GUEST_OPENCODE_PLUGIN_OPTION_SUBSTITUTION, isOpenCodePluginOptionsObject, isOpenCodePluginOptionsResult, isOpenCodePluginOptionsUpdate, isSafePluginOptionKey, resolveOpenCodePluginDefaults, resolveOpenCodePluginEntry, resolveOpenCodePluginOptionFields, type GuestOpenCodePluginOptionsClient, type GuestOpenCodePluginOptionsFeatures, type GuestOpenCodePluginOptionsGetMessage, type GuestOpenCodePluginOptionsMessage, type GuestOpenCodePluginOptionsSetMessage, type GuestOpenCodePluginOptionsSetOptions, type GuestOpenCodePluginOptionsSnapshot, type GuestOpenCodePluginOptionsUpdate, type HostOpenCodePluginOptionsMessage, type OpenCodePluginContribution, type OpenCodePluginContributionObject, type OpenCodePluginOptionChoice, type OpenCodePluginOptionField, type OpenCodePluginOptionsObject, type OpenCodePluginOptionsResult, type OpenCodePluginOptionType, type OpenCodePluginOptionValue } from './opencode-plugin.ts';
 export { createGuestTrackerReadClient, isGuestTrackerResult } from './tracker-reads.ts';
 export type { GuestTrackerClient, GuestTrackerComment, GuestTrackerContainer, GuestTrackerField, GuestTrackerFilterOptions, GuestTrackerItem, GuestTrackerItemResult, GuestTrackerItemState, GuestTrackerItemSummary, GuestTrackerLabel, GuestTrackerListOptions, GuestTrackerListResult, GuestTrackerMessage, GuestTrackerPeopleFilter, GuestTrackerPerson, GuestTrackerPriority, GuestTrackerPriorityFilter, GuestTrackerProgress, GuestTrackerProviderId, GuestTrackerRequest, GuestTrackerResult, GuestTrackerStateCategory } from './tracker-reads.ts';
 export { GUEST_SERVICE_BYTES_MAX, GUEST_SERVICE_BYTES_TIMEOUT_MS, isGuestRequestResult, isGuestServiceBytesResult, type GuestServiceBytesResult, type GuestServiceRequest } from './service-bytes.ts';
 export type { GuestSessionLinkMessage, GuestSessionUnlinkMessage, SessionLinkRequest, SessionUnlinkRequest } from './session-links.ts';
-export { GUEST_ITEM_TOOL_MAX, isGuestLinkItem, isGuestToolItem } from './open-items.ts';
-export type { GuestLinkItem, GuestToolItem } from './open-items.ts';
+export { GUEST_ITEM_TOOL_MAX, isGuestLinkItem, isGuestToolItem, type GuestLinkItem, type GuestToolItem } from './open-items.ts';
 export {
   clampAttachRequest,
   clampBadgeCount,

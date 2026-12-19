@@ -40,7 +40,7 @@ const machine = (satellite: SatelliteProject[], name = "build-box", id = "node_b
   slots: { total: 4, busy: 1, free: 3 },
   projects: null,
   satellite,
-  checkedAt: minutesAgo(1),
+  agents: true, checkedAt: minutesAgo(1),
 });
 
 const every = [

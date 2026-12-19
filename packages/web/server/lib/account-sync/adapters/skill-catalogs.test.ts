@@ -29,7 +29,7 @@ libraryAdapterTests('skill-catalogs', 'fixture-catalog', (dataDir) => {
     adapter: createSkillCatalogsAdapter({ dataDir, settingsRuntime }),
     write: async (label) => {
       await settingsRuntime.updateSettingsFromDisk((current) => ({
-        ...current, skillCatalogs: [{ id: 'fixture-catalog', label, source: 'example/library', gitIdentityId: `${path.basename(dataDir)}-local-identity` }],
+        ...current, skillCatalogs: [{ id: 'fixture-catalog', label, source: 'example/library', subpath: ' team ', gitIdentityId: `${path.basename(dataDir)}-local-identity` }],
       }));
     },
     remove: async () => { await settingsRuntime.updateSettingsFromDisk((current) => ({ ...current, skillCatalogs: [] })); },

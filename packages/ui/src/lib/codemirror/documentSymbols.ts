@@ -1,5 +1,6 @@
 import type { EditorState } from '@codemirror/state';
-import { ensureSyntaxTree, type syntaxTree } from '@codemirror/language';
+import { type syntaxTree } from '@codemirror/language';
+import { safelyEnsureSyntaxTree } from './safeSyntaxParsing';
 
 type SyntaxNode = ReturnType<typeof syntaxTree>['topNode'];
 
@@ -74,7 +75,7 @@ const headingText = (state: EditorState, node: SyntaxNode): string => {
 };
 
 export const readDocumentSymbols = (state: EditorState, timeoutMs = 200): DocumentSymbol[] => {
-    const tree = ensureSyntaxTree(state, state.doc.length, timeoutMs);
+    const tree = safelyEnsureSyntaxTree(state, state.doc.length, timeoutMs);
     if (!tree) return [];
     const symbols: DocumentSymbol[] = [];
     const openEnds: number[] = [];

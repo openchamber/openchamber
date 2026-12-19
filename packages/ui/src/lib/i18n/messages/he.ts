@@ -11,6 +11,7 @@ import { routingI18n } from './routing.i18n';
 import { pluginPanelI18n } from './plugin-panel.i18n';
 import { surfacePanelI18n } from './surface-panel.i18n';
 import { fileArtifactsI18n } from './file-artifacts.i18n';
+import { imageViewerI18n } from './image-viewer.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileDownloadsI18n } from './file-downloads.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
@@ -44,6 +45,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -57,6 +59,7 @@ import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
 import { agentStatusI18n } from './agent-status.i18n';
 import { androidWidgetsI18n } from './android-widgets.i18n';
 import { selectionApprovalI18n } from './selection-approval.i18n';
+import { pendingSteerI18n } from './pending-steer.i18n';
 import { snippetsI18n } from './snippets.i18n';
 import { sidebarWorkI18n } from './sidebar-work.i18n';
 import { machinesInWindowI18n } from './machines-in-window.i18n';
@@ -899,19 +902,19 @@ export const dict = {
   'sessions.sidebar.group.pr.mergeable': 'ניתן למיזוג',
   'sessions.sidebar.group.pr.mergeState': 'מצב מיזוג: {state}',
   'sessions.sidebar.group.pr.status.merged': 'מוזג',
-  'sessions.sidebar.group.pr.status.readyToMerge': 'מוכן למיזוג',
-  'sessions.sidebar.group.pr.status.open': 'PR פתוח',
-  'sessions.sidebar.group.mr.status.open': 'MR פתוח',
-  'sessions.sidebar.group.pr.status.mergeConflicts': 'התנגשויות מיזוג',
-  'sessions.sidebar.group.pr.status.mergeBlocked': 'המיזוג חסום',
-  'sessions.sidebar.group.pr.status.checksFailing': 'בדיקות נכשלות',
-  'sessions.sidebar.group.pr.status.checksRunning': 'בדיקות רצות',
-  'sessions.sidebar.group.issue.status.open': 'Issue פתוח',
+  'sessions.sidebar.group.pr.status.readyToMerge': 'מוכן',
+  'sessions.sidebar.group.pr.status.open': 'פתוח',
+  'sessions.sidebar.group.mr.status.open': 'פתוח',
+  'sessions.sidebar.group.pr.status.mergeConflicts': 'התנגשות',
+  'sessions.sidebar.group.pr.status.mergeBlocked': 'חסום',
+  'sessions.sidebar.group.pr.status.checksFailing': 'נכשל',
+  'sessions.sidebar.group.pr.status.checksRunning': 'פועל',
+  'sessions.sidebar.group.issue.status.open': 'פתוח',
   'sessions.sidebar.group.issue.status.completed': 'הושלם',
   'sessions.sidebar.group.issue.status.notPlanned': 'לא מתוכנן',
   'sessions.sidebar.group.issue.status.duplicate': 'כפול',
-  'sessions.sidebar.group.pr.status.draft': 'טיוטת PR',
-  'sessions.sidebar.group.mr.status.draft': 'טיוטת MR',
+  'sessions.sidebar.group.pr.status.draft': 'טיוטה',
+  'sessions.sidebar.group.mr.status.draft': 'טיוטה',
   'sessions.sidebar.group.pr.status.closed': 'סגור',
   'sessions.sidebar.group.empty.noArchivedSessions': 'אין עדיין הפעלות בארכיון.',
   'sessions.sidebar.group.empty.noSessionsInWorkspace': 'אין עדיין הפעלות בסביבת העבודה הזו.',
@@ -974,6 +977,7 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'נתיב עץ העבודה לא זמין.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'שינויים שלא בוצע להם קומיט יימחקו.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'לא ניתן לבדוק אם יש שינויים שלא בוצע להם commit. הם יאבדו.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'קומיטים שלא נדחפו ב-{paths} יאבדו.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'מחק ענף מרוחק',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'המידע על הענף המרוחק לא זמין',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'מחק ענף מקומי',
@@ -1230,6 +1234,9 @@ export const dict = {
   'gitView.stashes.description': 'שמירה, שחזור וניקוי של רשומות Git stash במאגר הזה.',
   'gitView.stashes.empty.list': 'עדיין אין רשומות stash.',
   'gitView.stashes.empty.search': 'אין רשומות stash תואמות.',
+  'gitView.stashes.hashActions.multipleStashes': 'מחק ו-Pop אינם זמינים כשמופיע יותר מ-stash אחד ברשימה. החל משחזר את השינויים ומשאיר את ה-stash.',
+  'gitView.stashes.hashActions.gitTooOld': 'מחק ו-Pop דורשים Git 2.33.1 ואילך; גרסת Git זו היא {version}. החל משחזר את השינויים ומשאיר את ה-stash.',
+  'gitView.stashes.hashActions.gitVersionUnknown': 'מחק ו-Pop אינם זמינים כי לא ניתן לקרוא את גרסת Git. נדרש Git 2.33.1 ואילך; החל משחזר את השינויים ומשאיר את ה-stash.',
   'gitView.stashes.includeUntrackedHint': 'קבצים שאינם במעקב נכללים אוטומטית.',
   'gitView.stashes.fileCount': '{count} קבצים',
   'gitView.stashes.fileCountLoading': 'סופר קבצים…',
@@ -2022,6 +2029,7 @@ export const dict = {
   'chat.extensionWait.title': 'ממתין: {title}',
   'chat.extensionWait.status.waking': 'מעיר את הסוכן',
   'chat.extensionWait.actions.stop': 'הפסקת המתנה',
+  'chat.extensionWait.actions.stopAll': 'עצור הכול',
   'chat.extensionWait.toast.stopFailed': 'לא ניתן להגיע לשרת כדי להפסיק את ההמתנה. נסה שוב.',
   'chat.draftDirtyNotice.tooltip': "יש שינויים שלא בוצע להם קומיט בענף הזה.\nהפעלה חדשה עלולה להתנגש איתם. כדאי לבצע להם קומיט קודם או להשתמש בעץ עבודה (worktree) אחר.",
   'chat.draftDirtyNotice.label': 'שינויים ללא קומיט',
@@ -2487,12 +2495,10 @@ export const dict = {
   'chat.timeline.empty.session': 'אין עדיין הודעות בהפעלה זו',
   'chat.timeline.noTextContent': '[אין תוכן טקסט]',
   'chat.timeline.actions.title': 'פעולות',
-  'chat.timeline.actions.revertFromHere': 'חזור לנקודה זו',
   'chat.timeline.actions.forkFromHere': 'פצל מכאן',
   'chat.timeline.actions.previousTurn': 'התור הקודם',
   'chat.timeline.actions.latest': 'האחרון',
   'chat.timeline.help.clickMessage': 'לחיצה על הודעה גוללת אליה בשיחה',
-  'chat.timeline.help.undoToPoint': 'ביטול עד לנקודה זו (טקסט ההודעה יועבר לשדה הקלט)',
   'chat.timeline.help.createSessionFromHere': 'יצירת הפעלה חדשה שמתחילה מכאן',
   'chat.statusRow.todo.status.inProgress': 'בתהליך',
   'chat.statusRow.todo.status.pending': 'ממתינה',
@@ -2518,6 +2524,11 @@ export const dict = {
   'chat.revert.toast.redo': 'בוצע שוב',
   'chat.revert.toast.restored': 'כל ההודעות שוחזרו',
   'chat.revert.toast.filesUnchanged': 'השיחה הוחזרה. הקבצים לא שונו.',
+  "chat.revert.actions.conversationOnly": "החזרת השיחה בלבד",
+  "chat.revert.actions.conversationAndFiles": "החזרת השיחה והקבצים",
+  "chat.revert.toast.stagedFiles": "כבר יש החזרת קבצים בהמתנה בשיחה הזו או אצל סוכן משנה. בטלו אותה או שלחו הודעה חדשה לפני החזרת השיחה בלבד.",
+  "chat.revert.toast.cascade": "הפעולה משפיעה על סוכני משנה. OpenCode לא יכול להחזיר כמה שיחות יחד באופן בטוח.",
+  "chat.revert.toast.unsupported": "החזרת השיחה בלבד אינה זמינה בשרת OpenCode הזה.",
   'chat.revert.toast.failed': 'לא ניתן לחזור להודעה הזו',
   'chat.toast.opencodeRestartInterrupted.title': 'הצ\'אט נקטע',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode הופעל מחדש בזמן שתגובה עדיין רצה. אפשר לשלוח הודעה כדי להמשיך.',
@@ -2551,7 +2562,7 @@ export const dict = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'הגדרת משימה מתוזמנת בשיחה מודרכת.',
   'chat.chatInput.toast.craftGoalFailed': 'לא ניתן היה להתחיל בניסוח היעד',
   'chat.chatInput.toast.scheduleTaskFailed': 'לא ניתן היה להתחיל בהגדרת המשימה המתוזמנת',
-  'chat.commandAutocomplete.command.catchUpDescription': 'שחזור ההקשר: מה עשית ומאיפה להמשיך.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'בשיחה חדשה מוצגת העבודה שמתבצעת. בשיחה קיימת הסוכן יכול לדחוף שינויים, לסגור בקשות משיכה ומשימות ולסמן את השיחה כהושלמה.',
   'chat.commandAutocomplete.command.debugDescription': 'חקירה מודרכת של שורש הבאג לפני הצעת תיקון.',
   'chat.commandAutocomplete.command.weighDescription': 'השוואה בין 2-3 גישות, עם יתרונות, חסרונות והמלצה, לפני שמחליטים.',
   'chat.commandAutocomplete.command.exploreDescription': 'היכרות עם בסיס הקוד: סיור כללי בארכיטקטורה ובחלקים העיקריים.',
@@ -2666,6 +2677,8 @@ export const dict = {
   'chat.messageBody.toast.copied': 'הועתק ללוח',
   'chat.messageBody.actions.savingImage': 'שומר תמונה…',
   'chat.messageBody.actions.saveAsImage': 'שמור כתמונה',
+  'chat.messageBody.actions.copyAsImage': 'העתק כתמונה',
+  'chat.messageBody.actions.saveAndCopyAsImage': 'שמור והעתק תמונה',
   'chat.messageSelection.action': 'בחירת הודעות',
   'chat.messageSelection.count': 'נבחרו: {count}',
   'chat.messageSelection.empty': 'לא נבחר דבר',
@@ -2673,6 +2686,8 @@ export const dict = {
   'chat.messageSelection.copyMarkdown': 'העתקת Markdown',
   'chat.messageSelection.copyMarkdownShort': 'Markdown',
   'chat.messageSelection.saveImage': 'שמירת תמונה',
+  'chat.messageSelection.copyImage': 'העתקת התמונה',
+  'chat.messageSelection.saveAndCopyImage': 'שמירה והעתקה של התמונה',
   'chat.messageSelection.saveImageShort': 'תמונה',
   'chat.messageSelection.selectPrompt': 'בחירת הבקשה',
   'chat.messageSelection.selectAnswer': 'בחירת התשובה',
@@ -2705,6 +2720,10 @@ export const dict = {
   'chat.messageBody.toast.savePlanFailed': 'לא ניתן היה לשמור את התוכנית',
   'chat.messageBody.toast.planSaved': 'התוכנית נשמרה',
   'chat.messageBody.toast.imageSaved': 'התמונה נשמרה',
+  'chat.messageBody.toast.imageCopied': 'התמונה הועתקה',
+  'chat.messageBody.toast.imageSavedAndCopied': 'התמונה נשמרה והועתקה',
+  'chat.messageBody.toast.imageCopyFailed': 'לא ניתן היה להעתיק את התמונה ללוח',
+  'chat.messageBody.toast.imageSavedCopyFailed': 'התמונה נשמרה, אך העתקתה ללוח נכשלה',
   'chat.messageBody.toast.generateImageFailed': 'לא ניתן היה ליצור את התמונה',
   'chat.chatInput.actions.commands': 'פקודות',
   'chat.chatInput.actions.attachFiles': 'צרף קבצים',
@@ -2720,6 +2739,19 @@ export const dict = {
   'chat.chatInput.placeholder.chat': 'לתכנן, לבנות או לשאול. @ לאזכור, $ למיומנויות, / לפקודות',
   'chat.chatInput.placeholder.chatCompact': 'לתכנן, לבנות או לשאול',
   'chat.chatInput.placeholder.selectSession': 'יש לבחור או ליצור הפעלה כדי להתחיל בצ\'אט',
+  'voice.chat.mode': 'שיחה',
+  'voice.chat.starting': 'מתחיל…',
+  'voice.chat.speaking': 'הדיבור שלך',
+  'voice.chat.reading': 'הסוכן מדבר',
+  'voice.chat.working': 'הסוכן עובד',
+  'voice.chat.failed': 'שגיאת שמע. נסו שוב.',
+  'voice.chat.paused': 'מיקרופון כבוי',
+  'voice.chat.listening': 'בהאזנה · שליחה אוטומטית',
+  'voice.chat.stop': 'עצירת הסוכן',
+  'voice.chat.mute': 'השתקה',
+  'voice.chat.resume': 'המשך',
+  'voice.chat.end': 'סיום',
+  'voice.chat.switchHere': 'לדבר כאן',
   'chat.dictation.start': 'התחל הכתבה',
   'chat.dictation.overlayAria': 'הכתבה',
   'chat.dictation.downloadingModel': 'מוריד מודל דיבור…',
@@ -3830,6 +3862,7 @@ export const dict = {
   'chat.permissionCard.alwaysAllow': 'אפשר תמיד',
   'chat.permissionCard.alwaysAllowPatterns': 'תמיד: {patterns}',
   'chat.permissionCard.deny': 'דחה',
+  'chat.permissionCard.denyReasonPlaceholder': 'אמור לסוכן מה לעשות במקום (אופציונלי)',
   'chat.permissionCard.replaceAll': 'מחליף כל מופע',
   'chat.compaction.running': 'דוחס את השיחה',
   'chat.compaction.completed': 'השיחה נדחסה',
@@ -4055,6 +4088,7 @@ export const dict = {
   'chat.modelControls.agentFavoriteAdd': 'הוסף למועדפים. כשיש מועדפים, Tab עובר רק ביניהם',
   ...settingsDict,
   ...selectionApprovalI18n.he,
+  ...pendingSteerI18n.he,
   ...linearIssuePickerI18n.he,
   ...machineWorkI18n.he,
   ...nativeAppUnavailableI18n.he,
@@ -4067,6 +4101,7 @@ export const dict = {
   ...pluginPanelI18n.he,
   ...surfacePanelI18n.he,
   ...fileArtifactsI18n.he,
+  ...imageViewerI18n.he,
   ...fileContentSearchI18n.he,
   ...fileDownloadsI18n.he,
   ...fileEditorAidsI18n.he,
@@ -4100,6 +4135,7 @@ export const dict = {
   ...heapSnapshotI18n.he,
   ...consoleBudgetsI18n.he,
   ...imageToolI18n.he,
+  ...openCodeVoiceI18n.he,
   ...sharePagesI18n.he,
   ...receivedPagesI18n.he,
   ...accountPagesI18n.he,

@@ -38,6 +38,19 @@ answers (`../directory-reachability`) before starting git.
   and `stderr`, and on failure an `Error` with execFile's `code`, `killed`,
   `signal` and `cmd`, plus `stdout` and `stderr`. The helper runs Node's own
   `execFile`, so timeouts, `maxBuffer` and encodings behave exactly as before.
+- `deadline` (an absolute `Date.now()` time) is checked where git starts, in
+  the helper or in the server: once it has passed, `execGit` rejects with
+  `killed`, `spawnGit` reports an `error` with `killed` (under Bun it throws
+  that error, as the server's own `spawn` throws for a command it refuses),
+  and no git runs;
+  before it, `execGit` gives git the time left as its `timeout`. A helper that
+  starts late or a message that waits in its queue therefore cannot start a
+  read its caller has already given up on.
+- `signal` stops an `execGit` git: one already aborted makes `execGit` reject
+  with `killed` and no git runs, and a later abort kills the git it started
+  with `SIGKILL` (in the helper through a `kill` message, because a signal
+  cannot cross the IPC channel). `execGit` still settles when that git has
+  exited, so a caller can wait for files the git held.
 - `spawnGit` returns an object with a `ChildProcess`'s streams, `pid` (set once
   the helper reports it), `exitCode`, `signalCode`, `kill()`, and its `error`,
   `exit` and `close` events in Node's order: `close` fires after both output

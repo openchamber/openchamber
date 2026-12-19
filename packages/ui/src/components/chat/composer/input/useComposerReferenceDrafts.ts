@@ -3,9 +3,8 @@ import type { useComposerDraftText } from './useComposerDraftText';
 import React from 'react';
 import type { AttachIssueRequest } from '@openchamber/sdk';
 import { type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
-import { withComposerReferences, type ComposerReference } from '../../composer/composerReferences';
+import { guestComposerReference, withComposerReferences, type ComposerReference } from '../../composer/composerReferences';
 import { readLinkedReferences, useLinkedReferenceDrafts } from '../../composer/linkedReferenceDrafts';
-import { guestAttachContextText } from '@/lib/guests/attach-text';
 import { useGuestDialogStore } from '@/lib/guests/dialog-store';
 import { useReceivedPageBases } from '../../sharePages/received/useReceivedPage';
 
@@ -46,20 +45,7 @@ export function useComposerReferenceDrafts({
 
     const handleGuestAttach = React.useCallback((issue: AttachIssueRequest) => {
         if (isBtwActive) return;
-        const contextText = guestAttachContextText(issue);
-        const reference: ComposerReference = {
-            kind: 'guest',
-            providerId: issue.providerId,
-            id: issue.id,
-            title: issue.title,
-            url: issue.url,
-            contextText,
-            thread: issue.kind === 'pull' ? 'pull' : 'issue',
-            author: issue.author,
-            head: issue.branches?.head,
-            base: issue.branches?.base,
-            data: issue.data,
-        };
+        const reference = guestComposerReference(issue);
         updateLinkedReferences((current) => withComposerReferences(current, [reference]));
         setAttachDialogGuestId(null);
         setAttachDialogItem(null);

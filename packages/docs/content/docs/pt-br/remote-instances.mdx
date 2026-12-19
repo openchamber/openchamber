@@ -28,10 +28,12 @@ Se a máquina não conectar, consulte [Solução de problemas de acesso remoto](
 
 A linha de uma máquina mostra o nome, o estado da conexão, a rota e a versão do OpenChamber. Para máquinas incluídas na seleção automática de máquina, a linha também mostra as vagas livres para agentes. Expanda a linha para ver os projetos dela e os [projetos que ela mantém atualizados](/pt-br/projects-on-machines/).
 
-Abra o menu da linha para abrir ou adicionar um projeto, renomear a máquina, ativar **Enviar trabalho para cá quando houver espaço**, mudar **Agentes ao mesmo tempo** quando essa opção estiver ativada ou tentar de novo uma conexão offline. As ações disponíveis dependem da conexão:
+Abra o menu da linha para abrir ou adicionar um projeto, renomear a máquina, ativar **Agentes podem usar esta máquina** ou **Enviar trabalho para cá quando houver espaço**, mudar **Agentes ao mesmo tempo** quando essa opção estiver ativada ou tentar de novo uma conexão offline. As ações disponíveis dependem da conexão:
 
 - **Desktop**. Escolha **Trocar esta janela para ela** para mudar a janela inteira ou **Abrir em uma janela própria** para manter as duas abertas. **Abrir ao iniciar** faz dela a conexão de inicialização. Use **Editar conexão** para mudar as configurações. Conexões SSH também oferecem **Conectar** ou **Desconectar**.
 - **Web**. Escolha **Abrir em uma nova aba** quando o navegador consegue abrir o endereço da máquina diretamente.
+
+**Agentes podem usar esta máquina** fica desativado numa máquina que você adiciona. Enquanto está desativado, os agentes deste computador não podem iniciar lá sessões nem agentes de fluxos de trabalho e não são avisados de que a máquina existe. Você continua abrindo e usando a máquina por conta própria, e a sua escolha de **Máquina menos ocupada** ainda pode selecioná-la. Máquinas adicionadas antes de esta opção existir continuam com ela ativada.
 
 **Remover** tira a máquina da lista e deixa as sessões e os arquivos dela lá. Se não foi possível revogar o acesso porque a máquina estava offline, siga a mensagem na linha ou revogue o acesso na outra máquina.
 

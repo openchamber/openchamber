@@ -64,6 +64,9 @@ export interface SessionControlExecute {
 }
 
 export interface ControlInput {
+  poolId?: unknown;
+  selectedKey?: unknown;
+  pool?: unknown;
   name?: unknown;
   title?: unknown;
   model?: unknown;
@@ -109,6 +112,15 @@ export interface ControlInput {
   question?: unknown;
   leads?: unknown;
   brief?: unknown;
+  before?: unknown;
+  compact?: unknown;
+  topic?: unknown;
+  decision?: unknown;
+  supersedes?: unknown;
+  directionId?: unknown;
+  reply?: unknown;
+  confirm?: unknown;
+  enabled?: unknown;
   edits?: unknown;
   strands?: unknown;
   tracks?: unknown;
@@ -176,6 +188,13 @@ export interface ControlInput {
   args?: unknown;
   url?: unknown;
   waitId?: unknown;
+  watchId?: unknown;
+  mode?: unknown;
+  childIds?: unknown;
+  cursor?: unknown;
+  window?: unknown;
+  remainingPercent?: unknown;
+  reset?: unknown;
   prompt?: unknown;
   count?: unknown;
   aspect?: unknown;

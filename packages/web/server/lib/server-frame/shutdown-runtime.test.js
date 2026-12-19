@@ -7,8 +7,10 @@ import { spawn } from 'node:child_process';
 
 import { createGracefulShutdownRuntime } from './shutdown-runtime.js';
 import { trackFinalWrite } from '../nodes/final-writes.js';
+import { linuxManagedProcessRecovery } from '../opencode/linux-managed-process.js';
 
 const isAlive = (pid) => {
+  if (process.platform === 'linux' && linuxManagedProcessRecovery.readIdentity(pid)?.exited) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -38,7 +40,6 @@ const createRuntime = (server, overrides = {}) => {
     getOpenCodePort: () => null,
     getOpenCodeProcess: () => null,
     setOpenCodeProcess: vi.fn(),
-    killProcessOnPort: vi.fn(),
     waitForPortRelease: vi.fn(async () => true),
     getServer: () => server,
     getUiAuthController: () => null,
@@ -307,6 +308,8 @@ describe('graceful shutdown runtime', () => {
     const timer = setInterval(reconcile, 100);
     const runtime = createRuntime(null, {
       beginGuestServiceShutdown: gate,
+      laterPagesRuntime: { stop: cleanup('later pages') },
+      sessionLead: { stop: cleanup('session lead') },
       stopAllGuestServices: guests,
       getGuestSurfaceRuntime: () => viewers,
       getRealtimeProxyRuntime: () => proxy,
@@ -315,11 +318,11 @@ describe('graceful shutdown runtime', () => {
       getRelayReconcileTimer: () => timer,
     });
     const first = runtime.gracefulShutdown();
-    expect(gate).toHaveBeenCalledTimes(1);
+    expect(order.slice(0, 3)).toEqual(['gate', 'later pages', 'session lead']);
     expect(runtime.gracefulShutdown()).toBe(first);
     await first;
     await runtime.gracefulShutdown();
-    expect(order).toEqual(['gate', 'viewers', 'proxy', 'relay', 'dictation', 'guests']);
+    expect(order).toEqual(['gate', 'later pages', 'session lead', 'viewers', 'proxy', 'relay', 'dictation', 'guests']);
     await vi.advanceTimersByTimeAsync(200);
     expect(reconcile).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);

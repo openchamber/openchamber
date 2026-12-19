@@ -17,4 +17,6 @@
     <string name="enrolment_push_body">%1$s hesabınıza eklensin mi?</string>
     <string name="page_push_title">Yeni sayfa</string>
     <string name="page_push_body">%1$s size bir sayfa gönderdi</string>
+    <string name="voice_conversation">Sesli görüşme</string>
+    <string name="voice_end">Görüşmeyi bitir</string>
 </resources>

@@ -81,6 +81,19 @@ describe('buildTimelineRows', () => {
         expect(rows.map((row) => row.kind !== 'ungrouped' && row.gapBelow)).toEqual([false, false, true]);
     });
 
+    test('a turn ending in a line has no gap before a prompt another session sent, drawn as a line too', () => {
+        const entry = turnEntry([assistant('step', [textPart('empty', '')], 'stop')]);
+        const next: ChatMessageEntry = { info: { id: 'prompted', sessionID: 'session', role: 'user', time: { created: 9 } }, parts: [textPart('asked', 'Check this')] };
+        const withNext: TimelineEntry = entry.kind === 'turn' ? { ...entry, isLastTurn: false, nextEntryFirstMessage: next } : entry;
+        const gapOf = (sessionPrompts: ReadonlySet<string>) => {
+            const superseded = { plan: { superseded: new Map(), sessionPrompts, latestExchangeId: undefined, turnIds: [] }, folded: new Set<string>(), unreadSince: undefined };
+            const last = buildTimelineRows([withNext], { ...summary, superseded }, []).at(-1);
+            return last?.kind !== 'ungrouped' && last?.gapBelow;
+        };
+        expect(gapOf(new Set(['prompted']))).toBe(false);
+        expect(gapOf(new Set())).toBe(true);
+    });
+
     test('cuts a finished long answer into rows that name their slice', () => {
         const rows = buildTimelineRows([turnEntry([assistant('answer', [textPart('final', longAnswer)], 'stop')])], summary, []);
         const cuts = answerChunkCuts(longAnswer);

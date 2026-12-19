@@ -24,6 +24,7 @@ export interface SettingsNormalizationDependencies {
 export interface SettingsProject {
   id: string;
   path: string;
+  membershipVersion?: number;
   label?: string;
   labelSource?: 'manual' | 'auto';
   icon?: string;
@@ -484,7 +485,7 @@ export const createSettingsNormalizationRuntime = (dependencies: SettingsNormali
       const id = isString(entry.id) ? entry.id.trim() : '';
       const label = isString(entry.label) ? entry.label.trim() : '';
       const source = isString(entry.source) ? entry.source.trim() : '';
-      const subpath = isString(entry.subpath) ? entry.subpath.trim() : '';
+      const subpath = isString(entry.subpath) ? entry.subpath : '';
       const gitIdentityId = isString(entry.gitIdentityId) ? entry.gitIdentityId.trim() : '';
 
       if (!id || !label || !source) continue;

@@ -1,6 +1,7 @@
 import React from 'react';
 import { defaultRangeExtractor, measureElement, useVirtualizer, type Range } from '@tanstack/react-virtual';
 
+import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { buildFileTreeRows, withPinnedRowIndexes } from '../fileTreeRows';
 import type { FileNode } from './fileNode';
 
@@ -86,18 +87,28 @@ export const useVirtualFileTree = ({
     for (const path of widths.keys()) {
       if (!treeRowIndexByPath.has(path)) widths.delete(path);
     }
-    const scrollLeft = treeScrollElement?.scrollLeft ?? 0;
-    treeListElement.style.removeProperty('--oc-file-tree-width');
-    const listWidth = treeListElement.clientWidth;
-    for (const row of treeListElement.children) {
-      const path = row instanceof HTMLElement ? row.dataset.treeRowPath : undefined;
-      if (!path) continue;
-      const width = row.getBoundingClientRect().width;
-      if (width > listWidth + 0.5) widths.set(path, width);
-      else widths.delete(path);
+    const measureWidths = () => {
+      const scrollLeft = treeScrollElement?.scrollLeft ?? 0;
+      if (treeListElement.style.getPropertyValue('--oc-file-tree-width') !== '') {
+        treeListElement.style.removeProperty('--oc-file-tree-width');
+      }
+      const listWidth = treeListElement.clientWidth;
+      for (const row of treeListElement.children) {
+        const path = row instanceof HTMLElement ? row.dataset.treeRowPath : undefined;
+        if (!path) continue;
+        const width = row.getBoundingClientRect().width;
+        if (width > listWidth + 0.5) widths.set(path, width);
+        else widths.delete(path);
+      }
+      writeTreeWidth(treeListElement);
+      if (treeScrollElement && scrollLeft !== 0) treeScrollElement.scrollLeft = scrollLeft;
+    };
+    if (isLayoutAnimating()) {
+      runWhenLayoutSettled(measureWidths);
+      return () => cancelWhenLayoutSettled(measureWidths);
     }
-    writeTreeWidth(treeListElement);
-    if (treeScrollElement) treeScrollElement.scrollLeft = scrollLeft;
+    measureWidths();
+    return undefined;
   }, [treeListElement, treeRowIndexByPath, treeScrollElement, writeTreeWidth]);
   const treeVirtualizer = useVirtualizer<HTMLElement, HTMLLIElement>({
     count: treeRows.length,

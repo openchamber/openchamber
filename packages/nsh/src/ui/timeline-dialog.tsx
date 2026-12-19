@@ -349,7 +349,7 @@ function TimelineBody(body: {
                   return snippet ?? (prompt.preview ? `${prompt.preview}${prompt.preview.length >= 80 ? "…" : ""}` : t("chat.timeline.noTextContent"));
                 };
                 const row = `row-${prompt.id}`;
-                const revert = () => t("chat.timeline.actions.revertFromHere");
+                const revert = () => t("chat.revert.actions.conversationAndFiles");
                 const fork = () => t("chat.timeline.actions.forkFromHere");
                 return (
                   <View testID={id(row) ?? `timeline-message-${prompt.id}`} ref={(ref) => { view = ref; rowViews.set(prompt.id, ref); }}
@@ -395,10 +395,6 @@ function TimelineBody(body: {
           <View class={`gap-1.5 ${metaClass()} text-muted-foreground`}>
             <View class="flex-row items-center gap-2">
               <Text testID={id("help-jump")}>{t("chat.timeline.help.clickMessage")}</Text>
-            </View>
-            <View class="flex-row items-center gap-2">
-              <Icon name="arrow-go-back" class={arrowClass} />
-              <Text testID={id("help-revert")}>{t("chat.timeline.help.undoToPoint")}</Text>
             </View>
             <View class="flex-row items-center gap-2">
               <Icon name="git-branch" class="size-4" />

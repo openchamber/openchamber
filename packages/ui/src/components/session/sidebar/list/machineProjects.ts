@@ -2,9 +2,10 @@ import { matchSidebarHubProject } from '@/lib/locations/matchSidebarHubProject';
 import type { NodeMark } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { createProjectIdFromPath } from '@/lib/projectId';
+import { DEFAULT_SIDEBAR_SECTIONS, type SidebarSectionEntry } from '@/lib/sidebarSections';
 import { formatDirectoryName } from '@/lib/utils';
 import type { SidebarNodeWork } from '../sessions/sessionOwnership';
-import type { SidebarMachineWork } from '../types';
+import type { SessionGroupFolderScope, SidebarMachineWork } from '../types';
 import type { WorktreeMetadata } from '@/types/worktree';
 
 export type MachineProjectEntry = {
@@ -12,6 +13,8 @@ export type MachineProjectEntry = {
   path: string;
   label: string;
   online: boolean;
+  icon?: string;
+  color?: string;
 };
 
 export { matchSidebarHubProject };
@@ -29,6 +32,8 @@ export const unmatchedMachineProjects = (nodes: ReadonlyMap<string, NodeMark>, h
       path: key,
       label: project.name || formatDirectoryName(project.path, null) || project.path,
       online: node.reach === 'online',
+      icon: project.icon,
+      color: project.color,
     }];
   }))
 );
@@ -41,25 +46,73 @@ export const machineCheckoutScopesOf = (nodes: ReadonlyMap<string, NodeMark>, pr
   }));
 };
 
+export type MachineSidebar = {
+  nodeId: string;
+  name: string;
+  hubName: string | undefined;
+  projectIds: ReadonlySet<string>;
+  sections: readonly SidebarSectionEntry[];
+  hiddenSections: readonly string[];
+};
+
+export const machineSidebarsOf = (nodes: ReadonlyMap<string, NodeMark>): MachineSidebar[] => (
+  sortedNodes(nodes).flatMap((node) => {
+    const idHere = new Map<string, string>();
+    for (const project of node.projects) {
+      const key = normalizePath(project.directory);
+      if (key) idHere.set(project.projectId ?? createProjectIdFromPath(project.path), createProjectIdFromPath(key));
+    }
+    if (idHere.size === 0) return [];
+    const sections = node.sidebar?.sections ?? DEFAULT_SIDEBAR_SECTIONS;
+    const projectIdsHere = (ids: readonly string[]) => ids.map((id) => idHere.get(id) ?? id);
+    return [{
+      nodeId: node.id,
+      name: node.name,
+      hubName: node.hubName,
+      projectIds: new Set(idHere.values()),
+      sections: sections.map((entry) => (entry.kind === 'builtin' ? entry : {
+        ...entry,
+        hideWhenEmpty: true,
+        filter: {
+          ...entry.filter,
+          projectIds: projectIdsHere(entry.filter.projectIds),
+          ...(entry.filter.exclude && { exclude: { ...entry.filter.exclude, projectIds: projectIdsHere(entry.filter.exclude.projectIds) } }),
+        },
+      })),
+      hiddenSections: node.sidebar?.hiddenSections ?? [],
+    }];
+  })
+);
+
 type MachineWorks = {
   worksByProject: Map<string, SidebarMachineWork[]>;
+  hiddenFolderScopes: Map<string, SessionGroupFolderScope[]>;
   ownership: SidebarNodeWork[];
   worktrees: Map<string, WorktreeMetadata>;
 };
 
-export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>): MachineWorks => {
+export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: ReadonlySet<string>, showOtherMachines = true): MachineWorks => {
   const worksByProject = new Map<string, SidebarMachineWork[]>();
+  const hiddenFolderScopes = new Map<string, SessionGroupFolderScope[]>();
   const ownership: SidebarNodeWork[] = [];
   const worktrees = new Map<string, WorktreeMetadata>();
   for (const node of sortedNodes(nodes)) {
     for (const project of node.projects) {
       const key = normalizePath(project.directory);
       if (!key) continue;
+      const hubRoot = matchSidebarHubProject(project, hubRoots);
+      if (!showOtherMachines) {
+        if (hubRoot) {
+          const scopes = hiddenFolderScopes.get(hubRoot) ?? [];
+          scopes.push({ scopeKey: key, directory: key });
+          hiddenFolderScopes.set(hubRoot, scopes);
+        }
+        continue;
+      }
       for (const item of project.worktreeDetails ?? []) {
         const path = normalizePath(item.directory);
         if (path) worktrees.set(path, { path, projectDirectory: key, label: formatDirectoryName(path, null) || path, branch: item.branch ?? '', title: item.title, pinnedAt: item.pinnedAt, pinList: item.pinList });
       }
-      const hubRoot = matchSidebarHubProject(project, hubRoots);
       ownership.push({ nodeId: node.id, directory: key, projectDirectory: hubRoot ?? key, worktrees: project.worktrees, chosenWorktrees: project.chosenWorktrees });
       if (!hubRoot) continue;
       const works = worksByProject.get(hubRoot) ?? [];
@@ -67,5 +120,5 @@ export const machineWorksOf = (nodes: ReadonlyMap<string, NodeMark>, hubRoots: R
       worksByProject.set(hubRoot, works);
     }
   }
-  return { worksByProject, ownership, worktrees };
+  return { worksByProject, hiddenFolderScopes, ownership, worktrees };
 };

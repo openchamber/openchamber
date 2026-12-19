@@ -76,6 +76,7 @@ interface SpeakOptions {
   providerId?: string;
   modelId?: string;
   threshold?: number;
+  opencodeModel?: string;
   baseURL?: string;
   endpointPath?: string;
   keyProvider?: string;
@@ -184,12 +185,15 @@ async function fetchTTSAudioChunk(
   config: TTSRequestConfig,
   signal: AbortSignal,
 ): Promise<AudioBuffer> {
-  const response = await runtimeFetch('/api/tts/speak', {
+  const opencodeModel = options?.opencodeModel;
+  const response = await runtimeFetch(opencodeModel === undefined ? '/api/tts/speak' : '/api/voice/opencode/speech', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify(buildTTSRequestBody(text, options, config)),
+    body: JSON.stringify(opencodeModel === undefined
+      ? buildTTSRequestBody(text, options, config)
+      : { text, model: opencodeModel, voice: options?.voice || undefined }),
     signal,
   });
 
@@ -213,6 +217,8 @@ function scheduleAudioChunk(
 ) {
   const source = ctx.createBufferSource();
   source.buffer = audioBuffer;
+  const rate = options?.opencodeModel !== undefined ? options.speed ?? 1 : 1;
+  source.playbackRate.value = rate;
 
   const pitch = options?.pitch ?? 1.0;
   const detuneCents = pitch !== 1.0 ? (pitch - 1.0) * 1200 : 0;
@@ -229,7 +235,7 @@ function scheduleAudioChunk(
 
   return {
     source,
-    endsAt: startAt + audioBuffer.duration / 2 ** (detuneCents / 1200),
+    endsAt: startAt + audioBuffer.duration / (rate * 2 ** (detuneCents / 1200)),
   };
 }
 
@@ -505,6 +511,7 @@ export function useServerTTS(
         const sources: AudioBufferSourceNode[] = [];
         audioSourcesRef.current = sources;
 
+        let chunkError: unknown;
         let onEndSent = false;
         const sendOnEnd = () => {
           if (!onEndSent) {
@@ -517,7 +524,10 @@ export function useServerTTS(
           beforePlayback: async () => options?.beforePlayback?.({ pause: () => ctx.suspend(), resume: () => ctx.resume() }),
           signal: controller.signal,
           fetchChunk: (chunk) =>
-            fetchTTSAudioChunk(ctx, chunk, options, config, controller.signal),
+            fetchTTSAudioChunk(ctx, chunk, options, config, controller.signal).catch((error: unknown) => {
+              chunkError ??= error;
+              throw error;
+            }),
           scheduleChunk: (audioBuffer, startAt) =>
             scheduleAudioChunk(ctx, audioBuffer, options, startAt),
           currentTime: () => ctx.currentTime,
@@ -550,7 +560,7 @@ export function useServerTTS(
         }
 
         if (result.status === 'all-failed') {
-          const errorMsg = 'Failed to speak: all sentence chunks failed';
+          const errorMsg = chunkError instanceof Error ? chunkError.message : 'Failed to speak: all sentence chunks failed';
           console.error('[useServerTTS] Error:', errorMsg);
           setError(errorMsg);
           options?.onError?.(errorMsg);

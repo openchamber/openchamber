@@ -17,4 +17,6 @@
     <string name="enrolment_push_body">%1$s을(를) 계정에 추가할까요?</string>
     <string name="page_push_title">새 페이지</string>
     <string name="page_push_body">%1$s 님이 페이지를 보냈습니다</string>
+    <string name="voice_conversation">음성 대화</string>
+    <string name="voice_end">대화 종료</string>
 </resources>

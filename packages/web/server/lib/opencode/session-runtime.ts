@@ -1,36 +1,7 @@
 import { createMessageId } from '../dispatch-results/runtime.js';
-import { isString } from '../shared/object-guards.js';
+import { isNumber, isString } from '../shared/object-guards.js';
 import type { JsonValue } from '../shared/json-values.js';
-
-interface EventFields {
-  type?: JsonValue | undefined;
-  id?: JsonValue | undefined;
-  properties?: JsonValue | undefined;
-  status?: JsonValue | undefined;
-  info?: JsonValue | undefined;
-  sessionID?: JsonValue | undefined;
-  turnStartedAt?: JsonValue | undefined;
-  attempt?: JsonValue | undefined;
-  message?: JsonValue | undefined;
-  next?: JsonValue | undefined;
-  form?: JsonValue | undefined;
-  requestID?: JsonValue | undefined;
-  formID?: JsonValue | undefined;
-  role?: JsonValue | undefined;
-  tokens?: JsonValue | undefined;
-  total?: JsonValue | undefined;
-  cache?: JsonValue | undefined;
-  input?: JsonValue | undefined;
-  output?: JsonValue | undefined;
-  reasoning?: JsonValue | undefined;
-  read?: JsonValue | undefined;
-  write?: JsonValue | undefined;
-}
-const isEventObject = (value: unknown): value is EventFields => Boolean(value && typeof value === 'object');
-const hasEventFields = (value: unknown): value is EventFields => value != null;
-const eventFields = <Value>(value: Value) => hasEventFields(value) ? value : undefined;
-const isNumber = (value: unknown): value is number => typeof value === 'number';
-const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
+import { eventFields, extractSessionStatusUpdate, isEventObject, isFiniteNumber, readRequestId, type EventFields } from './session-events.js';
 const hasResumeErrorFields = (value: unknown): value is { status?: unknown; message?: unknown } => value != null;
 const resumeErrorFields = <Value>(value: Value) => hasResumeErrorFields(value) ? value : undefined;
 
@@ -68,6 +39,7 @@ export interface SessionRuntimeDependencies<Client> {
   writeSseEvent: (client: Client, payload: SessionRuntimeEvent) => void;
   getNotificationClients: () => Iterable<Client>;
   broadcastEvent?: (payload: SessionRuntimeEvent) => void;
+  onWorkChanged?: () => void;
   readTurnStart?: ((sessionId: string) => Promise<number | null>) | null;
   buildOpenCodeUrl?: (route: string, prefix: string) => string;
   getOpenCodeAuthHeaders?: () => Record<string, string>;
@@ -88,6 +60,13 @@ export interface PendingRequests {
   forms: EventFields[];
   pages: { id: string; sessionID: string; title: string }[];
 }
+export type OpenCodeRequests = {
+  permissions: readonly EventFields[];
+  forms: readonly EventFields[];
+};
+export type ReadLocalPendingRequests = (
+  sessionIds: readonly string[], signal: AbortSignal, formsOnly: ReadonlySet<string>,
+) => Promise<ReadonlyMap<string, OpenCodeRequests>>;
 export type SessionContextReading = { state: 'compacted' } | { state: 'measured'; tokens: number };
 export interface WaitingPageChange {
   type: string;
@@ -108,43 +87,6 @@ const RESTART_RESUME_TIMEOUT_MS = 15 * 1000;
 const RESTART_RESUME_TEXT =
   'OpenChamber restarted OpenCode while a response was still running. Continue from where you left off without repeating completed work.';
 
-const extractSessionStatusUpdate = (input: JsonValue | undefined) => {
-  const payload = eventFields(input);
-  if (!payload || payload.type !== 'session.status') {
-    return null;
-  }
-
-  const properties = isEventObject(payload.properties) ? payload.properties : {};
-  const status = isEventObject(properties.status) ? properties.status : {};
-  const info = isEventObject(properties.info) ? properties.info : {};
-  const sessionId = isString(properties.sessionID) ? properties.sessionID.trim() : '';
-  const type = isString(status.type)
-    ? status.type.trim()
-    : (isString(info.type) ? info.type.trim() : '');
-
-  if (!sessionId || !type) {
-    return null;
-  }
-
-  return {
-    sessionId,
-    type,
-    turnStartedAt: isFiniteNumber(properties.turnStartedAt) ? properties.turnStartedAt : null,
-    eventId: isString(payload.id) ? payload.id : '',
-    attempt: isNumber(status.attempt)
-      ? status.attempt
-      : (isNumber(info.attempt) ? info.attempt : undefined),
-    message: isString(status.message)
-      ? status.message
-      : (isString(info.message) ? info.message : undefined),
-    next: isNumber(status.next)
-      ? status.next
-      : (isNumber(info.next) ? info.next : undefined),
-  };
-};
-
-const readRequestId = <Value>(value: Value) => (isString(value) && value.trim() ? value.trim() : '');
-
 const CONTEXT_READINGS_MAX = 2000;
 
 const finiteCount = <Value>(value: Value) => (isNumber(value) && Number.isFinite(value) && value > 0 ? value : 0);
@@ -162,6 +104,7 @@ export const createSessionRuntime = <Client>({
   writeSseEvent,
   getNotificationClients,
   broadcastEvent,
+  onWorkChanged,
   readTurnStart = null,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
@@ -191,24 +134,35 @@ export const createSessionRuntime = <Client>({
     pages: Map<string, { id: string; sessionID: string; title: string }>;
   }>();
   const pendingAskedAt = new Map<string, number>();
-  let activeSessionCount = 0;
+  const activeSessionIds = new Set<string>();
+  const deletedAt = new Map<string, number>();
+  let pendingReadChanges: Map<string, Set<string>> | undefined;
+
+  const noteRequestChange = (sessionId: string, requestId: string) => {
+    pendingReadChanges?.get(sessionId)?.add(requestId);
+  };
 
   const getOrCreatePendingRequests = (sessionId: string) => {
     let entry = pendingRequestsBySession.get(sessionId);
     if (!entry) {
       entry = { permissions: new Map(), forms: new Map(), pages: new Map() };
       pendingRequestsBySession.set(sessionId, entry);
+      if (!isolatedSessionIds.has(sessionId)) onWorkChanged?.();
     }
     return entry;
   };
 
   const settlePendingRequest = (kind: 'permissions' | 'forms' | 'pages', sessionId: string, requestId: string) => {
+    if (kind !== 'pages') noteRequestChange(sessionId, requestId);
     const entry = pendingRequestsBySession.get(sessionId);
     if (!entry) return;
     for (const id of requestId ? [requestId] : entry[kind].keys()) pendingAskedAt.delete(id);
     if (requestId) entry[kind].delete(requestId);
     else entry[kind].clear();
-    if (entry.permissions.size === 0 && entry.forms.size === 0 && entry.pages.size === 0) pendingRequestsBySession.delete(sessionId);
+    if (entry.permissions.size === 0 && entry.forms.size === 0 && entry.pages.size === 0) {
+      pendingRequestsBySession.delete(sessionId);
+      if (!isolatedSessionIds.has(sessionId)) onWorkChanged?.();
+    }
   };
 
   const forgetPendingRequests = (sessionId: string) => {
@@ -267,6 +221,7 @@ export const createSessionRuntime = <Client>({
       const sessionId = readRequestId(properties.sessionID);
       const requestId = readRequestId(properties.id);
       if (!sessionId || !requestId) return;
+      noteRequestChange(sessionId, requestId);
       getOrCreatePendingRequests(sessionId).permissions.set(requestId, properties);
       pendingAskedAt.set(requestId, Date.now());
       return;
@@ -277,6 +232,7 @@ export const createSessionRuntime = <Client>({
       const sessionId = readRequestId(form.sessionID) || readRequestId(properties.sessionID);
       const requestId = readRequestId(form.id);
       if (!sessionId || !requestId) return;
+      noteRequestChange(sessionId, requestId);
       getOrCreatePendingRequests(sessionId).forms.set(requestId, form);
       pendingAskedAt.set(requestId, Date.now());
       return;
@@ -293,13 +249,17 @@ export const createSessionRuntime = <Client>({
       const info = isEventObject(properties.info) ? properties.info : {};
       const sessionId = readRequestId(properties.sessionID) || readRequestId(info.id);
       if (sessionId) {
+        deletedAt.set(sessionId, Date.now());
         cancelRestartResume(sessionId);
         restartResumes.delete(sessionId);
         latestUserMessages.delete(sessionId);
+        if (activeSessionIds.has(sessionId)) setSessionActivityPhase(sessionId, 'idle');
+        sessionStates.delete(sessionId);
         isolatedSessionIds.delete(sessionId);
         forgetPendingRequests(sessionId);
         turnStarts.delete(sessionId);
         turnStartReads.delete(sessionId);
+        onWorkChanged?.();
       }
     }
   };
@@ -334,7 +294,9 @@ export const createSessionRuntime = <Client>({
     const wasActive = current?.phase === 'busy';
     const isActive = phase === 'busy';
     if (wasActive !== isActive) {
-      activeSessionCount = Math.max(0, activeSessionCount + (isActive ? 1 : -1));
+      if (isActive) activeSessionIds.add(sessionId);
+      else activeSessionIds.delete(sessionId);
+      onWorkChanged?.();
     }
     sessionActivityPhases.set(sessionId, { phase, updatedAt: Date.now() });
 
@@ -479,14 +441,68 @@ export const createSessionRuntime = <Client>({
     return result;
   };
 
-  const getActiveSessionCount = () => activeSessionCount;
+  const getActiveSessionCount = () => activeSessionIds.size;
+  const hasActiveLocalSessionIn = (ids: ReadonlySet<string>) => {
+    for (const id of ids) {
+      if (activeSessionIds.has(id) && !isolatedSessionIds.has(id)) return true;
+    }
+    return false;
+  };
+  const canContinueLocalSession = (id: string) =>
+    !isolatedSessionIds.has(id) && !deletedAt.has(id) && !pendingRequestsBySession.has(id);
+
+  const hasRunnableSession = (unconfirmed?: ReadonlySet<string>) => {
+    for (const id of activeSessionIds) {
+      if (!unconfirmed?.has(id) && canContinueLocalSession(id)) return true;
+    }
+    return false;
+  };
+
+  const reconcileLocalPendingRequests = async (read: ReadLocalPendingRequests, signal: AbortSignal) => {
+    const ids = [...activeSessionIds].filter((id) => !isolatedSessionIds.has(id));
+    const formsOnly = new Set<string>();
+    for (const [id, requests] of pendingRequestsBySession) {
+      if (!activeSessionIds.has(id) && !isolatedSessionIds.has(id) && requests.forms.size) formsOnly.add(id);
+    }
+    ids.push(...formsOnly);
+    const changes = new Map(ids.map((id) => [id, new Set<string>()]));
+    pendingReadChanges = changes;
+    try {
+      const snapshot = await read(ids, signal, formsOnly);
+      if (signal.aborted || pendingReadChanges !== changes) return null;
+      const unconfirmed = new Set<string>();
+      for (const [sessionId, changedIds] of changes) {
+        if (deletedAt.has(sessionId) || isolatedSessionIds.has(sessionId)) continue;
+        const active = activeSessionIds.has(sessionId);
+        const requests = snapshot.get(sessionId);
+        if (!requests || changedIds.has('')) {
+          if (active || pendingRequestsBySession.get(sessionId)?.forms.size) unconfirmed.add(sessionId);
+          continue;
+        }
+        for (const kind of ['permissions', 'forms'] as const) {
+          if (kind === 'permissions' && (!active || formsOnly.has(sessionId))) continue;
+          const held = new Map(requests[kind].map((request) => [readRequestId(request.id), request]));
+          for (const id of pendingRequestsBySession.get(sessionId)?.[kind].keys() ?? []) {
+            if (!held.has(id) && !changedIds.has(id)) settlePendingRequest(kind, sessionId, id);
+          }
+          for (const [id, request] of held) {
+            if (id && !changedIds.has(id)) getOrCreatePendingRequests(sessionId)[kind].set(id, request);
+          }
+        }
+      }
+      return unconfirmed;
+    } finally {
+      if (pendingReadChanges === changes) pendingReadChanges = undefined;
+    }
+  };
 
   const resetAllSessionActivityToIdle = () => {
     for (const timer of sessionActivityCooldowns.values()) {
       clearTimeout(timer);
     }
     sessionActivityCooldowns.clear();
-    activeSessionCount = 0;
+    activeSessionIds.clear();
+    onWorkChanged?.();
     const now = Date.now();
     for (const [sessionId] of sessionActivityPhases) {
       sessionActivityPhases.set(sessionId, { phase: 'idle', updatedAt: now });
@@ -617,6 +633,9 @@ export const createSessionRuntime = <Client>({
 
   const cleanupOldSessionStates = () => {
     const now = Date.now();
+    for (const [id, at] of deletedAt) {
+      if (now - at > SESSION_STATE_MAX_AGE_MS) deletedAt.delete(id);
+    }
     for (const [sessionId, data] of sessionStates) {
       if (now - data.lastUpdateAt > SESSION_STATE_MAX_AGE_MS) {
         sessionStates.delete(sessionId);
@@ -633,7 +652,7 @@ export const createSessionRuntime = <Client>({
       if (timer) clearTimeout(timer);
       sessionActivityCooldowns.delete(sessionId);
       sessionActivityPhases.delete(sessionId);
-      if (data.phase === 'busy') activeSessionCount = Math.max(0, activeSessionCount - 1);
+      if (activeSessionIds.delete(sessionId)) onWorkChanged?.();
     }
   };
 
@@ -679,8 +698,8 @@ export const createSessionRuntime = <Client>({
       setSessionActivityPhase(update.sessionId, 'busy');
     } else if (update.type === 'idle') {
       endTurn(update.sessionId);
-      settlePendingRequest('permissions', update.sessionId, '');
       setSessionActivityPhase(update.sessionId, 'cooldown');
+      settlePendingRequest('permissions', update.sessionId, '');
     }
 
     updateSessionState(update.sessionId, update.type, update.eventId || `sse-${Date.now()}`, {
@@ -697,19 +716,20 @@ export const createSessionRuntime = <Client>({
   const adoptRunningSessions = (sessionIds: string[], readAt: number) => {
     const running = new Set<string>();
     for (const sessionId of sessionIds) {
-      if (!sessionId) continue;
+      if (!sessionId || (deletedAt.get(sessionId) ?? -Infinity) >= readAt) continue;
       running.add(sessionId);
       if ((sessionStates.get(sessionId)?.lastEventAt ?? 0) >= readAt) continue;
       const status = sessionStates.get(sessionId)?.status;
       if (status !== 'busy' && status !== 'retry') updateSessionState(sessionId, 'busy', `server-adopted-${Date.now()}`);
+      else setSessionActivityPhase(sessionId, 'busy');
       if (!turnStarts.get(sessionId)?.running) readBackTurnStart(sessionId);
     }
     for (const [sessionId, state] of [...sessionStates]) {
       if (state.status !== 'busy' && state.status !== 'retry') continue;
       if (isolatedSessionIds.has(sessionId) || running.has(sessionId) || state.lastEventAt >= readAt) continue;
       endTurn(sessionId);
-      settlePendingRequest('permissions', sessionId, '');
       setSessionActivityPhase(sessionId, 'cooldown');
+      settlePendingRequest('permissions', sessionId, '');
       updateSessionState(sessionId, 'idle', `server-settled-${Date.now()}`);
     }
   };
@@ -733,7 +753,9 @@ export const createSessionRuntime = <Client>({
     pendingAskedAt.clear();
     turnStarts.clear();
     turnStartReads.clear();
-    activeSessionCount = 0;
+    activeSessionIds.clear();
+    deletedAt.clear();
+    pendingReadChanges = undefined;
   };
 
   return {
@@ -742,14 +764,18 @@ export const createSessionRuntime = <Client>({
     getRunningTurnStart,
     getSessionActivitySnapshot,
     getActiveSessionCount,
+    hasRunnableSession,
+    canContinueLocalSession,
+    hasActiveLocalSessionIn,
+    reconcileLocalPendingRequests,
     getSessionStateSnapshot,
     getPendingBlockingRequestsSnapshot,
     replaceRemotePendingRequests,
-    confirmRemoteStatus(origin: string, sessionId: string, status: string, readStartedAt: number) {
+    confirmRemoteStatus(origin: string, sessionId: string, status: string, readStartedAt: number, needsReplay?: (origin: string, sessionId: string) => boolean) {
       const state = sessionStates.get(sessionId);
       if (!state || isolatedSessionIds.get(sessionId) !== origin) return false;
       if (state.lastEventAt >= readStartedAt) return true;
-      if (state.status !== status) return false;
+      if (state.status !== status || needsReplay?.(origin, sessionId)) return false;
       state.lastUpdateAt = state.lastEventAt = readStartedAt;
       return true;
     },

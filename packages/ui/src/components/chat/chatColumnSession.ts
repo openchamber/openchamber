@@ -10,6 +10,10 @@ export type ChatColumnSession = {
 
 export const ChatColumnSessionContext = React.createContext<ChatColumnSession | null>(null);
 
+export const ChatColumnIdentityContext = React.createContext<string | null>(null);
+
+export const useChatColumnIdentity = (): string | null => React.useContext(ChatColumnIdentityContext);
+
 export const useChatColumnSession = (): ChatColumnSession | null => React.useContext(ChatColumnSessionContext);
 
 export const useChatSessionSelection = (): ChatColumnSession => {
@@ -56,6 +60,12 @@ type ChatColumnExpandedInput = {
 const PINNED_COLUMN_EXPANDED_INPUT: ChatColumnExpandedInput = {
   expanded: false,
   setExpanded: () => {},
+};
+
+export const useComposerTarget = (): string | null => {
+  const { sessionId } = useChatSessionSelection();
+  const { pinned } = useChatColumnActions();
+  return pinned ? sessionId : null;
 };
 
 export const useChatColumnExpandedInput = (): ChatColumnExpandedInput => {

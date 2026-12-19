@@ -1,7 +1,8 @@
 import React from 'react';
 
 import type { Message } from '@/lib/opencode/model';
-import { answeredQuestionKey, LEAD_ANSWER_METADATA_KEY, leadReplySchema } from '@/lib/sessionLead';
+import { answeredQuestionKey } from '@/lib/sessionLead';
+import { leadHistory } from '@/sync/message-fold';
 import { useSessionMessagesSelector } from '@/sync/sync-context';
 
 type LeadReplies = {
@@ -24,29 +25,28 @@ const sameReplies = (left: LeadReplies, right: LeadReplies) => (
   left === right || (left.lastOwnAt === right.lastOwnAt && sameSet(left.answered, right.answered) && sameMap(left.suggestions, right.suggestions))
 );
 
+type Entries = ReturnType<typeof leadHistory>['entries'];
+const results = new WeakMap<Entries, { since: number; value: LeadReplies }>();
 export const readLeadReplies = (messages: readonly Message[], since: number): LeadReplies => {
+  const { entries, lastOwnAt } = leadHistory(messages);
+  if (lastOwnAt === null) return EMPTY;
+  const cached = results.get(entries);
+  if (cached?.since === since && cached.value.lastOwnAt === lastOwnAt) return cached.value;
   const answered = new Set<string>();
   const suggestions = new Map<string, boolean>();
-  let lastOwnAt: number | null = null;
-  for (const message of messages) {
-    if (message.role === 'user') {
-      lastOwnAt = Math.max(lastOwnAt ?? 0, message.time.created);
-      continue;
-    }
-    if (message.role !== 'synthetic') continue;
-    const reply = leadReplySchema.safeParse(message.metadata?.[LEAD_ANSWER_METADATA_KEY]);
-    if (!reply.success) continue;
-    lastOwnAt = Math.max(lastOwnAt ?? 0, message.time.created);
-    for (const { id, at } of reply.data.answers) {
+  for (const { at: created, reply } of entries) {
+    for (const { id, at } of reply.answers) {
       if (id && at !== undefined) answered.add(answeredQuestionKey({ id, at }));
     }
-    if (message.time.created < since) continue;
-    for (const { id, at, question } of reply.data.answers) {
+    if (created < since) continue;
+    for (const { id, at, question } of reply.answers) {
       if (at === undefined) answered.add(id ?? question);
     }
-    for (const { item, accepted } of reply.data.suggestions) suggestions.set(item, accepted);
+    for (const { item, accepted } of reply.suggestions) suggestions.set(item, accepted);
   }
-  return lastOwnAt === null ? EMPTY : { answered, suggestions, lastOwnAt };
+  const value = { answered, suggestions, lastOwnAt };
+  results.set(entries, { since, value });
+  return value;
 };
 
 export function useLeadReplies(sessionId: string, directory: string | undefined, since: number): LeadReplies {

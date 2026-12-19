@@ -153,6 +153,14 @@ and say for each patch whether it stays:
   and `claude-folder-worker` as `.mjs` files beside `chunks/`. Bundling fails if
   either specifier or entrypoint disappears, and checking `packages/cli/script/build.ts`
   catches any new worker thread OpenCode adds on a new tag.
+- **Directory-scoped `/api/experimental/generate/*`** (`generateLocationPlugin` in
+  `packages/web/scripts/prepare-opencode-server.mjs`): rewrites `GenerateHandler`
+  so requests carrying `location[directory]` or `x-opencode-directory` resolve
+  that project's location instead of `global.config`, while requests without a
+  directory keep `global.config`. Lets project-scoped custom providers work in
+  Walkthrough and Small Model calls. Bundling fails if `GenerateHandler`'s
+  `services` line or handler return statement changes: port the rewrite, or drop
+  it when upstream OpenCode honors the request directory itself.
 
 A patch is removed or ported only after its Windows scenario ran on the new
 tag's staged server: delete an open worktree and see idle CPU fall back to
@@ -248,7 +256,8 @@ gap.
   registry, `automation.list` in Code Mode) and session tools sit under
   `opencode.session` (`opencode_session_rename`, `opencode.session.rename`).
   `opencodeNamespaceTool` reads every form; plugin IDs did not change.
-- **MCP skills** (2.4.2, flag `mcp_skills`, off in releases): `skill.list`
+- **MCP skills** (always on since 2.6.0, `experimental.mcp_skills` on
+  2.4.2 through 2.5.x): `skill.list`
   returns a server's skill as `<server>:<skill>` with path
   `skill://<id>/SKILL.md` and an empty `content`; the body comes from
   `experimental.skill.file`, and a prompt that attaches one can fail with

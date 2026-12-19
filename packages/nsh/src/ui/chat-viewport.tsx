@@ -1,7 +1,7 @@
 import { computed, effect, signal, untracked, View, windowSize } from "nsh";
 import type { JSX, ScrollRef, ViewRef } from "nsh";
 
-import { FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX, FLOATING_COMPOSER_GAP_PX } from "@/components/chat/composer/state/composerTailInset";
+import { FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX } from "@/components/chat/composer/state/composerTailInset";
 import type { StreamPhase } from "@/components/chat/message/types";
 import type { RetryOverlay } from "@/components/chat/timeline/types";
 import type { TimelineRevealGate } from "@/components/chat/timelineRevealGate";
@@ -95,6 +95,8 @@ function RetainedTranscript(props: KeepAliveRetentionProps & { retain?: ChatView
   });
   return () => wanted() ? props.children() : null;
 }
+
+const FLOATING_COMPOSER_GAP_PX = 80;
 
 function TranscriptEntry(props: { owner: ChatViewportProps; cacheKey: string; onOffset: (offset: number) => void }) {
   const snapshot = signal({ ...props.owner });

@@ -1,5 +1,6 @@
 import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import React from 'react';
+import { isIMECompositionEvent } from '@/lib/ime';
 import { cn, formatPathForDisplay } from '@/lib/utils';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import type { PermissionReply, PermissionRequest } from '@/types/permission';
@@ -404,7 +405,10 @@ export const PermissionActions: React.FC<{
   isResponding: boolean;
   onRespond: (response: PermissionReply) => void;
   variant: 'inline' | 'dock';
-}> = ({ permission, isResponding, onRespond, variant }) => {
+  denyReason?: string;
+  onDenyReasonChange?: (value: string) => void;
+  actionsRef?: React.Ref<HTMLDivElement>;
+}> = ({ permission, isResponding, onRespond, variant, denyReason = '', onDenyReasonChange, actionsRef }) => {
   const { t } = useI18n();
   const offline = useChatActionUnavailable();
   const disabled = isResponding || offline;
@@ -413,19 +417,63 @@ export const PermissionActions: React.FC<{
   const hasSave = always.full !== undefined;
   const canSave = canSavePermission(permission.save);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
+  const [noteOpened, setNoteOpened] = React.useState(false);
   const shortcutHint = (actionId: ShortcutActionId) => {
     const shortcut = formatShortcutForDisplay(getEffectiveShortcutCombo(actionId, shortcutOverrides), '');
     return shortcut ? <kbd className="ms-1 hidden sm:inline typography-micro opacity-60">{shortcut}</kbd> : null;
   };
 
+  const showNote = noteOpened || denyReason !== '';
+  const noteLabel = t('chat.uiBlock.note.add');
+  const noteButton = onDenyReasonChange && !showNote ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="xs"
+      className="shrink-0 text-muted-foreground hover:text-foreground pointer-coarse:min-h-9 pointer-coarse:min-w-9"
+      aria-label={noteLabel}
+      title={noteLabel}
+      disabled={disabled}
+      onClick={() => setNoteOpened(true)}
+    >
+      <Icon name="sticky-note" className="size-3.5" />
+    </Button>
+  ) : null;
+  const noteInput = onDenyReasonChange && showNote ? (
+    <input
+      type="text"
+      value={denyReason}
+      autoFocus={noteOpened}
+      onChange={(event) => onDenyReasonChange(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.stopPropagation();
+          if (!isIMECompositionEvent(event)) event.preventDefault();
+        } else if (event.key === 'Escape' && !isIMECompositionEvent(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          onDenyReasonChange('');
+          event.currentTarget.blur();
+        }
+      }}
+      placeholder={t('chat.permissionCard.denyReasonPlaceholder')}
+      aria-label={t('chat.permissionCard.denyReasonPlaceholder')}
+      disabled={disabled}
+      data-permission-deny-reason=""
+      className="oc-raised oc-field w-full rounded-lg bg-surface-elevated px-2.5 py-1.5 typography-meta text-foreground placeholder:text-muted-foreground outline-none disabled:opacity-50"
+    />
+  ) : null;
+
   if (variant === 'dock') {
     return (
-      <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2 pt-1">
+      <div ref={actionsRef} className="flex flex-wrap items-center gap-1.5 px-3 pb-2 pt-1">
+        {noteInput ? <div className="basis-full">{noteInput}</div> : null}
         <Button variant="ghost" size="xs" disabled={disabled} onClick={() => onRespond('reject')} className="text-[var(--status-error)]">
           <Icon name="close" className="size-3.5" />
           {t('chat.permissionCard.deny')}
           {shortcutHint('permission_deny')}
         </Button>
+        {noteButton}
         {reason}
         <div className="min-w-0 flex-1" />
         {canSave ? (
@@ -450,9 +498,11 @@ export const PermissionActions: React.FC<{
   );
 
   return (
-    <div className="px-2 pb-2 sm:pb-1.5 pt-1.5 sm:pt-1 flex flex-col sm:flex-row sm:items-center sm:flex-wrap gap-1.5 border-t border-edge-muted">
+    <div ref={actionsRef} className="px-2 pb-2 sm:pb-1.5 pt-1.5 sm:pt-1 flex flex-col sm:flex-row sm:items-center sm:flex-wrap gap-1.5 border-t border-edge-muted">
       {reason}
+      {noteInput}
       <button
+        type="button"
         onClick={() => onRespond('once')}
         disabled={disabled}
         className={cn(rowClass, 'bg-[var(--status-success)]/10 text-[var(--status-success)] hover:bg-[var(--status-success)]/20')}
@@ -464,6 +514,7 @@ export const PermissionActions: React.FC<{
 
       {canSave ? (
         <button
+          type="button"
           onClick={() => onRespond('always')}
           disabled={disabled}
           title={always.full}
@@ -475,15 +526,19 @@ export const PermissionActions: React.FC<{
         </button>
       ) : null}
 
-      <button
-        onClick={() => onRespond('reject')}
-        disabled={disabled}
-        className={cn(rowClass, 'bg-[var(--status-error)]/10 text-[var(--status-error)] hover:bg-[var(--status-error)]/20')}
-      >
-        <Icon name="close" className="h-3.5 w-3.5 sm:h-3 sm:w-3 flex-shrink-0" />
-        {t('chat.permissionCard.deny')}
-        {shortcutHint('permission_deny')}
-      </button>
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => onRespond('reject')}
+          disabled={disabled}
+          className={cn(rowClass, 'bg-[var(--status-error)]/10 text-[var(--status-error)] hover:bg-[var(--status-error)]/20')}
+        >
+          <Icon name="close" className="h-3.5 w-3.5 sm:h-3 sm:w-3 flex-shrink-0" />
+          {t('chat.permissionCard.deny')}
+          {shortcutHint('permission_deny')}
+        </button>
+        {noteButton}
+      </div>
 
       {isResponding && (
         <div className="flex justify-center w-full sm:w-auto sm:ms-auto py-1 sm:py-0 typography-meta text-muted-foreground">
@@ -496,7 +551,7 @@ export const PermissionActions: React.FC<{
 
 export const PermissionCard: React.FC<PermissionCardProps> = ({ permission, onResponse }) => {
   const { t } = useI18n();
-  const { isResponding, hasResponded, respond } = usePermissionResponse(permission, onResponse);
+  const { isResponding, hasResponded, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission, onResponse);
   const isFromSubagent = useIsRequestFromSubagent(permission.sessionID);
   const tool = getPermissionToolPresentation(permission);
 
@@ -530,7 +585,15 @@ export const PermissionCard: React.FC<PermissionCardProps> = ({ permission, onRe
 
           <PermissionRequestContent permission={permission} />
 
-          <PermissionActions permission={permission} isResponding={isResponding} onRespond={(response) => void respond(response)} variant="inline" />
+          <PermissionActions
+            actionsRef={actionsRef}
+            permission={permission}
+            isResponding={isResponding}
+            denyReason={denyReason}
+            onDenyReasonChange={setDenyReason}
+            onRespond={respond}
+            variant="inline"
+          />
         </div>
       </div>
     </div>

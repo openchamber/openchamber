@@ -52,6 +52,9 @@ describe('what extensions add to agents', () => {
 
   test('signatures read like the catalog\'s', () => {
     expect(describeExtensionBlocks([row()])).toContain('Chart(title: string, values: string): A chart');
+    const [chart] = row().blocks;
+    const diagram = { ...chart, name: 'Diagram', args: ['title', 'spec'], jsonArgs: ['spec'] };
+    expect(describeExtensionBlocks([row({ blocks: [diagram] })])).toContain('Diagram(title: string, spec: json)');
     expect(describeExtensionBlocks([row({ blocks: [] })])).toBe('');
   });
 

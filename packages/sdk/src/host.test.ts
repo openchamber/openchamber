@@ -15,9 +15,12 @@ import {
   type GuestMessage,
   type GuestRequestResult,
   type HostMessage,
+  type HostReadyContext,
   type SessionSnapshot,
 } from './contract.ts';
+import { GUEST_PAGE_DIRTY_REASON_MAX } from './page-dirty.ts';
 import { GUEST_SERVICE_BYTES_MAX, type GuestServiceBytesResult } from './service-bytes.ts';
+import { GUEST_NOTIFY_BODY_MAX, GUEST_NOTIFY_TAG_MAX, GUEST_NOTIFY_TITLE_MAX } from './notify.ts';
 import { GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
 import { createFrame } from '../test-support/host-frame.ts';
 
@@ -180,6 +183,48 @@ describe('connectHost', () => {
       await expect(host.toast({ kind: 'info', message: 'Summary', copy: { text } })).rejects.toMatchObject({ code: 'HOST_REJECTED' });
     }
     expect(frame.posted.map((message) => message.type)).toEqual(['hello']);
+    host.dispose();
+  });
+
+  test('notify validates bounds locally, checks host feature support, and returns delivery status', async () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    const beforeReady = host.notify({ title: 'Reset soon' });
+    expect(frame.posted.map((message) => message.type)).toEqual(['hello']);
+    await expect(beforeReady).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+
+    frame.dispatch(new MessageEvent('message', { data: ready }));
+    await expect(host.notify({ title: 'Reset soon' })).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+
+    frame.dispatch(new MessageEvent('message', { data: {
+      ...ready,
+      payload: { ...ready.payload, features: { notify: true } },
+    } }));
+    for (const bad of [
+      { title: '' },
+      { title: '   ' },
+      { title: 'x'.repeat(GUEST_NOTIFY_TITLE_MAX + 1) },
+      { title: 'Ok', body: '  ' },
+      { title: 'Ok', body: 'x'.repeat(GUEST_NOTIFY_BODY_MAX + 1) },
+      { title: 'Ok', tag: '' },
+      { title: 'Ok', tag: 'x'.repeat(GUEST_NOTIFY_TAG_MAX + 1) },
+    ]) {
+      await expect(host.notify(bad)).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+    }
+    expect(frame.posted.map((message) => message.type)).toEqual(['hello']);
+
+    const sent = host.notify({ title: '  Reset in 24h  ', body: '  12% left  ', tag: '  codex-reset  ', showWhenFocused: true });
+    const req = frame.posted.at(-1);
+    if (!req || req.type !== 'notify') throw new Error('Expected notify request');
+    expect(req.payload).toEqual({ title: 'Reset in 24h', body: '12% left', tag: 'codex-reset', showWhenFocused: true });
+    frame.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: req.id, ok: true, payload: { delivered: true } } }));
+    await expect(sent).resolves.toEqual({ delivered: true });
+
+    const muted = host.notify({ title: 'Reset in 48h' });
+    const mutedReq = frame.posted.at(-1);
+    if (!mutedReq || mutedReq.type !== 'notify') throw new Error('Expected notify request');
+    frame.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: mutedReq.id, ok: true, payload: { delivered: false, reason: 'extension-disabled' } } }));
+    await expect(muted).resolves.toEqual({ delivered: false, reason: 'extension-disabled' });
     host.dispose();
   });
 
@@ -384,6 +429,32 @@ describe('connectHost', () => {
       locale = context.locale;
     });
     expect(locale).toBe('en');
+    host.dispose();
+  });
+
+  test('tells a locale listener the language once per change, including a late one', () => {
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const readyIn = (locale: string, directory = '/repo'): HostMessage => ({ ...ready, payload: { ...ready.payload, locale, directory } });
+
+    const host = connectHost({ target: guest, acceptSource: () => true });
+    const seen: string[] = [];
+    const stop = host.onLocale?.((locale) => seen.push(locale));
+
+    guest.dispatch(new MessageEvent('message', { data: readyIn('en') }));
+    guest.dispatch(new MessageEvent('message', { data: readyIn('en', '/other') }));
+    guest.dispatch(new MessageEvent('message', { data: readyIn('es') }));
+    const late: string[] = [];
+    const stopLate = host.onLocale?.((locale) => late.push(locale));
+    expect(seen).toEqual(['en', 'es']);
+    expect(late).toEqual(['es']);
+
+    stop?.();
+    stopLate?.();
+    guest.dispatch(new MessageEvent('message', { data: readyIn('fr') }));
+    expect(seen).toEqual(['en', 'es']);
+    expect(late).toEqual(['es']);
     host.dispose();
   });
 
@@ -1620,5 +1691,67 @@ describe('pickModel', () => {
     answer({ providerID: 'openai', modelID: '' });
     await expect(malformed).rejects.toMatchObject({ code: 'HOST_REJECTED' });
     host.dispose();
+  });
+});
+
+describe('reportPageDirty', () => {
+  const pageReady = (features?: HostReadyContext['features']): HostMessage => ({
+    ...ready,
+    payload: { ...ready.payload, surface: 'page', features },
+  });
+  const dirtyPosts = (posted: GuestMessage[]) => posted.filter((message) => message.type === 'page-dirty');
+
+  test('posts normalized page-dirty messages when feature-gated and deduplicates identical states', () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    frame.dispatch(new MessageEvent('message', { data: pageReady({ pageDirtyGuard: true }) }));
+
+    host.reportPageDirty({ dirty: true, reason: '  Draft\n\u202eform  ' });
+    host.reportPageDirty({ dirty: true, reason: 'Draft form' });
+    host.reportPageDirty({ dirty: true, reason: 'x'.repeat(GUEST_PAGE_DIRTY_REASON_MAX + 50) });
+    host.reportPageDirty({ dirty: false, reason: 'ignored when clean' });
+    host.reportPageDirty({ dirty: false });
+
+    expect(dirtyPosts(frame.posted).map((message) => message.payload)).toEqual([
+      { dirty: true, reason: 'Draft form' },
+      { dirty: true, reason: 'x'.repeat(GUEST_PAGE_DIRTY_REASON_MAX) },
+      { dirty: false },
+    ]);
+    host.dispose();
+  });
+
+  test('degrades silently on older hosts and drops pre-ready reports when unsupported', () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    host.reportPageDirty({ dirty: true, reason: 'before ready' });
+    frame.dispatch(new MessageEvent('message', { data: pageReady({}) }));
+    host.reportPageDirty({ dirty: true, reason: 'after ready' });
+    expect(dirtyPosts(frame.posted)).toEqual([]);
+    host.dispose();
+  });
+
+  test('flushes the latest pre-ready report including a final clean state once ready advertises support', () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    host.reportPageDirty({ dirty: true, reason: 'step 1' });
+    host.reportPageDirty({ dirty: false });
+    expect(dirtyPosts(frame.posted)).toEqual([]);
+    frame.dispatch(new MessageEvent('message', { data: pageReady({ pageDirtyGuard: true }) }));
+    expect(dirtyPosts(frame.posted).map((message) => message.payload)).toEqual([{ dirty: false }]);
+    host.dispose();
+  });
+
+  test('resets deduplication if ready drops pageDirtyGuard and stops posting after dispose', () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    frame.dispatch(new MessageEvent('message', { data: pageReady({ pageDirtyGuard: true }) }));
+    host.reportPageDirty({ dirty: true });
+    frame.dispatch(new MessageEvent('message', { data: pageReady({}) }));
+    host.reportPageDirty({ dirty: true });
+    frame.dispatch(new MessageEvent('message', { data: pageReady({ pageDirtyGuard: true }) }));
+    host.reportPageDirty({ dirty: true });
+    host.dispose();
+    host.reportPageDirty({ dirty: false });
+    expect(dirtyPosts(frame.posted).map((message) => message.payload)).toEqual([{ dirty: true }, { dirty: true }]);
   });
 });

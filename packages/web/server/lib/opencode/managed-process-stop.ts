@@ -65,7 +65,60 @@ export const stopOpenCodeByClosingStdin = async (child: ChildProcess, {
   await waitForChildProcessClose(child, FORCE_KILL_CLOSE_WAIT_MS);
   return 'killed';
 };
-import type { ChildProcess } from 'node:child_process';
+import { spawnSync, type ChildProcess } from 'node:child_process';
+
+export const terminateManagedOpenCodeChild = async (child: ChildProcess, darwinLease: boolean, darwinDirect: boolean) => {
+  if (darwinLease) {
+    child.stdin?.end();
+    await waitForChildProcessClose(child, 3500);
+    if (!hasChildProcessExited(child)) throw new Error('Managed OpenCode lease did not close');
+    return;
+  }
+
+  const pid = child.pid;
+  if (!pid || (process.platform === 'win32' && hasChildProcessExited(child))) {
+    await waitForChildProcessClose(child, 250);
+    return;
+  }
+
+  const signalProcessTree = (signal: NodeJS.Signals) => {
+    if (process.platform !== 'win32' && !darwinDirect) {
+      try {
+        process.kill(-pid, signal);
+      } catch {
+        void 0;
+      }
+    }
+
+    try {
+      if (!hasChildProcessExited(child)) child.kill(signal);
+    } catch {
+      void 0;
+    }
+  };
+
+  if (process.platform === 'win32') {
+    await stopOpenCodeByClosingStdin(child, {
+      forceKillTree: (treePid: number | undefined) => {
+        try {
+          spawnSync('taskkill', ['/pid', String(treePid), '/f', '/t'], {
+            stdio: 'ignore',
+            timeout: 5000,
+            windowsHide: true,
+          });
+        } catch {
+          void 0;
+        }
+      },
+    });
+    return;
+  }
+
+  signalProcessTree('SIGTERM');
+  await waitForChildProcessClose(child, 2500);
+  signalProcessTree('SIGKILL');
+  await waitForChildProcessClose(child, 1000);
+};
 
 export interface OpenCodeStdinStopOptions {
   forceKillTree: (pid: number | undefined) => void;

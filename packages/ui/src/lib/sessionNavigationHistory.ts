@@ -1,7 +1,6 @@
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 
-
 const MAX_HISTORY = 100;
 
 let visitedSessionIds: string[] = [];

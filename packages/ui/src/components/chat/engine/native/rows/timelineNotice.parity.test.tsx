@@ -199,16 +199,21 @@ test('a subagent run reverts and forks from its row, with the actions each surfa
     expect(actions().map((button) => button.dataset.rowTooltip)).toEqual([
         context.i18n.t('chat.messageBody.actions.revert'), context.i18n.t('chat.messageBody.actions.fork'),
     ]);
-    const calls: string[][] = [];
+    const calls: unknown[][] = [];
     const { revertToMessage, forkFromMessage } = useSessionUIStore.getState();
     useSessionUIStore.setState({
         revertToMessage: async (...args) => { calls.push(['revert', ...args]); return { filesUnchanged: true }; },
         forkFromMessage: async (...args) => { calls.push(['fork', ...args]); },
     });
     try {
-        await harness.commit(() => actions().forEach((button) => button.click()));
+        await harness.commit(() => actions()[0].click());
+        const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+        expect(items.map((item) => item.textContent)).toEqual(['Rewind conversation only', 'Rewind conversation and files']);
+        expect(calls).toEqual([]);
+        await harness.commit(() => items[0].click());
+        await harness.commit(() => actions()[1].click());
     } finally { useSessionUIStore.setState({ revertToMessage, forkFromMessage }); }
-    expect(calls).toEqual([['revert', sessionID, 'subagent'], ['fork', sessionID, 'subagent']]);
+    expect(calls).toEqual([['revert', sessionID, 'subagent', { files: false }], ['fork', sessionID, 'subagent']]);
     // Pointer devices lay the actions over the end of the line; a phone keeps them as a row below it.
     expect(actions()[0].parentElement?.classList.contains('absolute')).toBe(true);
     await harness.commit(() => view.update(row, env, { ...context, notices: { ...notices, mobile: true } }));
@@ -242,20 +247,19 @@ const dispatchedResult = (origin: typeof STUDIO | undefined, chosenByAuto: boole
 
 for (const { origin, auto, place } of [
     { origin: STUDIO, auto: false, place: 'on studio' },
-    { origin: undefined, auto: false, place: 'on this computer' },
+    { origin: undefined, auto: false, place: undefined },
     { origin: STUDIO, auto: true, place: 'Least busy machine: studio' },
     { origin: undefined, auto: true, place: 'Least busy machine: this computer' },
-]) {
-    test(`a dispatched result shows "${place}" beside its title only when the hub has machines`, async () => {
+] as const) {
+    test(`a dispatched result ${place ? `shows "${place}"` : 'shows no place'} beside its title only when the hub has machines`, async () => {
         const result = firstRow(dispatchedResult(origin, auto), true);
         await draw(result);
-        const row = harness.native.querySelector('[role="button"]');
-        const title = Array.from(row?.querySelectorAll('span') ?? []).find((element) =>
-            element.textContent === 'Session finished: README heading');
-        expect(row?.textContent).not.toContain(place);
+        if (place) expect(harness.native.textContent).not.toContain(place);
         await act(async () => useNodesStore.getState().applyMarks(studioMarks));
         await harness.commit(() => view.update(result, env, harness.context()));
-        expect(title?.nextElementSibling?.textContent).toBe(place);
+        const shown = harness.native.textContent ?? '';
+        if (place) expect(shown).toContain(place);
+        else expect(shown).not.toContain('on this computer');
     });
 }
 

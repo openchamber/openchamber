@@ -1,5 +1,5 @@
 {
-  "extension.description": "Assistant de codage IA propulsé par OpenCode",
+  "extension.description": "Travaillez avec un agent de programmation dans VS Code ou comparez les solutions de plusieurs modèles. Nécessite OpenCode.",
   "views.chat.name": "Chat",
   "command.openSidebar.title": "Ouvrir la barre latérale",
   "command.focusChat.title": "Mettre le chat au premier plan",

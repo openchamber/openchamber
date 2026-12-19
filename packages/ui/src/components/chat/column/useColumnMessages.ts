@@ -5,12 +5,21 @@ import {
     useSessionMessageRecords,
     useSessionMessageLoadState,
     useSessionRenderable,
+    useSessionSelector,
+    useSessionPartsForMessages,
 } from '@/sync/sync-context';
 import { useIsPageWaiting } from '@/sync/global-blocking-requests';
 import { createFirstVisibleSessionPerformanceTracker } from '@/sync/session-load-performance';
 import { holdPendingSynthetic } from '../lib/holdPendingSynthetic';
+import { leadConversation, leadPublications, mayHaveReplyBlock, withLeadStream } from '@/lib/leadConversation';
+import { compareLeadStream } from './leadStream';
+import { useLeadReplyBlocks } from '../uiBlocks/useLeadReplyBlocks';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import type { Session } from '@/lib/opencode/model';
+import { useLeadView } from '@/hooks/useLeadView';
 
 const EMPTY_MESSAGES: Array<{ info: Message; parts: Part[] }> = [];
+const selectPublished = (session?: Session) => session ? leadPublications(session.metadata) ?? null : undefined;
 
 export const useColumnMessages = ({
     active,
@@ -46,10 +55,32 @@ export const useColumnMessages = ({
         suspendPartUpdates: Boolean(suspendedMessageId),
         suspendPartUpdatesForMessageId: suspendedMessageId,
     });
-    const sessionMessages = React.useMemo(() => {
+    const allMessages = React.useMemo(() => {
         if (!currentSessionId) return EMPTY_MESSAGES;
         return isPageWaiting ? holdPendingSynthetic(sessionMessageRecords) : sessionMessageRecords;
     }, [currentSessionId, isPageWaiting, sessionMessageRecords]);
+    const { conversation } = useLeadView(currentSessionId, effectiveSessionDirectory);
+    const live = useSessionSelector(conversation ? currentSessionId : null, effectiveSessionDirectory, selectPublished);
+    const published = useGlobalSessionsStore((state) => live === undefined && conversation && currentSessionId
+        ? leadPublications(state.entityById.get(currentSessionId)?.metadata) : live ?? undefined);
+    const historyBlocks = React.useMemo(() => conversation && allMessages.some((record) =>
+        record.info.role === 'assistant' && record.info.id !== suspendedMessageId && record.parts.some(mayHaveReplyBlock)),
+    [conversation, allMessages, suspendedMessageId]);
+    const streamId = conversation && active ? suspendedMessageId : null;
+    const historyReader = useLeadReplyBlocks(historyBlocks, effectiveSessionDirectory);
+    const base = React.useMemo(() => conversation ? leadConversation(allMessages, published, historyReader, streamId) : null,
+        [conversation, allMessages, published, historyReader, streamId]);
+    const background = base?.stream?.background;
+    const full = base?.stream?.full;
+    const source = React.useMemo(() => streamId && background !== undefined
+        ? { ids: [streamId], compare: full ? undefined : compareLeadStream(streamId, background) } : { ids: [] }, [streamId, background, full]);
+    const streaming = useSessionPartsForMessages(source.ids, effectiveSessionDirectory, source.compare);
+    const parts = streamId ? streaming[streamId] : undefined;
+    const needsBlocks = React.useMemo(() => !!background && !!parts?.some(mayHaveReplyBlock), [background, parts]);
+    const streamReader = useLeadReplyBlocks(needsBlocks && !historyBlocks, effectiveSessionDirectory);
+    const blocks = historyReader ?? streamReader;
+    const projection = React.useMemo(() => base && parts ? withLeadStream(base, parts, blocks) : base, [base, parts, blocks]);
+    const sessionMessages = projection?.messages ?? allMessages;
     const sessionMessageLoadState = useSessionMessageLoadState(
         currentSessionId ?? '',
         effectiveSessionDirectory,
@@ -64,15 +95,18 @@ export const useColumnMessages = ({
     const historyMeta = React.useMemo(() => {
         if (!currentSessionId) return null;
         return {
-            limit: sessionMessages.length,
+            limit: allMessages.length,
             complete: sessionMessageLoadState.complete || !sessionMessageLoadState.cursor,
             loading: sessionMessageLoadState.status === 'loading',
         };
-    }, [currentSessionId, sessionMessageLoadState.complete, sessionMessageLoadState.cursor, sessionMessageLoadState.status, sessionMessages.length]);
+    }, [currentSessionId, sessionMessageLoadState.complete, sessionMessageLoadState.cursor, sessionMessageLoadState.status, allMessages.length]);
 
     return {
-        streamingMessageId,
-        activeStreamingPhase,
+        streamingMessageId: projection?.background ? null : streamingMessageId,
+        activeStreamingPhase: projection?.background ? null : activeStreamingPhase,
+        projection,
+        published,
+        allMessages,
         hasRenderableSessionSnapshot,
         sessionMessages,
         sessionMessageLoadState,

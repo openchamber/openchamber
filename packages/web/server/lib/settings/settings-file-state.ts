@@ -8,6 +8,7 @@ import type { FolderWatchTimer, FolderWatchTimers } from '../fs/folder-change-wa
 import type fsModule from 'node:fs/promises';
 import type pathModule from 'node:path';
 import { parseJsonFileText } from '../shared/json-values.js';
+import { resolvePublishWatchDirectories, type PublishTargetFs } from './settings-publication.js';
 
 type SettingsFileSource = 'settings' | 'preferences';
 export class SettingsWriteConflict extends Error {}
@@ -21,7 +22,7 @@ type FileReadResult<Document> =
   | { status: 'failed'; document: Document | undefined; revision?: undefined; missing: boolean }
   | { status: 'ok'; document: Document; revision: number; missing?: boolean };
 interface SettingsFileStateOptions {
-  fsPromises: Pick<typeof fsModule, 'readFile' | 'rename'>;
+  fsPromises: Pick<typeof fsModule, 'readFile' | 'rename'> & PublishTargetFs;
   path: Pick<typeof pathModule, 'dirname' | 'basename'>;
   settingsFilePath: string;
   preferencesFilePath: string;
@@ -168,42 +169,77 @@ export const createSettingsFileState = ({
     } | null = null;
     let baseline = false;
     let stopped = false;
-    const watcher = createFolderChangeWatch({
-      fsWatch: options.fsWatch,
-      root: path.dirname(settingsFilePath),
-      pollMs,
-      logger,
-      fingerprint: async () => {
-        const [settings, preferences] = await Promise.all([read('settings'), read('preferences')]);
-        observed = { settings, preferences };
-        if (!baseline) {
-          baseline = true;
+    let watcher: ReturnType<typeof createFolderChangeWatch<Timer>> | null = null;
+    const root = path.dirname(settingsFilePath);
+    const watchRoots = async () => {
+      const additionalRoots = new Set<string>();
+      let resolvedRoot = root;
+      try {
+        resolvedRoot = await fsPromises.realpath?.(root) ?? root;
+      } catch {
+        resolvedRoot = root;
+      }
+      for (const filePath of [settingsFilePath, preferencesFilePath]) {
+        try {
+          for (const directory of await resolvePublishWatchDirectories(filePath, fsPromises)) {
+            if (directory !== root && directory !== resolvedRoot) additionalRoots.add(directory);
+          }
+        } catch {
+          continue;
+        }
+      }
+      return [...additionalRoots];
+    };
+    const ready = (async () => {
+      const additionalRoots = await watchRoots();
+      if (stopped) return;
+      watcher = createFolderChangeWatch<Timer>({
+        fsWatch: options.fsWatch,
+        root,
+        additionalRoots,
+        resolveAdditionalRoots: watchRoots,
+        pollMs,
+        logger,
+        fingerprint: async () => {
+          const [settings, preferences] = await Promise.all([read('settings'), read('preferences')]);
+          observed = { settings, preferences };
+          if (!baseline) {
+            baseline = true;
+            for (const source of ['settings', 'preferences'] as const) {
+              const result = observed[source];
+              if (stopped) return '';
+              if (result?.status === 'ok') reported.set(source, result.document);
+            }
+          }
+          return JSON.stringify({
+            settings: settings.status === 'ok' ? settings.document : null,
+            preferences: preferences.status === 'ok' ? preferences.document : null,
+          });
+        },
+        onChange: async () => {
+          if (!observed) return;
           for (const source of ['settings', 'preferences'] as const) {
             const result = observed[source];
-            if (stopped) return '';
-            if (result?.status === 'ok') reported.set(source, result.document);
+            if (stopped) return;
+            if (result?.status !== 'ok') continue;
+            if (result.revision !== revisions.get(source)) continue;
+            const changedKeys = getPendingChangedKeys(source);
+            if (changedKeys.length > 0) await onChange({ source, changedKeys });
+            if (!stopped && result.revision === revisions.get(source)) reported.set(source, result.document);
           }
-        }
-        return JSON.stringify({
-          settings: settings.status === 'ok' ? settings.document : null,
-          preferences: preferences.status === 'ok' ? preferences.document : null,
-        });
+        },
+        timers: options.timers,
+      });
+      await watcher.ready;
+    })();
+    return {
+      ready,
+      check: async () => {
+        await ready;
+        await watcher?.check();
       },
-      onChange: async () => {
-        if (!observed) return;
-        for (const source of ['settings', 'preferences'] as const) {
-          const result = observed[source];
-          if (stopped) return;
-          if (result?.status !== 'ok') continue;
-          if (result.revision !== revisions.get(source)) continue;
-          const changedKeys = getPendingChangedKeys(source);
-          if (changedKeys.length > 0) await onChange({ source, changedKeys });
-          if (!stopped && result.revision === revisions.get(source)) reported.set(source, result.document);
-        }
-      },
-      timers: options.timers,
-    });
-    return { ...watcher, stop: () => { stopped = true; watcher.stop(); } };
+      stop: () => { stopped = true; watcher?.stop(); },
+    };
   };
 
   function readReported(source: 'settings'): SettingsDocument | undefined;

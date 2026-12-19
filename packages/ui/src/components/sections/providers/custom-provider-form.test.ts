@@ -119,6 +119,19 @@ describe('client certificate', () => {
   });
 });
 
+describe('automatic model list', () => {
+  test('editing keeps the gateway path without turning the live catalog into manual models', () => {
+    const discovery = { format: 'litellm' as const, path: '/internal/model/info' };
+    const form = providerToEditFormState(
+      { id: 'campus', name: 'Campus', models: [{ id: 'temporary', name: 'Temporary' }] },
+      { discovery, settings: { baseURL: 'https://example.com/v1' } },
+    );
+    expect(form.models).toEqual([]);
+    const saved = validateCustomProvider({ form, t, existingProviderIDs: new Set(), editingProviderID: 'campus', allowExistingAuth: true });
+    expect(saved.result?.config).toMatchObject({ discovery, models: {} });
+  });
+});
+
 describe('canonical provider', () => {
   const canonicalOf = (canonical: CustomProviderFormState['canonical']) => validateCustomProvider({
     form: baseForm({ canonical }), t, existingProviderIDs: new Set(),

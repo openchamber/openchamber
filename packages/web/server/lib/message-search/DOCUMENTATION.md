@@ -89,6 +89,9 @@ overlays before the file closes under them.
 
 ## Ownership
 
+- `sqlite.ts` also supplies connections to `../orchestrator/`. Only those
+  writers opt into immediate transactions. Search owns its own file and
+  keeps deferred transactions so rebuilding the index cannot reset history.
 - `sqlite.ts` opens the builtin SQLite (`node:sqlite` on Node and Electron,
   `bun:sqlite` on Bun). No dependency; without either the runtime reports
   itself unavailable and the route answers 503.

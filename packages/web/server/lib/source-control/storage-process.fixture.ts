@@ -1,26 +1,47 @@
 import fs from 'node:fs/promises';
-import { setTimeout as delay } from 'node:timers/promises';
+import { performance } from 'node:perf_hooks';
 import { createBindingStore } from './binding-storage.js';
 import { createMutationStore } from './mutation-storage.js';
 import { createSourceControlAuditStore } from './audit-storage.js';
 import { createMutationExecutor } from './mutation-executor.js';
 import { withSourceControlFileLock } from './file-lock.js';
+import { createReadHold, HELD_READ_LOCK_WAIT_MS } from './storage-read-hold.test-support.js';
 import type { Serializable } from 'node:child_process';
 import type { MutationClaim, MutationCompletion } from './mutation-storage.js';
+import type { StorageFixtureRequest } from './storage-read-hold.test-support.js';
 
-const [kind, filePath] = process.argv.slice(2);
+const [kind, filePath, scenario] = process.argv.slice(2);
 const requiredFilePath = () => {
   if (filePath === undefined) throw new TypeError('Missing storage fixture file path');
   return filePath;
 };
+const lockPath = `${filePath}.lock`;
+const readHold = createReadHold(filePath, lockPath);
+let lockClockOffset = 0;
+if (scenario === 'advance-lock-clock') {
+  const now = performance.now.bind(performance);
+  Object.defineProperty(performance, 'now', { value: () => now() + lockClockOffset });
+}
 const options = {
-  lockWaitMs: 300,
+  lockWaitMs: kind === 'executor' ? 300 : HELD_READ_LOCK_WAIT_MS,
   fsImpl: {
     ...fs,
+    open: async (...args: Parameters<typeof fs.open>) => {
+      if (scenario === 'fail-lock-open' && args[0] === lockPath && args[1] === 'wx') {
+        throw Object.assign(new Error('Fixture lock open denied'), { code: 'EACCES' });
+      }
+      return fs.open(...args).catch((error: NodeJS.ErrnoException) => {
+        if (scenario === 'advance-lock-clock' && args[0] === lockPath && error.code === 'EEXIST') {
+          lockClockOffset = 1_000;
+        }
+        readHold.noteBusyLock(args[0], error);
+        throw error;
+      });
+    },
     readFile: new Proxy(fs.readFile, {
       async apply(readFile, _receiver, args: Parameters<typeof fs.readFile>) {
-        try { return await readFile(...args); }
-        finally { await delay(30); }
+        readHold.beforeRead(args[0]);
+        return readFile(...args);
       },
     }),
   },
@@ -45,22 +66,17 @@ const stores: FixtureFactories = {
     runtimeIdentity: { id: `server_${process.pid}`, platform: 'web' },
   }),
 };
-interface FixtureMessage {
-  id: string;
-  method: string;
-  args?: Serializable[];
-  hold?: boolean;
-  outcome?: MutationCompletion['state'];
-  release?: string;
-}
-const isExecute = (message: FixtureMessage): message is FixtureMessage & { args: [MutationClaim] } => message.method === 'execute';
+type FixtureCall = StorageFixtureRequest & { id: string };
+type FixtureMessage = FixtureCall | { release: string };
+type FixtureArgs = NonNullable<StorageFixtureRequest['args']>;
+const isExecute = (message: FixtureCall): message is FixtureCall & { args: [MutationClaim] } => message.method === 'execute';
 interface FixtureError { code?: unknown; status?: unknown; message?: unknown; current?: unknown }
 const hasErrorFields = (error: unknown): error is FixtureError => error != null;
-const isFixtureMethod = (value: unknown): value is (...args: Serializable[]) => Serializable | Promise<Serializable> =>
+const isFixtureMethod = (value: unknown): value is (...args: FixtureArgs) => Serializable | null | Promise<Serializable | null> =>
   typeof value === 'function';
 type MethodsOf<Store> = Store extends FixtureStore ? Store[keyof Store] : never;
 interface FixtureMethods { [method: string]: MethodsOf<FixtureStore> }
-const callStore = (store: FixtureMethods, method: string, args: Serializable[]) => {
+const callStore = (store: FixtureMethods, method: string, args: FixtureArgs) => {
   const operation: unknown = store[method];
   if (!isFixtureMethod(operation)) throw new TypeError('Storage fixture method is not callable');
   return operation.apply(store, args);
@@ -70,14 +86,16 @@ const releases = new Map<string, () => void>();
 const send = process.send?.bind(process);
 if (!send) throw new TypeError('Storage fixture requires an IPC channel');
 process.on('message', async (message: FixtureMessage) => {
-  const { id, method, args = [], hold = false, outcome = 'succeeded', release } = message;
-  if (release) {
-    releases.get(release)?.();
+  if ('release' in message) {
+    releases.get(message.release)?.();
     return;
   }
+  const { id, method, args = [], hold = false, outcome = 'succeeded' } = message;
   try {
-    let value: Serializable | void;
-    if (method === 'hold-lock') {
+    let value: Serializable | null | void = undefined;
+    if (method === 'hold-next-read') {
+      readHold.arm();
+    } else if (method === 'hold-lock') {
       value = await withSourceControlFileLock(requiredFilePath(), async () => {
         const waiting = new Promise<void>((resolve) => releases.set(id, resolve));
         send({ event: 'locked', id });
@@ -110,7 +128,14 @@ process.on('message', async (message: FixtureMessage) => {
     send({ id, ok: true, value });
   } catch (error) {
     if (!hasErrorFields(error)) throw error;
-    send({ id, ok: false, error: { code: error.code, status: error.status, message: error.message, current: error.current } });
+    const cause = error instanceof Error ? error.cause : undefined;
+    send({
+      id, ok: false,
+      error: {
+        code: error.code, status: error.status, message: error.message, current: error.current,
+        cause: hasErrorFields(cause) ? { code: cause.code, message: cause.message } : undefined,
+      },
+    });
   } finally {
     releases.delete(id);
   }

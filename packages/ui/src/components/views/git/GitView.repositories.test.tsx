@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { plugin } from 'bun';
 import { Window } from 'happy-dom';
 import type { GitStatus } from '@/lib/api/types';
@@ -21,7 +21,10 @@ const recordToasts = async () => {
   const original = { success: toast.success, info: toast.info, warning: toast.warning, error: toast.error };
   toast.success = (message, options) => { reported.push(`success: ${String(message)}`); return original.success(message, options); };
   toast.info = (message, options) => { reported.push(`info: ${String(message)}`); return original.info(message, options); };
-  toast.warning = (message, options) => { reported.push(`warning: ${String(message)}`); return original.warning(message, options); };
+  toast.warning = (message, options) => {
+    reported.push(`warning: ${String(message)}${options?.description ? `: ${String(options.description)}` : ''}`);
+    return original.warning(message, options);
+  };
   toast.error = (message, options) => { reported.push(`error: ${String(message)}`); return original.error(message, options); };
   cleanups.push(() => { Object.assign(toast, original); });
   return reported;
@@ -39,10 +42,10 @@ const mountGitView = async (options: {
   statuses: Array<[string, GitStatus]>;
   hold?: string[];
   routes?: Route;
+  view?: 'git' | 'pull-request';
 }) => {
   const { root, nested = [], complete } = options;
   const dom = new Window({ url: 'http://localhost' });
-  const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals = {
     window: dom, document: dom.document, navigator: dom.navigator, location: dom.location, localStorage: dom.localStorage,
     sessionStorage: dom.sessionStorage, customElements: dom.customElements, CSSStyleSheet: dom.CSSStyleSheet,
@@ -53,8 +56,9 @@ const mountGitView = async (options: {
   const domClasses = Object.fromEntries(Object.getOwnPropertyNames(dom)
     .filter((name) => /^(?:HTML\w*|SVG\w*)Element$|^\w*Event$|^(?:Element|Node|Document|DocumentFragment|ShadowRoot|Range|Selection|Text|Comment|NodeFilter|DOMParser)$/.test(name))
     .map((name) => [name, Object.getOwnPropertyDescriptor(dom, name)?.value]));
+  // The DOM globals stay after the test: a repository read still out when the
+  // view unmounted can settle in a later task, and React reads `window` for it.
   for (const [name, value] of Object.entries({ ...domClasses, ...globals })) {
-    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
   const server = createRepositoriesServer(root, nested, complete, new Map(options.statuses), options.hold ?? [], options.routes);
@@ -71,13 +75,14 @@ const mountGitView = async (options: {
   const { useContextWindowStore } = await import('@/lib/contextWindow/store');
   useContextWindowStore.setState({ followedDirectory: root });
   const { GitView } = await import('../GitView');
+  const { PullRequestView } = await import('../PullRequestView');
 
   // The mode menu lives in the panel's toolbar, outside this view; the panel hands the chosen mode down as `diffScope`.
   let chooseScope: (scope: PendingDiffScope | null) => void = () => {};
   const Scoped: React.FC = () => {
     const [scope, setScope] = React.useState<PendingDiffScope | null>(null);
     chooseScope = setScope;
-    return <GitView isActive diffScope={scope} />;
+    return options.view === 'pull-request' ? <PullRequestView /> : <GitView isActive diffScope={scope} />;
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -93,16 +98,15 @@ const mountGitView = async (options: {
     globalThis.fetch = originalFetch;
     useContextWindowStore.setState({ followedDirectory: null });
     await dom.happyDOM.abort();
-    for (const [name, value] of originals) {
-      if (value) Object.defineProperty(globalThis, name, value);
-      else Reflect.deleteProperty(globalThis, name);
-    }
   });
-  await act(async () => {
-    reactRoot.render(<SyncProvider sdk={sdk} directory={root}><I18nProvider><RuntimeAPIContext.Provider value={createWebAPIs()}>
+  // A runtime switch remounts the app below a key that changes with each switch, as App.tsx does.
+  let runtimeEpoch = 0;
+  const render = () => act(async () => {
+    reactRoot.render(<SyncProvider key={runtimeEpoch} sdk={sdk} directory={root}><I18nProvider><RuntimeAPIContext.Provider value={createWebAPIs()}>
       <Scoped />
     </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
   });
+  await render();
 
   const repositoryRows = () => [...container.querySelectorAll<HTMLElement>('[data-repository-row]')];
   const rowOf = (directory: string) => repositoryRows().find((row) => row.getAttribute('data-repository-row') === directory);
@@ -158,7 +162,7 @@ const mountGitView = async (options: {
   return {
     container, dom, posted: server.posted, requests: server.requests, fileReads: server.fileReads, statusReads: server.statusReads, statuses: server.statuses, release: server.release, held: server.held,
     until, frames, repositoryRows, rowOf, stageButtonIn, scope: (next: PendingDiffScope) => act(async () => chooseScope(next)), commitTitle, click, messageField, draft, activate, writeDraft, button,
-    repositoryOf, headerIn, expandedFiles,
+    repositoryOf, headerIn, expandedFiles, remount: () => { runtimeEpoch += 1; return render(); },
   };
 };
 
@@ -304,6 +308,164 @@ test('Revert all acts in the active repository, names it, and is not offered whe
   expect(revertButtons()).toEqual([]);
   expect(view.container.querySelectorAll('button[aria-label^="Stage src/"]').length).toBe(2);
   expect(view.posted.filter((post) => post.route === 'revert').length).toBe(1);
+}, 60_000);
+
+// A held request still ends when its caller aborts it, as a real request does.
+const heldUntil = (answered: Promise<void>, init?: RequestInit) => Promise.race([answered, new Promise((_, reject) => {
+  init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+})]);
+
+// The desktop window can switch to another server while Revert all waits on
+// its first reverts, or switch away and come back. The paths still queued
+// belong to the visit Revert all was confirmed in, so none of them is sent
+// after the switch. Once the reverts already sent have answered, the window
+// is left usable: on the other server, and on the first one after coming back.
+const revertSwitchRoutes = [
+  { route: 'to another server', replies: [0, 1] },
+  { route: 'away and back, the first reply first', replies: [0, 1] },
+  { route: 'away and back, the second reply first', replies: [1, 0] },
+] as const;
+for (const [index, { route, replies }] of revertSwitchRoutes.entries()) test(`Revert all sends no queued revert after a switch ${route}, and leaves the Git view usable`, async () => {
+  const root = `/project-revert-switch-${index}`;
+  const view = await mountGitView({
+    root,
+    statuses: [[root, status('main', Array.from({ length: 8 }, (_, index) => changed(`src/file-${index}.ts`)))]],
+  });
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const homeKey = getRuntimeKey();
+  cleanups.push(() => act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  }));
+  const revertOrigins: string[] = [];
+  const revertReplies: Array<() => void> = [];
+  const checkouts: string[] = [];
+  let holdStatus = false;
+  let heldStatusReads = 0;
+  let answerStatus: () => void = () => {};
+  const statusAnswers = new Promise<void>((resolve) => { answerStatus = resolve; });
+  cleanups.push(() => { answerStatus(); revertReplies.forEach((reply) => reply()); });
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.pathname === '/api/git/checkout') checkouts.push(url.origin);
+    if (url.pathname === '/api/git/revert') {
+      revertOrigins.push(url.origin);
+      await new Promise<void>((resolve) => { revertReplies.push(resolve); });
+    }
+    if (holdStatus && url.pathname.startsWith('/api/git/status')) {
+      heldStatusReads += 1;
+      await heldUntil(statusAnswers, init);
+    }
+    return serve(input, init);
+  }, serve);
+  const buttons = (text: string) => [...document.querySelectorAll<HTMLElement>('button')].filter((button) => button.textContent?.trim() === text);
+  const stageButtons = () => view.container.querySelectorAll('button[aria-label^="Stage src/"]').length;
+  const loading = () => useGitStore.getState().directories.get(root)?.isLoadingStatus;
+  await view.until(() => buttons('Revert all').length === 1);
+  await view.click(buttons('Revert all')[0]);
+  await view.until(() => buttons('Revert all').length === 2);
+  await view.click(buttons('Revert all')[1]);
+  await view.until(() => revertReplies.length === 2);
+  await act(async () => {
+    holdStatus = route === 'to another server';
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: `server:${route}`, clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(`server:${route}`);
+  });
+  await view.remount();
+  if (route === 'to another server') {
+    await view.until(() => heldStatusReads > 0);
+  } else {
+    // Coming back after the first server's status cache (1.2 s) expired, as a person would.
+    const realNow = Date.now.bind(Date);
+    const later = spyOn(Date, 'now').mockImplementation(() => realNow() + 1300);
+    cleanups.push(() => later.mockRestore());
+    await act(async () => {
+      switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+      useGitStore.getState().resetForRuntimeSwitch(homeKey);
+    });
+    await view.remount();
+    await view.until(() => stageButtons() === 8 && loading() === false);
+    holdStatus = true;
+    // The Git view's own read, sent past its cache, is the one in flight when the old replies land.
+    void useGitStore.getState().fetchStatus(root, createWebAPIs().git, { force: true });
+    await view.until(() => heldStatusReads === 1 && loading() === true);
+  }
+  const readsBeforeReplies = heldStatusReads;
+  await act(async () => { replies.forEach((index) => revertReplies[index]()); });
+  await view.until(() => view.posted.filter((post) => post.route === 'revert').length === 2);
+  if (route === 'to another server') {
+    await view.frames(5);
+    expect(heldStatusReads).toBe(readsBeforeReplies);
+  } else {
+    await view.until(() => heldStatusReads === 2);
+  }
+  await act(async () => { answerStatus(); });
+  await view.until(() => stageButtons() === 6 && loading() === false);
+  await view.frames(5);
+  expect(revertOrigins).toEqual(['http://localhost', 'http://localhost']);
+  expect(checkouts).toEqual([]);
+  if (route !== 'to another server') expect(heldStatusReads).toBe(2);
+}, 60_000);
+
+test('a Revert all status refresh from another server shows no result', async () => {
+  const root = '/project-late-revert-refresh';
+  const view = await mountGitView({
+    root,
+    statuses: [[root, status('main', [changed('src/file-0.ts'), changed('src/file-1.ts')])]],
+  });
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  cleanups.push(() => act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  }));
+  const toasts = await recordToasts();
+  const elsewhere: string[] = [];
+  let holding = false;
+  let heldRequests = 0;
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
+  cleanups.push(() => answer());
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.origin !== 'http://localhost') elsewhere.push(url.pathname);
+    else if (holding && url.pathname === '/api/git/status') {
+      heldRequests += 1;
+      await heldUntil(answered, init);
+    }
+    return serve(input, init);
+  }, serve);
+  const buttons = (text: string) => [...document.querySelectorAll<HTMLElement>('button')].filter((button) => button.textContent?.trim() === text);
+  await view.until(() => view.container.querySelectorAll('button[aria-label^="Stage src/"]').length === 2);
+  holding = true;
+  await view.until(() => buttons('Revert all').length === 1);
+  await view.click(buttons('Revert all')[0]);
+  await view.until(() => buttons('Revert all').length === 2);
+  await view.click(buttons('Revert all')[1]);
+  await view.until(() => heldRequests > 0);
+  toasts.splice(0);
+  await act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:late-revert', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch('server:late-revert');
+  });
+  await view.remount();
+  await view.until(() => elsewhere.includes('/api/git/status'));
+  // The other server's own view reads its repositories in several passes and
+  // lists them again on its own schedule; the late answer goes through once
+  // that view has gone quiet, and its own listing is not the answer's doing.
+  for (let quiet = 0, seen = -1; quiet < 30; seen = elsewhere.length) {
+    await view.frames(1);
+    quiet = elsewhere.length === seen ? quiet + 1 : 0;
+  }
+  const asked = elsewhere.length;
+  await act(async () => { answer(); });
+  await view.frames(10);
+  expect(toasts).toEqual([]);
+  expect(elsewhere.slice(asked).filter((path) => path !== '/api/git/projects')).toEqual([]);
 }, 60_000);
 
 const commitBoxProject = (root: string): Array<[string, GitStatus]> => [
@@ -609,14 +771,15 @@ test('a discard in a repository that is not active goes to that repository and l
   expect(view.commitTitle()).toBe('Commit to web');
 }, 90_000);
 
-test('a stage that fails is put back in its own repository only', async () => {
+test('a stage that fails can be retried without changing the other repository', async () => {
   const root = '/project-failed-stage';
   const [api, web] = [`${root}/api`, `${root}/web`];
+  let refuseApiStage = true;
   const view = await mountGitView({
     root, nested: [api, web], complete: true,
     statuses: [[root, status('main')], [api, status('main', [changed('src/index.ts')])], [web, status('main', [changed('src/index.ts')])]],
     routes: ({ url, directory, body, posted }) => {
-      if (url.pathname !== '/api/git/stage' || directory !== api) return undefined;
+      if (url.pathname !== '/api/git/stage' || directory !== api || !refuseApiStage) return undefined;
       posted.push({ route: 'stage refused', directory, body });
       return Response.json({ error: 'The index is locked' }, { status: 500 });
     },
@@ -640,6 +803,12 @@ test('a stage that fails is put back in its own repository only', async () => {
   expect(unstageIn(api)).toBeUndefined();
   expect(unstageIn(web)).toBeDefined();
   expect(view.stageButtonIn(web, 'src/index.ts')).toBeUndefined();
+
+  refuseApiStage = false;
+  await view.click(view.stageButtonIn(api, 'src/index.ts'));
+  await view.until(() => Boolean(unstageIn(api)));
+  expect(view.posted.filter((post) => post.route === 'stage').map((post) => post.directory)).toEqual([web, api]);
+  expect(unstageIn(web)).toBeDefined();
 }, 90_000);
 
 test('a fetch is reported and refreshed in the repository it started in, whichever is open when it returns', async () => {
@@ -1073,13 +1242,21 @@ type Stash = { hash: string; message: string };
 // Each stash and retry names its stash with an id of its own; the assertions compare the rest.
 const messagesOf = (list: Stash[]) => list.map((entry) => entry.message.replace(/ \[[0-9a-f]{8}\]$/, ''));
 
+const DROP_NEEDS_SINGLE = 'Dropping a stash by hash needs it to be the only stash listed, but several stashes are listed; the stash is still listed.';
+const DROP_NEEDS_NEWER_GIT = 'Dropping a stash by hash needs Git 2.33.1 or later; this Git is 2.33.0; the stash is still listed.';
+
 // Update branch on `feature` with README.md changed, through the stash dialog.
 // `stashes` is the list every worktree shares, newest first; `push` adds to it
 // and returns whether it stashed anything.
-const updateBranchWithStash = async (root: string, stashes: Stash[], push: (message: string) => boolean, { listFailsBeforePush = false, listFailsAfterPush = false, pushFails = false, retryFails = false, retryConflicts = false, popFails = false } = {}) => {
+const updateBranchWithStash = async (root: string, stashes: Stash[], push: (message: string) => boolean, { listFailsBeforePush = false, listFailsAfterPush = false, pushFails = false, retryFails = false, retryConflicts = false, applyFails = false, dropError = '', operation = 'Merge' } = {}) => {
   const popped: string[] = [];
+  const applied: (string | undefined)[] = [];
+  const dropAttempts: (string | undefined)[] = [];
   let merges = 0;
   let pushed = false;
+  let revisionAtApply = -1;
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const indexRevision = () => useGitStore.getState().directories.get(root)?.indexRevision ?? 0;
   const remote = remoteRoutes(root);
   const toasts = await recordToasts();
   const view = await mountGitView({
@@ -1103,17 +1280,24 @@ const updateBranchWithStash = async (root: string, stashes: Stash[], push: (mess
         if (pushFails) return Response.json({ error: 'Bad Gateway' }, { status: 502 });
         return Response.json({ success: true, created, message, output: '' });
       }
-      if (url.pathname === '/api/git/merge') {
+      if (url.pathname === `/api/git/${operation.toLowerCase()}`) {
         merges += 1;
         if (merges === 1) return Response.json({ error: 'Your local changes would be overwritten by merge' }, { status: 500 });
         if (retryFails) return Response.json({ error: 'fatal: refusing to merge unrelated histories' }, { status: 500 });
         if (retryConflicts) return Response.json({ success: false, conflict: true, conflictFiles: ['README.md'] });
         return Response.json({ success: true, conflict: false });
       }
-      if (url.pathname === '/api/git/stash/pop') {
-        if (popFails) return Response.json({ error: 'error: could not restore untracked files from stash' }, { status: 500 });
-        // git resolves a position when the command runs, and a hash to its own entry.
-        const index = stashes.findIndex((entry, position) => body.ref === entry.hash || body.ref === `stash@{${position}}`);
+      if (url.pathname === '/api/git/stash/apply') {
+        revisionAtApply = indexRevision();
+        applied.push(body.ref);
+        if (applyFails) return Response.json({ error: 'error: could not restore untracked files from stash' }, { status: 500 });
+        if (!stashes.some((entry) => body.ref === entry.hash)) return Response.json({ error: 'Unknown stash hash' }, { status: 400 });
+        return Response.json({ success: true, ref: body.ref });
+      }
+      if (url.pathname === '/api/git/stash/drop') {
+        dropAttempts.push(body.ref);
+        if (dropError || stashes.length !== 1) return Response.json({ error: dropError || DROP_NEEDS_SINGLE }, { status: 500 });
+        const index = stashes.findIndex((entry) => body.ref === entry.hash);
         if (index < 0) return Response.json({ error: 'This stash is no longer in the list' }, { status: 500 });
         popped.push(...messagesOf(stashes.splice(index, 1)));
         return Response.json({ success: true, ref: body.ref });
@@ -1126,26 +1310,48 @@ const updateBranchWithStash = async (root: string, stashes: Stash[], push: (mess
   await view.click(view.button('Repository views'));
   await view.until(() => Boolean(item('Update branch')));
   await view.click(item('Update branch'));
-  await view.until(() => pressIn('Update branch', 'Merge')?.disabled === false);
-  await view.click(pressIn('Update branch', 'Merge'));
-  await view.until(() => Boolean(pressIn('Uncommitted Changes', 'Merge')));
-  await view.click(pressIn('Uncommitted Changes', 'Merge'));
+  if (operation === 'Rebase') {
+    const rebase = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((button) => button.textContent?.trim().startsWith('Rebase') && button.textContent.trim() !== 'Rebase');
+    await view.until(() => Boolean(rebase()));
+    await view.click(rebase());
+  }
+  await view.until(() => pressIn('Update branch', operation)?.disabled === false);
+  await view.click(pressIn('Update branch', operation));
+  await view.until(() => Boolean(pressIn('Uncommitted Changes', operation)));
+  await view.click(pressIn('Uncommitted Changes', operation));
   // The dialog closes when the retry ends, and stays with its Merge button back when the retry fails.
-  await view.until(() => !document.querySelector('[aria-label="Restore stashed changes after operation"]') || Boolean(pressIn('Uncommitted Changes', 'Merge')));
-  return { popped, merges, toasts };
+  await view.until(() => !document.querySelector('[aria-label="Restore stashed changes after operation"]') || Boolean(pressIn('Uncommitted Changes', operation)));
+  return { popped, applied, dropAttempts, merges, toasts, revisionAtApply, indexRevision };
 };
 
-test('stash and retry restores the stash it made, though another worktree stashed right after it', async () => {
+test('stash and retry applies its own stash once and drops it when cleanup is available', async () => {
   const stashes: Stash[] = [];
-  const { popped, toasts } = await updateBranchWithStash('/project-stash-restore', stashes, (message) => {
+  const hash = 'a'.repeat(40);
+  const { applied, dropAttempts, toasts } = await updateBranchWithStash('/project-stash-cleanup', stashes, (message) => {
+    stashes.unshift({ hash, message: `On feature: ${message}` });
+    return true;
+  });
+
+  expect(applied).toEqual([hash]);
+  expect(dropAttempts).toEqual([hash]);
+  expect(stashes).toEqual([]);
+  expect(toasts).toEqual(['success: Merged main into feature', 'success: Stashed changes restored']);
+}, 120_000);
+
+test('stash and retry restores its own changes and keeps both stashes when another worktree stashed right after it', async () => {
+  const stashes: Stash[] = [];
+  const { popped, applied, dropAttempts, toasts } = await updateBranchWithStash('/project-stash-restore', stashes, (message) => {
     stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
     stashes.unshift({ hash: 'b'.repeat(40), message: 'On other-task: Other worktree stash' });
     return true;
   });
 
-  expect(popped).toEqual(['On feature: Auto-stash before merge with main']);
-  expect(messagesOf(stashes)).toEqual(['On other-task: Other worktree stash']);
-  expect(toasts).toEqual(['success: Merged main into feature', 'success: Stashed changes restored']);
+  expect(popped).toEqual([]);
+  expect(applied).toEqual(['a'.repeat(40)]);
+  expect(dropAttempts).toEqual(applied);
+  expect(messagesOf(stashes)).toEqual(['On other-task: Other worktree stash', 'On feature: Auto-stash before merge with main']);
+  expect(toasts).toEqual(['success: Merged main into feature', `warning: Stashed changes restored: ${DROP_NEEDS_SINGLE}`]);
 }, 120_000);
 
 // Another worktree updates against the same branch at the same moment: its auto-stash
@@ -1156,42 +1362,47 @@ const sameLabelStashLandsToo = (stashes: Stash[]) => (message: string) => {
   return true;
 };
 
-test('stash and retry restores only its own stash when another worktree auto-stashed against the same branch meanwhile', async () => {
+test('stash and retry keeps its stash when another worktree auto-stashed against the same branch meanwhile', async () => {
   const stashes: Stash[] = [];
-  const { popped, toasts } = await updateBranchWithStash('/project-stash-same-label', stashes, sameLabelStashLandsToo(stashes));
-
-  expect(popped).toEqual(['On feature: Auto-stash before merge with main']);
-  expect(stashes).toEqual([{ hash: 'b'.repeat(40), message: 'On other-task: Auto-stash before merge with main [0000beef]' }]);
-  expect(toasts).toEqual(['success: Merged main into feature', 'success: Stashed changes restored']);
-}, 120_000);
-
-test('stash and retry restores only its own stash when the merge fails, though another worktree auto-stashed against the same branch meanwhile', async () => {
-  const stashes: Stash[] = [];
-  const { popped, toasts } = await updateBranchWithStash('/project-stash-same-label-failed', stashes, sameLabelStashLandsToo(stashes), { retryFails: true });
-
-  expect(popped).toEqual(['On feature: Auto-stash before merge with main']);
-  expect(stashes).toEqual([{ hash: 'b'.repeat(40), message: 'On other-task: Auto-stash before merge with main [0000beef]' }]);
-  expect(toasts).toEqual(['error: fatal: refusing to merge unrelated histories']);
-}, 120_000);
-
-test('stash and retry keeps its own stash and says to restore it by hand when the merge conflicts, and leaves the other worktree stash alone', async () => {
-  const stashes: Stash[] = [];
-  const { popped, toasts } = await updateBranchWithStash('/project-stash-same-label-conflict', stashes, sameLabelStashLandsToo(stashes), { retryConflicts: true });
+  const { popped, applied, toasts } = await updateBranchWithStash('/project-stash-same-label', stashes, sameLabelStashLandsToo(stashes));
 
   expect(popped).toEqual([]);
+  expect(applied).toEqual(['a'.repeat(40)]);
   expect(messagesOf(stashes)).toEqual(['On other-task: Auto-stash before merge with main', 'On feature: Auto-stash before merge with main']);
+  expect(toasts).toEqual(['success: Merged main into feature', `warning: Stashed changes restored: ${DROP_NEEDS_SINGLE}`]);
+}, 120_000);
+
+test('stash and retry keeps its stash when the merge fails and another worktree auto-stashed against the same branch meanwhile', async () => {
+  const stashes: Stash[] = [];
+  const { popped, applied, toasts } = await updateBranchWithStash('/project-stash-same-label-failed', stashes, sameLabelStashLandsToo(stashes), { retryFails: true });
+
+  expect(popped).toEqual([]);
+  expect(applied).toEqual(['a'.repeat(40)]);
+  expect(messagesOf(stashes)).toEqual(['On other-task: Auto-stash before merge with main', 'On feature: Auto-stash before merge with main']);
+  expect(toasts).toEqual([`warning: Stashed changes restored: ${DROP_NEEDS_SINGLE}`, 'error: fatal: refusing to merge unrelated histories']);
+}, 120_000);
+
+for (const operation of ['Merge', 'Rebase']) test(`stash and retry applies and drops nothing when the retried ${operation.toLowerCase()} conflicts`, async () => {
+  const stashes: Stash[] = [];
+  const { applied, dropAttempts, merges, toasts } = await updateBranchWithStash(`/project-stash-conflict-${operation}`, stashes, sameLabelStashLandsToo(stashes), { retryConflicts: true, operation });
+
+  expect(merges).toBe(2);
+  expect(applied).toEqual([]);
+  expect(dropAttempts).toEqual([]);
+  expect(stashes.map(({ hash }) => hash)).toEqual(['b'.repeat(40), 'a'.repeat(40)]);
   expect(toasts).toEqual(['info: Restore the stash manually']);
 }, 120_000);
 
 test('stash and retry restores no stash and says to restore by hand when two new stashes carry its name', async () => {
   const stashes: Stash[] = [];
-  const { popped, toasts } = await updateBranchWithStash('/project-stash-ambiguous', stashes, (message) => {
+  const { applied, dropAttempts, toasts } = await updateBranchWithStash('/project-stash-ambiguous', stashes, (message) => {
     stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
     stashes.unshift({ hash: 'd'.repeat(40), message: `On feature: ${message}` });
     return true;
   });
 
-  expect(popped).toEqual([]);
+  expect(applied).toEqual([]);
+  expect(dropAttempts).toEqual([]);
   expect(stashes.map((entry) => entry.hash)).toEqual(['d'.repeat(40), 'a'.repeat(40)]);
   expect(toasts).toEqual(['success: Merged main into feature', 'info: Restore the stash manually']);
 }, 120_000);
@@ -1204,59 +1415,81 @@ const otherWorktreeStashesInstead = (stashes: Stash[]) => () => {
 
 test('stash and retry restores no stash when its push stashed nothing, though another worktree auto-stashed against the same branch meanwhile', async () => {
   const stashes: Stash[] = [];
-  const { popped, toasts } = await updateBranchWithStash('/project-stash-nothing', stashes, otherWorktreeStashesInstead(stashes));
+  const { applied, dropAttempts, toasts } = await updateBranchWithStash('/project-stash-nothing', stashes, otherWorktreeStashesInstead(stashes));
 
-  expect(popped).toEqual([]);
+  expect(applied).toEqual([]);
+  expect(dropAttempts).toEqual([]);
   expect(messagesOf(stashes)).toEqual(['On other-task: Auto-stash before merge with main']);
   expect(toasts).toEqual(['success: Merged main into feature']);
 }, 120_000);
 
 test('stash and retry restores no stash when its push stashed nothing and the merge then fails, though another worktree auto-stashed against the same branch meanwhile', async () => {
   const stashes: Stash[] = [];
-  const { popped, toasts } = await updateBranchWithStash('/project-stash-nothing-failed', stashes, otherWorktreeStashesInstead(stashes), { retryFails: true });
+  const { applied, dropAttempts, toasts } = await updateBranchWithStash('/project-stash-nothing-failed', stashes, otherWorktreeStashesInstead(stashes), { retryFails: true });
 
-  expect(popped).toEqual([]);
+  expect(applied).toEqual([]);
+  expect(dropAttempts).toEqual([]);
   expect(messagesOf(stashes)).toEqual(['On other-task: Auto-stash before merge with main']);
   expect(toasts).toEqual(['error: fatal: refusing to merge unrelated histories']);
 }, 120_000);
 
 test('stash and retry still merges when the stash list cannot be read after the push, and says to restore the stash by hand', async () => {
   const stashes: Stash[] = [];
-  const { popped, merges, toasts } = await updateBranchWithStash('/project-stash-unlisted', stashes, (message) => {
+  const { applied, dropAttempts, merges, toasts } = await updateBranchWithStash('/project-stash-unlisted', stashes, (message) => {
     stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
     return true;
   }, { listFailsAfterPush: true });
 
   expect(merges).toBe(2);
-  expect(popped).toEqual([]);
+  expect(applied).toEqual([]);
+  expect(dropAttempts).toEqual([]);
   expect(messagesOf(stashes)).toEqual(['On feature: Auto-stash before merge with main']);
   expect(toasts).toEqual(['success: Merged main into feature', 'info: Restore the stash manually']);
 }, 120_000);
 
 test('stash and retry says to restore the stash by hand when the stash list cannot be read after the push and the merge then fails', async () => {
   const stashes: Stash[] = [];
-  const { popped, merges, toasts } = await updateBranchWithStash('/project-stash-unlisted-failed', stashes, (message) => {
+  const { applied, dropAttempts, merges, toasts } = await updateBranchWithStash('/project-stash-unlisted-failed', stashes, (message) => {
     stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
     return true;
   }, { listFailsAfterPush: true, retryFails: true });
 
   expect(merges).toBe(2);
-  expect(popped).toEqual([]);
+  expect(applied).toEqual([]);
+  expect(dropAttempts).toEqual([]);
   expect(messagesOf(stashes)).toEqual(['On feature: Auto-stash before merge with main']);
   expect(toasts).toEqual(['info: Restore the stash manually', 'error: fatal: refusing to merge unrelated histories']);
 }, 120_000);
 
-test('stash and retry says to restore the stash by hand when the merge fails and its stash then does not pop', async () => {
+test('stash and retry keeps the stash when apply fails and does not suggest reapplying partial changes', async () => {
   const stashes: Stash[] = [];
-  const { popped, merges, toasts } = await updateBranchWithStash('/project-stash-pop-failed', stashes, (message) => {
+  const { applied, dropAttempts, merges, toasts } = await updateBranchWithStash('/project-stash-apply-failed', stashes, (message) => {
     stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
     return true;
-  }, { retryFails: true, popFails: true });
+  }, { retryFails: true, applyFails: true });
 
   expect(merges).toBe(2);
-  expect(popped).toEqual([]);
+  expect(applied).toEqual(['a'.repeat(40)]);
+  expect(dropAttempts).toEqual([]);
   expect(messagesOf(stashes)).toEqual(['On feature: Auto-stash before merge with main']);
-  expect(toasts).toEqual(['info: Restore the stash manually', 'error: fatal: refusing to merge unrelated histories']);
+  expect(toasts).toEqual(['error: error: could not restore untracked files from stash', 'error: fatal: refusing to merge unrelated histories']);
+}, 120_000);
+
+for (const retryFails of [false, true]) test(`stash and retry restores once when older Git cannot drop its stash (merge fails: ${retryFails})`, async () => {
+  const root = `/project-stash-drop-unsupported-${retryFails}`;
+  const stashes: Stash[] = [];
+  const { applied, dropAttempts, toasts, revisionAtApply, indexRevision } = await updateBranchWithStash(root, stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    return true;
+  }, { retryFails, dropError: DROP_NEEDS_NEWER_GIT });
+
+  expect(applied).toEqual(['a'.repeat(40)]);
+  expect(dropAttempts).toEqual(applied);
+  expect(stashes.map(({ hash }) => hash)).toEqual(applied);
+  expect(toasts).toEqual(retryFails
+    ? [`warning: Stashed changes restored: ${DROP_NEEDS_NEWER_GIT}`, 'error: fatal: refusing to merge unrelated histories']
+    : ['success: Merged main into feature', `warning: Stashed changes restored: ${DROP_NEEDS_NEWER_GIT}`]);
+  expect(indexRevision()).toBe(revisionAtApply + 1);
 }, 120_000);
 
 test('stash and retry says to restore the stash by hand when the reply to its push is lost after the stash was made', async () => {
@@ -1283,21 +1516,24 @@ test('stash and retry gives no hint to restore when its push fails and stashed n
 
 test('stash and retry says to restore the stash by hand when its push fails and the stash list cannot be read after it', async () => {
   const stashes: Stash[] = [];
-  const { merges, toasts } = await updateBranchWithStash('/project-stash-push-unknown', stashes, () => false, { pushFails: true, listFailsAfterPush: true });
+  const { applied, dropAttempts, merges, toasts } = await updateBranchWithStash('/project-stash-push-unknown', stashes, () => false, { pushFails: true, listFailsAfterPush: true });
 
   expect(merges).toBe(1);
+  expect(applied).toEqual([]);
+  expect(dropAttempts).toEqual([]);
   expect(toasts).toEqual(['error: Bad Gateway', 'info: Restore the stash manually']);
 }, 120_000);
 
 test('stash and retry stashes nothing and does not merge when the stash list cannot be read before the push', async () => {
   const stashes: Stash[] = [];
-  const { popped, merges, toasts } = await updateBranchWithStash('/project-stash-unlisted-before', stashes, (message) => {
+  const { applied, dropAttempts, merges, toasts } = await updateBranchWithStash('/project-stash-unlisted-before', stashes, (message) => {
     stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
     return true;
   }, { listFailsBeforePush: true });
 
   expect(merges).toBe(1);
-  expect(popped).toEqual([]);
+  expect(applied).toEqual([]);
+  expect(dropAttempts).toEqual([]);
   expect(stashes).toEqual([]);
   expect(toasts).toEqual(['error: Failed to list stashes']);
 }, 120_000);

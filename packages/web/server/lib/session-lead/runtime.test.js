@@ -128,6 +128,22 @@ describe('lead actions', () => {
     expect(updateMetadata).not.toHaveBeenCalled();
   });
 
+  it('reads only the current lead document for the user, including strands without the storage marker', async () => {
+    const { actions } = await setup();
+    const read = () => actions.execute('lead.readBrief', { sessionId: 'ses_lead' }, null);
+    await expect(actions.execute('lead.readBrief', { sessionId: 'ses_lead' }, 'ses_plain')).rejects.toMatchObject({ status: 403 });
+    const plain = await setup({});
+    await expect(plain.actions.execute('lead.readBrief', { sessionId: 'ses_plain' }, null)).rejects.toMatchObject({ status: 409 });
+    expect(await read()).toEqual({ sessionId: 'ses_lead', brief: null });
+    await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'review', text: 'Check **mobile**' }] }, 'ses_lead');
+    const { brief } = await read();
+    expect(brief).toContain('# Goal');
+    expect(brief).toContain('### review\n\nCheck **mobile**');
+    expect(brief).not.toContain('<!--');
+    await actions.execute('lead.brief', { brief: '# Updated', strands: [{ id: 'review', close: true }] }, 'ses_lead');
+    expect((await read()).brief.trim()).toBe('# Updated');
+  });
+
   it('keeps the brief in its file, within the limit', async () => {
     const { actions, briefs } = await setup();
     const missing = await actions.execute('lead.brief', {}, 'ses_lead');
@@ -486,6 +502,10 @@ describe('sleep compaction', () => {
       listChildren: async () => [{ id: 'ses_child', title: 'Migrate git', status: { type: 'busy' } }],
       listLeads,
       readArchiveOverlay: overlay,
+      inboxEmpty: async () => {
+        if (failing.inbox) throw new Error('Inbox unavailable');
+        return !live.waiting;
+      },
       runInArchiveQueue: archiveQueue,
       quiet,
       clearInherited,
@@ -796,7 +816,22 @@ describe('sleep compaction', () => {
     expect(await run.runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
   });
 
-  it('stands down when the lead is archived, also by dropping its legacy restore entry, or starts a turn during its last checks, or its record or archive file cannot be read, and leaves it unmarked', async () => {
+  it('leaves a quiet report for the next turn and compacts once that turn clears the inbox', async () => {
+    const live = { waiting: true };
+    const run = setup({ live });
+    await run.idle();
+    await run.fire();
+    expect(run.requests.some(({ method }) => method === 'POST')).toBe(false);
+    expect(run.quiet.unmark).toHaveBeenCalledWith('ses_lead');
+    live.waiting = false;
+    const previous = run.timers.length;
+    await run.idle();
+    await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(previous));
+    await run.fire();
+    expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
+  });
+
+  it('stands down when the lead is archived, also by dropping its legacy restore entry, or starts a turn during its last checks, or its record, inbox or archive file cannot be read, and leaves it unmarked', async () => {
     const archive = { type: 'session.archived', properties: { sessionID: 'ses_lead' } };
     const legacyFile = { ses_lead: null };
     const legacyRestore = { live: { archived: 50_000 }, overlay: async () => ({ ...legacyFile }) };
@@ -826,7 +861,7 @@ describe('sleep compaction', () => {
       runs.push(run);
     }
 
-    for (const options of [{ failing: { session: true } }, { overlay: async () => { throw new Error('Could not read the legacy session archive overlay'); } }]) {
+    for (const options of [{ failing: { session: true } }, { failing: { inbox: true } }, { overlay: async () => { throw new Error('Could not read the legacy session archive overlay'); } }]) {
       const run = setup(options);
       await run.idle();
       await run.fire();

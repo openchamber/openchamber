@@ -34,6 +34,7 @@ import { spawn } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { ACCESSIBILITY_CATEGORY, accessibilityInWindow, accessibilityState, describeAccessibility, FORCE_ACCESSIBILITY_ARGS } from "./perf/accessibility.mjs"
 import { CdpClient, createPageTarget, evaluateValue, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "./perf/cdp.mjs"
@@ -628,6 +629,7 @@ const classifySeen = async (options, sessionId, seen) => Promise.all(seen.map(as
 
 const main = async () => {
   const options = parseArgs(process.argv.slice(2))
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const output = resolve(options.output ?? join("artifacts", `switch-profile-${new Date().toISOString().replace(/[:.]/g, "-")}`))
   await mkdir(output, { recursive: true })
   const profile = resolveProfileDir(options.profileDir, "switch")

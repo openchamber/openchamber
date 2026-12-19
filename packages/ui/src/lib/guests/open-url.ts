@@ -3,7 +3,9 @@ import { HostRequestError } from '@openchamber/sdk';
 import { isDesktopShell } from '@/lib/desktop';
 import type { InstalledGuest } from '@/lib/guests/types';
 import { isMiniChatWindow } from '@/lib/miniChatWindow';
-import { getUrlScheme, isLoopbackHttpUrl, openConfirmedAppLinkUrl, openExternalUrl } from '@/lib/url';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
+import { getUrlScheme, isExternalHttpUrl, isLoopbackHttpUrl, openConfirmedAppLinkUrl, openExternalUrl } from '@/lib/url';
 import { useUIStore } from '@/stores/useUIStore';
 
 type GuestUrlTarget = 'browser-panel' | 'system';
@@ -48,6 +50,26 @@ export const openGuestUrl = async (url: string, directory: string | null, suppor
     return true;
   }
   return openExternalUrl(url);
+};
+
+const PRIVATE_NAME = /(?:^|\.)(?:localhost|localdomain|local|lan|home|internal|intranet|corp|private|home\.arpa|ts\.net)$/;
+
+const hostNameOf = (url: string): string => new URL(url, window.location.href).hostname.replace(/\.$/, '');
+
+const isPublicSite = (url: string): boolean => {
+  if (!isExternalHttpUrl(url)) return false;
+  const host = hostNameOf(url);
+  return /\.[a-z][a-z0-9-]*$/.test(host) && !PRIVATE_NAME.test(host)
+    && host !== hostNameOf('') && host !== hostNameOf(getRuntimeApiBaseUrl());
+};
+
+export const openMachineUrl = async (url: string, directory: string | null): Promise<boolean> => {
+  if (isLoopbackHttpUrl(url)) {
+    if (!directory || isMiniChatWindow() || isMobileSurfaceRuntime()) return false;
+    useUIStore.getState().openContextPreview(directory, url);
+    return true;
+  }
+  return isPublicSite(url) && openGuestUrl(url, directory, !isMobileSurfaceRuntime());
 };
 
 export const openGuestLink = async (

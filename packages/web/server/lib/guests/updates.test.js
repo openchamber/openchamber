@@ -7,12 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { setTimeout as delay } from 'node:timers/promises';
+import { vi } from 'vitest';
 
 import { findInstalledGuest, invalidateGuestCatalog, listInstalledGuests } from './catalog.js';
 import { createGuestAgentContext } from './agent-context.js';
 import { isGitRef, parseGitInstallUrl } from './clone.js';
-import { installGuestFromGitSource, uninstallGuest } from './install.js';
-import { readExtensionStore, setCapabilityGrants } from './persist.js';
+import { installGuestFromGitSource, installGuestFromPath, uninstallGuest } from './install.js';
+import { guestCopiesDir, readExtensionStore, setCapabilityGrants, updateExtensionStore } from './persist.js';
 import { registerGuestRoutes } from './routes.js';
 import { guestDataDir } from './storage.js';
 import {
@@ -102,14 +103,28 @@ const loadGuest = async (id, persistPath) => {
   return guest;
 };
 
-const readInSecondHost = (persistPath) => {
+const readInSecondHost = (persistPath, replacement = null) => {
   const script = `
     const { listInstalledGuests } = await import(${JSON.stringify(new URL('./catalog.js', import.meta.url).href)});
     const { createGuestAgentContext } = await import(${JSON.stringify(new URL('./agent-context.js', import.meta.url).href)});
     const persistPath = ${JSON.stringify(persistPath)};
+    const replacement = ${JSON.stringify(replacement)};
     const ids = (await listInstalledGuests({ persistPath })).map((guest) => guest.id);
-    const plugins = await createGuestAgentContext({ persistPath, instructions: { forDirectory: async () => [] } }).pluginDirectories();
-    console.log(JSON.stringify({ ids, plugins }));
+    if (replacement) {
+      const { default: fs } = await import('node:fs/promises');
+      const { basename } = await import('node:path');
+      const { installGuestFromGitSource } = await import(${JSON.stringify(new URL('./install.js', import.meta.url).href)});
+      const rm = fs.rm;
+      fs.rm = async (target, options) => {
+        if (basename(target) === replacement.parked) throw Object.assign(new Error('busy'), { code: 'EPERM' });
+        return rm(target, options);
+      };
+      const result = await installGuestFromGitSource(replacement.bare, persistPath, { openchamberVersion: '1.30.0', replace: true });
+      console.log(JSON.stringify({ ids, result }));
+    } else {
+      const plugins = await createGuestAgentContext({ persistPath, instructions: { forDirectory: async () => [] } }).pluginDirectories();
+      console.log(JSON.stringify({ ids, plugins }));
+    }
   `;
   const result = spawnSync('node', ['--import', new URL('../../../scripts/register-server-sources.mjs', import.meta.url).href, '--input-type=module', '-e', script], { encoding: 'utf8', timeout: 8_000 });
   if (result.status !== 0) throw new Error(result.stderr || 'second host failed');
@@ -604,12 +619,18 @@ describe('updateGuest', () => {
     }
   }, 30_000);
 
-  for (const watched of [false, true]) {
-    test(`a refused publication and restore${watched ? ' with parked folders' : ''} recovers once the obstruction clears`, async () => {
+  for (const { watched, action, outcome } of [
+    { watched: false, action: 'restore', outcome: 'recovers once the obstruction clears' },
+    { watched: true, action: 'restore', outcome: 'recovers once the obstruction clears' },
+    { watched: true, action: 'remove', outcome: 'can be removed and retry cleanup on a fresh read' },
+    { watched: true, action: 'reinstall', outcome: 'can be reinstalled and retry cleanup on a fresh read' },
+  ]) {
+    test(`a refused publication and restore${watched ? ' with parked folders' : ''} ${outcome}`, async () => {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-recover-'));
       const persistPath = path.join(dir, 'data', 'extensions.json');
       const id = 'upd-recover';
       const rename = fs.rename;
+      const rm = fs.rm;
       const platform = Object.getOwnPropertyDescriptor(process, 'platform');
       try {
         const { work, bare } = await setupRemote(dir, id);
@@ -624,9 +645,10 @@ describe('updateGuest', () => {
         const data = path.join(guestDataDir(persistPath, id), 'marker');
         await fs.mkdir(path.dirname(data), { recursive: true });
         await fs.writeFile(data, 'kept');
+        const pluginRoot = path.join(guest.packageRoot, 'plugin');
+        await fs.writeFile(path.join(pluginRoot, 'retired.js'), 'export {}');
         await pushVersion(work, id, '1.2.0', { opencodePlugin: 'plugin' });
         const busy = () => Object.assign(new Error('busy'), { code: 'EPERM' });
-        const pluginRoot = path.join(guest.packageRoot, 'plugin');
         const held = new Set(watched ? [guest.packageRoot, pluginRoot] : []);
         fs.rename = async (from, to) => {
           if (held.delete(from)) {
@@ -640,7 +662,12 @@ describe('updateGuest', () => {
         Object.defineProperty(process, 'platform', platform);
         expect(await listInstalledGuests({ persistPath })).toEqual([]);
         expect((await uninstallGuest(id, persistPath)).ok).toBe(false);
+        const reinstall = () => installGuestFromGitSource(bare, persistPath, { openchamberVersion: '1.30.0', replace: true });
+        if (action === 'reinstall') {
+          expect(await reinstall()).toEqual({ ok: false, code: 'not-found' });
+        }
         expect(await readExtensionStore(persistPath)).toEqual(store);
+        expect(await fs.readFile(data, 'utf8')).toBe('kept');
         const context = createGuestAgentContext({ persistPath, instructions: { forDirectory: async () => [] } });
         let configured = await context.pluginDirectories();
         expect(configured).toEqual([]);
@@ -659,11 +686,52 @@ describe('updateGuest', () => {
           // A folder something recreated is kept beside the parked original until it is gone.
           const copies = path.dirname(guest.packageRoot);
           const old = (await fs.readdir(copies)).find((name) => name.startsWith('.old-'));
-          await fs.mkdir(path.join(copies, old, 'plugin'));
+          const recreatedFolder = action === 'reinstall' ? 'panel' : 'plugin';
+          await fs.mkdir(path.join(copies, old, recreatedFolder));
           invalidateGuestCatalog(persistPath);
           await listInstalledGuests({ persistPath });
-          expect(await fs.readdir(pluginRoot)).toEqual([]);
+          expect(await fs.readdir(path.join(guest.packageRoot, recreatedFolder))).toEqual([]);
           expect((await fs.readdir(copies)).some((name) => name.startsWith('.swap-'))).toBe(true);
+          if (action !== 'restore') {
+            const parked = (await fs.readdir(copies)).find((name) => name.startsWith('.parked-'));
+            let locked = true;
+            let refusedDeletion = false;
+            fs.rm = async (target, options) => {
+              if (locked && path.basename(target) === parked) {
+                refusedDeletion = true;
+                throw busy();
+              }
+              return rm(target, options);
+            };
+            if (action === 'remove') {
+              expect(await uninstallGuest(id, persistPath)).toEqual({ ok: true });
+            } else {
+              expect(readInSecondHost(persistPath, { bare, parked })).toMatchObject({
+                ids: [],
+                result: { ok: true, replaced: true },
+              });
+            }
+            invalidateGuestCatalog(persistPath);
+            await listInstalledGuests({ persistPath });
+            expect(refusedDeletion).toBe(true);
+            const installed = action === 'reinstall' ? [id] : [];
+            expect((await fs.readdir(copies)).sort()).toEqual([parked, ...installed]);
+
+            locked = false;
+            invalidateGuestCatalog(persistPath);
+            const guests = await listInstalledGuests({ persistPath });
+            expect(guests.map((entry) => entry.id)).toEqual(installed);
+            await vi.waitFor(async () => expect(await fs.readdir(copies)).toEqual(installed), { timeout: 10_000 });
+            expect((await readExtensionStore(persistPath)).paths).toEqual(action === 'reinstall' ? [guest.packageRoot] : []);
+            if (action === 'reinstall') {
+              expect(guests[0].version).toBe('1.2.0');
+              expect(await fs.readFile(data, 'utf8')).toBe('kept');
+              await expect(fs.access(path.join(pluginRoot, 'retired.js'))).rejects.toMatchObject({ code: 'ENOENT' });
+            } else {
+              await expect(fs.access(data)).rejects.toMatchObject({ code: 'ENOENT' });
+            }
+            return;
+          }
           await fs.rmdir(pluginRoot);
           // A fresh host has no memory of the swap.
           expect(readInSecondHost(persistPath)).toEqual({ ids: [id], plugins: [path.join(guest.packageRoot, 'plugin')] });
@@ -684,10 +752,39 @@ describe('updateGuest', () => {
       } finally {
         Object.defineProperty(process, 'platform', platform);
         fs.rename = rename;
+        fs.rm = rm;
         await fs.rm(dir, { recursive: true, force: true });
       }
     }, 30_000);
   }
+
+  test('a fresh catalog read preserves local folders alongside retired checkouts', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-local-'));
+    const persistPath = path.join(dir, 'data', 'extensions.json');
+    try {
+      const copies = guestCopiesDir(persistPath);
+      const devCopy = path.join(copies, '.old-my-dev-copy');
+      await writeGuest(devCopy, 'dev-copy', '1.0.0');
+      expect(await installGuestFromPath(devCopy, persistPath)).toMatchObject({ ok: true });
+      const unregistered = path.join(copies, '.old-another-dev-copy');
+      await writeGuest(unregistered, 'another-dev-copy', '1.0.0');
+      const legacy = path.join(await fs.realpath(copies), '.parked-legacy-123456abcdef', 'nested');
+      await writeGuest(legacy, 'legacy-copy', '1.0.0');
+      expect(await installGuestFromPath(legacy, persistPath)).toEqual({ ok: false, code: 'not-found' });
+      await updateExtensionStore(persistPath, (store) => ({
+        ...store,
+        paths: [...store.paths, legacy],
+        installedIds: { ...store.installedIds, [legacy]: 'legacy-copy' },
+        sources: { ...store.sources, [legacy]: 'path' },
+      }));
+      expect(readInSecondHost(persistPath).ids).toEqual(['dev-copy', 'legacy-copy']);
+      for (const root of [devCopy, unregistered, legacy]) {
+        expect(await fs.readFile(path.join(root, 'panel', 'index.html'), 'utf8')).toBe('<html></html>');
+      }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 
   test('recovery leaves a newer checkout alone', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-newer-'));

@@ -84,7 +84,11 @@ export const useProjectRepoStatus = (args: Args): void => {
     normalizedProjects.forEach((project) => {
       next.set(project.id, gitRepoStatus.get(project.normalizedPath)?.isGitRepo ?? null);
     });
-    setProjectRepoStatus(next);
+    setProjectRepoStatus((previous) => {
+      if (previous.size !== next.size) return next;
+      for (const [id, status] of next) if (previous.get(id) !== status) return next;
+      return previous;
+    });
   }, [enabled, normalizedProjects, gitRepoStatus, setProjectRepoStatus]);
 
   const projectGitBranchesKey = React.useMemo(() => {

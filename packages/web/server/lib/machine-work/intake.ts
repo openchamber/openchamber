@@ -17,7 +17,6 @@ export const MAX_CARRIED_TOTAL_BYTES = 8 * 1024 * 1024;
 const registerSchema = z.object({ directory: z.string().min(1).max(4096), label: z.string().trim().max(200).optional() });
 const fileSchema = z.object({ path: z.string().min(1).max(1024), content: z.string(), mode: z.number().int().min(0).max(0o777).optional() });
 export const moveFilesSchema = z.array(fileSchema).max(500);
-const filesSchema = z.object({ directory: z.string().min(1).max(4096), files: z.array(fileSchema).max(500) });
 export const prepareSchema = z.object({
   directory: z.string().min(1).max(4096),
   branch: z.string().trim().min(1).max(250).nullable(),
@@ -73,35 +72,6 @@ const git = async (cwd: string, args: string[], input?: string) => {
 const isGitRoot = async (directory: string) => {
   const top = await git(directory, ['rev-parse', '--show-toplevel']);
   return top.success && path.resolve(top.stdout.trim()) === path.resolve(directory);
-};
-
-export const writeCarriedFiles = async (root: string, files: z.infer<typeof fileSchema>[]) => {
-  let total = 0;
-  const decoded = files.map((file) => {
-    const bytes = Buffer.from(file.content, 'base64');
-    if (bytes.length > MAX_CARRIED_FILE_BYTES) throw new IntakeError('file_too_large', `${file.path} is larger than 1 MB`, 413);
-    total += bytes.length;
-    return { target: insideRoot(root, file.path), relative: file.path.replace(/\\/g, '/'), bytes, mode: file.mode ?? 0o600 };
-  });
-  if (total > MAX_CARRIED_TOTAL_BYTES) throw new IntakeError('files_too_large', 'The files add up to more than 8 MB', 413);
-  for (const file of decoded) {
-    const tracked = await git(root, ['ls-files', '--error-unmatch', '--', file.relative]);
-    if (tracked.success) throw new IntakeError('file_tracked', `${file.relative} is part of the repository there; it is not replaced`);
-    const ignored = await git(root, ['check-ignore', '-q', '--no-index', '--', file.relative]);
-    if (!ignored.success) throw new IntakeError('file_not_ignored', `${file.relative} is not ignored by git there, so it would show up as a change`);
-  }
-  for (const file of decoded) {
-    await assertRealPathInside(root, file.target, file.relative);
-    await fs.mkdir(path.dirname(file.target), { recursive: true });
-    await assertRealPathInside(root, file.target, file.relative);
-    const existing = await fs.lstat(file.target).catch(() => null);
-    if (existing?.isSymbolicLink()) throw new IntakeError('invalid_path', `${file.relative} is a link there; it is not replaced`);
-    const temporary = `${file.target}.openchamber-${process.pid}-${Date.now()}.tmp`;
-    await fs.writeFile(temporary, file.bytes, { mode: file.mode });
-    await fs.chmod(temporary, file.mode);
-    await fs.rename(temporary, file.target);
-  }
-  return decoded.length;
 };
 
 const headOf = async (directory: string) => {
@@ -413,24 +383,11 @@ const intakeRoute = <Input,>(schema: z.ZodType<Input>, invalid: string, run: (in
   }
 };
 
-export function registerMachineIntakeRoutes(app: Application, { express, registerProject, readProjects }: {
+export function registerMachineIntakeRoutes(app: Application, { express, registerProject }: {
   express: ExpressFactory;
   registerProject: (resolve: (projects: SessionProject[]) => Promise<SessionProject>) => Promise<SessionProject>;
-  readProjects: () => Promise<{ path: string }[]>;
 }) {
-  const json = express.json({ limit: '16mb' });
-  const projectOf = async (directory: string) => {
-    const resolved = path.resolve(directory);
-    const projects = await readProjects();
-    const owner = projects.find((project) => {
-      const relative = path.relative(path.resolve(project.path), resolved);
-      return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-    });
-    if (!owner) throw new IntakeError('not_a_project', `${directory} is not inside a project there`, 404);
-    return resolved;
-  };
-
-  app.post(`${INTAKE_ROUTE}/projects/register`, json, intakeRoute(registerSchema, 'Name the folder to add', async (input) => {
+  app.post(`${INTAKE_ROUTE}/projects/register`, express.json({ limit: '16mb' }), intakeRoute(registerSchema, 'Name the folder to add', async (input) => {
     const directory = path.resolve(input.directory);
     if (!await isGitRoot(directory)) throw new IntakeError('not_a_repository', `${directory} is not a repository root there`, 400);
     const now = Date.now();
@@ -441,10 +398,4 @@ export function registerMachineIntakeRoutes(app: Application, { express, registe
     const project = await registerProject(async (projects) => projects.find((candidate) => path.resolve(candidate.path) === directory) ?? entry);
     return { project: { id: project.id, path: project.path } };
   }));
-
-  app.post(`${INTAKE_ROUTE}/projects/files`, json, intakeRoute(filesSchema, 'Name the project and the files', async (input) => {
-    const root = await projectOf(input.directory);
-    return { written: await writeCarriedFiles(root, input.files) };
-  }));
-
 }

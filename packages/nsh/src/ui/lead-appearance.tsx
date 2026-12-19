@@ -40,7 +40,7 @@ export type LeadAppearanceRequest = {
 
 type FocusHandoff = { request: LeadAppearanceRequest | null; interacted: boolean; handedOff: boolean };
 
-export type LeadAvatarPick = { at: number; avatar: LeadAvatar };
+export type LeadAvatarPick = { at: number; avatar: LeadAvatar; directory: string };
 
 export type LeadAppearanceHostProps = {
   request?: LeadAppearanceRequest | null;
@@ -97,6 +97,7 @@ function SymbolButton(props: { symbol: LeadBotKey; selected: boolean; onPress: (
 
 function LeadAppearancePicker(props: {
   sessionId: string;
+  directory: string;
   at: number;
   avatar: LeadAvatar;
   pickAvatar?: (sessionId: string, pick: LeadAvatarPick, onFailure: () => void) => void;
@@ -106,7 +107,7 @@ function LeadAppearancePicker(props: {
   const save = (next: LeadAvatar) => {
     const current = avatar();
     if (next.icon === current.icon && next.color === current.color) return;
-    props.pickAvatar?.(props.sessionId, { at: props.at, avatar: next }, () => toast.error(t("sessions.leadAppearance.failed")));
+    props.pickAvatar?.(props.sessionId, { at: props.at, avatar: next, directory: props.directory }, () => toast.error(t("sessions.leadAppearance.failed")));
   };
   const presets = () => LEAD_COLOR_KEYS.map((key) => ({
     value: key,
@@ -173,7 +174,7 @@ export function LeadAppearanceHost(props: LeadAppearanceHostProps) {
     const session = held() ?? pending.session;
     const avatar = getLeadAvatar(session);
     const at = getLeadMarkAt(session);
-    return avatar && at !== null && at === pending.markAt ? { sessionId: session.id, avatar, at } : null;
+    return avatar && at !== null && at === pending.markAt ? { sessionId: session.id, directory: session.directory, avatar, at } : null;
   });
   const open = computed(() => lead() !== null);
   const picker = () => {
@@ -181,6 +182,7 @@ export function LeadAppearanceHost(props: LeadAppearanceHostProps) {
     return current ? <LeadAppearancePicker
       testID={part(props.testID, "picker")}
       sessionId={lead()?.sessionId ?? current.sessionId}
+      directory={current.directory}
       at={lead()?.at ?? current.at}
       avatar={props.shownAvatar ?? lead()?.avatar ?? current.avatar}
       pickAvatar={props.pickAvatar}

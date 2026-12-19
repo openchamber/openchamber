@@ -58,12 +58,15 @@ interface TriggersOptions {
   startRun: (input: TriggeredStart) => Promise<{ runId: string }>;
   openRuns: (key: string) => Promise<number>;
   isEnabled: () => Promise<boolean>;
+  startupReady?: () => boolean;
+  openCodeReady?: () => boolean;
   events: TriggerEvents;
   now?: () => number;
   timers?: { setTimeout: (callback: () => void, delay: number) => ReturnType<typeof setTimeout>; clearTimeout: (timer: ReturnType<typeof setTimeout>) => void };
 }
 
-type Armed = { fingerprint: string; timers: ReturnType<typeof setTimeout>[]; owners: Map<string, { index: number; trigger: EventTrigger }> };
+type EventSlot = { index: number; trigger: EventTrigger; arming?: Promise<void>; retry?: () => void };
+type Armed = { fingerprint: string; timers: ReturnType<typeof setTimeout>[]; owners: Map<string, EventSlot> };
 
 const failureText = (error: Parameters<typeof String>[0]) => (error instanceof Error ? error.message : String(error));
 
@@ -76,6 +79,8 @@ export const createWorkflowTriggers = ({
   startRun,
   openRuns,
   isEnabled,
+  startupReady = () => true,
+  openCodeReady = () => true,
   events,
   now = Date.now,
   timers = { setTimeout, clearTimeout },
@@ -87,6 +92,8 @@ export const createWorkflowTriggers = ({
   let markReady = () => {};
   const ready = new Promise<void>((resolve) => { markReady = resolve; });
 
+  const unavailable = new Error('OpenCode is not ready');
+  const canFire = () => !stopped && startupReady() && openCodeReady();
   const retries = new Map<string, ReturnType<typeof setTimeout>>();
 
   const record = async (entry: TriggerEntry, fire: Omit<TriggerFire, 'at'>) => {
@@ -183,6 +190,7 @@ export const createWorkflowTriggers = ({
       start.argsLimit = WEBHOOK_ARGS_LIMIT;
       start.readOnly = webhook.readOnly || webhooksForcedReadOnly();
     }
+    if (!canFire()) throw unavailable;
     const started = await startRun(start);
     if (kind === 'webhook') await webhookPayloads.release(payload);
     await record(entry, { index, outcome: 'started', runId: started.runId });
@@ -205,17 +213,29 @@ export const createWorkflowTriggers = ({
       : { at: now(), index, outcome: 'queued', reason: `${openText(open, concurrency)}; it starts when a run ends (${stored.queue.length} waiting)` };
   }).then(() => undefined, () => undefined);
 
-  const fire = (entry: TriggerEntry, index: number, payload: TriggerPayload, occurrence: string, expected: string) => serialize(entry.key, async () => {
-    if (!await store.claim(`${entry.key}:${index}`, occurrence)) return;
+  const fire = (entry: TriggerEntry, index: number, payload: TriggerPayload, occurrence: string, expected: string) => exclusive(entry.key, async () => {
+    if (!canFire()) throw unavailable;
+    const slot = `${entry.key}:${index}`;
+    if (!await store.claim(slot, occurrence)) return;
     const admitted = await admission(entry, index, expected);
     if (!admitted) return;
-    if (admitted.open < admitted.concurrency) return void await launch(entry, index, payload, payload.kind, admitted);
+    if (admitted.open < admitted.concurrency) {
+      await launch(entry, index, payload, payload.kind, admitted).catch(async (error) => {
+        if (error === unavailable) await store.unclaim(slot, occurrence);
+        throw error;
+      });
+      return;
+    }
     if (payload.kind === 'event') return enqueue(entry, index, payload, admitted, occurrence);
     return record(entry, { index, outcome: 'skipped', reason: openText(admitted.open, admitted.concurrency) });
-  }, (error) => record(entry, { index, outcome: 'failed', reason: failureText(error) }));
+  }).catch((error) => {
+    if (error !== unavailable) return record(entry, { index, outcome: 'failed', reason: failureText(error) });
+    if (payload.kind === 'event') throw error;
+    return undefined;
+  });
 
   const drain = (key: string) => serialize(key, async () => {
-    for (;;) {
+    while (canFire()) {
       const entry = await store.get(key);
       const [first] = entry?.queue ?? [];
       if (!entry || !first) return;
@@ -229,6 +249,7 @@ export const createWorkflowTriggers = ({
         continue;
       }
       const admitted = await admission(entry, first.index, first.fingerprint);
+      if (!canFire()) return;
       if (admitted && admitted.open >= admitted.concurrency) return;
       const kind = first.payload.kind === 'webhook' ? 'webhook' : 'event';
       const occurrence = `${first.id}@${first.at}`;
@@ -241,9 +262,12 @@ export const createWorkflowTriggers = ({
       else if (kind === 'webhook') await webhookPayloads.release(first.payload);
       await remove();
     }
-  }, async (error) => { console.warn(`[workflow-triggers] could not start a waiting event of ${key}:`, failureText(error)); });
+  }, async (error) => {
+    if (error !== unavailable) console.warn(`[workflow-triggers] could not start a waiting event of ${key}:`, failureText(error));
+  });
 
   const fireWebhook = (key: string, payload: TriggerDetails, verifiedFingerprint: string): Promise<WebhookFire> => exclusive(key, async (): Promise<WebhookFire> => {
+    if (!canFire()) return { outcome: 'failed', reason: unavailable.message };
     const entry = await store.get(key);
     if (!entry?.approved) return { outcome: 'off', reason: 'The workflow is turned off in the Workflows panel' };
     let script: string;
@@ -259,6 +283,7 @@ export const createWorkflowTriggers = ({
       return { outcome: 'outdated', reason: 'The workflow file changed after it was turned on' };
     }
     const admitted = await admission(entry, found.index, fingerprint);
+    if (!canFire()) return { outcome: 'failed', reason: unavailable.message };
     if (!admitted) {
       return await isEnabled()
         ? { outcome: 'outdated', reason: 'The workflow file changed after it was turned on' }
@@ -292,30 +317,45 @@ export const createWorkflowTriggers = ({
     });
   };
 
-  const armEvent = async (entry: TriggerEntry, current: Armed, owner: string) => {
-    const slot = current.owners.get(owner);
-    if (!slot || armed.get(entry.key) !== current) return;
+  const startEvent = async (entry: TriggerEntry, current: Armed, owner: string, slot: EventSlot) => {
     try {
-      if (!await events.has(owner, slot.trigger.event)) {
+      const exists = await events.has(owner, slot.trigger.event);
+      if (!canFire() || armed.get(entry.key) !== current) return;
+      if (!exists) {
         await events.start(owner, { directory: entry.directory, source: slot.trigger.event, args: slot.trigger.args });
       }
-      eventErrors.delete(owner);
+      if (armed.get(entry.key) === current) eventErrors.delete(owner);
     } catch (error) {
-      if (armed.get(entry.key) !== current) return;
+      if (!canFire() || armed.get(entry.key) !== current) return;
       eventErrors.set(owner, failureText(error));
-      schedule(current, RETRY_DELAY_MS, () => void armEvent(entry, current, owner));
+      const retry = () => {
+        if (slot.retry === retry) void armEvent(entry, current, owner);
+      };
+      slot.retry = retry;
+      schedule(current, RETRY_DELAY_MS, retry);
     }
   };
 
-  const armNow = async (entry: TriggerEntry) => {
+  const armEvent = async (entry: TriggerEntry, current: Armed, owner: string) => {
+    const slot = current.owners.get(owner);
+    if (!slot || !canFire() || armed.get(entry.key) !== current) return;
+    if (slot.arming) return slot.arming;
+    delete slot.retry;
+    slot.arming = startEvent(entry, current, owner, slot).finally(() => { delete slot.arming; });
+    return slot.arming;
+  };
+
+  const armNow = async (entry: TriggerEntry, resumeEvents: boolean) => {
     const pendingRetry = retries.get(entry.key);
     if (pendingRetry) timers.clearTimeout(pendingRetry);
     retries.delete(entry.key);
     if (stopped || !entry.approved) return disarm(entry.key);
+    if (!canFire()) return;
     const script = await saved.read(entry.directory, entry.name).catch((error) => {
       console.warn(`[workflow-triggers] could not read ${entry.name} in ${entry.directory}; trying again later:`, failureText(error));
       return null;
     });
+    if (!canFire()) return;
     if (script === null) {
       disarm(entry.key);
       const retry = timers.setTimeout(() => void store.get(entry.key).then((fresh) => fresh && arm(fresh)).catch(() => undefined), RETRY_DELAY_MS);
@@ -325,7 +365,11 @@ export const createWorkflowTriggers = ({
     }
     const fingerprint = savedFingerprint(script);
     if (fingerprint !== entry.approved) return disarm(entry.key);
-    if (armed.get(entry.key)?.fingerprint === fingerprint) return undefined;
+    const previous = armed.get(entry.key);
+    if (previous?.fingerprint === fingerprint) {
+      if (resumeEvents) await Promise.all([...previous.owners.keys()].map((owner) => armEvent(entry, previous, owner)));
+      return;
+    }
     disarm(entry.key);
     const { triggers } = parseWorkflowScript(script).meta;
     const current: Armed = { fingerprint, timers: [], owners: new Map() };
@@ -339,8 +383,8 @@ export const createWorkflowTriggers = ({
   };
 
   const arming = new Map<string, Promise<void>>();
-  function arm(entry: TriggerEntry) {
-    const next = (arming.get(entry.key) ?? Promise.resolve()).then(() => armNow(entry));
+  function arm(entry: TriggerEntry, resumeEvents = false) {
+    const next = (arming.get(entry.key) ?? Promise.resolve()).then(() => armNow(entry, resumeEvents));
     arming.set(entry.key, next.catch(() => undefined));
     return next;
   }
@@ -348,6 +392,8 @@ export const createWorkflowTriggers = ({
   const receiveWake = async (owner: string, wake: TriggerWake, deliveryKey: string) => {
     if (!isWorkflowTriggerOwner(owner)) return false;
     await ready;
+    if (stopped) throw new Error('Workflow triggers are shutting down');
+    if (!canFire()) throw unavailable;
     for (const [key, current] of armed) {
       const slot = current.owners.get(owner);
       if (!slot) continue;
@@ -359,12 +405,30 @@ export const createWorkflowTriggers = ({
       } else {
         const details = detailsSchema.parse(JSON.parse(JSON.stringify(wake.metadata)));
         delete details.source;
-        void fire(entry, slot.index, { ...details, kind: 'event', source: slot.trigger.event, args: slot.trigger.args, description: wake.description }, deliveryKey, current.fingerprint);
+        await fire(entry, slot.index, { ...details, kind: 'event', source: slot.trigger.event, args: slot.trigger.args, description: wake.description }, deliveryKey, current.fingerprint);
       }
       schedule(current, REARM_DELAY_MS, () => void armEvent(entry, current, owner));
       return true;
     }
     return true;
+  };
+
+  const receiveCompletion = async (owner: string) => {
+    if (!isWorkflowTriggerOwner(owner)) return;
+    await ready;
+    for (const [key, current] of armed) {
+      if (!current.owners.has(owner)) continue;
+      await serialize(key, async () => {
+        if (armed.get(key) !== current) return;
+        const entry = await store.get(key);
+        if (entry?.approved === current.fingerprint) await armEvent(entry, current, owner);
+      }, async (error) => {
+        if (armed.get(key) !== current) return;
+        eventErrors.set(owner, failureText(error));
+        schedule(current, RETRY_DELAY_MS, () => void receiveCompletion(owner));
+      });
+      return;
+    }
   };
 
   const approvalOf = (entry: TriggerEntry | null, script: string): TriggerApproval => {
@@ -420,7 +484,7 @@ export const createWorkflowTriggers = ({
   const start = async () => {
     try {
       for (const entry of await store.list()) {
-        await arm(entry).catch((error) => console.warn(`[workflow-triggers] could not arm ${entry.name} in ${entry.directory}:`, failureText(error)));
+        await arm(entry, true).catch((error) => console.warn(`[workflow-triggers] could not arm ${entry.name} in ${entry.directory}:`, failureText(error)));
       }
     } finally {
       markReady();
@@ -433,10 +497,11 @@ export const createWorkflowTriggers = ({
 
   const stop = () => {
     stopped = true;
+    markReady();
     for (const retry of retries.values()) timers.clearTimeout(retry);
     for (const current of armed.values()) for (const timer of current.timers) timers.clearTimeout(timer);
     armed.clear();
   };
 
-  return { start, stop, describe, setEnabled, receiveWake, fireWebhook, drain, drainAll, flush: async () => { await Promise.all(firing.values()); } };
+  return { start, stop, describe, setEnabled, receiveWake, receiveCompletion, fireWebhook, drain, drainAll, flush: async () => { await Promise.all(firing.values()); } };
 };

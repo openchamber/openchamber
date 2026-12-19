@@ -1,5 +1,6 @@
-import { createFollowGlide } from "@/components/chat/lib/scroll/followGlide";
-import { resolveFollowGlideTarget, resolveFollowStop } from "@/components/chat/lib/scroll/followScroll";
+import { resolveFollowStop } from "@/components/chat/lib/scroll/followScroll";
+
+import { createFollowGlide, resolveFollowGlideTarget } from "./follow-glide";
 
 const AT_END_BAND = 40;
 const REPLY_START_GAP = 16;
@@ -88,9 +89,6 @@ export function createEndFollow(options: EndFollowOptions) {
     node: {
       get scrollTop() { return position; },
       set scrollTop(offset: number) { write(offset); },
-      scrollTo: () => undefined,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
     },
     nextFrame,
     now,
@@ -159,7 +157,7 @@ export function createEndFollow(options: EndFollowOptions) {
     const streaming = options.streamingReply();
     const geometry = await read(streaming ?? lastReply);
     if (!geometry || !following) return;
-    if (glide.isHeadingTo(geometry.end, position)) return;
+    if (glide.isHeadingTo(geometry.end)) return;
     const end = resolveFollowGlideTarget(geometry.end, position);
     const reply = geometry.reply;
     lastReply = streaming;

@@ -8,6 +8,14 @@ export const NOTIFICATION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['desktop notifications', 'system notifications'],
   },
   {
+    id: 'notifications.desktop-active',
+    page: 'notifications',
+    titleKey: 'settings.notifications.desktopActive.label',
+    descriptionKey: 'settings.notifications.desktopActive.info',
+    keywords: ['mobile push', 'phone', 'desktop idle'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'notifications.events',
     page: 'notifications',
     titleKey: 'settings.notifications.page.events.title',
@@ -37,6 +45,14 @@ export const NOTIFICATION_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   {
+    id: 'notifications.extensions',
+    page: 'notifications',
+    titleKey: 'settings.notifications.extensions.title',
+    descriptionKey: 'settings.notifications.extensions.info',
+    keywords: ['extensions', 'plugins', 'alerts', 'muted'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'notifications.push',
     page: 'notifications',
     titleKey: 'settings.notifications.page.push.title',
@@ -49,6 +65,6 @@ export const findSettingsSearchAnchor = (container: HTMLElement | null, id: stri
   if (!container) return null;
   const escapedId = globalThis.CSS?.escape ? globalThis.CSS.escape(id) : id.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
   const anchor = container.querySelector<HTMLElement>(`[data-settings-item="${escapedId}"]`);
-  if (anchor || (id !== 'notifications.workDone' && id !== 'notifications.waitingOnYou')) return anchor;
+  if (anchor || (id !== 'notifications.workDone' && id !== 'notifications.waitingOnYou' && id !== 'notifications.extensions')) return anchor;
   return container.querySelector<HTMLElement>('[data-settings-item="notifications.delivery"]');
 };

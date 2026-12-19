@@ -5,7 +5,8 @@ import type { Message } from '@/lib/opencode/model';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { commitStagedRevert } from '@/sync/session-actions';
 import { useSessionMessagesSelector } from '@/sync/sync-context';
-import { stableReplyInputId, UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord, type UiBlockReplyAnswerData } from './answer';
+import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord } from '@/lib/uiBlockReply';
+import { stableReplyInputId, type UiBlockReplyAnswerData } from './answer';
 
 type ReplyBlock = { sessionId: string; directory: string; messageId: string; block: string };
 

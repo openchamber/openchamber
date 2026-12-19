@@ -22,7 +22,6 @@ import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
 import UserTextPart, { type UserTextPartProps } from "./parts-user-text-part";
 import { PromptOriginLink, type PromptOriginLinkProps } from "./prompt-origin-link";
 import { useReferenceLinkChips } from "./reference-link-chips";
-import { rowTooltip } from "./row-tooltip";
 import { sessionMentionChipsOf, type SessionMentionSources } from "./session-mention-chips";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
@@ -57,7 +56,6 @@ export type UserMessageBodyProps = {
   readContextPart?: (part: Part) => ContextPartPayload | null;
   contextPartsPastCollapse?: (parts: Part[], textLines: number) => ReadonlySet<Part>;
   contextPartClipsWhenCollapsed?: (part: Part) => boolean;
-  leadReturnText?: string | null;
   attachmentBasename?: (value: string) => string;
   formatTimestampForDisplay?: (timestamp: number, timeFormatPreference: TimeFormatPreference) => string;
   onRowExpand?: () => void;
@@ -392,18 +390,10 @@ export function UserMessageBody(props: UserMessageBodyProps) {
   };
 
   const footer = () => {
-    const leadReturn = props.leadReturnText ?? null;
     const toggle = showMessageExpandToggle();
-    if (!toggle && !props.promptOrigin && !leadReturn) return null;
+    if (!toggle && !props.promptOrigin) return null;
     return (
       <View testID={id("footer")} class={`mt-1 min-w-0 flex-row items-center justify-end gap-1.5 text-muted-foreground ${MICRO}`}>
-        {leadReturn ? (
-          <View testID={id("lead-return")} class="min-w-0 flex-row items-center gap-1" tooltip={rowTooltip(leadReturn)}>
-            <Icon name="history" class="size-3 shrink-0" />
-            <Text class={`truncate text-muted-foreground ${MICRO}`}>{leadReturn}</Text>
-          </View>
-        ) : null}
-        {leadReturn && (props.promptOrigin || toggle) ? <Text class={`text-muted-foreground ${MICRO}`} accessibilityElementsHidden>{SEPARATOR}</Text> : null}
         {props.promptOrigin ? <PromptOriginLink {...props.promptOriginProps} origin={props.promptOrigin} testID={id("origin")} /> : null}
         {props.promptOrigin && toggle ? <Text class={`text-muted-foreground ${MICRO}`} accessibilityElementsHidden>{SEPARATOR}</Text> : null}
         {toggle ? (

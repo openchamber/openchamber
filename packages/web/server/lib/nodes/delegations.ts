@@ -34,6 +34,18 @@ export function createDelegations({ directory, now = Date.now, logger = console 
 }) {
   const file = path.join(directory, 'delegations.json');
   let items: DelegationRecord[] = [];
+  let team: DelegationRecord[] = [];
+  const open = new Map<string, DelegationRecord>();
+  const commit = (records: DelegationRecord[]) => {
+    items = records;
+    team = records.filter(entry => entry.owned !== false && entry.recipient.kind === 'session');
+    open.clear();
+    for (const entry of records) {
+      if (entry.closedAt !== null) continue;
+      const key = `${entry.nodeId}:${entry.sessionId}`;
+      if (!open.has(key)) open.set(key, entry);
+    }
+  };
   let loading: Promise<void> | null = null;
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -45,10 +57,10 @@ export function createDelegations({ directory, now = Date.now, logger = console 
         logger.warn?.('[nodes] the delegation registry could not be read; it starts empty');
         return;
       }
-      items = stored.data.delegations.flatMap((entry) => {
+      commit(stored.data.delegations.flatMap((entry) => {
         const parsed = delegationSchema.safeParse(entry);
         return parsed.success ? [parsed.data] : [];
-      });
+      }));
     }, (error: Error) => {
       loading = null;
       throw error;
@@ -62,7 +74,7 @@ export function createDelegations({ directory, now = Date.now, logger = console 
       const { next, result } = work(items);
       const kept = next.filter((entry) => entry.closedAt === null || now() - Date.parse(entry.closedAt) < CLOSED_KEEP_MS);
       await writePrivate(file, { version: 1, delegations: kept });
-      items = kept;
+      commit(kept);
       return result;
     });
     queue = run.catch(() => undefined);
@@ -90,7 +102,7 @@ export function createDelegations({ directory, now = Date.now, logger = console 
     result: undefined,
   }));
 
-  const find = (nodeId: string, sessionId: string) => items.find((entry) => entry.nodeId === nodeId && entry.sessionId === sessionId && entry.closedAt === null) ?? null;
+  const find = (nodeId: string, sessionId: string) => open.get(`${nodeId}:${sessionId}`) ?? null;
 
   return {
     load,
@@ -98,6 +110,7 @@ export function createDelegations({ directory, now = Date.now, logger = console 
     close,
     enableDelivery,
     find,
+    team: () => team,
     nodeOf: (sessionId: string) => items.findLast((entry) => entry.sessionId === sessionId)?.nodeId ?? null,
     openFor: (nodeId: string) => items.filter((entry) => entry.nodeId === nodeId && entry.closedAt === null && entry.returnResult !== false),
     ownedBy: (parentSessionId: string) => items.filter((entry) => entry.closedAt === null && entry.owned !== false && entry.recipient.kind === 'session' && entry.parentSessionId === parentSessionId),

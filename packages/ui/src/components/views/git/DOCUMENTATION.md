@@ -31,6 +31,14 @@ operation contracts belong to the runtime APIs and source-control modules.
   checkout, so local work cannot silently follow the switch or be lost. Cancel
   leaves the working tree untouched; an empty commit message uses the commit
   panel's generation pipeline.
+- Revert all and both dirty-branch choices belong to the server visit in which
+  they start. Returning to the server does not restart the queue, dispatch an
+  unsent push, start checkout, or publish the old dialog result. A change of
+  transport within the same server keeps the visit. If the client is already
+  back when a stopped revert or commit finishes, it refreshes that server's
+  status to show the writes that landed. Losing a relay reply can leave a write
+  running. Its runtime and repository keep a status refresh due until a read
+  can wait for the accepted writes on that server.
 - A dirty-switch push preserves the tracked destination branch even when its
   name differs from the local branch. An upstream outside the available
   remotes has no automatic fallback because another destination could expose
@@ -365,7 +373,10 @@ operation contracts belong to the runtime APIs and source-control modules.
   for with their files, operation and branch. The conflict dialog shows that
   repository's conflict, and its abort, the stash, the retried merge or rebase
   and the refresh afterwards go to it, whichever repository is active by then.
-- The stash-and-retry (`retryStash.ts`) restores the stash it pushed, named by its commit hash: the one entry the push added to the list with its message. Every worktree of a repository shares one stash list, so `stash@{0}` can be another worktree's stash by the time the merge or rebase ends (#8090), and two worktrees can update against the same branch at once; the message therefore ends with an id of that retry alone, and a match that is not exactly one new entry restores nothing and leaves every stash in place. A list that cannot be read before the push stops the retry before anything is stashed. When the stash it pushed is not restored, because the list after the push could not be read, the merge or rebase stopped on a conflict, or the pop failed, the toast asks to restore the stash by hand, whether the merge or rebase ended or failed. A push that fails ends the retry, and when the list then shows the stash, or cannot be read, the same toast follows the error: the reply can be lost after the server stashed. With the restore box unchecked, the list is still read before the push, because that warning compares against it, and it is not read after a successful push.
+- Update branch identifies its stash by the unique retry message and the single new commit hash in the shared stash list (`retryStash.ts`). It applies that hash once after the retried merge or rebase succeeds or throws, then tries safe Drop. Refused cleanup shows that the changes were restored and why Drop failed. A failed Apply keeps the stash and refreshes the index; the toast shows the error without suggesting a second Apply because Git may have restored some files.
+- Apply and Pop invalidate cached Git status on HTTP errors, transport errors, and unreadable success bodies. Git may have changed files before the error reached the client, so neither path retries the mutation.
+- A conflict stops before restoration. An unreadable or ambiguous list after stashing or a merge/rebase conflict leaves the stash for manual restoration. An unreadable list before the push stops the retry. A failed stash push can still have saved changes, so the retry compares with the original list and warns when the stash may exist. With automatic restoration off, the retry only reads the list after a failed push.
+- The Stashes dialog applies any stash by commit hash and enables Pop and Drop only when `hashActions.available` is true: one stash is listed and Git is 2.33.1 or later. Otherwise the dialog shows a translated reason above the list (several stashes, an old Git version with its version, or an unreadable version) and disables Pop and Drop while Apply stays available; a refused action refreshes the list and its availability.
 - The header renders an interactive repository picker (`NestedRepoPicker`)
   across every Git panel scope (Changed, Branch, Commit, PR, Turn) whenever
   more than one repository is listed, and names the active repository as plain

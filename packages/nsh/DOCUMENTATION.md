@@ -860,7 +860,7 @@ NSH freezes the built-in prototypes. `Function.prototype.call` and `apply`, `Dat
 
 - `toLocale*String` cannot be replaced: they keep NSH's output (English for uk, ar, he, gl) where React writes the language's. Call the port's `Intl` (or `src/lib/i18n/intl`'s `formatNumberToLocaleString` and `dateTo*String`) instead.
 - The runtime patch `patches/nsh-js-locale-compare-hook.patch` installs `localeCompare` before prototype hardening. The native extension registers the platform collator before the runtime starts. Without a supported platform collator, the method falls back to the engine's code-unit comparison.
-- An assignment that shadows a frozen property throws in strict code. `@opencode/client` 2.5.1's `make2` still does `Object.assign(makeRpc2(raw, events), raw.rpc)`, and `raw.rpc` has a `call`, so it can fail with `'call' is read-only` when `lib/opencode/client.ts` loads. The package patch (`bun-patches/@opencode%2Fclient@2.5.1.patch`, `patchedDependencies`) defines those properties instead (`Object.defineProperties`). The smoke test is `tests/host/opencode-client.test.tsx`.
+- An assignment that shadows a frozen property throws in strict code. `@opencode/client` 2.6.4's `make5` still does `Object.assign(makeRpc2(raw, events), raw.rpc)`, and `raw.rpc` has a `call`, so it can fail with `'call' is read-only` when `lib/opencode/client.ts` loads. The package patch (`bun-patches/@opencode%2Fclient@2.6.4.patch`, `patchedDependencies`) defines those properties instead (`Object.defineProperties`). The smoke test is `tests/host/opencode-client.test.tsx`.
 
 ### The route bridge
 

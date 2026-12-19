@@ -26,6 +26,9 @@ import { enabledGuestSurfaces } from '@/lib/guests/surfaces';
 import { runGuestCommand } from '@/lib/guests/run-command';
 import { getGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
 
+// The entry a guest frame loads: the src of the iframe inside its sandboxed shell.
+const shellEntry = (frame: HTMLIFrameElement) => new window.DOMParser().parseFromString(frame.srcdoc, 'text/html').querySelector('iframe')?.getAttribute('src') ?? '';
+
 for (const variant of [
   { name: 'panel fallback', entry: 'panel/index.html' },
   { name: 'background only', backgroundEntry: 'background/index.html' },
@@ -38,12 +41,17 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
   const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({ window: dom, document: dom.document, navigator: dom.navigator,
     localStorage: dom.localStorage, getComputedStyle: dom.getComputedStyle.bind(dom), Event: dom.Event, MessageEvent: dom.MessageEvent,
-    IS_REACT_ACT_ENVIRONMENT: true })) {
+    IS_REACT_ACT_ENVIRONMENT: true, WebSocket: undefined })) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
-  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const target = String(input instanceof Request ? input.url : input);
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const request = input instanceof Request ? input : null;
+    const target = request?.url ?? String(input);
+    const method = init?.method ?? request?.method ?? 'GET';
+    if (method.toUpperCase() === 'GET' && new URL(target, dom.location.href).pathname === '/api/session-warming') {
+      return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
+    }
     if (target.includes('/frame-grant')) return Response.json({ grant: 'grant-test', expiresAt: Date.now() + 60_000 });
     if (target.includes('/auth/url-token')) return Response.json({ token: 'scoped-test', expiresAt: Date.now() + 60_000 });
     // The sync bootstrap runs on the shared `opencodeClient`, not the provider's
@@ -114,7 +122,7 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
     const post = spyOn(frameWindow, 'postMessage').mockImplementation((data) => { messages.push(hostMessageSchema.parse(data)); });
     restorePost = () => post.mockRestore();
     const send = (message: GuestMessage, source = frameWindow) => window.dispatchEvent(new MessageEvent('message', { source, data: message }));
-    expect(frame.src.includes(`/${variant.backgroundEntry ?? variant.entry}`)).toBe(true);
+    expect(shellEntry(frame)).toContain(`/${variant.backgroundEntry ?? variant.entry}`);
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     expect(frame.closest('[aria-hidden="true"]')).not.toBeNull();
     await act(async () => {
@@ -171,7 +179,7 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
     }
     const commandFrame = container.querySelector<HTMLIFrameElement>('[aria-hidden="true"] iframe');
     if (!commandFrame) throw new Error('Command iframe missing');
-    expect(commandFrame.src.includes(`/${variant.backgroundEntry ?? variant.entry}`)).toBe(true);
+    expect(shellEntry(commandFrame)).toContain(`/${variant.backgroundEntry ?? variant.entry}`);
     Object.defineProperty(commandFrame, 'contentWindow', { configurable: true, value: commandWindow });
     if (!commandFrame.contentWindow) throw new Error('Command window missing');
     const commandSource = commandFrame.contentWindow;

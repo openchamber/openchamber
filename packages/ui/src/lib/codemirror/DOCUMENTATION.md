@@ -8,6 +8,7 @@ This module owns file-editor extensions, language selection, syntax colors and e
 
 - Caret blinking keeps the 1.2 second cycle and restarts visible after edits or selection changes. Both editor and document focus are required for its timer, because editor focus alone survives window deactivation.
 - Recreate the highlight extension when its language or theme changes. Tokenizer edits use pre-edit document coordinates; a line-count mismatch resets from the editor document to avoid coloring unrelated text.
+- Lines of `MAX_HIGHLIGHTED_LINE_LENGTH` characters or more keep their text without syntax colors, the same limit the diff view uses. One mark per token on a 2 MB line rebuilt hundreds of thousands of decorations on every scroll step.
 - Visible syntax lines finish tokenization before paint, because background batches otherwise leave stale colors on screen. Highlights compiles WebAssembly during import, so the editor stays plain text until loading completes.
 - Multiple-cursor selection drawing is desktop-only because it replaces native selection and its touch handles. Vim retains Ctrl+D for half-page scrolling; modifier-click on a relative import takes precedence over adding a cursor.
 - Symbol outlines and sticky scopes share the editor's syntax tree. They cover declarations available from parsing; cross-file definitions and references require type information outside this module. Symbol lines are 1-based, navigation offsets point at names, and heading depth is its level minus 1.
@@ -28,6 +29,10 @@ CodeMirror's stepped CSS animation keeps the compositor ticking every frame desp
 ### Why Highlights colors and not a second syntax color source
 
 Inline Highlights marks match file-view colors while the Lezer language extension remains available for indentation, folding and brackets. Disable theme syntax colors when Highlights supplies them to avoid competing token colors.
+
+### Why fallback happens inside the language parser
+
+CodeMirror can parse while creating state or applying a transaction, before a caller can force a parse. The editor keeps the original language data and support extensions but gives a failed parse a plain-text tree. The original parser does not reuse that tree. The current transaction, file contents and draft survive, and a later parse can try the original language again.
 
 ### Why configurable find and not the default Mod-f binding
 

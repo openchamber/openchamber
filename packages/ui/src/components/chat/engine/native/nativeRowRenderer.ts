@@ -17,11 +17,30 @@ export class NativeRowRenderer implements RowRenderer {
 
     setEnvironment(env: TimelineRowContextValue, context: NativeContext): void {
         if (env === this.env && context === this.context) return;
-        const tailChanged = env.liveTail !== this.env.liveTail;
+        const previousEnv = this.env;
+        const contextSame = context === this.context;
+        const tailChanged = env.liveTail !== previousEnv.liveTail;
+        const onlyTailFieldsChanged = contextSame
+            && !tailChanged
+            && env.scrollToBottom === previousEnv.scrollToBottom
+            && env.turnExpansion === previousEnv.turnExpansion
+            && env.onToggleTurnActivity === previousEnv.onToggleTurnActivity
+            && env.shouldAnimateUserMessage === previousEnv.shouldAnimateUserMessage
+            && env.onUserAnimationConsumed === previousEnv.onUserAnimationConsumed
+            && env.reviewTransferDirection === previousEnv.reviewTransferDirection;
         this.env = env;
         this.context = context;
         if (tailChanged) this.subscribeTail();
-        for (const { row, view } of this.built.values()) view.update(row, env, context);
+        if (onlyTailFieldsChanged) {
+            const prevTail = previousEnv.streamingTailKey;
+            const nextTail = env.streamingTailKey;
+            for (const { row, view } of this.built.values()) {
+                const key = row.entry.key;
+                if (key === prevTail || key === nextTail) view.update(row, env, context);
+            }
+        } else {
+            for (const { row, view } of this.built.values()) view.update(row, env, context);
+        }
         this.hub.commit();
     }
 
@@ -58,8 +77,11 @@ export class NativeRowRenderer implements RowRenderer {
     private subscribeTail(): void {
         this.unsubscribeTail?.();
         this.unsubscribeTail = this.env.liveTail.subscribe(() => {
-            for (const { view } of this.built.values()) view.refreshLive();
-            this.hub.commit();
+            let changed = false;
+            for (const { view } of this.built.values()) {
+                if (view.refreshLive()) changed = true;
+            }
+            if (changed) this.hub.commit();
         });
     }
 }

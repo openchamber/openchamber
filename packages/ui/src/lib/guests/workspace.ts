@@ -21,6 +21,7 @@ import { openSessionInOwner } from '@/lib/contextWindow/panel';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { checkoutHoldsDirectory, checkoutHoldsSubfolder } from '@/lib/worktrees/worktreePaths';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { requestGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useUIStore } from '@/stores/useUIStore';
 import { computeSessionTokenTotals } from '@/components/chat/work-status/contextUsage';
 import type { WorktreeMetadata } from '@/types/worktree';
@@ -68,7 +69,7 @@ const toolTarget = (path: string, directory: string): string => {
 
 const combinedState = (states: GuestLoadState[]): GuestLoadState => states.includes('error') ? 'error' : states.includes('loading') ? 'loading' : 'ready';
 
-export const projectSession = (session: Session, projectId: string, guestId: string, worktrees: ReadonlyMap<string, GuestWorktree>): GuestSessionRecord => {
+export const projectSession = (session: Session, projectId: string, guestId: string, worktrees: ReadonlyMap<string, GuestWorktree>, nodeId: string | null = null): GuestSessionRecord => {
   const directory = session.directory;
   const child = getDirectoryState(directory);
   const live = useGlobalSessionStatusStore.getState();
@@ -109,7 +110,11 @@ export const projectSession = (session: Session, projectId: string, guestId: str
     archivedAt: session.time.archived || null, worktree,
     activity, outcome: activity === 'idle' ? observed?.outcome ?? null : null,
     items: linked.flatMap((item) => {
-      if (item.kind !== 'guest' || item.providerId !== guestId) return [];
+      if (item.kind !== 'guest') return [];
+      const matches = nodeId
+        ? item.providerId === `node:${nodeId}:${guestId}` || item.providerId === guestId
+        : item.providerId === guestId;
+      if (!matches) return [];
       const reference: GuestSessionRecord['items'][number] = { id: item.identifier };
       if (item.data !== undefined) reference.data = item.data;
       return [reference];
@@ -236,17 +241,29 @@ export const observeGuestWorkspace = (query: GuestWorkspaceQuery, guestId: strin
   return () => { current.listeners.delete(listener); if (current.listeners.size === 0) current.dispose(); };
 };
 
-export const openGuestSession = (sessionId: string, messageId?: string): void => {
+export const openGuestSession = async (sessionId: string, messageId?: string, afterOpen?: () => void): Promise<void> => {
   const session = getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId);
   if (!session?.directory) throw new HostRequestError('NO_SESSION', 'Session is not available.');
-  requestGuestSessionFocus(sessionId, messageId);
-  useSessionUIStore.getState().setCurrentSession(sessionId, session.directory);
-  useUIStore.getState().closeMainSurfaces();
+  const decision = await requestGuestPageLeave();
+  if (!decision.allowed) {
+    throw new HostRequestError('HOST_REJECTED', 'The user chose to stay on the current page with unsaved changes.');
+  }
+  const latest = getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId);
+  if (!latest?.directory) throw new HostRequestError('NO_SESSION', 'Session is not available.');
+  decision.run(() => {
+    requestGuestSessionFocus(sessionId, messageId);
+    useSessionUIStore.getState().setCurrentSession(sessionId, latest.directory);
+    useUIStore.getState().closeMainSurfaces();
+  });
+  if (afterOpen) afterDelay(0, () => decision.run(afterOpen));
 };
 
 export const openGuestSessionFromFrame = async (sessionId: string, messageId?: string, showChatAfterReply?: () => void): Promise<void> => {
   const routed = openSessionInOwner(sessionId, messageId);
-  if (routed) await routed;
-  else openGuestSession(sessionId, messageId);
-  if (showChatAfterReply) afterDelay(0, showChatAfterReply);
+  if (routed) {
+    await routed;
+    if (showChatAfterReply) afterDelay(0, showChatAfterReply);
+    return;
+  }
+  await openGuestSession(sessionId, messageId, showChatAfterReply);
 };

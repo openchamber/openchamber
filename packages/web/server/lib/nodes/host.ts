@@ -53,15 +53,21 @@ const projectSchema = z.object({
   projectId: z.string().optional(),
   directory: z.string(),
   name: z.string(),
+  icon: z.string().optional(),
+  color: z.string().optional(),
   identity: z.string().nullable(),
   identityUnread: z.boolean().optional(),
+  prefix: z.string().optional(),
+  worktreesUnread: z.boolean().optional(),
   defaultBranch: z.string().nullable(),
   worktrees: z.array(z.object({ directory: z.string(), branch: z.string().nullable(), title: z.string().optional(), pinnedAt: z.number().optional(), pinList: z.string().optional() })),
 });
-const projectsSchema = z.object({ projects: z.array(projectSchema) });
+const sidebarSchema = z.object({ sections: z.array(z.unknown()), hiddenSections: z.array(z.string()) });
+const projectsSchema = z.object({ projects: z.array(projectSchema), sidebar: sidebarSchema.optional().catch(undefined) });
 
 export type NodeLiveStatus = z.infer<typeof statusSchema>;
 export type NodeProjectEntry = z.infer<typeof projectSchema>;
+export type NodeSidebarEntry = z.infer<typeof sidebarSchema>;
 
 interface NodeState {
   reach: NodeReach;
@@ -69,6 +75,7 @@ interface NodeState {
   routeKey: string | null;
   status: NodeLiveStatus | null;
   projects: NodeProjectEntry[] | null;
+  sidebar: NodeSidebarEntry | null;
   projectsReadAt: number;
   readingProjects: Promise<void> | null;
   error: string | null;
@@ -99,6 +106,7 @@ export interface NodeView {
   source: string;
   routes: { kind: NodeRoute['kind']; label: string; url: string | null }[];
   auto: boolean;
+  agents: boolean;
   addedAt: string;
   lastSeenAt: string | null;
   last: NodeRecord['last'];
@@ -194,7 +202,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const stateOf = (nodeId: string) => {
     let state = states.get(nodeId);
     if (!state) {
-      state = { reach: 'checking', route: null, routeKey: null, status: null, projects: null, projectsReadAt: -Infinity, readingProjects: null, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity, demandAt: -Infinity, retryAt: -Infinity, demandRelay: false };
+      state = { reach: 'checking', route: null, routeKey: null, status: null, projects: null, sidebar: null, projectsReadAt: -Infinity, readingProjects: null, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity, demandAt: -Infinity, retryAt: -Infinity, demandRelay: false };
       states.set(nodeId, state);
     }
     return state;
@@ -258,9 +266,16 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return { connection, status, reach: 'online' as const };
   };
 
-  const readProjects = async (connection: RouteConnection, token: string) => {
+  const readProjects = async (connection: RouteConnection, token: string, previous: NodeProjectEntry[] | null) => {
     const answer = await sendToNode(connection, { path: '/api/openchamber/node/projects', headers: { authorization: `Bearer ${token}` }, timeoutMs: PROJECTS_TIMEOUT_MS });
-    return answer.status === 200 ? parseJsonAnswer(answer, projectsSchema)?.projects ?? null : null;
+    const report = answer.status === 200 ? parseJsonAnswer(answer, projectsSchema) : null;
+    if (!report) return null;
+    const projects = report.projects.map((project) => {
+      if (!project.worktreesUnread) return project;
+      const last = previous?.find((entry) => entry.directory === project.directory && entry.projectId === project.projectId);
+      return { ...project, worktrees: last?.worktrees ?? [] };
+    });
+    return { projects, sidebar: report.sidebar };
   };
 
   const isLive = (nodeId: string, state: NodeState) => !closed && states.get(nodeId) === state;
@@ -314,9 +329,12 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       state.checkedAt = now();
       if (verified || `${state.reach}:${state.route}` !== before) changed(nodeId, true);
       if (!state.readingProjects && result.status && token && now() - state.projectsReadAt >= PROJECTS_MAX_AGE_MS) {
-        state.readingProjects = readProjects(result.connection, token).then((projects) => {
-          if (isLive(nodeId, state) && projects && JSON.stringify(state.projects) !== JSON.stringify(projects)) {
+        state.readingProjects = readProjects(result.connection, token, state.projects).then((answer) => {
+          if (!answer) return;
+          const { projects, sidebar = null } = answer;
+          if (isLive(nodeId, state) && JSON.stringify([state.projects, state.sidebar]) !== JSON.stringify([projects, sidebar])) {
             state.projects = projects;
+            state.sidebar = sidebar;
             changed(nodeId, true);
           }
         }).catch(() => undefined).finally(() => {
@@ -376,6 +394,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       source: node.source,
       routes: node.routes.map((route) => ({ kind: publicKind(route.kind), label: routeLabel(route), url: route.kind === 'direct' ? route.url : null })),
       auto: node.auto,
+      agents: node.agents,
       addedAt: node.addedAt,
       lastSeenAt: node.lastSeenAt,
       last: node.last,
@@ -531,9 +550,28 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return view(node);
   };
 
-  const rename = (nodeId: string, name: string) => registry.update(nodeId, (node) => ({ ...node, name: name.trim().slice(0, 80) || node.name }));
+  const updateKnown = async (nodeId: string, mutate: (node: NodeRecord) => NodeRecord) => {
+    const updated = await registry.update(nodeId, mutate);
+    if (updated) invalidateKnown();
+    return updated;
+  };
 
-  const setAuto = (nodeId: string, auto: boolean) => registry.update(nodeId, (node) => ({ ...node, auto }));
+  const rename = (nodeId: string, name: string) => updateKnown(nodeId, (node) => ({ ...node, name: name.trim().slice(0, 80) || node.name }));
+
+  const setAuto = (nodeId: string, auto: boolean) => updateKnown(nodeId, (node) => ({ ...node, auto }));
+
+  const setAgents = (nodeId: string, agents: boolean) => updateKnown(nodeId, (node) => ({ ...node, agents }));
+
+  const extensionChatPermissions = async (nodeId: string) =>
+    (await registry.list()).find((node) => node.id === nodeId)?.extensionChatPermissions ?? {};
+
+  const setExtensionChatPermission = (nodeId: string, guestId: string, decision: { storageId: string; allowed: boolean } | null) =>
+    registry.update(nodeId, (node) => {
+      const permissions = { ...node.extensionChatPermissions };
+      if (decision === null) delete permissions[guestId];
+      else permissions[guestId] = decision;
+      return { ...node, extensionChatPermissions: permissions };
+    });
 
   const revokeOn = async (node: NodeRecord, token: string) => {
     for (const route of node.routes) {
@@ -699,7 +737,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const liveOf = (nodeId: string) => {
     const state = states.get(nodeId);
-    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null, checkedAt: state?.checkedAt ?? null };
+    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null, sidebar: state?.sidebar ?? null, checkedAt: state?.checkedAt ?? null };
   };
 
   const demandRoute = async (nodeId: string, signal: AbortSignal, retry = false) => {
@@ -730,7 +768,8 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   };
 
   return {
-    start, list, add, link, retry, rename, setAuto, remove, close,
+    start, list, add, link, retry, rename, setAuto, setAgents, remove, close,
+    extensionChatPermissions, setExtensionChatPermission,
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,

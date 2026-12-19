@@ -1,7 +1,6 @@
 import { Image, Overlay, Text, View } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
-import { rowPlaceMark } from "@/components/session/sidebar/sessions/rowPlace";
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from "@/components/session/sidebar/sessions/sessionTreeGeometry";
 import type { SidebarRefLink } from "@/components/session/sidebar/sessions/SidebarRefLinks";
 import type { RowPlace } from "@/components/session/sidebar/types";
@@ -13,6 +12,7 @@ import { Icon } from "./icon";
 import { ListedSessionRow } from "./listed-session-row";
 import { icons, type IconName } from "./icons";
 import { Input, InputEscapeAction } from "./input/input";
+import { rowPlaceMark } from "./row-place-mark";
 import { rowTooltip } from "./row-tooltip";
 import { SessionTimelineRowBody } from "./session-timeline-row-body";
 

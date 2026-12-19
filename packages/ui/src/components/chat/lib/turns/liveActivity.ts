@@ -1,8 +1,10 @@
 import { isInvisibleText } from '@/lib/invisibleText';
+import { isLeadProjection, keepsLeadPages } from '@/lib/leadConversation';
 import { getLastConversationRecord, type TextPart, type ToolPart } from '@/lib/opencode/model';
 import { isShownInPlace, openChamberToolCall, renderedPage } from '@/lib/opencode/tools';
 import { isSessionNoticePart } from '@/lib/opencode/session-notices';
 import { hasMcpAppViews } from '@/lib/opencode/mcp-apps';
+import { scriptCards } from '@/lib/opencode/script-cards';
 import { isStandaloneTool } from '../../message/parts/toolRenderUtils';
 import { fenceUiBlocks } from '../../uiBlocks/taggedBlocks';
 import type { ChatMessageEntry, TurnRecord } from './types';
@@ -26,6 +28,7 @@ export function getLiveFinalMessage(messages: readonly ChatMessageEntry[]): Chat
 }
 
 export function hasLiveActivity(turn: TurnRecord, showReasoning: boolean): boolean {
+    if (turn.assistantMessages.length === 1 && isLeadProjection(turn.assistantMessages[0].info)) return false;
     return turn.activityParts.some((activity) => (
         (activity.part.type === 'tool' && !isStandaloneTool(activity.part.tool) && !isSessionNoticePart(activity.part))
         || (showReasoning && activity.kind === 'reasoning')
@@ -53,8 +56,9 @@ export function getShownPages(messages: readonly ChatMessageEntry[], finalMessag
     for (const message of messages) {
         for (const part of message.parts) {
             if (part.type === 'tool') {
-                const inView = (isShownInPlace(part.tool, part.state) || hasMcpAppViews(part)) && !isSettledAsk(part);
-                if (inView || continuesShownText(part, shown.at(-1))) shown.push(part);
+                const inView = (isShownInPlace(part.tool, part.state) || hasMcpAppViews(part)) && !isSettledAsk(part)
+                    || scriptCards(part).some((card) => !isSettledAsk(card) || continuesShownText(card, shown.at(-1)) || keepsLeadPages(message.info));
+                if (inView || (keepsLeadPages(message.info) && renderedPage(part.tool, part.state)) || continuesShownText(part, shown.at(-1))) shown.push(part);
             } else if (part.type === 'text' && message !== finalMessage && hasUiBlock(part.text)) {
                 shown.push(part);
             }

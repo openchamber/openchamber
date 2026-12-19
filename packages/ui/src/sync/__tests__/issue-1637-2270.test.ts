@@ -36,6 +36,10 @@ mock.module("@/lib/opencode/client", () => ({
 }))
 
 mock.module("../session-ui-store", () => ({
+  getAdmissionNavigationRevision: () => 0,
+  materializeOpenDraftSession: () => {
+    throw new Error("This fixture does not materialize composer drafts")
+  },
   useSessionUIStore: {
     getState: () => ({
       setCurrentSession: (id: string | null, directoryHint?: string | null) => {
