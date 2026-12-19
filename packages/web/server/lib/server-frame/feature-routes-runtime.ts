@@ -50,7 +50,7 @@ import { registerModelVisibility } from '../settings/model-visibility.js';
 import { registerProviderAccountSwitch } from '../settings/provider-account-switch.js';
 import { registerProviderIcons } from '../appearance/provider-icon-routes.js';
 import { registerThemeRoutes, type ThemeRoutesRuntime } from '../appearance/theme-routes.js';
-import { identifyHubCaller } from '../nodes/wiring.js';
+import { identifyHubCaller, identifyHubStanding } from '../nodes/wiring.js';
 import { registerProjectIconRoutes } from '../appearance/project-icon-routes.js';
 import { registerAppearanceRoutes } from '../appearance/routes.js';
 import { registerScheduledTaskRoutes } from '../scheduled-tasks/routes.js';
@@ -467,7 +467,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       sessionService: openChamberSessionService,
     });
 
-    registerOpenChamberControlRoutes(app, { controlService: openChamberControlService, laterPages: laterPagesRuntime, hubCallerOf: identifyHubCaller });
+    registerOpenChamberControlRoutes(app, { controlService: openChamberControlService, laterPages: laterPagesRuntime, hubCallerOf: identifyHubCaller, hubStandingOf: identifyHubStanding });
     if (workflowRuntime) registerWorkflowRoutes(app, workflowRuntime);
 
     registerMarkdownImageGrantRoutes(app, {

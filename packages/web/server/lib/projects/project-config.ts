@@ -382,6 +382,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         existingTask,
         allowCreate: true,
       });
+      await options?.guard?.(existingTask ?? null);
       normalizedTask.state = keepServerOwnedState(normalizedTask.state, existingTask?.state);
       taskSync.assignOwnership(normalizedTask, existingTask, options);
 
@@ -408,14 +409,13 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     });
   };
 
-  const deleteScheduledTask = async (projectID: string, taskID: string, hint?: { origin: 'user' }) => {
+  const deleteScheduledTask = async (projectID: string, taskID: string, options?: ScheduledTaskWriteOptions) => {
     return withProjectWriteLock(projectID, async () => {
       const normalizedTaskID = asNonEmptyString(taskID);
-      if (!normalizedTaskID) {
-        throw new Error('taskId is required');
-      }
+      if (!normalizedTaskID) throw new Error('taskId is required');
 
       const current = await readProjectConfigFromDisk(projectID);
+      await options?.guard?.(current.scheduledTasks.find((task) => task.id === normalizedTaskID) ?? null);
       const nextTasks = current.scheduledTasks.filter((task) => task.id !== normalizedTaskID);
       const deleted = nextTasks.length !== current.scheduledTasks.length;
 
@@ -424,7 +424,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
           version: PROJECT_CONFIG_VERSION,
           scheduledTasks: toStoredTasks(current, nextTasks),
         });
-        if (current.scheduledTasks.some((task) => task.id === normalizedTaskID && !task.loopFile)) taskSync.notifyTasks(hint);
+        if (current.scheduledTasks.some((task) => task.id === normalizedTaskID && !task.loopFile)) taskSync.notifyTasks(options?.origin ? { origin: options.origin } : undefined);
       }
 
       return {

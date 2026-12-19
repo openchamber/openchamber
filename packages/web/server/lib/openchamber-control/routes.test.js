@@ -19,6 +19,20 @@ const createApp = (execute, answerPage = vi.fn()) => {
 };
 
 describe('OpenChamber control route', () => {
+  it('lets the service read a paired hub\'s standing again from that hub\'s own request', async () => {
+    const hubStandingOf = vi.fn(async (req) => (req.headers.authorization === 'Bearer hub-token' ? 'agents_off' : 'allowed'));
+    let standing = null;
+    const execute = vi.fn(async (_action, _input, _directory, options) => {
+      standing = await options.hubStanding();
+      return { tasks: [] };
+    });
+    const app = express();
+    registerOpenChamberControlRoutes(app, { controlService: { execute, answerPage: vi.fn() }, hubCallerOf: async () => ({ hub: 'hub-1', hubLabel: 'Laptop' }), hubStandingOf });
+
+    await request(app).post('/api/openchamber/node/agent-action').set('authorization', 'Bearer hub-token').send({ action: 'schedule.list', input: { projectId: 'project-1' } }).expect(200);
+    expect(standing).toBe('agents_off');
+  });
+
   it('is a thin adapter over the control service', async () => {
     const execute = vi.fn(async () => ({ projects: [] }));
     const response = await request(createApp(execute))

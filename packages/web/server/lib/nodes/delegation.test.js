@@ -177,7 +177,7 @@ describe('turning a scheduled task on from the hub', () => {
       isOpenCodeDirectoryTrusted: async () => true,
     });
     const app = express();
-    registerOpenChamberControlRoutes(app, { controlService, hubCallerOf: async () => ({ hub: 'hub-server-id-0123456789', hubLabel: 'Laptop' }) });
+    registerOpenChamberControlRoutes(app, { controlService, hubCallerOf: async () => ({ hub: 'hub-server-id-0123456789', hubLabel: 'Laptop' }), hubStandingOf: async () => 'allowed' });
     const capabilities = older ? ['node.agent-tools.v1'] : ['node.agent-tools.v1', 'node.schedule-approval.v1'];
     const handle = async (req) => {
       if (req.path === '/api/openchamber/node/status') return answer(200, { ...LIVE_STATUS, serverId: SERVER_ID, capabilities, ...status });
