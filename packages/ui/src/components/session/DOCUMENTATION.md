@@ -98,7 +98,9 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   groups. The numbers come from one request when the page opens, and every task
   list the page reads or writes replaces its project's number. While they are
   unavailable the list stays in one group without numbers, so a failed read never
-  says a project has no tasks.
+  says a project has no tasks. The selected project is kept in view by
+  `useRevealInScroller`: `scrollIntoView` also shifted the clipped page sideways in
+  a narrow window.
 - Moving a task writes its destination copy before deleting its source. A failed
   source deletion leaves 2 copies and reports them, preserving at least 1 task.
   After a mutation, refresh targets the scope currently on screen.
