@@ -14,6 +14,8 @@
 
 Every command first sends what changed since the last one: `.ts`, `.tsx`, `packages/ui`, new and deleted files. A change in `ext/` or `patches/` is compiled first, only what changed; `loop` says so.
 
+The gate also counts lint findings per file, and comments in code are one. Run the same rules before you land: `loop sh 'bun x oxlint -c oxlint.anti-slop.config.ts FILE...'`.
+
 ## Scenarios
 
 A scenario plays once in each app. Before each the server goes back to the same chats and files (4 s), so a scenario may change and delete things. Then `pair` prints `same` or `DIFF` for every fact it notes. Exit code 1 means something differs. `--sides react,nsh,tip` adds the branch tip without your edits, `--only NAME` picks one scenario. Pictures come to this Mac; the last line says where.
@@ -29,7 +31,7 @@ export const scenarios = [{ name: "rename", run: async (side, { note, shot, moti
 } }]
 ```
 
-`side` has `click`, `hover`, `type`, `press`, `paste`, `wait`, `waitText`, `find`, `texts`, `controls` and `evaluate`. They find things by what a person sees, `{ text }`, `{ contains }`, `{ label }`, `{ role }` or `{ sel }`, through shadow roots, so one scenario fits both apps. `net.log()` lists the requests.
+`side` has `click`, `hover`, `type`, `press`, `paste`, `wait`, `waitText`, `find`, `texts`, `controls` and `evaluate`. They find things by what a person sees, `{ text }`, `{ contains }`, `{ label }`, `{ role }` or `{ sel }`, through shadow roots, so one scenario fits both apps. `click` also takes `{ x, y }` and `{ modifiers: ["shift"] }`. `net.log()` lists the requests.
 
 ## Motion and hover
 
@@ -53,6 +55,8 @@ Here React opens the row smoothly and NSH jumps. Another area: `motion(label, ac
 ## How it works
 
 `worker.py seal COMMIT` prepares the branch tip once: installed, generated, compiled, with React built from the same commit and the chats seeded. Every landing starts it by itself after the preview is out, and a newer landing replaces a seal that still runs; its log is `nsh-loop/seal.log`. Until it ends, `loop` works on the tip before. That is safe: your files are compared with that tip and sent whole, so your page always shows exactly your copy.
+
+About a thousand component tests import React's measured layouts, `units/*/react.*.layout.json`, which Git does not hold. `nsh-loop/layouts` on the worker has them, and every seal copies them in. `scripts/reference/ref.mjs` measures missing ones.
 
 Your place is an overlay over the sealed tip, at the one path Cargo remembers. It starts in a second and holds only what differs. It closes itself after two idle hours; the next command opens it again. Pages, server and commands all run under the memory limit that builds share.
 

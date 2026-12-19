@@ -347,10 +347,11 @@ def reuse(git, commit, stage):
     """React takes four minutes to build, so the last tip's is kept while nothing it is made of changed."""
     if not (TIPS / "current").exists():
         return
-    last, made = current_tip(), "packages/web/dist"
+    last = current_tip()
+    made = ["packages/web/dist", "packages/web/build", "packages/web/server/built-in-extensions", "packages/account-core/dist"]
     parts = ["packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "bun.lock"]
     same = subprocess.run([*git, "diff", "--quiet", last, commit, "--", *parts], check=False).returncode == 0
-    for folder in ([made] if same else []) + ["tmp/ui-shots/seed"]:
+    for folder in (made if same else []) + ["tmp/ui-shots/seed"]:
         if (TIPS / last / "files/repo" / folder).exists() and not (stage / "files/repo" / folder).exists():
             (stage / "files/repo" / folder).parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(["cp", "-a", str(TIPS / last / "files/repo" / folder), str(stage / "files/repo" / folder)], check=True)
@@ -379,6 +380,11 @@ def seal(commit):
             place.save(below=json.loads((stage / "layers.json").read_text()))
             place.mount()
             reuse(git, commit, stage)
+            if (ROOT / "layouts").exists():
+                # Measured React layouts that hundreds of component tests import and Git does not hold.
+                units = stage / "files/repo/packages/nsh/units"
+                units.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["cp", "-r", "--update=none", f"{ROOT}/layouts/.", str(units)], check=True)
             print(f"React {place.quiet('react', '[ -f packages/web/dist/index.html ] || bun run --cwd packages/web build'):.0f}s", flush=True)
             print(f"Sessions {place.quiet('sessions', f'node {KIT}/pages.mjs seed || node {KIT}/pages.mjs seed'):.0f}s", flush=True)
             print(f"Types {place.quiet('types', 'cd packages/nsh && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json || true'):.0f}s", flush=True)

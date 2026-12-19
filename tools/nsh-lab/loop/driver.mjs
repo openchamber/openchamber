@@ -132,12 +132,20 @@ export class Side {
     return point
   }
 
-  async click(spec, { button = "left", index = 0 } = {}) {
-    const { cx: x, cy: y } = await this.point(spec, { index })
-    const point = { x, y }
+  // `spec` may also be a place, { x, y }. A hand needs a moment over the control and on the button. The first
+  // time a pointer comes to a page NSH rebuilds what answers to hover, and a press in that moment is lost; a hand
+  // moves over the page long before it presses.
+  async click(spec, { button = "left", index = 0, modifiers = [] } = {}) {
+    const found = spec.x === undefined ? await this.point(spec, { index }) : { cx: spec.x, cy: spec.y }
+    const point = { x: found.cx, y: found.cy }
+    const mask = modifiers.reduce((sum, name) => sum | MODIFIERS[name], 0)
+    const send = (type, buttons) => this.page.client.send("Input.dispatchMouseEvent", { type, ...point, button, buttons, clickCount: 1, modifiers: mask })
     await this.page.mouse("mouseMoved", point)
-    await this.page.mouse("mousePressed", point, { button, buttons: button === "right" ? 2 : 1, clickCount: 1 })
-    await this.page.mouse("mouseReleased", point, { button, buttons: 0, clickCount: 1 })
+    await wait(this.pointed ? 60 : 400)
+    this.pointed = true
+    await send("mousePressed", button === "right" ? 2 : 1)
+    await wait(40)
+    await send("mouseReleased", 0)
     return point
   }
 
