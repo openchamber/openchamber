@@ -96,8 +96,8 @@ const autoSelectedRepository = async (root: string): Promise<string | null> => {
   if (!Array.isArray(repositories)) return null;
   const pickOutside = (excluded: ReadonlySet<string> | null | undefined) =>
     chooseAutoNestedRepo(root, repositories.filter((repository) => !excluded?.has(repository)));
-  // With every candidate known as failed, reading one again finds a recovered repository or reports why it cannot be read.
-  return pickOutside(selectAutoNestedRepoExclusions(state, root)) ?? pickOutside(state.staleClearedSelections.get(root));
+  const notKnownAsFailed = pickOutside(selectAutoNestedRepoExclusions(state, root));
+  return notKnownAsFailed ?? pickOutside(state.staleClearedSelections.get(root));
 };
 
 const resolveRepositoryDirectory = async (git: StoreGitAPI, root: string): Promise<{ directory: string; autoSelected: boolean } | null> => {
