@@ -704,7 +704,7 @@ const persistSessionMetadataPatch = async (sessionID: string, patch: SessionMeta
   broadcastOpenChamberUiEvent({
     type: 'openchamber:session-metadata',
     properties: { sessionID, metadata },
-  });
+  }, directory ? { directory } : undefined);
   announceGoalPatch(patch, () => sessionGoalRuntime.notifyGoalChanged(sessionID, directory, metadata));
   return metadata;
 };
@@ -715,7 +715,7 @@ const updateSessionMetadataWith = async (sessionID: string, decide: MetadataDeci
     broadcastOpenChamberUiEvent({
       type: 'openchamber:session-metadata',
       properties: { sessionID, metadata: result.metadata },
-    });
+    }, directory ? { directory } : undefined);
   }
   return result;
 };

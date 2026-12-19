@@ -423,10 +423,10 @@ export function useSessionRecordDemand(sessionID: string | null, shown: boolean)
 }
 
 export function useSessionRecordRefresh(
-  { sessionID, directory, ownsContextSources, hasRenderableSnapshot }: {
+  { sessionID, directory, ownsRecordRefresh, hasRenderableSnapshot }: {
     sessionID: string | null
     directory: string | null
-    ownsContextSources: boolean
+    ownsRecordRefresh: boolean
     hasRenderableSnapshot: boolean
   },
   refresh: (sessionID: string, directory?: string) => Promise<void>,
@@ -436,7 +436,7 @@ export function useSessionRecordRefresh(
     () => (sessionID ? sessionRecordDemand.has(sessionID) : false),
   )
   const visitKeyRef = useRef<string | null>(null)
-  const visitKey = ownsContextSources && demanded && sessionID && directory
+  const visitKey = ownsRecordRefresh && demanded && sessionID && directory
     ? `${getRuntimeKey()}\n${directory}\n${sessionID}`
     : null
   useEffect(() => {

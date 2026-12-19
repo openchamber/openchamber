@@ -115,13 +115,19 @@ When every global bootstrap request fails, the OpenChamber health endpoint can r
 
 The session record is written by three paths: live `session.patched` events, the directory list bootstrap, and `getSession`. An event can be missed (a stream gap, or a patch routed to a store that does not hold the session, which is dropped), and a store recreated from the persisted snapshot paints whatever the last successful write held, which may be weeks old. Until this read existed, a warm switch never read the record at all — `syncSession` returns once messages are cached — so a stale record stayed visible until a full reload cleared the message cache.
 
-The read follows what is on screen. Context sources in Work Status (the desktop panel or overlay, and the mobile Status pane) register demand for their session (`useSessionRecordDemand`) while the panel is visible and the section is enabled in the layout. The main chat column (`useSessionRecordRefresh` in `ChatContainer`) reads its session's record once per visit: a visit starts when the column is active, shows that session and the session has demand, and ends when any of those stops, so A → draft → A or hiding and showing the section starts a new one. Pinned columns and mini chat have no Work Status and never read. A visit that starts without a renderable snapshot is a cold open: the `syncSession` it triggers already fetches the record, so the visit records itself and does not read, even once the snapshot becomes renderable.
+The read follows what is on screen. Context sources in Work Status (the desktop panel or overlay, and the mobile Status pane) register demand for their session (`useSessionRecordDemand`) while the panel is visible and the section is enabled in the layout, and so does a lead's digest row while its chat is visible: a digest written while neither the directory store nor the global index held the lead was dropped, and the row would otherwise keep the persisted one. The main chat column (`useSessionRecordRefresh` in `ChatContainer`) reads its session's record once per visit: a visit starts when the column is active, shows that session and the session has demand, and ends when any of those stops, so A → draft → A or hiding and showing the section starts a new one. Pinned columns have neither and never read; mini chat reads for a lead's digest only. A visit that starts without a renderable snapshot is a cold open: the `syncSession` it triggers already fetches the record, so the visit records itself and does not read, even once the snapshot becomes renderable.
 
 A visit costs one `getSession` (retried up to three attempts on a transient failure, as every sync read is), plus one unscoped `getSessionUnscoped` lookup in `session-read-directory.ts` for a hub session whose directory the global index does not know yet. A machine selection stays on that machine. The visit never reads the history. A read already in flight for the same session joins it, and a running `syncSession` for it skips the read. A failed read changes nothing.
 
 The server's copy wins over both a partial event history and a persisted snapshot, but not over a write that landed while the read was in flight. The read keeps the row it saw when it started and reconciles field by field: a top-level field the shown row still holds unchanged takes the server's value, and a field something else changed meanwhile keeps that write. That covers live `session.patched` events (a usage patch keeps its cost and tokens while the fetched metadata still lands) and a local write that landed while the read was in flight, whatever it recorded in `sessionEventRevision`. A session with no row in the store (one still being created from a draft) is not read; the chat column also skips the visit while the draft send is pending, since the create response brings the record. A fetched record that is archived is not written: leaving the active list belongs to the archive event in `event-reducer.ts`, which runs the cache cleanup only on the unarchived → archived transition. This repairs the next showing of a session; a session that stays on screen through a missed event is not re-read, and no off-screen resync exists.
 
 Rejected: polling the record on a timer (requests while the reader is idle, and an unbounded window before the repair), reading on every selection change regardless of what is shown (reads for columns and sessions whose record nobody looks at), and firing the refresh regardless of the snapshot (two concurrent reads on the most common open path).
+
+### Why a persisted row stays provisional until something writes it
+
+A metadata patch leaves `time.updated` alone, so a row seeded from `localStorage` can be behind the global index at the same timestamp. `seedDirectorySessions` (`session-records.ts`) settles it when the store is created: an index record at least as new replaces the cached row, an archived one drops it, and so does a move to a directory that is neither the opened one nor the one the row names. A detached child names its own directory and stays; a windowed child the index does not know stays as cached. The index decides nothing before its first load unless an event touched that session. The seeded record objects are remembered, and `useLeadSessionSelector` (digest row, rail badge, lead view, spoken questions) lets a newer index record win only over such an object, or over a row the store lacks and did not delete.
+
+Rejected: deciding by `sessionListSource`, because a live write to any other session turns the whole list `live` and makes the lead's old row look current; and the same fallback in `useSession` and `useSessionSelector`, whose readers take an absent record as an answer. The manager gets the rule at construction instead of importing it: `child-store.ts` loads early, and a static import of the global sessions store there changes the module start order.
 
 ### Why a launch paints the transcript from the window's own copy
 
@@ -1274,7 +1280,7 @@ from then on: a store seeded from it listed the chat under the project and
 addressed it through the prefix of a space the host answers with 404
 ("Session could not be loaded"). Two rules close that. A store of a space
 directory seeds its session list from the persisted cache only while this
-window knows the space, by its mark or its journey entry (`seedsSessions`, given
+window knows the space, by its mark or its journey entry (`seedDirectorySessions`, given
 to `ChildStoreManager` at construction so no store escapes it,
 `isDirectoryOfKnownSpace`); at start-up, before
 the first lists, a space's chats wait for the authoritative list instead of
@@ -2712,7 +2718,8 @@ step (`session.updated` moves `time.updated`), so always-mounted chrome that
 reads a few fields of either goes through `useSessionSelector` or
 `useSessionMessagesSelector` with an equality for the derived value, never
 `useSession` or `useSessionMessages`. `useSessionDirectory` is one such
-selector. The same holds for a directory's session list: `useSessions`
+selector. These read the directory store alone: pinned columns, machine moves and the
+mobile title depend on an unknown record staying unknown. The same holds for a directory's session list: `useSessions`
 changes on every streamed step, so a reader that needs when sessions started
 uses `useSessionStartTimes`, which changes only when a session is added or
 removed. A list that must ignore sessions another source already holds reads

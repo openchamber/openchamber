@@ -3,12 +3,20 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import type { SyncEvent } from '@/lib/opencode/events';
-import type { Session } from '@/lib/opencode/model';
+import type { JsonValue, Session } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { ChildStoreManager } from '../child-store';
 import { setActionRefs } from '../session-actions';
-import { createEventRoutingIndex, handleEvent } from '../sync-context';
+import { createEventRoutingIndex, handleEvent, useLeadSessionSelector } from '../sync-context';
+import { classifyStreamPayload } from '../event-pipeline';
+import { seedDirectorySessions } from '../session-records';
+import { flushPendingSessionWrites, forgetDirCache } from '../persist-cache';
+import { SyncRuntimeContext, type SyncRuntime } from '../sync-runtime-context';
+import { SessionMessageLoader } from '../session-message-loader';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { LeadDigestRow } from '@/components/chat/column/LeadDigestRow';
+import { I18nProvider } from '@/lib/i18n';
 import { refreshSessionRecord, useSessionRecordDemand, useSessionRecordRefresh } from '../use-sync';
 
 const DIRECTORY = '/repo';
@@ -68,13 +76,13 @@ describe('useSessionRecordRefresh', () => {
     type View = {
         sessionID?: string | null;
         contextSourcesShown?: boolean;
-        ownsContextSources?: boolean;
+        ownsRecordRefresh?: boolean;
         hasSnapshot?: boolean;
     };
 
-    const Harness = ({ sessionID = SESSION_ID, contextSourcesShown = true, ownsContextSources = true, hasSnapshot = true }: View) => {
+    const Harness = ({ sessionID = SESSION_ID, contextSourcesShown = true, ownsRecordRefresh = true, hasSnapshot = true }: View) => {
         useSessionRecordDemand(sessionID, contextSourcesShown);
-        useSessionRecordRefresh({ sessionID, directory: DIRECTORY, ownsContextSources, hasRenderableSnapshot: hasSnapshot }, refresh);
+        useSessionRecordRefresh({ sessionID, directory: DIRECTORY, ownsRecordRefresh, hasRenderableSnapshot: hasSnapshot }, refresh);
         return null;
     };
 
@@ -118,7 +126,7 @@ describe('useSessionRecordRefresh', () => {
     });
 
     test('a column that does not show Work Status, or is inactive, does not read', async () => {
-        await render({ ownsContextSources: false });
+        await render({ ownsRecordRefresh: false });
 
         expect(calls).toEqual([]);
     });
@@ -302,5 +310,250 @@ describe('refreshSessionRecord', () => {
         await done;
 
         expect(store.getState().session).toBe(before);
+    });
+});
+
+describe('directory store metadata reconciliation and global fallback (#8558)', () => {
+    const PROJECT_A = '/repo/project-a';
+    const PROJECT_B = '/repo/project-b';
+
+    const makeSession = (id: string, directory: string, summary: string, updated = 10): Session => ({
+        id,
+        projectID: 'proj',
+        directory,
+        title: id,
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        time: { created: 1, updated },
+        metadata: { summary },
+    });
+
+    let restoreDom: () => void;
+    let root: Root;
+    let childStores: ChildStoreManager;
+
+    beforeEach(() => {
+        const installed = installDom();
+        Object.defineProperty(globalThis, 'localStorage', {
+            value: installed.window.localStorage,
+            configurable: true,
+            writable: true,
+        });
+        restoreDom = installed.restore;
+        const host = document.createElement('div');
+        document.body.append(host);
+        root = createRoot(host);
+        childStores = new ChildStoreManager({ seedSessions: seedDirectorySessions });
+        useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+        forgetDirCache(PROJECT_A);
+        forgetDirCache(PROJECT_B);
+    });
+
+    afterEach(() => {
+        act(() => root.unmount());
+        childStores.disposeAll();
+        forgetDirCache(PROJECT_A);
+        forgetDirCache(PROJECT_B);
+        useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+        Reflect.deleteProperty(globalThis, 'localStorage');
+        restoreDom();
+    });
+
+    const createRuntime = (): SyncRuntime => {
+        const sdk = opencodeClient.getSdkClient();
+        const runtimeKey = getRuntimeKey();
+        return {
+            childStores,
+            messageLoader: new SessionMessageLoader(childStores, { sdk: opencodeClient, runtimeKey }),
+            runtimeKey,
+            sdk,
+            currentDirectory: { get: () => PROJECT_A, subscribe: () => () => undefined },
+        };
+    };
+
+    test('re-opening an evicted directory reconciles stale persisted metadata and archived entries against live global state', async () => {
+        const staleLead = makeSession('ses_lead', PROJECT_A, 'old digest', 10);
+        const archivedPeer = makeSession('ses_archived', PROJECT_A, 'peer', 10);
+
+        useGlobalSessionsStore.getState().applySnapshot([staleLead, archivedPeer], [], 'ready');
+        const initialStore = childStores.ensureChild(PROJECT_A, { bootstrap: false });
+        initialStore.setState({ session: [archivedPeer, staleLead], sessionTotal: 2, sessionListSource: 'authoritative' });
+        flushPendingSessionWrites();
+        childStores.disposeAll();
+        expect(childStores.getChild(PROJECT_A)).toBeUndefined();
+
+        const routingIndex = createEventRoutingIndex();
+        handleEvent(
+            'global',
+            {
+                type: 'session.patched',
+                properties: {
+                    sessionID: 'ses_lead',
+                    patch: { metadata: { summary: 'fresh digest' } },
+                },
+            },
+            childStores,
+            routingIndex,
+            getRuntimeKey(),
+        );
+        handleEvent(
+            'global',
+            {
+                type: 'session.patched',
+                properties: {
+                    sessionID: 'ses_archived',
+                    patch: { time: { created: 1, updated: 12, archived: 12 } },
+                },
+            },
+            childStores,
+            routingIndex,
+            getRuntimeKey(),
+        );
+        expect(childStores.getChild(PROJECT_A)).toBeUndefined();
+
+        let observedSummary: JsonValue | null = null;
+        const Probe = () => {
+            const metadata = useLeadSessionSelector('ses_lead', PROJECT_A, (session) => session?.metadata);
+            observedSummary = metadata?.summary ?? null;
+            return null;
+        };
+
+        const runtime = createRuntime();
+        await act(async () => {
+            root.render(
+                <SyncRuntimeContext.Provider value={runtime}>
+                    <Probe />
+                </SyncRuntimeContext.Provider>,
+            );
+        });
+
+        expect(observedSummary).toBe('fresh digest');
+        const reopened = childStores.getChild(PROJECT_A)!;
+        expect(reopened.getState().session.map((item) => item.id)).toEqual(['ses_lead']);
+        expect(reopened.getState().session[0]?.metadata).toEqual({ summary: 'fresh digest' });
+    });
+
+    const mount = async (node: React.ReactNode) => {
+        const runtime = createRuntime();
+        await act(async () => root.render(<SyncRuntimeContext.Provider value={runtime}>{node}</SyncRuntimeContext.Provider>));
+    };
+
+    const seedEvicted = (sessions: Session[]) => {
+        const store = childStores.ensureChild(PROJECT_A, { bootstrap: false });
+        store.setState({ session: sessions, sessionTotal: sessions.length, sessionListSource: 'authoritative' });
+        flushPendingSessionWrites();
+        childStores.disposeDirectory(PROJECT_A);
+        expect(childStores.getChild(PROJECT_A)).toBeUndefined();
+    };
+
+    test('lead readers show the index record the directory store lacks and follow its metadata', async () => {
+        useGlobalSessionsStore.getState().applySnapshot(
+            [makeSession('ses_uncached', PROJECT_A, 'initial'), makeSession('ses_other', PROJECT_B, 'other')], [], 'ready',
+        );
+        childStores.ensureChild(PROJECT_A, { bootstrap: false });
+        let shown: JsonValue | undefined;
+        let otherProject: string | undefined;
+        const Probe = () => {
+            shown = useLeadSessionSelector('ses_uncached', PROJECT_A, (session) => session?.metadata?.summary);
+            otherProject = useLeadSessionSelector('ses_other', PROJECT_A, (session) => session?.id);
+            return null;
+        };
+        await mount(<Probe />);
+        expect(shown).toBe('initial');
+        expect(otherProject).toBeUndefined();
+
+        await act(async () => useGlobalSessionsStore.getState().upsertSession(makeSession('ses_uncached', PROJECT_A, 'live patched')));
+        expect(shown).toBe('live patched');
+    });
+
+    test('a session known to have moved leaves the former project, and a windowed child no list names stays', () => {
+        const child = { ...makeSession('ses_child', PROJECT_A, 'child'), parentID: 'ses_lead' };
+        const detached = { ...makeSession('ses_detached', '/outside', 'old'), parentID: 'ses_lead' };
+        seedEvicted([child, detached, makeSession('ses_lead', PROJECT_A, 'old'), makeSession('ses_moved', PROJECT_A, 'old')]);
+        useGlobalSessionsStore.getState().applySnapshot([
+            { ...detached, metadata: { summary: 'new' } },
+            makeSession('ses_lead', PROJECT_A, 'new'),
+            makeSession('ses_moved', PROJECT_B, 'new'),
+        ], [], 'ready');
+
+        const { session } = childStores.ensureChild(PROJECT_A, { bootstrap: false }).getState();
+        expect(session.map((item) => [item.id, item.metadata?.summary])).toEqual([
+            ['ses_child', 'child'], ['ses_detached', 'new'], ['ses_lead', 'new'],
+        ]);
+    });
+
+    test('an unrelated live write leaves the persisted lead open to a newer index record', async () => {
+        seedEvicted([makeSession('ses_lead', PROJECT_A, 'old'), makeSession('ses_peer', PROJECT_A, 'peer')]);
+        const store = childStores.ensureChild(PROJECT_A, { bootstrap: false });
+        let shown: JsonValue | undefined;
+        const Probe = () => {
+            shown = useLeadSessionSelector('ses_lead', PROJECT_A, (session) => session?.metadata?.summary);
+            return null;
+        };
+        await mount(<Probe />);
+        const patch = (sessionID: string, summary: string) => handleEvent(
+            PROJECT_A, { type: 'session.patched', properties: { sessionID, patch: { metadata: { summary } } } },
+            childStores, createEventRoutingIndex(), getRuntimeKey(),
+        );
+        await act(async () => patch('ses_peer', 'peer changed'));
+        expect(store.getState().sessionListSource).toBe('live');
+        expect(shown).toBe('old');
+
+        await act(async () => useGlobalSessionsStore.getState().applySnapshot([makeSession('ses_lead', PROJECT_A, 'new')], [], 'ready'));
+        expect(shown).toBe('new');
+
+        await act(async () => patch('ses_lead', 'live'));
+        await act(async () => useGlobalSessionsStore.getState().applySnapshot([makeSession('ses_lead', PROJECT_A, 'index')], [], 'ready'));
+        expect(shown).toBe('live');
+    });
+
+    const leadMetadata = (questions: number) => ({
+        openchamber: { lead: { at: 1, digest: {
+            questions: Array.from({ length: questions }, (_, index) => ({ id: `q${index}`, title: `Question ${index}`, at: 1 })),
+            news: [], suggestions: [], updatedAt: questions,
+        } } },
+    });
+
+    const metadataEvents = [
+        ['tagged WebSocket', {
+            type: 'openchamber:session-metadata', properties: { sessionID: 'ses_lead', metadata: leadMetadata(2) },
+        }],
+        ['native SSE', {
+            id: 'evt_1', created: 20, location: { directory: PROJECT_A }, type: 'session.metadata.updated',
+            durable: { aggregateID: 'ses_lead', seq: 1, version: 1 }, data: { sessionID: 'ses_lead', metadata: leadMetadata(2) },
+        }],
+    ] as const;
+
+    for (const [name, payload] of metadataEvents) test(`returning to the project shows a digest whose ${name} event no store could apply`, async () => {
+        const lead = (questions: number): Session => ({ ...makeSession('ses_lead', PROJECT_A, ''), metadata: leadMetadata(questions) });
+        seedEvicted([lead(1)]);
+        const classified = classifyStreamPayload(payload, PROJECT_A);
+        const events = classified.kind === 'events' ? classified.events : [];
+        expect(events.map(({ directory, event }) => [directory, event.type])).toEqual([[PROJECT_A, 'session.patched']]);
+        for (const { directory, event } of events) handleEvent(directory, event, childStores, createEventRoutingIndex(), getRuntimeKey());
+        expect(childStores.getChild(PROJECT_A)).toBeUndefined();
+        expect(useGlobalSessionsStore.getState().entityById.size).toBe(0);
+
+        const unscoped = spyOn(opencodeClient, 'getSessionUnscoped').mockRejectedValue(new Error('not found'));
+        let answer: (session: Session) => void = () => undefined;
+        const getSession = spyOn(opencodeClient, 'getSession').mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+        const refresh: Refresh = (sessionID, directory = PROJECT_A) => (
+            refreshSessionRecord({ childStores, sessionID, directory, runtimeKey: getRuntimeKey() })
+        );
+        const Column = () => {
+            useSessionRecordRefresh({ sessionID: 'ses_lead', directory: PROJECT_A, ownsRecordRefresh: true, hasRenderableSnapshot: true }, refresh);
+            return <LeadDigestRow sessionId="ses_lead" directory={PROJECT_A} />;
+        };
+        try {
+            await mount(<I18nProvider><Column /></I18nProvider>);
+            const waiting = () => document.querySelector('[data-lead-digest] [aria-hidden="true"]')?.textContent;
+            expect(waiting()).toBe('1');
+            expect(getSession).toHaveBeenCalledTimes(1);
+            await act(async () => answer(lead(2)));
+            expect(waiting()).toBe('2');
+        } finally {
+            getSession.mockRestore();
+            unscoped.mockRestore();
+        }
     });
 });

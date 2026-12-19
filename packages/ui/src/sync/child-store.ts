@@ -3,6 +3,7 @@ import type { DirState, State } from "./types"
 import { INITIAL_STATE, MAX_DIR_STORES, DIR_IDLE_TTL_MS, EVICTION_GRACE_MS } from "./types"
 import { pickDirectoriesToEvict, canDisposeDirectory, hasPendingBlockingRequests } from "./eviction"
 import { forgetDirCache, readDirCache, persistVcs, persistProjectMeta, persistIcon, persistSessions } from "./persist-cache"
+import type { SeedSessions } from "./session-records"
 import { normalizePath } from "@/lib/pathNormalization"
 import { startSessionLoadPerformanceEvent } from "./session-load-performance"
 import { countSyncPerformance } from "./performance-diagnostics"
@@ -297,10 +298,9 @@ function ownsAnySession(state: State, sessionIDs: ReadonlySet<string>): boolean 
   return Object.keys(state.session_status ?? {}).some((sessionID) => sessionIDs.has(sessionID))
 }
 
-function createDirectoryStore(directory: string, seedSessions: boolean): StoreApi<DirectoryStore> {
+function createDirectoryStore(directory: string, seedSessions: SeedSessions = (sessions) => sessions): StoreApi<DirectoryStore> {
   const cached = readDirCache(directory)
-
-  const cachedSessions = (seedSessions ? cached.sessions : undefined) ?? INITIAL_STATE.session
+  const cachedSessions = cached.sessions ? seedSessions(cached.sessions, directory) : INITIAL_STATE.session
 
   const store = create<DirectoryStore>()((set) => ({
     ...INITIAL_STATE,
@@ -349,7 +349,7 @@ export class ChildStoreManager {
 
   private onBootstrap?: (context: DirectoryBootstrapContext) => Promise<void> | void
   private onDispose?: (directory: string) => void
-  private readonly seedsSessions?: (directory: string) => boolean
+  private readonly seedSessions?: SeedSessions
   private isBooting?: (directory: string) => boolean
   private isLoadingSessions?: (directory: string) => boolean
   private isCurrentScope?: () => boolean
@@ -361,8 +361,8 @@ export class ChildStoreManager {
   private manualBootstrapDemandRevision = 0
   private disposed = false
 
-  constructor(options: { seedsSessions?: (directory: string) => boolean } = {}) {
-    this.seedsSessions = options.seedsSessions
+  constructor(options: { seedSessions?: SeedSessions } = {}) {
+    this.seedSessions = options.seedSessions
   }
 
   private notifyRegistrySubscribers() {
@@ -470,7 +470,7 @@ export class ChildStoreManager {
 
     let store = this.children.get(normalizedDirectory)
     if (!store) {
-      store = createDirectoryStore(normalizedDirectory, this.seedsSessions?.(normalizedDirectory) ?? true)
+      store = createDirectoryStore(normalizedDirectory, this.seedSessions)
       this.children.set(normalizedDirectory, store)
       this.notifyRegistrySubscribers()
     }
