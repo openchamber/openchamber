@@ -226,7 +226,7 @@ A guest answers a slash command only from a live frame. The composer uses the ra
 
 ### Why the host captures the microphone
 
-A guest frame has an opaque origin, so the browser refuses it `getUserMedia`. The host asks under its own origin and hands the frame mono samples at the rate the frame's audio graph runs at, with echo cancellation and noise suppression on because an extension usually wants a live microphone for a call. Captures are counted per guest, because a guest can listen from more than one frame and the rail marks which extension is listening rather than that the app is.
+A guest frame has an opaque origin, so the browser refuses it `getUserMedia`. The host asks under its own origin and hands the frame mono samples at the rate the frame's audio graph runs at, with echo cancellation and noise suppression on because an extension usually wants a live microphone for a call. The exception is an Android phone that records only silence that way (`lib/dictation/DOCUMENTATION.md`). Captures are counted per guest, because a guest can listen from more than one frame and the rail marks which extension is listening rather than that the app is.
 
 The `ScriptProcessor` only runs while it is connected to the destination, so a muted gain stays in the graph to keep the microphone out of the speakers. A context without the user's gesture stays suspended and its `resume()` may never settle, so the start races it against two seconds and then reports that the microphone must be opened from a click.
 
