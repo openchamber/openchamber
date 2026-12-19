@@ -67,6 +67,10 @@ export class DictationStreamSender {
         return this.segments.length > 0;
     }
 
+    recordedSegments(): readonly string[] {
+        return this.segments.slice();
+    }
+
     clearAll(): void {
         this.cancel();
         this.segments = [];

@@ -29,20 +29,29 @@ export function createPublications(journal: LeadJournal, client: (directory: str
   directoryOf: (id: string) => Promise<string | null>, update: LeadActionDependencies['updateMetadata']) {
   const owners = journal.publications;
   const stop = new AbortController();
+  const running = new Set<string>();
+  const again = new Set<string>();
   const settle = async (owner: string) => {
     const db = journal.database();
     const pending = request.array().parse(db.all('SELECT * FROM lead_publications WHERE owner=?', [owner]));
     const directory = await directoryOf(owner);
     if (!directory || stop.signal.aborted) return;
+    const remaining = new Set(pending.map(item => item.anchor));
+    const targets = new Map<string, string | null | undefined>();
+    const turn: z.infer<typeof record>[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await client(directory).message.list({ sessionID: owner, limit: 100, ...(cursor ? { cursor } : { order: 'desc' }) }, { signal: stop.signal });
+      for (const message of record.array().parse(page.data)) {
+        if (remaining.delete(message.id)) targets.set(message.id, publicationTarget([...turn, message], message.id));
+        if (!remaining.size) break;
+        if (message.type === 'idle') turn.length = 0;
+        if (turn.length < 3 && message.type !== 'system' && message.type !== 'skill') turn.push(message);
+      }
+      cursor = page.cursor?.next ?? undefined;
+    } while (cursor && remaining.size);
     for (const { anchor, mark } of pending) {
-      const messages: z.infer<typeof record>[] = [];
-      let cursor: string | undefined;
-      do {
-        const page = await client(directory).message.list({ sessionID: owner, limit: 100, ...(cursor ? { cursor } : { order: 'desc' }) }, { signal: stop.signal });
-        messages.push(...record.array().parse(page.data));
-        cursor = page.cursor?.next ?? undefined;
-      } while (cursor && !messages.some(message => message.id === anchor));
-      const id = publicationTarget(messages, anchor);
+      const id = targets.has(anchor) ? targets.get(anchor) : null;
       if (id === undefined || stop.signal.aborted) continue;
       if (id) await update(owner, current => readLead(current)?.at === mark
         ? { openchamber: { leadPublished: { [id]: true } } } : null, directory);
@@ -52,8 +61,14 @@ export function createPublications(journal: LeadJournal, client: (directory: str
     if (!stop.signal.aborted && !db.get('SELECT 1 FROM lead_publications WHERE owner=?', [owner])) owners.delete(owner);
   };
   const idle = (owner: string) => {
-    if (owners.has(owner)) void settle(owner).catch(() => {
+    if (!owners.has(owner)) return;
+    if (running.has(owner)) { again.add(owner); return; }
+    running.add(owner);
+    void settle(owner).catch(() => {
       if (!stop.signal.aborted) console.warn('[session-lead] Could not reconcile a pending publication');
+    }).finally(() => {
+      running.delete(owner);
+      if (again.delete(owner) && !stop.signal.aborted) idle(owner);
     });
   };
   const recover = () => {

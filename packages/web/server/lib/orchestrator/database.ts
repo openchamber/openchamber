@@ -72,31 +72,42 @@ export function openOrchestrator(directory: string) {
     db.exec('PRAGMA journal_mode=WAL');
     const initialized = () => {
       const version = db.get('PRAGMA user_version')?.user_version;
-      if (version === 0 || version === 1 || version === 2 || version === 3 || version === 4) return false;
-      if (version === 5 || version === 6) return false;
-      if (version !== 7) throw new Error('Unsupported openchamber.sqlite version');
+      if (Number.isInteger(version) && Number(version) >= 0 && Number(version) < 8) return false;
+      if (version !== 8) throw new Error('Unsupported openchamber.sqlite version');
       return true;
     };
     if (!initialized()) db.transaction(() => {
       if (initialized()) return;
-      if (db.get('PRAGMA user_version')?.user_version === 0) migrate(db, directory, open);
-      if (db.get('PRAGMA user_version')?.user_version === 1) db.exec(directionSchema);
-      const version = db.get('PRAGMA user_version')?.user_version;
-      if (version !== 4 && version !== 5 && version !== 6) {
-        if (version !== 3) db.exec('CREATE TABLE lead_objectives(owner TEXT PRIMARY KEY,brief TEXT NOT NULL)');
-        db.exec('ALTER TABLE lead_strategy ADD COLUMN windowStart INTEGER');
-      }
-      if (version !== 5 && version !== 6) db.exec('ALTER TABLE lead_summaries ADD COLUMN basis TEXT');
-      if (version !== 6) db.exec('CREATE TABLE lead_publications(owner TEXT NOT NULL, anchor TEXT NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY(owner,anchor))');
-      db.exec(`CREATE TABLE lead_assignments(owner TEXT NOT NULL,id TEXT NOT NULL,member TEXT NOT NULL,
-        direction TEXT, sent INTEGER NOT NULL, superseded INTEGER, PRIMARY KEY(owner,id))`);
-      db.exec('CREATE INDEX lead_assignment_member ON lead_assignments(member) WHERE superseded IS NULL');
-      db.exec('ALTER TABLE lead_workers ADD COLUMN born INTEGER');
-      db.exec('PRAGMA user_version=7');
+      if (db.get('PRAGMA user_version')?.user_version !== 7) upgradeToSeven(db, directory, open);
+      db.exec(`CREATE INDEX lead_measurements ON lead_facts(owner,json_extract(body,'$.assignment.ended'),sequence)
+        WHERE json_extract(body,'$.assignment') IS NOT NULL;
+        CREATE INDEX lead_worker_member ON lead_workers(member);
+        CREATE TABLE pool_schedule(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, plan TEXT NOT NULL, queue TEXT NOT NULL);
+        CREATE TABLE lead_pool_rows(owner TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(owner,id));
+        INSERT INTO lead_pool_rows SELECT owner,json_extract(j.value,'$.poolId'),j.value
+          FROM lead_pool_snapshots,json_each(lead_pool_snapshots.body) j ORDER BY j.key DESC;
+        DROP TABLE lead_pool_snapshots;
+        PRAGMA user_version=8`);
     });
     return db;
   } catch (error) {
     db.close();
     throw error;
   }
+}
+
+function upgradeToSeven(db: SqliteConnection, directory: string, open: SqliteOpener) {
+  if (db.get('PRAGMA user_version')?.user_version === 0) migrate(db, directory, open);
+  if (db.get('PRAGMA user_version')?.user_version === 1) db.exec(directionSchema);
+  const version = db.get('PRAGMA user_version')?.user_version;
+  if (version !== 4 && version !== 5 && version !== 6) {
+    if (version !== 3) db.exec('CREATE TABLE lead_objectives(owner TEXT PRIMARY KEY,brief TEXT NOT NULL)');
+    db.exec('ALTER TABLE lead_strategy ADD COLUMN windowStart INTEGER');
+  }
+  if (version !== 5 && version !== 6) db.exec('ALTER TABLE lead_summaries ADD COLUMN basis TEXT');
+  if (version !== 6) db.exec('CREATE TABLE lead_publications(owner TEXT NOT NULL, anchor TEXT NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY(owner,anchor))');
+  db.exec(`CREATE TABLE lead_assignments(owner TEXT NOT NULL,id TEXT NOT NULL,member TEXT NOT NULL,
+    direction TEXT, sent INTEGER NOT NULL, superseded INTEGER, PRIMARY KEY(owner,id))`);
+  db.exec('CREATE INDEX lead_assignment_member ON lead_assignments(member) WHERE superseded IS NULL');
+  db.exec('ALTER TABLE lead_workers ADD COLUMN born INTEGER');
 }

@@ -50,6 +50,8 @@ export class HeightMotion {
     private startedAt = 0;
     private landing = false;
     private done = false;
+    private lastFeather = -1;
+    private lastHeight = Number.NaN;
     private cancelFrame: (() => void) | null = null;
 
     constructor(options: HeightMotionOptions) {
@@ -60,9 +62,12 @@ export class HeightMotion {
         this.state = { value: options.from ?? 0, velocity: 0 };
         this.task = { read: (time) => this.read(time), write: () => this.write() };
         const { style } = options.element;
-        if (options.from !== null) style.height = `${options.from}px`;
+        if (options.from !== null) {
+            this.lastHeight = options.from;
+            style.height = `${options.from}px`;
+        }
         style.overflow = 'clip';
-        setFeather(options.element, FEATHER_PX);
+        this.applyFeather(FEATHER_PX);
         options.element.setAttribute(MOVING_ATTRIBUTE, '');
         this.schedule();
     }
@@ -152,21 +157,33 @@ export class HeightMotion {
         return travel >= 1 && travel <= MAX_VISIBLE_TRAVEL_PX;
     }
 
+    private applyFeather(size: number): void {
+        const px = size >= 0.5 ? Math.round(size) : 0;
+        if (px === this.lastFeather) return;
+        this.lastFeather = px;
+        setFeather(this.options.element, px);
+    }
+
     private write(): void {
         if (this.done) return;
         if (this.landing) {
             this.land();
             return;
         }
-        this.options.element.style.height = `${Math.max(0, this.state.value)}px`;
-        setFeather(this.options.element, this.opening ? Math.min(FEATHER_PX, Math.max(0, this.target - this.state.value)) : FEATHER_PX);
+        const height = Math.max(0, this.state.value);
+        if (Number.isNaN(this.lastHeight) || Math.abs(height - this.lastHeight) >= 0.25) {
+            this.lastHeight = height;
+            this.options.element.style.height = `${height}px`;
+        }
+        const maxFeather = this.opening ? Math.min(FEATHER_PX, this.target * 0.45) : FEATHER_PX;
+        this.applyFeather(this.opening ? Math.min(maxFeather, Math.max(0, this.target - this.state.value)) : FEATHER_PX);
         this.schedule();
     }
 
     private land(): void {
         this.done = true;
         const { element } = this.options;
-        setFeather(element, 0);
+        this.applyFeather(0);
         element.removeAttribute(MOVING_ATTRIBUTE);
         if (this.opening) {
             element.style.height = '';

@@ -209,7 +209,9 @@ the user can want independently:
   default: enabled only while `agentWorkflowToolEnabled` is `true`, and the
   workflow runtime refuses every action while it is not. How to write a script is the `script`
   input's description, read while the agent writes one, for the same reason
-  render's page rules sit on `html`.
+  render's page rules sit on `html`. With `roundPlan` or `workflow.advance`,
+  the managed callback takes the calling session ID and resolves its directory
+  itself. A context override cannot redirect a round to another owner.
 - `openchamber_workflow_answer` — `workflow.answer`, how a workflow agent
   asked for a schema answer hands it over. The `answer` input is a JSON object
   rather than JSON text in a string: as text, models escaped JSON inside JSON
@@ -235,10 +237,10 @@ the user can want independently:
   session created with `ownWork` or handed to a lead allows it
   (`OPERATOR_CHILD_RULES`), so no other session carries its declaration.
   A subagent of such a session copies that allow rule with its parent's
-  permissions until the lead runtime strips it, so the plugin's `context`
-  hook (`REPORT_SUBAGENT_HOOK`, and the bridge's gate for an external
-  OpenCode) also removes the tool from any session with a `parentID`: a
-  subagent reports to the session that started it.
+  permissions until the lead runtime strips it, so each plugin's `context`,
+  `compaction` and `generate` hooks (`REPORT_SUBAGENT_HOOK`, and the bridge's
+  gate for an external OpenCode) also remove the tool from any session with a
+  `parentID`: a subagent reports to the session that started it.
   Direct, never behind Code Mode: the session's standing note names it, and
   one call at the end of every turn should not take a script to write. The
   callback takes the session OpenCode reported, never a payload field, so one
@@ -268,13 +270,15 @@ both settings are `false`.
   models this cut the first request of a session by about 30% with the same or
   better use of the tools, and one provider's tool-call streaming stalled on
   their direct schemas. `openchamber_render`, `openchamber_secret`,
-  `openchamber_image`, `openchamber_workflow` and
-  `openchamber_workflow_answer` stay direct (`codemode: false`): the chat
-  draws a page, a secret card, images or a run card from the tool's own call,
-  and inside an `execute` script that call is only an entry in `execute`'s
-  list. `openchamber_report` is direct for the reason in its entry above.
+  `openchamber_image` and `openchamber_workflow` use Code Mode on hosts with
+  nested chat cards (`card-tools.ts`). Other hosts keep direct calls. A
+  script without a visible row, including a background check, is refused
+  before the callback. Only the host can mark a call as visible. The result
+  adds saved image paths or the proposed run ID to the row; no secret value
+  or command output goes into card metadata. `openchamber_workflow_answer`
+  and `openchamber_report` stay direct for the reasons in their entries above.
 - Behind Code Mode each tool also registers a namespace of its own name with
-  a one-line description (`CODE_MODE_CATALOG_LINES`). The catalog always
+  a one-line description (`toolNamespaces`). The catalog always
   lists namespaces with their descriptions but tools only within a small
   budget, and with large MCP servers connected ours showed as bare rows such
   as `openchamber_web (1 tool, none shown)`; agents asked to open a page in the
@@ -515,7 +519,7 @@ OpenCode's Plan mode reminder names `~/.opencode/plan` as the only place for
 plan files, and the Project knowledge panel does not read it. An agent asked to
 save a plan followed the reminder with its file tools and never opened the
 knowledge tool's description (#7465). So the destination sits in the tool's
-`CODE_MODE_CATALOG_LINES` entry, in view before a tool is chosen and shared by
+`toolNamespaces` catalog entry, in view before a tool is chosen and shared by
 the managed plugin and the bridge for an external OpenCode. The description
 repeats it for an agent without `execute`, which sees no catalog. The catalog
 alone was not enough: the reminder says "write them only in", and
@@ -709,8 +713,9 @@ own rules. The managed rules deny the workflow answer tool and the report tool
 globally, while a workflow agent's session allows the first and a session
 another agent runs allows the second. A tool left visible to every session
 costs its schema on every request and gets called where the server refuses it.
-An external OpenCode has no managed config, so the bridge plugin's `context`
-hook removes both from a request unless the session's rules allow them
+An external OpenCode has no managed config, so the bridge plugin's `context`,
+`compaction` and `generate` hooks remove both from a request unless the
+session's rules allow them
 (`external-plugin-fragment.ts`). Both plugins also remove the report tool from
 a session with a `parentID`, because OpenCode copies a parent's rules into a
 subagent and the allow rule would otherwise reach it.

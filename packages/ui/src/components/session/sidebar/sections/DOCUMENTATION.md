@@ -144,6 +144,24 @@ with its named pin lists. How the rows are drawn stays with the row model
   the built-in ones through the show toggles they always had
   (`sidebarShowChatsSection`, `sidebarShowPinnedSection`, `sidebarShowWorkSection`),
   which older clients still read. Projects is always shown.
+- Starting a chat while Chats is hidden shows the section, since the chat would
+  otherwise be listed nowhere, and from then on the section follows the chats
+  (`chatsSectionFollowsChats`, the runtime key it was set on, stored on the
+  device): `sync/chats-section-visibility.ts` hides it when the last top-level
+  chat leaves the loaded list (deleted, archived, moved into a project, here or
+  on another device) and shows it when one comes back: an undone archive, or
+  any new chat, since a chat must never be listed nowhere. Subsessions do not count, since a deleted chat's subsessions stay in
+  the list until the server's events remove them. Any other change to the
+  section's visibility, by hand on this device or arriving from another one
+  through settings, ends the following, so a choice the user made is never
+  undone; another server never follows a choice made on this one. Following
+  resumes when the app comes back to its server: the first settings read after
+  a server switch rewrites the section with that server's saved value, which
+  is no one's toggle, so changes until that read lands do not end following.
+- It reacts to a chat leaving or joining the list, never to a list without
+  chats: a list still loading, a new chat that has not arrived yet, or a chats
+  folder the client does not know yet would all read as no chats. It subscribes
+  only while following, so a sidebar that was never hidden pays nothing.
 - Each page of Pages has its own switch and drag order in the manager's page
   list, opened from the Pages row's edit button as a custom section opens its
   editor. The order (`sidebarPageOrder`) and the hidden pages

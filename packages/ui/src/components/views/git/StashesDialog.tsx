@@ -6,12 +6,14 @@ import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
+import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { GitStashEntry } from '@/lib/api/types';
 import type { GitStashHashActions } from '@/lib/api/gitStash';
 import { applyGitStash, countGitStashFiles, dropGitStash, listGitStashes, popGitStash, stashGitChanges } from '@/lib/gitApi';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { captureGitActionRuntime, type InVisit } from './gitActionRuntime';
 
 interface StashesDialogProps {
   open: boolean;
@@ -38,6 +40,7 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
   onChanged,
 }) => {
   const { t } = useI18n();
+  const { git } = useRuntimeAPIs();
   const [stashes, setStashes] = React.useState<GitStashEntry[]>([]);
   const [hashActions, setHashActions] = React.useState<GitStashHashActions>({ available: true });
   const [isLoading, setIsLoading] = React.useState(false);
@@ -46,11 +49,11 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
   const [operation, setOperation] = React.useState<StashOperation>(null);
   const [fileCounts, setFileCounts] = React.useState<Record<string, number>>({});
 
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (inVisit: InVisit = (step) => step) => {
     if (!directory) return;
     setIsLoading(true);
     try {
-      const result = await listGitStashes(directory);
+      const result = await inVisit(listGitStashes(directory));
       setStashes(result.stashes);
       setHashActions(result.hashActions ?? { available: true });
       setFileCounts({});
@@ -82,23 +85,24 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
     [query, stashes],
   );
 
-  const refreshAfterChange = React.useCallback(async (change?: { affectsIndex?: boolean }) => {
-    await load();
+  const refreshAfterChange = React.useCallback(async (change?: { affectsIndex?: boolean }, inVisit?: InVisit) => {
+    await load(inVisit);
     await onChanged?.(change);
   }, [load, onChanged]);
 
   const handleCreate = async () => {
     if (!directory || operation) return;
     setOperation('create');
+    const { inVisit } = captureGitActionRuntime(directory, git);
     try {
-      const result = await stashGitChanges(directory, { message: message.trim() || undefined });
+      const result = await inVisit(stashGitChanges(directory, { message: message.trim() || undefined }));
       if (result.created) {
         toast.success(t('gitView.stashes.toast.created'));
         setMessage('');
       } else {
         toast.info(t('gitView.stashes.toast.noChanges'));
       }
-      await refreshAfterChange({ affectsIndex: Boolean(result.created && hasStagedChanges) });
+      await refreshAfterChange({ affectsIndex: Boolean(result.created && hasStagedChanges) }, inVisit);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('gitView.stashes.toast.createFailed'));
     } finally {
@@ -111,17 +115,18 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
     if (kind !== 'apply' && !hashActions.available) return;
     if (kind === 'drop' && !window.confirm(t('gitView.stashes.confirm.drop', { name: stash.message || t('gitView.stashes.untitled') }))) return;
     setOperation(`${kind}:${stash.ref}`);
+    const { inVisit } = captureGitActionRuntime(directory, git);
     try {
-      if (kind === 'apply') await applyGitStash(directory, { ref: stash.hash });
-      if (kind === 'pop') await popGitStash(directory, { ref: stash.hash });
-      if (kind === 'drop') await dropGitStash(directory, { ref: stash.hash });
+      if (kind === 'apply') await inVisit(applyGitStash(directory, { ref: stash.hash }));
+      if (kind === 'pop') await inVisit(popGitStash(directory, { ref: stash.hash }));
+      if (kind === 'drop') await inVisit(dropGitStash(directory, { ref: stash.hash }));
       const successKey = kind === 'apply' ? 'gitView.stashes.toast.applySuccess' : kind === 'pop' ? 'gitView.stashes.toast.popSuccess' : 'gitView.stashes.toast.dropSuccess';
       toast.success(t(successKey));
-      await refreshAfterChange({ affectsIndex: kind !== 'drop' });
+      await refreshAfterChange({ affectsIndex: kind !== 'drop' }, inVisit);
     } catch (error) {
       const failedKey = kind === 'apply' ? 'gitView.stashes.toast.applyFailed' : kind === 'pop' ? 'gitView.stashes.toast.popFailed' : 'gitView.stashes.toast.dropFailed';
       toast.error(error instanceof Error ? error.message : t(failedKey));
-      await refreshAfterChange({ affectsIndex: kind !== 'drop' });
+      await refreshAfterChange({ affectsIndex: kind !== 'drop' }, inVisit);
     } finally {
       setOperation(null);
     }

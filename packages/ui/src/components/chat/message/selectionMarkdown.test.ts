@@ -79,6 +79,28 @@ const selectionNodesToMarkdown = (nodes: TestNode[], plainText: string): string 
 };
 
 describe('rangeToMarkdown', () => {
+  test('quotes only the selected lines inside a rendered diff', () => {
+    const card = document.createElement('div');
+    card.dataset.streamdown = 'code-block';
+    card.innerHTML = '<div data-streamdown="code-block-body" data-language="diff"><diffs-container></diffs-container></div>';
+    const body = card.firstElementChild!;
+    const shadow = body.firstElementChild!.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<div>  selected line</div><div>\tsecond line</div><div>unselected line</div>';
+
+    const shadowRange = document.createRange();
+    shadowRange.setStart(shadow.firstChild!, 0);
+    shadowRange.setEnd(shadow.childNodes[1]!, 1);
+    const outerRange = document.createRange();
+    outerRange.setStart(body, 0);
+    outerRange.collapse(true);
+
+    const selectedText = multiline('  selected line', '\tsecond line');
+    const expected = multiline('```diff', selectedText, '```');
+    expect(rangeToMarkdown(outerRange, selectedText, shadowRange)).toBe(expected);
+    expect(rangeToMarkdown(shadowRange, selectedText)).toBe(expected);
+    expect(rangeToMarkdown(outerRange, selectedText)).toBe(expected);
+  });
+
   test('serializes a complete code block without its header', () => {
     expect(selectionNodesToMarkdown([codeWrapper(['range.cloneContents()', 'next()'])], '')).toBe(multiline(
       '```ts',

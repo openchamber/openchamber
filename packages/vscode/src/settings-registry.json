@@ -310,6 +310,9 @@
     "sttProvider": {
       "scope": "instance"
     },
+    "sttOpencodeModel": {
+      "scope": "instance"
+    },
     "sttServerUrl": {
       "scope": "instance"
     },
@@ -514,6 +517,9 @@
       "scope": "profile"
     },
     "showToolFileIcons": {
+      "scope": "profile"
+    },
+    "mcpSwitchRuntimeOnly": {
       "scope": "profile"
     },
     "codeBlockLineWrap": {
@@ -1297,6 +1303,13 @@
       ]
     },
     "desktopWindowState": {
+      "scope": "instance",
+      "owner": "desktop-shell",
+      "surfaces": [
+        "desktop"
+      ]
+    },
+    "desktopWindowTransparency": {
       "scope": "instance",
       "owner": "desktop-shell",
       "surfaces": [

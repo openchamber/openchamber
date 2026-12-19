@@ -108,6 +108,11 @@ export function handleEvent(
 
   if (isControlStreamOnlyEvent(payload)) return
 
+  if (payload.type === "session.images.changed") {
+    if (expectedRuntimeKey === getRuntimeKey()) sessionEvents.imagesChanged(payload.properties.sessionID)
+    return
+  }
+
   if (payload.type === "filesystem.changed") {
     if (expectedRuntimeKey !== getRuntimeKey()) return
     notifyWatchedFileChanged(payload.properties.file)

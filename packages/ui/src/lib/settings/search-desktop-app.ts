@@ -1,7 +1,21 @@
 import { isDesktopServerServiceActive } from '@/lib/desktopServerService';
+import { canSetWindowTransparency } from '@/lib/windowTransparency';
 import type { SettingsSearchItem } from './search';
 
 export const DESKTOP_APP_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
+  {
+    id: 'appearance.window',
+    page: 'appearance',
+    titleKey: 'settings.openchamber.visual.section.window',
+    isAvailable: (ctx) => ctx.isDesktop && canSetWindowTransparency(),
+  },
+  {
+    id: 'appearance.window-transparency',
+    page: 'appearance',
+    titleKey: 'settings.openchamber.visual.field.windowTransparency',
+    keywords: ['glass', 'blur', 'acrylic', 'vibrancy', 'opaque', 'sidebar'],
+    isAvailable: (ctx) => ctx.isDesktop && canSetWindowTransparency(),
+  },
   {
     id: 'general.desktop-server',
     page: 'general',

@@ -17,4 +17,6 @@
     <string name="enrolment_push_body">Dodać %1$s do Twojego konta?</string>
     <string name="page_push_title">Nowa strona</string>
     <string name="page_push_body">%1$s wysyła Ci stronę</string>
+    <string name="voice_conversation">Rozmowa głosowa</string>
+    <string name="voice_end">Zakończ rozmowę</string>
 </resources>

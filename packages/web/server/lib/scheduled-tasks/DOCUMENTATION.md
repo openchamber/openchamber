@@ -763,6 +763,8 @@ project write lock on every `syncProject` when the project path is known:
   name matches a JSON task (no `loopFile`) takes that task over instead: its
   schedule/execution/enabled are overwritten from the file while the task's
   `id` and runtime `state` are preserved (markdown wins on conflict).
+  A synced task marked `takenOver` is left alone and the loop gets its own row
+  (`../projects/DOCUMENTATION.md`).
 - **UI-only fields survive adoption.** Execution fields the file format does
   not define (`goalEnabled`, `goalTokenBudget`, `permissionAutoAccept`,
   `variant`) are preserved from the task when a loop adopts it; only fields the
@@ -799,6 +801,19 @@ project write lock on every `syncProject` when the project path is known:
   enable a paused project-scope loop: the approval is the user's decision in
   Scheduled tasks, never an agent's or a script's. Disabling works for every
   loop.
+- **Paired hub.** A hub's `schedule.toggle` reaches `setEnabled` with
+  `fromHub`. Then it also refuses (409, `approve_on_machine`) to enable a
+  personal loop that account sync holds (`.account-sync/<file>` is not
+  `approved`), because enabling it writes that approval and lets its `check`
+  run. Every refusal to enable runs again inside the loop file's write lock,
+  which account sync's import also takes: a sync or a checkout can replace the
+  file between the first check and the write. The model check runs before the
+  lock, so nothing awaits between that recheck and the approval write: another
+  server on the same home takes over a lock older than a minute. Under the
+  lock the file must still match what the model check read, or the enable is
+  refused (409) and nothing is written. This server advertises
+  `node.schedule-approval.v1` so a hub knows it refuses; a hub sends no enable
+  to a machine without it (`../nodes/DOCUMENTATION.md`, *Delegation*).
 - **Loop-file mutations.** The loop file remains authoritative. The scheduled-
   tasks UI opens it in the built-in file editor, updates its `enabled`
   frontmatter through the loop-file endpoint, and deletes the file through the

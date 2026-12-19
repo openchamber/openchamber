@@ -175,6 +175,13 @@ back to the draft's `new-skill` in User when a list read landed mid-form.
 
 ## Providers
 
+New custom providers default to Automatic on OpenCode 2.6 and later. The
+selected machine supplies the version. Existing entries without `discovery`
+stay Manual, including the one-shot Find models flow. Automatic reads only
+stored model overrides into the editor: copying the live list into config
+would keep removed gateway models forever. The built-in Bifrost, Kong,
+LiteLLM and Portkey IDs have their own discovery plugins.
+
 Source-control cards whose descriptor carries `auth.login` show its service-owned sign-in hint when that instance has no account. With no PAT method, the instance renders its signed-in user without token, add-account or CLI-switch controls. The service owns sign-in outside the app. Opening that card rechecks status; a failed read keeps the auth store's prior account metadata and reports an error, while only a successful empty result removes the displayed login. The same card is used by the web, desktop and mobile Integrations pages.
 
 `providers/` is not an autosave page. Connecting a provider is an action, not a
@@ -498,6 +505,20 @@ the list again on every visit and after every credential write, a read
 started earlier never replaces a later one, and a snapshot from another
 runtime is ignored.
 
+### Why the model row keeps two IDs
+
+The picker uses the `models` map key. Several keys can route to the same
+provider `modelID`, so only the key must be unique. The row shows the key as
+Model ID and keeps a different `modelID` in form state without a field for it
+(a maintainer decision), so renaming the key leaves the mapping alone. An entry
+whose two IDs match has no separate mapping: editing its Model ID changes both,
+which is how a user corrects the ID sent to the provider. A save names the old
+key in `renamedFrom`, so the server moves the stored fields the form does not
+show. The config is written before the API key, so once that write succeeds the
+open form takes the written keys as the saved ones: repeating the old
+`renamedFrom` after a failed key write could read a new model that took the
+freed key.
+
 ### Why an edit keeps the stored provider adapter
 
 Two adapters can implement the same API protocol and still load through different OpenCode paths. Replacing a bundled adapter with the form's AI SDK default during an unrelated edit changes the provider the user configured.
@@ -794,6 +815,12 @@ Invariants:
   line under the address names that provider by its descriptor's label.
 - An instance's async work is dropped when the runtime switches mid-flight
   (`captureRuntime`), so a late answer never writes into the next server's state.
+- A status read that got no answer (`unreachable`, `temporarily-unavailable`)
+  shows the error with Retry in the open block and never reads as "Not
+  connected" in the card header. Such an answer names no accounts, so the last
+  known ones stay listed for display; `connected` is false until a read succeeds.
+  After an activation the server has already saved the selection, so `setStatus`
+  takes the activated account id and moves the `current` mark to it.
 - The github.com device flow (`openchamber/GitHubComAccountSection.tsx`) shows
   only for a descriptor whose `instances.legacyFlow.kind` is
   `github-com-device`; the instance list under it, titled "Other instances",
@@ -1227,6 +1254,8 @@ that deletes the tunnels the page never read.
 - Retention fields remain editable with automatic cleanup off because manual cleanup uses them too. The In work block never includes archived sessions.
 - Message-search status reads continue beyond an initially settled answer after a switch because the debounced save can start indexing later.
 - Voice keys stay on the server. Dictation cleanup starts off because it sends text to the small-model provider, and without that model the server retains the transcription. Voice pickers share install state and list installed models plus the default; dictation displays the server's choice when no saved model is available.
+- The local voice picker searches the full speaker bank and saves model and speaker IDs. Reopening settings preserves legacy speakers. Supertonic 3 requires accepting the linked OpenRAIL-M terms before each installation. Keep the acceptance control beside its download in Voice settings; playback never prompts for consent.
+- Voice input and Assistant voice share a single model status request. Each card opens its own provider settings and searchable model list. Mobile uses the settings header to return to the cards. Conversation speaks independently of message playback, so both pickers remain available when playback is off. Settings search and direct jumps open the matching screen before locating the control.
 - A custom speech server that lists its voices gets a voice dropdown ending in Custom…; a server without a list keeps the text field. The saved voice changes only when the user picks or types one, so a voice missing from the list shows as Custom… with its value. Typing in the field keeps it in Custom mode until a listed voice is picked, and a list that arrives while the cursor is in the field keeps the field, its text and the focus; the dropdown appears beside it. A failed read names its reason in the line reserved under the field, and a Retry that clears the line hands focus to the voice control. The list is read for a finished address only (on open, when the URL field loses focus, on Enter); whether the stored key goes along is the server's decision (`packages/web/server/lib/tts/DOCUMENTATION.md`). A list longer than 100 voices uses `LongVoicePicker`, with search and rows mounted as it scrolls; its Custom… item stays in view.
 - Usage panels show only their provider's error, so Console budgets survive a failed Go usage read. Balance-only windows omit percentage bars and used captions because they report no usage share.
 - Usage reset times follow one preference: absolute clock times by default, or the time left before the reset when the user picks it under Settings → Usage. The countdown stays on the shared minute ticker and falls back to the clock time once the reset passes.

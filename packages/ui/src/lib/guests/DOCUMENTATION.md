@@ -110,7 +110,7 @@ A build meets newer servers and broken packages. One unreadable row or one unkno
 
 ### Why the client stores categories and not HTML
 
-Frames are shown through a grant URL or a relay document, so a panel, a page, a status section and a block all arrive as package paths the host resolves with current credentials. That is what lets the relay runtime work at all: a browser-owned iframe request cannot travel through the JS tunnel client, so relay frames are read over authenticated runtime HTTP and drawn from `srcDoc`, which is also why their CSP travels as the document's first `<meta>` element and only approved origins stay reachable. The direct path keeps the grant inside the URL path so the page's own relative scripts, styles and fetches carry it and no sign-in proxy session is needed; a server that predates grants gets the short-lived guest-scoped query token instead.
+Frames are shown through a grant URL or a relay document, so a panel, a page, a status section and a block all arrive as package paths the host resolves with current credentials. That is what lets the relay runtime work at all: a browser-owned iframe request cannot travel through the JS tunnel client, so relay frames are read over authenticated runtime HTTP and drawn from `srcDoc`, which is also why their CSP travels as the document's first `<meta>` element and only approved origins stay reachable. The direct path keeps the grant inside the URL path so the page's own relative scripts, styles and fetches carry it and no sign-in proxy session is needed; a server that predates grants gets the short-lived guest-scoped query token instead. The grant request carries `inline=1`, and a server run with `OPENCHAMBER_GUEST_FRAME_INLINE=1` for a sign-in proxy with no per-path rules answers `{ inline: true }`; the app then builds the same `srcDoc` document as for relay. A frame that cannot read one of its scripts fails with the panel's error.
 
 ### Why relay documents are cached by characters as well as by count
 
@@ -205,6 +205,10 @@ An extension's issue or pull request link opens where the same link in a chat me
 ### Why `host.openCommit` reads the commit itself
 
 The guest only names a hash. The host validates it, reads the commit from the open project, selects it exactly as the Diff view's commit picker would, and opens the view in commit scope, so nothing the frame sends reaches git unchecked. When the open folder is not a git repository itself, the host looks in the selected nested repository first and then in the other repositories found below the folder, the way the Diff view does. It selects the one that holds the commit, so the Diff view shows that repository. The phone's Changes tab reads the same selection in its commit scope, once it shows that repository.
+
+### Why opening a walkthrough reads a failed repository again
+
+In a folder that is no repository, the automatic pick skips repositories whose last probe failed. When every candidate is known as failed, `open-walkthrough.ts` still picks one and reads it: the read either finds that it recovered or reports why it cannot be read, where skipping them all would only say that the folder has no repository.
 
 ### Why a command or resolve mounts a hidden frame
 

@@ -1,6 +1,6 @@
 
 import { create } from "zustand"
-import { clearDesktopSessionNotifications } from "@/lib/desktop"
+import { clearDesktopSessionNotifications } from "@/lib/macDesktop"
 import { clearNativeSessionNotifications, nativeSessionBannersAvailable } from "@/lib/nativeNotifications"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { getKnownSessionIds, getSessionFamilyIds, getUnreadSessionIds, markSessionsUnreadSeen, markSessionUnreadSeen } from "./session-unread"

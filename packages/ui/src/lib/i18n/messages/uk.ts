@@ -45,6 +45,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -294,6 +295,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.uk,
   ...consoleBudgetsI18n.uk,
   ...imageToolI18n.uk,
+  ...openCodeVoiceI18n.uk,
   ...sharePagesI18n.uk,
   ...receivedPagesI18n.uk,
   ...accountPagesI18n.uk,
@@ -1094,6 +1096,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.sessionDialogs.worktree.pathUnavailable": "Шлях worktree недоступний.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedWarning": "Незакомічені зміни буде скасовано.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning": "Не вдалося перевірити незакомічені зміни. Їх буде втрачено.",
+  "sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning": "Незапушені коміти в {paths} буде втрачено.",
   "sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch": "Видалити віддалену гілку",
   "sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable": "Інформація про віддалену гілку недоступна",
   "sessions.sidebar.sessionDialogs.actions.deleteLocalBranch": "Видалити локальну гілку",
@@ -1667,6 +1670,8 @@ export const dict: Record<I18nKey, string> = {
   "walkthrough.export.menuAria": "Експортувати розбір",
   "walkthrough.blocked.noModel.title": "Немає доступної small model",
   "walkthrough.blocked.noModel.description": "Увійдіть до провайдера моделей, щоб створити розбір.",
+  "walkthrough.blocked.trustRequired.title": "Потрібна довіра до папки",
+  "walkthrough.blocked.trustRequired.description": "OpenChamber не може читати моделі в {directory}, доки ви не довірятимете її конфігурації. Довіртеся папці та перевірте ще раз.",
   "walkthrough.blocked.emptyDiff.title": "Немає що оглядати",
   "walkthrough.blocked.emptyDiff.description": "У цій області поки що немає змін.",
   "walkthrough.blocked.contextTooSmall.title": "Цей diff завеликий для поточної моделі",
@@ -2083,6 +2088,19 @@ export const dict: Record<I18nKey, string> = {
   'diffView.reviewDialog.actions.starting': 'Запуск...',
   'diffView.reviewDialog.toast.noSessionDirectory': 'Директорія сесії недоступна',
   'diffView.reviewDialog.toast.startFailed': 'Не вдалося запустити review flow',
+  'voice.chat.mode': 'Розмова',
+  'voice.chat.starting': 'Вмикаю…',
+  'voice.chat.speaking': 'Ти говориш',
+  'voice.chat.reading': 'Агент говорить',
+  'voice.chat.working': 'Агент працює',
+  'voice.chat.failed': 'Збій звуку. Спробуй ще.',
+  'voice.chat.paused': 'Мікрофон вимкнено',
+  'voice.chat.listening': 'Слухаю · Автонадсилання',
+  'voice.chat.stop': 'Зупинити агента',
+  'voice.chat.mute': 'Пауза',
+  'voice.chat.resume': 'Продовжити',
+  'voice.chat.end': 'Завершити',
+  'voice.chat.switchHere': 'Говорити тут',
   'chat.dictation.start': 'Почати диктування',
   'chat.dictation.overlayAria': 'Диктування',
   'chat.dictation.downloadingModel': 'Завантаження мовної моделі...',
@@ -2664,7 +2682,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Визначити заплановану задачу через керований діалог.",
   "chat.chatInput.toast.craftGoalFailed": "Не вдалося розпочати формування Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "Не вдалося розпочати налаштування запланованої задачі",
-  "chat.commandAutocomplete.command.catchUpDescription": "Повернутись у контекст: над чим працювали і звідки продовжити.",
+  "chat.commandAutocomplete.command.catchUpDescription": "У новому чаті переглянути сесії в роботі. У наявному агент може запушити зміни, закрити PR і задачі та позначити чат завершеним.",
   "chat.commandAutocomplete.command.debugDescription": "Кероване дослідження першопричини бага перед тим, як пропонувати фікс.",
   "chat.commandAutocomplete.command.weighDescription": "Зважити 2-3 підходи з trade-offs і рекомендацією перш ніж братися до роботи.",
   'chat.commandAutocomplete.command.btwDescription': 'Поставте побічне питання в тимчасовій дочірній сесії, не відволікаючи цей чат.',

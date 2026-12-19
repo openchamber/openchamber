@@ -9,11 +9,13 @@ English | [简体中文](README.zh-CN.md)
 
 <a href="https://www.blacksmith.sh/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/references/badges/blacksmith-dark.svg"><img src="docs/references/badges/blacksmith-light.svg" height="28" alt="CI powered by Blacksmith" /></picture></a>
 
-## Run agent work. Keep control. Ship from anywhere.
+## The home for coding agents
 
-**OpenChamber is an open-source workspace for running and reviewing AI coding work on desktop, web, VS Code, and mobile.**
+**Work with one agent or coordinate dozens. Choose your models, run on your own machines and pick up where you left off from any device.**
 
-Start agent work, see what changed, and take it through review and release. Your projects and sessions remain available when you switch devices or step away.
+Open a project and ask an agent to trace a bug. Review its proposed fix line by line, compare it with another model's approach or pick up the same conversation on your phone.
+
+OpenChamber is open source. The desktop and web apps include OpenCode. If you already use Claude Code, connect your local CLI through [Claude Agent](https://docs.openchamber.dev/integrations/#claude-code). There's also a [VS Code extension](packages/vscode/README.md).
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/references/desktop_dark.png"><img src="docs/references/desktop_light.png" alt="OpenChamber desktop app"></picture>
 
@@ -31,6 +33,10 @@ Start agent work, see what changed, and take it through review and release. Your
 </details>
 
 ## What you can do with OpenChamber
+
+### Let a lead manage part of your project
+
+A [lead](https://docs.openchamber.dev/leads/) directs other agents, checks their work and decides what to tackle next. For example: "Make uploads resume after a restart. Have one agent reproduce the failure and another fix it. Show me the passing test. Ask before changing the API."
 
 ### Goals that continue on their own
 

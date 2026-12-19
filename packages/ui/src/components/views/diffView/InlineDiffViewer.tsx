@@ -152,7 +152,7 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
     );
   }
 
-  if (isImageFile(filePath)) {
+  if (isImageFile(filePath) && !diff.fileDiff) {
     return (
             <InlineImageDiffViewer
                 filePath={filePath}

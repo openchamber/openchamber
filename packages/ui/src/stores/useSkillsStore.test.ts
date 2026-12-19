@@ -32,6 +32,14 @@ const { useProjectsStore } = await import('./useProjectsStore');
 useProjectsStore.setState({ projects: [{ id: 'project', path: activeProjectPath }], activeProjectId: 'project' });
 
 const { invalidateSkillsLoadCache, selectAvailableSkillsForDirectory, selectSkillsLoadedForDirectory, useSkillsStore } = await import('./useSkillsStore');
+const { selectSkillsForPicker } = await import('./skillPickerRows');
+const { runBackgroundNetworkTask } = await import('@/lib/background-network');
+
+const listResponse = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+const userSkill = { name: 'user-skill', path: '/workspace/.agents/skills/user-skill/SKILL.md', scope: 'user', source: 'agents', renamable: true };
+const builtInSkill = { id: 'report', name: 'Report', path: '<built-in>', scope: 'user', source: 'opencode' };
+const mcpSkill = { id: 'docs:guide', name: 'docs:guide', path: '<built-in>', scope: 'user', source: 'opencode' };
+const projectSkill = { name: 'project-skill', path: `${activeProjectPath}/.agents/skills/project-skill/SKILL.md`, scope: 'project', source: 'agents', renamable: true };
 
 describe('useSkillsStore directory resolution', () => {
   beforeEach(() => {
@@ -57,9 +65,57 @@ describe('useSkillsStore directory resolution', () => {
       skills: [],
       skillsByDirectory: {},
       policiesByDirectory: {},
+      skillsCompleteByDirectory: {},
       isLoading: false,
       skillDraft: null,
     });
+  });
+
+  test('a read someone waits on starts at once while background requests queue, and the queued read does not repeat it', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const busy = [runBackgroundNetworkTask(() => held), runBackgroundNetworkTask(() => held)];
+
+    const background = useSkillsStore.getState().loadSkills(activeProjectPath);
+    await Promise.resolve();
+    expect(runtimeFetchCalls).toHaveLength(0);
+
+    expect(await useSkillsStore.getState().loadSkills(activeProjectPath, { interactive: true })).toBe(true);
+    expect(runtimeFetchCalls).toHaveLength(1);
+    expect(selectAvailableSkillsForDirectory(useSkillsStore.getState(), activeProjectPath).map((skill) => skill.name)).toEqual(['repo-local-skill']);
+
+    release();
+    await Promise.all(busy);
+    expect(await background).toBe(true);
+    expect(runtimeFetchCalls).toHaveLength(1);
+  });
+
+  test('the picker shows the user-level skills of the last list until the folder\'s own list arrives', async () => {
+    const picker = (directory: string) => selectSkillsForPicker(useSkillsStore.getState(), directory).map((skill) => skill.name);
+    expect(picker('/workspace/other-project')).toEqual([]);
+
+    runtimeFetchImpl = async () => listResponse({ skills: [userSkill, builtInSkill, mcpSkill, projectSkill] });
+    await useSkillsStore.getState().loadSkills(activeProjectPath);
+    expect(picker(activeProjectPath)).toEqual(['user-skill', 'Report', 'docs:guide', 'project-skill']);
+    expect(picker('/workspace/other-project')).toEqual(['user-skill', 'Report']);
+
+    runtimeFetchImpl = async () => new Response('{}', { status: 500 });
+    expect(await useSkillsStore.getState().loadSkills('/workspace/other-project')).toBe(false);
+    expect(picker('/workspace/other-project')).toEqual(['user-skill', 'Report']);
+
+    runtimeFetchImpl = async () => listResponse({ skills: [userSkill] });
+    await useSkillsStore.getState().loadSkills('/workspace/other-project');
+    expect(picker('/workspace/other-project')).toEqual(['user-skill']);
+  });
+
+  test('another server never shows the skills the picker knew from the previous one', async () => {
+    runtimeFetchImpl = async () => listResponse({ skills: [userSkill, builtInSkill] });
+    await useSkillsStore.getState().loadSkills(activeProjectPath);
+
+    useSkillsStore.getState().resetForRuntimeSwitch();
+    runtimeFetchImpl = async () => new Response('{}', { status: 500 });
+    expect(await useSkillsStore.getState().loadSkills('/workspace/other-project')).toBe(false);
+    expect(selectSkillsForPicker(useSkillsStore.getState(), '/workspace/other-project')).toEqual([]);
   });
 
   test('a project counts as loaded once its skills are read, even when it has none or the read fails', async () => {

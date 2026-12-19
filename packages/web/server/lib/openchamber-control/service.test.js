@@ -596,7 +596,7 @@ describe('OpenChamber control service', () => {
       task: { id: 'task-1', enabled: false },
       enabled: false,
     });
-    expect(scheduledTaskService.setEnabled).toHaveBeenCalledWith('project-1', 'task-1', false);
+    expect(scheduledTaskService.setEnabled).toHaveBeenCalledWith('project-1', 'task-1', false, { fromHub: false });
   });
 
   it('reports the enabled state that was saved, not the one requested', async () => {

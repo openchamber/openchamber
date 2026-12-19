@@ -261,6 +261,22 @@ it as one field. An import can keep an already enabled local owner running or
 turn it off; it cannot start a task on the receiving device. Transfers take
 effect as devices reconcile.
 
+A claim (`../projects/DOCUMENTATION.md`) changes `runsOn` on a paused task
+without anyone toggling it, so its time says nothing about intent. When the
+base was paused and only one side is enabled, the merge keeps the enabled side
+if the paused side may be a claim. A device claims only tasks that were already
+its own, so a paused side cannot be a claim when this machine paused a task
+another device owned, or another device paused a task this machine owned. Those
+are an enable followed by a pause, and the later side wins. A remote pause of a
+task owned by a third device id stays ambiguous, because that id may be an
+earlier one of the remote device; the enabled side wins there.
+
+The server clears the task store's device id through the adapter's `release`
+after the stopped engine drains. `account-sync/devices.json` lists the ids this
+machine has registered under. It sits outside the keyspace folder because a
+sign-out deletes that folder, and the next registration needs the old ids to
+recognise this machine's paused tasks.
+
 `loops/<file>` holds a regular markdown file in `~/.agents/loops`. The
 watcher picks up editor writes and the adapter keeps the file's bytes.
 Concurrent loop edits merge YAML fields and the prompt. A combined edit

@@ -58,6 +58,7 @@ const location = { directory: DIRECTORY, project: { id: 'project', directory: DI
 const responseFor = (input: RequestInfo | URL) => {
   const path = new URL(input instanceof Request ? input.url : input.toString(), 'http://localhost/').pathname;
   if (path === '/api/config/settings') return Response.json({ projects: [{ id: 'project', path: DIRECTORY }] });
+  if (path === '/api/fs/git-dirs') return Response.json({ repositories: [], complete: true });
   if (path === '/api/config/skills') {
     const url = new URL(input instanceof Request ? input.url : input.toString(), 'http://localhost/');
     const directory = url.searchParams.get('directory') ?? '';
@@ -75,7 +76,7 @@ const responseFor = (input: RequestInfo | URL) => {
     cursor: {},
   });
   // A send reads the composer's session from the server before it switches the model.
-  const composerSession = /^\/api\/session\/(ses_composer_\d+)$/.exec(path)?.[1];
+  const composerSession = /^\/api\/session\/(ses_composer_\d+(?:_other)?)$/.exec(path)?.[1];
   if (composerSession) return Response.json({
     location,
     data: { ...session(composerSession, 'Composer session'), model: { providerID: 'provider', id: 'model' }, location: { directory: DIRECTORY } },
@@ -146,7 +147,11 @@ const { setOptimisticRefs } = await import('@/sync/session-actions');
 
 const sdk = OpenCode.make({ baseUrl: 'https://sync.test', fetch: async (request) => responseFor(request) });
 // SAFETY: Same minimal offline runtime as sibling composer integration tests.
-const runtimeAPIs = { runtime: { platform: 'web', isDesktop: false, isVSCode: false }, sourceControl: {} } as RuntimeAPIs;
+const runtimeAPIs = {
+  runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+  sourceControl: {},
+  git: { checkIsGitRepository: async (_directory: string): Promise<boolean> => false },
+} as RuntimeAPIs;
 const session = (id: string, title: string, archived = false): Session => ({
   id, title, directory: DIRECTORY, projectID: 'project', cost: 0,
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
@@ -184,7 +189,7 @@ type Composer = {
   choose: (text: string) => Promise<void>;
 };
 
-type ComposerOptions = { startDirectory: string | null; pinned?: boolean; column?: boolean };
+type ComposerOptions = { startDirectory: string | null; pinned?: boolean; column?: boolean; fullChat?: boolean };
 
 // Bun starts the next test when one times out, but the timed-out body keeps running. Its act() would
 // overlap the next test's, and React then stops rendering inside act() for the rest of the file, so
@@ -202,11 +207,11 @@ const mountComposer = async (run: (composer: Composer) => Promise<void>, options
   const sessionId = `ses_composer_${++composerCount}`;
   useDirectoryStore.setState({ currentDirectory: DIRECTORY });
   useSessionUIStore.setState({
-    currentSessionId: options ? null : sessionId,
+    currentSessionId: options && !options.fullChat ? null : sessionId,
     currentSessionDirectory: DIRECTORY,
     newSessionDraft: {
       ...useSessionUIStore.getState().newSessionDraft,
-      open: Boolean(options && !options.column), draftId: composerCount, target: 'project', parentID: null,
+      open: Boolean(options && !options.column && !options.fullChat), draftId: composerCount, target: 'project', parentID: null,
       selectedProjectId: null, directoryOverride: DIRECTORY, bootstrapPendingDirectory: null,
       worktreeStartDirectory: options ? { worktreeRoot: DIRECTORY, directory: options.startDirectory } : null,
     },
@@ -223,12 +228,13 @@ const mountComposer = async (run: (composer: Composer) => Promise<void>, options
   document.body.append(container);
   const root = createRoot(container);
   try {
+    const Surface = options?.fullChat ? (await import('../ChatContainer')).ChatContainer : ChatInput;
     await act(async () => root.render(
       <RuntimeAPIContext.Provider value={runtimeAPIs}><ThemeSystemProvider><I18nProvider>
         <SyncProvider sdk={sdk} directory={DIRECTORY}>
           <ChatColumnSessionContext.Provider value={options?.pinned || options?.column ? { sessionId, directory: DIRECTORY } : null}>
             <ChatColumnActionsContext.Provider value={{ pinned: Boolean(options?.pinned), openSession: () => {}, openTimelineDialog: () => {}, focusInput: () => {} }}>
-              <ChatInput />
+              <Surface />
             </ChatColumnActionsContext.Provider>
           </ChatColumnSessionContext.Provider>
         </SyncProvider>
@@ -786,12 +792,154 @@ test('on a phone, a Send tap that queues a follow-up while an input method commi
   }
 });
 
+test('voice stays with the original session and waits for actual microphone input', async () => {
+  const { rememberConversation, prefersConversation, useConversationOwner } = await import('@/lib/voice/conversation');
+  const worker = globalThis.Worker;
+  const context = globalThis.AudioContext;
+  let emit!: (data: unknown) => void;
+  Object.assign(globalThis, {
+    Worker: class {
+      onmessage?: (event: { data: unknown }) => void;
+      constructor() { emit = data => this.onmessage?.({ data }); }
+      postMessage() {}
+      terminate() {}
+    },
+    AudioContext: class { async resume() {} async close() {} },
+  });
+  const preferred = prefersConversation();
+  const { dictationClient } = await import('@/lib/dictation/dictation-client');
+  const restart = spyOn(dictationClient, 'startDictationStream').mockResolvedValue({ ackSeq: -1 });
+  const transcript = spyOn(DictationStreamSender.prototype, 'finish').mockResolvedValue({ dictationId: 'test', text: 'spoken' });
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
+  const { dictationEnabled, sttLocalModel, sttProvider } = useConfigStore.getState();
+  const supported = spyOn(dictationAudio, 'isDictationCaptureSupported');
+  supported.mockReturnValue(true);
+  const capture = spyOn(dictationAudio, 'useDictationAudioSource');
+  capture.mockReturnValue({
+    start: async () => true, stop: async () => {}, detachStream: () => undefined, subscribeLevel: () => () => {},
+  });
+  rememberConversation(true);
+  useConfigStore.setState({ dictationEnabled: true, sttLocalModel: '', sttProvider: 'local' });
+  try {
+    await withComposer(async ({ sessionId, container }) => {
+      const store = getSyncChildStores().ensureChild(DIRECTORY, { bootstrap: false });
+      await act(async () => {
+        store.setState({ session: [session(sessionId, 'Composer session')], sessionTotal: 1 });
+        useSelectionStore.getState().pickSessionModel(sessionId, 'provider', 'model');
+      });
+      const form = container.querySelector('form')!;
+      await act(async () => window.dispatchEvent(new CustomEvent('openchamber:dictation-toggle', { detail: { composer: form, startOnly: true } })));
+      const owner = () => useConversationOwner.getState().owner;
+      expect(owner()?.target.sessionId).toBe(sessionId);
+      await act(async () => emit('ready'));
+      expect(container.textContent).toContain('Starting');
+      const frame = (probability: number) => emit({ frame: new Int16Array(512), probability });
+      await act(async () => frame(0));
+      expect(container.textContent).toContain('Listening');
+      const other = `${sessionId}_other`;
+      await act(async () => useSessionUIStore.setState({ currentSessionId: other }));
+      // The column holds the previous timeline for 400 ms while the new chat loads.
+      await settle();
+      await settle();
+      expect(owner()?.target.sessionId).toBe(sessionId);
+      const transfer = Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Talk here');
+      expect(transfer?.disabled).toBe(false);
+      expect(transfer?.closest('.oc-dictation-overlay')).toBeTruthy();
+      const destination = transfer?.previousElementSibling;
+      expect(destination?.textContent).toBe('Session:Composer session');
+      expect(destination?.getAttribute('aria-label')).toBe('Open session: Composer session');
+      await act(async () => { frame(1); frame(1); frame(1); });
+      expect(transfer?.disabled).toBe(true);
+      await act(async () => {
+        useConfigStore.setState({ currentModelId: 'other-model' });
+        for (let i = 0; i < 94; i++) frame(0);
+      });
+      await settle();
+      expect(send.mock.calls.map(([request]) => [request.id, request.directory, request.model?.id])).toEqual([[sessionId, DIRECTORY, 'model']]);
+      expect(restart.mock.calls[0][2].localVocabulary).toBe('');
+      expect(useSessionUIStore.getState().currentSessionId).toBe(other);
+      const { browserVoiceService } = await import('@/lib/voice/browserVoiceService');
+      const spoken: string[] = [];
+      let finish: (() => void) | undefined;
+      const speech = spyOn(browserVoiceService, 'speakText').mockImplementation(async (text, _language, end) => {
+        spoken.push(text);
+        finish = end;
+      });
+      const voices = spyOn(browserVoiceService, 'waitForVoices').mockResolvedValue([]);
+      const resume = spyOn(browserVoiceService, 'resumeAudioContext').mockResolvedValue(undefined);
+      const provider = useConfigStore.getState().voiceProvider;
+      try {
+        await act(async () => useConfigStore.setState({ voiceProvider: 'browser' }));
+        const message = (id: string, text: string, finish: 'tool-calls' | 'stop') => ({
+          info: { id, sessionID: sessionId, role: 'assistant' as const, time: { created: 10, completed: 20 }, finish,
+            agent: 'build', providerID: 'provider', modelID: 'model' },
+          parts: [{ id: `${id}:text:0`, type: 'text' as const, sessionID: sessionId, messageID: id, text }],
+        });
+        const updates = [message('voice-progress', 'Checking the change.', 'tool-calls'),
+          message('voice-next', 'Running tests.', 'tool-calls'), message('voice-final', 'Done.', 'stop')];
+        await act(async () => store.setState(state => ({
+          message: { ...state.message, [sessionId]: [...state.message[sessionId] ?? [], ...updates.map(entry => entry.info)] },
+          part: { ...state.part, ...Object.fromEntries(updates.map(entry => [entry.info.id, entry.parts])) },
+        })));
+        await settle();
+        expect(spoken).toEqual(['Checking the change.']);
+        await act(async () => finish?.());
+        await settle();
+        expect(spoken).toEqual(['Checking the change.', 'Running tests.']);
+        await act(async () => { frame(1); frame(1); frame(1); });
+        await act(async () => finish?.());
+        await settle();
+        expect(spoken).toEqual(['Checking the change.', 'Running tests.']);
+        await act(async () => { for (let i = 0; i < 94; i++) frame(0); });
+        await settle();
+        expect(restart.mock.calls.at(-1)?.[2].localVocabulary).toBe('tests running');
+        await act(async () => store.setState({ permission: { [sessionId]: [{
+          id: 'permission', sessionID: sessionId, action: 'bash', resources: ['sensitive-command'],
+        }] } }));
+        await settle();
+        expect(spoken.at(-1)).toContain('Run a command');
+        expect(spoken.at(-1)).not.toContain('sensitive-command');
+        expect(container.textContent).toContain('Mic off');
+        await act(async () => store.setState({ permission: {}, form: { [sessionId]: [{
+          id: 'question', sessionID: sessionId, title: 'Choose a color', fields: [{
+            key: 'color', type: 'string', options: [{ label: 'Red', value: 'internal-value' }, { label: 'Blue', value: 'blue' }],
+          }],
+        }] } }));
+        await settle();
+        expect(spoken.at(-1)).toContain('Choose a color');
+        expect(spoken.at(-1)).toContain('Blue');
+        expect(spoken.at(-1)).not.toContain('internal-value');
+        await act(async () => store.setState({ form: {} }));
+      } finally {
+        resume.mockRestore();
+        voices.mockRestore();
+        speech.mockRestore();
+        await act(async () => useConfigStore.setState({ voiceProvider: provider }));
+      }
+      await act(async () => owner()?.pause());
+      await act(async () => transfer?.click());
+      expect(owner()?.target.sessionId).toBe(other);
+      expect(container.textContent).toContain('Mic off');
+    }, { fullChat: true, startDirectory: null });
+  } finally {
+    rememberConversation(preferred);
+    send.mockRestore();
+    transcript.mockRestore();
+    restart.mockRestore();
+    useConfigStore.setState({ dictationEnabled, sttLocalModel, sttProvider });
+    supported.mockRestore();
+    capture.mockRestore();
+    Object.assign(globalThis, { Worker: worker, AudioContext: context });
+  }
+});
+
 const withPhoneDictation = async (run: (composer: Composer, finishAudioStop: () => void) => Promise<void>) => {
   const { dictationEnabled } = useConfigStore.getState();
   let finishAudioStop!: () => void;
   const audioStop = new Promise<void>((resolve) => { finishAudioStop = resolve; });
   const audio = {
     start: async () => true,
+    detachStream: () => undefined,
     stop: () => audioStop,
     subscribeLevel: () => () => {},
   };

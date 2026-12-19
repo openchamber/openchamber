@@ -59,6 +59,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
   const [deleteRemoteBranch, setDeleteRemoteBranch] = React.useState(false);
   const [keepSessions, setKeepSessions] = React.useState(false);
   const [uncommittedCheck, setUncommittedCheck] = React.useState<UncommittedChangesCheck['outcome'] | 'checking'>('checking');
+  const [unpushedSubmodules, setUnpushedSubmodules] = React.useState<string[]>([]);
   const [remoteName, setRemoteName] = React.useState<string | null>(null);
   const [isProcessing, setIsProcessing] = React.useState(false);
 
@@ -104,9 +105,10 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
     if (!path) return;
     let cancelled = false;
     setUncommittedCheck('checking');
-    void checkUncommittedChanges([path]).then(({ outcome, statusByPath }) => {
+    void checkUncommittedChanges([path]).then(({ outcome, unpushedSubmodules: unpushed, statusByPath }) => {
       if (cancelled) return;
       setUncommittedCheck(outcome);
+      setUnpushedSubmodules(unpushed);
       setRemoteName(statusByPath.get(path)?.upstream?.split('/')[0]?.trim() || null);
     });
     return () => {
@@ -116,7 +118,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
 
   const removeWorktree = React.useCallback(async (target: WorktreeMetadata, skipTeardown: boolean): Promise<boolean> => {
     const removedHere = await removeProjectWorktree(project, target, {
-      discardChanges: uncommittedCheck === 'dirty' || uncommittedCheck === 'failed',
+      discardChanges: uncommittedCheck !== 'clean' || unpushedSubmodules.length > 0,
       deleteRemoteBranch: canDeleteBranch && deleteRemoteBranch,
       deleteLocalBranch: canDeleteBranch && deleteLocalBranch,
       remoteName: remoteName ?? undefined,
@@ -131,7 +133,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
       useDirectoryStore.getState().setDirectory(normalizePath(project.path), { showOverlay: false });
     }
     return true;
-  }, [deleteLocalBranch, deleteRemoteBranch, git, canDeleteBranch, project, remoteName, sourceControl, uncommittedCheck, worktreePath]);
+  }, [deleteLocalBranch, deleteRemoteBranch, git, canDeleteBranch, project, remoteName, sourceControl, uncommittedCheck, unpushedSubmodules, worktreePath]);
   const removeWorktreeInBackground = React.useCallback((target: WorktreeMetadata, sessionIds: string[], keepInProject: boolean) => {
     const name = getWorktreeDisplayName(target);
     const run = async (skipTeardown: boolean, attemptSessionIds: string[]): Promise<void> => {
@@ -252,6 +254,12 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
             {uncommittedCheck === 'dirty'
               ? t('mobile.projectEdit.deleteWorktreeDirty')
               : t('sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning')}
+          </p>
+        ) : null}
+
+        {uncommittedCheck !== 'checking' && unpushedSubmodules.length > 0 ? (
+          <p className="rounded-lg bg-[var(--status-warning-background)] px-3 py-2.5 typography-meta text-foreground">
+            {t('sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning', { paths: unpushedSubmodules.join(', ') })}
           </p>
         ) : null}
 

@@ -219,6 +219,34 @@ test('the form says which source OpenCode uses when a lower config layer sets on
   expect(container.textContent).toContain('With None, OpenCode still takes model defaults from OpenRouter, set in /home/me/.config/opencode/opencode.json.');
 });
 
+test('a rename is sent again until the config is written, and never after that', async () => {
+  const [model] = savedProvider.models;
+  const renames: Array<Record<string, string | undefined>> = [];
+  let configWritten = false;
+  const container = await render(
+    <CustomProviderForm existingProviderIDs={new Set()} catalogProviders={catalog} mode="edit" allowExistingAuth
+      initialValues={{ ...savedProvider, models: [
+        { ...model, id: 'deep', savedID: 'high' },
+        { ...model, row: 'new-1', id: 'high' },
+      ] }}
+      onSubmit={(plan, onConfigWritten) => {
+        renames.push(Object.fromEntries(Object.entries(plan.config.models).map(([id, entry]) => [id, entry.renamedFrom])));
+        if (configWritten) onConfigWritten();
+      }} />,
+  );
+  const save = () => act(async () => buttonByText(container, 'Update provider').click());
+  await save();
+  configWritten = true;
+  await save();
+  // The key write failed after the config write, so the form is still open.
+  await save();
+  expect(renames).toEqual([
+    { deep: 'high', high: undefined },
+    { deep: 'high', high: undefined },
+    { deep: undefined, high: undefined },
+  ]);
+});
+
 test('a new provider opens its first blank model row for editing', async () => {
   const container = await render(<CustomProviderForm existingProviderIDs={new Set()} catalogProviders={catalog} onSubmit={() => {}} />);
   expect(buttonByText(container, 'New model').getAttribute('aria-expanded')).toBe('true');

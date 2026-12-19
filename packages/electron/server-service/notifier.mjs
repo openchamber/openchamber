@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createInterface } from 'node:readline';
 
 const notificationLink = (payload) => {
   if (payload.sessionId) {
@@ -23,9 +24,12 @@ export const notifierLine = (payload) => `${JSON.stringify({
 })}\n`;
 
 const HELPER_TURN_LIMIT_MS = 10_000;
+const MAX_UNREAD_BYTES = 256 * 1024;
 
-export const createNativeNotifier = ({ binary, appId, platform = process.platform, log, spawnProcess = spawn, exists = fs.existsSync }) => {
+export const createNativeNotifier = ({ binary, appId, platform = process.platform, log, spawnProcess = spawn, exists = fs.existsSync, onClick = null }) => {
   const available = Boolean(binary) && exists(binary);
+  const reportsClicks = platform === 'linux' && onClick !== null;
+  let warnedMissing = false;
   let kept = null;
   let turns = Promise.resolve();
   const runInTurn = (args, input) => {
@@ -43,8 +47,9 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
     }));
   };
 
-  const start = (args = platform === 'darwin' ? ['--post'] : [appId]) => {
-    const child = spawnProcess(binary, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+  const start = (args = platform === 'darwin' ? ['--post'] : [appId, ...(reportsClicks ? ['--report-clicks'] : [])]) => {
+    const child = spawnProcess(binary, args, { stdio: ['pipe', reportsClicks ? 'pipe' : 'ignore', 'pipe'], windowsHide: true });
+    if (reportsClicks && child.stdout) createInterface({ input: child.stdout }).on('line', onClick);
     const forget = () => {
       if (kept === child) kept = null;
     };
@@ -61,8 +66,15 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
   return {
     available,
     show: (payload) => {
-      if (!available || payload.toastOnly) return false;
-      const line = notifierLine(payload);
+      if (payload.toastOnly) return false;
+      if (!available) {
+        if (platform === 'linux' && !warnedMissing) {
+          warnedMissing = true;
+          log.warn('[notifier] system notifications are off: the notification helper is missing. In a development checkout build it with `bun run --cwd packages/electron build:notifier`');
+        }
+        return false;
+      }
+      const line = notifierLine(reportsClicks ? { ...payload, tag: payload.id } : payload);
       if (platform === 'darwin') {
         runInTurn(['--post'], line);
         return true;
@@ -72,6 +84,10 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
         return true;
       }
       kept ??= start();
+      if (kept.stdin.writableLength > MAX_UNREAD_BYTES) {
+        log.warn('[notifier] dropped a notification: the helper is not reading');
+        return false;
+      }
       return kept.stdin.write(line);
     },
     removeSessions: (sessionIds) => {

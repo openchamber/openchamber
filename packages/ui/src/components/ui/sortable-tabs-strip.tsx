@@ -21,6 +21,7 @@ import { CSS as DndCSS } from '@dnd-kit/utilities';
 
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { useUIStore } from '@/stores/useUIStore';
 import { useDeviceInfo } from '@/lib/device';
 import { Icon } from "@/components/icon/Icon";
@@ -255,9 +256,30 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
     setOverflow((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
   }, [isScrollable]);
 
+  const scheduleUpdateOverflow = React.useCallback(() => {
+    if (isLayoutAnimating()) {
+      runWhenLayoutSettled(updateOverflow);
+      return;
+    }
+    updateOverflow();
+  }, [updateOverflow]);
+
+  const scheduleUpdateActivePillRect = React.useCallback(() => {
+    if (isLayoutAnimating()) {
+      runWhenLayoutSettled(updateActivePillRect);
+      return;
+    }
+    updateActivePillRect();
+  }, [updateActivePillRect]);
+
+  React.useEffect(() => () => {
+    cancelWhenLayoutSettled(updateOverflow);
+    cancelWhenLayoutSettled(updateActivePillRect);
+  }, [updateActivePillRect, updateOverflow]);
+
   React.useEffect(() => {
     if (!isScrollable) {
-      updateOverflow();
+      scheduleUpdateOverflow();
       return;
     }
 
@@ -266,16 +288,21 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
       return;
     }
 
-    updateOverflow();
     element.addEventListener('scroll', updateOverflow, { passive: true });
-    const observer = new ResizeObserver(updateOverflow);
+    if (!globalThis.ResizeObserver) {
+      scheduleUpdateOverflow();
+      return () => {
+        element.removeEventListener('scroll', updateOverflow);
+      };
+    }
+    const observer = new ResizeObserver(scheduleUpdateOverflow);
     observer.observe(element);
 
     return () => {
       element.removeEventListener('scroll', updateOverflow);
       observer.disconnect();
     };
-  }, [isScrollable, items.length, updateOverflow]);
+  }, [isScrollable, items.length, scheduleUpdateOverflow, updateOverflow]);
 
   React.useEffect(() => {
     if (!usesIndicator) {
@@ -283,7 +310,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
       return;
     }
 
-    updateActivePillRect();
+    scheduleUpdateActivePillRect();
 
     const element = scrollRef.current;
     if (!element) {
@@ -294,7 +321,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
       if (performance.now() - lastSwitchAtRef.current > PILL_SWITCH_ANIMATION_MS) {
         setPillTransitionEnabled(false);
       }
-      updateActivePillRect();
+      scheduleUpdateActivePillRect();
     });
     observer.observe(element);
 
@@ -308,13 +335,13 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
     return () => {
       observer.disconnect();
     };
-  }, [activeId, items.length, updateActivePillRect, usesIndicator]);
-
-  React.useLayoutEffect(() => {
-    updateActivePillRect();
-  });
+  }, [activeId, items.length, scheduleUpdateActivePillRect, usesIndicator]);
 
   const itemOrderKey = itemIDs.join('\u0000');
+
+  React.useLayoutEffect(() => {
+    scheduleUpdateActivePillRect();
+  }, [activeId, itemOrderKey, scheduleUpdateActivePillRect, usesIndicator]);
 
   React.useLayoutEffect(() => {
     if (!usesIndicator) {

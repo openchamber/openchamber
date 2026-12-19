@@ -4,6 +4,7 @@ import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import {
   activateRelayTunnel,
   deactivateRelayTunnel,
+  isRelayModeActive,
   type RelayRuntimeDescriptor,
 } from '@/lib/relay/runtime-tunnel';
 
@@ -150,16 +151,16 @@ export const initializeRuntimeEndpoint = (options: { apiBaseUrl?: string | null;
   activeRuntimeKey = options.runtimeKey?.trim() || (isLocal ? 'local' : normalizeRuntimeUrlKey(apiBaseUrl || sameOriginBaseUrl));
 };
 
-export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken?: string | null; runtimeKey?: string | null; requestHeaders?: Record<string, string> | null; relay?: RelayRuntimeDescriptor | null; sshForwarded?: boolean }): void => {
+export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken?: string | null; runtimeKey?: string | null; requestHeaders?: Record<string, string> | null; relay?: RelayRuntimeDescriptor | null; keepRelay?: boolean; sshForwarded?: boolean }): void => {
   const apiBaseUrl = options.apiBaseUrl.trim();
   const previousApiBaseUrl = getRuntimeApiBaseUrl();
   const previousRuntimeKey = getRuntimeKey();
   const runtimeKey = options.runtimeKey?.trim() || normalizeRuntimeUrlKey(apiBaseUrl);
   const runtimeChanged = runtimeKey !== previousRuntimeKey;
-  const sshForwarded = options.sshForwarded ?? (
-    apiBaseUrl === previousApiBaseUrl && runtimeKey === previousRuntimeKey && isSshForwardedRuntime()
-  );
-  const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey, previousRuntimeKey, privateRelay: Boolean(options.relay) };
+  const sameEndpoint = apiBaseUrl === previousApiBaseUrl && runtimeKey === previousRuntimeKey;
+  const sshForwarded = options.sshForwarded ?? (sameEndpoint && isSshForwardedRuntime());
+  const keepRelay = options.keepRelay === true && !options.relay && sameEndpoint && isRelayModeActive();
+  const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey, previousRuntimeKey, privateRelay: Boolean(options.relay) || keepRelay };
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<RuntimeEndpointChangedDetail>(RUNTIME_ENDPOINT_WILL_CHANGE_EVENT, { detail }));
   }
@@ -186,7 +187,7 @@ export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken
   });
   if (options.relay) {
     activateRelayTunnel(options.relay);
-  } else {
+  } else if (!keepRelay) {
     deactivateRelayTunnel();
   }
   void refreshRuntimeUrlAuthToken().catch(() => {});

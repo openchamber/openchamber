@@ -670,7 +670,7 @@ export function openChamberCallSummary(toolName: ToolName, input: ToolInput | un
   if (!OPENCHAMBER_TOOLS.has(tool)) return null
   const parsed = readInput(input)
   const prefix = ACTION_PREFIX_BY_TOOL.get(tool)
-  const raw = parsed.action ?? (tool === "openchamber_notify" ? "send" : undefined)
+  const raw = tool === OPENCHAMBER_RENDER_TOOL ? "page" : tool === OPENCHAMBER_IMAGE_TOOL ? "generate" : parsed.action ?? (tool === "openchamber_notify" ? "send" : undefined)
   const action = raw && prefix && !raw.includes(".") ? `${prefix}.${raw}` : raw
   return { action, detail: secretDetail(action, input) ?? openChamberDetail(parsed) }
 }

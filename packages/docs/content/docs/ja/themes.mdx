@@ -78,6 +78,8 @@ mkdir -p ~/.config/openchamber/themes
 
 ### 角
 
+`"windowTint": "#18406080"` を指定すると、ヘッダー、サイドバー、アイコンバー、パネル間の余白に不透明度 50% の青色が重なります。省略すると OpenChamber が自動で色を選びます。
+
 `"corners": 0` ですべての角が四角になり、`1` で OpenChamber 本来の角のまま、`2` で丸みが 2 倍になります。
 
 ### 各部分
@@ -87,8 +89,7 @@ mkdir -p ~/.config/openchamber/themes
 | 部分 | オプション |
 |---|---|
 | `header` | チャット上部のバーの `background` |
-| `iconRail` | ウィンドウ端にあるパネルアイコンの `background` |
-| `sidebar` | `background`、チャット側の `edge` |
+| `sidebar` | `background` |
 | `chat` | チャット列の `background` |
 | `contextPanel` | サイドパネルまたは下部パネルの `background` |
 | `workStatus` | チャット横の作業ステータスパネルの `background` |

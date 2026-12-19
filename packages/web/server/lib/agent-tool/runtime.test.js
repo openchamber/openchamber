@@ -424,10 +424,11 @@ describe('managed agent tool runtime', () => {
     const withoutKnowledge = [];
     const hooksOff = {};
     await loadTools(dataDir, 'knowledge-plan-store-off', hooksOff, [], withoutKnowledge);
-    expect(hooksOff.generate).toBeUndefined();
-    const planDraft = { agent: 'plan', messages: [reminder, prompt] };
-    await hooksOff.context?.(planDraft);
-    expect(planDraft.messages).toEqual([reminder, prompt]);
+    for (const hook of ['context', 'compaction', 'generate']) {
+      const draft = { agent: 'plan', messages: [reminder, prompt] };
+      await hooksOff[hook]?.(draft);
+      expect(draft.messages).toEqual([reminder, prompt]);
+    }
     expect(withoutKnowledge.length).toBeGreaterThan(0);
     expect(withoutKnowledge.some(({ description }) => description.includes('~/.opencode/plan'))).toBe(false);
   });
@@ -600,11 +601,11 @@ describe('managed agent tool runtime', () => {
     const tools = await loadTools(dataDir, 'workflow-tool');
 
     expect(tools.openchamber_workflow.input.properties.action.enum).toEqual([
-      'workflow.check', 'workflow.run', 'workflow.status', 'workflow.result', 'workflow.stop', 'workflow.resume', 'workflow.save', 'workflow.list',
+      'workflow.check', 'workflow.run', 'workflow.advance', 'workflow.status', 'workflow.result', 'workflow.stop', 'workflow.resume', 'workflow.save', 'workflow.list',
     ]);
     const parameters = tools.openchamber_workflow.input.properties.parameters.properties;
     expect(parameters.script.description).toContain('agent(prompt, { id, forkFrom, label, phase, agent, model, schema, target })');
-    expect(Object.keys(parameters)).toEqual(['script', 'name', 'args', 'runId', 'agent', 'overwrite']);
+    expect(Object.keys(parameters)).toEqual(['script', 'name', 'args', 'runId', 'roundPlan', 'agent', 'overwrite']);
     // The answer tool comes along, direct; the managed config denies it outside workflow agents.
     expect(tools.openchamber_workflow_answer.options).toEqual({ codemode: false });
     expect(Object.keys(tools.openchamber_workflow_answer.input.properties.parameters.properties)).toEqual(['answer']);
@@ -635,12 +636,14 @@ describe('managed agent tool runtime', () => {
     const sessions = { ses_child: { permissions: allow }, ses_sub: { data: { parentID: 'ses_child', permissions: allow } } };
     const hooks = {};
     await loadTools(dataDir, 'report-tool-gate', hooks, [], [], { session: { get: async ({ sessionID }) => sessions[sessionID] } });
-    const sees = async (sessionID) => {
+    const sees = async (hook, sessionID) => {
       const draft = { sessionID, agent: 'build', messages: [], tools: { openchamber: {}, openchamber_report: {} } };
-      await hooks.context(draft);
+      await hooks[hook](draft);
       return Object.hasOwn(draft.tools, 'openchamber_report');
     };
-    expect([await sees('ses_child'), await sees('ses_sub')]).toEqual([true, false]);
+    for (const hook of ['context', 'compaction', 'generate']) {
+      expect([await sees(hook, 'ses_child'), await sees(hook, 'ses_sub')]).toEqual([true, false]);
+    }
 
     await prepareManagedEnv(runtime, { includeControl: false, includeWeb: true });
     expect((await loadTools(dataDir, 'report-tool-off')).openchamber_report).toBeUndefined();
@@ -833,7 +836,7 @@ describe('managed agent tool runtime', () => {
     expect(Object.keys(await loadTools(plainDir, 'nonotify'))).toEqual(['openchamber', 'openchamber_report']);
   });
 
-  it('exposes image generation as its own tool only when switched on, never behind Code Mode', async () => {
+  it('exposes image generation directly on a host without nested cards', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeImage: true });
     const tool = await loadTools(dataDir, 'image');
@@ -1021,7 +1024,7 @@ describe('managed agent tool runtime', () => {
     expect(tool.openchamber_render.description).toContain('add no outer card, border or banner title');
   });
 
-  it('exposes secret as its own direct tool whose every call waits for the user', async () => {
+  it('exposes secret directly on a host without nested cards', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: false, includeWeb: false, includeMemory: false, includeSecret: true });
     const hooks = {};
@@ -1530,7 +1533,29 @@ describe('managed agent tool runtime', () => {
     }
   });
 
-  it('puts the control, schedule, browser, memory, knowledge and notify tools behind Code Mode, and the render tool direct', async () => {
+  it('only moves the four card tools into Code Mode when the host publishes nested calls', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    await prepareManagedEnv(runtime, { includeControl: true, includeRender: true, includeSecret: true, includeWorkflow: true, includeImage: true });
+    const key = Symbol.for('openchamber.codemode.cards');
+    const previous = globalThis[key];
+    try {
+      globalThis[key] = true;
+      const namespaces = [];
+      const tools = await loadTools(dataDir, 'cards', {}, [], namespaces);
+      for (const name of ['openchamber_render', 'openchamber_image', 'openchamber_secret', 'openchamber_workflow']) {
+        expect(tools[name].options.codemode).toBe(true);
+        expect(namespaces.some((item) => item.name === name)).toBe(true);
+        await expect(tools[name].execute({ openchamberChatCard: true }, { codemode: true })).rejects.toThrow('visible chat card');
+      }
+      expect(tools.openchamber_workflow_answer.options.codemode).toBe(false);
+      expect(tools.openchamber_report.options.codemode).toBe(false);
+    } finally {
+      if (previous === undefined) delete globalThis[key];
+      else globalThis[key] = previous;
+    }
+  });
+
+  it('keeps render direct on a host without nested cards', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: true, includeMemory: true, includeKnowledge: true, includeNotify: true, includeRender: true });
     const namespaces = [];

@@ -28,7 +28,8 @@ import {
   CONTROL_ONLY_PARAMETER_PROPERTIES,
 } from '../openchamber-control/actions.js';
 import { WORKFLOW_PARAMETER_PROPERTIES } from './workflow-guide.js';
-import { FETCH_WHEN_SERVER_ANSWERS, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
+import { toolNamespaces, cardTool } from './card-tools.js';
+import { FETCH_WHEN_SERVER_ANSWERS, MODEL_REQUEST_HOOKS, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
 import { SCHEDULE_ONLY_PARAMETER_NAMES, SCHEDULE_PARAMETER_NAMES, SCHEDULE_PARAMETER_OVERRIDES, SCHEDULE_FIELD_PROPERTIES } from './schedule-parameters.js';
 import {
   isAgentPrompt,
@@ -166,7 +167,7 @@ const ALL_PARAMETER_PROPERTIES = {
   targetSessionId: { type: 'string', description: 'Run in this session instead of a new one; empty on update clears it' },
   title: { type: 'string' },
   prompt: { type: 'string' },
-  model: { type: 'string', description: "provider/model. session.create with an agent and no model runs that agent's bound model; with neither, it picks from models.list favorites or recents, or omits it; send and fork omit it to keep the session's model" },
+  model: { type: 'string', description: "provider/model. Leads: use the exact model approved for this session and work. Omitting it does not bypass approval. session.create without a model uses the agent's bound model or session defaults. On send and fork omit it to keep the session's model" },
   agent: { type: 'string', description: 'session.create without it takes the default agent from the user\'s settings or OpenCode config, which can be plan; pass build for a task that edits files, any other agent only when the user asks. send and fork without it keep the session\'s own' },
   variant: { type: 'string', description: 'Only when the user asks' },
   worktree: { type: 'string', description: 'Folder name of a new worktree, named after the task (fix-login-timeout). Required for session.moveToWorktree; on session.create only when the user asks, and uncommitted changes stay behind' },
@@ -486,6 +487,7 @@ const SECRET_RUN_PERMISSION = String.raw`        if (args.action === "secret.run
 `;
 
 const createToolEntry = ({ name, description, definitions, parameters, codeMode, answers = null, secretRun = false, shareFields = null }: ToolEntryOptions) => {
+  const card = cardTool(name, codeMode);
   const normalizeBooleans = booleanNormalizationBlock(parameters);
   const reviveDependsOn = dependsOnRevivalBlock(parameters);
   const [definition] = definitions;
@@ -494,7 +496,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
   return String.raw`    tools.add({
       name: ${JSON.stringify(name)},
       description: ${JSON.stringify(description)},
-      options: { codemode: ${codeMode ? 'true' : 'false'} },
+      options: { codemode: ${card.mode} },
       input: {
         type: "object",
         properties: {
@@ -507,6 +509,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
         additionalProperties: true,
       },
       async execute(input, context) {
+        ${card.guard}
         // Models routinely put the inputs next to the action instead of inside
         // the parameters object, and dropping them there produced a
         // "url is required" error for a call that plainly carried a url. Both
@@ -572,7 +575,7 @@ ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.wai
           try { result = JSON.parse(content) } catch {}
           const valid = result?.schemaVersion === ${TOOL_SCHEMA_VERSION} && typeof result?.ok === "boolean" && typeof result?.action === "string"
           await progress({ ok: valid && result.ok === true })
-          ${name === 'openchamber' ? 'if (valid) refusedInScript(result)\n          ' : ''}if (valid) return { content, metadata: { openchamber: { schemaVersion: ${TOOL_SCHEMA_VERSION}, action: args.action, description: title, ok: result.ok === true${answers ? ANSWER_METADATA : ''} } } }
+          ${name === 'openchamber' ? 'if (valid) refusedInScript(result)\n          ' : ''}if (valid) return { content, metadata: { openchamber: { schemaVersion: ${TOOL_SCHEMA_VERSION}, action: args.action, description: title, ok: result.ok === true${answers ? ANSWER_METADATA : ''}${card.result} } } }
           return failure({ schemaVersion: ${TOOL_SCHEMA_VERSION}, ok: false, action: args.action, error: { message: response.status === 401 ? "OpenChamber did not accept this tool's credentials. Try again; if it repeats, tell the user that restarting OpenChamber usually fixes it." : "OpenChamber returned an invalid response", kind: "runtime", status: response.status } })
         } catch (error) {
           // A stopped call stays a stopped call. Since OpenCode 2.3.0 a tool
@@ -586,18 +589,6 @@ ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.wai
       },
     })
 `;
-};
-
-export const CODE_MODE_CATALOG_LINES = {
-  openchamber: 'OpenChamber projects, sessions, worktrees and sidebar folders: dispatch a session, link a PR, list models, file in folders, move this session into a worktree (it can help when the checkout looks busy; ask unless the request already calls for separate work)',
-  openchamber_schedule: 'Scheduled tasks: prompts OpenChamber runs on a schedule',
-  openchamber_web: "OpenChamber's browser panel, to check your work by looking at it: open a page, read it, click and type",
-  openchamber_memory: 'Memory that persists across sessions',
-  openchamber_knowledge: "The project's notes, todos and plans. Add a todo when asked or when you stop with work left. Asked to save a plan, use knowledge.save with kind plan, in Plan mode too: Plan mode's ~/.opencode/plan is for when the user asks for a file, and Project knowledge does not show it",
-  openchamber_notify: 'Notify the user outside the chat: when long work finishes and they have likely stepped away, when you are blocked on them, or when they asked to be told',
-  openchamber_usage: 'Provider usage limits and reset times. Read it when the user asks about limits or usage, or when picking a model for work depends on them; never poll',
-  openchamber_terminal: "OpenChamber's terminal panel, read-only: list a folder's terminals and read what one printed. Read it when the answer is in a terminal the user is looking at",
-  openchamber_actions: "The project's actions, the commands the user saved to run the app: list them, run one, read its output, stop your own run",
 };
 
 export const OPENCODE_TOOLS_REPLACED_BY_CONTROL = ['opencode_worktree_create', 'opencode_models'];
@@ -639,13 +630,8 @@ export const buildAgentToolEntries = ({ includeControl, includeSchedule, include
 
 const createPluginSource = (options: Required<PluginOptions>) => {
   const { includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeSecret, includeUsage, includeTerminal, includeActions } = options;
-  const entries = [];
   const included = { openchamber: includeControl, openchamber_schedule: includeSchedule, openchamber_web: includeWeb, openchamber_memory: includeMemory, openchamber_knowledge: includeKnowledge, openchamber_notify: includeNotify, openchamber_usage: includeUsage, openchamber_terminal: includeTerminal, openchamber_actions: includeActions };
-  for (const [name, description] of Object.entries(CODE_MODE_CATALOG_LINES)
-    .filter((entry): entry is [keyof typeof included, string] => Object.hasOwn(included, entry[0]))) {
-    if (included[name]) entries.push(`    tools.namespace(${JSON.stringify({ name, description })})
-`);
-  }
+  const entries = toolNamespaces({ ...included, openchamber_render: includeRender, openchamber_secret: includeSecret, openchamber_image: options.includeImage, openchamber_workflow: options.includeWorkflow });
   if (includeControl) {
     entries.push(`    for (const id of ${JSON.stringify(OPENCODE_TOOLS_REPLACED_BY_CONTROL)}) tools.remove(id)
 `);
@@ -716,7 +702,7 @@ ${entries.join('')}    })${includeRender || includeSecret ? `
       followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
         .catch((error) => console.warn("[openchamber-agent-tool] stopped following the user's prompts:", error?.message ?? error))
     }` : ''}${includeKnowledge ? `
-    for (const name of ["context", "compaction", "generate"]) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}
+    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}
   },
 }
 `;
@@ -841,8 +827,8 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     if (!executeAction) {
       return createResult({ ok: false, action, error: { message: 'OpenChamber control service is unavailable', kind: 'runtime' } });
     }
-    const knowledgeAction = OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action);
-    let contextDirectory = knowledgeAction ? undefined : asNonEmptyString(payload.contextDirectory) ?? undefined;
+    const sessionBound = OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action) || action === 'workflow.advance' || 'roundPlan' in input;
+    let contextDirectory = sessionBound ? undefined : asNonEmptyString(payload.contextDirectory) ?? undefined;
     const sessionID = asNonEmptyString(payload.sessionID);
     if (!contextDirectory && sessionID && resolveSessionDirectory) {
       contextDirectory = await Promise.resolve(resolveSessionDirectory(sessionID))
@@ -851,7 +837,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     }
     try {
       const ownedAction = action === 'lead.publish' || action.startsWith('watch.') || action.startsWith('pool.') || OPENCHAMBER_SECRET_ACTIONS.includes(action) || OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action) || action === 'report.send';
-      const contextSessionId = knowledgeAction || ownedAction || action.startsWith('memory.') ? sessionID : asNonEmptyString(payload.contextSessionId) ?? sessionID;
+      const contextSessionId = sessionBound || ownedAction || action.startsWith('memory.') ? sessionID : asNonEmptyString(payload.contextSessionId) ?? sessionID;
       const actionOptions = callContext(action, payload, contextSessionId, options);
       if (OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action) && !projectActions) throw new Error('Project actions are not available on this server');
       const data = projectActions && OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action)

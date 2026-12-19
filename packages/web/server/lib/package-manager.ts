@@ -70,7 +70,7 @@ const PACKAGE_NAME = '@openchamber/web';
 const PACKAGE_PATH_SEGMENTS = PACKAGE_NAME.split('/');
 const GITHUB_RELEASES_URL = 'https://github.com/openchamber/openchamber/releases';
 const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/openchamber/openchamber/releases';
-let cachedDetection: { packageManager: PackageManager; reason: DetectionReason } | null = null;
+let cachedDetection: PackageManagerDetection | null = null;
 
 const UPDATE_CHECK_URL = process.env.OPENCHAMBER_UPDATE_API_URL || 'https://api.openchamber.dev/v1/update/check';
 
@@ -416,8 +416,8 @@ function describeDetection(packageManager: PackageManager, reason: DetectionReas
 }
 
 function rememberDetection(packageManager: PackageManager, reason: DetectionReason) {
-  cachedDetection = { packageManager, reason };
-  return describeDetection(packageManager, reason);
+  cachedDetection = describeDetection(packageManager, reason);
+  return { ...cachedDetection };
 }
 
 export function detectPackageManagerDetails(): PackageManagerDetection {
@@ -432,7 +432,7 @@ export function detectPackageManagerDetails(): PackageManagerDetection {
   }
 
   if (cachedDetection) {
-    return describeDetection(cachedDetection.packageManager, cachedDetection.reason);
+    return { ...cachedDetection };
   }
 
   const forcedPm = process.env.OPENCHAMBER_PACKAGE_MANAGER?.trim();

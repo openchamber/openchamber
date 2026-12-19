@@ -13,8 +13,8 @@ type PageColors = {
 const pageColorsFor = (theme: Theme, docked: boolean): PageColors => {
   const { surface } = theme.colors;
   if (!docked) return { background: surface.background, mutedSurface: surface.muted };
-  const background = theme.metadata.variant === 'dark' ? surface.muted : mixColor(surface.muted, surface.background, 0.5);
-  return { background, mutedSurface: surface.background };
+  const background = mixColor(surface.foreground, surface.background, 0.015);
+  return { background, mutedSurface: surface.muted };
 };
 
 export const usePageColors = (): PageColors => {

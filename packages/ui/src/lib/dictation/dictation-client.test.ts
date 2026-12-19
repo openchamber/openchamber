@@ -75,6 +75,15 @@ async function startedClient({ client, first }: ReturnType<typeof setup>, dictat
     return { started, socket: first };
 }
 
+test('does not send a start to a server that would interpret OpenCode as local dictation', async () => {
+    const { client, first } = setup();
+    await expect(client.startDictationStream('d1', FORMAT, {
+        provider: 'opencode', opencode: { model: 'openai/whisper-1' },
+    })).rejects.toThrow('OpenCode 2.6');
+    expect(first.sent).toEqual([]);
+    client.cancelAllForRuntimeSwitch();
+});
+
 describe('DictationClient reconnect', () => {
     test('sends a start whose frame died with the socket again after the reconnect', async () => {
         const fixtures = setup();

@@ -991,6 +991,7 @@ describe('createPrWatchRuntime', () => {
     runtimes.push(runtime);
     runtime.start(hub);
     await runtime.load();
+    expect(runtime.snapshot().revision).toBeGreaterThanOrEqual(clock);
     for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
 
     expect(openCode.fetchImpl).not.toHaveBeenCalled();

@@ -17,4 +17,6 @@
     <string name="enrolment_push_body">להוסיף את %1$s לחשבון שלך?</string>
     <string name="page_push_title">דף חדש</string>
     <string name="page_push_body">%1$s שלח/ה לך דף</string>
+    <string name="voice_conversation">שיחה קולית</string>
+    <string name="voice_end">סיום השיחה</string>
 </resources>

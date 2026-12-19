@@ -56,20 +56,21 @@ export function Choice({ props }: NodeProps) {
           {noteToggle}
         </div>
       )}
-      <div className="flex flex-col" role="group" aria-label={question}>
+      <div className="flex flex-col gap-0.5" role="group" aria-label={question}>
         {options.map(({ label: option, description }) => {
           const selected = chosen.includes(option);
           return (
             <div
               key={option}
               onClick={() => toggle(option)}
-              className={cn('px-1.5 py-1', form.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}
+              className={cn('rounded-lg px-2.5 py-2 pointer-coarse:min-h-11', selected && 'bg-interactive-selection',
+                form.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}
             >
               <div className="flex items-center gap-2">
                 {value.multiple
                   ? <Checkbox checked={selected} onChange={() => toggle(option)} disabled={form.disabled} ariaLabel={option} />
                   : <Radio checked={selected} onChange={() => toggle(option)} disabled={form.disabled} ariaLabel={option} deselectable />}
-                <span className={cn('typography-meta min-w-0', selected ? 'font-medium text-foreground' : 'text-foreground/80')}>{option}</span>
+                <span className={cn('typography-meta min-w-0', selected ? 'font-medium text-interactive-selection-foreground' : 'text-foreground/80')}>{option}</span>
               </div>
               {description && <div className="typography-micro break-words ps-[22px] text-muted-foreground">{description}</div>}
             </div>

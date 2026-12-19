@@ -5,6 +5,25 @@ DevTools Protocol plumbing. Read this before measuring OpenChamber performance
 or extending these scripts. The methodology rules they enforce come from
 `.agents/skills/performance-engineering/SKILL.md`.
 
+On macOS, launch automated Chrome through `launchChrome` or use
+`chromeAutomationArgs` for the manual recorder. A temporary `HOME` still lets
+Chrome ask macOS to store a key. Keep `--use-mock-keychain` and
+`--password-store=basic` on isolated automation profiles only. Never point
+`--profile-dir` at a personal profile or save real credentials in a run.
+
+On a local Mac outside CI, captures wait for a running `check:changed --fast`
+before preparing the workload. Fast checks wait through capture and cleanup.
+This includes the whole `profile:compare` run and its nested commands. Stop
+`profile:serve` when finished: it holds the same protection while serving.
+Help, comparison dry runs, iOS target listing and offline analysis can proceed.
+Arrange a quiet window separately for other competing work.
+
+On that Mac, `profile:serve` and `profile:compare` launch each owned server,
+fixture and comparison command under a detached monitor. It takes its own
+lock before starting the child. If the owner dies, the IPC channel closes
+and the monitor stops its process group and identified descendants before
+releasing the lock. An existing fixture reused by port stays with its owner.
+
 ## Commands
 
 | Command | Answers |
@@ -15,6 +34,7 @@ or extending these scripts. The methodology rules they enforce come from
 | `bun run profile:animation` | What a CSS animation costs, isolated from the app. |
 | `bun run profile:switch` | How long switching sessions from the sidebar takes, cold and warm. |
 | `bun run profile:startup` | How long a packaged Desktop build (from process spawn), or the web app with `--url` (from navigation start), takes to mount and become usable. |
+| `bun run profile:nsh` | Compare the same local NSH history with a quiet feed, reconstructed live traffic and synthetic concurrency. See [the isolated desktop replay](nsh/README.md). |
 | `bun run profile:browser` | A manually driven capture, for interactions that cannot be scripted. |
 | `bun run profile:heap` | How much JS heap and DOM the page keeps after hovering and opening N sessions. |
 | `bun run profile:composer` | What each new composer line costs in style recalculation. |
@@ -117,10 +137,9 @@ maintainer's own app and dev shell, on the same machine.
   run 4 to 6 times per variant, because scroll bugs are often intermittent.
   The in-app browser panel cannot wheel-scroll the inner chat scroller, and
   an occluded preview tab runs one frame per 500 ms, so its measurements lie.
-- **One heavy job at a time.** A UI type-check, a build, a dev stack and a
-  headless Chrome each take gigabytes; several at once have frozen the machine.
-  Run at most one type-check or build per round (parallel agents run only
-  single-file tests), and one live probe per round, at the end.
+- **Keep measurements quiet.** Run the round's builds and checks serially,
+  then one live probe at the end. Coordinate with other sessions before a
+  sensitive measurement so even small tests stay out of the sample.
 - **Stop exactly what you started.** Record each PID at launch and stop that
   process tree; a pattern kill (`pkill -f vite`, `pkill -f "cli.js serve"`)
   also hits the maintainer's dev shell, which runs the same scripts. Before a
@@ -177,8 +196,8 @@ session can flip between runs; render-probe counts are the stable proof.
 
 ## Scrolling A Long Transcript
 
-No command scripts a scroll yet; a hand-driven probe over CDP has to know
-what follows.
+`profile:nsh` scripts continuous gestures over a warm transcript. For a
+hand-driven probe over CDP, or to measure fully loaded history:
 
 - **Scroll with `Input.synthesizeScrollGesture`, not `mouseWheel` events.**
   Each `Input.dispatchMouseEvent` wheel is a gesture of its own, so every
@@ -1067,8 +1086,8 @@ Three phases run in order, each with `--warmup` unrecorded-in-statistics pairs
 button (`data-sidebar-toggle`) and the rail button of `--surface` (default
 `file`; `data-context-surface` carries the registry id), so the UI language
 does not matter. The sidebar is `[data-left-sidebar]`. The right side is the
-slot `[data-right-slot]`, which holds the context panel and the work-status
-card: it can be as wide as the card while the panel is closed, so the panel's
+slot `[data-right-slot]`, which holds the context panel. A closed slot still
+has the outer gutter's width (the Work status width on older builds), so the panel's
 open state is read from `data-context-panel-open`, never from the width.
 Builds older than these hooks are found by icon and class, and the panel is
 open when wider than 1 px, so a baseline from before them still measures. The

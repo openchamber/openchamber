@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 import { adoptRelayTunnel, deactivateRelayTunnel } from '@/lib/relay/runtime-tunnel';
@@ -41,6 +41,66 @@ afterEach(async () => {
   if (previousParser) Object.defineProperty(globalThis, 'DOMParser', previousParser);
   else Reflect.deleteProperty(globalThis, 'DOMParser');
   await dom.happyDOM.close();
+});
+
+describe('web frame documents behind a sign-in proxy', () => {
+  const script = 'document.body.dataset.ready = "yes";';
+  const withServer = async (
+    { inline, scriptStatus = 200 }: { inline: boolean; scriptStatus?: number },
+    run: (requested: URL[]) => Promise<void>,
+  ) => {
+    deactivateRelayTunnel();
+    const requested: URL[] = [];
+    const network = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://app.test');
+      requested.push(url);
+      if (url.pathname === '/api/guests/demo/frame-grant') {
+        return Response.json(inline && url.searchParams.get('inline') === '1'
+          ? { inline: true }
+          : { grant: 'grant-test', expiresAt: Date.now() + 60_000 });
+      }
+      if (url.pathname === '/api/guests/demo/panel/main.js') {
+        return new Response(script, { status: scriptStatus, headers: { 'content-type': 'text/javascript' } });
+      }
+      return new Response('<html><head></head><body><script src="main.js"></script></body></html>', { headers: { 'content-type': 'text/html' } });
+    });
+    try {
+      await run(requested);
+    } finally {
+      network.mockRestore();
+    }
+  };
+
+  test('an inline answer makes the app read the page and its script into one document', async () => {
+    await withServer({ inline: true }, async (requested) => {
+      const frame = await resolveGuestFrameUrl('demo', 'panel/index.html', undefined, [], nextKey());
+      if (frame.kind !== 'document') throw new Error('Expected an inline document');
+      const src = new DOMParser().parseFromString(frame.html, 'text/html').querySelector('script')?.getAttribute('src') ?? '';
+      expect(src.startsWith('data:')).toBe(true);
+      expect(atob(src.slice(src.indexOf(',') + 1))).toBe(script);
+      expect(requested.map((url) => url.pathname)).toEqual([
+        '/api/guests/demo/frame-grant',
+        '/api/guests/demo/panel/index.html',
+        '/api/guests/demo/panel/main.js',
+      ]);
+    });
+  });
+
+  test('a script the app cannot read fails the frame', async () => {
+    await withServer({ inline: true, scriptStatus: 403 }, async (requested) => {
+      await expect(resolveGuestFrameUrl('demo', 'panel/index.html', undefined, [], nextKey())).rejects.toThrow();
+      expect(requested.at(-1)?.pathname).toBe('/api/guests/demo/panel/main.js');
+    });
+  });
+
+  test('a normal grant still loads the frame by its URL', async () => {
+    await withServer({ inline: false }, async (requested) => {
+      const frame = await resolveGuestFrameUrl('demo', 'panel/index.html', undefined, [], nextKey());
+      if (frame.kind !== 'url') throw new Error('Expected a frame URL');
+      expect(frame.url).toContain('/api/guest-files/grant-test/panel/index.html');
+      expect(requested).toHaveLength(1);
+    });
+  });
 });
 
 describe('relay frame documents', () => {

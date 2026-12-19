@@ -44,6 +44,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -974,6 +975,7 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'נתיב עץ העבודה לא זמין.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'שינויים שלא בוצע להם קומיט יימחקו.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'לא ניתן לבדוק אם יש שינויים שלא בוצע להם commit. הם יאבדו.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'קומיטים שלא נדחפו ב-{paths} יאבדו.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'מחק ענף מרוחק',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'המידע על הענף המרוחק לא זמין',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'מחק ענף מקומי',
@@ -1560,6 +1562,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'ייצוא הסיור המודרך',
   'walkthrough.blocked.noModel.title': 'אין מודל קטן זמין',
   'walkthrough.blocked.noModel.description': 'יש להתחבר לספק מודלים כדי ליצור סקירה.',
+  'walkthrough.blocked.trustRequired.title': 'נדרש אמון בתיקייה',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber אינו יכול לקרוא מודלים ב-{directory} עד שתיתן אמון בתצורתו. יש לתת אמון בתיקייה ולבדוק שוב.',
   'walkthrough.blocked.emptyDiff.title': 'אין מה לסקור',
   'walkthrough.blocked.emptyDiff.description': 'עדיין אין שינויים בטווח הזה.',
   'walkthrough.blocked.contextTooSmall.title': 'ההבדלים גדולים מדי עבור המודל הנוכחי',
@@ -2558,7 +2562,7 @@ export const dict = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'הגדרת משימה מתוזמנת בשיחה מודרכת.',
   'chat.chatInput.toast.craftGoalFailed': 'לא ניתן היה להתחיל בניסוח היעד',
   'chat.chatInput.toast.scheduleTaskFailed': 'לא ניתן היה להתחיל בהגדרת המשימה המתוזמנת',
-  'chat.commandAutocomplete.command.catchUpDescription': 'שחזור ההקשר: מה עשית ומאיפה להמשיך.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'בשיחה חדשה מוצגת העבודה שמתבצעת. בשיחה קיימת הסוכן יכול לדחוף שינויים, לסגור בקשות משיכה ומשימות ולסמן את השיחה כהושלמה.',
   'chat.commandAutocomplete.command.debugDescription': 'חקירה מודרכת של שורש הבאג לפני הצעת תיקון.',
   'chat.commandAutocomplete.command.weighDescription': 'השוואה בין 2-3 גישות, עם יתרונות, חסרונות והמלצה, לפני שמחליטים.',
   'chat.commandAutocomplete.command.exploreDescription': 'היכרות עם בסיס הקוד: סיור כללי בארכיטקטורה ובחלקים העיקריים.',
@@ -2735,6 +2739,19 @@ export const dict = {
   'chat.chatInput.placeholder.chat': 'לתכנן, לבנות או לשאול. @ לאזכור, $ למיומנויות, / לפקודות',
   'chat.chatInput.placeholder.chatCompact': 'לתכנן, לבנות או לשאול',
   'chat.chatInput.placeholder.selectSession': 'יש לבחור או ליצור הפעלה כדי להתחיל בצ\'אט',
+  'voice.chat.mode': 'שיחה',
+  'voice.chat.starting': 'מתחיל…',
+  'voice.chat.speaking': 'הדיבור שלך',
+  'voice.chat.reading': 'הסוכן מדבר',
+  'voice.chat.working': 'הסוכן עובד',
+  'voice.chat.failed': 'שגיאת שמע. נסו שוב.',
+  'voice.chat.paused': 'מיקרופון כבוי',
+  'voice.chat.listening': 'בהאזנה · שליחה אוטומטית',
+  'voice.chat.stop': 'עצירת הסוכן',
+  'voice.chat.mute': 'השתקה',
+  'voice.chat.resume': 'המשך',
+  'voice.chat.end': 'סיום',
+  'voice.chat.switchHere': 'לדבר כאן',
   'chat.dictation.start': 'התחל הכתבה',
   'chat.dictation.overlayAria': 'הכתבה',
   'chat.dictation.downloadingModel': 'מוריד מודל דיבור…',
@@ -4117,6 +4134,7 @@ export const dict = {
   ...heapSnapshotI18n.he,
   ...consoleBudgetsI18n.he,
   ...imageToolI18n.he,
+  ...openCodeVoiceI18n.he,
   ...sharePagesI18n.he,
   ...receivedPagesI18n.he,
   ...accountPagesI18n.he,

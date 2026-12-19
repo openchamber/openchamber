@@ -111,6 +111,18 @@ describe('the nodes mark of the global session list', () => {
     expect(hubProject()).toBeNull();
   });
 
+  test('while a machine is off, its repository root goes with the root here even when a subfolder was added first', () => {
+    applyNodeMarks(parseNodeMarks([wire({ projects: [{ directory: `/nodes/${ID}/home/me/app`, path: '/home/me/app', identity: 'github.com/me/app', prefix: '' }] })]));
+    const off = { reach: 'unreachable', projects: [], projectsKnown: false };
+    const hubProjectPrefixes = { '/Users/me/app/docs': 'docs', '/Users/me/app': '' };
+    const hubDirectories = () => useNodesStore.getState().nodes.get(ID)?.projects[0]?.hubProjectDirectories;
+
+    applyNodeMarks(parseNodeMarks([wire({ ...off, hubProjects: { 'github.com/me/app': ['/Users/me/app/docs', '/Users/me/app'] }, hubProjectPrefixes })]));
+    expect(hubDirectories()).toEqual(['/Users/me/app']);
+    applyNodeMarks(parseNodeMarks([wire({ ...off, hubProjects: { 'github.com/me/app': ['/Users/me/app/docs'] }, hubProjectPrefixes })]));
+    expect(hubDirectories()).toEqual(['/Users/me/app/docs']);
+  });
+
   test('a repository that cannot be read, here or on the machine, leaves the project where it was', () => {
     const X = 'github.com/me/app';
     const [A, B, C] = ['/Users/me/app', '/Users/me/app-copy', '/Users/me/app-third'];

@@ -59,7 +59,7 @@ import { Button } from '@/components/ui/button';
 import { useMultiRunTitle } from '@/lib/multirun/useMultiRuns';
 import { titlebarControlsWidthReaderRef } from './titlebarControlsWidth';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
-import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
+import { SIDEBAR_SPACER_SPRING } from '@/lib/motion/panelSpring';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
 
 const normalize = (value: string): string => {
@@ -591,7 +591,7 @@ export const Header: React.FC = () => {
       return '';
     }
     if (macosMajorVersion >= 26) {
-      return 'h-11';
+      return 'h-10';
     }
     if (macosMajorVersion <= 15) {
       return 'h-14';
@@ -601,13 +601,13 @@ export const Header: React.FC = () => {
 
   const titlebarMinHeight = React.useMemo(() => {
     if (isDesktopApp && isMacPlatform && !isDesktopWindowFullscreen) {
-      return macosMajorVersion !== null && macosMajorVersion <= 15 ? '56px' : '44px';
+      return macosMajorVersion !== null && macosMajorVersion <= 15 ? '56px' : '40px';
     }
     return '0px';
   }, [isDesktopApp, isDesktopWindowFullscreen, isMacPlatform, macosMajorVersion]);
 
   const headerChromeStyle = React.useMemo<React.CSSProperties>(() => {
-    const remFloor = isDesktopApp && isMacPlatform ? '2.75rem' : '3rem';
+    const remFloor = usesFramelessChrome ? '3rem' : '2.5rem';
     const height = `max(${remFloor}, ${titlebarMinHeight}, var(--oc-wco-titlebar-height, 0px))`;
 
     const sizesItsOwnHeader = (isDesktopApp && !usesFramelessChrome) || isVSCode;
@@ -621,7 +621,7 @@ export const Header: React.FC = () => {
       style.paddingInlineEnd = titlebarEndInset;
     }
     return style;
-  }, [endEdgeOwnedByInWindowControls, isDesktopApp, isMacPlatform, isRtl, isVSCode, titlebarEndInset, titlebarMinHeight, usesFramelessChrome]);
+  }, [endEdgeOwnedByInWindowControls, isDesktopApp, isRtl, isVSCode, titlebarEndInset, titlebarMinHeight, usesFramelessChrome]);
 
   const publishedHeaderHeightRef = React.useRef<number | null>(null);
   const publishHeaderHeight = React.useCallback((height: number | undefined) => {
@@ -745,7 +745,7 @@ export const Header: React.FC = () => {
     <div
       onMouseDown={handleDragStart}
       className={cn(
-        'app-region-drag relative flex h-12 select-none items-center',
+        'app-region-drag relative flex h-11 select-none items-center',
         endEdgeOwnedByInWindowControls ? 'pe-0' : 'pe-2.5',
         macosHeaderSizeClass
       )}
@@ -756,13 +756,13 @@ export const Header: React.FC = () => {
       <div
         aria-hidden
         className="shrink-0 self-stretch transition-[width] motion-reduce:transition-none"
-        style={{ width: headerInsetSpacerWidth, transitionDuration: `${layoutAnimationMs}ms`, transitionTimingFunction: LAYOUT_ANIMATION_EASING }}
+        style={{ width: headerInsetSpacerWidth, transitionDuration: layoutAnimationMs > 0 ? `${SIDEBAR_SPACER_SPRING.durationMs}ms` : '0ms', transitionTimingFunction: SIDEBAR_SPACER_SPRING.easing }}
       />
       <div
         ref={titlebarControlsWidthReaderRef}
         aria-hidden
         className="app-region-no-drag shrink-0 self-stretch transition-[width] motion-reduce:transition-none"
-        style={{ width: headerControlsSpacerWidth, transitionDuration: `${layoutAnimationMs}ms`, transitionTimingFunction: LAYOUT_ANIMATION_EASING }}
+        style={{ width: headerControlsSpacerWidth, transitionDuration: layoutAnimationMs > 0 ? `${SIDEBAR_SPACER_SPRING.durationMs}ms` : '0ms', transitionTimingFunction: SIDEBAR_SPACER_SPRING.easing }}
       />
       <div className="flex min-w-0 flex-1 items-center">
         {activeSurfaceHeader ? (

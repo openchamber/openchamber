@@ -6,6 +6,8 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { cn } from '@/lib/utils';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useDictation } from '@/hooks/useDictation';
+import { ConversationContext } from './ConversationContext';
+import { VoiceDestination } from '@/components/chat/column/BackgroundConversation';
 import { useComposerRecordingPublication } from '@/hooks/useComposerRecordingPublication';
 import { ComposerPromptReadOnlyContext, ComposerUnderMessageSelectionContext } from '@/lib/dictation/composerRecording';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
@@ -137,21 +139,27 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
         },
     });
 
+    const voice = React.useContext(ConversationContext);
     const {
-        status,
+        status: dictationStatus,
         partialTranscript,
-        subscribeLevel,
-        duration,
+        subscribeLevel: dictationLevel,
+        duration: dictationDuration,
         error,
         errorReason,
         startDictation,
         confirmDictation,
-        cancelDictation,
+        cancelDictation: cancelRecording,
         retryFailedDictation,
         acceptPartialTranscript,
         discardFailedDictation,
     } = dictation;
-    const recordingBlink = useWaitingBlink(status === 'recording');
+    const status = voice.phase ? 'recording' : dictationStatus;
+    const duration = voice.phase ? voice.duration : dictationDuration;
+    const subscribeLevel = voice.instance?.subscribeLevel ?? dictationLevel;
+    const conversation = voice.instance;
+    const cancelDictation = React.useCallback(() => conversation ? conversation.end() : cancelRecording(), [conversation, cancelRecording]);
+    const recordingBlink = useWaitingBlink(status === 'recording' && (!voice.phase || voice.running));
 
     const shown = supported && (dictationEnabled || status !== 'idle');
     const isModelDownloading = status === 'recording' && errorReason === 'model_download_in_progress';
@@ -165,11 +173,13 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
         }
     });
 
+    const { allowed: conversationAllowed, start: startConversation, preferred } = voice;
     const startRecording = React.useCallback(() => {
         if (!supported || !dictationEnabled || disabled || recordingOwner || statusRef.current !== 'idle') return;
         recordingOwner = composerMarkerRef.current;
-        void startDictation();
-    }, [supported, dictationEnabled, disabled, startDictation]);
+        if (conversationAllowed && preferred()) startConversation();
+        else void startDictation();
+    }, [supported, dictationEnabled, disabled, startDictation, conversationAllowed, startConversation, preferred]);
 
     const onStartRef = React.useRef(onStart);
     React.useEffect(() => {
@@ -181,13 +191,14 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     }, [onSendStart]);
 
     const confirmWith = React.useCallback((action: 'insert' | 'send') => {
+        if (conversation) return conversation.end();
         void confirmDictation(() => {
             pendingActionRef.current = action;
             if (action === 'send') {
                 onSendStartRef.current?.();
             }
         });
-    }, [confirmDictation]);
+    }, [confirmDictation, conversation]);
 
     const wasIdleRef = React.useRef(true);
     React.useLayoutEffect(() => {
@@ -409,7 +420,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                     )}
                     style={{ borderRadius: radius }}
                     role="dialog"
-                    aria-label={t('chat.dictation.overlayAria')}
+                    aria-label={voice.phase ? t('voice.chat.mode') : t('chat.dictation.overlayAria')}
                 >
                     {isMobile ? (
                         <div aria-hidden="true" data-dictation-glass="true" className="oc-surface-floating pointer-events-none absolute inset-0 -z-10" />
@@ -420,12 +431,43 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                         outerClassName="flex-1 min-h-0"
                         className={cn(
                             'px-3',
-                            isMobile ? 'pt-3.5 pb-2.5' : 'pt-5 pb-2',
+                            voice.detached ? 'pt-2 pb-1' : isMobile ? 'pt-3.5 pb-2.5' : 'pt-5 pb-2',
                         )}
                         disableHorizontal
                     >
                         <div ref={transcriptContentRef}>
-                            {status === 'failed' && partialTranscript ? (
+                            {voice.detached && conversation?.target.sessionId && (
+                                <VoiceDestination conversation={conversation} sessionId={conversation.target.sessionId} isMobile={isMobile} />
+                            )}
+                            {status === 'recording' && (voice.allowed || conversation) ? (
+                                <div className={cn('flex min-w-0 items-center gap-2', voice.detached ? 'typography-meta' : 'typography-ui-label')}>
+                                    <span role="status" className="min-w-0 flex-1 truncate text-muted-foreground">
+                                        {voice.phase ? t(voice.phase === 'transcribing' ? 'chat.dictation.processing'
+                                            : voice.phase === 'starting' ? 'voice.chat.starting'
+                                            : voice.phase === 'speaking' ? 'voice.chat.speaking'
+                                            : voice.phase === 'reading' ? 'voice.chat.reading'
+                                            : voice.phase === 'working' ? 'voice.chat.working'
+                                            : voice.phase === 'failed' ? 'voice.chat.failed'
+                                            : voice.phase === 'paused' ? 'voice.chat.paused' : 'voice.chat.listening') : placeholderText}
+                                    </span>
+                                    {conversation?.target.sessionId && voice.phase === 'working' ? (
+                                        <button type="button" {...keepKeyboardFocusProps} className="shrink-0 text-[var(--status-error-text)]"
+                                            onClick={() => conversation.stopAgent()}>
+                                            {t('voice.chat.stop')}
+                                        </button>
+                                    ) : voice.allowed && !voice.detached ? (
+                                        <button type="button" {...keepKeyboardFocusProps} className="shrink-0 text-foreground hover:text-primary"
+                                            onClick={() => {
+                                                if (conversation) {
+                                                    conversation.switchToDictation();
+                                                    void startDictation();
+                                                } else voice.start(dictation.takeRecording);
+                                            }}>
+                                            {conversation ? t('chat.dictation.overlayAria') : t('voice.chat.mode')}
+                                        </button>
+                                    ) : null}
+                                </div>
+                            ) : status === 'failed' && partialTranscript ? (
                                 <p className="typography-markdown md:typography-ui-label whitespace-pre-wrap" style={{ color: currentTheme.colors.surface.foreground }}>
                                     {partialTranscript}
                                 </p>
@@ -455,7 +497,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                 <span className="relative ms-1 flex size-1.5 flex-shrink-0" aria-hidden="true">
                                     <span
                                         className={cn('relative inline-flex size-1.5 rounded-full', recordingBlink)}
-                                        style={{ backgroundColor: currentTheme.colors.status.error }}
+                                        style={{ backgroundColor: voice.phase && !voice.running ? 'transparent' : currentTheme.colors.status.error }}
                                     />
                                 </span>
                                 <DictationWaveform subscribeLevel={subscribeLevel} className="block h-4 min-w-0 flex-1" />
@@ -467,7 +509,23 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                             <Icon name="loader-4" className="ms-1 h-4 w-4 animate-spin" style={{ color: currentTheme.colors.surface.mutedForeground }} />
                         ) : null}
                         <div className={cn('ms-auto flex flex-shrink-0 items-center', isMobile ? 'gap-x-1' : 'gap-x-1.5 md:gap-x-3')}>
-                            {status === 'recording' ? (
+                            {conversation ? (
+                                <>
+                                    <button type="button" {...keepKeyboardFocusProps} disabled={!voice.running && (voice.detached ? !conversation.canResume() : !voice.allowed)}
+                                        aria-label={voice.running ? t('voice.chat.mute') : t('voice.chat.resume')}
+                                        title={voice.running ? t('voice.chat.mute') : t('voice.chat.resume')}
+                                        className={cn(footerIconButtonClass, 'disabled:opacity-50', isMobile && 'size-9')}
+                                        onClick={() => voice.running ? conversation.pause() : conversation.resume()}>
+                                        <Icon name={voice.running ? 'pause' : 'play'} className={iconSizeClass} />
+                                    </button>
+                                    <button type="button" {...keepKeyboardFocusProps}
+                                        aria-label={t('voice.chat.end')} title={t('voice.chat.end')}
+                                        className={cn(footerIconButtonClass, 'text-[var(--status-error-text)]', isMobile && 'size-9')}
+                                        onClick={conversation.end}>
+                                        <Icon name="phone-hang-up" className={iconSizeClass} />
+                                    </button>
+                                </>
+                            ) : status === 'recording' ? (
                                 <>
                                     <button
                                         type="button"

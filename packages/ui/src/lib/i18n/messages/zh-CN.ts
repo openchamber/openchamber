@@ -45,6 +45,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -284,6 +285,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n['zh-CN'],
   ...consoleBudgetsI18n['zh-CN'],
   ...imageToolI18n['zh-CN'],
+  ...openCodeVoiceI18n['zh-CN'],
   ...sharePagesI18n['zh-CN'],
   ...receivedPagesI18n['zh-CN'],
   ...accountPagesI18n['zh-CN'],
@@ -1090,6 +1092,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': '工作树路径不可用。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未提交的更改将被丢弃。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '无法检查未提交的更改。这些更改将会丢失。',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': '{paths} 中未推送的提交将会丢失。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '删除远程分支',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '远程分支信息不可用',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '删除本地分支',
@@ -1677,6 +1680,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': '导出导读',
   'walkthrough.blocked.noModel.title': '没有可用的小模型',
   'walkthrough.blocked.noModel.description': '请登录模型提供方后再生成评审。',
+  'walkthrough.blocked.trustRequired.title': '需要信任文件夹',
+  'walkthrough.blocked.trustRequired.description': '在您信任其配置之前，OpenChamber 无法读取 {directory} 中的模型。请信任该文件夹，然后重新检查。',
   'walkthrough.blocked.emptyDiff.title': '没有可评审的内容',
   'walkthrough.blocked.emptyDiff.description': '该范围内暂无改动。',
   'walkthrough.blocked.contextTooSmall.title': '当前模型无法容纳这份差异',
@@ -2662,7 +2667,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '通过引导式对话定义计划任务。',
   'chat.chatInput.toast.craftGoalFailed': '无法开始创建 Goal',
   'chat.chatInput.toast.scheduleTaskFailed': '无法开始设置计划任务',
-  'chat.commandAutocomplete.command.catchUpDescription': '重新进入上下文：你之前在做什么、从哪里继续。',
+  'chat.commandAutocomplete.command.catchUpDescription': '在新对话中查看进行中的工作。在已有对话中，智能体可以推送更改、关闭 PR 和议题，并将对话标为已完成。',
   'chat.commandAutocomplete.command.debugDescription': '在提出修复方案前，引导式地排查 bug 的根本原因。',
   'chat.commandAutocomplete.command.weighDescription': '在动手前，权衡 2-3 种方案的利弊并给出推荐。',
   'chat.commandAutocomplete.command.btwDescription': '在临时子会话中提问，不打断当前对话',
@@ -2839,6 +2844,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '规划、构建或提问。@ 提及，$ 技能，/ 命令',
   'chat.chatInput.placeholder.chatCompact': '规划、构建或提问',
   'chat.chatInput.placeholder.selectSession': '选择或创建会话以开始聊天',
+  'voice.chat.mode': '语音对话',
+  'voice.chat.starting': '正在启动…',
+  'voice.chat.speaking': '你正在说话',
+  'voice.chat.reading': '智能体正在说话',
+  'voice.chat.working': '智能体正在工作',
+  'voice.chat.failed': '音频出错，请重试。',
+  'voice.chat.paused': '麦克风已关闭',
+  'voice.chat.listening': '正在聆听 · 自动发送',
+  'voice.chat.stop': '停止智能体',
+  'voice.chat.mute': '静音',
+  'voice.chat.resume': '继续',
+  'voice.chat.end': '结束',
+  'voice.chat.switchHere': '在这里交谈',
   'chat.dictation.start': '开始语音输入',
   'chat.dictation.overlayAria': '语音输入',
   'chat.dictation.downloadingModel': '正在下载语音模型...',

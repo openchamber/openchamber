@@ -1,7 +1,7 @@
 import React from 'react';
 import { toastContextFileOpenFailure } from '@/lib/contextFileOpenGuard';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { checkFileReference, lookupFilesByName } from '@/components/chat/fileReferenceStat';
+import { checkFileReference, isLookupableFilePath, lookupFilesByName } from '@/components/chat/fileReferenceStat';
 import { useMarkdownPresentation, type FileReferenceSource } from '@/components/chat/markdown/MarkdownPresentationContext';
 import { resolveMarkdownFile, useOpenMarkdownFile } from '@/components/chat/markdown/markdownFileReferences';
 
@@ -28,17 +28,17 @@ export function useOpenTappedMarkdownFile() {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  return React.useCallback(async (raw: string, isActive: () => boolean = () => true) => {
-    const reference = resolveMarkdownFile(raw, directory);
+  return React.useCallback(async (raw: string, isActive: () => boolean = () => true, inputKind: FileReferenceSource = 'path') => {
+    const reference = resolveMarkdownFile(raw, directory, 'click', inputKind);
     if (!reference) return;
     const runtimeKey = getRuntimeKey();
     const check = await checkFileReference(reference.resolvedPath, directory);
-    const named = check === 'missing' && !/[\\/]/.test(reference.path)
+    const named = check === 'missing' && isLookupableFilePath(reference.path)
       ? await lookupFilesByName(reference.path, directory)
       : [];
     if (!mounted.current || !isActive() || getRuntimeKey() !== runtimeKey) return;
     if (check === 'failed' || !named || named.length > 1) toastContextFileOpenFailure(reference.resolvedPath, { reason: 'unreadable', message: null });
     else if (check === 'missing' && named.length === 0) toastContextFileOpenFailure(reference.resolvedPath, { reason: 'missing' });
-    else await open(raw, named[0] ?? reference.resolvedPath);
+    else await open(raw, named[0] ?? reference.resolvedPath, false, inputKind);
   }, [directory, open]);
 }

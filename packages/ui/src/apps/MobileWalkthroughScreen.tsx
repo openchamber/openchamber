@@ -95,6 +95,7 @@ export const MobileWalkthroughScreen: React.FC<{
           <WalkthroughBlocker
             reason={review.blocked.reason}
             model={review.blocked.model}
+            directory={review.blocked.directory}
             requiredChars={review.blocked.requiredChars}
             availableChars={review.blocked.availableChars}
             onRetry={review.retry}

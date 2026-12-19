@@ -8,7 +8,7 @@ export type FoldClause = {
     readonly counts: readonly FoldCount[];
 };
 
-export type DigitRoll = { readonly position: number; readonly from: number | null; readonly to: number | null };
+type DigitRoll = { readonly position: number; readonly from: number | null; readonly to: number | null };
 
 export type CountChange = {
     readonly slot: number;

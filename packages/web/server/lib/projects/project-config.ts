@@ -1,7 +1,5 @@
 import { MAX_BRANCH_LENGTH, clampLength, hasStateFields, keepServerOwnedState, normalizeState } from './scheduled-task-state.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
-import { DateTime, IANAZone } from '../shared/luxon.js';
-import { CronExpressionParser } from 'cron-parser';
 import { z } from 'zod';
 import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
 import { asNonEmptyString, isBoolean, isRecord, isString } from '../shared/object-guards.js';
@@ -10,7 +8,7 @@ import type { PlatformPath } from 'node:path';
 import type { JsonObject, JsonValue } from '../magic-prompts/runtime.js';
 import type { StorageSwitch } from '../project-context/contracts.js';
 import { isLoopCheckApproved, type DiscoveredLoop, type LoopDefinition } from '../scheduled-tasks/loops.js';
-import type { ScheduledTask, ScheduledTaskConfig, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskWriteOptions, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
+import type { ScheduledTask, ScheduledTaskConfig, ScheduledTaskInput, ScheduledTaskState, ScheduledTaskWriteOptions, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
 
 import { resolvePlansDirectory } from './plans-directory.js';
 import { createProjectFileLocks } from './file-lock.js';
@@ -18,6 +16,7 @@ import { createPersonalSetupStorage } from './personal-setup-storage.js';
 import { projectConfigFileStemOf, projectPathFromId } from './project-id.js';
 import { MAX_TASK_NAME_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
 import { normalizeExecution } from './scheduled-task-execution.js';
+import { normalizeSchedule } from './scheduled-task-schedule.js';
 import { createScheduledTaskSync } from './scheduled-task-sync.js';
 import {
   EMPTY_SHARED_PROJECT_CONFIG,
@@ -37,7 +36,6 @@ import {
 } from './project-setup.js';
 
 const PROJECT_CONFIG_VERSION = 1;
-const MAX_CRON_LENGTH = 200;
 const worktreeCleanupSchema = z.object({
   projectID: z.string().regex(/^[a-zA-Z0-9._:-]+$/),
   projectDirectory: z.string().min(1),
@@ -78,20 +76,15 @@ interface StoredTaskSelection {
   consumedOnce?: boolean;
 }
 
-type TaskScheduleSource = { times?: unknown; time?: unknown; timezone?: unknown };
 type CleanupDecision = ScheduledWorktreeCleanup | null | undefined;
 type ResolvedLoop = DiscoveredLoop & { definition: LoopDefinition };
 type StoredTasks = { version: number; scheduledTasks: (ScheduledTask | JsonValue | { state: ScheduledTaskState })[] };
 type CleanupInput = Omit<ScheduledWorktreeCleanup, 'projectID'>;
 type SharedEntryMutation = (stored: JsonValue | undefined) => JsonValue | undefined;
 
-const hasScheduleFields = (value: unknown): value is TaskScheduleSource & { kind?: unknown; weekdays?: unknown; date?: unknown; cron?: unknown } =>
-  Boolean(value) && typeof value === 'object';
 const hasTaskFields = (value: unknown): value is ScheduledTaskInput => Boolean(value) && typeof value === 'object';
 const hasObjectErrorFields = (value: unknown): value is { code?: unknown } => Boolean(value) && typeof value === 'object';
 const hasReadableErrorFields = (value: unknown): value is { code?: unknown; message?: unknown } => value !== null && value !== undefined;
-const isInteger = (value: unknown): value is number => Number.isInteger(value);
-const isInputArray = (value: unknown): value is unknown[] => Array.isArray(value);
 const isJsonArray = (value: JsonValue | undefined): value is JsonValue[] => Array.isArray(value);
 const isJsonObject = (value: JsonValue | undefined): value is JsonObject => isRecord(value);
 const isTaskFactory = (value: ProjectConfigDependencies['createTaskID']): value is () => string => typeof value === 'function';
@@ -102,173 +95,6 @@ const hasLoopDefinition = (loop: DiscoveredLoop): loop is ResolvedLoop =>
   Boolean(loop.definition) && typeof loop.definition === 'object';
 const cleanupSessionIDOf = (value: JsonValue) => isJsonObject(value) ? value.sessionID : undefined;
 const loopGroup = (loop: ResolvedLoop) => loop.accountImportId ?? `name:${loop.definition.name}`;
-
-const normalizeTimeValue = (time: string | null) => {
-  if (!time) {
-    return null;
-  }
-  if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(time)) {
-    return null;
-  }
-  return time;
-};
-
-const normalizeDateValue = (date: string | null) => {
-  if (!date) {
-    return null;
-  }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return null;
-  }
-  const parsed = DateTime.fromISO(date, { zone: 'UTC' });
-  if (!parsed.isValid || parsed.toFormat('yyyy-LL-dd') !== date) {
-    return null;
-  }
-  return date;
-};
-
-const normalizeWeekdays = (value: unknown[]) => {
-  const unique = new Set<number>();
-  for (const entry of value) {
-    if (!isInteger(entry)) {
-      return null;
-    }
-    if (entry < 0 || entry > 6) {
-      return null;
-    }
-    unique.add(entry);
-  }
-
-  if (unique.size === 0) {
-    return null;
-  }
-
-  return Array.from(unique).sort((a, b) => a - b);
-};
-
-const resolveScheduleTimes = (value: TaskScheduleSource, existingSchedule: TaskScheduleSource | undefined) => {
-  const times = [];
-
-  if (isInputArray(value?.times)) {
-    for (const item of value.times) {
-      const normalized = normalizeTimeValue(asNonEmptyString(item));
-      if (!normalized) {
-        throw new Error('schedule.times is invalid: every entry must be HH:mm');
-      }
-      times.push(normalized);
-    }
-  }
-
-  const legacySingleTime = normalizeTimeValue(asNonEmptyString(value?.time));
-  if (legacySingleTime) {
-    times.push(legacySingleTime);
-  }
-
-  if (times.length === 0 && isInputArray(existingSchedule?.times)) {
-    for (const item of existingSchedule.times) {
-      const normalized = normalizeTimeValue(asNonEmptyString(item));
-      if (normalized) {
-        times.push(normalized);
-      }
-    }
-  }
-
-  const uniqueSorted = Array.from(new Set(times)).sort((a, b) => a.localeCompare(b));
-  if (uniqueSorted.length === 0) {
-    return null;
-  }
-  return uniqueSorted;
-};
-
-const resolveDefaultTimezone = () => {
-  const resolved = DateTime.local().zoneName;
-  if (resolved && IANAZone.isValidZone(resolved)) {
-    return resolved;
-  }
-  return 'UTC';
-};
-
-const normalizeTimezone = (timezone: string | null, fallback: string) => {
-  if (!timezone) {
-    return fallback;
-  }
-  return IANAZone.isValidZone(timezone) ? timezone : null;
-};
-
-const validateCronExpression = (expression: string, timezone: string) => {
-  try {
-    const iterator = CronExpressionParser.parse(expression, {
-      tz: timezone,
-      currentDate: new Date(),
-    });
-    iterator.next();
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const normalizeSchedule = (value: ScheduledTaskInput['schedule'], existingSchedule: ScheduledTaskSchedule | undefined): ScheduledTaskSchedule => {
-  if (!hasScheduleFields(value)) {
-    throw new Error('schedule is required');
-  }
-
-  const kind = asNonEmptyString(value.kind);
-  if (kind !== 'daily' && kind !== 'weekly' && kind !== 'once' && kind !== 'cron') {
-    throw new Error('schedule.kind is invalid: use daily, weekly, once, or cron');
-  }
-
-  const fallbackTimezone = existingSchedule?.timezone || resolveDefaultTimezone();
-  const timezone = normalizeTimezone(asNonEmptyString(value.timezone), fallbackTimezone);
-  if (!timezone) {
-    throw new Error('schedule.timezone is invalid: use an IANA timezone name');
-  }
-
-  if (kind === 'daily') {
-    const times = resolveScheduleTimes(value, existingSchedule);
-    if (!times) {
-      throw new Error('schedule.times is invalid: a daily schedule needs at least one HH:mm value');
-    }
-    return { kind, times, timezone };
-  }
-
-  if (kind === 'weekly') {
-    const times = resolveScheduleTimes(value, existingSchedule);
-    if (!times) {
-      throw new Error('schedule.times is invalid: a weekly schedule needs at least one HH:mm value');
-    }
-    const weekdays = isInputArray(value.weekdays) ? normalizeWeekdays(value.weekdays) : null;
-    if (!weekdays) {
-      throw new Error('schedule.weekdays is invalid: a weekly schedule needs values from 0 to 6');
-    }
-    return { kind, times, weekdays, timezone };
-  }
-
-  if (kind === 'once') {
-    const date = normalizeDateValue(asNonEmptyString(value.date));
-    if (!date) {
-      throw new Error('schedule.date is invalid: a once schedule needs YYYY-MM-DD');
-    }
-
-    const time = normalizeTimeValue(asNonEmptyString(value.time));
-    if (!time) {
-      throw new Error('schedule.time is invalid: a once schedule needs HH:mm');
-    }
-
-    return { kind, date, time, timezone };
-  }
-
-  const cron = clampLength(asNonEmptyString(value.cron) || '', MAX_CRON_LENGTH);
-  if (!cron) {
-    throw new Error('schedule.cron is required for cron schedule');
-  }
-
-  if (!validateCronExpression(cron, timezone)) {
-    throw new Error('schedule.cron is invalid');
-  }
-
-  return { kind, cron, timezone };
-};
 
 const normalizeTaskForStorage = (value: JsonValue | ScheduledTaskInput, options: NormalizeTaskOptions): ScheduledTask => {
   const {
@@ -356,6 +182,7 @@ const normalizeTaskForStorage = (value: JsonValue | ScheduledTaskInput, options:
   if (targetSessionId) storedTask.targetSessionId = targetSessionId;
   if ('runsOn' in value && isString(value.runsOn)) storedTask.runsOn = value.runsOn;
   if ('syncEnabled' in value && isBoolean(value.syncEnabled)) storedTask.syncEnabled = value.syncEnabled;
+  if ('takenOver' in value && value.takenOver === true) storedTask.takenOver = true;
   return storedTask;
 };
 
@@ -472,7 +299,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       const stored = config.rawTasksByID.get(task.id);
       if (!isJsonObject(stored) && !isJsonArray(stored)) return task;
       if (task.id !== stateUpdatedID) return stored;
-      if (consumedOnce) return { ...stored, enabled: false, runsOn: task.runsOn, syncEnabled: task.syncEnabled, state: task.state };
+      if (consumedOnce) return { ...stored, enabled: false, runsOn: task.runsOn, syncEnabled: task.syncEnabled, takenOver: task.takenOver, state: task.state };
       return { ...stored, state: task.state };
     })
   );
@@ -533,8 +360,8 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     withLock: withProjectWriteLock, read: (project) => readProjectConfigFromDisk(project, true),
     normalize: (input, existingTask) => normalizeTaskForStorage(assertTaskTextWithinLimits(input),
       { now: Date.now(), createId: taskIDFactory, existingTask, allowCreate: true, refreshUpdatedAt: false }),
-    write: (project, current, tasks, id) => writeProjectConfigToDisk(project,
-      { version: PROJECT_CONFIG_VERSION, scheduledTasks: toStoredTasks(current, tasks, { replacedIDs: new Set([id]) }) }),
+    write: (project, current, tasks, replacedIDs) => writeProjectConfigToDisk(project,
+      { version: PROJECT_CONFIG_VERSION, scheduledTasks: toStoredTasks(current, tasks, { replacedIDs }) }),
   });
 
   const upsertScheduledTask = async (projectID: string, taskInput: ScheduledTaskInput, options?: ScheduledTaskWriteOptions) => {
@@ -554,7 +381,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         allowCreate: true,
       });
       normalizedTask.state = keepServerOwnedState(normalizedTask.state, existingTask?.state);
-      taskSync.assignOwnership(normalizedTask, existingTask, options?.localRunState);
+      taskSync.assignOwnership(normalizedTask, existingTask, options);
 
       const nextTasks = current.scheduledTasks.slice();
       const created = !existingTask;
@@ -640,7 +467,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       };
       if (consumedOnce) {
         nextTask.enabled = false;
-        taskSync.assignOwnership(nextTask, currentTask, true);
+        taskSync.assignOwnership(nextTask, currentTask, { localRunState: true });
       }
 
       const nextTasks = current.scheduledTasks.slice();
@@ -696,6 +523,10 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       const replacedIDs = new Set<string>();
       for (const task of tasks) {
         if (task.loopFile && !activeLoopFilePaths.has(task.loopFile)) {
+          continue;
+        }
+        if (task.takenOver && !task.loopFile) {
+          nextTasks.push(task);
           continue;
         }
 

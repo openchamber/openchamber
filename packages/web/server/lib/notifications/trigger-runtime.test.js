@@ -186,19 +186,28 @@ describe('error notification on v2 step failures', () => {
     data: { sessionID, assistantMessageID: id, error },
   })[0];
 
-  it('announces a failed turn, but not one the user interrupted', async () => {
+  const wire = (type, sessionID, data = {}) => translateWireEvent({ type, id: `evt_${type}_${sessionID}`, created: 4, data: { sessionID, ...data } });
+  const dropped = { type: 'provider.transport', message: 'Timed out waiting for response data' };
+
+  it('announces only the end of a turn whose failed steps OpenCode retried', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { runtime, emitDesktopNotification } = makeRuntime();
+    const events = [
+      stepFailed('ses_4', 'msg_4', { type: 'aborted', message: 'Step interrupted' }),
+      stepFailed('ses_5', 'msg_5a', dropped),
+      ...wire('session.retry.scheduled', 'ses_5', { attempt: 1, at: 5, error: dropped }),
+      ...wire('session.step.started', 'ses_5', { assistantMessageID: 'msg_5b' }),
+      ...wire('session.step.ended', 'ses_5', { assistantMessageID: 'msg_5b', finish: 'stop' }),
+      ...wire('session.execution.succeeded', 'ses_5'),
+      stepFailed('ses_6', 'msg_6', dropped),
+      ...wire('session.execution.failed', 'ses_6', { error: dropped }),
+    ];
+    for (const event of events) await runtime.maybeSendPushForTrigger(event);
 
-    await runtime.maybeSendPushForTrigger(stepFailed('ses_4', 'msg_4', { type: 'aborted', message: 'Step interrupted' }));
-    expect(emitDesktopNotification).not.toHaveBeenCalled();
-
-    await runtime.maybeSendPushForTrigger(stepFailed('ses_5', 'msg_5', {
-      type: 'provider.transport',
-      message: 'Timed out waiting for response data',
-    }));
-    expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
-    expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({ kind: 'error' });
+    expect(emitDesktopNotification.mock.calls.map(([payload]) => [payload.kind, payload.sessionId])).toEqual([
+      ['ready', 'ses_5'],
+      ['error', 'ses_6'],
+    ]);
   });
 
   it('announces exhausted auto-resume attempts and provider execution failures', async () => {
@@ -897,7 +906,7 @@ describe('notification project through the trigger runtime', () => {
     vi.unstubAllGlobals();
   });
 
-  it('names the project of the session record, not the active project', async () => {
+  it('names the project of the session, on this server or on a machine, not the active project', async () => {
     const settings = {
       nativeNotificationsEnabled: true,
       notificationMode: 'always',
@@ -930,6 +939,7 @@ describe('notification project through the trigger runtime', () => {
       resolveGitBinaryForSpawn: () => 'git',
     });
     const emitDesktopNotification = vi.fn(() => true);
+    const machineFetch = async () => Response.json({ data: { id: 'ses_remote', title: 'Remote work', parentID: null, location: { directory: '/home/me/notes' } } });
     const runtime = createNotificationTriggerRuntime({
       readSettingsFromDisk,
       readSessionMetadata: async () => ({}),
@@ -946,16 +956,20 @@ describe('notification project through the trigger runtime', () => {
       isAnyInteractiveClientVisible: () => true,
       buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
       getOpenCodeAuthHeaders: () => ({}),
+      openRemoteFetch: (remoteKey) => (remoteKey === 'node:0123456789ab' ? machineFetch : null),
+      nameRemoteProject: async (remoteKey, directory) => (remoteKey === 'node:0123456789ab' && directory === '/home/me/notes' ? 'Notes' : 'unexpected'),
     });
 
     await runtime.maybeSendPushForTrigger(stepStarted('ses_b', 'msg_b'));
     await runtime.maybeSendPushForTrigger(turnEnded('ses_b'));
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_remote'), { spaceId: 'node:0123456789ab' });
 
-    expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
+    expect(emitDesktopNotification).toHaveBeenCalledTimes(2);
     expect(emitDesktopNotification.mock.calls[0][0]).toMatchObject({
       kind: 'ready',
       title: 'Project B · Session B',
     });
+    expect(emitDesktopNotification.mock.calls[1][0].title).toBe('Notes · Remote work');
   });
 });
 

@@ -101,6 +101,11 @@
       }
     }
   },
+  "parts": {
+    "sessionRow": {
+      "selectedForeground": "#d8d4ca"
+    }
+  },
   "config": {
     "transitions": {
       "fast": "150ms ease",

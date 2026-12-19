@@ -26,6 +26,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { CdpClient, createPageTarget, evaluateValue, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "./perf/cdp.mjs"
 import { buildIdleProbeSource, IDLE_PROBE_GLOBAL } from "./perf/idle-probe.mjs"
@@ -360,6 +361,7 @@ const main = async () => {
     return
   }
 
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const chrome = resolveChrome(options.chrome)
   const timestamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-")
   const output = resolve(options.output ?? join("artifacts", `idle-profile-${timestamp}`))

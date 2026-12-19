@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ReadableStream } from 'node:stream/web';
@@ -14,6 +14,7 @@ import {
   removeReplacedLocalSttModelDirs,
 } from './model-downloader.js';
 import { getLocalSttModelSpec } from './model-catalog.js';
+import { preparePiperModel } from './piper-model.js';
 
 // Real USTAR archives compressed with Python's bz2 module. Model files contain
 // short text fixtures; no encoder or system bzip2 is needed to run these tests.
@@ -147,6 +148,39 @@ it('downloads a Node fetch body through fromWeb and reports byte progress', asyn
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(spec.archiveUrl);
   } finally {
     fetchMock.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('discards an invalid Ukrainian Parakeet component before it can be loaded', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'oc-uk-stt-'));
+  const modelId = 'parakeet-uk-v3-int8';
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('wrong model'));
+  try {
+    await expect(ensureLocalSttModel({ modelsDir: root, modelId })).rejects.toThrow(/checksum/);
+    expect(await isLocalSttModelInstalled(root, modelId)).toBe(false);
+  } finally {
+    fetchMock.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('preserves the Piper space token and attaches the Ukrainian voice and sample rate to the graph', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'oc-piper-'));
+  const model = path.join(root, 'voice.onnx');
+  const tokens = path.join(root, 'tokens.txt');
+  try {
+    await writeFile(model, 'graph');
+    await preparePiperModel(model, tokens, Buffer.from(JSON.stringify({
+      audio: { sample_rate: 22050 }, espeak: { voice: 'uk' }, num_speakers: 1,
+      phoneme_type: 'espeak', phoneme_id_map: { ' ': [3], 'ɦ': [71] },
+    })));
+    expect(await readFile(tokens, 'utf8')).toBe('  3\nɦ 71\n');
+    const graph = await readFile(model, 'utf8');
+    expect(graph.startsWith('graph')).toBe(true);
+    expect(graph).toContain('\x72\x0b\x0a\x05voice\x12\x02uk');
+    expect(graph).toContain('\x72\x14\x0a\x0bsample_rate\x12\x0522050');
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

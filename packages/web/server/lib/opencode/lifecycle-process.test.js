@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOpenCodeLifecycleRuntime } from './lifecycle.js';
 import { createManagedProcessRegistry, createWebManagedProcessRegistry } from './managed-process-registry.js';
 import { execFileSync, spawn } from 'node:child_process';
@@ -10,6 +10,9 @@ import { connect, createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { darwinProcessLeaseCommand, spawnDarwinLeasedProcess } from './darwin-process-lease.js';
 import { linuxManagedProcessRecovery } from './linux-managed-process.js';
+
+beforeEach(() => { vi.stubEnv('OPENCHAMBER_RUNTIME', undefined); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 const alive = (pid) => {
   if (process.platform === 'linux' && linuxManagedProcessRecovery.readIdentity(pid)?.exited) return false;
@@ -181,7 +184,7 @@ describe('managed process lifecycle with real children', () => {
         const runtime = createRuntime(async () => {
           if (failure === 'health-error') throw new Error('fixture health failure');
           return true;
-        }, state);
+        }, state, failure === 'shutdown-during-startup' ? { managedStartupTimeoutMs: 5000 } : {});
         if (failure === 'none' || failure === 'stdio-readiness') {
           const server = await runtime.startOpenCode();
           expect(server.url).toBe('http://127.0.0.1:45678');

@@ -5,6 +5,7 @@ import type { Message, Metadata, Part } from './opencode/model';
 import { readPromptOrigin } from './opencode/prompt-origin';
 import { readSessionNotice } from './opencode/session-notices';
 import { renderedPage } from './opencode/tools';
+import { scriptCards } from './opencode/script-cards';
 import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord } from './uiBlockReply';
 
 const wakes = new Set([
@@ -71,7 +72,8 @@ export const keepsLeadPages = (info: Message) => projected.has(info) || pageOwne
 function directEntry(record: Entry): Entry {
   const cached = directPages.get(record);
   if (cached) return cached;
-  const hasPage = record.parts.some((part) => part.type === 'tool' && renderedPage(part.tool, part.state));
+  const hasPage = record.parts.some((part) => part.type === 'tool' &&
+    (renderedPage(part.tool, part.state) || scriptCards(part).some((card) => card.tool === 'openchamber_render')));
   const entry = hasPage ? { ...record, info: { ...record.info } } : record;
   if (hasPage) pageOwners.add(entry.info);
   directPages.set(record, entry);
@@ -96,6 +98,9 @@ function publication(record: Entry, full: boolean, blocks?: Blocks): Entry[] {
   const parts: Part[] = [];
   for (const part of record.parts) {
     if (part.type === 'tool' && renderedPage(part.tool, part.state)) parts.push(part);
+    if (part.type === 'tool' && part.tool === 'execute') {
+      parts.push(...scriptCards(part).filter((card) => card.tool === 'openchamber_render'));
+    }
     if (part.type !== 'text') continue;
     if (full) parts.push(part);
     else if (blocks && mayHaveReplyBlock(part)) {
@@ -125,12 +130,13 @@ function publication(record: Entry, full: boolean, blocks?: Blocks): Entry[] {
   return entries;
 }
 
-export function leadConversation(records: Entry[], published?: ReturnType<typeof leadPublications>, blocks?: Blocks) {
+export function leadConversation(records: Entry[], published?: ReturnType<typeof leadPublications>, blocks?: Blocks, streamingId?: string | null) {
   const observe = createLeadRun();
   let background = false;
   let hasHuman = false;
   let context: Entry[] = [];
   const messages: Entry[] = [];
+  let stream: { record: Entry; index: number; count: number; background: boolean; full: boolean } | undefined;
   for (const record of records) {
     const message = record.info;
     const input = leadInput(message);
@@ -142,16 +148,31 @@ export function leadConversation(records: Entry[], published?: ReturnType<typeof
       hasHuman = true;
     } else if (input === 'background') {
       context = [];
+    } else if (message.role === 'compaction') {
+      messages.push(record);
     } else if (message.role === 'assistant' || message.role === 'idle') {
-      if (!background) messages.push(directEntry(record));
-      else if (message.role === 'assistant') {
-        const full = published?.[message.id] === true && message.finish === 'stop'
+      const index = messages.length;
+      const full = message.role === 'assistant' && published?.[message.id] === true && message.finish === 'stop'
           && message.time.completed !== undefined && !message.error && !message.closedLocally;
-        messages.push(...publication(record, full, blocks));
+      if (!background) messages.push(directEntry(record));
+      else if (message.role === 'assistant') messages.push(...publication(record, full, blocks));
+      if (message.role === 'assistant' && message.id === streamingId) {
+        stream = { record, index, count: messages.length - index, background, full };
       }
     } else if (message.role === 'synthetic' && readContextPart({ type: 'text', metadata: message.metadata })) {
       context.push(record);
     }
   }
-  return { messages, hasHuman, background };
+  return { messages, hasHuman, background, stream };
+}
+
+export function withLeadStream(base: ReturnType<typeof leadConversation>, parts: Part[], blocks?: Blocks) {
+  const slot = base.stream;
+  if (!slot || (slot.record.parts === parts && !blocks)) return base;
+  const record = { ...slot.record, parts };
+  const entries = slot.background ? publication(record, slot.full, blocks) : [directEntry(record)];
+  if (!entries.length && !slot.count) return base;
+  const messages = base.messages.slice();
+  messages.splice(slot.index, slot.count, ...entries);
+  return { ...base, messages };
 }

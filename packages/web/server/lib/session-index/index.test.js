@@ -3,6 +3,25 @@ import { describe, expect, it } from 'vitest';
 import { activityTime, createSessionIndex } from './index.js';
 import { childLinksOf } from './routes.js';
 
+it('publishes the first lead and last removal before notifying recovery listeners', async () => {
+  const counts = [];
+  const session = { id: 'first', location: { directory: '/project' } };
+  const index = createSessionIndex({
+    listPage: async () => ({ data: [session], next: null }),
+    getSession: async () => session,
+    readArchiveOverlay: async () => null,
+    onChange: () => counts.push([...index.leads()].length),
+  });
+  await index.rebuild();
+  session.metadata = { openchamber: { lead: { at: 1 } } };
+  index.touch(session.id);
+  await index.settle();
+  delete session.metadata;
+  index.touch(session.id);
+  await index.settle();
+  expect(counts).toEqual([0, 1, 0]);
+});
+
 const record = (id, extra = {}) => ({
   id,
   title: `Title ${id}`,

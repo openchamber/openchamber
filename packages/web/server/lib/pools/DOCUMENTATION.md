@@ -33,6 +33,18 @@ Opening one task reads its full brief, dependencies and report. Store the
 worker's machine with the session before releasing its claim; the current
 attempt always takes precedence over a previous worker during retries.
 
+`key` requests one task. `selectedKey` includes that task's details with the
+queue at the same revision. A missing selection leaves the queue intact;
+an explicit missing `key` returns 404. Legacy records without a known
+placement do not offer a link to a potentially unrelated local session.
+
+The scheduler reads compact plans under the writer lock. Reservations from
+every active pool count, including other processes. Only pools that need
+dispatch, recovery, stopping, ownership or delivery need a full record.
+`pool_schedule` and the queue commit at the same revision as the body.
+Older pools use their authoritative body until their first write or detail
+read builds the projection.
+
 ## Decisions
 
 ### Why a transaction per transition

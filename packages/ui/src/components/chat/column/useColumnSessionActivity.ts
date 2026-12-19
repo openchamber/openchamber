@@ -70,7 +70,7 @@ export const useColumnSessionActivity = ({
         return isIncompleteAssistantTurn(getLastConversationRecord(sessionMessages)?.info);
     }, [currentSessionId, sessionMessages, sessionPermissions.length, sessionForms.length, sessionStatusForCurrent, statusSnapshotReady]);
 
-    return { sessionStatusForCurrent, sessionPermissions, sessionIsWorking };
+    return { sessionStatusForCurrent, sessionPermissions, sessionIsWorking, sessionForms };
 };
 
 export const useRetryOverlay = (

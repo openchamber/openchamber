@@ -6,6 +6,15 @@
 
 ## Invariants
 
+- Language preferences are device-local, separate for Local and macOS Say, and persist across changes to the default voice. Message playback and conversation send only the active provider's choices with automatic matching. Explicit previews omit preferences so the selected speaker always plays. Removing a language restores automatic selection.
+
+- Conversation capture starts with a user gesture. Switching from dictation hands off the pending audio and, on the web, the active microphone stream. Browser visibility loss releases the microphone. A native conversation uses the `VoiceConversation` plugin, which owns audio focus and the lock screen exit.
+- The worker reads 32 ms frames. Show listening after the first processed frame and successful audio startup. Keep two seconds of lead-in for the first turn after starting capture and 448 ms thereafter, require three consecutive speech frames, and wait for three seconds of quiet after the last speech frame. Speech cancels playback and any prepared sentence without aborting agent work. The echo check compares the transcript to the interrupted or recently played sentence.
+- Each uninterrupted capture has its own generation. Pause and End cancel outstanding transcription and playback, and invalidate pending sends. The five-minute utterance limit and four-turn queue bound memory. A failure releases capture and requires an explicit restart.
+- Parakeet Ukrainian and Ultra can bias recognition with up to twelve words from the most recent spoken sentence. Keep the vocabulary on that conversation, clear it on view changes and never include it in external provider requests. Leave the recognized text intact.
+- The conversation owns the speech cursor across column changes. Existing history is silent. Read a text part once it is sealed or its step finishes. Use the final message ID for the shared automatic reading claim, and part IDs for progress. Interruption discards queued readings as well as current playback. Never speak tool output, reasoning or code. Decision cards contribute only their questions and options.
+- Blocking permissions and forms release the microphone before announcing the request. Permissions use the localized action alone: never send command arguments, file contents or request metadata to a speech provider. The user resolves the request on screen and resumes explicitly.
+
 - In Capacitor mobile, automatic readings require a visible document and a confirmed active app. Replies skipped in the background are consumed locally without taking a cross-window claim. Web, desktop, VS Code, and hosted mobile allow automatic readings in the background.
 - A native mobile background transition invalidates a pending automatic start even if the user returns before preparation completes. Session changes, replacement, and disabling automation also invalidate pending starts on every runtime.
 - Providers call `beforePlayback` after asynchronous preparation and before scheduling audible audio. Once the first chunk starts, foreground changes do not prevent subsequent chunks.
@@ -13,9 +22,14 @@
 - On desktop Linux, browser speech rejects an empty voice list after voice discovery, before taking playback ownership. Callers finish the reading on rejection so a missing speech-dispatcher backend cannot leave it marked as playing. Other platforms, Android included, go on to speak with the default voice, because an empty list there does not prove synthesis is unavailable.
 - Android WebViews can report a Linux platform. Desktop Linux detection excludes Android so its empty voice list does not prevent default-voice playback.
 - Only 1 reading is active across the app. Whole-message, mobile action-sheet, and selection controls for the same message share a key, so each can show and stop the reading regardless of which control starts it. Completion of a replaced or stopped reading cannot clear its successor.
+- The OpenCode source uses the same playback and audio focus as other server voices. A missing or refused OpenCode model ends the reading with an error. It never switches to another voice source.
 - Conversation mode requires an explicit microphone start. Enabling it only permits listening to resume after speech; playback pauses recognition to prevent the microphone from transcribing synthesized speech.
 
 ## Decisions
+
+### Why pronunciation follows cleanup
+
+Conversation and read-aloud share a speech-only copy. Expand numbers, dates and technical names after removing code and links so discarded content cannot influence the language choice. Keep raw provider input and the original message intact. The client needs the words before sentence splitting and echo comparison, including for browser voices that never contact the server. When a short selection contains only measurements or names, use the local voice language or the device language as a hint.
 
 ### Why eligibility is checked at playback
 

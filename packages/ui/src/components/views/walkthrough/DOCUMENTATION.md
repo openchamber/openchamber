@@ -122,7 +122,9 @@ prevents it from flickering during model and language changes.
 Model limitations offer a replacement model beside the refusal and name the
 model actually tried, preferring generation-error details over readiness
 details. An unsupported server offers Retry here so the read can resume after
-an update; unclassified provider errors show a bounded excerpt with the full
+an update. An untrusted folder offers the trust prompt here; confirming it only
+reads the review again in the selected language, because generation spends
+tokens and stays a separate click. Unclassified provider errors show a bounded excerpt with the full
 message available in the title.
 
 ### Why stages describe phases and not elapsed time

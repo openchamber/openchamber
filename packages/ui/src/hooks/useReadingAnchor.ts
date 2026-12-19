@@ -26,23 +26,32 @@ export function useReadingAnchor(scroller: HTMLElement | null): void {
     const content = scroller?.querySelector<HTMLElement>('[data-diff-virtual-content]');
     if (!scroller || !content) return;
     let anchor: Anchor | null = null;
+    let checkedInitial = false;
     const capture = () => {
       anchor = scroller.scrollTop > 0
         ? firstEntryBelow(content.querySelectorAll<HTMLElement>(ENTRY_SELECTOR), scroller.getBoundingClientRect().top, scroller.scrollTop)
         : null;
     };
     const restore = () => {
-      const movedByOthers = anchor !== null && anchor.scrollTop !== scroller.scrollTop;
-      if (anchor?.node.isConnected && !movedByOthers) {
+      if (!anchor) {
+        if (!checkedInitial) {
+          checkedInitial = true;
+          capture();
+        }
+        return;
+      }
+      const movedByOthers = anchor.scrollTop !== scroller.scrollTop;
+      if (anchor.node.isConnected && !movedByOthers) {
         const delta = anchor.node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
         if (Math.abs(delta) >= 1) scroller.scrollTop += delta;
       }
       capture();
     };
-    capture();
     const resizes = new ResizeObserver(restore);
     resizes.observe(content);
-    const moves = new MutationObserver(restore);
+    const moves = new MutationObserver(() => {
+      if (anchor) restore();
+    });
     moves.observe(content, { childList: true, subtree: true });
     scroller.addEventListener('scroll', capture, { passive: true });
     return () => {

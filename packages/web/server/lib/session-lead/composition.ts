@@ -16,6 +16,8 @@ import type { SessionMetadata, MetadataDecider } from '../openchamber-sessions/s
 type Knowledge = Parameters<typeof createManagedSessionKnowledgeRuntime>[0];
 type Lead = Parameters<typeof createSessionLeadServer>[0];
 type Index = ReturnType<typeof createSessionIndexRuntime>;
+const remoteTeamEvents = new Set(['session.created', 'session.updated', 'session.status', 'session.deleted',
+  'session.archived', 'permission.asked', 'permission.replied', 'form.created', 'form.settled']);
 type Context = Pick<Knowledge, 'hasProjectActions' | 'isManagedOpenCode' | 'readExternalBridgeToken' | 'readSettings'
   | 'projectContextRuntime' | 'agentMemoryRuntime' | 'resolveProjectId' | 'isAgentMemoryEnabled' | 'isWorkflowToolEnabled'
   | 'hasMachinesForAgents' | 'openCodeSessionClient'>;
@@ -42,6 +44,7 @@ export const createSessionContext = ({
     broadcast,
     indexed: (id) => index().index.get(id),
     entries: (owner) => index().index.tree(owner),
+    hasLeads: () => index().index.state() !== 'ready' || !index().index.leads()[Symbol.iterator]().next().done,
     complete: () => index().index.state() === 'ready',
     ready: () => index().index.whenReady(),
     isQuiet: (id) => lead.quiet.isQuiet(id),
@@ -71,7 +74,9 @@ export const createSessionContext = ({
   sessionWarmingRuntime.start();
   const observeTeam = (hub: GlobalMessageStreamHub, parent: (nodeId: string, id: string) => string | null, delegations: Parameters<typeof sessionLead.observeDelegations>[0]) => {
     sessionLead.observeDelegations(delegations);
+    index().index.onUsage(sessionLead.usageChanged);
     index().subscribe((change) => {
+      sessionLead.inventoryChanged(change);
       if (!change || change.before?.parentID !== change.after?.parentID || change.before?.leadDirectory !== change.after?.leadDirectory
         || change.before?.archived !== change.after?.archived) sessionLead.indexChanged(change?.after?.id ?? change?.before?.id, change?.before?.parentID);
     });
@@ -82,6 +87,7 @@ export const createSessionContext = ({
       if (isRecord(payload) && payload.type === 'openchamber:node-stream' && isRecord(payload.properties)
         && payload.properties.state === 'disconnected') sessionLead.dropNode(nodeId);
       for (const event of translated()) {
+        if (!remoteTeamEvents.has(event.type)) continue;
         const id = 'sessionID' in event.properties ? event.properties.sessionID : undefined;
         if (!isString(id)) continue;
         if (event.type === 'session.created' && 'info' in event.properties && isRecord(event.properties.info)) {

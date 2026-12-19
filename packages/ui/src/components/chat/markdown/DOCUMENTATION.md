@@ -156,9 +156,9 @@ The shared renderer classifies and confirms local references before opening them
 
 ## Decisions
 
-### Why the phone checks inline code on tap and not ahead of time
+### Why the phone checks inline code and file links on tap and not ahead of time
 
-The phone makes no file requests before the user acts, so path-looking inline code cannot show that it is a file. A tap asks once and either opens the file or shows a toast. The answer skips the stat cache: a cached miss would keep saying "not found" after the file appears, and the cache records a failed request as a miss.
+The phone makes no file requests before the user acts, so path-looking inline code cannot show that it is a file, and a link's short path (`scripts/intro.md` for `docs/scripts/intro.md`) is not resolved yet. A tap asks once and either opens the file or shows a toast. The answer skips the stat cache: a cached miss would keep saying "not found" after the file appears, and the cache records a failed request as a miss.
 
 ### Why explicit href input and not decoding every reference
 

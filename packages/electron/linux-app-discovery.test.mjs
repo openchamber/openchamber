@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  buildLinuxInstalledApps,
   buildLinuxOpenSpecs,
   filterLinuxInstalledApps,
   parseDesktopEntry,
@@ -72,6 +73,57 @@ Icon=code`, 'code');
   assert.equal(specs.length, 1);
   assert.equal(specs[0].program, '/usr/bin/code');
   assert.deepEqual(specs[0].args, ['/tmp/project']);
+});
+
+test('Open In discovers and launches Antigravity and Antigravity IDE independently', async () => {
+  const app = parseEntryAt('[Desktop Entry]\nName=Antigravity\nExec=/usr/bin/antigravity %U', 'antigravity');
+  const ide = parseEntryAt('[Desktop Entry]\nName=Antigravity IDE\nExec=/usr/bin/antigravity-ide %F', 'antigravity-ide');
+  const ideWithAppName = parseEntryAt('[Desktop Entry]\nName=Antigravity\nExec=/usr/bin/antigravity-ide %F', 'antigravity-ide');
+  const custom = parseEntryAt('[Desktop Entry]\nName=Antigravity\nExec=/usr/bin/custom-antigravity %U', 'custom-antigravity');
+  const names = ['Antigravity', 'Antigravity IDE'];
+  assert.deepEqual(await filterLinuxInstalledApps(names, { entries: [app, ide] }), names);
+  assert.deepEqual(await filterLinuxInstalledApps(names, { entries: [ideWithAppName] }), ['Antigravity IDE']);
+  assert.deepEqual(await filterLinuxInstalledApps(names, { entries: [app, ideWithAppName] }), names);
+  assert.deepEqual(await filterLinuxInstalledApps(names, { entries: [custom] }), ['Antigravity']);
+  assert.deepEqual(await filterLinuxInstalledApps(['ANTIGRAVITY', 'Antigravity IDE'], { entries: [ideWithAppName] }), ['Antigravity IDE']);
+  assert.deepEqual(await filterLinuxInstalledApps(['antigravity ide'], { entries: [ideWithAppName] }), ['antigravity ide']);
+  assert.deepEqual(await filterLinuxInstalledApps(['ANTIGRAVITY IDE'], { entries: [app] }), []);
+  for (const [entry, appId, appName] of [
+    [app, 'antigravity', 'Antigravity'],
+    [ide, 'antigravity-ide', 'Antigravity IDE'],
+  ]) {
+    const specs = buildLinuxOpenSpecs({
+      entries: [ideWithAppName, app, ide], appId, appName, targetPath: '/tmp/my project', env: TEST_ENV,
+    });
+    assert.deepEqual(specs, [{ program: `/usr/bin/${entry.id}`, args: ['/tmp/my project'] }]);
+  }
+});
+
+test('a desktop entry that only shares the Antigravity name never replaces the real one', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-antigravity-'));
+  const iconDir = path.join(root, '.local', 'share', 'icons', 'hicolor', '48x48', 'apps');
+  try {
+    await fs.mkdir(iconDir, { recursive: true });
+    for (const [appId, appName] of [['antigravity', 'Antigravity'], ['antigravity-ide', 'Antigravity IDE']]) {
+      const entryFor = (id) => parseEntryAt(`[Desktop Entry]\nName=${appName}\nExec=/usr/bin/${id} %F\nIcon=${id}`, id);
+      const custom = entryFor(`custom-${appId}`);
+      const canonical = entryFor(appId);
+      for (const entry of [custom, canonical]) await fs.writeFile(path.join(iconDir, `${entry.icon}.png`), entry.id);
+
+      for (const [entries, expected] of [[[custom, canonical], canonical], [[custom], custom]]) {
+        for (const targetKind of ['file', 'project']) {
+          const specs = buildLinuxOpenSpecs({ entries, appId, appName, targetKind, targetPath: '/tmp/target', env: TEST_ENV });
+          assert.deepEqual(specs, [{ program: `/usr/bin/${expected.id}`, args: ['/tmp/target'] }]);
+        }
+        assert.deepEqual(await buildLinuxInstalledApps([appName], { entries, env: TEST_ENV, homeDir: root }), [{
+          name: appName,
+          iconDataUrl: `data:image/png;base64,${Buffer.from(expected.id).toString('base64')}`,
+        }]);
+      }
+    }
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });
 
 const withUserAndSystemDirs = async (files, run) => {

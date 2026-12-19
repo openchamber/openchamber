@@ -272,6 +272,47 @@ test('a data revision re-reads the file, a layout change does not', async () => 
   expect(calls).toBe(2);
 });
 
+test('a slow file revision and a reset to patch scope immediately remove prior full matches', async () => {
+  const full = deferred<FileDiffMetadata | null>();
+  const patch = deferred<FileDiffMetadata | null>();
+  const revision = (key: string, load: DiffFindSource['load']): DiffFindSource =>
+    ({ filePath: 'a.ts', layout: 'inline', revision: key, load });
+  await render([revision('full:1', async () => fileDiffWithNeedle('a.ts'))]);
+  await act(async () => api.openWithQuery('needle'));
+  expect(api.matches).toHaveLength(1);
+
+  await render([revision('full:2', () => full.promise)]);
+  expect(api.isSearching).toBe(true);
+  expect(api.matches).toEqual([]);
+  await render([revision('patch:2', () => patch.promise)]);
+  await act(async () => full.resolve(fileDiffWithTwoNeedles('a.ts')));
+  expect(api.isSearching).toBe(true);
+  expect(api.matches).toEqual([]);
+
+  await act(async () => patch.resolve(null));
+  expect(api.isSearching).toBe(false);
+  expect(api.matches).toEqual([]);
+});
+
+test('re-expanding after a reset does not adopt an earlier full read of the same revision', async () => {
+  const obsolete = deferred<FileDiffMetadata | null>();
+  const fresh = deferred<FileDiffMetadata | null>();
+  const full = (load: DiffFindSource['load']): DiffFindSource =>
+    ({ filePath: 'a.ts', layout: 'inline', revision: 'full', load });
+  await render([full(() => obsolete.promise)]);
+  await act(async () => api.openWithQuery('needle'));
+  await render([{ ...source('a.ts', async () => null), revision: 'patch' }]);
+  await render([full(() => fresh.promise)]);
+
+  await act(async () => obsolete.resolve(fileDiffWithTwoNeedles('a.ts')));
+  expect(api.matches).toEqual([]);
+  expect(api.isSearching).toBe(true);
+
+  await act(async () => fresh.resolve(fileDiffWithNeedle('a.ts')));
+  expect(api.matches).toHaveLength(1);
+  expect(api.isSearching).toBe(false);
+});
+
 test('the query is trimmed before matching', async () => {
   await render([source('a.ts', async () => fileDiffWithNeedle('a.ts'))]);
   await act(async () => api.open());

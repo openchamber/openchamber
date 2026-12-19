@@ -33,6 +33,7 @@ import type { McpServerStatus } from '@/lib/opencode/model';
 import { useIntegrationPolicyBlock } from '@/components/sections/shared/useIntegrationPolicyBlock';
 import { MCP_DRAFT_OAUTH_UNSET } from './mcpDraft';
 import { McpAppsCheckbox } from './McpAppsCheckbox';
+import { McpSwitchRuntimeOnlyCheckbox } from './McpSwitchRuntimeOnlyCheckbox';
 
 const nextServerName = (existing: readonly { name: string }[]): string => {
   const baseName = 'new-mcp-server';
@@ -265,6 +266,7 @@ export const McpGrid: React.FC = () => {
       </div>
 
       <div className="mt-6">
+        <McpSwitchRuntimeOnlyCheckbox />
         <McpAppsCheckbox />
       </div>
 

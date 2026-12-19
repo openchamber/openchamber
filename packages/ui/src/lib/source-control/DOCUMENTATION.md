@@ -480,6 +480,11 @@ Invariants:
   without dropping the provider, and nothing renders the marker yet. VS Code
   has no OpenChamber event stream and an empty provider list, so it never
   shows extension providers.
+- On window focus, the hook rechecks registered service-login hosts that last
+  reported disconnected. If a status read is already pending, focus requests
+  one follow-up only when that read still reports disconnected. The auth store
+  drops the follow-up if the read or runtime was superseded, or the host was
+  removed. The pending read may have sampled the service before sign-in.
 - A refresh that answers the list already held keeps the held `ordered` and
   `byId` objects (and the auth store keeps an unchanged `identities` array), so
   a reconnect or resume does not rebuild every sidebar row's link matcher.

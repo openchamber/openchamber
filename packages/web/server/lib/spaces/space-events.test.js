@@ -166,6 +166,36 @@ describe('createSpaceEventSources', () => {
     expect(index.snapshot().map((entry) => entry.spaceId)).toEqual([ID]);
   });
 
+  it('releases claims of removed paused spaces without touching a running neighbor', async () => {
+    start();
+    const neverStarted = '555555555555';
+    const paused = new Set([ID, neverStarted]);
+    index.acceptSpaceList(ID, [{ id: 'paused-lead', location: { directory: `/spaces/${ID}/repo` } }], { complete: true });
+    index.acceptSpaceList(OTHER, [{ id: 'neighbor', location: { directory: `/spaces/${OTHER}/repo` } }], { complete: true });
+    index.acceptSpaceList(neverStarted, [{ id: 'never-started', location: { directory: `/spaces/${neverStarted}/repo` } }], { complete: true });
+    sources.sync([ID, OTHER, neverStarted], { paused: new Set([neverStarted]) });
+    expect(await until(() => streams[ID].length === 1 && streams[OTHER].length === 1)).toBe(true);
+
+    sources.sync([ID, OTHER, neverStarted], { paused });
+    expect(await until(() => streams[ID][0].destroyed)).toBe(true);
+    expect(index.claimedBy('paused-lead')).toBe(ID);
+    expect(index.claimedBy('never-started')).toBe(neverStarted);
+    sources.sync([ID, OTHER, neverStarted], { paused: new Set([neverStarted]) });
+    expect(await until(() => streams[ID].length === 2)).toBe(true);
+    expect(index.claimedBy('paused-lead')).toBe(ID);
+    sources.sync([ID, OTHER, neverStarted], { paused });
+    expect(await until(() => streams[ID][1].destroyed)).toBe(true);
+
+    sources.sync([OTHER]);
+    expect(index.claimedBy('paused-lead')).toBeNull();
+    expect(index.claimedBy('never-started')).toBeNull();
+    expect(index.claimedBy('neighbor')).toBe(OTHER);
+    expect(index.snapshot().map(({ spaceId }) => spaceId)).toEqual([OTHER]);
+    expect(streams[OTHER]).toHaveLength(1);
+    expect(streams[OTHER][0].destroyed).toBe(false);
+    expect(requests.some(({ spaceId }) => spaceId === neverStarted)).toBe(false);
+  });
+
   it('keeps trying, quietly, while the space refuses the connection', async () => {
     start();
     refuse = new SpaceError('space_not_running', 'stopped');
@@ -191,11 +221,15 @@ describe('createSpaceEventSources: the queue connection', () => {
   let index;
   let sources;
   let broadcast;
+  let received;
 
   const start = () => {
     index = createSpaceSessionIndex({ logger });
     broadcast = [];
-    sources = createSpaceEventSources({ requestInside, index, hub: makeHub(), broadcastUiEvent: (event) => broadcast.push(event), logger, stallTimeoutMs: 0 });
+    received = [];
+    const hub = makeHub();
+    hub.subscribeEvent((event) => received.push(event), { spaces: true });
+    sources = createSpaceEventSources({ requestInside, index, hub, broadcastUiEvent: (event) => broadcast.push(event), logger, stallTimeoutMs: 0 });
   };
   const controlStream = () => streams.filter((entry) => entry.spaceId === ID && entry.path === '/api/openchamber/events').at(-1)?.stream;
   const queueUpdate = (sessionId, directory, extra = {}) => ({
@@ -283,28 +317,36 @@ describe('createSpaceEventSources: the queue connection', () => {
     expect(logs.join('\n')).not.toContain('/home/me/project');
   });
 
-  it('relays Overview notices only for sessions already owned by the source space', async () => {
+  it.each(['overview', 'brief'])('relays %s changes only for sessions already claimed by the source space', async (view) => {
     start();
     const directory = `/spaces/${ID}/repo`;
     index.observeHostRecords([{ id: 'host-1' }]);
     index.acceptSpaceList(OTHER, [{ id: 'other-1', location: { directory: `/spaces/${OTHER}/repo` } }], { complete: true });
-    index.acceptSpaceList(ID, [{ id: 'lead-1', location: { directory } }], { complete: true });
+    index.acceptSpaceList(ID, [{ id: 'own-1', location: { directory } }], { complete: true });
     sources.sync([ID]);
     expect(await until(() => Boolean(controlStream()))).toBe(true);
-    const type = 'openchamber:lead-overview-changed';
-    const write = (properties) => controlStream().write(`data: ${JSON.stringify({ type, properties })}\n\n`);
-    write({ sessionId: 'host-1' });
-    write({ sessionId: 'other-1' });
-    write({ sessionId: '' });
-    write({ sessionId: 42 });
-    write({ sessionId: 'unknown', spaceId: ID, directory });
-    write({ sessionId: 'lead-1', spaceId: OTHER, injected: 'x' });
-    controlStream().write(`data: ${JSON.stringify(queueUpdate('sentinel', directory))}\n\n`);
+    const write = (payload) => controlStream().write(`data: ${JSON.stringify(payload)}\n\n`);
+    const type = `openchamber:lead-${view}-changed`;
+    const notice = (sessionId, extra = {}) => ({
+      type,
+      properties: { sessionId, ...extra },
+    });
+    write(notice('host-1', { spaceId: ID, directory }));
+    write(notice('other-1', { spaceId: OTHER, directory: `/spaces/${OTHER}/repo` }));
+    write(notice('unknown', { spaceId: ID, directory }));
+    write(notice(''));
+    write(notice(42));
+    write(notice('own-1', { spaceId: OTHER, directory: '/home/me', brief: 'private', summary: 'untrusted' }));
+    write(queueUpdate('sentinel', directory));
     expect(await until(() => broadcast.some((event) => event.properties.session?.sessionId === 'sentinel'))).toBe(true);
-    expect(broadcast.filter((event) => event.type === type)).toEqual([{ type, properties: { sessionId: 'lead-1', spaceId: ID } }]);
+    const properties = view === 'overview' ? { sessionId: 'own-1', spaceId: ID } : { sessionId: 'own-1' };
+    expect(broadcast.filter((event) => event.type.startsWith('openchamber:lead-'))).toEqual([
+      { type, properties },
+    ]);
+    expect(received.some((event) => event.payload.type === type)).toBe(false);
     expect(index.claimedBy('unknown')).toBeNull();
-    expect(logs.filter((line) => line.includes('dropped a lead overview change'))).toHaveLength(3);
-    expect(logs).toContain(`[spaces] dropped a lead overview change of space ${ID}: space_session_unclaimed`);
+    expect(logs.filter((line) => line.includes(`dropped a lead ${view} change`))).toHaveLength(3);
+    expect(logs).toContain(`[spaces] dropped a lead ${view} change of space ${ID}: space_session_unclaimed`);
   });
 
   it('forwards an auto-review change only when the space speaks for both of its sessions', async () => {

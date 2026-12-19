@@ -3,7 +3,7 @@ import { useIntersectionRows } from '@/hooks/useIntersectionRows';
 import { useLiveRowReport } from '@/hooks/useStackedLiveRows';
 import type { FileEntry } from './types';
 
-export const STACKED_DIFF_WINDOW_THRESHOLD = 1000;
+export const STACKED_DIFF_WINDOW_THRESHOLD = 40;
 const OVERSCAN_PX = 400;
 
 interface StackedDiffWindowProps {

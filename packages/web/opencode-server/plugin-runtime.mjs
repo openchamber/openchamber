@@ -21,6 +21,7 @@ const SDK_EXPORTS = ['Agent', 'Command', 'Connection', 'Credential', 'Integratio
 
 const pick = (sdk) => Object.fromEntries(SDK_EXPORTS.map((name) => [name, sdk[name]]));
 
+globalThis[Symbol.for('openchamber.codemode.cards')] = true;
 globalThis[Symbol.for('opencode.plugin.v2.promise')] = pick(PromiseSdk);
 globalThis[Symbol.for('opencode.plugin.v2.effect')] = { ...pick(EffectSdk), Tool: { Error: Tool.Error } };
 

@@ -27,6 +27,7 @@ Object.defineProperty(globalThis, 'customElements', { configurable: true, value:
 const theme = getDefaultTheme(false);
 const directory = '/project';
 const filePath = '/project/src/file.ts';
+const introPath = '/project/docs/scripts/intro.md';
 const sessionId = 'ses_example';
 
 let Native: typeof import('./nativeMarkdown');
@@ -47,7 +48,7 @@ beforeAll(async () => {
   const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (request) => {
     const url = new URL(request instanceof Request ? request.url : String(request), browser.location.origin);
     if (url.pathname === '/api/fs/stat') return Response.json({ exists: url.searchParams.get('path') === filePath });
-    if (url.pathname === '/api/fs/find-by-name') return Response.json({ paths: [] });
+    if (url.pathname === '/api/fs/find-by-name') return Response.json({ paths: url.searchParams.get('name') === 'scripts/intro.md' ? [introPath] : [] });
     if (url.pathname === '/api/location') return Response.json({ directory, project: { directory } });
     if (url.pathname === '/api/fs/home') return Response.json({ home: '/home/test' });
     if (url.pathname === '/api/session-warming') return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
@@ -400,6 +401,48 @@ test('a confirmed file reference in an otherwise plain fence opens by keyboard',
     await act(async () => ref?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     expect(useUIStore.getState().pendingFileFocusPath).toBe(filePath);
   } finally {
+    await act(async () => { view.dispose(); hub.commit(); portals.render(null); });
+    useUIStore.setState({ pendingFileFocusPath: previous });
+  }
+});
+
+test('a tapped file link on the phone looks up its short path only after the tap', async () => {
+  const { IslandHost } = await import('../IslandHost');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const surface = window.__OPENCHAMBER_SURFACE__;
+  const previous = useUIStore.getState().pendingFileFocusPath;
+  const hub = new IslandHub();
+  window.__OPENCHAMBER_SURFACE__ = 'mobile';
+  const view = new Native.NativeMarkdownView({ messageId: 'tapped-link', directory, theme }, hub);
+  const fetched = spyOn(globalThis, 'fetch');
+  let earlierCalls = 0;
+  const fileRequests = () => fetched.mock.calls.slice(earlierCalls).map(([request]) => String(request instanceof Request ? request.url : request)).filter((url) => /\/api\/fs\/(?:stat|find-by-name)/.test(url));
+  try {
+    nativeHost.replaceChildren(view.element);
+    useUIStore.setState({ pendingFileFocusPath: null });
+    earlierCalls = fetched.mock.calls.length;
+    await act(async () => {
+      portals.render(<Providers><IslandHost hub={hub} /></Providers>);
+      view.update('Read [intro](scripts/intro.md) first.', false);
+      hub.commit();
+    });
+    expect(fileRequests()).toEqual([]);
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    const fileOpened = new Promise<void>((resolve) => {
+      const unsubscribe = useUIStore.subscribe((state) => {
+        if (state.pendingFileFocusPath === null) return;
+        unsubscribe();
+        resolve();
+      });
+    });
+    await act(async () => {
+      view.element.querySelector('a')?.dispatchEvent(click);
+      await fileOpened;
+    });
+    expect(click.defaultPrevented).toBe(true);
+    expect(useUIStore.getState().pendingFileFocusPath).toBe(introPath);
+  } finally {
+    window.__OPENCHAMBER_SURFACE__ = surface;
     await act(async () => { view.dispose(); hub.commit(); portals.render(null); });
     useUIStore.setState({ pendingFileFocusPath: previous });
   }

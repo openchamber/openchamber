@@ -42,9 +42,13 @@ const renderStreamingReasoning = (parts: Part[]) => renderToStaticMarkup(
   </RuntimeAPIContext.Provider>,
 );
 describe('reasoning in a message body', () => {
-  test('keeps empty reasoning mounted while it streams', () => {
+  test('reasoning takes no space until its first visible text', () => {
     const streaming: Part = { id: 'reasoning', sessionID: 'session', messageID: 'answer', type: 'reasoning', text: '', time: { start: 0 } };
     const ended: Part = { ...streaming, time: { start: 0, end: 1 } };
-    expect(renderStreamingReasoning([streaming])).not.toBe(renderStreamingReasoning([ended]));
+    const empty = renderStreamingReasoning([]);
+    expect(renderStreamingReasoning([streaming])).toBe(empty);
+    expect(renderStreamingReasoning([{ ...streaming, text: ' \n\u200b' }])).toBe(empty);
+    expect(renderStreamingReasoning([ended])).toBe(empty);
+    expect(renderStreamingReasoning([{ ...streaming, text: 'Checking' }])).not.toBe(empty);
   });
 });

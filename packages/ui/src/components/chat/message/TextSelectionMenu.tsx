@@ -42,7 +42,7 @@ import { useGuestSelectionActions } from './useGuestSelectionActions';
 import { resolveShadowSelectionRange } from './shadowSelection';
 import { registerActiveSelectionToolbar } from '@/lib/addSelectionToChat';
 import { frameRectInApp, onFrameSelection } from './frameSelection';
-import { answerRootOfSelection, ownsSelection } from './selectionOwner';
+import { ownedSelectionRange, renderedDiffHost } from './selectionOwner';
 import { captureChatQuoteAnchor, findChatQuoteRoots, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { useCommentAnchorRestore } from '@/hooks/useCommentAnchorRestore';
 import {
@@ -343,7 +343,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
 
-    const text = trimSelectionValue(selection.toString());
+    const selectionText = selection.toString();
+    const text = trimSelectionValue(selectionText);
 
     if (!text && pendingSelectionRef.current && !pendingSelectionRef.current.range) {
       return;
@@ -356,8 +357,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       return;
     }
 
-    const range = selection.getRangeAt(0);
-    if (answerSelection ? !container.contains(answerRootOfSelection(range)) : !ownsSelection(container, range)) {
+    const range = ownedSelectionRange(container, selection.getRangeAt(0), answerSelection);
+    if (!range) {
       if (!isDraggingRef.current) {
         hideMenu();
       }
@@ -367,13 +368,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     const measuredRange = resolveShadowSelectionRange(range, text) ?? range;
     const rect = measuredRange.getBoundingClientRect();
 
-    const anchorElement = range.startContainer instanceof Element
-      ? range.startContainer
-      : range.startContainer.parentElement;
+    const anchorElement = renderedDiffHost(range.startContainer)
+      ?? (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement);
     const replaced = pendingSelectionRef.current;
     pendingSelectionRef.current = {
       plainText: text,
-      markdownText: rangeToMarkdown(range, text),
+      markdownText: rangeToMarkdown(range, selectionText, measuredRange),
       rect,
       messageId: anchorElement?.closest('[data-message-id]')?.getAttribute('data-message-id') ?? null,
       range: measuredRange.cloneRange(),

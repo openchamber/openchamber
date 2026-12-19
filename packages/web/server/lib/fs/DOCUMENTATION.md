@@ -390,6 +390,14 @@ Git startup and Windows untracked-file walks make repeated name lookups expensiv
 
 Opening a folder through its default handler respects replacement file managers. File selection inside a folder remains Explorer-specific. `windows-shell-open.ts` runs both through PowerShell `Start-Process`, and the desktop app's project header button imports the same helper so every way to open a project folder lands in the same file manager.
 
+### Why Windows folder reveal restores a hidden Explorer window
+
+When Explorer already has a hidden window for a folder, ShellExecute routes the folder to that window without showing it, so clicking a folder link appears to do nothing. After `Start-Process`, `openWindowsFolder` looks in `Shell.Application.Windows()` for a hidden window that belongs to `explorer.exe` and shows the same folder, and calls `Shell.Application.Open(path)`, which shows that window again. Paths are compared decoded, so names with spaces or `#` match.
+
+The check runs only when the `Directory` and `Folder` registrations in `HKEY_CLASSES_ROOT` positively name Explorer: the default verb's whole command is the Windows `explorer.exe`, and its `DelegateExecute`, which Windows prefers over the command, is absent or the shell's own folder handler, which stock Windows registers next to the Explorer command (`STOCK_EXPLORER_DELEGATE_EXECUTE`). Stock Windows gives `Directory` the default verb `none` and no `open`, so `Folder` decides there. A command that only mentions `explorer.exe` can belong to a replacement such as Directory Opus, so any other or unreadable registration leaves the default launch alone.
+
+A failed `Start-Process` ends the script with a nonzero exit, and the caller reports it. Everything after a successful launch is best effort and exits 0, because the folder has already been handed to its handler.
+
 ### Why the Windows reveal path travels in an environment variable and not in the command text
 
 PowerShell ends a single-quoted string at `'` and also at the typographic quotes U+2018 to U+201B, which folder names carry after autocorrect. With the path inside the command, `Bob’s app` failed to open, and a folder named `x’;calc;’` ran `calc`. Read from `$env:` the path is never parsed as code, so no escaping rule has to keep up with PowerShell's quote set.

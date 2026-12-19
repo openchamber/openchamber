@@ -54,7 +54,7 @@ const mountGitView = async (options: {
     cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
   };
   const domClasses = Object.fromEntries(Object.getOwnPropertyNames(dom)
-    .filter((name) => /^(?:HTML\w*|SVG\w*)Element$|^\w*Event$|^(?:Element|Node|Document|DocumentFragment|ShadowRoot|Range|Selection|Text|Comment|NodeFilter|DOMParser)$/.test(name))
+    .filter((name) => /^(?:HTML\w*|SVG\w*)Element$|^\w*Event$|^(?:Element|Node|Document|DocumentFragment|ShadowRoot|Range|Selection|Text|Comment|NodeFilter|DOMParser|DOMRect)$/.test(name))
     .map((name) => [name, Object.getOwnPropertyDescriptor(dom, name)?.value]));
   // The DOM globals stay after the test: a repository read still out when the
   // view unmounted can settle in a later task, and React reads `window` for it.
@@ -162,7 +162,7 @@ const mountGitView = async (options: {
   return {
     container, dom, posted: server.posted, requests: server.requests, fileReads: server.fileReads, statusReads: server.statusReads, statuses: server.statuses, release: server.release, held: server.held,
     until, frames, repositoryRows, rowOf, stageButtonIn, scope: (next: PendingDiffScope) => act(async () => chooseScope(next)), commitTitle, click, messageField, draft, activate, writeDraft, button,
-    repositoryOf, headerIn, expandedFiles, remount: () => { runtimeEpoch += 1; return render(); },
+    repositoryOf, headerIn, expandedFiles, remount: () => { runtimeEpoch += 1; return render(); }, unmount: () => act(async () => reactRoot.render(null)),
   };
 };
 
@@ -467,6 +467,127 @@ test('a Revert all status refresh from another server shows no result', async ()
   expect(toasts).toEqual([]);
   expect(elsewhere.slice(asked).filter((path) => path !== '/api/git/projects')).toEqual([]);
 }, 60_000);
+
+// Switches the window to another server with the view unmounted, as App.tsx
+// does, then answers the held request; every Git request after that is the
+// answer's own.
+const answerOnAnotherServer = async (view: Awaited<ReturnType<typeof mountGitView>>, answer: () => void) => {
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  cleanups.push(() => act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  }));
+  await view.unmount();
+  await act(async () => {
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:other', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch('server:other');
+  });
+  const sent = view.requests.length;
+  await act(async () => answer());
+  await view.frames(10);
+  return view.requests.slice(sent).filter((request) => request.startsWith('/api/git/'));
+};
+
+// Opens the Git view on the other server, or on the first one again, as a switch in App.tsx does.
+const openOnServer = async (view: Awaited<ReturnType<typeof mountGitView>>, server: 'first' | 'other') => {
+  const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+  const { useGitStore } = await import('@/stores/useGitStore');
+  await view.unmount();
+  await act(async () => {
+    switchRuntimeEndpoint(server === 'first' ? { apiBaseUrl: '', clientToken: null } : { apiBaseUrl: 'http://other-server.test', runtimeKey: 'server:other', clientToken: null });
+    useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  });
+  await view.remount();
+};
+
+// Holds every answer `holds` picks from now on, after the server has seen its
+// request, until `answer` runs.
+const holdFrom = (holds: (path: string, init?: RequestInit) => boolean) => {
+  let answer: () => void = () => {};
+  const answered = new Promise<void>((resolve) => { answer = resolve; });
+  const hold = { held: 0, answer: () => answer() };
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await serve(input, init);
+    if (!holds(new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname, init)) return response;
+    hold.held += 1;
+    return answered.then(() => response);
+  }, serve);
+  return hold;
+};
+
+for (const action of ['Create branch', 'Check out']) test(`${action} answered after a switch to another server sends nothing more and shows nothing`, async () => {
+  const root = `/project-late-${action.replace(' ', '-')}`;
+  const view = await mountGitView({
+    root, statuses: [[root, status('main')]],
+    routes: ({ url }) => (url.pathname === '/api/git/branches' || url.pathname === '/api/git/checkout' ? Response.json({ all: ['main', 'feature'], current: 'main', branches: {}, success: true, branch: 'topic' }) : undefined),
+  });
+  const toasts = await recordToasts();
+  const held = holdFrom((path, init) => (action === 'Check out' || init?.method === 'POST') && path === (action === 'Check out' ? '/api/git/checkout' : '/api/git/branches'));
+  const pressed = (label: string) => [...document.querySelectorAll<HTMLElement>('button, [role="option"]')].find((entry) => entry.textContent?.trim() === label);
+  for (const label of ['main', action === 'Check out' ? 'feature' : 'Create new branch...']) {
+    await view.until(() => Boolean(pressed(label)));
+    await view.click(pressed(label));
+  }
+  if (action === 'Create branch') {
+    const name = document.querySelector<HTMLInputElement>('input[placeholder="New branch name"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(view.dom.HTMLInputElement.prototype, 'value')?.set?.call(name, 'topic');
+      name?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await view.click(document.querySelector<HTMLElement>('button[aria-label="Create"]'));
+  }
+  await view.until(() => held.held === 1);
+  expect({ late: await answerOnAnotherServer(view, held.answer), toasts }).toEqual({ late: [], toasts: [] });
+}, 60_000);
+
+test('a Commit-mode Revert answered after a switch to another server shows and refreshes nothing', async () => {
+  const root = '/project-late-history-revert';
+  const entry = { hash: 'c'.repeat(40), date: '2026-01-01T00:00:00Z', message: 'Add the change', refs: '', body: '', author_name: 'Dev', author_email: 'dev@example.com', filesChanged: 1, insertions: 1, deletions: 0, parents: ['b'.repeat(40)] };
+  const view = await mountGitView({
+    root, statuses: [[root, status('main')]], hold: ['/api/git/revert-commit'],
+    routes: ({ url }) => (url.pathname === '/api/git/log' ? Response.json({ all: [entry], latest: entry, total: 1 }) : url.pathname === '/api/git/revert-commit' ? Response.json({ success: true, conflict: false }) : undefined),
+  });
+  const toasts = await recordToasts();
+  const pressed = (label: string) => [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].find((item) => item.textContent?.trim() === label);
+  const row = () => [...view.container.querySelectorAll<HTMLElement>('button')].find((item) => item.textContent?.includes('Add the change'));
+  await view.scope('commit');
+  await view.until(() => Boolean(row()));
+  await act(async () => { row()?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 })); });
+  for (const label of ['Revert', 'Confirm']) {
+    await view.until(() => Boolean(pressed(label)));
+    await view.click(pressed(label));
+  }
+  await view.until(() => view.held('/api/git/revert-commit') === 1);
+  expect({ late: await answerOnAnotherServer(view, () => view.release('/api/git/revert-commit')), toasts }).toEqual({ late: [], toasts: [] });
+}, 60_000);
+
+for (const late of ['commit', 'refresh after a failed commit']) test(`Commit and sync whose ${late} answers after a switch to another server sends and shows nothing`, async () => {
+  const root = `/project-late-${late.length}`;
+  const api = `${root}/api`;
+  const toasts = await recordToasts();
+  const view = await mountGitView({ root, nested: [api, `${root}/web`], complete: true, statuses: publishingProject(root), hold: ['/api/git/commit'], routes: remoteRoutes('late-push') });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(api);
+  await view.writeDraft('api: change');
+  await view.until(() => view.button('Commit and sync')?.disabled === false);
+  await view.click(view.button('Commit and sync'));
+  await view.until(() => view.held('/api/git/commit') === 1);
+  let answer = () => view.release('/api/git/commit');
+  if (late !== 'commit') {
+    // A commit hook outlasts the 1.2 s status cache, so the refresh reads again.
+    const now = Date.now;
+    Date.now = () => now() + 1300;
+    cleanups.push(() => { Date.now = now; });
+    const refresh = holdFrom((path) => path.startsWith('/api/git/status'));
+    await act(async () => view.release('/api/git/commit', Response.json({ error: 'The hook refused the commit' }, { status: 500 })));
+    await view.until(() => refresh.held > 0);
+    answer = refresh.answer;
+  }
+  toasts.splice(0);
+  expect({ late: await answerOnAnotherServer(view, answer), toasts }).toEqual({ late: [], toasts: [] });
+}, 120_000);
 
 const commitBoxProject = (root: string): Array<[string, GitStatus]> => [
   [root, status('main', [changed('README.md')])],
@@ -1237,6 +1358,151 @@ test('stash and retry acts in the repository the merge was refused in, after ano
   expect(view.posted.filter((post) => post.route === 'stash').map((post) => post.directory)).toEqual([api]);
 }, 120_000);
 
+for (const [operation, late] of [['Merge', 'binding'], ['Merge', 'plan'], ['Rebase', 'plan']] as const) test(`Update branch whose remote ${late} answers after a switch away and back runs no fetch, ref lookup or ${operation.toLowerCase()}`, async () => {
+  const root = `/project-late-update-${operation}-${late}`;
+  const remote = remoteRoutes(`late-update-${operation}-${late}`);
+  const view = await mountGitView({
+    root, complete: true, statuses: [[root, status('feature')]],
+    routes: (request) => {
+      if (request.url.pathname === '/api/git/branches') {
+        return Response.json({ all: ['feature', 'main', 'remotes/origin/main'], current: 'feature', branches: { main: { commit: 'abc1234' }, feature: { commit: 'def5678' } } });
+      }
+      if (request.url.pathname === '/api/git/branch-base') return Response.json({ base: 'main' });
+      return remote(request);
+    },
+  });
+  cleanups.push(() => openOnServer(view, 'first'));
+  await view.until(() => Boolean(view.button('Repository views')));
+  await view.click(view.button('Repository views'));
+  await view.until(() => Boolean(item('Update branch')));
+  await view.click(item('Update branch'));
+  if (operation === 'Rebase') {
+    const rebase = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((button) => button.textContent?.trim().startsWith('Rebase') && button.textContent.trim() !== 'Rebase');
+    await view.until(() => Boolean(rebase()));
+    await view.click(rebase());
+  }
+  await view.until(() => Boolean(pressIn('Update branch', 'main')));
+  await view.click(pressIn('Update branch', 'main'));
+  const remoteMain = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.trim() === 'origin/main');
+  await view.until(() => Boolean(remoteMain()));
+  await view.click(remoteMain());
+  await view.until(() => pressIn('Update branch', operation)?.disabled === false);
+  let holding = true;
+  const held = holdFrom((path) => holding && path === (late === 'binding' ? '/api/source-control/binding' : '/api/git/network-operations'));
+  await view.click(pressIn('Update branch', operation));
+  await view.until(() => held.held === 1);
+  holding = false;
+  const asked: string[] = [];
+  const serve = globalThis.fetch;
+  globalThis.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (url.pathname.endsWith('/execute') || url.searchParams.has('to') || /^\/api\/git\/(merge|rebase)$/.test(url.pathname)) asked.push(url.pathname);
+    return serve(input, init);
+  }, serve);
+  await openOnServer(view, 'other');
+  await openOnServer(view, 'first');
+  const planned = view.posted.length;
+  await act(async () => held.answer());
+  await view.frames(20);
+  expect({ asked, planned: view.posted.length - planned }).toEqual({ asked: [], planned: 0 });
+}, 60_000);
+
+// Two servers with the same session ID and repository path, each with a merge in conflict.
+const mountMergeInConflict = async (root: string) => {
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const conflicted: GitStatus = { ...status('main', [changed('src/index.ts')]), mergeInProgress: { head: 'abc1234', message: 'Merge feature' } };
+  const view = await mountGitView({
+    root, complete: true, statuses: [[root, conflicted]],
+    routes: ({ url }) => {
+      if (url.pathname === '/api/git/merge/continue') return Response.json({ success: false, conflict: true, conflictFiles: ['src/index.ts'] });
+      if (url.pathname === '/api/git/conflict-details') return Response.json({ error: 'not read here' }, { status: 500 });
+      if (url.pathname === '/api/git/merge/abort') return Response.json({ success: true });
+      return undefined;
+    },
+  });
+  cleanups.push(async () => {
+    await act(async () => useSessionUIStore.setState({ currentSessionId: null }));
+    await openOnServer(view, 'first');
+  });
+  await act(async () => useSessionUIStore.setState({ currentSessionId: 'ses_shared_id' }));
+  const named = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent?.trim() === label);
+  const press = async (label: string) => {
+    await view.until(() => named(label)?.disabled === false);
+    await view.click(named(label));
+  };
+  return { view, press, dialogOpen: () => Boolean(named('Abort Merge')), mergeShown: () => Boolean(named('Continue')) };
+};
+
+for (const answer of ['abort', 'conflict'] as const) test(`a late ${answer} on one server leaves the saved conflict of another server with the same session and path alone`, async () => {
+  const { view, press, dialogOpen, mergeShown } = await mountMergeInConflict(`/project-conflict-record-${answer}`);
+  const route = answer === 'abort' ? '/api/git/merge/abort' : '/api/git/merge/continue';
+  let holding = true;
+  const held = holdFrom((path) => holding && path === route);
+  await press('Continue');
+  if (answer === 'abort') await press('Abort Merge');
+  await view.until(() => held.held === 1);
+  holding = false;
+
+  await openOnServer(view, 'other');
+  await view.until(mergeShown);
+  await view.frames(5);
+  expect(dialogOpen()).toBe(false);
+  if (answer === 'abort') {
+    await press('Continue');
+    await view.until(dialogOpen);
+  }
+  await act(async () => held.answer());
+  await view.frames(5);
+  await openOnServer(view, 'other');
+  await view.until(mergeShown);
+  await view.frames(5);
+  expect(dialogOpen()).toBe(answer === 'abort');
+}, 60_000);
+
+test('a conflict dialog reopened after a switch away and back closes when the abort sent before the switch lands', async () => {
+  const root = '/project-conflict-return';
+  const { view, press, dialogOpen, mergeShown } = await mountMergeInConflict(root);
+  const held = holdFrom((path) => path === '/api/git/merge/abort');
+  await press('Continue');
+  await press('Abort Merge');
+  await view.until(() => held.held === 1);
+  await openOnServer(view, 'other');
+  await openOnServer(view, 'first');
+  await view.until(() => mergeShown() && dialogOpen());
+  await view.frames(5);
+  expect(dialogOpen()).toBe(true);
+
+  view.statuses.set(root, status('main'));
+  await act(async () => held.answer());
+  await view.until(() => !dialogOpen());
+  await openOnServer(view, 'first');
+  await view.until(() => view.container.textContent?.includes('Working tree clean') === true);
+  expect(dialogOpen()).toBe(false);
+}, 60_000);
+
+test('a conflict dialog reopened after the merge ended elsewhere closes with the next status read, though the status did not change', async () => {
+  const root = '/project-conflict-ended-elsewhere';
+  const { view, press, dialogOpen, mergeShown } = await mountMergeInConflict(root);
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const { sessionEvents } = await import('@/lib/sessionEvents');
+  const openSession = (id: string) => act(async () => useSessionUIStore.setState({ currentSessionId: id }));
+  await press('Continue');
+  await view.until(dialogOpen);
+  await view.click([...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((entry) => entry.textContent?.trim() === 'Close' || entry.getAttribute('aria-label') === 'Close'));
+  await view.until(() => !dialogOpen());
+  view.statuses.set(root, status('main'));
+  await act(async () => sessionEvents.requestGitRefresh({ directory: root }));
+  await view.until(() => !mergeShown());
+
+  await openSession('ses_other_id');
+  await view.frames(5);
+  await openSession('ses_shared_id');
+  expect(dialogOpen()).toBe(true);
+  await act(async () => sessionEvents.requestGitRefresh({ directory: root }));
+  await view.until(() => !dialogOpen());
+}, 60_000);
+
 type Stash = { hash: string; message: string };
 
 // Each stash and retry names its stash with an id of its own; the assertions compare the rest.
@@ -1248,12 +1514,13 @@ const DROP_NEEDS_NEWER_GIT = 'Dropping a stash by hash needs Git 2.33.1 or later
 // Update branch on `feature` with README.md changed, through the stash dialog.
 // `stashes` is the list every worktree shares, newest first; `push` adds to it
 // and returns whether it stashed anything.
-const updateBranchWithStash = async (root: string, stashes: Stash[], push: (message: string) => boolean, { listFailsBeforePush = false, listFailsAfterPush = false, pushFails = false, retryFails = false, retryConflicts = false, applyFails = false, dropError = '', operation = 'Merge' } = {}) => {
+const updateBranchWithStash = async (root: string, stashes: Stash[], push: (message: string) => boolean, { listFailsBeforePush = false, listFailsAfterPush = false, pushFails = false, retryFails = false, retryConflicts = false, applyFails = false, dropError = '', operation = 'Merge', across = false } = {}) => {
   const popped: string[] = [];
   const applied: (string | undefined)[] = [];
   const dropAttempts: (string | undefined)[] = [];
   let merges = 0;
   let pushed = false;
+  let late: string[] = [];
   let revisionAtApply = -1;
   const { useGitStore } = await import('@/stores/useGitStore');
   const indexRevision = () => useGitStore.getState().directories.get(root)?.indexRevision ?? 0;
@@ -1319,11 +1586,26 @@ const updateBranchWithStash = async (root: string, stashes: Stash[], push: (mess
   await view.until(() => pressIn('Update branch', operation)?.disabled === false);
   await view.click(pressIn('Update branch', operation));
   await view.until(() => Boolean(pressIn('Uncommitted Changes', operation)));
+  const held = across ? holdFrom((path) => (pushFails ? pushed && path === '/api/git/stashes' : path === '/api/git/stash')) : null;
   await view.click(pressIn('Uncommitted Changes', operation));
+  if (held) {
+    await view.until(() => held.held === 1);
+    toasts.splice(0);
+    late = await answerOnAnotherServer(view, held.answer);
+  }
   // The dialog closes when the retry ends, and stays with its Merge button back when the retry fails.
   await view.until(() => !document.querySelector('[aria-label="Restore stashed changes after operation"]') || Boolean(pressIn('Uncommitted Changes', operation)));
-  return { popped, applied, dropAttempts, merges, toasts, revisionAtApply, indexRevision };
+  return { popped, applied, dropAttempts, merges, toasts, revisionAtApply, indexRevision, late };
 };
+
+for (const pushFails of [false, true]) test(`stash and retry whose ${pushFails ? 'lookup after a failed stash' : 'stash'} answers after a switch to another server sends and shows nothing`, async () => {
+  const stashes: Stash[] = [];
+  const { merges, applied, dropAttempts, toasts, late } = await updateBranchWithStash(`/project-stash-switch-${pushFails}`, stashes, (message) => {
+    stashes.unshift({ hash: 'a'.repeat(40), message: `On feature: ${message}` });
+    return true;
+  }, { across: true, pushFails });
+  expect({ merges, applied, dropAttempts, toasts, late }).toEqual({ merges: 1, applied: [], dropAttempts: [], toasts: [], late: [] });
+}, 60_000);
 
 test('stash and retry applies its own stash once and drops it when cleanup is available', async () => {
   const stashes: Stash[] = [];

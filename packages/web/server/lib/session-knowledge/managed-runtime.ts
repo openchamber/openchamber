@@ -73,6 +73,8 @@ export const createManagedSessionKnowledgeRuntime = ({
     isMachineWorkAvailable: hasMachinesForAgents,
     hasProjectActions,
     instructionEntries: {
+      list: (sessionID, directory) => openCodeSessionClient(directory)
+        .experimental.session.instructions.entry.list({ sessionID }),
       put: (sessionID, directory, key, value) => openCodeSessionClient(directory)
         .experimental.session.instructions.entry.put({ sessionID, key, value }),
       remove: (sessionID, directory, key) => openCodeSessionClient(directory)

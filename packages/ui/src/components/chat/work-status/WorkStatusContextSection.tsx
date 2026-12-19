@@ -48,6 +48,8 @@ import { observeProjectContext } from '@/lib/projectContextSync';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
+import { useSessionImages } from '@/hooks/useSessionImages';
+import { WorkStatusImages } from './WorkStatusImages';
 
 const EMPTY_PLANS: ProjectPlanLink[] = [];
 
@@ -75,6 +77,7 @@ const useSessionLinkedPlans = (sessionId: string | null, projectRef: ProjectRef 
 type Props = {
   sessionId: string | null;
   directory: string | null;
+  visible?: boolean;
 };
 
 const LinkedReference: React.FC<{ reference: string; status?: string | null; url: string; directory: string | null }> = ({ reference, status, url, directory }) => {
@@ -82,7 +85,7 @@ const LinkedReference: React.FC<{ reference: string; status?: string | null; url
   return <>{[reference, repository, status].filter(Boolean).join(' · ')}</>;
 };
 
-export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory }) => {
+export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory, visible = true }) => {
   const { t } = useI18n();
 
   const session = useSession(sessionId ?? '', directory ?? undefined);
@@ -300,12 +303,13 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     [mcpStatus],
   );
 
-  useReportWorkStatusPresence(
-    'context-sources',
-    linked.length > 0 || linkedPlans.length > 0 || loadedSkills.length > 0 || skills.length > 0 || mcpCount > 0 || pinnedCount > 0 || memoryCount > 0,
-  );
+  const hasSources = linked.length > 0 || linkedPlans.length > 0 || loadedSkills.length > 0 || skills.length > 0 || mcpCount > 0 || pinnedCount > 0 || memoryCount > 0;
+  const contextOpen = useUIStore((state) => state.workStatusExpandedSections['context-sources'] === true);
+  const gallery = useSessionImages(sessionId, directory, visible && (contextOpen || !hasSources), contextOpen, session?.revert?.messageID);
+  const present = hasSources || gallery.count > 0;
+  useReportWorkStatusPresence('context-sources', present);
 
-  if (linked.length === 0 && linkedPlans.length === 0 && loadedSkills.length === 0 && skills.length === 0 && mcpCount === 0 && pinnedCount === 0 && memoryCount === 0) {
+  if (!present) {
     return null;
   }
 
@@ -423,6 +427,9 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
       icon="stack"
       summary={summaryParts.join(' · ')}
     >
+      {visible && sessionId && directory && gallery.count > 0 ? (
+        <WorkStatusImages key={gallery.owner} sessionId={sessionId} directory={directory} gallery={gallery} />
+      ) : null}
       {linkedPlans.map((plan) => (
         <WorkStatusRow
           key={`plan:${plan.id}`}

@@ -1,4 +1,5 @@
 import React from 'react';
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 
 import { FormCard } from '@/components/chat/FormCard';
 import { PermissionCard } from '@/components/chat/PermissionCard';
@@ -87,23 +88,31 @@ const SubagentDetails: React.FC<{ row: SubagentRow; parentId: string; directory:
   );
 };
 
+const VIRTUALIZE_THRESHOLD = 20;
+const ESTIMATED_SUBAGENT_ROW_HEIGHT = 48;
+
 const SubagentEntry: React.FC<{
   row: SubagentRow;
   parentId: string;
   directory: string | null;
   open: boolean;
-  onToggle: () => void;
-  onOpenSession: (() => void) | null;
-}> = ({ row, parentId, directory, open, onToggle, onOpenSession }) => {
+  onToggleId: (id: string) => void;
+  openChildSession: ((sessionId: string, label: string, childDirectory: string | undefined) => void) | null;
+}> = React.memo(({ row, parentId, directory, open, onToggleId, openChildSession }) => {
   const { t } = useI18n();
   const label = row.child.title?.trim() || t('chat.workStatus.subagent.untitled');
+  const handleToggle = React.useCallback(() => onToggleId(row.child.id), [onToggleId, row.child.id]);
+  const handleOpenSession = React.useMemo(
+    () => (openChildSession ? () => openChildSession(row.child.id, label, row.child.directory) : null),
+    [label, openChildSession, row.child.directory, row.child.id],
+  );
   return (
     <>
-      <SubagentStatusRow row={row} directory={directory} onClick={onToggle} ariaLabel={label} expanded={open} showActivity />
-      {open ? <SubagentDetails row={row} parentId={parentId} directory={directory} onOpenSession={onOpenSession} /> : null}
+      <SubagentStatusRow row={row} directory={directory} onClick={handleToggle} ariaLabel={label} expanded={open} showActivity />
+      {open ? <SubagentDetails row={row} parentId={parentId} directory={directory} onOpenSession={handleOpenSession} /> : null}
     </>
   );
-};
+});
 
 export const SubagentsPanel: React.FC<{ directory: string | null }> = ({ directory }) => {
   const { t } = useI18n();
@@ -111,39 +120,103 @@ export const SubagentsPanel: React.FC<{ directory: string | null }> = ({ directo
   const rows = useSubagentRows(sessionId, directory);
   const openChildSession = useOpenChildSession(directory);
   const [toggled, setToggled] = React.useState<ReadonlySet<string>>(() => new Set());
+  const [scrollElement, setScrollElement] = React.useState<HTMLElement | null>(null);
+
+  const flip = React.useCallback((id: string) => setToggled((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  }), []);
+
+  const pinnedIndices = React.useMemo(() => {
+    const indices: number[] = [];
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      if ((row.blocked || row.asked) !== toggled.has(row.child.id)) indices.push(index);
+    }
+    return indices;
+  }, [rows, toggled]);
+  const rangeExtractor = React.useCallback((range: Parameters<typeof defaultRangeExtractor>[0]) => {
+    const indexes = defaultRangeExtractor(range);
+    if (pinnedIndices.length === 0) return indexes;
+    return [...new Set([...indexes, ...pinnedIndices])].sort((a, b) => a - b);
+  }, [pinnedIndices]);
+
+  const virtualize = rows.length > VIRTUALIZE_THRESHOLD;
+  const virtualizer = useVirtualizer({
+    count: virtualize ? rows.length : 0,
+    getScrollElement: () => scrollElement,
+    estimateSize: () => ESTIMATED_SUBAGENT_ROW_HEIGHT,
+    overscan: 6,
+    enabled: virtualize && scrollElement !== null,
+    initialRect: { width: 420, height: 700 },
+    rangeExtractor,
+  });
 
   if (!sessionId || rows.length === 0) {
     return <p className="px-4 py-6 typography-meta text-muted-foreground">{t('subagents.panel.empty')}</p>;
   }
 
-  const flip = (id: string) => setToggled((current) => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    return next;
-  });
   const finished = rows.filter((row) => row.finished).length;
   const cost = rows.reduce((sum, row) => sum + row.cost, 0);
+  const openSessionHandler = directory ? openChildSession : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ScrollableOverlay outerClassName="min-h-0 flex-1" className="px-3 py-3" disableHorizontal>
-        {rows.map((row) => {
-          const { child } = row;
-          const label = child.title?.trim() || t('chat.workStatus.subagent.untitled');
-          const open = (row.blocked || row.asked) !== toggled.has(child.id);
-          return (
-            <SubagentEntry
-              key={child.id}
-              row={row}
-              parentId={sessionId}
-              directory={directory}
-              open={open}
-              onToggle={() => flip(child.id)}
-              onOpenSession={directory ? () => openChildSession(child.id, label, child.directory) : null}
-            />
-          );
-        })}
+      <ScrollableOverlay
+        ref={setScrollElement}
+        outerClassName="min-h-0 flex-1"
+        className={cn('px-3 py-3', virtualize && '[overflow-anchor:none]')}
+        disableHorizontal
+      >
+        {virtualize ? (
+          <div style={{ height: virtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
+            {virtualizer.getVirtualItems().map((item) => {
+              const row = rows[item.index];
+              if (!row) return null;
+              const open = (row.blocked || row.asked) !== toggled.has(row.child.id);
+              return (
+                <div
+                  key={row.child.id}
+                  data-index={item.index}
+                  ref={open ? virtualizer.measureElement : undefined}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    transform: `translateY(${item.start}px)`,
+                  }}
+                >
+                  <SubagentEntry
+                    row={row}
+                    parentId={sessionId}
+                    directory={directory}
+                    open={open}
+                    onToggleId={flip}
+                    openChildSession={openSessionHandler}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          rows.map((row) => {
+            const open = (row.blocked || row.asked) !== toggled.has(row.child.id);
+            return (
+              <SubagentEntry
+                key={row.child.id}
+                row={row}
+                parentId={sessionId}
+                directory={directory}
+                open={open}
+                onToggleId={flip}
+                openChildSession={openSessionHandler}
+              />
+            );
+          })
+        )}
       </ScrollableOverlay>
       <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 border-t border-edge px-3 py-2 typography-micro text-muted-foreground">
         <span className="tabular-nums" dir="auto">{t('subagents.panel.summary', { done: finished, total: rows.length })}</span>

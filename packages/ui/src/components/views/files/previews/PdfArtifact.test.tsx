@@ -6,8 +6,9 @@ import { Window } from 'happy-dom';
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
   window: browser, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage,
-  Node: browser.Node, Element: browser.Element, HTMLElement: browser.HTMLElement,
-  ResizeObserver: browser.ResizeObserver, IntersectionObserver: browser.IntersectionObserver, IS_REACT_ACT_ENVIRONMENT: true,
+  Node: browser.Node, Element: browser.Element, HTMLElement: browser.HTMLElement, Event: browser.Event,
+  customElements: browser.customElements, ResizeObserver: browser.ResizeObserver, IntersectionObserver: browser.IntersectionObserver,
+  MutationObserver: browser.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true,
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
 });
 // The viewer measures the pane it is laid out in; happy-dom reports no size.
@@ -36,23 +37,44 @@ const fakeDocument = (pages: number, size = { width: 612, height: 792 }): PdfDoc
   }),
 });
 
-const render = async (openPdf: (url: string) => Promise<OpenedPdf>) => {
-  container = document.createElement('div');
-  document.body.appendChild(container);
-  reactRoot = createRoot(container);
-  await act(async () => reactRoot?.render(
-    <I18nProvider>
-      <PdfArtifact src={SRC} name="book.pdf" sizeBytes={2048} download={<button type="button">Download</button>} openPdf={openPdf} />
-    </I18nProvider>,
-  ));
+type RenderOptions = {
+  src?: string;
+  positionKey?: string | null;
+  updateAvailable?: boolean;
+  onReload?: () => void;
 };
 
-afterEach(async () => {
+const cleanup = async () => {
   await act(async () => reactRoot?.unmount());
   container?.remove();
   reactRoot = null;
   container = null;
-});
+};
+
+const render = async (openPdf: (url: string) => Promise<OpenedPdf>, options: RenderOptions = {}) => {
+  const { src = SRC, positionKey = null, updateAvailable = false, onReload } = options;
+  if (!reactRoot) {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    reactRoot = createRoot(container);
+  }
+  await act(async () => reactRoot?.render(
+    <I18nProvider>
+      <PdfArtifact
+        src={src}
+        name="book.pdf"
+        sizeBytes={2048}
+        download={<button type="button">Download</button>}
+        openPdf={openPdf}
+        positionKey={positionKey}
+        updateAvailable={updateAvailable}
+        onReload={onReload}
+      />
+    </I18nProvider>,
+  ));
+};
+
+afterEach(cleanup);
 
 describe('PdfArtifact', () => {
   test('a runtime without a PDF viewer gets the pages from pdf.js, not an empty frame', async () => {
@@ -137,5 +159,134 @@ describe('PdfArtifact', () => {
       throw new Error('not expected');
     });
     expect(container?.querySelector('iframe')?.getAttribute('src')).toBe(SRC);
+  });
+
+  test('a built-in PDF viewer keeps the frame on screen until the reader asks for the changed file', async () => {
+    setPdfViewer(true);
+    let reloads = 0;
+    const openPdf = async () => {
+      throw new Error('not expected');
+    };
+    await render(openPdf);
+    const frame = container?.querySelector('iframe');
+    expect(frame?.getAttribute('src')).toBe(SRC);
+    await render(openPdf, { updateAvailable: true, onReload: () => { reloads += 1; } });
+    expect(container?.querySelector('iframe')).toBe(frame);
+    expect(frame?.getAttribute('src')).toBe(SRC);
+    expect(container?.querySelector('[role="status"]')?.textContent).toContain('Reload opens the new version at page 1.');
+    const reload = [...(container?.querySelectorAll('button') ?? [])].find((button) => button.textContent === 'Reload');
+    expect(reload).toBeDefined();
+    await act(async () => reload?.click());
+    expect(reloads).toBe(1);
+  });
+
+  test('a pdf.js PDF reopened after a revision update returns to its scroll position and zoom', async () => {
+    setPdfViewer(false);
+    const opened: string[] = [];
+    const openPdf = async (url: string): Promise<OpenedPdf> => {
+      opened.push(url);
+      return { promise: Promise.resolve(fakeDocument(3)), destroy: async () => {} };
+    };
+    const positionKey = JSON.stringify(['runtime-test', '/repo', '/repo/book.pdf']);
+    await render(openPdf, { positionKey });
+    const scroller = container?.querySelector<HTMLElement>('.overlay-scrollbar-container');
+    expect(scroller).not.toBeNull();
+    const zoomIn = container?.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]');
+    await act(async () => zoomIn?.click());
+    expect(container?.textContent).toContain('59%');
+    await act(async () => {
+      if (!scroller) return;
+      scroller.scrollTop = 280;
+      scroller.scrollLeft = 12;
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+
+    await cleanup();
+    const updatedSrc = `${SRC}&revision=1`;
+    await render(openPdf, { positionKey, src: updatedSrc });
+    expect(opened).toEqual([SRC, updatedSrc]);
+    const reopenedScroller = container?.querySelector<HTMLElement>('.overlay-scrollbar-container');
+    expect(reopenedScroller?.scrollTop).toBe(280);
+    expect(reopenedScroller?.scrollLeft).toBe(12);
+    expect(container?.textContent).toContain('59%');
+
+    for (const identity of [
+      ['other-server', '/repo', '/repo/book.pdf'],
+      ['runtime-test', '/other-project', '/repo/book.pdf'],
+      ['runtime-test', '/repo', '/repo/other.pdf'],
+    ]) {
+      await cleanup();
+      await render(openPdf, { positionKey: JSON.stringify(identity), src: updatedSrc });
+      expect(container?.querySelector('.overlay-scrollbar-container')?.scrollTop).toBe(0);
+      expect(container?.textContent).toContain('47%');
+    }
+  });
+
+  test('a shorter replacement clamps scroll once, then Zoom In keeps the viewport anchor', async () => {
+    setPdfViewer(false);
+    const realResizeObserver = globalThis.ResizeObserver;
+    const resizeCallbacks = new Set<() => void>();
+    const maxTop = (scroller: Element) => {
+      const pages = [...scroller.querySelectorAll<HTMLElement>('[data-pdf-page]')];
+      const height = pages.reduce((total, page) => total + Number.parseFloat(page.style.height) + 8, 8);
+      return Math.max(0, height - scroller.clientHeight);
+    };
+    const measured = new WeakSet<Element>();
+    // happy-dom does not lay out pages. Clamp writes against the rendered
+    // page boxes and deliver resize notifications after React commits.
+    class PdfLayoutObserver {
+      private readonly notify: () => void;
+      constructor(callback: ResizeObserverCallback) {
+        this.notify = () => callback([], this);
+      }
+      observe(target: Element) {
+        resizeCallbacks.add(this.notify);
+        if (!target.classList.contains('overlay-scrollbar-container') || measured.has(target)) return;
+        measured.add(target);
+        let top = 0;
+        Object.defineProperties(target, {
+          clientHeight: { get: () => 200 },
+          scrollTop: {
+            get: () => top,
+            set: (next: number) => { top = Math.max(0, Math.min(next, maxTop(target))); },
+          },
+        });
+      }
+      unobserve() {}
+      disconnect() { resizeCallbacks.delete(this.notify); }
+    }
+    globalThis.ResizeObserver = PdfLayoutObserver;
+    try {
+      const positionKey = JSON.stringify(['runtime-test', '/repo', '/repo/shorter.pdf']);
+      const openPdf = async (url: string): Promise<OpenedPdf> => ({
+        promise: Promise.resolve(fakeDocument(url === SRC ? 4 : 1)),
+        destroy: async () => {},
+      });
+      await render(openPdf, { positionKey });
+      const longScroller = container?.querySelector('.overlay-scrollbar-container');
+      if (!longScroller) throw new Error('Expected the original PDF scroller');
+      await act(async () => {
+        longScroller.scrollTop = 1_000;
+        longScroller.dispatchEvent(new Event('scroll'));
+      });
+      expect(longScroller.scrollTop).toBe(1_000);
+
+      await render(openPdf, { positionKey, src: `${SRC}&shorter=1` });
+      const scroller = container?.querySelector('.overlay-scrollbar-container');
+      const page = scroller?.querySelector<HTMLElement>('[data-pdf-page="0"]');
+      if (!scroller || !page) throw new Error('Expected the replacement PDF page');
+      await act(async () => { [...resizeCallbacks].forEach((notify) => notify()); });
+      expect(scroller.scrollTop).toBe(maxTop(scroller));
+      expect(scroller.scrollTop).toBe(313);
+
+      page.getBoundingClientRect = () => new browser.DOMRect(8, 8 - scroller.scrollTop, 384, Number.parseFloat(page.style.height));
+      await act(async () => container?.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')?.click());
+      await act(async () => { [...resizeCallbacks].forEach((notify) => notify()); });
+      expect(container?.textContent).toContain('59%');
+      expect(scroller.scrollTop).toBeCloseTo(414.25);
+      expect(scroller.scrollTop).toBeLessThan(maxTop(scroller));
+    } finally {
+      globalThis.ResizeObserver = realResizeObserver;
+    }
   });
 });

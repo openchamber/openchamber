@@ -193,7 +193,7 @@ type OpenChamberEvent =
   | { type: 'terminal-sessions-changed'; upstream: UpstreamKey }
   | { type: 'notification'; payload: z.infer<typeof notificationPropertiesSchema> }
   | { type: 'event-stream-ready'; connectionId: string | null }
-  | { type: 'watch-changed' | 'lead-overview-changed'; sessionId: string }
+  | { type: 'watch-changed' | 'lead-overview-changed' | 'lead-brief-changed'; sessionId: string }
   | TrackedItemsChangedEvent
   | { type: 'source-control-activity'; directory: string }
   | RoutingUpdatedEvent
@@ -583,9 +583,10 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  if (envelope.type === 'openchamber:watch-changed' || envelope.type === 'openchamber:lead-overview-changed') {
+  if (envelope.type === 'openchamber:watch-changed' || envelope.type === 'openchamber:lead-overview-changed' || envelope.type === 'openchamber:lead-brief-changed') {
     const parsed = sessionChangedSchema.safeParse(envelope.properties);
-    const type = envelope.type === 'openchamber:watch-changed' ? 'watch-changed' : 'lead-overview-changed';
+    const type = envelope.type === 'openchamber:watch-changed' ? 'watch-changed'
+      : envelope.type === 'openchamber:lead-brief-changed' ? 'lead-brief-changed' : 'lead-overview-changed';
     if (parsed.success) for (const listener of listeners) listener({ type, ...parsed.data });
     return;
   }

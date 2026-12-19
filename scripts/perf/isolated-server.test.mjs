@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, watch } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { markStateOwned, restoreState, snapshotState } from './isolated-server.mjs';
+import { reservePort } from './cdp.mjs';
+import { macCheckDirectory, tryMacLock } from '../lib/mac-check-coordination.mjs';
+import { spawnProfileProcess } from './profile-process.mjs';
 
 const withRoot = async (run) => {
   const root = await mkdtemp(join(tmpdir(), 'oc-perf-state-'));
@@ -15,6 +20,77 @@ const withRoot = async (run) => {
     await rm(root, { recursive: true, force: true });
   }
 };
+
+const localMac = { skip: process.platform !== 'darwin' || Boolean(process.env.CI || process.env.GITHUB_ACTIONS) };
+
+test('profile:serve holds the lock until both listeners and a detached worker stop after SIGKILL', localMac, () => withRoot(async (root) => {
+  const bin = join(root, 'packages/web/bin');
+  await mkdir(bin, { recursive: true });
+  await mkdir(join(root, 'project/.git'), { recursive: true });
+  const html = '<script src="/assets/main-test.js"></script>';
+  await writeFile(join(root, 'index.html'), html);
+  await writeFile(join(bin, 'cli.js'), `
+    const worker = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'],
+      { detached: true, stdio: 'ignore' });
+    require('node:fs').writeFileSync('owned.json', JSON.stringify([process.ppid, worker.pid]));
+    process.on('SIGTERM', () => {});
+    require('node:http').createServer((_, res) => res.end(${JSON.stringify(html)}))
+      .listen(Number(process.argv[4]), '127.0.0.1');
+  `);
+  const signal = AbortSignal.timeout(20_000);
+  const owner = spawn(process.execPath, [join(import.meta.dirname, 'isolated-server.mjs'),
+    '--repo', root, '--root', root, '--dist', root, '--port', String(await reservePort()),
+    '--fixture-port', String(await reservePort())], {
+    env: { PATH: process.env.PATH, HOME: root, TMPDIR: root }, stdio: ['ignore', 'pipe', 'pipe'], signal,
+  });
+  let output = '';
+  const pids = [];
+  let watcher;
+  const alive = pid => {
+    try { process.kill(pid, 0); return true; } catch { return false; }
+  };
+  try {
+    const exit = once(owner, 'exit');
+    owner.stderr.on('data', chunk => { output += chunk; });
+    for await (const chunk of owner.stdout.iterator({ destroyOnReturn: false })) {
+      output += chunk;
+      if (output.includes('Ctrl-C stops both.')) break;
+    }
+    pids.push(...Array.from(output.matchAll(/\(pid (\d+)\)/g), match => Number(match[1])));
+    assert.equal(pids.length, 2, output);
+    const [monitor, worker] = JSON.parse(await readFile(join(root, 'project/owned.json'), 'utf8'));
+    pids.push(worker);
+    assert.ok(pids.every(alive));
+    const directory = macCheckDirectory();
+    const fixtureMonitor = execFileSync('/bin/ps', ['-p', String(pids[1]), '-o', 'ppid='], { encoding: 'utf8' }).trim();
+    const locks = [monitor, fixtureMonitor].map(pid => execFileSync('/usr/sbin/lsof', ['-p', String(pid), '-Fn'], { encoding: 'utf8' })
+      .match(/\/(profile-[a-f0-9-]{36})$/m)?.[1]);
+    assert.ok(locks.every(Boolean));
+    watcher = watch(directory);
+    owner.kill('SIGKILL');
+    await exit;
+    const probe = tryMacLock(directory, locks[0]);
+    probe?.release();
+    assert.equal(probe, null);
+    while (locks.some(name => existsSync(join(directory, name)))) await once(watcher, 'change', { signal });
+    assert.deepEqual(pids.filter(alive), []);
+  } finally {
+    watcher?.close();
+    if (owner.exitCode === null && !owner.signalCode) owner.kill('SIGKILL');
+    for (const pid of pids) if (alive(pid)) process.kill(pid, 'SIGKILL');
+  }
+}));
+
+test('a nested profile can acquire its own lock and return its exit status', localMac, () => withRoot(async (root) => {
+  const entry = new URL('../lib/mac-check-coordination.mjs', import.meta.url).href;
+  const child = spawnProfileProcess(process.execPath, ['--input-type=module', '-e', `
+    import { acquireMacHeavyJob } from ${JSON.stringify(entry)};
+    const release = await acquireMacHeavyJob('profile');
+    release();
+    process.exitCode = 23;
+  `], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], env: { PATH: process.env.PATH, HOME: root } });
+  assert.deepEqual(await once(child, 'close'), [23, null]);
+}));
 
 test('clears a tool-owned home and data and leaves the rest of the state directory alone', () => withRoot(async (root) => {
   const state = join(root, 'state');

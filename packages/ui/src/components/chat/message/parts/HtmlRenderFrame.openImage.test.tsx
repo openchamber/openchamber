@@ -7,8 +7,7 @@ import type { ToolPart } from '@/lib/opencode/model';
 import { isSvgPicture, savedPictureName } from '@/lib/pictureActions';
 import type { ToolPopupContent } from '../types';
 
-const realFetch = globalThis.fetch;
-globalThis.fetch = async (request) => {
+const fetch = async (request: Request | URL | string) => {
   const url = new URL(request instanceof Request ? request.url : String(request), 'http://localhost/');
   if (url.pathname === '/api/location') {
     return Response.json({ directory: '/repo', project: { directory: '/repo' } });
@@ -18,7 +17,7 @@ globalThis.fetch = async (request) => {
 
 const browser = new Window({ url: 'http://localhost/' });
 browser.document.write('<!doctype html><html><head></head><body></body></html>');
-Object.assign(globalThis, {
+const globals = {
   window: browser,
   document: browser.document,
   navigator: browser.navigator,
@@ -27,6 +26,7 @@ Object.assign(globalThis, {
   Node: browser.Node,
   Element: browser.Element,
   HTMLElement: browser.HTMLElement,
+  customElements: browser.customElements,
   SVGElement: browser.SVGElement,
   Text: browser.Text,
   Event: browser.Event,
@@ -39,8 +39,13 @@ Object.assign(globalThis, {
   getComputedStyle: browser.getComputedStyle.bind(browser),
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
   cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
-});
-Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  IS_REACT_ACT_ENVIRONMENT: true,
+  fetch,
+};
+const originals = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+for (const [key, value] of Object.entries(globals)) {
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+}
 
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
@@ -134,11 +139,22 @@ const postOpenImage = async (
 };
 
 afterAll(async () => {
-  runtime.messageLoader.dispose();
-  childStores.disposeAll();
-  await browser.happyDOM.abort();
-  globalThis.fetch = realFetch;
-  setUserActivation(undefined);
+  try {
+    try {
+      runtime.messageLoader.dispose();
+    } finally {
+      childStores.disposeAll();
+    }
+  } finally {
+    try {
+      await browser.happyDOM.abort();
+    } finally {
+      for (const [key, descriptor] of originals) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
+  }
 });
 
 describe('HtmlRenderFrame open-image host gate and viewer handoff', () => {

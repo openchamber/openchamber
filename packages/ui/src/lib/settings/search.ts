@@ -3,11 +3,12 @@ import { getCustomizableShortcutActions, isShortcutAvailable } from '@/lib/short
 import { canKeepScreenAwake } from '@/lib/platform';
 import { isIsolatedSpacesPageVisible } from '@/lib/spaces/release';
 import { useUIStore } from '@/stores/useUIStore';
-import type { useConfigStore } from '@/stores/useConfigStore';
+import type { SettingsSearchAvailabilityContext } from './search-availability';
+export type { SettingsSearchAvailabilityContext } from './search-availability';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import type { TrackerDescriptor } from '@/lib/trackers/types';
 import type { ChangeRequestTerm, SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
-import type { SettingsPageSlug, SettingsRuntimeContext } from './metadata';
+import type { SettingsPageSlug } from './metadata';
 import { getSettingsPageMeta } from './metadata';
 import { OPENCHAMBER_TOOLS_SEARCH_ITEMS } from './search-openchamber-tools';
 import { GENERAL_ENVIRONMENT_SEARCH_ITEMS } from './search-general-environment';
@@ -46,16 +47,6 @@ export type SettingsSearchResult = SettingsSearchItem & {
   pageTitle: string;
 };
 
-export interface SettingsSearchAvailabilityContext extends SettingsRuntimeContext {
-  overviewFeatureAvailable?: boolean;
-  voiceSettings?: Pick<ReturnType<typeof useConfigStore.getState>,
-    'showMessageTTSButtons' | 'autoReadAloudEnabled' | 'voiceProvider' | 'dictationEnabled' | 'sttProvider'>;
-  isDesktopLocalOrigin: boolean;
-  isMac: boolean;
-  isWindows: boolean;
-  isLinux: boolean;
-  outboundProxySupported?: boolean;
-}
 export const shortcutSearchItemId = (actionId: string): string => `shortcuts.action.${actionId}`;
 
 const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [

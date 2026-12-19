@@ -16,11 +16,12 @@ import { DirectoryExplorerDialog } from './DirectoryExplorerDialog';
 import { cn, formatPathForDisplay } from '@/lib/utils';
 import type { Session } from '@/lib/opencode/model';
 import type { WorktreeMetadata } from '@/types/worktree';
-import { canDeleteWorktreeBranch, canDeleteWorktreeWithoutConfirm, checkUncommittedChanges, getWorktreeStatus, type UncommittedChangesCheck } from '@/lib/worktrees/worktreeStatus';
+import { canDeleteWorktreeBranch, canDeleteWorktreeWithoutConfirm, checkUncommittedChanges, type UncommittedChangesCheck } from '@/lib/worktrees/worktreeStatus';
 import { getWorktreeDisplayName, removeProjectWorktree } from '@/lib/worktrees/worktreeManager';
 import { leaveFinishedSessions } from '@/lib/sessionTabs';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
 import { deleteWithoutTeardownToast, isWorktreeTeardownFailure } from '@/lib/worktrees/worktreeRemovalFlow';
+import { WorktreeRemovalWarnings } from './WorktreeRemovalWarnings';
 import { describeWorktreeKeepError, moveWorktreeSessionsThenRemove } from '@/lib/worktrees/sessionWorktreeMove';
 import { markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
 import { archiveWorktreeSessionsThenRemove, readSessionsInWorktree, subscribeSessionsInWorktree, withSessionsNowInWorktree } from '@/lib/worktrees/worktreeUse';
@@ -69,6 +70,7 @@ export const SessionDialogs: React.FC = () => {
     const [deleteDialogShouldKeepSessions, setDeleteDialogShouldKeepSessions] = React.useState(false);
     const [isProcessingDelete, setIsProcessingDelete] = React.useState(false);
     const [uncommittedCheck, setUncommittedCheck] = React.useState<UncommittedChangesCheck['outcome'] | 'checking'>('checking');
+    const [unpushedSubmodules, setUnpushedSubmodules] = React.useState<string[]>([]);
 
     const getWorktreeMetadata = useSessionUIStore((s) => s.getWorktreeMetadata);
     const setNewSessionDraftTarget = useSessionUIStore((s) => s.setNewSessionDraftTarget);
@@ -275,6 +277,7 @@ export const SessionDialogs: React.FC = () => {
             };
 
             setUncommittedCheck(check.outcome);
+            setUnpushedSubmodules(check.unpushedSubmodules);
 
             setDeleteDialog((prev) => {
                 if (!prev?.worktree?.path) {
@@ -476,8 +479,8 @@ export const SessionDialogs: React.FC = () => {
         }
         quickDeletePathsRef.current.add(pathKey);
         try {
-            const status = await getWorktreeStatus(worktree.path).catch(() => undefined);
-            if (!canDeleteWorktreeWithoutConfirm(status)) {
+            const check = await checkUncommittedChanges([worktree.path]);
+            if (check.outcome !== 'clean' || check.unpushedSubmodules.length > 0 || !canDeleteWorktreeWithoutConfirm(check.statusByPath.get(worktree.path))) {
                 openDeleteDialog({ sessions, mode: 'worktree', worktree });
                 return;
             }
@@ -522,7 +525,7 @@ export const SessionDialogs: React.FC = () => {
                     deleteDialog.sessions.map((session) => session.id),
                     deleteDialogShouldDeleteLocalBranch && canDeleteBranch,
                     keepSessions,
-                    uncommittedCheck === 'dirty' || uncommittedCheck === 'failed',
+                    uncommittedCheck !== 'clean' || unpushedSubmodules.length > 0,
                 );
                 closeDeleteDialog();
                 return;
@@ -596,6 +599,7 @@ export const SessionDialogs: React.FC = () => {
         removeSelectedWorktreeInBackground,
         t,
         uncommittedCheck,
+        unpushedSubmodules,
     ]);
 
     const targetWorktree = deleteDialog?.worktree ?? deleteDialogSummaries[0]?.metadata ?? null;
@@ -694,12 +698,7 @@ export const SessionDialogs: React.FC = () => {
                             ? formatPathForDisplay(targetWorktree.path, homeDirectory)
                             : t('sessions.sidebar.sessionDialogs.worktree.pathUnavailable')}
                     </p>
-                    {uncommittedCheck === 'dirty' && (
-                        <p className="typography-micro text-status-warning">{t('sessions.sidebar.sessionDialogs.worktree.uncommittedWarning')}</p>
-                    )}
-                    {uncommittedCheck === 'failed' && (
-                        <p className="typography-micro text-status-warning">{t('sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning')}</p>
-                    )}
+                    <WorktreeRemovalWarnings check={uncommittedCheck} unpushedSubmodules={unpushedSubmodules} />
 
                 </div>
             ) : (

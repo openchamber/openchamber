@@ -307,7 +307,7 @@ describe('session admission', () => {
         return list(options);
       };
       send({ type: 'permission.asked', properties: request });
-      expect(await resyncBlockingRequestsForDirectory('/kept', stores.ensureChild('/kept', { bootstrap: false }), ['lead', 'worker'])).toBe(true);
+      expect((await resyncBlockingRequestsForDirectory('/kept', stores.ensureChild('/kept', { bootstrap: false }), ['lead', 'worker'])).succeeded).toBe(true);
       expect(held('/kept')).toEqual(['per_1']);
     });
     test('the folder of a finished child is left alone', async () => {

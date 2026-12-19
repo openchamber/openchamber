@@ -1,3 +1,4 @@
+import { VOICE_PROVIDER_LABEL_KEYS } from '@/lib/voice/providerLabel';
 import { toast } from 'sonner';
 import { buttonVariants } from '@/components/ui/button-variants';
 import type { IconName } from '@/components/icon/icons';
@@ -273,7 +274,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         const branch = t('chat.messageBody.actions.branchMenu');
         const pin = t(contextPinned ? 'chat.messageBody.actions.unpinContext' : 'chat.messageBody.actions.pinContext');
         const stop = t('chat.messageBody.tts.stopSpeaking');
-        const provider = env.voiceProvider === 'browser' ? 'Browser' : env.voiceProvider === 'openai' ? 'OpenAI' : env.voiceProvider === 'openai-compatible' ? 'Custom' : 'Say';
+        const provider = t(VOICE_PROVIDER_LABEL_KEYS[env.voiceProvider]);
         const controls: Button[] = [];
         const lower = !copyable ? ' opacity-50' : '';
         if (input.sheet) controls.push({ id: 'sheet', icon: 'more', iconClass: 'h-3.5 w-3.5', label: more, menu: 'sheet' });

@@ -100,6 +100,12 @@
                 android:resource="@xml/assistant_recognition_service" />
         </service>
 
+        <service
+            android:name=".VoiceConversationService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback"
+            android:stopWithTask="true" />
+
         <!-- Not a toggle: the tile starts a session, like the iOS Control Center control. -->
         <service
             android:name=".NewSessionTileService"
@@ -183,6 +189,10 @@
          request to the Android runtime prompt when this is declared. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Saving a chat picture to the Gallery on Android 7 to 9 (PictureSaveChannel), asked at the
          first save. Those versions mount shared storage writable only with both granted. From

@@ -62,6 +62,22 @@ export const createLeadJournal = (dataDir: string, error: (message: string, stat
     });
     return { decisions, nextBefore: rows.length > 30 ? decisions.at(-1)?.sequence ?? null : null };
   };
+  const directionPages = (owner: string, ids: string[]) => {
+    const pages = new Map<string, ReturnType<typeof page>['decisions']>();
+    if (!ids.length) return pages;
+    const rows = database().all(`WITH ranked AS (
+      SELECT sequence,body,id,json_extract(body,'$.directionId') AS track,
+      ROW_NUMBER() OVER (PARTITION BY json_extract(body,'$.directionId') ORDER BY sequence DESC) AS position
+      FROM lead_decisions WHERE owner=? AND json_extract(body,'$.directionId') IN (SELECT value FROM json_each(?)))
+      SELECT ranked.*,n.id AS successor FROM ranked LEFT JOIN lead_decisions n ON n.owner=? AND n.supersedes=ranked.id
+      WHERE position<=30 ORDER BY ranked.sequence DESC`, [owner, JSON.stringify(ids), owner]);
+    for (const { body, sequence, successor, track } of rows) {
+      const list = pages.get(String(track)) ?? [];
+      list.push({ ...decisionSchema.parse(JSON.parse(String(body))), sequence: Number(sequence), supersededBy: isString(successor) ? successor : undefined });
+      pages.set(String(track), list);
+    }
+    return pages;
+  };
   const index = (owner: string) => {
     const { decisions } = page(owner, undefined, true);
     if (!decisions.length) return '';
@@ -134,8 +150,7 @@ export const createLeadJournal = (dataDir: string, error: (message: string, stat
   const remove = (owner: string) => {
     const db = database();
     db.transaction(() => {
-      db.run('DELETE FROM lead_publications WHERE owner=?', [owner]);
-      for (const table of ['lead_assignments', 'lead_publications', 'lead_objectives', 'lead_directions', 'lead_workers', 'lead_intervals', 'lead_decisions', 'lead_pending_answers', 'lead_facts', 'lead_quota_cursors', 'lead_clocks', 'lead_summaries', 'lead_pool_snapshots', 'lead_strategy', 'lead_reviews']) db.run(`DELETE FROM ${table} WHERE owner=?`, [owner]);
+      for (const table of ['lead_assignments', 'lead_publications', 'lead_objectives', 'lead_directions', 'lead_workers', 'lead_intervals', 'lead_decisions', 'lead_pending_answers', 'lead_facts', 'lead_quota_cursors', 'lead_clocks', 'lead_summaries', 'lead_pool_rows', 'lead_strategy', 'lead_reviews']) db.run(`DELETE FROM ${table} WHERE owner=?`, [owner]);
     });
   };
   const rememberObjective = (owner: string, brief: string) => {
@@ -146,6 +161,6 @@ export const createLeadJournal = (dataDir: string, error: (message: string, stat
     database().run('INSERT OR IGNORE INTO lead_publications VALUES(?,?,?)', [owner, anchor, mark]);
     publications.add(owner);
   };
-  return { database, publications, stagePublication, add, page, index, stage, pending, pendingDecisions, matches, confirm, confirmed, discard, remove, rememberObjective, close: () => { connection?.close(); connection = undefined; } };
+  return { database, publications, stagePublication, add, page, directionPages, index, stage, pending, pendingDecisions, matches, confirm, confirmed, discard, remove, rememberObjective, close: () => { connection?.close(); connection = undefined; } };
 };
 export type LeadJournal = ReturnType<typeof createLeadJournal>;

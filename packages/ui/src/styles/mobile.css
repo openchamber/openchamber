@@ -187,7 +187,7 @@
 
   /* An expanded chat table reaches past the message text; the rule above
      would clip it back (see index.css). */
-  :root.mobile-pointer:not(.desktop-runtime) .message-content-text:has(.markdown-content [data-streamdown="table-wrapper"][data-table-expanded="true"]) {
+  :root.mobile-pointer:not(.desktop-runtime) .message-content-text[data-table-expanded="true"] {
     overflow-x: visible !important;
     overflow-y: clip !important;
   }

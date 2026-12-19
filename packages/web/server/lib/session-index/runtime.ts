@@ -11,6 +11,7 @@ const jsonSchema: z.ZodType<JsonValue> = z.json();
 const pageSchema = z.object({
   data: z.array(jsonSchema),
   cursor: z.object({ next: z.string().min(1).nullish() }).nullish(),
+  next: z.string().min(1).nullish(),
 });
 const wrappedSchema = z.object({ data: jsonSchema });
 const READ_TIMEOUT_MS = 15_000;
@@ -22,6 +23,7 @@ const newestFirst = (left: IndexedSession, right: IndexedSession) =>
   right.updated - left.updated || Buffer.compare(Buffer.from(right.id), Buffer.from(left.id));
 
 interface SessionIndexRuntimeOptions {
+  observeHidden?: (record: JsonValue) => void;
   buildOpenCodeUrl: (route: string, prefix: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeStatus'>;
@@ -35,6 +37,7 @@ export const createSessionIndexRuntime = ({
   globalEventHub,
   readArchiveOverlay,
   hiddenSessions,
+  observeHidden,
 }: SessionIndexRuntimeOptions) => {
   const readJson = async (route: string): Promise<JsonValue | undefined> => {
     const response = await fetch(buildOpenCodeUrl(route, ''), { headers: getOpenCodeAuthHeaders(), signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
@@ -47,7 +50,7 @@ export const createSessionIndexRuntime = ({
   const index = createSessionIndex({
     listPage: async (cursor) => {
       const page = pageSchema.parse(await readJson(cursor ? `/api/session?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}` : `/api/session?limit=${PAGE_SIZE}`));
-      return { data: page.data, next: page.cursor?.next ?? null };
+      return { data: page.data, next: page.cursor ? page.cursor.next ?? null : page.next ?? null };
     },
     getSession: async (sessionID) => {
       const record = await readJson(`/api/session/${encodeURIComponent(sessionID)}`);
@@ -58,8 +61,9 @@ export const createSessionIndexRuntime = ({
       return session;
     },
     readArchiveOverlay,
-    onEntry: (entry) => {
+    onEntry: (entry, record) => {
       if (entry.hidden) hiddenSessions.add(entry.id);
+      if (entry.hidden && entry.kind === 'lead-review') observeHidden?.(record);
     },
     onChange: (change) => {
       for (const listener of changeListeners) listener(change);
@@ -134,7 +138,7 @@ export const createSessionIndexRuntime = ({
         seenIds.add(entry.id);
         if (entry.leadDirectory !== null) leads.push({ id: entry.id, directory: entry.leadDirectory });
       }
-      const next = page.cursor?.next;
+      const next = page.cursor ? page.cursor.next : page.next;
       if (!next) return leads;
       if (seenCursors.has(next) || page.data.length === 0) throw new Error('Session list pagination did not advance');
       seenCursors.add(next);

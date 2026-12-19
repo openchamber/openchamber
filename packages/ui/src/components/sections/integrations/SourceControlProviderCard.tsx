@@ -6,6 +6,7 @@ import { ProviderIcon } from '@/components/sourceControl/ProviderIcon';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { useI18n } from '@/lib/i18n';
 import type { SourceControlIdentity } from '@/lib/api/types';
+import { isTransientSourceControlAuthStatus } from '@/lib/source-control/identity';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import {
@@ -75,13 +76,14 @@ export const SourceControlProviderCard: React.FC<{ descriptor: SourceControlProv
   const connectedAccount = validAccounts.find((account) => account.current) ?? validAccounts[0] ?? null;
   const connected = connectedAccount !== null;
   const isChecking = instanceEntries.some((entry) => entry?.isLoading && !entry.hasChecked);
+  const statusReadFailed = instanceEntries.some((entry) => isTransientSourceControlAuthStatus(entry?.status));
   const statusLabel = isChecking && !connected
     ? t('common.loading')
     : connected
       ? validAccounts.length > 1
         ? t('settings.sourceControl.accounts.connectedCount', { count: validAccounts.length })
         : connectedAccount.user.username.trim() || t(copy.connected)
-      : t(copy.notConnected);
+      : t(statusReadFailed ? copy.operationFailed : copy.notConnected);
 
   const applyInstance = async () => {
     const instance = normalizeInstanceInput(descriptor, instanceInput);

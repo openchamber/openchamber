@@ -33,6 +33,8 @@ export type TimelineRow =
         key: string;
         messageId: string;
         slice: MessageSlice | null;
+        previewGroup?: string;
+        rollingPreview?: boolean;
     } & TurnRowFields);
 
 type TurnRowFields = {
@@ -140,8 +142,7 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
     const segments = segmentActivity(assistantMessages, options.showReasoningTraces, live);
     const segmentByPart = new Map(segments.flatMap((segment) => segment.parts.map((part) => [part.id, segment] as const)));
     const lastSegment = live ? liveSegmentOf(segments) : undefined;
-    const doneMessageIds = new Set(assistantMessages.filter(isMessageCompleted).map((message) => message.info.id));
-    const liveRows = lastSegment?.parts.filter((part) => isActivityRowDrawn(part, doneMessageIds.has(part.messageID))) ?? [];
+    const liveRows = lastSegment?.parts.filter(isActivityRowDrawn) ?? [];
     const livePartIds = new Set(liveRows.slice(-LIVE_GROUP_ROWS).map((part) => part.id));
     const hiddenLiveRows = Math.max(0, liveRows.length - LIVE_GROUP_ROWS);
     const started = new Set<string>();
@@ -174,6 +175,10 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
                 messageId,
                 slice: null,
             };
+            if (running && segment) {
+                row.previewGroup = segment.key;
+                row.rollingPreview = hiddenLiveRows > 0;
+            }
             const shownFrom = firstLive > 0 ? { partId: piece.partIds[firstLive], offset: 0 } : piece.from;
             emitted.push(open || running ? { row, piece: { from: shownFrom, to: piece.to }, keyFrom: piece.from } : { row, piece: { from: AFTER_LAST_PART }, keyFrom: AFTER_LAST_PART });
             partIdsByRow.set(row, piece.partIds);
@@ -264,7 +269,8 @@ const isSameRow = (previous: TimelineRow, next: TimelineRow): boolean => {
     if (previous.kind === 'ungrouped' || next.kind === 'ungrouped') return true;
     if (previous.depth !== next.depth || previous.gapBelow !== next.gapBelow || previous.sessionPrompt !== next.sessionPrompt) return false;
     if (previous.kind === 'turn-message' && next.kind === 'turn-message') {
-        return previous.messageId === next.messageId && isSameSlice(previous.slice, next.slice);
+        return previous.messageId === next.messageId && previous.previewGroup === next.previewGroup
+            && previous.rollingPreview === next.rollingPreview && isSameSlice(previous.slice, next.slice);
     }
     if (previous.kind === 'turn-line' && next.kind === 'turn-line') {
         return previous.open === next.open && previous.unread === next.unread && previous.wake === next.wake;

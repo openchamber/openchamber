@@ -255,16 +255,29 @@ describe('createNodeEventSources', () => {
     expect(taken).toEqual({ nodeId: NODE, sessionId: 'ses_machine', messageId: 'msg_1', turnId: 'turn_1', kind: 'error', hub: 'hub-server-id', replyId: 'msg_reply', announcedAt: 1_000 });
   });
 
-  it('tells the window a machine lead\'s Overview changed, and drops one for a hub session', async () => {
-    const { events, streams, ui, sessions } = start();
+  it.each(['overview', 'brief'])('relays a %s notice only for the claimed owner after a partial list and reconnect', async (view) => {
+    const { events, streams, ui, sessions, injected } = start();
     await events.follow();
     await ui.next((event) => event.type === 'openchamber:node-queue-stream');
     sessions.index.observeHostRecords([{ id: 'ses_hub' }]);
-    const type = 'openchamber:lead-overview-changed';
-    send(streams.control, { type, properties: { sessionId: 'ses_hub' } });
-    send(streams.control, { type, properties: { sessionId: 'ses_lead', extra: 'not forwarded' } });
-    await ui.next((event) => event.type === type);
-    expect(ui.seen.filter((event) => event.type === type)).toEqual([{ type, properties: { sessionId: 'ses_lead' } }]);
+    sessions.index.acceptList(`node:${NODE}`, [{ id: 'ses_lead', location: { directory: '/home/me/repo' } }], { complete: true });
+    const other = '111111111111';
+    sessions.index.acceptList(`node:${other}`, [{ id: 'ses_other', location: { directory: '/home/other/repo' } }], { complete: true });
+    sessions.index.acceptList(`node:${NODE}`, [{ id: 'ses_newer', location: { directory: '/home/me/repo' } }], { complete: false });
+    const firstControl = streams.control;
+    firstControl.end();
+    await vi.waitFor(() => {
+      expect(streams.control).not.toBe(firstControl);
+      expect(ui.seen.filter((event) => event.type === 'openchamber:node-queue-stream')).toHaveLength(2);
+    }, { timeout: 2500 });
+    const type = `openchamber:lead-${view}-changed`;
+    const notice = (sessionId) => ({ type, properties: { sessionId, nodeId: other, brief: 'private' } });
+    for (const id of ['ses_hub', 'ses_other', 'ses_unknown', '', 42, 'ses_lead']) send(streams.control, notice(id));
+    send(streams.control, { type: 'openchamber:project-context-changed', properties: { projectId: 'sentinel' } });
+    await ui.next((event) => event.properties.projectId === 'sentinel');
+    expect(ui.seen.filter((event) => event.type.startsWith('openchamber:lead-'))).toEqual([{ type, properties: { sessionId: 'ses_lead' } }]);
+    expect(injected.seen.some((event) => event.payload.type === type)).toBe(false);
+    expect(sessions.index.claimedBy('ses_unknown')).toBeNull();
   });
 
   it('opens no streams for a relay-only machine nobody wants', async () => {

@@ -25,6 +25,7 @@ export const storedCostSchema = z.union([storedPriceSchema, z.array(storedPriceS
 export type StoredCost = z.infer<typeof storedCostSchema>;
 
 export const storedProviderEntrySchema = z.object({
+  discovery: z.object({ format: z.enum(['openai', 'openrouter', 'litellm']), path: z.string().optional() }).optional(),
   canonical: z.string().optional(),
   name: z.string().optional(),
   package: z.string().optional(),

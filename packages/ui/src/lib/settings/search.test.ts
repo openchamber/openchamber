@@ -124,8 +124,16 @@ describe('settings search', () => {
     }).map((result) => result.id);
     expect(endpointIds(true)).toContain('voice.tts-endpoint-path');
     expect(endpointIds(true)).toContain('voice.stt-endpoint-path');
-    expect(endpointIds(false)).not.toContain('voice.tts-endpoint-path');
-    expect(endpointIds(false)).not.toContain('voice.stt-endpoint-path');
+    expect(endpointIds(false)).toContain('voice.tts-endpoint-path');
+    expect(endpointIds(false)).toContain('voice.stt-endpoint-path');
+    for (const voiceProvider of ['local', 'say', 'browser'] as const) {
+      const results = buildSettingsSearchResults({
+        query: 'add language', runtimeCtx: { ...runtimeCtx, voiceSettings: { ...voiceSettings, voiceProvider } },
+        t, getPageTitle: (page) => page,
+      });
+      expect(results.some(item => item.id === 'voice.languages')).toBe(voiceProvider !== 'browser');
+      expect(results.some(item => item.id === 'voice.preferences')).toBe(false);
+    }
   });
 
   test('indexes the retention target under its current label and existing anchor', () => {
@@ -152,8 +160,8 @@ describe('settings search', () => {
             for (const query of ['endpoint path', 'custom endpoint', 'resource path', ukDict['settings.voice.page.field.endpointPath']]) {
               const results = buildSettingsSearchResults({ query, runtimeCtx: context, t: (key) => ukDict[key], getPageTitle: (page) => page });
               const ids = results.map((result) => result.id);
-              expect(ids.includes('voice.tts-endpoint-path')).toBe(enabled && custom && !context.isVSCode);
-              expect(ids.includes('voice.stt-endpoint-path')).toBe(enabled && custom && !context.isVSCode);
+              expect(ids.includes('voice.tts-endpoint-path')).toBe(custom && !context.isVSCode);
+              expect(ids.includes('voice.stt-endpoint-path')).toBe(custom && !context.isVSCode);
             }
           }
         }

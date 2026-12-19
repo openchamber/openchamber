@@ -1,5 +1,6 @@
 import { getMarkdownSelectionText, serializeRenderedMarkdown } from '../markdown/selectionMarkdown';
 import { cloneSelectionAncestor, cloneSelectionContent } from '../markdown/selectionRange';
+import { renderedDiffHost } from './selectionOwner';
 
 const normalizeLineBreaks = (value: string): string => value.replace(/\r\n?/g, '\n');
 const isElement = (node: Node | null): node is Element => node?.nodeType === 1;
@@ -12,11 +13,20 @@ export const formatCodeSelectionMarkdown = (code: string, language = ''): string
   return `${fence}${language}\n${normalizedCode}\n${fence}`;
 };
 
-export const rangeToMarkdown = (range: Range, plainText: string): string => {
+export const rangeToMarkdown = (range: Range, plainText: string, selectionRange = range): string => {
+  if (renderedDiffHost(selectionRange.commonAncestorContainer)) {
+    return formatCodeSelectionMarkdown(plainText, 'diff');
+  }
+  const start = isElement(range.startContainer) ? range.startContainer : range.startContainer.parentElement;
+  const isUnexposedShadowSelection = range.collapsed && trimSelectionValue(plainText) !== '';
+  if (isUnexposedShadowSelection) {
+    return start?.closest('[data-streamdown="code-block-body"][data-language="diff"]')
+      ? formatCodeSelectionMarkdown(plainText, 'diff')
+      : trimSelectionValue(plainText);
+  }
   const markdown = getMarkdownSelectionText(range);
   if (markdown !== null) return markdown;
   const fragment = cloneSelectionContent(range);
-  const start = isElement(range.startContainer) ? range.startContainer : range.startContainer.parentElement;
   const card = start?.closest('[data-streamdown="code-block"]') ?? start?.closest('pre');
   if (card?.contains(range.endContainer)) {
     let current: Node | null = range.commonAncestorContainer;

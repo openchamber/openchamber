@@ -24,6 +24,7 @@ import type { useComposerLargePasteState } from './useComposerLargePasteState';
 import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { SubmitOptions, ChatInputProps } from './chatInputProps';
+import type { ComposerSendHandlers } from './composerSendHandlers';
 import { useComposerQueueActions } from './useComposerQueueActions';
 import { useComposerSubmission } from './useComposerSubmission';
 type Dependencies = {
@@ -56,7 +57,8 @@ type Dependencies = {
 export function useComposerSending(dependencies: Dependencies) {
     const handleSubmitRef = React.useRef<(options?: SubmitOptions) => Promise<void>>(async () => {});
     const handleQueueMessageRef = React.useRef<(startedInDraft?: string | null) => Promise<void>>(async () => {});
-    const sendHandlers = { handleSubmitRef, handleQueueMessageRef };
+    const preparationsRef = React.useRef<ComposerSendHandlers['preparationsRef']['current']>(new Map());
+    const sendHandlers = { handleSubmitRef, handleQueueMessageRef, preparationsRef };
     const sendMessage = React.useRef<ReturnType<typeof useSessionUIStore.getState>['sendMessage']>((...args) =>
         Promise.resolve(useSessionUIStore.getState().sendMessage(...args)),
     ).current;

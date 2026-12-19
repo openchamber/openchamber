@@ -50,7 +50,7 @@ const attempt = z.object({
   admitted: z.boolean().default(false),
   delivered: z.object({ turn: z.string(), outcome: outcomeSchema }).optional(),
 });
-const item = task.extend({
+export const itemSchema = task.extend({
   state: z.enum(['queued', 'running', 'blocked', 'done', 'cancelled']),
   attempt: attempt.optional(), question: text.optional(), answer: text.optional(),
   summary: text.optional(), evidence: facts.optional(), source: key.optional(),
@@ -60,7 +60,7 @@ const item = task.extend({
 export const poolSchema = config.extend({
   version: z.literal(1), poolId: key, owner: z.string().min(1), directory: z.string().min(1), pid: z.number().int().optional(),
   goal: text, state: poolState,
-  revision: z.number().int(), tasks: z.array(item).max(200),
+  revision: z.number().int(), tasks: z.array(itemSchema).max(200),
   knowledge: z.array(publication),
   outbox: z.array(z.object({ id: z.string(), kind: z.enum(['question', 'result']), key: key.optional(), text: z.string() })),
 });

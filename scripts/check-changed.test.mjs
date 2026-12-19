@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
+import { parse } from 'yaml';
 
 import { findOversizedGrowth, findRatchetViolations, parseOxlintReport, parseRenames, withKnipSnapshot } from './check-changed.mjs';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
@@ -56,7 +57,7 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     const tools = path.join(repo, 'node_modules/.bin');
     const bun = path.join(root, 'bun');
     symlinkSync(execFileSync(resolveBunExecutable(), ['-p', 'process.execPath'], { encoding: 'utf8' }).trim(), bun);
-    for (const file of ['check-changed.mjs', 'anti-slop.mjs', 'lib/bun-executable.mjs', 'lib/batch-claims.mjs']) {
+    for (const file of ['check-changed.mjs', 'anti-slop.mjs', 'lib/bun-executable.mjs', 'lib/fast-gate.mjs', 'lib/batch-claims.mjs']) {
       const target = path.join(root, 'scripts', file);
       mkdirSync(path.dirname(target), { recursive: true });
       cpSync(path.join(repo, 'scripts', file), target);
@@ -64,9 +65,15 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     mkdirSync(path.join(root, 'packages/web'), { recursive: true });
     writeFileSync(path.join(root, 'packages/web/package.json'), JSON.stringify({ scripts: { 'lint:server': 'echo server-lint-ran' } }));
     writeFileSync(path.join(root, 'oxlint.anti-slop.config.ts'), 'export default { rules: { "no-debugger": "error" } };\n');
+    const first = path.join(root, 'packages/web/a file.ts');
+    const large = path.join(root, 'packages/web/large.ts');
+    writeFileSync(first, '// ї\n');
+    writeFileSync(large, '// line\n'.repeat(801));
     execFileSync('git', ['init', '--quiet'], { cwd: root });
     execFileSync('git', ['add', '.'], { cwd: root });
     const base = execFileSync('git', ['write-tree'], { cwd: root, encoding: 'utf8' }).trim();
+    writeFileSync(first, '');
+    writeFileSync(large, '// line\n'.repeat(802));
     writeFileSync(path.join(root, 'probe.js'), 'debugger;\n');
 
     const run = (script, args) => spawnSync(process.execPath, [path.join(root, 'scripts', script), ...args], {
@@ -77,10 +84,80 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     const check = run('check-changed.mjs', ['--base', base, '--ratchet-only']);
     assert.equal(check.status, 1, check.stderr);
     assert.match(check.stdout, /server-lint-ran/);
+    assert.match(check.stdout, /packages\/web\/large\.ts: 801 → 802 lines/);
     assert.match(check.stdout, /no-debugger\): 0 → 1 \(grew in probe\.js\)/);
     const deslop = run('anti-slop.mjs', ['file', 'probe.js', '--claims-dir', path.join(root, 'claims')]);
     assert.equal(deslop.status, 0, deslop.stderr);
     assert.match(deslop.stdout, /1 findings[\s\S]+no-debugger/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('manual triage verification checks the candidate delta and fails without a merge base', { skip: process.platform === 'win32' }, () => {
+  const root = realpathSync(mkdtempSync(path.join(testTempRoot, 'oc-verify-gate-')));
+  try {
+    const repo = path.resolve(import.meta.dirname, '..');
+    const workflow = parse(readFileSync(path.join(repo, '.github/workflows/oc-review.yml'), 'utf8'));
+    const runGate = workflow.jobs['changed-gate'].steps.find(({ name }) => name === 'Ratchet and file size').run;
+    for (const file of ['check-changed.mjs', 'lib/bun-executable.mjs', 'lib/fast-gate.mjs', 'lib/batch-claims.mjs']) {
+      const target = path.join(root, 'scripts', file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      cpSync(path.join(repo, 'scripts', file), target);
+    }
+    mkdirSync(path.join(root, 'packages/web'), { recursive: true });
+    writeFileSync(path.join(root, 'scripts/check-i18n-keys.mjs'), '');
+    writeFileSync(path.join(root, 'packages/web/package.json'), JSON.stringify({ scripts: { 'lint:server': 'echo server-lint-ran' } }));
+    writeFileSync(path.join(root, 'oxlint.anti-slop.config.ts'), 'export default { rules: { "no-debugger": "error" } };\n');
+    const oversized = path.join(root, 'packages/web/oversized.js');
+    const source = '// existing source\n'.repeat(801);
+    const git = (...args) => execFileSync('git', args, { cwd: root }).toString().trim();
+    const commit = (message) => {
+      git('add', '.');
+      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', message);
+    };
+    git('init', '-q', '-b', 'candidate');
+    writeFileSync(oversized, source);
+    commit('Shared base');
+    git('switch', '-q', '-c', 'main');
+    writeFileSync(oversized, source.slice(0, -'// existing source\n'.length));
+    commit('Shrink on main only');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('switch', '-q', 'candidate');
+    writeFileSync(path.join(root, 'candidate.md'), 'Candidate change\n');
+    commit('Candidate');
+
+    const run = (ref) => spawnSync('sh', ['-ec', runGate], {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${path.join(repo, 'node_modules/.bin')}${path.delimiter}${process.env.PATH}`,
+        GITHUB_EVENT_NAME: 'workflow_dispatch',
+        GITHUB_REF: ref,
+      },
+    });
+    const other = run('refs/heads/manual-check');
+    assert.equal(other.status, 1, other.stderr);
+    assert.match(other.stdout, /oversized\.js: 800 → 801 lines/);
+
+    const verify = () => run('refs/heads/triage/verify-fixture');
+    const clean = verify();
+    assert.equal(clean.status, 0, clean.stderr || clean.stdout);
+    assert.match(clean.stdout, /All checks passed/);
+
+    writeFileSync(oversized, `${source}debugger;\n`);
+    commit('Real candidate growth');
+    const violation = verify();
+    assert.equal(violation.status, 1, violation.stderr);
+    assert.match(violation.stdout, /oversized\.js: 801 → 802 lines/);
+    assert.match(violation.stdout, /no-debugger.*0 → 1/);
+
+    git('update-ref', '-d', 'refs/remotes/origin/main');
+    const missing = verify();
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /merge-base HEAD origin\/main/);
+    assert.doesNotMatch(missing.stdout, /All checks passed/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

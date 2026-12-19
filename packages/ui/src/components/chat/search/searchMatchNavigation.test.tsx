@@ -32,7 +32,17 @@ describe('search navigation over a virtualized reply', () => {
     let scrollTop: number;
     let scrolls: number;
 
-    const rect = (top: number, height: number): DOMRect => ({ top, height, bottom: top + height, left: 0, right: 100, width: 100, x: 0, y: top, toJSON: () => ({}) });
+    const rect = (top: number, height: number, left = 0, width = 100): DOMRect => ({
+        top,
+        height,
+        bottom: top + height,
+        left,
+        right: left + width,
+        width,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+    });
     const rowTop = (element: Element | null): number => Number(element?.closest('[data-at]')?.getAttribute('data-at') ?? 0) * ROW - scrollTop;
 
     const mount = () => {
@@ -100,14 +110,25 @@ describe('search navigation over a virtualized reply', () => {
                 if (this.id === 'chat') return rect(0, VIEWPORT);
                 if (this.hasAttribute('data-composer-slot')) return rect(400, 200);
                 const box = this.closest('[data-box]');
-                return box ? rect(rowTop(this) + 10, Number(box.getAttribute('data-box'))) : rect(rowTop(this), ROW);
+                if (box) {
+                    return rect(
+                        rowTop(this) + 10,
+                        Number(box.getAttribute('data-box')),
+                        Number(box.getAttribute('data-box-left') ?? 0),
+                        Number(box.getAttribute('data-box-width') ?? 100),
+                    );
+                }
+                return rect(rowTop(this), ROW);
             },
         });
         Object.defineProperty(dom.Range.prototype, 'getBoundingClientRect', {
             configurable: true,
             value(this: Range) {
                 const holder = this.startContainer.parentElement;
-                return rect(rowTop(holder) + Number(holder?.getAttribute('data-y') ?? 190), 20);
+                const scroller = holder?.closest<HTMLElement>('[data-box]');
+                const x = Number(holder?.getAttribute('data-x') ?? 0) - (scroller?.scrollLeft ?? 0);
+                const y = rowTop(holder) + Number(holder?.getAttribute('data-y') ?? 190) - (scroller?.scrollTop ?? 0);
+                return rect(y, 20, x, Number(holder?.getAttribute('data-w') ?? 100));
             },
         });
         const globals = {
@@ -244,6 +265,123 @@ describe('search navigation over a virtualized reply', () => {
         show({ kind: 'index', index: 0 });
         run();
         expect(Math.abs(rowTop(chat.querySelector('[data-at="5"]')) + 30 - (12 + VIEWPORT - 12) / 2)).toBeLessThanOrEqual(1);
+    });
+
+    const defineBoxScroll = (
+        box: HTMLElement,
+        clientWidth: number,
+        scrollWidth: number,
+        minScrollLeft: number,
+        maxScrollLeft: number,
+        clientHeight = 200,
+        scrollHeight = 200,
+    ) => {
+        let left = 0;
+        let top = 0;
+        const maxTop = Math.max(0, scrollHeight - clientHeight);
+        Object.defineProperties(box, {
+            clientWidth: { configurable: true, get: () => clientWidth },
+            scrollWidth: { configurable: true, get: () => scrollWidth },
+            clientHeight: { configurable: true, get: () => clientHeight },
+            scrollHeight: { configurable: true, get: () => scrollHeight },
+            scrollLeft: {
+                configurable: true,
+                get: () => left,
+                set: (value: number) => { left = Math.min(Math.max(minScrollLeft, value), maxScrollLeft); },
+            },
+            scrollTop: {
+                configurable: true,
+                get: () => top,
+                set: (value: number) => { top = Math.min(Math.max(0, value), maxTop); },
+            },
+        });
+    };
+
+    test('a match in an offscreen column of a wide table scrolls the table horizontally to center it', () => {
+        rows = [{ html: '<div data-markdown-content><div data-box="200" data-box-left="100" data-box-width="400" style="overflow-x: auto; overflow-y: auto"><table><tr><td><span data-x="1200" data-w="80">quokka</span></td></tr></table></div></div>' }];
+        mount();
+        const box = chat.querySelector<HTMLElement>('[data-box]');
+        if (!box) throw new Error('table scroll box missing');
+        defineBoxScroll(box, 400, 1800, 0, 1400);
+        let ran = 0;
+        const result = show({ kind: 'index', index: 0 });
+        for (; frames.length > 0 && ran < 100; ran += 1) frame();
+        expect(result.shown).toEqual([at(0)]);
+        expect(box.scrollLeft).toBe(940);
+        expect(ran).toBeLessThan(20);
+    });
+
+    for (const [title, dir, start, x, landed] of [
+        ['a match fully visible at the edge of a wide box keeps the sideways position', 'ltr', 300, 720, 300],
+        ['a match fully visible at the edge of an RTL box keeps the sideways position', 'rtl', -300, -200, -300],
+        ['a match partly cut off at the right edge is centred', 'ltr', 300, 780, 520],
+        ['a match partly cut off at the left edge of an RTL box is centred', 'rtl', -300, -240, -500],
+    ] as const) {
+        test(`${title}, and the box still scrolls vertically`, () => {
+            rows = [{ html: `<div data-markdown-content><div data-box="200" data-box-left="100" data-box-width="400" dir="${dir}" style="overflow-x: auto; overflow-y: auto"><p data-x="${x}" data-w="80" data-y="600">quokka</p></div></div>` }];
+            mount();
+            const box = chat.querySelector<HTMLElement>('[data-box]');
+            if (!box) throw new Error('scroll box missing');
+            defineBoxScroll(box, 400, 1600, dir === 'rtl' ? -1200 : 0, dir === 'rtl' ? 0 : 1200, 200, 1000);
+            box.scrollLeft = start;
+            const result = show({ kind: 'index', index: 0 });
+            run();
+            expect(result.shown).toEqual([at(0)]);
+            expect(box.scrollLeft).toBe(landed);
+            expect(box.scrollTop).toBe(500);
+        });
+    }
+
+    test('a match near the far horizontal edge clamps and stops being held', () => {
+        rows = [{ html: '<div data-markdown-content><div data-box="200" data-box-left="0" data-box-width="400" style="overflow-x: auto"><table><tr><td><span data-x="1520" data-w="60">quokka</span></td></tr></table></div></div>' }];
+        mount();
+        const box = chat.querySelector<HTMLElement>('[data-box]');
+        if (!box) throw new Error('table scroll box missing');
+        defineBoxScroll(box, 400, 1600, 0, 1200);
+        let ran = 0;
+        const result = show({ kind: 'index', index: 0 });
+        for (; frames.length > 0 && ran < 100; ran += 1) frame();
+        expect(result.shown).toEqual([at(0)]);
+        expect(box.scrollLeft).toBe(1200);
+        expect(ran).toBeLessThan(20);
+    });
+
+    test('an RTL wide table scrolls negative scrollLeft to bring a left-offscreen match into view', () => {
+        rows = [{ html: '<div data-markdown-content><div data-box="200" data-box-left="100" data-box-width="400" dir="rtl" style="overflow-x: auto"><table><tr><td><span data-x="-700" data-w="80">quokka</span></td></tr></table></div></div>' }];
+        mount();
+        const box = chat.querySelector<HTMLElement>('[data-box]');
+        if (!box) throw new Error('rtl scroll box missing');
+        defineBoxScroll(box, 400, 1600, -1200, 0);
+        const result = show({ kind: 'index', index: 0 });
+        run();
+        expect(result.shown).toEqual([at(0)]);
+        expect(box.scrollLeft).toBe(-960);
+    });
+
+    test('a box overflowing on both axes scrolls both scrollTop and scrollLeft', () => {
+        rows = [{ html: '<div data-markdown-content><div data-box="200" data-box-left="0" data-box-width="400" style="overflow-x: auto; overflow-y: auto"><p data-x="900" data-w="80" data-y="600">quokka</p></div></div>' }];
+        mount();
+        const box = chat.querySelector<HTMLElement>('[data-box]');
+        if (!box) throw new Error('2d scroll box missing');
+        defineBoxScroll(box, 400, 1600, 0, 1200, 200, 1000);
+        const result = show({ kind: 'index', index: 0 });
+        run();
+        expect(result.shown).toEqual([at(0)]);
+        expect(box.scrollLeft).toBe(740);
+        expect(box.scrollTop).toBe(500);
+    });
+
+    test('a non-scrollable overflow-x hidden ancestor is not scrolled horizontally', () => {
+        rows = [...reply(5, []), { html: '<div data-markdown-content><div data-box="300" data-box-left="0" data-box-width="400" style="overflow-x: hidden; overflow-y: visible"><p data-x="900" data-w="80" data-y="260">quokka</p></div></div>' }, ...reply(5, [])];
+        pinned = new Set([0, 1, 2, 3, 4, 5]);
+        mount();
+        const box = chat.querySelector<HTMLElement>('[data-box]');
+        if (!box) throw new Error('hidden box missing');
+        defineBoxScroll(box, 400, 1200, 0, 800, 300, 300);
+        show({ kind: 'index', index: 0 });
+        run();
+        expect(box.scrollLeft).toBe(0);
+        expect(Math.abs(rowTop(chat.querySelector('[data-at="5"]')) + 270 - (12 + VIEWPORT - 12) / 2)).toBeLessThanOrEqual(1);
     });
 
     test('the match lands between the top fade and a floating composer', () => {

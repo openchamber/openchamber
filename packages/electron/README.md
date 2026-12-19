@@ -292,7 +292,7 @@ IPC results if its endpoint changes while the read is pending.
 | `file-download-sink.mjs` | Local-page streaming save sink for desktop file downloads: `dialog.showSaveDialog`, backpressured sibling `.part` writes, atomic commit, and navigation/quit cleanup |
 | `shell-environment.mjs` | Asynchronous login-shell environment discovery and shared one-shot probe |
 | `windows-app-discovery.mjs` | Windows "Open in": which apps are installed, their icons, and launch candidates. Every `where.exe` and PowerShell lookup is awaited, because a synchronous spawn per candidate froze the window for the whole scan |
-| `linux-app-discovery.mjs` | Linux "Open in": installed FreeDesktop entries, their icons, launch candidates and the chain that runs them. The generic "Terminal" id tries `xdg-terminal-exec` first with `--dir=<path>`, the only spelling the reference implementation parses. The binary runs only after its file, or the file a packaged launcher forwards to, shows support for `--dir=`, and `--print-id` runs bounded only where that file lists it, because older versions ignore that flag and `--help` and open a terminal. Explicit apps reach it only after their own entry fails. Every terminal candidate starts in the project directory; entries get it as an argument through `%f`/`%F` or a known working-directory option. A single-instance terminal without either opens in its own directory. A candidate that exits non-zero within 1 second counts as failed and the chain moves on (#6092) |
+| `linux-app-discovery.mjs` | Linux "Open in": installed FreeDesktop entries, their icons, launch candidates and the chain that runs them. The generic "Terminal" id tries `xdg-terminal-exec` first with `--dir=<path>`, the only spelling the reference implementation parses. The binary runs only after its file, or the file a packaged launcher forwards to, shows support for `--dir=`, and `--print-id` runs bounded only where that file lists it, because older versions ignore that flag and `--help` and open a terminal. Explicit apps reach it only after their own entry fails. Every terminal candidate starts in the project directory; entries get it as an argument through `%f`/`%F` or a known working-directory option. A single-instance terminal without either opens in its own directory. A candidate that exits non-zero within 1 second counts as failed and the chain moves on (#6092). Antigravity and Antigravity IDE match by exact desktop id first and exact name second, because one name contains the other and substring matching opened the wrong app (#8951) |
 | `preload.cjs` | Safe bridge from the rendered UI to Electron IPC |
 | `remote-hosts-policy.mjs` | The policy's `remoteMachines` for the desktop's own windows: while it is off, main opens no window, probe, login, update or SSH tunnel to a saved machine, reads the saved default as this computer without rewriting it, shows the policy instead of the connect prompt, and returns every window that reaches another machine (in the page too, reported through its runtime key) to this computer. The policy is watched, so turning it off mid-session sends open windows home and stops SSH tunnels. `OPENCHAMBER_SERVER_URL` at another machine is refused the same way: the app opens on its own server and says why once, and without a local server it shows the policy and quits; an address of this computer stays allowed |
 | `ssh-manager.mjs` | SSH host import, connection lifecycle, tunnel/port forwarding helpers |
@@ -460,13 +460,19 @@ electron-builder compiles the uninstaller and embeds it in the installer within 
 
 ## Platform Notes
 
+The main and detached context windows use native sidebar vibrancy on macOS
+and Acrylic on Windows 11 22H2 or newer. The sidebar, header and gaps between
+panels show the blurred desktop through a theme tint. The chat and panels keep
+their canvas fill. Turning off transparency in system settings makes the tint
+opaque.
+
 Linux frameless windows can opt into a native alpha channel with
 `OPENCHAMBER_TRANSPARENT_WINDOW=1` at launch. Themes then control background
 alpha through the alpha of their surface colours. The early window,
 additional app windows and Mini Chat share the same eligibility check.
 Preload exposes `transparentWindow` as a read-only window capability. An unset
-variable, any other value, a native Linux title bar or another platform keeps
-the existing opaque behavior. There is no whole-window opacity adjustment.
+variable, any other value or a native Linux title bar keeps Linux windows
+opaque. There is no whole-window opacity adjustment.
 
 macOS packaging needs Xcode/build tools for notarized builds and icon asset compilation.
 

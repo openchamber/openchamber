@@ -130,8 +130,9 @@ export const buildSnippet = (text: SQLOutputValue | undefined, terms: readonly s
   let start = Math.max(0, anchor[0] - radius);
   let end = Math.min(text.length, anchor[1] + radius);
   if (start > 0) {
-    const space = text.lastIndexOf(' ', anchor[0]);
-    if (space > start) start = space + 1;
+    const space = text.lastIndexOf(' ', start);
+    if (space >= 0 && start - space < 20) start = space + 1;
+    else if (space < 0 && start < 20) start = 0;
   }
   if (end < text.length) {
     const space = text.indexOf(' ', end);

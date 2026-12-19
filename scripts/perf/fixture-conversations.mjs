@@ -476,6 +476,11 @@ const VERIFY_WORKFLOW_SCRIPT = [
   "return parallel(['src/api/retry.ts', 'src/api/client.ts'].map((file) => () => agent('List what ' + file + ' exports.', { label: file, model: 'perf/stream-100cps' })))",
 ].join("\n")
 
+const cardCall = (tool, action, parameters) => ({
+  name: "execute",
+  arguments: { code: `return await tools.${tool}(${JSON.stringify({ action, parameters })})` },
+})
+
 /**
  * Turns the behavior scenarios (`scripts/verify`) play that no design shot
  * shows. `OPERATOR_PROMPT` makes the agent start a worker session as part of
@@ -621,7 +626,7 @@ const VERIFY_TURNS = [
   prompt: "Run the workflow we agreed on over the API files.",
   steps: [{
     text: "Starting the workflow we agreed on.",
-    calls: [{ name: "openchamber_workflow", arguments: { action: "workflow.run", parameters: { script: VERIFY_WORKFLOW_SCRIPT } } }],
+    calls: [cardCall("openchamber_workflow", "workflow.run", { script: VERIFY_WORKFLOW_SCRIPT })],
   }],
   answer: "The workflow card is in the chat; its report comes back here when the run ends.\n",
 }, {
@@ -800,10 +805,10 @@ const VERIFY_TURNS = [
     prompt: "Show me a page to pick the release day.",
     steps: [{
       text: "Showing the page.",
-      calls: [{
-        name: "openchamber_render",
-        arguments: { action: "render.page", parameters: { title: "Release day", awaitAnswer: true, html: "<p>Which day should the release go out?</p><button class=\"oc-button\" onclick=\"openchamber.submit({ day: 'friday' }, 'Friday')\">Friday</button>" } },
-      }],
+      calls: [cardCall("openchamber_render", "render.page", {
+        title: "Release day", awaitAnswer: true,
+        html: "<p>Which day should the release go out?</p><button class=\"oc-button\" onclick=\"openchamber.submit({ day: 'friday' }, 'Friday')\">Friday</button>",
+      })],
     }],
     answer: "Releasing on the day you picked.\n",
   },
@@ -871,10 +876,9 @@ const VERIFY_TURNS = [
       },
       {
         text: "Putting the checklist here.",
-        calls: [{
-          name: "openchamber_render",
-          arguments: { action: "render.page", parameters: { title: "Release checklist", html: "<p>Review the release notes before publishing.</p>" } },
-        }],
+        calls: [cardCall("openchamber_render", "render.page", {
+          title: "Release checklist", html: "<p>Review the release notes before publishing.</p>",
+        })],
       },
       {
         text: "Checking the release gate next.",

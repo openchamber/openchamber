@@ -1,4 +1,5 @@
 import React from 'react';
+import type { SubagentHistory } from '@/lib/opencode/subagent-run';
 import { SessionRecapNote } from '@/components/chat/SessionRecapSpacer';
 import type { Message, Part } from '@/lib/opencode/model';
 import { ChatColumnSessionContext, type ChatColumnSession } from '../chatColumnSession';
@@ -51,6 +52,7 @@ type ChatViewportProps = {
     onListMetricsChange: (metrics: { readonly headerSize: number; readonly footerSize: number }) => void;
     onTimelineDataChange: () => void;
     renderedMessages: SessionMessageRecord[];
+    subagentHistory: SubagentHistory;
     isLoadingOlder: boolean;
     sessionIsWorking: boolean;
     streamingMessageId: string | null;
@@ -73,7 +75,6 @@ type ChatViewportProps = {
     onLoadEarlierPrompts: () => void;
 };
 
-const TAIL_RESERVE_HEIGHT: React.CSSProperties = { height: 'var(--chat-tail-reserve)' };
 const retainedTimelines = () => (isMobileSurfaceRuntime() ? 1 : 4);
 
 export const ChatViewport = React.memo(({
@@ -95,6 +96,7 @@ export const ChatViewport = React.memo(({
     onListMetricsChange,
     onTimelineDataChange,
     renderedMessages,
+    subagentHistory,
     isLoadingOlder,
     sessionIsWorking,
     streamingMessageId,
@@ -158,12 +160,21 @@ export const ChatViewport = React.memo(({
         </div>
     ), [isLoadingOlder, onLoadOlder, showLoadOlderButton, t]);
 
+    const attachEndFade = React.useCallback((node: HTMLDivElement | null) => registerComposerInsetReader(node), []);
+    const attachTailReserve = React.useCallback((node: HTMLDivElement | null) => registerComposerInsetReader(node), []);
+
+    const tailReserveStyle = React.useMemo((): React.CSSProperties => ({
+        height: floatingComposer
+            ? `calc(var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px) + var(--chat-floating-panel-reserve, 0px))`
+            : (isMobile ? '40px' : '10vh'),
+    }), [floatingComposer, isMobile]);
+
     const listFooter = React.useMemo(() => (
         <>
             <SessionErrorNotice sessionId={currentSessionId} directory={directory} />
             {formsInChat && currentSessionId ? <TranscriptForms sessionId={currentSessionId} directory={directory} /> : null}
 
-            <div className="relative flex-shrink-0" data-tail-reserve="" style={TAIL_RESERVE_HEIGHT}>
+            <div className="relative flex-shrink-0" data-tail-reserve="" ref={attachTailReserve} style={tailReserveStyle}>
                 {floatingComposer && currentSessionId ? (
                     <div key={currentSessionId} className="oc-recap-hint pointer-events-none absolute inset-x-0 top-0 transition-opacity duration-300 ease-out">
                         <div className="chat-message-column">
@@ -173,7 +184,7 @@ export const ChatViewport = React.memo(({
                 ) : null}
             </div>
         </>
-    ), [currentSessionId, directory, floatingComposer, formsInChat, isMobile]);
+    ), [attachTailReserve, currentSessionId, directory, floatingComposer, formsInChat, isMobile, tailReserveStyle]);
 
     const endFadeStyle: React.CSSProperties & Record<'--chat-status-row-clearance', string> = {
         '--chat-status-row-clearance': `${statusRowClearance}px`,
@@ -182,19 +193,11 @@ export const ChatViewport = React.memo(({
     const timelineRootRef = React.useRef<HTMLDivElement | null>(null);
     const attachTimelineRoot = React.useCallback((node: HTMLDivElement | null) => {
         timelineRootRef.current = node;
-        const release = registerComposerInsetReader(node);
-        return () => {
-            timelineRootRef.current = null;
-            release?.();
-        };
     }, []);
-    const timelineRootStyle = React.useMemo((): React.CSSProperties & Record<'--chat-tail-reserve', string> => ({
-        '--chat-tail-reserve': floatingComposer
-            ? `calc(var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px) + var(--chat-floating-panel-reserve, 0px))`
-            : (isMobile ? '40px' : '10vh'),
+    const timelineRootStyle = React.useMemo((): React.CSSProperties => ({
         display: showingTranscript ? undefined : 'none',
-    }), [floatingComposer, isMobile, showingTranscript]);
-    useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript: transcriptVisible, endPinningReleased });
+    }), [showingTranscript]);
+    useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript: transcriptVisible, endPinningReleased, skipSettle: sessionIsWorking });
 
     const scrollContainerProps = React.useMemo(() => ({
         className: 'absolute inset-0 overflow-y-auto overflow-x-hidden z-0 chat-scroll overlay-scrollbar-target',
@@ -238,6 +241,7 @@ export const ChatViewport = React.memo(({
                                         ref={messageListRef}
                                         sessionKey={currentSessionId}
                                         messages={renderedMessages}
+                                        subagentHistory={subagentHistory}
                                         sessionIsWorking={sessionIsWorking}
                                         activeStreamingMessageId={streamingMessageId}
                                         activeStreamingPhase={activeStreamingPhase}
@@ -262,6 +266,7 @@ export const ChatViewport = React.memo(({
                     <div
                         aria-hidden="true"
                         className="chat-scroll-fade chat-scroll-fade--end"
+                        ref={attachEndFade}
                         style={endFadeStyle}
                     />
                     <OverlayScrollbar
@@ -303,6 +308,7 @@ export const ChatViewport = React.memo(({
         && prev.scrollRef === next.scrollRef
         && prev.messageListRef === next.messageListRef
         && prev.renderedMessages === next.renderedMessages
+        && prev.subagentHistory === next.subagentHistory
         && prev.isLoadingOlder === next.isLoadingOlder
         && prev.sessionIsWorking === next.sessionIsWorking
         && prev.streamingMessageId === next.streamingMessageId

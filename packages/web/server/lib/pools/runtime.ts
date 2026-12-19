@@ -13,12 +13,12 @@ interface Options {
   machines: () => MachineAgentPort | null;
   postSynthetic: (session: string, body: SyntheticMessage) => Promise<void>;
   enabled: () => Promise<boolean>;
-  changed: (owner: string) => void;
+  changed: (owner: string, pool: ReturnType<typeof projection>) => void;
   ownerDirectory: (session: string) => Promise<string>;
 }
 
 const reason = (cause: unknown) => cause instanceof Error ? cause.message : 'Pool operation failed';
-function elsewhere(pool: Pool) {
+function elsewhere(pool: { pid?: number | undefined }) {
   if (!pool.pid || pool.pid === process.pid) return false;
   try {
     process.kill(pool.pid, 0);
@@ -48,9 +48,9 @@ export function createPoolRuntime(options: Options) {
       const pool = store.get(id);
       if (!pool || !change(pool)) return;
       save(pool);
-      return pool.owner;
+      return { id: pool.owner, summary: projection(pool) };
     });
-    if (owner) options.changed(owner);
+    if (owner) options.changed(owner.id, owner.summary);
     return Boolean(owner);
   }
 
@@ -139,10 +139,19 @@ export function createPoolRuntime(options: Options) {
   function schedule(enabled: boolean) {
     if (closed) return;
     const active = store.transaction(save => {
-      const pools = store.active();
-      const held = new Set(pools.flatMap(p => p.tasks.flatMap(t => t.attempt ? t.resources : [])));
-      const ours = pools.filter(pool => !elsewhere(pool));
-      for (const pool of ours) {
+      const plans = store.plans();
+      const held = new Set(plans.flatMap(p => p.workers.flatMap(worker => worker.resources)));
+      const ours: Pool[] = [];
+      for (const plan of plans) {
+        if (elsewhere(plan)) {
+          later();
+          continue;
+        }
+        if (plan.pid === process.pid && !plan.stopping && !plan.delivery && !(enabled && plan.ready)
+          && !plan.workers.some(worker => !live.has(worker.fence) && (worker.admitted || enabled))) continue;
+        const pool = store.get(plan.id);
+        if (!pool) continue;
+        ours.push(pool);
         let changed = pool.pid !== process.pid;
         pool.pid = process.pid;
         const recent = () => store.latest(pool.poolId);
@@ -152,22 +161,23 @@ export function createPoolRuntime(options: Options) {
         }
         if (changed) save(pool);
       }
-      if (ours.length !== pools.length) later();
       return ours;
     });
     for (const pool of active) {
+      let started = false;
       for (const item of pool.tasks) {
         const attempt = item.attempt;
         if (!attempt) continue;
         if (!live.has(attempt.fence) && (enabled || attempt.admitted || pool.state === 'stopping')) {
           run(pool, item, attempt);
-          options.changed(pool.owner);
+          started = true;
         }
         if (pool.state === 'stopping') {
           if (attempt.sessionId) void agents.interrupt(attempt.placed?.directory ?? pool.directory, attempt.sessionId);
           else live.get(attempt.fence)?.abort();
         }
       }
+      if (started) options.changed(pool.owner, projection(pool));
       for (const note of pool.outbox) void deliver(pool, note);
     }
   }
@@ -224,7 +234,7 @@ export function createPoolRuntime(options: Options) {
       return projection(pool);
     });
     if (!['pool.status', 'pool.result'].includes(action)) {
-      options.changed(owner);
+      options.changed(owner, result);
       wake();
     }
     return result;
@@ -254,10 +264,8 @@ export function createPoolRuntime(options: Options) {
     });
     store.close();
   }
-  const nodes = () => store.active().flatMap(p => p.tasks.flatMap(t => t.attempt?.placed?.nodeId ?? []));
-  const executing = (poolId: string) => store.get(poolId)?.tasks.flatMap(({ attempt }) => {
-    if (!attempt || !live.has(attempt.fence)) return [];
-    return [{ sessionId: attempt.sessionId, machine: attempt.placed }];
-  }) ?? [];
+  const nodes = () => store.plans().flatMap(p => p.workers.flatMap(worker => worker.machine?.nodeId ?? []));
+  const executing = (poolId: string) => store.plans(poolId).flatMap(p => p.workers.flatMap(worker =>
+    live.has(worker.fence) ? [{ sessionId: worker.sessionId, machine: worker.machine }] : []));
   return { list, executeAction, receiveAgentTurn, wake, shutdown, nodes, knowledge, executing, details: store.details };
 }

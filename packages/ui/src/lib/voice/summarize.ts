@@ -1,12 +1,13 @@
-export function sanitizeForTTS(text: string): string {
+import { verbalize } from './pronunciation';
+
+export function sanitizeForTTS(text: string, localModel?: string): string {
     if (!text) return '';
-    return text
+    const cleaned = text
         .replace(/```[\s\S]*?```/g, '')
         .replace(/`([^`\n]*)`/g, '$1')
         .replace(/[*_~#]/g, '')
         .replace(/https?:\/\/[^\s]+/g, '')
         .replace(/(^|\s)\/(?:[\w.-]+\/)*[\w.-]+/g, '$1')
-        .replace(/([\w.])\/([\w.])/g, '$1 slash $2')
         .replace(/^\s*[$#>]\s*/gm, '')
         .replace(/[[\]{}()<>|&;]/g, ' ')
         .replace(/\\/g, '')
@@ -15,6 +16,8 @@ export function sanitizeForTTS(text: string): string {
         .replace(/ *\n */g, '\n')
         .replace(/\n+/g, '\n')
         .trim();
+    const spoken = verbalize(cleaned, localModel);
+    return spoken.replace(/([\w.])\/([\w.])/g, '$1 slash $2');
 }
 
 export function ensureLineTerminalPunctuation(text: string): string {

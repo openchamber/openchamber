@@ -9,11 +9,13 @@
 
 <a href="https://www.blacksmith.sh/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/references/badges/blacksmith-dark.svg"><img src="docs/references/badges/blacksmith-light.svg" height="28" alt="CI powered by Blacksmith" /></picture></a>
 
-## 运行智能体工作，掌控全局，随处交付
+## 编程智能体之家
 
-**OpenChamber 是一个开源工作区，可在桌面、Web、VS Code 和移动设备上运行和审查 AI 编程工作。**
+**与一个智能体协作，或同时协调数十个。自由选择模型，在自己的机器上运行智能体，随时换台设备继续工作。**
 
-启动智能体工作，查看改动内容，并完成审查和发布。切换设备或离开时，项目和会话仍可继续使用。
+打开项目，让智能体排查一个 bug。你可以逐行审查修复方案，与另一个模型的方案做比较，也可以在手机上继续同一段对话。
+
+OpenChamber 是开源软件。桌面版和网页版均内置 OpenCode。如果你已在使用 Claude Code，可以通过 [Claude Agent](https://docs.openchamber.dev/zh-cn/integrations/#claude-code) 连接本机的 CLI。你也可以使用 [VS Code 扩展](packages/vscode/README.md)。
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/references/desktop_dark.png"><img src="docs/references/desktop_light.png" alt="OpenChamber 桌面应用"></picture>
 
@@ -31,6 +33,10 @@
 </details>
 
 ## 你可以用 OpenChamber 做什么
+
+### 把项目中的一个方向交给负责人
+
+[负责人](https://docs.openchamber.dev/zh-cn/leads/) 会协调其他智能体，检查工作成果，并决定下一步做什么。例如：“让上传在重启后能断点续传。让一个智能体复现问题，另一个负责修复。把测试通过的结果给我看。改 API 前先问我。”
 
 ### 自动持续推进的目标
 

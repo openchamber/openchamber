@@ -43,7 +43,7 @@ interface SessionLeadServerOptions extends OverviewSources, TeamSources, Pick<Se
   hide: (id: string) => void;
   complete: () => boolean;
   syncKnowledge: (id: string, directory: string) => Promise<boolean>;
-  broadcast?: (event: { type: 'openchamber:lead-overview-changed'; properties: { sessionId: string } }) => void;
+  broadcast?: (event: { type: 'openchamber:lead-overview-changed' | 'openchamber:lead-brief-changed'; properties: { sessionId: string } }) => void;
   dataDir: string;
   readSessionMetadata: (sessionId: string, options: { directory: string }) => Promise<SessionMetadata | null | undefined>;
   updateMetadata: LeadActionDependencies['updateMetadata'];
@@ -58,7 +58,7 @@ interface SessionLeadServerOptions extends OverviewSources, TeamSources, Pick<Se
 }
 
 export const createSessionLeadServer = ({
-  hide, readPool,
+  hide, readPool, hasLeads = () => true,
   indexed, ready, isQuiet, listPools, readWatch, syncKnowledge, pendingRequests, broadcast, entries, complete, executing,
   dataDir,
   readSessionMetadata,
@@ -84,8 +84,8 @@ export const createSessionLeadServer = ({
   const publications = createPublications(journal, openCode, resolveSessionDirectory, updateMetadata);
   const reviews = createReviewSessions({ buildOpenCodeUrl, getOpenCodeAuthHeaders, hide });
   const overviewChanged = (sessionId: string) => broadcast?.({ type: 'openchamber:lead-overview-changed', properties: { sessionId } });
-  const roster = createRoster(journal, overviewChanged);
   const directions = createDirections({ journal, entries, complete, listPools, createError });
+  const roster = createRoster(journal, overviewChanged, { member: directions.member, activity: directions.activity, reset: directions.reset });
   const eligible = (id: string) => indexed(id)?.leadDirectory != null;
   const overview = createLeadOverview({
     journal, listPools, readWatch, eligible, readDirections: directions.read,
@@ -116,9 +116,10 @@ export const createSessionLeadServer = ({
     },
   });
   const team = createLeadTeam({
+    assignmentsChanged: directions.assigned,
     changedOverview: overviewChanged,
     probe: createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
-    roster, executing,
+    roster, executing, hasLeads,
     indexed, ready, isQuiet, journal, strategy, overview, leads: listLeads, pendingRequests,
     live: async () => Object.keys(await openCode('').session.active({ signal: AbortSignal.timeout(10_000) })),
   });
@@ -149,6 +150,7 @@ export const createSessionLeadServer = ({
     listChildren: async (sessionId) => childrenSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: sessionId })).sessions,
     listLeads,
     readArchiveOverlay,
+    inboxEmpty: async (sessionID, directory, signal) => (await openCode(directory).session.inbox.list({ sessionID }, { signal })).length === 0,
     runInArchiveQueue,
     clearInherited: async (sessionId, parentId, directory) => {
       const parent = await readSessionMetadata(parentId, { directory });
@@ -200,8 +202,11 @@ export const createSessionLeadServer = ({
     if (complete() && roster.hasSnapshot()) waitingForIndex.clear();
   };
   let activityRetry: ReturnType<typeof setTimeout> | undefined;
+  let dormant = false;
   const recoverActivity = async (signal: AbortSignal, delay = 1000) => {
     clearTimeout(activityRetry);
+    dormant = !hasLeads();
+    if (dormant) return;
     try {
       await team.recover();
       if (!signal.aborted && roster.hasSnapshot()) publishReady();
@@ -227,7 +232,7 @@ export const createSessionLeadServer = ({
       recovery?.abort();
       recovery = new AbortController();
       safely(publications.recover);
-      void reviews.sweep(recovery.signal).catch(() => console.warn('[session-lead] Could not clean up private reviews'));
+      reviews.connect(recovery.signal);
       void recoverAnswers(recovery.signal).catch(() => console.warn('[session-lead] Could not read pending answers'));
       void runtime.resumeSleep();
       if (complete()) void recoverActivity(recovery.signal);
@@ -239,26 +244,32 @@ export const createSessionLeadServer = ({
     }
   };
 
-  const projection = (id: string, digest?: LeadDigest, before?: number) => {
+  const projection = (id: string, digest?: LeadDigest, before?: number, compact = false, directionId?: string) => {
     if (!complete() || !roster.hasSnapshot()) waitingForIndex.add(id);
+    if (directionId) {
+      const pools = overview.poolInput(id).pools;
+      const detail = directions.project(id, digest, pools, 0, roster.live(id), roster.known, team.continuing, team.background, { compact: false, directionId });
+      return { direction: detail.directions[0] ?? null };
+    }
     const snapshot = overview.overview(id, before, digest);
     return {
       ...snapshot, strategy: strategy.state(id),
-      ...directions.project(id, digest, snapshot.pools, snapshot.activeMs, roster.live(id), roster.known, team.continuing, team.background),
+      ...directions.project(id, digest, snapshot.pools, snapshot.activeMs, roster.live(id), roster.known, team.continuing, team.background, { compact }),
     };
   };
   const actions = createLeadActions({
     directions, changedOverview: overviewChanged,
+    changedBrief: sessionId => broadcast?.({ type: 'openchamber:lead-brief-changed', properties: { sessionId } }),
     answerAdmitted,
     journal, overview: projection, readPool,
-    refreshOverview: async (id, directory, digest) => {
-      await overview.refreshOverview(id, directory, digest);
-      return projection(id, digest);
+    refreshOverview: async (id, directory, digest, compact) => {
+      await overview.ensureSummary(id, directory, digest);
+      return projection(id, digest, undefined, compact);
     },
-    strategy: async (id, directory, enabled, digest) => {
+    strategy: async (id, directory, enabled, digest, compact) => {
       strategy.toggle(id, enabled);
       if (!enabled) await syncKnowledge(id, directory);
-      return projection(id, digest);
+      return projection(id, digest, undefined, compact);
     },
     getSession: async (sessionId) => {
       const directory = await resolveSessionDirectory(sessionId) ?? '';
@@ -304,20 +315,24 @@ export const createSessionLeadServer = ({
   };
 
   return {
+    observeReview: reviews.observe,
     observeDelegations: directions.observeDelegations,
+    inventoryChanged: directions.inventoryChanged,
+    usageChanged: directions.usageChanged,
     job: (payload: Parameters<typeof team.onInbox>[0], node?: string) => safely(() => team.background?.observe(payload, node)),
     waitingPage: (change: Parameters<typeof team.page>[0]) => safely(() => team.page(change)),
-    workflow: (run: Parameters<typeof roster.workflow>[1]) => safely(() => {
+    workflow: (run: Parameters<typeof roster.workflow>[1], identity?: Parameters<typeof roster.workflow>[2]) => safely(() => {
       const owner = run.parentSessionId && team.ownerOf(run.parentSessionId);
-      if (owner) roster.workflow(owner, run);
+      if (owner) roster.workflow(owner, run, identity);
     }),
     readBriefForEntry: async (id: string) => strategy.withAdvice(id, await briefEntry.forEntry(id)),
-    poolChanged: (owner: string) => safely(() => {
-      const lead = team.poolChanged(owner);
+    poolChanged: (owner: string, pool?: Parameters<typeof team.poolChanged>[1]) => safely(() => {
+      const lead = team.poolChanged(owner, pool);
       if (lead) overviewChanged(lead);
     }),
     recordReport: (owner: string, id: string, message: DispatchResultMessage) => safely(() => {
       if (!eligible(owner) || !overview.recordReport(owner, id, message)) return;
+      if (message.metadata.assignment) directions.reported(owner, id);
       const { origin, sessionID, title, status } = message.metadata;
       if (origin) {
         const key = `${origin.id}:${sessionID}`;
@@ -328,7 +343,16 @@ export const createSessionLeadServer = ({
     }),
     onInbox: (value: Parameters<typeof team.onInbox>[0], node?: string) => safely(() => team.onInbox(value, node)),
     indexChanged: (id?: string, previousParent?: string | null) => safely(() => {
+      if (complete() && !hasLeads()) {
+        if (!dormant) {
+          clearTimeout(activityRetry);
+          team.disconnect();
+          dormant = true;
+        }
+        return;
+      }
       team.indexChanged(id);
+      if (id && dormant && complete() && recovery && !recovery.signal.aborted) void recoverActivity(recovery.signal);
       if (!id && complete()) {
         publishReady();
         if (recovery && !recovery.signal.aborted) void recoverActivity(recovery.signal);
@@ -340,7 +364,9 @@ export const createSessionLeadServer = ({
       if (owner) overviewChanged(owner);
       if (old && old !== owner) overviewChanged(old);
     }),
-    observeRemote: (event: TranslatedEvent, id: string, parent: string | null) => safely(() => team.observe(event, { id, parent })),
+    observeRemote: (event: TranslatedEvent, id: string, parent: string | null) => {
+      if (hasLeads()) safely(() => team.observe(event, { id, parent }));
+    },
     remoteAncestor: (nodeId: string, sessionId: string, parent: string | null) => safely(() => {
       const owner = parent && team.ownerOf(parent);
       if (owner && parent && !roster.parent(`${nodeId}:${sessionId}`)) roster.record(owner, { nodeId, sessionId, parentSessionId: parent, settled: false });
@@ -356,7 +382,7 @@ export const createSessionLeadServer = ({
         const owner = 'sessionID' in event.properties && asNonEmptyString(event.properties.sessionID);
         if (owner) publications.idle(owner);
       }
-      safely(() => team.observe(event));
+      if (hasLeads() || event.type === 'session.deleted') safely(() => team.observe(event));
     },
     onStreamStatus,
     pauseResume: runtime.pauseResume,

@@ -38,7 +38,7 @@ export const isWorkingStatusFile = (file: GitStatus['files'][number]): boolean =
 };
 
 export const toAbsolutePath = (directory: string, filePath: string): string => {
-    return toAbsoluteFilePath(directory, filePath);
+    return toAbsoluteFilePath(directory, filePath, { preserveWhitespace: true });
 };
 
 export const getFirstChangedModifiedLine = (original: string, modified: string): number => {
@@ -154,6 +154,12 @@ export const diffDataToFileDiff = (
     if (data.fileDiff) return data.fileDiff;
     if (!data.original && !data.modified) return null;
     return parseDiffFromFile({ name: filePath, contents: data.original }, { name: filePath, contents: data.modified });
+};
+
+export const findDataToFileDiff = (filePath: string, data: DiffData): FileDiffMetadata | null => {
+    if (data.isBinary || data.submodule) return null;
+    if (data.contextMode === 'full' && data.patch) return fileDiffFromPatch(filePath, data.patch);
+    return diffDataToFileDiff(filePath, data);
 };
 
 const findPayloadIds = new WeakMap<ComparisonDiffResult | DiffData, number>();

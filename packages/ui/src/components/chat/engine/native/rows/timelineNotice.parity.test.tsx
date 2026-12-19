@@ -12,7 +12,7 @@ const { ParityHarness, parityHtml } = await import('../testing/parity');
 const { RowView } = await import('./rowView');
 const { projectTurnRecords } = await import('../../../lib/turns/projectTurnRecords');
 const { createLiveTailStore } = await import('../../../timeline/liveTailStore');
-const { keepCommandSubagentReports } = await import('@/lib/opencode/subagent-run');
+const { projectSubagentHistory } = await import('@/lib/opencode/subagent-run');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useChildStoreManager } = await import('@/sync/directory-sync-hooks');
@@ -48,7 +48,7 @@ const subagent = synthetic('subagent', { source: 'subagent', childID: 'child', s
 const called = synthetic('called', subagent.metadata);
 const STUDIO = { kind: 'node', id: 'f0f00f5875a1', name: 'studio' };
 const studioMarks = parseNodeMarks([{ ...STUDIO, state: 'complete', reach: 'online' }]) ?? [];
-keepCommandSubagentReports([{
+projectSubagentHistory([{
     info: { id: 'answer', role: 'assistant', sessionID, time, agent: 'build', modelID: 'model', providerID: 'provider', finish: 'stop' },
     parts: [{ type: 'tool', tool: 'subagent', id: 'tool', callID: 'tool', sessionID, messageID: 'answer', state: {
         status: 'completed', input: {}, output: '', time: { start: time.created, end: time.completed }, metadata: { sessionID: 'child' },

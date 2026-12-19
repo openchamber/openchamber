@@ -70,8 +70,12 @@ const refreshPlugins = async (): Promise<void> => {
   await loadPlugins({ force: true });
 };
 
-const providerRefreshDirectories = (eventDirectories: readonly string[]): Array<string | null> =>
-  catalogRefreshDirectories(eventDirectories, fromDirectoryKey(useConfigStore.getState().activeDirectoryKey));
+const providerRefreshDirectories = (eventDirectories: readonly (string | null)[]): Array<string | null> => {
+  const active = fromDirectoryKey(useConfigStore.getState().activeDirectoryKey);
+  const directories = catalogRefreshDirectories(eventDirectories.filter(directory => directory !== null), active);
+  if (active !== null && (eventDirectories.includes(null) || credentialReaderDirectories().includes(null))) directories.push(null);
+  return directories;
+};
 
 const refreshProviders = async (directory: string | null): Promise<void> => {
   const config = useConfigStore.getState();
@@ -92,7 +96,7 @@ const refreshProvidersAfterCredentialChange = async (
   const activeDirectory = fromDirectoryKey(useConfigStore.getState().activeDirectoryKey);
   const delayedDirectories = (directory === directories[0] && !directories.includes(activeDirectory)
     ? [directory, activeDirectory]
-    : [directory]).filter(target => target !== null);
+    : [directory]).filter(target => target !== null || credentialReaderDirectories().includes(null));
   await Promise.allSettled(delayedDirectories.map(refreshProviders));
 };
 
@@ -162,7 +166,7 @@ export async function refreshStoresForCatalogKinds(
   const tasks = new Map<string | (() => Promise<void>), () => Promise<void>>();
   const agentDirectories = new Set<string>();
   const commandDirectories = new Set<string>();
-  const providerDirectories = new Set<string>();
+  const providerDirectories = new Set<string | null>();
   let agents = false;
   let commands = false;
   let providers = false;

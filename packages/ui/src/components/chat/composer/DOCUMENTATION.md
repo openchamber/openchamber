@@ -469,7 +469,10 @@ right edge lines up with the agent label in the row below. The pill's action
 row is built like the expanded footer (`h-12`, the attach button in
 `composer-mobile-actions` at a 10px inset, mic and Send in a `gap-x-1`
 group), so no icon moves across the swap with 32px buttons or on the 36px
-touch floor. It is drawn by `.oc-action-disc` in `design-system.css`: the
+touch floor. In both rows Send and Queue extend the hit area into the 4px
+gap and 12px of the end padding. It starts at the top of the 48px row and
+ends 3px before its bottom, where the agent picker starts. Stop keeps its
+own bounds. The disc is drawn by `.oc-action-disc` in `design-system.css`: the
 composer's text colour with the glyph cut out in the composer's own fill
 (`--oc-composer-foreground` over `--oc-composer-background`), flat, no ring
 or shadow. Disabled, it is a quiet tone step of the text colour with the
@@ -575,8 +578,11 @@ spacer height is the resting composer (the smallest height the
 slot has measured) plus an 80px gap, or the current height minus an 8px
 overlap into the gap, whichever is larger. With the last turn's own bottom
 padding the visible band at rest is about 104px. A row appearing inside the
-composer (suggestion, "looks done", background commands) or a few lines of
-text grow into the band without moving the transcript; growth past 88px
+composer (suggestion, "looks done") or a few lines of
+text grow into the band without moving the transcript; persistent session strips
+(`data-composer-persistent-rows`, such as background commands, waits, PR watch,
+goals, or queued messages) add to the resting height instead, so sending while one
+is open never triggers a 600 ms tail-spacer jump; growth past 88px
 (`FLOATING_COMPOSER_GROWTH_ALLOWANCE_PX`) pushes the transcript and keeps
 about 16px between the last row and the composer. While the session works,
 the composer gets no growth allowance and the spacer never drops below the

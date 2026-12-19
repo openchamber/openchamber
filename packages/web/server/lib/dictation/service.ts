@@ -1,4 +1,6 @@
 import { readVoiceKey } from '../tts/voice-keys.js';
+import { createSpeechEngine } from './local/holos.js';
+import { kokoroLanguage, qwenLanguages } from './local/speech-models.js';
 import { approvedProviderKey } from '../tts/provider-keys.js';
 import { detectTextLanguage } from '../tts/language-detect.js';
 
@@ -8,6 +10,7 @@ import { z } from 'zod';
 
 import { DictationWorkerClient, WorkerBackedTranscriptionSession } from './local/worker-client.js';
 import { OpenAICompatibleTranscriptionSession } from './openai-compatible-session.js';
+import { OpenCodeTranscriptionSession } from './opencode-session.js';
 import {
   DEFAULT_LOCAL_STT_MODEL,
   DEFAULT_LOCAL_TTS_MODEL,
@@ -27,6 +30,7 @@ import {
 } from './local/model-catalog.js';
 import {
   ensureLocalSttModel,
+  speechDownloadBytes,
   installedLocalSttModelDir,
   isLocalSttModelCurrent,
   isLocalSttModelInstalled,
@@ -45,8 +49,29 @@ export interface SynthesizeSpeechOptions {
   model?: string | undefined;
   speakerId?: number | undefined;
   speed?: number | undefined;
+  pitch?: number | undefined;
   language?: string | undefined;
   languageSample?: string | undefined;
+  languageVoices?: z.infer<typeof languageVoicesSchema> | undefined;
+}
+
+export const languageVoicesSchema = z.array(z.object({
+  language: z.string().regex(/^[a-z]{2,3}$/),
+  model: z.string().max(100),
+  speakerId: z.number().int().nonnegative(),
+})).max(100);
+
+export function preferredSpeaker(input: z.infer<typeof languageVoicesSchema>, language: string) {
+  const choice = input.find(entry => entry.language === language);
+  if (!choice || !isLocalTtsModelId(choice.model)) return;
+  const { model, speakerId } = choice;
+  const spec = LOCAL_TTS_MODEL_CATALOG[model];
+  if (!spec?.languages?.includes(language)) return;
+  if (model === DEFAULT_LOCAL_TTS_MODEL && kokoroLanguage(speakerId).split('-')[0] !== language) return;
+  if (model === 'kokoro-multi-lang-v1_1' && (speakerId < 3 ? 'en' : 'zh') !== language) return;
+  const count = spec.speakers?.length ?? (model === 'kokoro-multi-lang-v1_1' ? 103 :
+    model === 'kokoro-en-v0_19' ? 11 : model === 'holos-uk-v1' ? 3 : 1);
+  return speakerId < count ? choice : undefined;
 }
 
 interface OpenAICompatibleWireConfig {
@@ -57,6 +82,11 @@ interface OpenAICompatibleWireConfig {
   prompt?: unknown;
   keyProvider?: unknown;
 }
+
+const openCodeWireConfig = z.object({
+  model: z.string().catch(''),
+  prompt: z.string().trim().optional().catch(undefined),
+}).catch({ model: '' });
 
 function hasConfigFields(value: unknown): value is OpenAICompatibleWireConfig {
   return Boolean(value);
@@ -74,6 +104,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
     void removeReplacedLocalSttModelDirs(modelsDir, modelId);
   }
   const workerClient = new DictationWorkerClient();
+  const engines = new Map<string, ReturnType<typeof createSpeechEngine>>();
   const downloadStates = new Map<string, 'downloading' | 'error'>();
   const downloadErrors = new Map<string, unknown>();
   const downloadPromises = new Map<string, Promise<void>>();
@@ -130,6 +161,25 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
 
   const createSttSession = async (options: DictationStartOptions = {}): Promise<DictationSessionResult> => {
     const provider = options.provider === 'openai-compatible' ? 'openai-compatible' : 'local';
+
+    if (options.provider === 'opencode') {
+      const { model, prompt } = openCodeWireConfig.parse(options.opencode);
+      const session = new OpenCodeTranscriptionSession({
+        model,
+        prompt,
+        language: z.string().trim().safeParse(options.language).data,
+      });
+      try {
+        await session.connect();
+      } catch (error) {
+        return {
+          error: (hasMessage(error) && error.message) || String(error),
+          retryable: false,
+          reasonCode: 'stt_not_configured',
+        };
+      }
+      return { session };
+    }
 
     if (provider === 'openai-compatible') {
       const wireConfig = options.openaiCompatible;
@@ -189,7 +239,10 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
     }
 
     const connect = async (dir: string): Promise<DictationSessionResult> => {
-      const session = new WorkerBackedTranscriptionSession(workerClient, { modelDir: dir, modelId, language: options.language });
+      const vocabulary = modelId === 'parakeet-uk-v3-int8' || modelId === 'parakeet-ultra-int8'
+        ? z.string().max(300).regex(/^(?:[а-щьюяєіїґa-z]{5,24}(?: [а-щьюяєіїґa-z]{5,24}){0,11})?$/u).safeParse(options.localVocabulary).data
+        : undefined;
+      const session = new WorkerBackedTranscriptionSession(workerClient, { modelDir: dir, modelId, language: options.language, vocabulary });
       try {
         await session.connect();
         return { session };
@@ -226,6 +279,9 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
       return {
         id,
         description: model.description,
+        downloadBytes: speechDownloadBytes(id),
+        speakers: model.speakers,
+        languages: model.languages,
         installed: await isLocalSttModelInstalled(modelsDir, id),
         downloading: downloadStates.get(id) === 'downloading',
         downloadProgress: downloadProgress.get(id) ?? null,
@@ -236,9 +292,10 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
     const models = await Promise.all(
       LOCAL_STT_MODEL_IDS.map((id) => describeModel(id, LOCAL_STT_MODEL_CATALOG)),
     );
-    const ttsModels = await Promise.all(
+    const ttsModels = (await Promise.all(
       LOCAL_TTS_MODEL_IDS.map((id) => describeModel(id, LOCAL_TTS_MODEL_CATALOG)),
-    );
+    )).filter(model => model.installed || model.downloading || model.downloadError ||
+      (!model.id.startsWith('piper-') && model.id !== 'kokoro-en-v0_19'));
 
     if (provider === 'openai-compatible') {
       return { provider, available: true, models, ttsModels };
@@ -279,19 +336,37 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
     };
   };
 
-  const synthesizeSpeech = async ({ text, model, speakerId, speed, language, languageSample }: SynthesizeSpeechOptions) => {
+  const synthesizeSpeech = async ({ text, model, speakerId, speed, pitch, language, languageSample, languageVoices }: SynthesizeSpeechOptions) => {
     const requestedModelId = isLocalTtsModelId(model) ? model : DEFAULT_LOCAL_TTS_MODEL;
     let modelId = requestedModelId;
     let resolvedLanguage = null;
     if (language === 'auto') {
       resolvedLanguage = detectTextLanguage(languageSample || text).language;
       const forLanguage = resolveLocalTtsModelForLanguage(resolvedLanguage, requestedModelId);
-      if (forLanguage && forLanguage !== requestedModelId) {
+      const switchKokoro = forLanguage === DEFAULT_LOCAL_TTS_MODEL &&
+        kokoroLanguage(speakerId ?? 3).split('-')[0] !== resolvedLanguage;
+      const choice = languageVoices ? preferredSpeaker(languageVoices, resolvedLanguage) : undefined;
+      if (choice && (choice.model === DEFAULT_LOCAL_TTS_MODEL || await isLocalSttModelInstalled(modelsDir, choice.model))) {
+        modelId = choice.model;
+        speakerId = choice.speakerId;
+      } else if (forLanguage && (forLanguage !== requestedModelId || switchKokoro)) {
         modelId = forLanguage;
         speakerId = getLocalTtsDefaultSpeaker(modelId, resolvedLanguage);
       }
     }
-    const installed = await isLocalSttModelInstalled(modelsDir, modelId);
+    if (modelId === DEFAULT_LOCAL_TTS_MODEL) speakerId ??= 3;
+    let installed = await isLocalSttModelInstalled(modelsDir, modelId);
+    if (!installed && modelId === 'supertonic-3' && resolvedLanguage) {
+      for (const id of LOCAL_TTS_MODEL_IDS) {
+        if (id.startsWith('piper-') && LOCAL_TTS_MODEL_CATALOG[id]?.languages?.includes(resolvedLanguage)
+          && await isLocalSttModelInstalled(modelsDir, id)) {
+          modelId = id;
+          speakerId = 0;
+          installed = true;
+          break;
+        }
+      }
+    }
     if (!installed) {
       const state = downloadStates.get(modelId);
       if (state === 'error') {
@@ -303,6 +378,9 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
           reasonCode: 'model_download_failed',
         };
       }
+      if (modelId === 'supertonic-3' || modelId === 'qwen3-tts-0.6b' || modelId.startsWith('piper-')) {
+        return { error: 'Install a matching voice in Voice settings.', retryable: false, reasonCode: 'models_missing' };
+      }
       void startModelDownload(modelId);
       return {
         error: 'TTS model is downloading',
@@ -311,19 +389,40 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
       };
     }
 
+    const spec = getLocalSttModelSpec(modelId);
+    const backend = 'backend' in spec ? spec.backend : 'bundle' in spec ? spec.bundle : undefined;
+    if (backend && backend !== 'kokoro') {
+      if (!spec.files.python) throw new Error('Missing speech runtime');
+      const spoken = 'backend' in spec && /[a-z]/i.test(text) ? await workerClient.pronounceEnglish(text) : text;
+      let engine = engines.get(modelId);
+      if (!engine || engine.closed) {
+        engine = createSpeechEngine(path.join(modelsDir, spec.extractedDir), spec.files.python, backend);
+        engines.set(modelId, engine);
+      }
+      const detected = resolvedLanguage ?? detectTextLanguage(languageSample || text).language;
+      const target = spec.languages?.includes(detected) ? detected : 'na';
+      const voice = spec.speakers?.[speakerId ?? 0] ?? spec.speakers?.[0];
+      const languageName = spec.type === 'qwen' ? qwenLanguages.get(target) ?? 'auto' : target;
+      const audio = await engine.synthesize(spoken, speakerId, speed, pitch, voice ? { voice, language: languageName } : undefined);
+      return { audio, format: 'audio/wav', modelId, language: resolvedLanguage };
+    }
     const result = await workerClient.synthesizeSpeech({
       modelsDir,
       modelId,
       text,
       speakerId,
       speed,
+      pitch,
     });
     return { audio: result.audio, format: result.format, modelId, language: resolvedLanguage };
   };
 
-  const requestModelDownload = async (modelId: string | undefined) => {
+  const requestModelDownload = async (modelId: string | undefined, acceptedLicense?: string) => {
     if (!isLocalModelId(modelId)) {
       return { ok: false, error: 'Unknown model id' };
+    }
+    if (modelId === 'supertonic-3' && acceptedLicense !== 'OpenRAIL-M-2022-08-18') {
+      return { ok: false, error: 'Accept the Supertonic 3 license in Voice settings.' };
     }
     if (await isLocalSttModelInstalled(modelsDir, modelId)) {
       return { ok: true, installed: true };
@@ -340,6 +439,8 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
       return { ok: false, error: 'Model is downloading' };
     }
     const spec = getLocalSttModelSpec(modelId);
+    engines.get(modelId)?.close();
+    engines.delete(modelId);
     for (const dir of [spec.extractedDir, ...(spec.replacesDirs ?? [])]) {
       await rm(path.join(modelsDir, dir), { recursive: true, force: true });
     }
@@ -348,6 +449,8 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
   };
 
   const shutdown = () => {
+    for (const engine of engines.values()) engine.close();
+    engines.clear();
     workerClient.shutdown();
   };
 

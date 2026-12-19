@@ -105,22 +105,25 @@ test('a Code Mode call shows its script, the tools it called, and the truncation
       );
     });
 
-    // The row is named "Script", not "execute", and carries the braces icon.
-    expect(container.textContent).toContain('Script');
+    expect(container.textContent).toContain('Actions');
     expect(container.textContent).not.toContain('execute');
     expect(container.querySelector('use[href="#oc-braces"]')).not.toBeNull();
 
     // The description names the called tools, deduplicated and counted.
-    expect(container.textContent).toContain('linear.list_issues \u00d72, OpenChamber Web ×2, Listed worktrees, session_rename');
+    expect(container.textContent).toContain('Linear.list issues ×2');
+    expect(container.textContent).toContain('Failed ×2');
     // The failed OpenCode call (session_rename) keeps its tool's name: its verb would claim it happened.
 
-    // The body lists every call with its input, and reports the truncated output.
-    expect(container.textContent).toContain('Tool calls');
-    expect(container.textContent).toContain('{"teamId":"OPE"}');
+    const calls = container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]');
+    expect(calls).toHaveLength(6);
+    expect(container.textContent).not.toContain('teamId');
+    await act(async () => { calls[1].click(); });
+    expect(container.textContent).toContain('teamId');
+    expect(container.textContent).not.toContain('const issues');
     expect(container.textContent).toContain('Output was truncated');
     expect(container.textContent).toContain('/tmp/oc-script-output.json');
 
-    // A script whose calls all went to one namespace carries its name and mark.
+    // Even calls within a single namespace form a group.
     const namespacePart: ToolPartData = {
       ...part,
       id: 'prt_namespace',
@@ -148,9 +151,36 @@ test('a Code Mode call shows its script, the tools it called, and the truncation
         </SyncProvider>,
       );
     });
-    expect(container.textContent).toContain('OpenCodeListed worktrees, Renamed the session');
+    expect(container.textContent).toContain('Listed worktrees, Renamed the session');
     expect(container.textContent).not.toContain('Script');
-    expect(container.querySelector('use[href="#oc-opencode"]')).not.toBeNull();
+    expect(container.textContent).toContain('Actions');
+
+    for (const ok of [true, false, undefined]) {
+      const action = 'session.send';
+      const prompt = `Review the menu.\n${'x'.repeat(200)} End of the message.`;
+      const send: ToolPartData = {
+        ...part,
+        id: `send-${ok}`,
+        state: {
+          status: 'completed', input: { code: 'return true' }, output: 'true', time: { start: 1, end: 2 },
+          metadata: { toolCalls: [{
+            tool: 'openchamber', status: 'completed', input: { action, parameters: { sessionId: 'ses_target', prompt } },
+            metadata: ok === undefined ? {} : { openchamber: { action, schemaVersion: 1, ok } },
+          }] },
+        },
+      };
+      await act(async () => {
+        root.render(<SyncProvider sdk={sdk} directory=""><I18nProvider>
+          <ThemeSystemContext.Provider value={themeContext}>
+            <ToolPart key={send.id} part={send} isExpanded isMobile={false} onToggle={() => {}} />
+          </ThemeSystemContext.Provider>
+        </I18nProvider></SyncProvider>);
+      });
+      expect(container.textContent).toContain('ses_target');
+      expect(container.textContent).toContain(prompt);
+      expect(container.textContent).not.toContain('true');
+      expect(container.textContent).toContain(ok === undefined ? 'Sending was not confirmed.' : ok ? 'Sent a prompt' : 'Failed');
+    }
 
     // OpenChamber actions draw their own view of the answer, never the envelope's JSON.
     const views: Array<[string, string, { [key: string]: JsonValue }, string[]]> = [

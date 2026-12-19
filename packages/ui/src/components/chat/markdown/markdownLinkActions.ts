@@ -19,6 +19,7 @@ import { activateMarkdownFile, resolveMarkdownFile, type useOpenMarkdownFile, ty
 import { guestPanelHiddenHere, isBuiltInLink, runGuestLink } from './guestLinkClick';
 import { parseFileDownloadLink } from './fileDownloadLink';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import type { useOpenTappedMarkdownFile } from '@/hooks/useMarkdownFileLink';
 import { startFileDownload } from '@/lib/fileDownloadManager';
 import { traitsOf } from '@/lib/locations/traits';
 
@@ -79,9 +80,10 @@ export function activateMarkdownHref(
   href: string,
   text: string,
   path: string | null,
-  presentation: Pick<MarkdownPresentation, 'directory' | 'fileNavigation' | 'disableLinkSafety' | 'guestLinks'>,
-  { openFile, openChatLink, revealPath, t, guestAttachTarget = null }: {
+  presentation: Pick<MarkdownPresentation, 'directory' | 'fileNavigation' | 'fileReferences' | 'disableLinkSafety' | 'guestLinks'>,
+  { openFile, openTapped, openChatLink, revealPath, t, guestAttachTarget = null }: {
     openFile: ReturnType<typeof useOpenMarkdownFile>;
+    openTapped: ReturnType<typeof useOpenTappedMarkdownFile>;
     openChatLink: ReturnType<typeof useOpenChatLink>;
     revealPath: ReturnType<typeof useRevealMarkdownPath>;
     t: ReturnType<typeof useI18n>['t'];
@@ -119,7 +121,11 @@ export function activateMarkdownHref(
   }
   if (skill) return;
   if (file) {
-    activateMarkdownFile(event, (openExternally) => { void openFile(href, path ?? undefined, openExternally, 'href'); });
+    const link = event.currentTarget;
+    activateMarkdownFile(event, (openExternally) => {
+      if (presentation.fileReferences) void openFile(href, path ?? undefined, openExternally, 'href');
+      else void openTapped(href, () => link instanceof Node && link.isConnected, 'href');
+    });
     return;
   }
   if (folder && revealPath) {

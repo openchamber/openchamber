@@ -528,13 +528,16 @@ describe('createAutoReviewRuntime', () => {
 
     const file = path.join(dataDir, 'auto-review.json');
     const stored = JSON.parse(await fs.readFile(file, 'utf8'));
+    stored.revision = 1;
     stored.runs.push({ originalSessionID: 'ses_broken', reviewSessionID: 'ses_broken_review', directory: DIRECTORY, status: 'nonsense' });
     await fs.writeFile(file, JSON.stringify(stored));
 
     openCode.state.active = {};
+    const before = Date.now();
     const second = await createRuntime({ dataDir, openCode });
     second.runtime.start();
     expect(await until(() => openCode.state.prompts.length === 2)).toBe(true);
+    expect(second.runtime.snapshot().revision).toBeGreaterThanOrEqual(before);
     expect(openCode.state.prompts[1].text).toHaveLength('Review this.\n\n'.length + 150_000);
     expect(second.runtime.snapshot().runs.find((run) => run.originalSessionID === 'ses_broken')).toMatchObject({
       status: 'failed',

@@ -80,6 +80,7 @@ export function createSpaceSessionIndex({ logger = console }: { logger?: { warn?
     describe: (spaceId) => `space ${spaceId}`,
     ownsDirectory: ownsSpaceDirectory,
     codes: SPACE_DROP_CODES,
+    keepClaimsOnPartialList: true,
     quietDrop: (code, payload) => code === SPACE_DROP_CODES.eventOutsideRoot && isSpaceHomeEvent(payload),
     logger,
   });

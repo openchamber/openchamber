@@ -52,10 +52,11 @@ import { guestPanelLabel } from '@/lib/guests/machine-store';
 import { FALLBACK_GUEST_ICON } from '@/lib/guests/icon';
 import { isPluginContextPanelMode } from '@/lib/surfaces/modes';
 import { CONTEXT_SURFACES } from '@/lib/surfaces/registry';
-import { beginLayoutAnimation, cancelWhenLayoutSettled, holdLayoutAnimation, LAYOUT_ANIMATION_EASING, runWhenLayoutSettled } from '@/lib/layoutAnimation';
+import { cancelWhenLayoutSettled, holdLayoutAnimation, runWhenLayoutSettled } from '@/lib/layoutAnimation';
+import { useContextPanelSpring } from '@/hooks/useContextPanelSpring';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { WORK_STATUS_COLUMN_WIDTH } from '@/components/chat/work-status/useWorkStatusVisibility';
-import { isZoneCoveredByPage, setWorkStatusHost, useRightSlotStore } from './rightSlot';
+import { isZoneCoveredByPage, useRightSlotStore } from './rightSlot';
 import { sidebarPendingWidth } from './sidebarPendingWidth';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
@@ -69,7 +70,6 @@ import { beginZoneDrag, cancelZoneDrag, finishZoneDrag, startZoneDragGesture, up
 import { setZoneBody, setZoneHeaderSlot } from './zoneHosts';
 import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
 import { isZoneExposed } from './zoneInteractiveContext';
-import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
 import { REPOSITORY_KIND_ICONS } from '@/components/references/referencePickerItems';
 import { ContextPanelRevealMenuItem } from './ContextPanelRevealMenuItem';
@@ -313,8 +313,8 @@ const ZONE_GEOMETRY = {
   },
   left: {
     axis: 'x',
-    gutter: 'mb-2 ms-1.5 me-2',
-    gutterSize: '0.875rem',
+    gutter: 'mb-2 ms-[var(--oc-sidebar-gap,0.375rem)] me-2',
+    gutterSize: 'calc(0.5rem + var(--oc-sidebar-gap, 0.375rem))',
     handle: 'absolute bottom-2 inset-e-1 top-0 z-50 w-2 cursor-col-resize',
   },
   bottom: {
@@ -517,21 +517,33 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   const sizeFromDragRef = React.useRef(false);
 
   const cardRef = React.useRef<HTMLDivElement | null>(null);
-  const besidePanelRef = React.useRef(false);
-  const writeDragSize = React.useCallback((next: number) => {
-    const panel = panelRef.current;
-    const card = cardRef.current;
-    if (!panel || !card) return;
-    const property = isVertical ? 'height' : 'width';
-    panel.style[property] = besidePanelRef.current ? `${next + WORK_STATUS_COLUMN_WIDTH}px` : `min(${next}px, 100%)`;
-    card.style[property] = `calc(${next}px - ${geometry.gutterSize})`;
-  }, [geometry.gutterSize, isVertical]);
+  const closedSize = variant || zone === 'left' ? '0px' : isVertical ? '0.5rem' : '0.375rem';
+  const coveredRef = React.useRef(chatCovered);
+  const coverChanged = coveredRef.current !== chatCovered;
+  React.useLayoutEffect(() => {
+    coveredRef.current = chatCovered;
+  }, [chatCovered]);
+
+  const panelSpring = useContextPanelSpring({
+    panelRef,
+    cardRef,
+    isOpen,
+    isVertical,
+    isResizing,
+    disabled: variant === 'center',
+    coverChanged,
+    size,
+    closedSize,
+    gutterSize: geometry.gutterSize,
+    layoutAnimationMs,
+    sizeFromDragRef,
+  });
 
   const applyResizeSize = React.useCallback(() => {
     resizeFrameRef.current = null;
     const next = resizingSizeRef.current;
-    if (next !== null) writeDragSize(next);
-  }, [writeDragSize]);
+    if (next !== null) panelSpring.writeDragSize(next);
+  }, [panelSpring]);
 
   React.useEffect(() => () => {
     if (resizeFrameRef.current !== null) {
@@ -554,6 +566,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       return;
     }
 
+    panelSpring.snapForDragStart(size);
     activeResizePointerIDRef.current = event.pointerId;
     setIsResizing(true);
     startPointerRef.current = isVertical ? event.clientY : event.clientX;
@@ -572,7 +585,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     releaseResizeHoldRef.current?.();
     releaseResizeHoldRef.current = holdLayoutAnimation(isVertical ? 'height' : 'width');
     event.preventDefault();
-  }, [cardBesidePanel, directoryKey, isOpen, isVertical, size]);
+  }, [cardBesidePanel, directoryKey, isOpen, isVertical, panelSpring, size]);
 
   const finishResize = React.useCallback(() => {
     const finalSize = clampSizeForDrag(resizingSizeRef.current ?? size);
@@ -581,15 +594,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       cancelAnimationFrame(resizeFrameRef.current);
       resizeFrameRef.current = null;
     }
-    const panel = panelRef.current;
-    const card = cardRef.current;
-    if (isOpenRef.current) {
-      writeDragSize(finalSize);
-    } else if (panel && card) {
-      const property = isVertical ? 'height' : 'width';
-      panel.style[property] = slotSizeRef.current;
-      card.style[property] = cardSizeRef.current;
-    }
+    panelSpring.snapAfterDrag(finalSize, isOpenRef.current);
     resizingSizeRef.current = null;
     resizeAvailableSizeRef.current = null;
     sizeFromDragRef.current = true;
@@ -606,7 +611,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     activeResizePointerIDRef.current = null;
     releaseResizeHoldRef.current?.();
     releaseResizeHoldRef.current = null;
-  }, [clampSizeForDrag, isExpanded, isTreeOnly, isVertical, setContextEditorTreeWidth, setContextZoneExpandedChatSize, setContextZoneSize, size, writeDragSize, zone]);
+  }, [clampSizeForDrag, isExpanded, isTreeOnly, panelSpring, setContextEditorTreeWidth, setContextZoneExpandedChatSize, setContextZoneSize, size, zone]);
 
   React.useEffect(() => {
     if (!isResizing) {
@@ -681,6 +686,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   const trackerBranch = useGitStatus(activeTab?.mode === 'pr' && directoryKey ? directoryKey : null)?.current ?? null;
 
   const activeTabId = activeTab?.id;
+  const tabIconsVisible = activeTab?.mode === 'pr' ? isOpen : true;
   const { closeTabsKeepingDrafts, unsavedMark } = useContextFileTabDrafts(directoryKey, tabs);
   const tabItems = React.useMemo(() => {
     const fileFolders = getDisambiguatingFolders(activeModeTabs
@@ -695,7 +701,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         id: tab.id,
         label,
         labelFolder: tab.mode === 'file' ? fileFolders.get(tabPathLabel) : undefined,
-        icon: getTabIcon(tab, faviconByOrigin, tab.id === activeTabId, isOpen),
+        icon: getTabIcon(tab, faviconByOrigin, tab.id === activeTabId, tabIconsVisible),
         title: tabPathLabel ? `${rawLabel}: ${tabPathLabel}` : rawLabel,
         closeLabel: t('contextPanel.tab.closeTabAria', { label }),
         closeShortcut: tab.id === activeTabId && isDesktopShell() ? formatShortcutForDisplay('mod+w', '') : undefined,
@@ -704,31 +710,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         accessory: unsavedMark(tab),
       };
     });
-  }, [activeModeTabs, activeTabId, effectiveDirectory, faviconByOrigin, isOpen, sessionTitleById, t, tabT, trackerBranch, unsavedMark]);
-
-  const activeNonChatContent = activeTab?.mode === 'context'
-        ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent /></ContextPanelHeaderSlotProvider>
-        : activeTab?.mode === 'pr'
-                ? (activeTab.targetPath
-                    ? (
-                      <TrackerItemView
-                        key={activeTab.id}
-                        url={activeTab.targetPath}
-                        directory={activeTab.targetDirectory ?? effectiveDirectory}
-                        panelDirectory={effectiveDirectory}
-                        tabId={activeTab.id}
-                        foreign={Boolean(activeTab.targetDirectory)}
-                        visible={isOpen}
-                      />
-                    )
-                    : <PullRequestPanelContent directory={effectiveDirectory} />)
-            : activeTab?.mode === 'notes'
-                ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ProjectContextPanel visible={isOpen} /></ContextPanelHeaderSlotProvider>
-            : activeTab?.mode === 'workflows'
-                ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><WorkflowsPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider>
-            : activeTab?.mode === 'pages' && !activeTab.targetPath
-                ? <ReceivedPagesTab />
-        : null;
+  }, [activeModeTabs, activeTabId, effectiveDirectory, faviconByOrigin, sessionTitleById, t, tabIconsVisible, tabT, trackerBranch, unsavedMark]);
 
   const isFileTabActive = activeTab?.mode === 'file';
 
@@ -968,54 +950,60 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     </header>
   );
 
-  const slotSize = !isOpen
-    ? (workStatusColumn ? `${WORK_STATUS_COLUMN_WIDTH}px` : '0px')
-    : cardBesidePanel
-      ? `${size + WORK_STATUS_COLUMN_WIDTH}px`
-      : `min(${size}px, 100%)`;
-  const panelOffset = cardBesidePanel ? `${WORK_STATUS_COLUMN_WIDTH}px` : '0px';
-  besidePanelRef.current = cardBesidePanel;
-
   const leftZoneShown = zone === 'bottom' && isZoneShown(panelState, placement, 'left');
-  const rightSlotFilled = zone === 'bottom' && ((workStatusReserved && !chatCovered) || isZoneShown(panelState, placement, 'right'));
 
-  const animationKey = `${isOpen}|${isExpanded}|${workStatusColumn}|${isOpen && cardBesidePanel}|${isOpen ? desiredSize : ''}`;
-  const animationKeyRef = React.useRef(animationKey);
-  const coveredRef = React.useRef(chatCovered);
-  const coverChanged = coveredRef.current !== chatCovered;
-  React.useLayoutEffect(() => {
-    coveredRef.current = chatCovered;
-  }, [chatCovered]);
-  React.useLayoutEffect(() => {
-    if (animationKeyRef.current === animationKey) return;
-    animationKeyRef.current = animationKey;
-    const draggedSize = sizeFromDragRef.current;
-    if (!coverChanged && !draggedSize) beginLayoutAnimation(layoutAnimationMs);
-  }, [animationKey, coverChanged, layoutAnimationMs]);
   React.useLayoutEffect(() => {
     sizeFromDragRef.current = false;
   });
 
   const contentHidden = !isZoneExposed(isOpen, useOpenWhenSettled(isOpen), activeTab?.mode);
   const contentShown = useOpenUntilSettled(isOpen);
-  const panelStyle: React.CSSProperties = {
-    ...(variant === 'center' ? null : isVertical
-      ? { height: slotSize, maxHeight: '100%' }
-      : { width: slotSize, maxWidth: '100%' }),
-    transitionDuration: coverChanged || isResizing ? '0ms' : `${layoutAnimationMs}ms`,
-    transitionTimingFunction: LAYOUT_ANIMATION_EASING,
-  };
+  const panelInert = isOpen ? contentHidden : !contentShown;
+  const isClosing = !isOpen && contentShown;
+  const isClosedAtRest = !isOpen && !contentShown && variant !== 'center';
+  const activeNonChatContent = activeTab?.mode === 'context'
+        ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent visible={contentShown} /></ContextPanelHeaderSlotProvider>
+        : activeTab?.mode === 'pr'
+                ? (activeTab.targetPath
+                    ? (
+                      <TrackerItemView
+                        key={activeTab.id}
+                        url={activeTab.targetPath}
+                        directory={activeTab.targetDirectory ?? effectiveDirectory}
+                        panelDirectory={effectiveDirectory}
+                        tabId={activeTab.id}
+                        foreign={Boolean(activeTab.targetDirectory)}
+                        visible={isOpen}
+                      />
+                    )
+                    : <PullRequestPanelContent directory={effectiveDirectory} />)
+            : activeTab?.mode === 'notes'
+                ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ProjectContextPanel visible={isOpen} /></ContextPanelHeaderSlotProvider>
+            : activeTab?.mode === 'workflows'
+                ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><WorkflowsPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider>
+            : activeTab?.mode === 'pages' && !activeTab.targetPath
+                ? <ReceivedPagesTab />
+        : null;
 
-  const cardSize = `calc(${size}px - ${geometry.gutterSize})`;
-  const slotSizeRef = React.useRef(slotSize);
-  slotSizeRef.current = slotSize;
-  const cardSizeRef = React.useRef(cardSize);
-  cardSizeRef.current = cardSize;
+  const panelStyle: React.CSSProperties | undefined = variant === 'center'
+    ? undefined
+    : isVertical
+      ? { maxHeight: '100%' }
+      : { maxWidth: '100%' };
+
+  const cardStyle: React.CSSProperties = {
+    ...(variant === 'center' && isVertical
+      ? { height: 'calc(100% - 0.5rem)', width: leftZoneShown ? '100%' : 'calc(100% - var(--oc-sidebar-gap, 0.5rem))' }
+      : isVertical
+        ? { width: leftZoneShown ? '100%' : 'calc(100% - var(--oc-sidebar-gap, 0.5rem))' }
+        : null),
+    contentVisibility: isClosedAtRest ? 'hidden' : undefined,
+  };
 
   return (
     <aside
       ref={panelRef}
-      data-context-panel="true" data-theme-part="context-panel"
+      data-context-panel="true"
       data-context-zone={zone}
       data-right-slot={zone === 'right' ? '' : undefined}
       data-context-panel-open={isOpen ? 'true' : 'false'}
@@ -1024,22 +1012,16 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       tabIndex={-1}
       className={cn(
         // external: https://developer.mozilla.org/en-US/docs/Web/CSS/overflow A hidden axis also makes clip on the other axis compute to hidden.
-        'flex min-h-0 flex-col overflow-clip', variant === 'center' && 'bg-background',
+        'flex min-h-0 flex-col overflow-clip',
         'isolate',
         variant === 'center' ? 'relative min-h-0 w-full flex-1' : isVertical ? 'relative w-full flex-shrink-0' : 'relative h-full flex-shrink-0',
-        variant === 'center' ? null : isVertical ? 'transition-[height]' : 'transition-[width]',
-        'motion-reduce:transition-none',
       )}
       style={panelStyle}
     >
       <div ref={focusSinkRef} tabIndex={-1} className="absolute size-0 overflow-hidden outline-none" />
-      {zone === 'right' ? (
-        <div ref={setWorkStatusHost} className={cn('absolute inset-y-0 z-0 flex', cardBesidePanel ? 'inset-s-0' : 'inset-e-0', chatCovered && 'invisible')} />
-      ) : null}
       {isOpen && variant !== 'center' && (
         <div
           className={geometry.handle}
-          style={{ marginInlineStart: panelOffset }}
           onPointerDown={handleResizeStart}
           role="separator"
           aria-orientation={isVertical ? 'horizontal' : 'vertical'}
@@ -1048,35 +1030,25 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       )}
       <div
         ref={cardRef}
-        data-zone-card=""
+        data-zone-card="" data-theme-part="context-panel"
         className={cn(
-          'relative z-10 flex min-h-0 shrink-0 flex-col motion-reduce:transition-none',
+          'relative z-10 flex min-h-0 shrink-0 flex-col',
           variant === 'center' ? 'mb-2' : geometry.gutter,
-          zone === 'bottom' && (leftZoneShown ? 'ms-0' : 'ms-2'),
-          zone === 'bottom' && (rightSlotFilled ? 'me-0' : 'me-1.5'),
+          zone === 'bottom' && (leftZoneShown ? 'ms-0' : 'ms-[var(--oc-sidebar-gap,0.5rem)]'),
           isVertical ? null : 'h-[calc(100%-0.5rem)]',
-          'oc-panel-edge overflow-hidden rounded-[calc(10px*var(--oc-corners,1))] bg-background',
-          isVertical ? 'transition-[height,opacity]' : 'transition-[width,opacity,margin-inline-start]',
-          !isOpen && 'opacity-0',
-          contentHidden && 'pointer-events-none select-none'
+          'oc-panel-edge oc-workspace-panel overflow-hidden bg-background',
+          variant === 'center' && !isOpen && 'opacity-0',
+          panelInert && 'pointer-events-none select-none'
         )}
-        style={{
-          ...(isVertical
-            ? { height: variant === 'center' ? 'calc(100% - 0.5rem)' : cardSize, width: `calc(100% - ${(leftZoneShown ? 0 : 0.5) + (rightSlotFilled ? 0 : 0.375)}rem)` }
-            : { width: cardSize }),
-          ...(zone === 'right' ? { marginInlineStart: `calc(0.5rem + ${panelOffset})` } : null),
-          transitionDuration: isResizing ? '0ms' : `${layoutAnimationMs}ms`,
-          transitionTimingFunction: LAYOUT_ANIMATION_EASING,
-        }}
-        inert={contentHidden || undefined}
+        style={cardStyle}
+        inert={panelInert || undefined}
       >
-      <DockedPanelSurfaceContext.Provider value>
+      {isClosing ? <div className="absolute inset-0 z-50" aria-hidden="true" /> : null}
       {header}
       <div ref={registerBody} className="relative min-h-0 flex-1 overflow-hidden">
-        {activeTab?.mode === 'subagents' ? (isOpen ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><LeadContextPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider> : null)
+        {activeTab?.mode === 'subagents' ? (contentShown ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><LeadContextPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider> : null)
           : activeTab && (activeTab.mode !== 'workflows' || contentShown) && (isRemountedSurface(activeTab.mode) || (activeTab.mode === 'pages' && !activeTab.targetPath)) ? activeNonChatContent : null}
       </div>
-      </DockedPanelSurfaceContext.Provider>
       </div>
     </aside>
   );

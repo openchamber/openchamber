@@ -45,7 +45,8 @@ export interface UseDiffFindResult {
 export const resolveFindDiff = (
   fileDiff: FileDiffMetadata | null,
   hideWhitespace: boolean,
-): FileDiffMetadata | null => (fileDiff && hideWhitespace ? hideWhitespaceChanges(fileDiff) : fileDiff);
+  keepContext = false,
+): FileDiffMetadata | null => (fileDiff && hideWhitespace ? hideWhitespaceChanges(fileDiff, { keepContext }) : fileDiff);
 
 const NO_MATCHES: DiffFindMatch[] = [];
 
@@ -95,10 +96,10 @@ export const useDiffFind = (
   const failedRef = React.useRef(failed);
 
   const sourcesRef = React.useRef(sources);
-  sourcesRef.current = sources;
   const isOpenRef = React.useRef(isOpen);
   isOpenRef.current = isOpen;
   const pumpingRef = React.useRef(false);
+  const pendingReadRef = React.useRef<{ source: DiffFindSource; obsolete: boolean } | null>(null);
   const pendingAnchorRef = React.useRef<(DiffFindAnchor & { query: string }) | null>(null);
 
   const pump = React.useCallback(async () => {
@@ -110,15 +111,21 @@ export const useDiffFind = (
         const next = expandSources(sourcesRef.current, loadedRef.current)
           .find((source) => !isResolved(loadedRef.current, source) && !hasFailed(failedRef.current, source));
         if (!next) return;
+        const pending = { source: next, obsolete: false };
+        pendingReadRef.current = pending;
         let value: FileDiffMetadata | DiffFindNestedSources | null;
         try {
           value = await next.load();
         } catch {
+          if (pending.obsolete) continue;
           const nextFailed = new Map(failedRef.current).set(next.filePath, next.revision);
           failedRef.current = nextFailed;
           setFailed(nextFailed);
           continue;
+        } finally {
+          pendingReadRef.current = null;
         }
+        if (pending.obsolete) continue;
         const entry: LoadedEntry = value !== null && 'nestedSources' in value
           ? { revision: next.revision, diff: null, nestedSources: value.nestedSources }
           : { revision: next.revision, diff: value, nestedSources: null };
@@ -131,9 +138,15 @@ export const useDiffFind = (
     }
   }, []);
 
-  React.useEffect(() => {
-    if (!isOpen) return;
-    void pump();
+  React.useLayoutEffect(() => {
+    sourcesRef.current = sources;
+    const pending = pendingReadRef.current;
+    if (pending && !pending.obsolete) {
+      const { filePath, revision } = pending.source;
+      pending.obsolete = !expandSources(sources, loadedRef.current)
+        .some((source) => source.filePath === filePath && source.revision === revision);
+    }
+    if (isOpen) void pump();
   }, [isOpen, pump, sources]);
 
   React.useEffect(() => {
@@ -153,7 +166,8 @@ export const useDiffFind = (
     if (needle.length === 0) return NO_MATCHES;
     const found: DiffFindMatch[] = [];
     for (const source of searched) {
-      const diff = loaded.get(source.filePath)?.diff;
+      const entry = loaded.get(source.filePath);
+      const diff = entry?.revision === source.revision ? entry?.diff : null;
       if (!diff) continue;
       found.push(...findMatchesInFileDiff(diff, source.filePath, needle, { caseSensitive, layout: source.layout }));
     }

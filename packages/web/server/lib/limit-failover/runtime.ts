@@ -234,7 +234,8 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
             await ctx.credential.activate({ credentialID: answer.credentialID })
           } else {
             const session = await ctx.session.get({ sessionID: event.sessionID })
-            if ((session?.data ?? session)?.metadata?.openchamber?.poolId) {
+            const owner = (session?.data ?? session)?.metadata?.openchamber
+            if (owner?.poolId || owner?.roundId) {
               await settle(false)
               return
             }

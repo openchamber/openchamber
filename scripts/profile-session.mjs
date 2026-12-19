@@ -26,6 +26,7 @@ import { finished } from "node:stream/promises"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { ACCESSIBILITY_CATEGORY, accessibilityInWindow, accessibilityState, describeAccessibility, FORCE_ACCESSIBILITY_ARGS } from "./perf/accessibility.mjs"
 import { CdpClient, createPageTarget, evaluateValue, findPageTarget, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "./perf/cdp.mjs"
@@ -657,6 +658,8 @@ const main = async () => {
   }
 
   const attached = options.attach !== null
+  if (attached && options.forceAccessibility) throw new Error("--force-accessibility launches Chrome; it does not apply with --attach")
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const chrome = attached ? null : resolveChrome(options.chrome)
   const timestamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-")
   const output = resolve(options.output ?? join("artifacts", `session-profile-${timestamp}`))
@@ -695,7 +698,6 @@ const main = async () => {
   if (parallelSessionIds.length > 0) console.log(`Created ${parallelSessionIds.length} parallel sessions`)
 
   const port = attached ? options.attach : await reservePort()
-  if (attached && options.forceAccessibility) throw new Error("--force-accessibility launches Chrome; it does not apply with --attach")
   const chromeProcess = attached ? null : launchChrome({ chrome, profileDir, port, headless: options.headless, extraArgs: options.forceAccessibility ? FORCE_ACCESSIBILITY_ARGS : [] })
   let client
   let browserClient

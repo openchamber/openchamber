@@ -243,7 +243,7 @@ CodeMirror's measurement phase reads gutter and visible widths for unwrapped wid
 
 ### Why overlay scrollbars cache geometry and own their dynamic DOM
 
-React owns stable thumb elements while the binding owns their attributes and styles, avoiding React renders during scrolling. Cached conversions keep the scroll path to offset reads and transform writes; a read-before-write pass coalesces signals, resize callbacks measure immediately while layout is current, and writes skip unchanged values because `:has()` gutter styles invalidate even on redundant hidden writes.
+React owns stable thumb elements while the binding owns their attributes and styles, avoiding React renders during scrolling. Cached conversions keep the scroll path to offset reads and transform writes. Visible thumbs coalesce resize and scroll updates into one read-before-write pass on the next frame. Hidden thumbs defer measurement until shown. Writes skip unchanged values because `:has()` gutter styles invalidate even on redundant hidden writes.
 
 ### Why the thumb moves from script and not on a scroll timeline
 

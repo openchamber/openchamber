@@ -222,7 +222,7 @@
       "id": "voice",
       "name": "Voice settings",
       "what": "Settings > Voice choices hold in this browser: with the message read-aloud button on, an answer's More actions offer Read aloud, also after a reload.",
-      "reach": "Settings > Voice > Playback: the message read-aloud checkbox; then More actions under an answer.",
+      "reach": "Settings > Voice > Message playback > Show a read-aloud button; then More actions under an answer.",
       "proof": "Read aloud is missing from More actions before, present after the box is checked, and still present after a reload.",
       "scenarios": [
         {
@@ -241,7 +241,7 @@
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "settings.search", "timeout": 60},
             {"do": "type", "text": "read aloud"},
-            {"do": "click", "on": "settings.searchResult", "text": "Playback"},
+            {"do": "click", "on": "settings.searchResult", "text": "Message playback"},
             {"do": "click", "on": "settings.checkboxOff", "item": "voice.playback", "index": 0},
             {"do": "see", "on": "settings.checkboxOn", "item": "voice.playback"},
             {"do": "press", "key": "Escape"},

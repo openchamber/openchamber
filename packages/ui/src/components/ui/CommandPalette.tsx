@@ -73,6 +73,7 @@ import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { useMessageSearch } from '@/hooks/useMessageSearch';
 import { readMessageSearchStatus, type MessageSearchHit, type MessageSearchServerStatus } from '@/lib/messageSearch';
 import { MessageHitItem } from './commandPaletteMessages';
+import { messageIndexingText } from './commandPaletteMessageStatus';
 import { requestReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { useObserveProjectActionRuns, useProjectActions } from '@/components/layout/projectActionsRunnerContext';
 import { resolveProjectActionIconName } from '@/lib/projectActions';
@@ -945,9 +946,7 @@ export const CommandPalette: React.FC = () => {
                 ? t('search.omni.status.failed')
                 : t('search.omni.status.unsupported')
               : null;
-  const messageIndexing = messageSearch.status === 'ready' && messageSearch.index?.backfill.state === 'running'
-    ? t('commandPalette.messages.indexing', { done: messageSearch.index.backfill.done, total: messageSearch.index.backfill.total })
-    : null;
+  const messageIndexing = messageIndexingText(messageSearch.status === 'ready' ? messageSearch.index : null, t);
   const noMessageHits = messageSearch.status === 'ready' && messageHits.length === 0 && archivedMessageHits.length === 0;
   const messageContentBlocksGlobalEmpty = hasQuery
     && !messageSearchOff

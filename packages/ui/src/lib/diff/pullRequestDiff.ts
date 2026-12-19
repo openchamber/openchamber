@@ -44,7 +44,19 @@ export async function fetchPullRequestDiff(directory: string, source: PullReques
   return parsePullRequestDiff(await response.text());
 }
 
-const pullRequestFileSchema = z.object({ original: z.string(), modified: z.string() });
+const pullRequestFileSchema = z.object({
+  original: z.string(),
+  modified: z.string(),
+  originalBlob: z.string().nullish(),
+  modifiedBlob: z.string().nullish(),
+});
+
+export function isPatchOfVersions(patch: string, versions: { originalBlob?: string | null; modifiedBlob?: string | null }): boolean {
+  const index = /^index ([0-9a-f]{7,64})\.\.([0-9a-f]{7,64})(?: [0-7]+)?$/m.exec(patch);
+  if (!index) return false;
+  const matches = (id: string, blob: string | null | undefined) => (/^0+$/.test(id) ? blob === null : blob?.startsWith(id) === true);
+  return matches(index[1], versions.originalBlob) && matches(index[2], versions.modifiedBlob);
+}
 
 export async function fetchPullRequestFile(
   directory: string,

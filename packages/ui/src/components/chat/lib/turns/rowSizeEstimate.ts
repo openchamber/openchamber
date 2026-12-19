@@ -105,7 +105,6 @@ const messageRowHeight = (row: TurnRowOf<'turn-message'>, metrics: RowSizeMetric
             hasText = true;
             height += markdownHeight(sliceText(part, row), metrics.columnWidth);
         } else if (part.type === 'reasoning') {
-            if (!part.text.trim()) continue;
             height += metrics.collapsibleThinkingBlocks ? metrics.lineHeight : markdownHeight(part.text, metrics.columnWidth);
         } else if (part.type === 'tool' && isShownInPlace(part.tool, part.state)) {
             height += SHOWN_PAGE_PX;

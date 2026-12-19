@@ -13,14 +13,13 @@ export const useStatusOverlayHeight = () => {
             setStatusOverlayHeight(0);
             return;
         }
-        const update = () => {
-            const height = node.getBoundingClientRect().height + 8;
+        const update: ResizeObserverCallback = ([entry]) => {
+            const height = (entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height) + 8;
             setStatusOverlayHeight((prev) => (Math.abs(prev - height) < 1 ? prev : height));
         };
         const observer = new ResizeObserver(update);
-        observer.observe(node);
+        observer.observe(node, { box: 'border-box' });
         statusOverlayObserverRef.current = observer;
-        update();
     }, []);
     React.useEffect(() => () => {
         statusOverlayObserverRef.current?.disconnect();

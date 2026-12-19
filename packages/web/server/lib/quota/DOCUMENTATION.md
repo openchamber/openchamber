@@ -517,7 +517,17 @@ Web and VS Code accept finite numeric balances and non-empty numeric strings. Mi
 
 `limit_month_code` is not surfaced. As its own row it would read as a second monthly allowance. As a `valueLabel` on the monthly row it would replace the row's percent with fixed used figures, so the row would ignore the used/remaining display setting that every other row follows.
 
-When `usages` is present the provider does not read `limits[]`. Its 300-minute entry describes the same five-hour window as `limit_5h`, carrying the same ratio rounded to a whole percentage against a fixed `limit` of `100`, and Kimi's own client ignores `limits[]` altogether.
+When `usages` is present its ratios decide which rows exist and what they show. The 300-minute `limits[]` entry describes the same five-hour window as `limit_5h`, rounded to a whole percentage against a fixed `limit` of `100`, and Kimi's own client ignores `limits[]` altogether. The provider reads that entry in one case: it replaces a `limit_5h` row whose ratio is zero, with its percentage and reset time, when all of these hold:
+
+- its usage is positive;
+- its `resetTime` is in the future;
+- it matches the ratio's `reset_time` to within a second, when the ratio has one. The ratio's reset has no fractional seconds.
+
+A missing `limit_5h` ratio stays a missing row, because the plan may not have that window. A positive ratio is never replaced.
+
+### Why a zero ratio can yield to the counted window
+
+Some accounts get `used_ratio: 0` while the counted entry for the same window reports real usage, so trusting the ratio alone showed 0% all the time ([#8808](https://github.com/openchamber/openchamber/issues/8808)). Always preferring the counted entry would lose the ratio's precision on healthy accounts, and accepting one without a current reset could show the previous window's usage after the limit renewed.
 
 The payload may also carry `boosterWallet`, the pay-as-you-go top-up wallet that Kimi's client reads as `extraUsage`. OpenChamber does not surface it.
 
@@ -533,7 +543,11 @@ Usage requests and balance probes each have a 5-second deadline, including body 
 
 Many Kimi users hold a pay-as-you-go Moonshot platform key (prepaid vouchers, no Kimi Code subscription) under `KIMI_API_KEY`. The Kimi Code usage address refuses such a key with 401. On a 401 or 403 the provider therefore asks `GET https://api.moonshot.ai/v1/users/me/balance` with the same key and, when that answers with a numeric `data.available_balance`, reports it as a `credits_balance` window (USD, remaining only). Other usage HTTP errors never try the balance address.
 
-Both `packages/web/server/lib/quota/providers/kimi.js` and `packages/vscode/src/quotaProviders.ts` (`fetchKimiQuota`) must stay in sync — the VS Code extension duplicates this parsing logic rather than importing it.
+`providers/kimi-windows.ts` turns a usage response of either shape into windows, the zero-ratio exception included. `providers/kimi.ts` and the VS Code extension's `fetchKimiQuota` (`packages/vscode/src/quotaProviders.ts`) both call it; each keeps its own credentials, requests and balance probe, which must stay in sync.
+
+### Why both readers share one window parser
+
+Both read the same account. With a copy in each reader, a rule changed in one alone would make VS Code and the other apps show different usage for the same window.
 
 ## Ollama Cloud balance semantics
 

@@ -1,7 +1,7 @@
 import React, { useRef, useCallback } from "react"
 import type { Session, SessionStatus } from "@/lib/opencode/model"
 import { ChildStoreManager } from "./child-store"
-import { aggregateLiveSessions, aggregateLiveSessionStatuses, areSessionListsEquivalent, areStatusMapsEquivalent, findLiveSession } from "./live-aggregate"
+import { aggregateLiveSessions, aggregateLiveSessionStatuses, areSessionListsEquivalent, areStatusMapsEquivalent, findLiveSession, indexedSession } from "./live-aggregate"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { getAllSyncSessions } from "./sync-refs"
 import type { State } from "./types"
@@ -148,16 +148,8 @@ export function useSessionStartTimes(directory?: string): ReadonlyMap<string, nu
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-const sessionsByIdCache = new WeakMap<State["session"], Map<string, Session>>()
-
 const getSessionById = (sessions: State["session"], sessionID?: string | null): Session | undefined => {
-  if (!sessionID) return undefined
-  let sessionsById = sessionsByIdCache.get(sessions)
-  if (!sessionsById) {
-    sessionsById = new Map(sessions.map((session) => [session.id, session]))
-    sessionsByIdCache.set(sessions, sessionsById)
-  }
-  return sessionsById.get(sessionID)
+  return sessionID ? indexedSession(sessions, sessionID) : undefined
 }
 
 export function useParentSession(sessionID: string | null, directory?: string): Session | null {

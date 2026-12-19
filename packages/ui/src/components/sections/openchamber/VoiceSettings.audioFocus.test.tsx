@@ -8,6 +8,8 @@ Object.assign(globalThis, {
     window: dom,
     document: dom.document,
     HTMLElement: dom.HTMLElement,
+    Element: dom.Element,
+    Node: dom.Node,
     IS_REACT_ACT_ENVIRONMENT: true,
 });
 
@@ -32,7 +34,6 @@ mock.module('@/lib/i18n', () => ({
     useI18n: () => ({ t: (key: string) => key }),
     isRightToLeft: () => false,
 }));
-mock.module('@/hooks/useLocalTTS', () => ({ useLocalTTS: () => ({}) }));
 mock.module('@/lib/voice/browserVoiceService', () => ({ browserVoiceService: { waitForVoices: async () => [] } }));
 mock.module('@/stores/useSmallModelStore', () => ({ useSmallModelStore: () => ({}), selectSmallModelAvailability: () => false }));
 mock.module('@/stores/useUIStore', () => ({ useUIStore: () => ({}) }));
@@ -44,7 +45,9 @@ mock.module('@/components/ui/select', () => ({
     SelectTrigger: () => null, SelectValue: () => null, SelectSeparator: () => null,
 }));
 const Wrapper = ({ children }: PropsWithChildren) => <div>{children}</div>;
+mock.module('@/components/sections/shared/SettingsInfoHint', () => ({ SettingsInfoHint: () => null }));
 mock.module('@/components/sections/shared/SettingsSection', () => ({
+    SettingsGroupTitle: Wrapper, SettingsNewBadge: () => null,
     SettingsSection: Wrapper, SettingsFieldRow: Wrapper, SettingsStackedField: Wrapper,
     SettingsCheckboxRow: () => null, SettingsChipGroup: () => null,
     SETTINGS_NUMBER_INPUT_CLASS: '', SETTINGS_SELECT_ROW_TRIGGER_CLASS: '', SETTINGS_CONTROL_CLUSTER_CLASS: '',
@@ -136,7 +139,7 @@ beforeEach(async () => {
             return player;
         },
     });
-    URL.createObjectURL = () => 'blob:settings-preview';
+    URL.createObjectURL = mock(() => 'blob:settings-preview');
     URL.revokeObjectURL = (url: string) => { revoked.push(url); };
     host = document.createElement('div');
     document.body.append(host);
@@ -152,15 +155,16 @@ afterEach(async () => {
     URL.revokeObjectURL = originalRevokeURL;
 });
 
-test('Settings Stop during fetch prevents late playback and releases the prepared audio', async () => {
+test('Settings Stop during fetch prevents late audio allocation and playback', async () => {
     await clickPreview();
     expect(requests).toEqual([{ path: '/api/tts/speak', method: 'POST' }]);
     expect(previewButton().querySelector('[data-icon="stop"]')).not.toBeNull();
     await clickPreview();
     await respond();
     expect(playCalls).toBe(0);
-    expect(players[0].getAttribute('src')).toBeNull();
-    expect(revoked).toEqual(['blob:settings-preview']);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(players).toHaveLength(0);
+    expect(revoked).toEqual([]);
     expect(previewButton().querySelector('[data-icon="play"]')).not.toBeNull();
 });
 

@@ -5,6 +5,7 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { chooseAutoNestedRepo, discoversNestedRepos } from '@/lib/nestedRepositories';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import {
+  useAutoNestedRepoExclusions,
   useAutoNestedRepoSelection,
   useEffectiveGitDirectory,
   useGitRepoUnreadable,
@@ -13,7 +14,6 @@ import {
   useIsUnbornGitRepo,
   useNestedRepoSelection,
   useNestedRepos,
-  useStaleClearedSelections,
 } from '@/stores/useGitStore';
 
 type UseNestedGitDirectoryOptions = {
@@ -36,7 +36,7 @@ export const useNestedGitDirectory = (
   const nestedRepos = useNestedRepos(root);
   const nestedRepoSelection = useNestedRepoSelection(root);
   const autoSelected = useAutoNestedRepoSelection(root);
-  const staleClearedSelections = useStaleClearedSelections(root);
+  const excluded = useAutoNestedRepoExclusions(enabled ? root : null);
   const currentNestedRepos = useNestedRepos(
     gitDirectory && gitDirectory !== root ? gitDirectory : null,
   );
@@ -98,8 +98,8 @@ export const useNestedGitDirectory = (
     if (rootIsGitRepo !== false) return;
     if (!Array.isArray(nestedRepos) || nestedRepos.length === 0) return;
     if (nestedRepoSelection) return;
-    const candidates = staleClearedSelections
-      ? nestedRepos.filter((repository) => !staleClearedSelections.has(repository))
+    const candidates = excluded
+      ? nestedRepos.filter((repository) => !excluded.has(repository))
       : nestedRepos;
     // external: #5357 a repository hidden in a dot-directory stays in the picker but is never picked automatically.
     const autoPicked = chooseAutoNestedRepo(root, candidates);
@@ -107,12 +107,12 @@ export const useNestedGitDirectory = (
     selectNestedRepo(root, autoPicked, { persist: false });
   }, [
     enabled,
+    excluded,
     nestedRepos,
     nestedRepoSelection,
     root,
     rootIsGitRepo,
     selectNestedRepo,
-    staleClearedSelections,
   ]);
 
   // external: #4886 a root with no commits is not a root that auto-selects a nested repository.

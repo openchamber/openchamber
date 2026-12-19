@@ -50,7 +50,12 @@ function startsUiProgram(lines: string[], allowHashComments = false): boolean {
 
 function lineOf(starts: number[], offset: number): number {
   let line = 0;
-  while (line + 1 < starts.length && starts[line + 1] <= offset) line += 1;
+  let end = starts.length;
+  while (line + 1 < end) {
+    const mid = Math.floor((line + end) / 2);
+    if (starts[mid] <= offset) line = mid;
+    else end = mid;
+  }
   return line;
 }
 
@@ -126,6 +131,10 @@ export const fenceReplyUiBlocks = (text: string): string => fenceUiBlocks(text, 
 
 export function fenceUiBlocks(text: string, preserveReplySource = false): string {
   if (!text.includes('openui') && !UI_PROGRAM.test(text)) return text;
+  if (!text.includes(OPEN_TAG) && !/[`~][ \t]*openui(?:\s|$)/.test(text)) {
+    const bare = BARE_OPENER.exec(text);
+    if (!bare || !text.includes('Stack', bare.index)) return text;
+  }
   const lines = text.split('\n');
   const { insideCode, openers, languageLines } = fenceOpeners(text, lines, preserveReplySource);
   const out: string[] = [];

@@ -5,9 +5,11 @@ import { WORKFLOW_PARKED } from '../agent-session.js';
 import type { Ending, Execution, WorkflowCallActivity, WorkflowCallWork, WorkflowRuntimeOptions } from '../contracts.js';
 import { createLimiter } from '../limiter.js';
 import { runWorkflowSandbox } from '../sandbox.js';
+import type { WorkflowScript } from '../script.js';
 import type { WorkflowAgentCall, WorkflowAskCall, WorkflowReplyCall, WorkflowReplyResult, WorkflowStepReport } from '../sandbox.js';
 import type { WorkflowAgent, WorkflowRun, WorkflowRunStore } from '../store.js';
 import type { createWorkflowQuestions } from './questions.js';
+import { createRoundQueue } from './round.js';
 
 const PARK_DELAY_MS = 1_000;
 const SHUTDOWN_PARK_MS = 3_000;
@@ -26,7 +28,7 @@ interface ExecutionEngineOptions {
   settleRun: (run: WorkflowRun, state: Ending['state'], ending: Omit<Ending, 'state'>) => Promise<void>;
   deliverReport: (run: WorkflowRun) => Promise<void>;
   stopParked: (run: WorkflowRun, reason: string) => Promise<{ runId: string; state: WorkflowRun['state'] }>;
-  parseBody: (script: string) => string;
+  parseBody: (script: string) => WorkflowScript;
   now: () => number;
   pid: number;
   readProcessStart: (pid: number) => Promise<string | null>;
@@ -148,15 +150,18 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
     return running;
   };
 
-  const execute = async (run: WorkflowRun, execution: Execution, body: string, snapshot: Uint8Array | null) => {
+  const execute = async (run: WorkflowRun, execution: Execution, script: WorkflowScript, snapshot: Uint8Array | null) => {
     let ending: Ending;
     try {
       execution.sandbox = runWorkflowSandbox({
-        body,
+        body: script.body,
+        typescript: script.typescript,
+        source: run.script,
         args: run.args,
         runId: run.id,
         steps: stepJournal(run),
         snapshot,
+        onNextJob: execution.round?.next,
         onAgent: (call) => track(run, execution, trackWork(execution, (report) => runAgent(run, execution, call, report))),
         onAsk: (call: WorkflowAskCall) => trackWork(execution, (report) => questions.ask(run, execution, call, () => {
           scheduleParking(run, execution);
@@ -176,6 +181,7 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
           announce(run);
         },
         onLog: (message) => log(run, message),
+        onTiming: (message) => log(run, message, false),
       });
       if (execution.stopReason) execution.sandbox.terminate();
       const end = await execution.sandbox.result.catch((error) => error);
@@ -226,6 +232,7 @@ export const createExecutionEngine = (options: ExecutionEngineOptions) => {
   const admit = async (run: WorkflowRun, { attempt, note = '' }: { attempt: boolean; note?: string }) => {
     const body = options.parseBody(run.script);
     const execution: Execution = {
+      round: run.round ? createRoundQueue(run, persist) : undefined,
       controller: new AbortController(),
       limiter: createLimiter(options.maxConcurrentAgents),
       sessions: new Set(),

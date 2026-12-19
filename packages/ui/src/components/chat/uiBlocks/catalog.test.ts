@@ -52,6 +52,8 @@ describe('parseUiBlock', () => {
   });
 
   test('a chart series must carry one value per label', () => {
+    expect(parseUiBlock('root = Stack([Heatmap(["a", "b"], [Series("s", [10])])])', true).kind).toBe('invalid');
+    expect(parseUiBlock('root = Stack([Gantt([{label:"Backwards",start:5,end:2}])])', true).kind).toBe('invalid');
     expect(parseUiBlock('root = Stack([BarChart(["a", "b"], [Series("s", [10])])])', true).kind).toBe('invalid');
     expect(parseUiBlock('root = Stack([BarChart(["a", "b"], [Series("s", [10, 20])])])', true).kind).toBe('ready');
   });

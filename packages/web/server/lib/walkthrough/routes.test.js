@@ -314,6 +314,16 @@ describe('walkthrough routes', () => {
     expect(await response.json()).toEqual({ error: 23, code: 'constructor', requiredChars: 0 });
   });
 
+  it('names the folder a trust refusal is about', async () => {
+    getWalkthroughService.mockRejectedValueOnce(Object.assign(new Error('paused'), {
+      statusCode: 403, code: 'trust-required', directory: '/repo/nested',
+    }));
+    const response = await fetch(`${base}/api/walkthrough?directory=/repo`);
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'paused', code: 'trust-required', directory: '/repo/nested' });
+  });
+
   it.each([null, false, 17, 'failure'])('logs the original thrown value of %j', async (cause) => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {

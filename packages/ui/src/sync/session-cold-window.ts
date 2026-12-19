@@ -13,9 +13,60 @@ export type FetchedPage = {
   complete: boolean
 }
 
-export const isUserMessage = (message: Message): boolean => message.role === "user"
+const isUserMessage = (message: Message): boolean => message.role === "user"
 
 export const hasUserMessage = (messages: Message[]): boolean => messages.some(isUserMessage)
+
+const HISTORY_TURN_ALIGNMENT_EXTRA_PAGES = 2
+
+export async function readOlderWindow(
+  cursor: string,
+  fetchOlder: (cursor: string) => Promise<FetchedPage>,
+  isCurrent: () => boolean,
+  until?: (message: Message) => boolean,
+): Promise<(FetchedPage & { failure?: { error: unknown } }) | null> {
+  const pages: FetchedPage[] = []
+  const visited = new Set<string>()
+  let hasUser = false
+  let reached = !until
+  let extra = 0
+  let aligned = 0
+  let failure: { error: unknown } | undefined
+  for (;;) {
+    let page: FetchedPage
+    try {
+      if (visited.has(cursor)) throw new Error("Session history pagination made no progress")
+      visited.add(cursor)
+      page = await fetchOlder(cursor)
+      if (!isCurrent()) return null
+      if (!page.complete && (!page.session.length || !page.cursor)) throw new Error("Session history pagination made no progress")
+    } catch (error) {
+      if (!aligned) throw error
+      pages.length = aligned
+      failure = { error }
+      break
+    }
+    pages.push(page)
+    if (page.complete) break
+    hasUser ||= hasUserMessage(page.session)
+    reached ||= !!until && page.session.some(until)
+    if (isUserMessage(page.session[0]) || (extra >= HISTORY_TURN_ALIGNMENT_EXTRA_PAGES && hasUser)) {
+      if (reached) break
+      aligned = pages.length
+      hasUser = false
+      extra = 0
+    } else extra++
+    if (!page.cursor) break
+    cursor = page.cursor
+  }
+  if (pages.length === 1) return { ...pages[0], failure }
+  const partsByMessageID = new Map<string, Part[]>()
+  for (const chunk of pages) {
+    for (const [id, parts] of chunk.partsByMessageID) partsByMessageID.set(id, parts)
+  }
+  const oldest = pages[pages.length - 1]
+  return { ...oldest, session: pages.reverse().flatMap((chunk) => chunk.session), partsByMessageID, failure }
+}
 
 const countUserMessages = (messages: Message[]): number => {
   let turns = 0

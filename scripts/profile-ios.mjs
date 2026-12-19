@@ -32,6 +32,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { CdpClient, wait } from "./perf/cdp.mjs"
 
@@ -221,6 +222,7 @@ const commands = { keyboard, frames, "dom-weight": domWeight, screenshot }
 if (command !== "eval" && !commands[command]) {
   fail("usage: profile:ios <targets|eval|keyboard|frames|dom-weight|screenshot> (see the header of scripts/profile-ios.mjs)")
 }
+process.once("exit", await acquireMacHeavyJob("profile"))
 const session = await connect()
 try {
   if (command === "eval") console.log(JSON.stringify(await session.evaluate(args[1] ?? "undefined")))

@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionTree } from './subagentCost';
-import { computeRollup, mergeListedChildSession } from './useSubagentCostRollup';
+import { buildGlobalSessionStructure } from '@/stores/globalSessionStructure';
+import { computeRollup, createCostConsumer, createCostSnapshot, mergeListedChildSession } from './useSubagentCostRollup';
 
 function makeSession(id: string, cost: number, parentID?: string): Session {
   return {
@@ -101,6 +102,65 @@ describe('computeRollup', () => {
     const rootOwnCost = 1;
     expect(childSum + rootOwnCost).toBe(result.totalCost);
   });
+});
+
+test('unrelated spend skips child lookups; deferred changes, moves, removal and runtime switches stay live', () => {
+  const root = makeSession('root', 1);
+  const child = makeSession('child', 2, 'root');
+  const other = makeSession('other', 3);
+  const source = {
+    structure: buildGlobalSessionStructure([root, child, other]),
+    entityById: new Map([root, child, other].map(row => [row.id, row])),
+    archivedSessions: [],
+  };
+  let reads = 0;
+  const read = createCostSnapshot('root', () => { reads++; return []; });
+  const first = read(source, [], new Map(), 'one', 0);
+  expect(first.totalCost).toBe(3);
+  const before = reads;
+  const next = { ...source, entityById: new Map(source.entityById).set('other', makeSession('other', 8)) };
+  expect(read(next, [], new Map(), 'one', 0)).toBe(first);
+  expect(reads).toBe(before);
+  const deferred = new Map([['child', { runtimeKey: 'one', base: child, updated: 2, cost: 6, tokens: child.tokens }]]);
+  expect(read(next, [], deferred, 'one', 0).totalCost).toBe(7);
+  expect(read(next, [], new Map(), 'two', 0).totalCost).toBe(3);
+  const local = makeSession('local', 4, 'child');
+  expect(read(next, [['dir', [local]]], new Map(), 'two', 0).totalCost).toBe(7);
+  expect(read(next, [['dir', [{ ...local, parentID: 'other' }]]], new Map(), 'two', 0).totalCost).toBe(3);
+  expect(read({ ...next, structure: buildGlobalSessionStructure([root]), entityById: new Map([[root.id, root]]) },
+    [], new Map(), 'two', 0).totalCost).toBe(1);
+});
+
+test('mounted consumers share one traversal per root and release it when the last one leaves', () => {
+  const root = makeSession('root', 1);
+  const child = makeSession('child', 2, 'root');
+  const source = {
+    structure: buildGlobalSessionStructure([root, child]),
+    entityById: new Map([root, child].map(row => [row.id, row])),
+    archivedSessions: [],
+  };
+  const scope = { children: new Map() };
+  let visits = 0;
+  const children = () => { visits++; return []; };
+  const primary = createCostConsumer(scope, root.id, children);
+  const rows = createCostConsumer(scope, root.id, children);
+  const stopPrimary = primary.mount();
+  const stopRows = rows.mount();
+  const deferred = new Map();
+  const first = primary.read(source, [], deferred, 'one', 1);
+  expect(rows.read(source, [], deferred, 'one', 1)).toBe(first);
+  expect(visits).toBe(2);
+  const spend = new Map([[child.id, { runtimeKey: 'one', base: child, updated: 2, cost: 7, tokens: child.tokens }]]);
+  const changed = rows.read(source, [], spend, 'one', 1);
+  expect(changed.totalCost).toBe(8);
+  expect(primary.read(source, [], spend, 'one', 1)).toBe(changed);
+  expect(visits).toBe(4);
+  expect(createCostConsumer({ children: new Map() }, root.id, children).read(source, [], spend, 'one', 1)).not.toBe(changed);
+  expect(createCostConsumer(scope, child.id, children).read(source, [], spend, 'one', 1).totalCost).toBe(7);
+  stopPrimary();
+  expect(rows.read(source, [], spend, 'one', 1)).toBe(changed);
+  stopRows();
+  expect(createCostConsumer(scope, root.id, children).read(source, [], spend, 'one', 1)).not.toBe(changed);
 });
 
 describe('mergeListedChildSession', () => {

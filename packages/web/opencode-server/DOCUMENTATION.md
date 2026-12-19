@@ -37,6 +37,26 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 
 ## Decisions
 
+### Why SQLite caches only prepared statements
+
+The Node SQLite client uses Effect's cache, whose completed lookup fibers keep their caller's spans and stack frames. A new SQL shape can then retain the entire conversation that produced it. In a Linux Electron replay with 2,220 seeded messages, live heap grew by about 81 MiB per turn. The web and desktop bundles replace only the two cached lookups with a connection-local LRU of synchronous statements. Uncached preparation, SQL errors, capacity and expiration stay with the driver's rules. When upgrading `@effect/sql-sqlite-node` or Effect, check whether a completed lookup still retains its fiber before removing the rewrite.
+
+### Why Code Mode publishes a child ID before the tool returns
+
+OpenCode 2.6 omits the child ID in `toolCalls` and discards nested progress.
+The user needs that ID to answer a page or secret request while the script
+waits. `chatCardsPlugin` marks the foreground call context only after it
+has attached `metadata.openchamberCallID` to the matching row by call key.
+Render and secret cards need the full input, including HTML longer than
+the normal preview. Refuse a card that would exceed the row budget before
+starting it. Keep its ID when the result arrives, even when the script
+discards the result. The plugin runtime advertises this support only in
+the bundle. On upgrades check both the live progress and final metadata.
+
+### Why session assets use the session's location
+
+The bundle defaults `session_asset` to on while respecting explicit config and environment overrides. OpenCode 2.6 checks the flag in `global.config`, which starts another copy of every local MCP server just to list images. `scopeSessionAssets` resolves it in the session's own location. The rewrite shares Bun's one load hook for the session handler with conversation rewind. External servers decide their own flag.
+
 ### Why plugin secrets resolve inside the bundled OpenCode loader
 
 OpenCode originally only passes plugin `ctx.options` from config text, which forced a secret into a `{file:…}` reference and a plaintext file on disk. The bundler's `pluginOptionsPlugin` now wraps the loader's option handoff with a module-local import: minimal markers stay in `opencode.managed.json`, the plugin directory identity and plugin id do not change, and the values live only in OpenChamber and OpenCode memory and the OS-protected vault. The marker carries no identity or grant; the resolver requires the host's authoritative binding for the loaded directory, declared field, and current installation. Resolving in the child rather than streaming a map from the parent also keeps rotation working after managed process adoption and across a separate desktop `server-service`, where no parent IPC survives. External OpenCode builds are not patched and the managed config strips markers for a non-bundled binary, so they receive no secret.
@@ -69,6 +89,36 @@ The bundle splits into chunks, and an entry's statically imported chunks run bef
 
 `ffi-rs`, FFF's binary finder, photon's wasm loader and Turndown look for files next to their own package at run time, which a bundle no longer has; `jsonc-parser`'s `main` is a UMD build that requires its parts at run time. The plugin in `prepare-opencode-server.mjs` makes the same rewrites as OpenCode's Node build (`packages/cli/vite.node.config.ts`) and takes `jsonc-parser`'s ESM entry, so each loader reads the staged file or bundled module instead.
 
+### Why the bundled server releases Windows worktrees after Git unregisters them
+
+OpenCode's `worktree_remove` and a terminal's `git worktree remove` bypass
+OpenChamber's Git routes. Git for Windows can remove the registration but
+fail to delete the directory because a local MCP server still runs there.
+OpenCode then treats the missing repository as a reason to require force.
+
+`worktreeReleasePlugin` runs after a move has committed, whether applied
+immediately or by a running session at its next step. Only the last
+unarchived session leaving a linked checkout releases its locations. Open
+terminals and client connections that retain a location keep it running.
+The watch on Git's registration stays outside the checkout after the move
+so a later terminal removal also clears OpenCode's saved entry.
+
+For removal without a move, a clean status or explicit force lets the
+tool release the open folder first. This keeps Git from stopping halfway
+through a checkout when an MCP server runs in a subdirectory. Git still
+decides whether removal is allowed. On failure the service checks the missing `.git` marker and a
+successful listing of the primary checkout before recovering. For external
+Git, both the registration and the marker must disappear. Git can
+already have printed a permission error by the time the watch fires.
+
+Release only local locations at or below that checkout. Use `rmdir` on
+empty directories left on their paths, never recursive deletion. A
+replacement directory keeps its contents. If another process still holds
+the folder, the tool reports the leftover and drops the stale Git entry.
+When updating OpenCode, check `session/move`, `session/execution`, `instance`, `worktree` and the built-in
+tool's `removeFailure` together. Drop the patch when upstream covers
+both removal paths. External OpenCode binaries do not use this bundle.
+
 ### Why the server closes a Windows folder watch itself
 
 On Windows, `fs.watch` on a folder that is then deleted reports the folder's own absolute path without end, in Node and in Bun, and takes a whole core, mostly in the kernel (measured on 2026-11-25: Node 24.20, Bun 1.4.3, OpenCode 2.3.0). OpenCode watches `.git` and the parents of its config files this way, so deleting a project or worktree it has open was enough. `windows-folder-watch.mjs` wraps `fs.watch` before OpenCode loads and closes the watch at the first such event; ordinary events carry a relative name. A folder recreated at the same path is not watched again by that subscription, which matches a deleted folder on other platforms. Turning OpenCode's watcher off instead (`OPENCODE_DISABLE_FILEWATCHER`) would lose live config, skill and branch updates. The wrapper works on Node, which runs the bundle, and leaves watches with a non-UTF-8 encoding alone, where a relative name can decode to an absolute-looking one. An OpenCode the app does not bundle, including the Bun CLI, is not covered.
@@ -93,7 +143,7 @@ Plugins and their transitive dependencies (such as provider plugins built on `@o
 
 ### Why conversation rewind has a bundled endpoint
 
-OpenCode 2.5.1 stages a revert with `files: false` by first replaying the prior
+OpenCode 2.6.4 still stages a revert with `files: false` by replaying the prior
 file rewind from its original snapshot. The bundler adds
 `POST /api/session/:id/revert/conversation-only` to stage, move or clear a
 transcript boundary without reaching the snapshot service. It stores the mode

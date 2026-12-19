@@ -7,7 +7,7 @@ import { isPlainObject, isString } from '../shared/guards.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
 import { DIRECTORY_UNREACHABLE } from '../directory-reachability/index.js';
 import { readProjects } from './project-batch.js';
-import { OpenCode } from '@opencode/client';
+import { releaseWorktreeLocations } from './worktree-locations.js';
 import { createGitRedactor } from './redaction.js';
 import { runAsUserAction } from '../environment/refresh-scope.js';
 import { isDiskPathRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
@@ -119,35 +119,8 @@ const toGitRemoteSummary = (remote: { name?: unknown; fetchUrl?: string | null; 
   pushUrl: redactRemoteUrl(remote?.pushUrl),
 });
 
-const WORKTREE_INSTANCE_DISPOSE_TIMEOUT_MS = 5_000;
-
-const toLocationKey = (directory: string) => String(directory || '').replace(/\\/g, '/').replace(/\/+$/, '');
-
 export const createWorktreeInstanceDisposer = ({ buildOpenCodeUrl, getOpenCodeAuthHeaders }: InstanceDisposerDependencies) => {
-  return async (worktreeDirectory: string) => {
-    const client = OpenCode.make({
-      baseUrl: buildOpenCodeUrl('/', '').replace(/\/$/, ''),
-      headers: getOpenCodeAuthHeaders(),
-      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(WORKTREE_INSTANCE_DISPOSE_TIMEOUT_MS) }),
-    });
-    const root = toLocationKey(worktreeDirectory);
-    const errors: unknown[] = [];
-    const inside = await client.debug.location.list().then(
-      (locations) => locations.map((location) => location.directory)
-        .filter((directory) => toLocationKey(directory).startsWith(`${root}/`)),
-      (error) => {
-        errors.push(error);
-        return [];
-      },
-    );
-    const evictions = await Promise.allSettled([worktreeDirectory, ...inside].map((directory) => (
-      client.debug.location.evict({ location: { directory } })
-    )));
-    for (const eviction of evictions) {
-      if (eviction.status === 'rejected') errors.push(eviction.reason);
-    }
-    if (errors.length > 0) throw errors[0];
-  };
+  return async (worktreeDirectory: string) => releaseWorktreeLocations(worktreeDirectory, buildOpenCodeUrl('/', ''), getOpenCodeAuthHeaders());
 };
 
 
@@ -1094,7 +1067,7 @@ export function registerGitRoutes(app: Application, {
 
       const { path, paths } = fieldsOf(req.body) ?? {};
       const filePaths = Array.isArray(paths) ? paths : [path];
-      if (!filePaths.some((value) => isString(value) && value.trim())) {
+      if (!filePaths.some((value) => isString(value) && value !== '')) {
         return res.status(400).json({ error: 'path parameter is required' });
       }
 
@@ -1116,7 +1089,7 @@ export function registerGitRoutes(app: Application, {
 
       const { path, paths } = fieldsOf(req.body) ?? {};
       const filePaths = Array.isArray(paths) ? paths : [path];
-      if (!filePaths.some((value) => isString(value) && value.trim())) {
+      if (!filePaths.some((value) => isString(value) && value !== '')) {
         return res.status(400).json({ error: 'path parameter is required' });
       }
 

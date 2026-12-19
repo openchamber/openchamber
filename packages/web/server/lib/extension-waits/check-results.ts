@@ -1,6 +1,6 @@
 import { waitCheckOutcomeSchema } from '@openchamber/sdk/schemas';
 
-import type { Wait } from './runtime.js';
+import type { Wait } from './wait-file.js';
 
 export interface CheckResultHandlers {
   isCurrent: (wait: Wait) => boolean;

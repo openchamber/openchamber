@@ -17,4 +17,6 @@
     <string name="enrolment_push_body">将 %1$s 添加到你的账户？</string>
     <string name="page_push_title">新页面</string>
     <string name="page_push_body">%1$s 给你发送了一个页面</string>
+    <string name="voice_conversation">语音对话</string>
+    <string name="voice_end">结束对话</string>
 </resources>

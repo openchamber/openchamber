@@ -100,7 +100,7 @@ beforeEach(() => {
         Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
     }
     node = document.createElement('div'); document.body.append(node);
-    Object.defineProperties(node, { scrollHeight: { value: 2000 }, clientHeight: { value: 500 } });
+    Object.defineProperties(node, { scrollHeight: { configurable: true, value: 2000 }, clientHeight: { value: 500 } });
     node.scrollTo = () => { writes += 1; };
     const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
@@ -444,6 +444,24 @@ test('a question card named by its dock line comes into view, past a card above 
     expect(isWaitingPageRevealPending('session')).toBe(false);
 });
 
+test('a question form in the chat taller than the screen shows its end, where Submit and Cancel are, above the composer', async () => {
+    await render('visible'); await frame();
+    node.scrollTop = 300;
+    const { block, targets } = waitingPage(1100);
+    // In the chat a form sits in the list footer, above the 100 px spacer the composer covers.
+    const footer = document.createElement('div');
+    footer.dataset.listRow = 'footer';
+    const tailReserve = document.createElement('div');
+    tailReserve.dataset.tailReserve = '';
+    Object.defineProperty(tailReserve, 'getBoundingClientRect', { value: () => ({ height: 100 }) });
+    node.append(footer);
+    footer.append(block, tailReserve);
+    act(() => dispatchPageWaiting(block));
+    await frame();
+    // The form's bottom (1800) ends 100 px above the viewport's bottom; its top would aim at 1088.
+    expect(targets).toEqual([1400]);
+});
+
 test('leaves a reader who scrolled up away from a page waiting for an answer', async () => {
     await render('visible'); await frame();
     node.scrollTop = 300;
@@ -616,44 +634,51 @@ test('while the turn runs, a reader who scrolls back to the end is followed at o
 const stubObservers = () => {
     let grew: (() => void) | null = null;
     class StubObserver {
-        constructor(callback?: () => void) { if (callback) grew = callback; }
-        observe() {}
+        constructor(private callback: () => void) {}
+        observe(target: Element) { if (target === node.firstElementChild) grew = this.callback; }
         disconnect() {}
     }
     Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, writable: true, value: StubObserver });
     Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: StubObserver });
-    return () => grew;
+    return () => {
+        if (!grew) throw new Error('The timeline did not observe its content');
+        contentLength += 300;
+        grew();
+    };
 };
 
-const tallReply = (top = () => 300) => {
+const streamTallReply = async () => {
+    const content = document.createElement('div');
+    node.append(content);
+    Object.defineProperty(node, 'scrollHeight', { get: () => contentLength });
+    contentLength = 500;
+    await render('visible'); await frame();
+    contentLength = 2000;
     const reply = document.createElement('div');
     reply.dataset.streamingReply = '';
-    node.append(reply);
+    content.append(reply);
     // 1,200 px tall: its start sits 16 px above its top, and it outgrows the
     // 500 px viewport.
     Object.defineProperty(reply, 'getBoundingClientRect', {
-        value: () => ({ top: top() - node.scrollTop, bottom: top() + 1200 - node.scrollTop, height: 1200 }),
+        value: () => ({ top: 300 - node.scrollTop, bottom: 1500 - node.scrollTop, height: 1200 }),
     });
-    return reply;
 };
 
 test('the follow stops at the start of a reply taller than the screen, and growth does not move the reader', async () => {
     const mutation = stubObservers();
-    tallReply();
-    await render('visible'); await frame();
+    await streamTallReply();
     node.scrollTop = 0;
     act(() => scroll.onTimelineDataChange());
     expect(node.scrollTop).toBe(284);
     expect(scroll.userOwnsScroll).toBe(true);
 
-    act(() => mutation()?.());
+    act(mutation);
     await frame();
     expect(node.scrollTop).toBe(284);
 });
 
 test('a reply whose start was already above the viewport does not stop the follow', async () => {
-    tallReply();
-    await render('visible'); await frame();
+    await streamTallReply();
     node.scrollTop = 600;
     act(() => scroll.onTimelineDataChange());
     expect(node.scrollTop).toBe(1500);
@@ -662,8 +687,7 @@ test('a reply whose start was already above the viewport does not stop the follo
 
 test('a waiting page revealed after a stop keeps the question in view as the list grows', async () => {
     const mutation = stubObservers();
-    tallReply();
-    await render('visible'); await frame();
+    await streamTallReply();
     node.scrollTop = 0;
     act(() => scroll.onTimelineDataChange());
     // The stop released the follow at the reply's start.
@@ -676,7 +700,7 @@ test('a waiting page revealed after a stop keeps the question in view as the lis
     // Where the reveal put the reader, below the reply's start at 284.
     node.scrollTop = 1300;
 
-    act(() => mutation()?.());
+    act(mutation);
     await frame();
     expect(node.scrollTop).toBe(1300);
 });

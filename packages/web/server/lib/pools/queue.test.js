@@ -34,6 +34,12 @@ it('scopes the queue and evidence to one owner and retains machine routing after
     expect(queue.tasks[0]).not.toHaveProperty('evidence');
     expect(queue).not.toHaveProperty('knowledge');
     expect(store.details('owner', pool.poolId, 'build')).toMatchObject({ summary: 'Built', evidence: ['artifact'] });
+    const combined = store.details('owner', pool.poolId, undefined, 'build');
+    expect(combined.tasks).toEqual(queue.tasks);
+    expect(combined.details).toEqual(store.details('owner', pool.poolId, 'build'));
+    expect(combined.revision).toEqual(combined.details.revision);
+    expect(store.details('owner', pool.poolId, undefined, 'gone').details).toBeUndefined();
+    expect(() => store.details('other', pool.poolId, undefined, 'build')).toThrow(/not found/);
     expect(store.owned('owner')[0]).not.toHaveProperty('tasks');
   } finally {
     store.close();
@@ -162,6 +168,8 @@ it('keeps a committed reservation and model across reload and rolls back a rejec
     })).toThrow(/Circular/);
     first.close();
     const restored = second.get(pool.poolId);
+    expect(second.plans()).toMatchObject([{ id: pool.poolId, workers: [{ fence: attempt.fence, resources: ['checkout'] }] }]);
+    expect(second.details('owner', pool.poolId).revision).toBe(restored.revision);
     expect(second.latest(pool.poolId).facts).toEqual([]);
     expect(restored.tasks[0].attempt.fence).toBe(attempt.fence);
     expect(claim(restored, new Set(restored.tasks[0].resources))).toBeUndefined();

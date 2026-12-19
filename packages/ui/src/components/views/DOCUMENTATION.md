@@ -462,8 +462,15 @@ one at a time while the bar is open, but on the local scopes the first one asks
 answer while their revision holds; a failed batch, a path it leaves out, or a
 runtime without `getGitDiffs` (VS Code) falls back to the file's own read. The
 batch reader forgets a rejected request so the next read can retry it. The
-range and turn scopes already hold their diffs and read nothing new. While
-files are still being read the total reads `12+`. The active match is followed by what it
+range and turn scopes already hold their diffs and read nothing new.
+
+Find keeps the fetched context when ignoring whitespace in an expanded file.
+It searches whitespace-only pairs as context, using each side's own line and
+character positions. A file revision or context-mode change removes stale
+matches immediately, and a read invalidated by that change cannot publish
+results even if the same context mode is selected again.
+
+While files are still being read the total reads `12+`. The active match is followed by what it
 points at, so a file landing or re-read ahead of it does not move the view. A read that fails is counted in the bar
 and read again the next time the bar opens, so one unreadable file never turns
 into a silent zero. A file Git no longer has, or a folder it keeps as one row,
@@ -1114,7 +1121,24 @@ ask for the two versions apart from their patches: `useGitComparison.fetchVersio
 reads them from `GET /api/git/range-file-versions` or from the change request
 route with `binary=true`. A provider that ignores the flag, as an extension
 provider may, answers text that is no data URL, and the diff keeps the binary
-placeholder.
+placeholder. A changed image in a branch, commit or pull request comparison takes
+the same route: its patch only says the files differ, so `useDiffViewComparisons`
+asks `fetchVersions` for it and shows both versions, as the working tree does
+through `getFileDiff`. An image keeps its patch when the read fails or a side is
+missing that its status (`A`, `D`) does not explain; an office document without a
+`data:` URL keeps the placeholder. The routes that label
+stored bytes `application/octet-stream` get the image's media type back in the
+app, which an SVG needs to draw.
+
+### Why a pull request's images are matched by blob id and not by head SHA
+
+The patch and the versions are two reads, and the pull request can move between
+them. Not every provider names the head its patch was cut from, but a Git patch
+names both blobs on its `index` line, and `/api/walkthrough/pr-file` answers the
+blob ids of the bytes it read. `fetchVersions` refuses an image whose ids differ,
+and the diff keeps the patch. GitLab's rebuilt patch has no `index` line, so its
+images stay on the patch. An SVG left on its text patch refuses to expand collapsed
+context in a pull request: the full text is a later read nothing ties to that patch.
 
 ## What a surface does while its zone animates
 

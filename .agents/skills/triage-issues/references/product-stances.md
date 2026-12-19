@@ -36,6 +36,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 
 ## Composer
 
+- Up starts prompt history in an empty composer. Editing a recalled prompt returns the arrows to the editor. Skip entries with no text or restorable files. No toggle.
 - No prompt optimizer. Mid-session the agent already sees more than a rewriter would, and that is the reason to give.
 - Autocomplete: no resizing, no favorites, no word completion.
 - The composer is moving off CodeMirror, so nothing new builds on CodeMirror.
@@ -47,6 +48,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 
 ## Chat
 
+- In the focused transcript, plain Up/Down scroll and Alt+Up/Down step between prompts. No setting ([#4542](https://github.com/openchamber/openchamber/issues/4542)).
 - An address written without a protocol becomes a link only as a lowercase host under `com`, `org`, `net`, `io`, `dev`, `ai` or `ua`, or as `localhost` or `127.0.0.1` with a port. Other endings stay text, because file names such as `README.md` and `main.rs` are valid domains; a new ending is added only when the maintainer names it (decided in session, 2026-12-10).
 - Chat width has three values, Default, Wider and Full. Full was retired in 2026-11 and brought back in 2026-12 because users missed it; it re-wraps once per panel toggle like the others.
 
@@ -115,7 +117,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A provider-requested retry wait is respected (OpenCode caps it at 15 minutes); no setting or button to retry sooner ([#6014](https://github.com/openchamber/openchamber/issues/6014), [#5224](https://github.com/openchamber/openchamber/issues/5224)).
 - An agent wrapped as a model provider (Hermes and the like) gets no special handling of its nonstandard stream events; its integration translates them into events OpenCode understands ([#5604](https://github.com/openchamber/openchamber/issues/5604)).
 - Several accounts for search providers wait until OpenCode supports them ([#7034](https://github.com/openchamber/openchamber/issues/7034)).
-- Custom provider model discovery is a one-time prefill triggered by a button in the custom provider form, and is refused in enterprise mode (#4193).
+- New custom providers default to Automatic on OpenCode 2.6+; existing manual providers stay Manual. Manual keeps one-time model prefill (#4193). Enterprise mode refuses both setup paths.
 - OpenRouter OAuth goes directly through OpenChamber, without a wrapper service.
 - Stats shows the cost OpenCode recorded. No estimated cost for subscriptions from catalog prices: real per-request prices differ per model, so an estimate would be invented ([#7152](https://github.com/openchamber/openchamber/issues/7152)).
 - Stats periods: the fixed chips plus one custom from–to date picker. No billing-cycle presets, since every provider counts its cycle differently ([#6996](https://github.com/openchamber/openchamber/issues/6996), [#6184](https://github.com/openchamber/openchamber/issues/6184)).

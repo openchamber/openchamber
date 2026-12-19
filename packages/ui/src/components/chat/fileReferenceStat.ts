@@ -109,6 +109,22 @@ const fileNameLookupSchema = z.object({ paths: z.array(z.string()) });
 const FILE_NAME_LOOKUP_CACHE = new Map<string, Promise<string | null>>();
 const FILE_NAME_LOOKUP_CACHE_MAX = 200;
 
+const UNSUPPORTED_SEGMENT_CHAR = /[\\*?[\]:]/;
+
+const isLookupableSegment = (segment: string) => (
+  segment.length > 0
+  && segment !== '.'
+  && segment !== '..'
+  && !UNSUPPORTED_SEGMENT_CHAR.test(segment)
+);
+
+export const isLookupableFilePath = (path: string): boolean => (
+  path.length > 0
+  && path.length <= 255
+  && !/^(?:[\\/]|~[\\/]|[A-Za-z]:[\\/])/.test(path)
+  && path.split('/').every(isLookupableSegment)
+);
+
 export const lookupFilesByName = (name: string, effectiveDirectory: string): Promise<string[] | null> => (
   runtimeFetch(`/api/fs/find-by-name?name=${encodeURIComponent(name)}`, {
     method: 'GET',
