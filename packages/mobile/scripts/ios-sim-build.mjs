@@ -39,7 +39,10 @@ try {
     '-configuration', 'Debug',
     '-sdk', 'iphonesimulator',
     '-destination', 'generic/platform=iOS Simulator',
-    'CODE_SIGNING_ALLOWED=NO',
+    'CODE_SIGNING_ALLOWED=YES',
+    'CODE_SIGN_IDENTITY=-',
+    'CODE_SIGN_STYLE=Manual',
+    'DEVELOPMENT_TEAM=',
     'build',
   ]);
 } finally {
