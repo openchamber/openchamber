@@ -238,6 +238,8 @@ mock.module("@/components/ui", () => ({
 mock.module("../selection-store", () => ({
   useSelectionStore: {
     getState: () => ({
+      saveDraftSelection: () => undefined,
+      getDraftSelection: () => null,
       saveSessionModelSelection: () => undefined,
       saveSessionAgentSelection: () => undefined,
       saveAgentModelForSession: (sessionId: string, agent: string, provider: string, model: string) => {

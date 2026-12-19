@@ -287,7 +287,7 @@ The VS Code queue gate and its live inputs are documented in
 | `attachment-files.ts` | Attachment picker allowlists, MIME/content validation, structured-text sanitization, and HEIC conversion | Local chat attachments across shared UI runtimes |
 | `document-attachments.ts` | Bounded Office/OpenDocument extraction, document text serialization, embedded-image extraction, and positional citations | DOCX, PPTX, XLSX, ODT, ODP, and ODS chat attachments |
 | `input-store.ts` | Draft input state, attached files, synthetic parts, pending guest attach, destination-scoped fork replay handoff, the address the composer publishes (inline drafts and attachments), and what a native share or the Dictate quick action left for one new-session draft | Attachments and fork replay target runtime + directory + session; the published address is the composer's own session or `/btw` fork; share content and a dictation request are bound to the draft id they were requested for and are taken only by the composer rendering that draft; other pending input is app UI state |
-| `selection-store.ts` | Model/agent/variant selections | App UI state |
+| `selection-store.ts` | Model/agent/variant selections of sessions and unsent drafts | App UI state, drafts by runtime + `workDraftId` |
 | `voice-store.ts` | Voice state | App UI state |
 
 Pending text keeps column insertions and session-keyed restores in separate
@@ -369,6 +369,17 @@ A direct composer Send (`shownModelFallback`) runs on the model the composer sho
 The read is a check, never a gate for a model-only selection. When it fails for a send without an agent, such as `/compact` or a form reply with only a model pick, the action still goes out with the picked model stated explicitly: at worst OpenCode records one switch to the model it already runs. With an agent the agent cannot be compared, so a failed read is a definite pre-send failure and rolls the send back without prompt-confirmation reads, as before.
 
 ## Catalog changes apply live
+
+The config store holds one selection per directory, so a chat opened in the
+same folder overwrites what an unsent draft had picked. `draft-selection.ts`
+saves the draft's picked model, agent and effort when the draft is left, the
+page hides or the app switches servers, and opening it again restores them in
+place of the defaults. A draft without a pick saves nothing and keeps following
+the defaults. The save is skipped when another directory's configuration is
+already active, because that selection is no longer the draft's. A draft aimed
+at a worktree switches the directory before it applies defaults, so a manual
+selection found once a worktree's start folder resolves was picked in this
+draft and is carried into that folder.
 
 Worktree drafts keep their checkout root as target identity and expose a separate
 pending or resolved start folder to composer discovery. Runtime switches retire
