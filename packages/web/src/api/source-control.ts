@@ -82,7 +82,7 @@ import type {
 } from '@openchamber/ui/lib/api/types';
 import { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from '@openchamber/ui/lib/api/types';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
-import { boundReadQuery, machineScopeQuery } from './source-control-queries';
+import { boundReadQuery, capabilitiesQuery, machineScopeQuery } from './source-control-queries';
 import { branchWriteFlags, createItemWrites, writeFlags } from './source-control-item-writes';
 import type { RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import { parseBindingResponse, resolveBindingReadiness } from '../../server/lib/source-control/binding-contract.js';
@@ -1198,8 +1198,8 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       if (!response.ok) throw new Error(payload.error || response.statusText || 'Failed to list source control instances');
       return payload.instances.map(normalizeIdentity);
     },
-    capabilities: async (identity, directory): Promise<SourceControlCapabilities> => {
-      const payload = await request<SourceControlCapabilities & ErrorResponse>(fetch, identity, '/capabilities', {}, machineScopeQuery(directory));
+    capabilities: async (identity, directory, options): Promise<SourceControlCapabilities> => {
+      const payload = await request<SourceControlCapabilities & ErrorResponse>(fetch, identity, '/capabilities', {}, capabilitiesQuery(directory, options));
       return {
         identity: normalizeIdentity(payload.identity),
         authentication: payload.authentication,
