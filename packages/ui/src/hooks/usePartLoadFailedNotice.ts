@@ -3,6 +3,7 @@ import React from 'react';
 import { toast } from '@/components/ui/toast';
 import { subscribePartLoadFailed } from '@/lib/chunkLoadRecovery';
 import { useI18n } from '@/lib/i18n';
+import { pageWindow } from '@/lib/pageWindow';
 
 const PART_LOAD_FAILED_TOAST_ID = 'part-load-failed';
 
@@ -16,7 +17,7 @@ export const usePartLoadFailedNotice = (): void => {
       duration: Infinity,
       action: {
         label: t('partLoadFailed.reload'),
-        onClick: () => window.location.reload(),
+        onClick: () => pageWindow().location.reload(),
       },
     });
   }), [t]);

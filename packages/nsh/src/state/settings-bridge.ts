@@ -1,36 +1,23 @@
-import { effect, signal, untracked, type Accessor } from "nsh";
+import { platform, signal } from "nsh";
 
-import { invalidateSettingsCache, loadDesktopSettings } from "@/lib/persistence";
+import { syncDesktopSettings, type SettingsSyncedDetail } from "@/lib/persistence";
 import { subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch";
-import { useProjectsStore } from "@/stores/useProjectsStore";
+import { followSettingsFile } from "@/lib/settingsFileSync";
 
 export const outboundProxySupported = signal(false);
 
-function keepLastProjects(error: Error): void {
-  console.warn(`settings read failed, keeping the last projects: ${error.message}`);
-}
-
-export function bridgeSettings<T>(changed: Accessor<T>): void {
-  let bootstrap = true;
-  let latest = 0;
-  const runtimeRevision = signal(0);
-  subscribeRuntimeEndpointChanged(() => {
+export function bridgeSettings(): void {
+  addEventListener("openchamber:settings-synced", (event) => {
+    if (!(event instanceof CustomEvent)) return;
+    // SAFETY: packages/ui's dispatchSettingsSynced is the only sender of this event and sends a SettingsSyncedDetail.
+    const { settings } = event.detail as SettingsSyncedDetail;
+    if (settings.outboundProxySupported !== undefined) outboundProxySupported.set(settings.outboundProxySupported);
+  });
+  subscribeRuntimeEndpointChanged((detail) => {
+    if (detail.runtimeKey === detail.previousRuntimeKey && detail.apiBaseUrl === detail.previousApiBaseUrl) return;
     outboundProxySupported.set(false);
-    runtimeRevision.update((revision) => revision + 1);
+    queueMicrotask(() => void syncDesktopSettings());
   });
-  effect(() => {
-    runtimeRevision();
-    changed();
-    const read = ++latest;
-    const adoptActiveProject = bootstrap;
-    bootstrap = false;
-    untracked(() => {
-      invalidateSettingsCache();
-      void loadDesktopSettings().then((settings) => {
-        if (!settings || read !== latest) return;
-        outboundProxySupported.set(settings.outboundProxySupported === true);
-        useProjectsStore.getState().synchronizeFromSettings(settings, { adoptActiveProject });
-      }, keepLastProjects);
-    });
-  });
+  followSettingsFile();
+  if (platform.os !== "web") void syncDesktopSettings();
 }

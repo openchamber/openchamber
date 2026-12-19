@@ -9,6 +9,11 @@ import { useComposerGitStatus } from "@/components/chat/composer/input/useCompos
 import { useIsVSCodeRuntime, useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
 import { useGitStore } from "@/stores/useGitStore";
 import { useThemeSystem } from "@/contexts/useThemeSystem";
+import { deliverOwnerOpenchamberControlEvent, followOwnerOpenchamberControlStream } from "@/lib/openchamberEvents";
+import { settingsClientId } from "@/lib/settings/surface";
+import { getDefaultTheme } from "@/lib/theme/themes";
+import type { Theme } from "@/types/theme";
+import { useUIStore } from "@/stores/useUIStore";
 import { writeThemePreferencesForRuntime } from "@/contexts/theme-storage";
 import { switchRuntimeEndpoint } from "../../src/state/runtime-switch";
 import { useZoneProjectNames } from "@/components/session/sidebar/sessions/useZoneProjectNames";
@@ -51,8 +56,10 @@ const row = (id: string, title: string, busy = false, archived: number | null = 
 const sessions = signal<SessionsByDirectory>({ entries: [{ directory: DIRECTORY, items: [row("s1", "First"), row("s2", "Second")], cursor: null }] });
 const directory = signal(DIRECTORY);
 const live = signal<Sessions>({ items: [], loaded: true });
-const settingsRevision = signal(0);
 let projectCount = 1;
+type RemoteSettings = { diffLayoutPreference?: string; useSystemTheme?: boolean; themeVariant?: string; themeId?: string; darkThemeId?: string };
+let remote: RemoteSettings = {};
+const remoteThemes: Theme[] = [];
 
 const project = (index: number) => ({ id: `p${index}`, path: `/work/p${index}`, addedAt: index, lastOpenedAt: index });
 
@@ -79,10 +86,14 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
     });
   }
   if (url.includes("/api/config/settings")) {
-    return new Response(JSON.stringify({ projects: Array.from({ length: projectCount }, (_, index) => project(index + 1)), activeProjectId: "p1" }), {
+    return new Response(JSON.stringify({ projects: Array.from({ length: projectCount }, (_, index) => project(index + 1)), activeProjectId: "p1", ...remote }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
+  }
+  if (url.includes("/api/config/themes")) {
+    if (remoteThemes.length === 0) return new Response("{}", { status: 503 });
+    return new Response(JSON.stringify({ themes: remoteThemes }), { status: 200, headers: { "content-type": "application/json" } });
   }
   return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
 };
@@ -110,9 +121,18 @@ async function probeAbort() {
 
 bridgeI18n();
 const runtimeAPIs = bridgeRuntimeAPIs();
-const themeSystem = bridgeThemes();
+const themeRevision = signal(0);
+const themeSystem = bridgeThemes(themeRevision);
 const runtime = bridgeSync({ sessions, live, directory, load: async (target) => void loads.update((list) => [...list, target]) });
-bridgeSettings(settingsRevision);
+followOwnerOpenchamberControlStream();
+bridgeSettings();
+
+const announceSettings = (client: string) => deliverOwnerOpenchamberControlEvent({
+  type: "openchamber:settings-changed",
+  properties: { source: "preferences", changedKeys: ["projects"], client },
+});
+
+const orchid: Theme = { ...getDefaultTheme(true), metadata: { ...getDefaultTheme(true).metadata, id: "orchid-dark", name: "Orchid" } };
 
 function Button(props: { id: string; onPress: () => void }) {
   return (
@@ -159,6 +179,7 @@ function Hosts() {
     const system = useThemeSystem();
     return `${system.themeMode}:${system.currentTheme.metadata.id}`;
   });
+  const diffLayout = useHook(() => useUIStore((state) => state.diffLayoutPreference));
   const branch = useHook(() => {
     ran("git");
     useComposerGitStatus(DIRECTORY, useRuntimeAPIs().git);
@@ -171,6 +192,7 @@ function Hosts() {
   return (
     <View>
       <Show id="theme" read={theme} />
+      <Show id="diff-layout" read={diffLayout} />
       <Show id="branch" read={branch} />
       <Show id="vscode" read={() => String(vscode())} />
       <Show id="title" read={title} />
@@ -214,7 +236,14 @@ mount(() => (
     <Button id="open-older" onPress={() => runtime.childStores.getChild(DIRECTORY)?.setState((state) => ({ session: [{ ...state.session[0], id: "s0", title: "Older" }, ...state.session] }))} />
     <Button id="reversed" onPress={() => replace([row("s2", "Second"), row("s1", "First")])} />
     <Button id="same" onPress={() => replace([row("s1", "First"), row("s2", "Second")])} />
-    <Button id="settings-changed" onPress={() => { projectCount = 2; settingsRevision.update((value) => value + 1); }} />
+    <Button id="settings-changed" onPress={() => { projectCount = 2; announceSettings("another-window"); }} />
+    <Button id="remote-diff-layout" onPress={() => { remote = { diffLayoutPreference: "side-by-side" }; announceSettings("another-window"); }} />
+    <Button id="own-settings-changed" onPress={() => { projectCount = 2; announceSettings(settingsClientId); }} />
+    <Button id="remote-custom-theme" onPress={() => {
+      remote = { useSystemTheme: false, themeVariant: "dark", themeId: "orchid-dark", darkThemeId: "orchid-dark" };
+      announceSettings("another-window");
+    }} />
+    <Button id="theme-file" onPress={() => { remoteThemes.push(orchid); themeRevision.update((value) => value + 1); }} />
     <Text testID="loads">{() => loads().join(",")}</Text>
     <Text testID="native-title">{() => nativeT("common.language.english")}</Text>
   </View>

@@ -208,6 +208,9 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
     if (props.auth?.sessionState?.() === "reauthenticating") untracked(() => void check());
   });
   effect(() => {
+    if (state() === "authenticated" && props.auth?.homeReady?.()) homeChecked.set(true);
+  });
+  effect(() => {
     if (state() !== "authenticated" || props.auth?.skipAuth || homeChecked()) return;
     const resolve = props.auth?.resolveHome;
     let alive = true;

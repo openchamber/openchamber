@@ -5,8 +5,10 @@ import { RUNS_KEY } from "./bridges-keys";
 
 type Record = { runs: { [name: string]: number }; requests: string[] };
 
-const openApp = async (modules?: NonNullable<Parameters<typeof open>[1]>["modules"]) => {
-  const app = await open("./bridges-app.tsx", { platform: "macos", width: 1280, height: 2000, clock: {}, modules });
+type OpenOptions = NonNullable<Parameters<typeof open>[1]>;
+
+const openApp = async (modules?: OpenOptions["modules"], platform: OpenOptions["platform"] = "macos") => {
+  const app = await open("./bridges-app.tsx", { platform, width: 1280, height: 2000, clock: {}, modules });
   await app.clock?.runFor(300);
   return app;
 };
@@ -204,5 +206,31 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     expect(await step(app, "settings-changed")).toEqual(["projects"]);
     expect(read(app).requests.length).toBe(before + 1);
     expect(text(app, "zones")).toBe("true");
+  });
+
+  test("this app's own settings write is not read back", async () => {
+    const app = await openApp();
+    const before = read(app).requests.length;
+    expect(await step(app, "own-settings-changed")).toEqual([]);
+    expect(read(app).requests.length).toBe(before);
+  });
+
+  test("a preference another client changed reaches the store the screen reads", async () => {
+    const app = await openApp(undefined, "windows");
+    expect(text(app, "diff-layout")).not.toBe("side-by-side");
+    await step(app, "remote-diff-layout");
+    expect(text(app, "diff-layout")).toBe("side-by-side");
+  });
+
+  test("a theme another client chose waits for its file, then is kept for a start without the server's list", async () => {
+    const app = await openApp(undefined, "windows");
+    await step(app, "remote-custom-theme");
+    expect(text(app, "theme")).toBe("system:openchamber-light");
+    await step(app, "theme-file");
+    expect(text(app, "theme")).toBe("dark:orchid-dark");
+    await app.waitUntil(() => app.storage().selectedThemeId === "orchid-dark");
+    const next = await open("./bridges-app.tsx", { platform: "windows", width: 1280, height: 2000, clock: {}, storage: app.storage() });
+    await next.waitUntil(() => text(next, "theme") !== null);
+    expect(text(next, "theme")).toBe("dark:orchid-dark");
   });
 });

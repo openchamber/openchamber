@@ -32,6 +32,8 @@ test("a known home opens immediately and an unresolved home waits for its result
   expect(app.shows(`id:${id}-child`)).toBe(false);
   await app.press(`id:${id}-settle-home`);
   await app.waitFor(`id:${id}-child`);
+  await app.press(`id:${id}-settle-home`);
+  expect(app.shows(`id:${id}-child`)).toBe(true);
 });
 
 test("a trusted local runtime stays open during a failed check", async () => {

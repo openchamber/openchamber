@@ -15,16 +15,19 @@ import { bridgeSync } from "./sync-bridge";
 import { bridgeThemes } from "./theme-bridge";
 
 const sessions = await Workspace.sessions();
-const projects = await Workspace.projects();
-const settings = await Workspace.settings();
 const sessionMetadata = await Workspace.sessionMetadata();
 const themeRevision = await Workspace.themeRevision();
 const machineFeed = await Machines.feed();
 const inbox = await Data.inbox();
-export function bridgePackagesUi(): void {
-  bridgeI18n();
+
+export function bridgeTheme(): void {
   bridgeRuntimeAPIs();
   bridgeThemes(themeRevision);
+}
+
+export function bridgePackagesUi({ themed = false }: { themed?: boolean } = {}): void {
+  bridgeI18n();
+  if (!themed) bridgeTheme();
   const connected = () => status().state === "open";
   const runtime = bridgeSync({ sessions, live: liveSessions, directory: () => status().project, load: (directory) => Workspace.loadSessions(directory) });
   bridgeSessionActions(runtime);
@@ -32,7 +35,7 @@ export function bridgePackagesUi(): void {
     const { session, items } = inbox();
     untracked(() => syncInboxPrompts(session, items));
   });
-  bridgeSettings(() => [projects(), settings()]);
+  bridgeSettings();
   bridgeSessionMetadata(sessionMetadata);
   bridgeSessionEvents({ sessions, connected });
   bridgeFileEvents();

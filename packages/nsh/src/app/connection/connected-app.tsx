@@ -11,6 +11,7 @@ import { fetchStartupDiagnostics, getInitRecoveryDescriptionKey, type StartupDia
 import { useConfigStore } from "@/stores/useConfigStore";
 
 import { status } from "../../sources/desktop-data";
+import { bridgeTheme } from "../../state/app-bridges";
 import { select } from "../../state/bind";
 import { followNativeConnection } from "../../state/connection-bridge";
 import { captureRuntimeInstance } from "../../state/runtime-switch";
@@ -81,10 +82,11 @@ function StartedApp(props: { children?: JSX.Element }) {
   const initialized = select(useConfigStore, (state) => state.isInitialized);
   const unavailable = select(useServerAvailabilityStore, (state) => state.unavailable !== null);
   const recovering = computed(() => initRetryExhausted() && !initialized() && !unavailable());
-  return <>{() => recovering() ? <LiveInitializationRecovery /> : props.children}</>;
+  return <>{() => recovering() ? <LiveInitializationRecovery /> : untracked(() => props.children)}</>;
 }
 
 export function ConnectedApp(props: { children?: JSX.Element }) {
+  bridgeTheme();
   cleanup(startConnectionRecoveryWatch());
   const auth = platform.os === "web" ? webSessionAuth() : null;
   return (

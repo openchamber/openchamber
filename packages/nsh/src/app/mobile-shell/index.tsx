@@ -38,6 +38,7 @@ import { useAgentMemorySync } from "@/hooks/useAgentMemorySync";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { syncSessionList } from "../session-list-sync";
 import { watchWebSessionRoute } from "../web-session-route";
+import { watchWebSettingsRoute } from "../web-settings-route";
 import { MobileShellView } from "./MobileShellView";
 import { syncOpenSession } from "./session-sync";
 import { MobileWorkspaceGit } from "./workspace-git";
@@ -55,7 +56,7 @@ const draftMetadataJson = (): string | null => {
 };
 
 export function MobileShell(props: MobileShellProps) {
-  bridgePackagesUi();
+  bridgePackagesUi({ themed: true });
   useHook(useTerminalSessionKeepalive);
   bootLikeReact();
   installPluginPaneHost();
@@ -101,6 +102,7 @@ export function MobileShell(props: MobileShellProps) {
   };
 
   syncOpenSession({ nativeSession: sessionId, nativeDirectory: () => sessionDirectory() || null, openNative: openSession });
+  effect(() => watchWebSettingsRoute());
   const sessionsDrawerVisible = signal(false);
   effect(() => {
     if (platform.os === "web") return watchWebSessionRoute(sessionsDrawerVisible);

@@ -54,7 +54,7 @@ function Frame({ state }: { state: typeof SESSION_AUTH_STATES[number] }) {
         <SessionAuthGate auth={auth} testID={id}><Text testID={`${id}-child`}>{AUTH_CONTENT}</Text></SessionAuthGate>
       )}
       {host.params.only && kind === "home" ? (
-        <View role="button" testID={`${id}-settle-home`} onPress={() => { homeReady.set(true); resolveHome?.(); }}><Text>Resolve home</Text></View>
+        <View role="button" testID={`${id}-settle-home`} onPress={() => { homeReady.set(!homeReady()); if (homeReady()) resolveHome?.(); }}><Text>Resolve home</Text></View>
       ) : null}
       {host.params.only && kind === "locked" ? (
         <View role="button" testID={`${id}-change-host`} onPress={() => {

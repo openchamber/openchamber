@@ -90,7 +90,7 @@ function Scenario(props: { state: CompatibilityFixtureState }) {
       </View>
       <View testID={`${GATE_ID}-frame`} style={{ width: state.width ?? 490, height: 540, direction: state.rtl ? "rtl" : "ltr" }}>
         <OpenCodeCompatibilityGate testID={GATE_ID} enabled={enabled()} host={runtime} subscribeForRecheck={subscribe} showDesktopSwitcher={Boolean(state.desktop)}>
-          {() => <Application />}
+          <Application />
         </OpenCodeCompatibilityGate>
       </View>
     </View>

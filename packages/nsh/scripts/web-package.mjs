@@ -1,6 +1,7 @@
 // The web player resolves ImageAsset keys through #nsh-app. Give it the
 // drawings in the document, so tint, size and the native assets stay intact.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
@@ -30,7 +31,28 @@ for (const key of Object.keys(app.assets)) {
   app.assets[key] = `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 const encoded = JSON.stringify(app).replaceAll("<", "\\u003c");
-const output = html.replace(tag, () => match[1] + encoded + match[3]);
+
+const splash = `(() => {
+  let mode, light, dark;
+  try {
+    mode = localStorage.getItem("themeMode");
+    light = localStorage.getItem("splashBgLight");
+    dark = localStorage.getItem("splashBgDark");
+  } catch {}
+  const isDark = mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const sheet = new CSSStyleSheet();
+  sheet.insertRule("html, body {}");
+  sheet.cssRules[0].style.backgroundColor = isDark ? "#151313" : "#FFFCF0";
+  const saved = isDark ? dark : light;
+  if (saved) sheet.cssRules[0].style.backgroundColor = saved;
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+})();
+`;
+const splashFile = `openchamber-splash.${createHash("sha256").update(splash).digest("hex").slice(0, 10)}.js`;
+writeFileSync(join(site, splashFile), splash);
+const output = html
+  .replace(tag, () => match[1] + encoded + match[3])
+  .replace("</head>", `<script src="${splashFile}"></script>\n</head>`);
 writeFileSync(index, output);
 if (existsSync(index + ".gz")) writeFileSync(index + ".gz", gzipSync(output));
 if (existsSync(index + ".br")) writeFileSync(index + ".br", brotliCompressSync(output));

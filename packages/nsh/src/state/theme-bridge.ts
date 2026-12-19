@@ -1,10 +1,11 @@
-import { batch, colorScheme, computed, effect, registerFont, setColorScheme, setTheme as setNativeTheme, signal, untracked, type Accessor } from "nsh";
+import { batch, colorScheme, computed, effect, platform, registerFont, setColorScheme, setTheme as setNativeTheme, signal, untracked, type Accessor } from "nsh";
 import { z } from "zod";
 
+import { forgetCachedCustomTheme, isUnconfirmedCustomTheme, readCachedCustomThemes, writeCachedCustomThemes } from "@/contexts/customThemeCache";
 import { adoptThemePreferencesForRuntime, resolveThemePreferencesForRuntime, resolveThemePreferencesFromSettingsSync, writeThemePreferencesForRuntime } from "@/contexts/theme-storage";
-import type { SettingsSyncedDetail } from "@/lib/persistence";
 import { ThemeSystemContext, type ThemeContextValue } from "@/contexts/theme-system-context";
-import { updateDesktopSettings } from "@/lib/persistence";
+import { getSettingsReadRevision, updateDesktopSettings, type SettingsSyncedDetail } from "@/lib/persistence";
+import { pageWindow } from "@/lib/pageWindow";
 import { runtimeFetch } from "@/lib/runtime-fetch";
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
 import { useRoutingStore } from "@/stores/useRoutingStore";
@@ -13,6 +14,7 @@ import { themeListSchema, themeSchema } from "@/lib/theme/definition";
 import { ThemeImportError } from "@/lib/theme/importErrors";
 import { isThemePackageSource, sendThemePackage, themePackageError } from "@/lib/theme/themePackage";
 import { getDefaultTheme, themes } from "@/lib/theme/themes";
+import { getSafeStorage } from "@/stores/utils/safeStorage";
 import type { Theme, ThemeMode } from "@/types/theme";
 import { provide, provideToEveryHook } from "./hooks/use-hook";
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from "./runtime-switch";
@@ -39,6 +41,18 @@ function tokensFor(theme: Theme): Record<string, string> {
   return tokens;
 }
 
+function keepPageSplash(themeMode: ThemeMode, light: string, dark: string): void {
+  if (platform.os !== "web") return;
+  try {
+    const page = pageWindow().localStorage;
+    page.setItem("themeMode", themeMode);
+    page.setItem("splashBgLight", light);
+    page.setItem("splashBgDark", dark);
+  } catch {
+    return;
+  }
+}
+
 export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
   const preferences = signal<Preferences>(resolveThemePreferencesForRuntime(getRuntimeKey()));
   const uiFont = select(useUIStore, (state) => state.uiFont);
@@ -48,30 +62,37 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
   const policyEnterprise = select(useEnterprisePolicyStore, (state) => state.enterpriseMode);
   const routingEnterprise = select(useRoutingStore, (state) => state.enterpriseMode);
   const registeredFonts = new Set<string>();
-  const custom = signal<Theme[]>([]);
+  const custom = signal<Theme[]>(readCachedCustomThemes(getRuntimeKey()));
   const loading = signal(false);
   const available = computed(() => mergeThemeLibrary(custom(), themes));
   const byId = (id: string, variant: "light" | "dark") => available().find((theme) => theme.metadata.id === id && theme.metadata.variant === variant);
   let runtime = new AbortController();
   let listRead: AbortController | undefined;
   let latestImport = 0;
+  let listConfirmed = false;
+  let requestedMissing = "";
+  let waitingSync: { runtimeKey: string; readRevision: number; detail: SettingsSyncedDetail } | null = null;
+
+  const resolve = (id: string, variant: "light" | "dark"): Theme => byId(id, variant)
+    ?? available().find((theme) => theme.metadata.variant === variant && !isUnconfirmedCustomTheme(theme))
+    ?? getDefaultTheme(variant === "dark");
 
   const current = computed<Theme>(() => {
     const { themeMode, lightThemeId, darkThemeId } = preferences();
     const dark = themeMode === "system" ? colorScheme() === "dark" : themeMode === "dark";
-    return (dark ? byId(darkThemeId, "dark") : byId(lightThemeId, "light")) ?? getDefaultTheme(dark);
+    return dark ? resolve(darkThemeId, "dark") : resolve(lightThemeId, "light");
   });
 
   const update = (next: (previous: Preferences) => Preferences) => {
     const previous = untracked(preferences);
     const changed = next(previous);
     if (changed === previous) return;
+    waitingSync = null;
     preferences.set(changed);
-    writeThemePreferencesForRuntime(getRuntimeKey(), changed);
-    const themeVariant = changed.themeMode === "system" ? untracked(colorScheme) : changed.themeMode;
+    const { id: themeId, variant: themeVariant } = untracked(current).metadata;
     void updateDesktopSettings({
-      themeId: themeVariant === "light" ? changed.lightThemeId : changed.darkThemeId,
-      themeVariant,
+      themeId,
+      themeVariant: themeVariant === "light" ? "light" : "dark",
       useSystemTheme: changed.themeMode === "system",
       lightThemeId: changed.lightThemeId,
       darkThemeId: changed.darkThemeId,
@@ -92,7 +113,9 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
       const response = await runtimeFetch("/api/config/themes", { signal: read.signal });
       if (!response.ok) return;
       const answer = listAnswer.parse(await response.json());
-      if (read === listRead) custom.set(answer.themes);
+      if (read !== listRead) return;
+      listConfirmed = true;
+      custom.set(answer.themes);
     } catch {
       // Keep the last successful list when the hub is unavailable.
     } finally {
@@ -147,6 +170,7 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
     if (!response.ok) throw new ThemeImportError("save");
     deleteAnswer.parse(await response.json());
     if (scope !== runtime) throw new ThemeImportError("connection");
+    forgetCachedCustomTheme(getRuntimeKey(), id);
     batch(() => {
       custom.set(untracked(custom).filter((theme) => theme.metadata.id !== id));
       update((previous) => {
@@ -168,8 +192,12 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
     runtime = new AbortController();
     listRead?.abort();
     listRead = undefined;
+    if (runtimeChanged) {
+      listConfirmed = false;
+      waitingSync = null;
+    }
     batch(() => {
-      custom.set([]);
+      if (runtimeChanged) custom.set(readCachedCustomThemes(detail.runtimeKey));
       loading.set(false);
       if (runtimeChanged) adopt(adoptThemePreferencesForRuntime(detail.runtimeKey, untracked(preferences)));
     });
@@ -181,13 +209,82 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
     untracked(() => void reloadCustomThemes());
   });
 
+  const applySynced = (detail: SettingsSyncedDetail): boolean => {
+    if (!detail.adoptTheme) return true;
+    const { settings } = detail;
+    const previous = untracked(preferences);
+    const activeVariant = untracked(current).metadata.variant;
+    const confirmed = untracked(available).filter((theme) => !isUnconfirmedCustomTheme(theme));
+    const selectedTheme = confirmed.find((theme) => theme.metadata.id === settings.themeId);
+    const followsSystem = settings.useSystemTheme ?? (previous.themeMode === "system");
+    const pinned = settings.useSystemTheme === false;
+    const variant = followsSystem
+      ? untracked(colorScheme)
+      : pinned ? selectedTheme?.metadata.variant ?? settings.themeVariant ?? activeVariant : activeVariant;
+    const targetId = (pinned ? settings.themeId : undefined) ?? (variant === "dark" ? settings.darkThemeId : settings.lightThemeId);
+    if (targetId && !confirmed.some((theme) => theme.metadata.id === targetId)) {
+      waitingSync = { runtimeKey: getRuntimeKey(), readRevision: getSettingsReadRevision(), detail };
+      return false;
+    }
+    waitingSync = null;
+    const next = resolveThemePreferencesFromSettingsSync(detail, previous, { selectedTheme, activeVariant: variant });
+    if (next) adopt(next);
+    return true;
+  };
+
+  effect(() => {
+    available();
+    untracked(() => {
+      const waiting = waitingSync;
+      if (!waiting || waiting.runtimeKey !== getRuntimeKey()) return;
+      if (waiting.readRevision === getSettingsReadRevision()) applySynced(waiting.detail);
+      else waitingSync = null;
+    });
+  });
+
   addEventListener("openchamber:settings-synced", (event) => {
     if (!(event instanceof CustomEvent)) return;
     // SAFETY: packages/ui's dispatchSettingsSynced is the only sender of this event and sends a SettingsSyncedDetail.
     const detail = event.detail as SettingsSyncedDetail;
-    const selectedTheme = untracked(available).find((theme) => theme.metadata.id === detail?.settings.themeId);
-    const next = resolveThemePreferencesFromSettingsSync(detail, untracked(preferences), { selectedTheme, activeVariant: untracked(current).metadata.variant });
-    if (next) adopt(next);
+    if (applySynced(detail)) return;
+    console.warn("Settings selected an unavailable theme; retaining the current theme until its file loads.");
+    void reloadCustomThemes();
+  });
+
+  if (changed) effect(() => {
+    if (loading()) return;
+    const { lightThemeId, darkThemeId } = preferences();
+    const missing = [lightThemeId, darkThemeId].filter((id) => !available().some((theme) => theme.metadata.id === id));
+    const key = missing.length > 0 ? JSON.stringify([getRuntimeKey(), missing]) : "";
+    if (key === requestedMissing) return;
+    requestedMissing = key;
+    if (key) untracked(() => void reloadCustomThemes());
+  });
+
+  effect(() => {
+    const selected = preferences();
+    const active = current().metadata;
+    const light = resolve(selected.lightThemeId, "light").colors.surface;
+    const dark = resolve(selected.darkThemeId, "dark").colors.surface;
+    const confirmed = custom().filter((theme) => !isUnconfirmedCustomTheme(theme));
+    untracked(() => {
+      writeThemePreferencesForRuntime(getRuntimeKey(), selected);
+      writeCachedCustomThemes(getRuntimeKey(), confirmed, [selected.lightThemeId, selected.darkThemeId], listConfirmed);
+      const storage = getSafeStorage();
+      keepPageSplash(selected.themeMode, light.background, dark.background);
+      for (const [key, value] of [
+        ["themeMode", selected.themeMode],
+        ["lightThemeId", selected.lightThemeId],
+        ["darkThemeId", selected.darkThemeId],
+        ["useSystemTheme", String(selected.themeMode === "system")],
+        ["selectedThemeId", active.id],
+        ["selectedThemeVariant", active.variant === "light" ? "light" : "dark"],
+        ["splashBgLight", light.background],
+        ["splashFgLight", light.foreground],
+        ["splashBgDark", dark.background],
+        ["splashFgDark", dark.foreground],
+      ] as const) storage.setItem(key, value);
+    });
   });
 
   effect(() => {
@@ -238,8 +335,8 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
       },
       themeMode,
       setThemeMode: (mode) => update((previous) => (previous.themeMode === mode ? previous : { ...previous, themeMode: mode })),
-      lightThemeId: byId(lightThemeId, "light")?.metadata.id ?? getDefaultTheme(false).metadata.id,
-      darkThemeId: byId(darkThemeId, "dark")?.metadata.id ?? getDefaultTheme(true).metadata.id,
+      lightThemeId,
+      darkThemeId,
       setLightThemePreference: (themeId) => {
         if (!byId(themeId, "light")) return;
         update((previous) => (previous.lightThemeId === themeId ? previous : { ...previous, lightThemeId: themeId }));

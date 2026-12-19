@@ -16,6 +16,13 @@
 
 The desktop app is the NSH app on macOS, Windows and Linux: `useSettingsRuntimeContext` runs with `isDesktop` true there, and the OpenChamber pages draw the `desktop-local` surface when the runtime is the local server (`desktop-remote` otherwise).
 
+## Values, other clients and the address
+
+- **Other clients.** `state/settings-bridge.ts` runs React's `followSettingsFile` (`@/lib/settingsFileSync`): a `settings-changed` event from another client, or a stream that opened again, reads the settings and applies them to the stores and the theme. The app's own writes carry its client id and are skipped. On the web `SessionAuthGate` does the first read; elsewhere the bridge does.
+- **Theme.** `state/theme-bridge.ts` follows React's `ThemeSystemContext`. `ConnectedApp` starts it before the sign-in screen. Chosen custom themes are cached per server, so a start without the theme list still draws them. A synced choice whose file has not arrived keeps the current theme until it does. React also listens for theme changes in this browser's storage from another tab; NSH keeps its storage in memory per tab and gets that change from the server.
+- **Address.** Open Settings is `?settings=<page>` in the browser, so a reload opens the same page and Back walks the pages (`app/web-settings-route.ts`). NSH adds a history entry of its own for the open window, so the first page is written into that entry. Writing it earlier, when the store opens, leaves an entry behind the window that reopens Settings on Back. The window opens one turn after the address is written: in the same turn the engine would write it into the window's entry. Settings opened from the address therefore sit above an entry React does not have, and a browser Back that closes them goes one entry further, to the page before the reload. The phone layout opens the page the address names and then drops it from the address, as React's does.
+- **A Settings chunk that does not load** closes Settings again and shows "Part of OpenChamber didn't load", as React does.
+
 ## Not wired
 
 - Cmd+W close-tab target. packages/ui's `lib/closeTabTarget` ranks DOM areas and listens for `openchamber:close-tab`, which nothing in NSH dispatches; registering there would take away the window's own Mod+W binding, so `SettingsWindow` keeps that binding.

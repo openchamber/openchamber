@@ -20,6 +20,7 @@ import { useWorktreeTopology } from "../app/worktrees/worktree-topology";
 import { SidebarScreen } from "../app/sidebar";
 import { AppShell } from "../app/shell";
 import { hasWebSessionRoute, watchWebSessionRoute } from "../app/web-session-route";
+import { watchWebSettingsRoute } from "../app/web-settings-route";
 import { isLinkIdentifier, requestMessageFocus } from "../chat/message-focus";
 import { sessions as listed, status, transcript as live } from "../sources/desktop-data";
 import { readableServer } from "../state/connection-bridge";
@@ -28,6 +29,7 @@ import { desktopBridgeFor } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
 import { locale } from "../lib/i18n";
 import { bridgePackagesUi } from "../state/app-bridges";
+import { usePartLoadFailedNotice } from "@/hooks/usePartLoadFailedNotice";
 import { useRoutingSync } from "@/hooks/useRoutingSync";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { sessionEvents } from "@/lib/sessionEvents";
@@ -66,7 +68,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   if (panelPage) followOwnerOpenchamberControlStream();
   const chromeReady = signal(!hasWebSessionRoute());
   const settingsOpen = select(useUIStore, (state) => state.isSettingsDialogOpen);
-  const settings = loadSurface(settingsOpen, () => import("./settings-surface"));
+  const settings = loadSurface(settingsOpen, () => import("./settings-surface"), () => useUIStore.getState().setSettingsDialogOpen(false));
   const panels = loadSurface(chromeReady, () => import("./panel-surfaces"));
   const dialogs = loadSurface(chromeReady, () => import("./dialog-surfaces"));
   const multirun = loadSurface(chromeReady, () => import("../app/multirun/MultirunScreen"));
@@ -76,12 +78,13 @@ export function AppRoot(props: { onShowWired: () => void }) {
     const timer = setTimeout(() => chromeReady.set(true), 5_000);
     return () => clearTimeout(timer);
   });
-  bridgePackagesUi();
+  bridgePackagesUi({ themed: true });
   useHook(useTerminalSessionKeepalive);
   installPluginPaneHost();
   followFilesystemHome();
   bootLikeReact();
   useHook(() => useRoutingSync());
+  useHook(usePartLoadFailedNotice);
   const runtimeEpoch = signal(0);
   effect(() => subscribeRuntimeEndpointChanged(() => runtimeEpoch.update((count) => count + 1)));
   refreshIntegrationRegistries(runtimeEpoch);
@@ -231,7 +234,10 @@ export function AppRoot(props: { onShowWired: () => void }) {
     window.addEventListener("openchamber:open-session", onOpenSession);
     return () => window.removeEventListener("openchamber:open-session", onOpenSession);
   });
-  if (!panelPage) effect(() => watchWebSessionRoute());
+  if (!panelPage) {
+    effect(() => watchWebSessionRoute());
+    effect(() => watchWebSettingsRoute({ windowed: true }));
+  }
   useHook(() => useWebNotificationStream({ enabled: !panelPage }));
   useTestBuildDesktopShell({
     onShowWired: props.onShowWired,

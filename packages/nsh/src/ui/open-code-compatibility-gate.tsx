@@ -184,7 +184,7 @@ export function OpenCodeCompatibilityGate(props: CompatibilityGateProps) {
       {blocked() ? (() => {
         const result = compatibility();
         return result && <RecoveryScreen testID={props.testID} compatibility={result} operation={operation()} failed={failed()} recover={(action) => void recover(action)} showDesktopSwitcher={props.showDesktopSwitcher} />;
-      })() : props.children}
+      })() : untracked(() => props.children)}
     </>
   );
 }
