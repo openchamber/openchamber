@@ -35,7 +35,7 @@ SLOTS = LAND.parent / "nsh-slots"
 # Cargo keeps this path in what it compiles, so it stays the same for every build. Each one mounts its own.
 MOUNT = SLOTS / "1"
 LAYERS, KEYS, RUNS, REQUESTS, BASE = (SLOTS / name for name in ("layers", "keys", "runs", "requests", "base"))
-PLACES = 5
+PLACES, MOST_PLACES = 5, 20
 # The stands on the worker take most of its memory, and one build takes up to 6 GiB. Past the limit Linux
 # stops a build instead of the whole machine.
 FREE_MEMORY_GIB = 9
@@ -109,7 +109,7 @@ def only_one_compiles(key, steps):
 def places():
     """How many builds run at once. A number in nsh-slots/places changes it, also for builds that wait already."""
     with contextlib.suppress(FileNotFoundError, ValueError):
-        return int((SLOTS / "places").read_text())
+        return min(int((SLOTS / "places").read_text()), MOST_PLACES)
     return PLACES
 
 
@@ -131,15 +131,16 @@ def take_place():
             fcntl.flock(queue, fcntl.LOCK_EX)
         place = None
         while not place:
-            held, count = [], places()
-            for number in range(count):
+            held = []
+            for number in range(MOST_PLACES):
                 lock = (SLOTS / f"place-{number}").open("a")
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     held.append(lock)
                 except BlockingIOError:
                     lock.close()
-            if held and (len(held) == count or free_memory() >= FREE_MEMORY_GIB):
+            running = MOST_PLACES - len(held)
+            if running == 0 or (running < places() and free_memory() >= FREE_MEMORY_GIB):
                 place = held.pop()
             for lock in held:
                 lock.close()
@@ -329,8 +330,9 @@ class Builder:
             self.run("install", "bun", "install", "--frozen-lockfile", "--ignore-scripts")
             done.write_text(lock)
         self.run("packages", "bash", "-c", "bun run --cwd packages/sdk build && bun run --cwd packages/account-core build", quiet=True)
-        # Every `nsh` command does this too, and then finds it done.
-        self.types("ui-declarations", "bash", "-c", "node_modules/.bin/tsc -b packages/ui/tsconfig.build.json || true", quiet=True)
+        # Every `nsh` command does this too, and then finds it done. Type errors are for the steps to report; a
+        # check that was killed is not one of them.
+        self.types("ui-declarations", "bash", "-c", "node_modules/.bin/tsc -b packages/ui/tsconfig.build.json || (($? < 128))", quiet=True)
         # `nsh` makes its own Cargo locks from this one, and only when they are missing.
         rust, seen = hashlib.sha256((self.repo / "packages/nsh/nsh-rust.lock").read_bytes()).hexdigest(), self.slot / "rust-lock"
         if not seen.exists() or seen.read_text() != rust:

@@ -154,6 +154,27 @@ class Builds(unittest.TestCase):
         first.terminate()
         first.communicate(timeout=20)
 
+    def test_fewer_places_count_the_builds_that_run(self):
+        first = self.start(self.source("slow", app="slow"), "check")
+        pid = Path(f"{self.compiled}.pid")
+        while not pid.exists():
+            time.sleep(0.1)
+        (self.root / "nsh-slots/places").write_text("1")
+        second = self.start(self.source("next"), "check")
+        time.sleep(3)
+        self.assertIsNone(second.poll())
+        first.terminate()
+        first.communicate(timeout=20)
+        text = second.communicate(timeout=20)[0]
+        self.assertEqual(second.returncode, 0, text)
+
+    def test_a_killed_type_check_fails_the_build(self):
+        (self.root / "land/bin/bun").write_text(BUN.replace("echo start", "kill -9 $$; echo start"))
+        source = self.source("a")
+        (source / "bun.lock").write_text("new, so it installs")
+        code, text = self.build(source, "check")
+        self.assertEqual(code, 1, text)
+
     def test_layers_nobody_uses_are_deleted(self):
         for number in range(10):
             self.assertEqual(self.build(self.source("s", rust=f"r{number}"), "check")[0], 0)

@@ -938,11 +938,11 @@
     },
     "land/build": {
       "executable": true,
-      "sha256": "3111a3c835032ab5fc3d0c47ce8e46ea2a797a55ea4d03e2e7472ee1c80133f6"
+      "sha256": "618d22e9c4e51e3c4b352423f9815d9525429bfcace56b43132d7b04afcb6756"
     },
     "land/build_test.py": {
       "executable": true,
-      "sha256": "0f305a28971474aff0b139e0236a4d1b3ea418d12be6a70c799c45b18104e986"
+      "sha256": "5016086930928f1afe87c5f803f582c3845edb5a169b0905a1c920869f19e0ef"
     },
     "land/disk_sweep.py": {
       "executable": false,
