@@ -1,201 +1,70 @@
-# Install and verify the NSH lab
+# Maintaining the NSH lab
 
-Use a private account on each worker. Lab authors share that account and trust
-the code and validators they run. Use synthetic fixtures only. Keep real
-sessions, browser profiles, credentials and production endpoints off the stand.
-Run browsers and load tests on dedicated workers with an approved test window.
+[START.md](START.md) owns the author workflow. The [command map](README.md) links to the [loop reference](loop/README.md). This page follows one change from a Mac copy through the Linux worker (BB) to the next test baseline.
+
+## Copy and worker lifetime
+
+The Mac copy holds the proposed source. [The client](loop/loop) snapshots it with a temporary Git index so untracked additions and deletions participate without changing the author's index. [The worker](loop/worker.py) mounts a writable overlay per copy over a prepared commit. Only differences occupy the private layer. The shared account assumes trusted authors. Use synthetic data and disposable projects.
+
+The client and worker check the base before synchronizing. A moved base or interrupted transfer can leave files on BB that the Mac has never seen. Stop on a mismatch and use `loop inspect 'COMMAND'` to read them without syncing. `loop update` merges local edits onto the new base, keeps a backup ref and leaves the edits unstaged. Overlap stops the merge before changing local files.
+
+On a base change the worker archives the old folder under `saved/` in `~/oc-workers/nsh-loop` on BB. `loop saved` lists the IDs for this copy. `loop inspect ID 'COMMAND'` opens the corresponding archive. Move any source edits back to the Mac explicitly. `loop update --archive` also saves a folder on an unchanged base. `loop close` deletes the current worker folder. Archives and the runner's separate `test-reports/COPY/RUN/` survive it.
+
+## Incremental native builds
+
+Cargo fingerprints include paths. [The build helper](land/build) presents a stable path inside each mount namespace. The sealed tip supplies compiled dependencies. Each overlay has its own writable outputs and Cargo locks, so two authors can compile against the same inputs concurrently.
+
+The worker tracks Rust, engine patch and opencode-kit inputs. A change triggers compilation inside the loop. `NSH_LOOP_PROFILE` must reach the build through the privilege boundary: it enables incremental compilation and disables web LTO, with 64 codegen units and optimization level zero. A profile mismatch defeats cache reuse. `loop types` refreshes declarations, `loop test` requests a native host with `NSH_TEST_NATIVE=1` when native inputs differ from the tip, and `loop show` rebuilds the web runtime. A passing native test can therefore leave an already open page on older code.
+
+## Landing and paired evidence
+
+`loop pair` uses the ordinary compiler even where `show` or `bundle` can patch a string. After `loop sh` it can use a separate checkout so worker-only edits cannot enter the proof. The client saves the completed comparison by Git tree under `~/.openchamber-nsh/land/pairs/`. A failed or incomplete run cannot authorize submission.
+
+[The queue](land/land.py) requires React and NSH evidence for the final tree, including documentation changes. An observed difference needs a verified explanation via `--accept-diff`. If the base or composition changes, the queue replays the saved scenario. A changed result calls for a new pair.
+
+[The landing worker](land/worker.sh) checks the batch, packages it and runs a Chrome smoke test before the push to `port/nsh`. Its test gate runs touched test files. For NSH it compares active cases and failure counts per file with the parent baseline, running the parent files when the baseline is absent. Missing cases require evidence of a title change. Incomplete candidate files fail. New files and files with an unusable parent report must pass. UI tests run separately with Bun.
+
+## Affected tests and baselines
+
+After publication the worker refreshes the loop kit and writes the target commit to `desired` under `~/oc-workers/nsh-loop`. A seal prepares dependencies, generated files, native builds, React and seeded sessions. The previous `tips/current` stays usable until the replacement is ready. A newer target can supersede an unfinished seal. The installed kit can therefore be newer than the runner in a mounted checkout.
+
+Publishing a seal queues `tips/SHA/record.json` with the previous sealed SHA. Recording runs in a clean overlay under `record.lock`, independently of interactive commands. The worker invokes `python3 -B tools/nsh-lab/loop/tests/run.py --record SHA --changes PATH` from the checkout root. `NSH_TEST_TIP` identifies the previous seal. `NSH_TEST_CHANGES` names a JSON array of changed repository paths including deletions. For an interactive run the base is the copy's sealed tip and the paths describe the author's edits.
+
+`loop test` defaults to `--affected`. [The selector](loop/tests/baseline.py) intersects changed paths with dependencies captured by the bundler, including apps opened by tests. It adds new, edited and incomplete tests. Account for runtime file reads explicitly in the selector. Global inputs such as engine patches and runner code invalidate the suite. With no baseline the selector runs everything and all failures count. Name files explicitly while the first record runs.
+
+[The runner](loop/tests/run.py) carries forward unaffected results, replaces rerun entries and omits deleted tests. A documentation edit can therefore produce a complete new baseline with zero tests rerun. A complete report can contain failed assertions. Empty results or a file-level failure block publication. The runner atomically replaces `test-results/SHA.json.gz` only after validation. Interactive runs compare normalized failure signatures against that file. See [report interpretation and React captures](loop/tests/README.md).
+
+## Trace a missing baseline
+
+On BB, use `~/oc-workers/nsh-loop` and full commit IDs for `SHA`.
+
+1. Compare `desired` with `tips/current`. If they differ, inspect `seal.log` for the target or a newer replacement. A successful push alone does not mean the seal is ready.
+2. Check `test-results/SHA.json.gz`. If absent, inspect pending `tips/*/record.json` in `queued` order. Only the oldest job can start, so a later seal can reuse its results. Check its `previous`, `attempts` and `retry` fields and `record-SHA.log`. The printed report directory holds `results.partial.jsonl` during a run.
+3. Check free space and the sweep below. Scheduling pauses below 46 GiB free. The sweep retries failed jobs with increasing delays up to one hour. Keep pending jobs and their bases intact. Completion means the official compressed report exists for the intended SHA. Private test reports cannot substitute for it.
+
+## Disk and idle cleanup
+
+On BB, `systemctl --user is-active nsh-disk-sweep.timer` should print `active`. The timer runs every five minutes. Check `~/oc-workers/nsh-land/disk_sweep.args` for the effective thresholds and exclusions and `~/oc-workers/nsh-land/disk_sweep.log` for actions. The installed arguments override script defaults.
+
+[The sweep](land/disk_sweep.py) invokes loop maintenance first. It stops idle processes while keeping author files, retries missing seals and records, and prunes obsolete tips only when current work, archives and pending records no longer need them. Cache cleanup targets regenerable build output outside protected folders. It checks Cargo locks and running programs before deleting profiles. Test bundles have their own idle cutoff because Cargo locks do not protect them.
 
 ## Prepare the machine map
 
-Start in the complete `tools/nsh-lab` source directory. The macOS client
-requires Python 3.9 or newer. Use `/usr/bin/python3` for the commands below
-on macOS, as the launcher does. Use Python 3.11 or newer on workers. Keep
-assertions enabled. Preserve LF line endings and Unix executable
-bits when copying sources. Obtain the release from a trusted channel: the
-inventory detects drift but does not authenticate the publisher.
+For a separate [offline adapter installation](adapters.md), start from `config/machine.example.json`. Each machine reads its own `~/.config/nsh-lab/machine.json` or absolute `NSH_LAB_CONFIG`. Set `local` to the machine's role and use absolute paths for the installation, base and proof inputs. Keep these roots separate. Use existing host-key-verified SSH aliases. A local map override does not travel over SSH.
 
-```sh
-python3 -B deploy.py verify --source
-umask 077
-mkdir -p "$HOME/.config/nsh-lab"
-export NSH_LAB_CONFIG="$HOME/.config/nsh-lab/machine.json"
-cp -n config/machine.example.json "$NSH_LAB_CONFIG"
-```
-
-Edit the external file before installing. Set `local` to the role for this
-machine. Keep `machines.local` undefined. Each field is a string. Use direct
-absolute paths, with no shell variables or `~`. Use short paths without spaces
-for Linux lab roots: forwarded Unix socket paths have length and character
-limits. The account must be able to create the new `root` in its existing
-parent. Keep `base`, `proof`, state and configuration separate from the source
-and installation. Use a different root for each independent stand.
-
-* `client` runs the macOS commands. `bb` runs the shared store, work leases,
-  live service and integrated native checks. Only a process with `local` set to
-  `bb` in the matching installation may take the local BB route.
-* `gallery` and `replay` build proof candidates on their workers. `servers`
-  and `capture` use separate synthetic environments. Roles sharing a host
-  can use the same alias and root; include all their required fields under
-  that host's local role. `native` and `windows` support separate native jobs.
-* `ssh` is an existing OpenSSH Host alias with the account and identity
-  configured by the operator. Verify host keys first. The client needs the
-  aliases and installed roots for its targets. Each remote process reads its
-  own map at `~/.config/nsh-lab/machine.json` unless its environment supplies
-  an absolute `NSH_LAB_CONFIG`. A local override does not travel over SSH.
-  SSH clients and cleanup hold the same private directory lock through
-  publication and removal of socket names, including nested arenas. A waiter
-  rejects a replaced scope after locking. The exit request uses a private
-  hard link to the verified socket. The final identity check and unlink are
-  separate system calls: processes running as the same Unix account must
-  respect the scope lock.
-* `root` is the installed lab, `proof` holds the worker toolchain and prepared
-  inputs, and `base` is the read-only `e48fb08b` source. `deps` is a prepared
-  dependency tree. Set `chrome`, `bundle`, `drive` and `reactRef` to the
-  paths required by the corresponding modules. Keep the native job directory
-  `nativeState` separate. The optional `stage` identifies a separate installed
-  lab root for the BB staging helper.
-
-Check a field with `python3 -B integration/machine.py local root`. Python
-callers add the installation's `integration` directory to `sys.path`, then
-use `from machine import setting` and `setting("bb", "root")`. Missing fields
-fail when requested. The machine map contains no private key material.
-
-## Install a fresh copy
-
-```sh
-export LAB="$(python3 -B integration/machine.py local root)"
-python3 -B deploy.py install
-cd "$LAB"
-python3 -B deploy.py verify
-```
-
-`install` requires the exact source inventory and refuses an existing target.
-It copies the listed files, verifies their hashes and creates `live/runs`.
-`verify` permits generated files beside the installed sources. Use `--source`
-only on a clean distribution. To update, install into a fresh directory,
-verify it, drain existing leases and change the machine maps together.
-Retain the old map and installation for rollback. Never merge running stores.
-
-For a private subset, use `python3 -B deploy.py install --module live --module replay`
-with a separate external map. Check it with
-`python3 -B deploy.py verify --module live --module replay`. The launcher,
-documentation, config example and integration scripts always accompany selected
-modules. Selecting either `live` or `bootstrap` includes both. Include other
-adapters explicitly if the test uses them. The full
-inventory travels with each subset so a full verification reports missing
-modules instead of treating a partial installation as complete.
-
-On Windows use Python 3 from PowerShell, set `$env:NSH_LAB_CONFIG` to the
-external map, choose `local: windows` and run the same `deploy.py` commands.
-Use [native/windows](native/windows/) for the Windows build, guard and probe.
-Windows installs verify file hashes; Unix executable bits apply on POSIX hosts.
-Only `windows` uses `msvc`, `kits`, `rustup`, `gitBin` and `vsDevCmd`.
-`msvc` points at the versioned compiler directory and `kits` at the versioned
-SDK `Lib` directory containing `ucrt` and `um`. Linux native jobs use the
-Rust toolchain under `local.proof/tools/.rustup`.
+From a verified `tools/nsh-lab` source distribution, `python3 -B deploy.py install` requires a fresh destination. Run `python3 -B deploy.py verify` there before switching maps. The inventory detects drift. Obtain the distribution and expected input digest through trusted channels.
 
 ## Prepare worker inputs
 
-On BB run these commands from the installed directory, replacing `ABSOLUTE_DIR`
-with the absolute directory of approved offline inputs. It contains `base/`,
-`integration/base-e48fb08b.tar.gz`, and `proof/` with `tools/` (including
-`bin/opencode`), `inputs/` and `react-ref/`. Bootstrap provisions the shared
-kit. Follow each adapter's README for its runtime, fixtures, generated files
-and staging. On the trusted source machine, run
-`python3 -B bootstrap/bootstrap.py digest --inputs ABSOLUTE_DIR` before
-transfer. Set `proofSha256` on the active machine role to that 64-character
-lowercase hex digest. Replace the all-zero example. This covers the incoming
-`proof/` before bootstrap adds the fixture modules and `packet.env`. Deliver
-the expected digest independently of the input bundle. On the worker:
-
-```sh
-python3 bootstrap/bootstrap.py install --inputs ABSOLUTE_DIR
-python3 bootstrap/bootstrap.py verify
-./lab live preflight
-```
-
-The bootstrap commands report JSON on success. Treat a nonzero exit, missing
-asset, digest mismatch or different active engine identity as a failed setup.
-Keep the pinned hashes in `live/setup.sh`. Verify the base independently with
-`python3 integration/export_base.py e48fb08b28e3f5b79cadbba4ea0d934fb7bf83c4 "$(python3 integration/machine.py local base)"`.
-Full installation copies the pinned archive into `local.root/integration/`
-for [handoff](handoff/README.md). On gallery and replay workers it also
-installs the adapter's web tree and manifest. No binaries or project
-snapshots ship in the source inventory.
-
-For live alone, run `python3 -B bootstrap/bootstrap.py install-live --inputs ABSOLUTE_DIR`
-with only `base/` and `proof/`. Keep the inputs, deployed sources, installation
-receipt and configuration under operator control. Before host startup,
-`verify-live` checks critical file metadata and pinned assets. Each lease
-uses `verify-node` for Node and its parser. These checks require the receipt
-created by installation. Only a full kit supports the full offline `verify`,
-which rehashes inputs and checks the archive and role-specific web copies.
-
-The Linux live worker needs Bash, GNU coreutils, util-linux, iproute2, jq,
-curl, a systemd user manager, cgroup v2 and unprivileged Bubblewrap with user
-namespaces enabled. Run `python3 -B live/check-boundary.py --linux` as the
-worker. `live/isolate` refuses root and checks the worker UID and GID,
-capabilities, PID namespace and loopback-only network before starting the
-stand. If this fails, use another approved worker. Never grant sudo access to
-the launcher, a shell or `unshare`. The worker account retains filesystem
-access, including writable run directories and local sockets. The proof and
-base mounts are read-only. Run only trusted code on a dedicated account.
-`preflight` checks identity without starting Chrome. `health` and `machines`
-check adapter executables only. Neither verifies the complete installation.
-
-For shared proof signatures generate a distinct signing key on each proof
-worker. Run the following beside the external map, once per new worker:
-
-```sh
-cd "$(dirname "$NSH_LAB_CONFIG")"
-mkdir -m 700 probe-identity
-ssh-keygen -q -t ed25519 -N '' -f probe-identity/ed25519
-```
-
-Verify each public key independently. On BB create `trusted-probes` beside
-the machine map. Write `gallery.signers` and `replay.signers` there using
-`ROLE ssh-ed25519 PUBLIC_KEY` with the matching role name and public key.
-Restrict writes to the owner. Never transfer the private keys. The assessment
-binds the signature to the current attempt, run and candidate.
-
-## Check each route
-
-* Run `./lab machines` from the client. Check every assigned adapter.
-  Then follow [START](START.md) for an edit and [README](README.md) for
-  shared composition, full checks and confirmation.
-* [Live](live/README.md) documents browser isolation, cold restore and replay.
-  The [handoff runner](handoff/README.md) checks labelled frames and leases.
-* [Gallery](gallery/README.md) prepares search and rendering. [Replay](replay/)
-  contains the scenario runner and the separate Drive 2.6.0 check:
-  `bash replay/drive/drive-260-run.sh UNIQUE_OUTPUT plain` or `paragraphs`.
-* [Native](native/) covers core scenes and window probes. [Capture](capture/README.md)
-  records React flows. [Servers](servers/README.md) runs disposable databases.
-  [Transport](transport/) checks SSH behaviour.
-
-Run `python3 -B integration/prove-install.py` from the source tree for the
-local deployment checks. It uses a temporary synthetic map with no SSH calls.
-Pass `--parser /absolute/path/to/@babel/parser` with version 7.29.0 and
-Node 24 available to compare both relocated runtimes and test that a preload
-in `NODE_OPTIONS` stays inert. The upstream reviewed live tree had identity
-`3c04b33582c5f33bb2c6d6f28a42495432158570991ee3d55d093b3ce3f2fd4e`.
-The 27 files in the portable runtime produce
-`2688d446aa10bf9082fb8e61b06530d1471daeefff89b67c88cf5f96b6039a58`.
-Run `python3 -B integration/prove-adapter-ownership.py` to check receipt
-ownership, `python3 -B integration/prove-load-remote.py` for workload
-routing and `python3 -B integration/prove-tail-controls.py` for admission,
-scope replacement and recovery.
-Run `python3 -B integration/prove-check-permits.py` from the full distribution
-to exercise gallery controls, parallel live previews, minimization and rejected
-retries with inert rendering. During a compose check the launcher holds a
-process-owned byte lock on `active-check.json`. Its position binds the scope,
-candidate, directories, log, owner and selection to that attempt. A copied
-receipt or a matching working directory alone cannot authorize a check.
-The browser, worker bootstrap, native builds and cross-host checks are separate.
+Follow [offline bootstrap](bootstrap/README.md) for the pinned adapter inputs and verification. The adapter export is independent of the loop's moving tip. For shared gallery and replay proofs, [attestation](integration/attestation.py) reads a separate signing key at `probe-identity/ed25519` beside each worker's map. Keep private keys on their workers. Verify public keys independently and put each `ROLE ssh-ed25519 PUBLIC_KEY` entry in `trusted-probes/gallery.signers` or `trusted-probes/replay.signers` beside BB's map.
 
 ## Update the inventory
 
-After reviewing changes to the source tree, run `python3 -B deploy.py inventory`
-on POSIX. Save the JSON outside the source directory, review the path and
-hash changes, then replace `sources.json` with that output. Run
-`python3 -B deploy.py verify --source` again. Never build an inventory from a
-working installation, a machine backup or a directory with generated outputs.
+From the root of a clean POSIX landing copy, regenerate the inventory after changing any listed file, including these documents:
+
+```sh
+python3 -B tools/nsh-lab/deploy.py inventory > tools/nsh-lab/sources.json
+python3 -B tools/nsh-lab/deploy.py verify --source
+```
+
+Check that verification reports `verified: true` and that only intended paths changed in the inventory. Include it in the tree before running the final pair.
