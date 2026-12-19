@@ -272,6 +272,7 @@ describe('when to link', () => {
     expect(entries[GUIDANCE]).toBe(`${SESSION_LINK_GUIDANCE}\n\n${WAIT_GUIDANCE}\n\n${DISPATCH_GUIDANCE}\n\n${WAKE_REPLY_GUIDANCE}`);
     expect(entries[GUIDANCE]).toContain('Background subagents and ownWork results wake you.');
     expect(entries[GUIDANCE]).toContain('Use wait.start only for pending work that will not wake you itself.');
+    expect(entries[GUIDANCE]).toContain('A background subagent or an ownWork session that reports back wakes you itself, so end your turn at dispatch and wait for that report instead of arming a timer for it.');
     expect(entries[PINNED]).toBe('');
     expect(entries[MEMORY]).toBe('');
   });
@@ -904,6 +905,7 @@ describe('lead', () => {
     const leadGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: { brief: null } })).join('\n');
     const plainGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: null })).join('\n');
     expect(leadGuidance).toContain(WAIT_GUIDANCE);
+    expect(leadGuidance).toContain('ownWork session that reports back wakes you itself');
     expect(plainGuidance).toContain(WAIT_GUIDANCE);
     for (const general of [DISPATCH_GUIDANCE, WAKE_REPLY_GUIDANCE, WORKFLOW_GUIDANCE]) {
       expect(leadGuidance).not.toContain(general);

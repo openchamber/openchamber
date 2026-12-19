@@ -122,9 +122,10 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     const checked = timerMinutesSchema.safeParse(parsed.data.minutes);
     if (!checked.success) throw httpError(`minutes must be a whole number from 1 to ${TIMER_MINUTES_MAX}`, 400);
     const minutes = checked.data;
+    const record = recordOf(input, { type: TIMER_SOURCE, title: TIMER.title, label: `${minutes} min`, args: parsed.data, state: null, firstCheckInMs: minutes * 60_000 });
     return {
-      record: recordOf(input, { type: TIMER_SOURCE, title: TIMER.title, label: `${minutes} min`, args: parsed.data, state: null, firstCheckInMs: minutes * 60_000 }),
-      next: `A message arrives in this session in ${minutesText(minutes)}. One wake ends the wait: call wait.start again only for something still pending that will not wake you itself. End your turn now if you have nothing else to do; never wait with a sleep loop.`,
+      record,
+      next: `A message arrives in this session in ${minutesText(minutes)}. One wake ends the wait: call wait.start again only for something still pending that will not wake you itself. This wait is active: if it only watches a subagent or ownWork session that reports back, stop it now with wait.stop and waitId "${record.id}". End your turn now if you have nothing else to do; never wait with a sleep loop.`,
     };
   };
 

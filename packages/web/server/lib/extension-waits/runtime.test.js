@@ -1375,6 +1375,7 @@ return args.trigger`;
       expect(answer.waiting).toMatchObject({ source: 'timer', extension: 'OpenChamber', title: 'Timer', label: '5 min', args: { minutes: 5 }, status: 'waiting' });
       expect(answer.next).toContain('in 5 minutes');
       expect(answer.next).toContain('call wait.start again only for something still pending that will not wake you itself');
+      expect(answer.next).toContain(`This wait is active: if it only watches a subagent or ownWork session that reports back, stop it now with wait.stop and waitId "${answer.waiting.waitId}"`);
       expect(answer.next).not.toContain('call wait.start again to keep waiting');
 
       await advance(4 * MINUTE);
