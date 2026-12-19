@@ -32,7 +32,7 @@ import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
 import { parseDeepLink, type DeepLinkIntent, type SessionsFilter, type ViewTarget } from './deepLinks';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
 import { writePushSealDeviceIds } from './mobilePushSealKey';
-import { switchToNotifiedInstance } from './notificationInstanceSwitch';
+import { activeServerIsNot, activeServerTarget, switchToNotifiedInstance } from './notificationInstanceSwitch';
 
 
 interface DeepLinkHandlers {
@@ -212,12 +212,13 @@ const execute = (intent: NavigationIntent): boolean => {
 
 type LinkReadiness = 'offline' | 'connected' | 'initialized';
 
-export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTarget>(run: (intent: Intent) => boolean) => {
+export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTarget>(run: (intent: Intent) => boolean, serverIsNot: (target: InstanceTarget) => boolean = () => false, activeTarget: () => InstanceTarget | null = () => null) => {
   let readiness: LinkReadiness = 'offline';
   let pending: Intent | null = null;
   let switchToServer: InstanceSwitcher | null = null;
   let switching: Promise<void> | null = null;
   let waitingForSwitchedRuntime = false;
+  let heldFor: InstanceTarget | null = null;
 
   const switchThenFlush = (switcher: InstanceSwitcher, target: InstanceTarget, key: string): Promise<void> => switcher(target).then((outcome) => {
     switching = null;
@@ -231,6 +232,8 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
       readiness = 'offline';
       return undefined;
     }
+    const resolved = activeTarget();
+    heldFor = { serverId: resolved?.serverId ?? pending.serverId, instanceId: resolved?.instanceId ?? pending.instanceId };
     pending.serverId = undefined;
     pending.instanceId = undefined;
     return flush();
@@ -250,6 +253,7 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
     }
     if (readiness === 'offline' || (readiness === 'connected' && intent.type !== 'session')) return Promise.resolve();
     pending = null;
+    if (heldFor && serverIsNot(heldFor)) return Promise.resolve();
     if (!run(intent)) pending = intent;
     return Promise.resolve();
   };
@@ -264,6 +268,7 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
     },
     apply: (intent: Intent): Promise<void> => {
       pending = intent;
+      heldFor = null;
       return flush();
     },
     setReady: (value: LinkReadiness, switcher: InstanceSwitcher | null): Promise<void> => {
@@ -276,7 +281,7 @@ export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTa
   };
 };
 
-const queue = createDeepLinkQueue<NavigationIntent>(execute);
+const queue = createDeepLinkQueue<NavigationIntent>(execute, activeServerIsNot, activeServerTarget);
 export const hasPendingSessionLink = queue.hasPendingSession;
 const shareQueue = createDeepLinkQueue<SharedFilesIntent>(openSharedFilesSession);
 useProjectsStore.subscribe((state, previous) => {
