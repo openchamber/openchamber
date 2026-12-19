@@ -31,14 +31,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   checkout, so local work cannot silently follow the switch or be lost. Cancel
   leaves the working tree untouched; an empty commit message uses the commit
   panel's generation pipeline.
-- Revert all and both dirty-branch choices belong to the server visit in which
-  they start. Returning to the server does not restart the queue, dispatch an
-  unsent push, start checkout, or publish the old dialog result. A change of
-  transport within the same server keeps the visit. If the client is already
-  back when a stopped revert or commit finishes, it refreshes that server's
-  status to show the writes that landed. Losing a relay reply can leave a write
-  running. Its runtime and repository keep a status refresh due until a read
-  can wait for the accepted writes on that server.
+- Revert all, the dirty-branch choices, and the branch, merge, commit, History, Stash and retry, and stash create, apply, pop and drop actions on the desktop and the phone belong to the server visit in which they start. After a switch an action sends no later request and shows no result. Returning to the server does not restart the queue, dispatch an unsent push, start checkout, or publish the old dialog result. A change of transport within the same server keeps the visit. If the client is already back when a stopped write other than a checkout finishes, it refreshes that server's status to show the writes that landed. Losing a relay reply can leave a write running. Its runtime and repository keep a status refresh due until a read can wait for the accepted writes on that server.
 - A dirty-switch push preserves the tracked destination branch even when its
   name differs from the local branch. An upstream outside the available
   remotes has no automatic fallback because another destination could expose
@@ -615,3 +608,7 @@ uses the same panel with its own 44px rows (`apps/MobileRepositoryRows.tsx`),
 so the phone keeps one scroller too. A section carries its repository's
 `diffStats` for the same reason it carries `reverting`: a row's line counts
 belong to its repository, and two repositories can change the same path.
+
+### Why a step answered after a server switch never settles and does not throw
+
+`inVisit` in `gitActionRuntime.ts` answers a step that returns after its server visit ended with a promise that never settles, so nothing after that `await` runs. A thrown error would run the action's `catch` and `finally`, and those show errors, refresh and send restores on the server the window switched to. What stays undone is state of the Git view and the phone's Changes pane, which the switch remounts below the runtime epoch key of `SyncProvider`, and the Git store resets for the new server. The saved conflict record, owned with its dialog state by `hooks/useGitConflict.ts`, outlives that remount, so merge, continue and abort update it inside the guarded step. Its key names the server, the session and the repository: two servers can share session IDs and paths, and a late answer from one would otherwise overwrite or clear the other's record. A dialog reopened from a record closes once a status read after it shows no merge, rebase or conflicted file, because a late abort lands after the dialog reopened. A Git surface that stays mounted across a switch would need its steps to settle instead.
