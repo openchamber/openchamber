@@ -28,6 +28,8 @@ const check = (root: string) => {
 const panel = { id: 'x', name: 'X', icon: 'window', entry: 'panel/index.html' };
 const page = '<script src="./main.js"></script>';
 
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', 'base64');
+
 describe('openchamber-guest-check', () => {
   test('passes a built package', async () => {
     expect(check(await packageWith({ panel }, { 'panel/index.html': page, 'panel/main.js': '' })).code).toBe(0);
@@ -43,6 +45,32 @@ describe('openchamber-guest-check', () => {
     const result = check(await packageWith({ panel }, { 'panel/index.html': page }));
     expect(result.code).toBe(1);
     expect(result.text).toContain('main.js');
+  });
+
+  test('checks icon pack assets relative to the JSON file without a panel entry', async () => {
+    const root = await packageWith({ panel: { id: 'x', name: 'X', icon: 'window' }, iconPacks: ['mono/icons.json'] }, {
+      'mono/icons.json': JSON.stringify({ id: 'mono', name: 'Mono', icons: { cat: 'cat.png' }, tint: true, details: { cat: 'eyes.png' } }),
+      'mono/cat.png': PNG,
+    });
+    expect(check(root).text).toContain('eyes.png');
+    await writeFile(join(root, 'mono/eyes.png'), 'detail');
+    expect(check(root).text).toContain('mono/eyes.png must be a PNG');
+    await writeFile(join(root, 'mono/eyes.png'), PNG);
+    expect(check(root).code).toBe(0);
+  });
+
+  test('the manifest folder counts toward the machine image path limits', async () => {
+    const deep = `${'a/'.repeat(16)}cat.png`;
+    const long = `${'x'.repeat(247)}/${'y'.repeat(247)}.png`;
+    const root = await packageWith({ panel: { id: 'x', name: 'X', icon: 'window' }, iconPacks: ['mono/icons.json'] }, {
+      'mono/icons.json': JSON.stringify({ id: 'mono', name: 'Mono', icons: { cat: deep }, details: { cat: long }, tint: true }),
+      [`mono/${deep}`]: 'image',
+      [`mono/${long}`]: 'detail',
+    });
+    const result = check(root);
+    expect(result.code).toBe(1);
+    expect(result.text).toContain(`mono/${deep} exceeds`);
+    expect(result.text).toContain(`mono/${long} exceeds`);
   });
 
   test('names a provider logo the install would refuse', async () => {

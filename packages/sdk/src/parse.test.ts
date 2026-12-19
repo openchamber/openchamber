@@ -5,6 +5,8 @@ import { GUEST_PROVIDER_LOGOS_MAX, GUEST_TONES, GUEST_TOOL_CARD_FIELDS_MAX, GUES
 import type { JsonValue } from './contract.ts';
 import type { LinksContribution } from './manifest.ts';
 import { parseManifest, parseManifestJson } from './parse.ts';
+import { GUEST_ICON_PACKS_MAX, GUEST_ICON_PACK_ICONS_MAX, GUEST_ICON_PACK_IMAGE_SIDE_MAX, parseGuestIconRef } from './index.ts';
+import { guestIconPackSchema, guestIconPacksSchema, isIconPngHeader } from './schemas.ts';
 import { WAIT_CHECK_INTERVAL_DEFAULT, toPublicWaits } from './waits.ts';
 
 const validBlock = {
@@ -1279,6 +1281,71 @@ describe('page-less extensions', () => {
   const withContributes = (extra: Partial<Omit<OpenChamberContributes, 'panel'>>) => parseManifest({
     apiVersion: 1,
     contributes: { panel: pageless, ...extra },
+  });
+
+  test('icon packs need no page or capability and list distinct package JSON files', () => {
+    const iconPacks = ['pixel/icon-pack.json', 'silhouette/icon-pack.json'];
+    const result = withContributes({ iconPacks });
+    expect(result).toMatchObject({ ok: true, manifest: { contributes: { iconPacks } } });
+    if (result.ok) expect(requestedGuestCapabilities(result.manifest.contributes)).toEqual([]);
+    const longest = `${'a/'.repeat(16)}${'b'.repeat(463)}.json`;
+    expect(withContributes({ iconPacks: [longest] }).ok).toBe(true);
+    for (const paths of [[], ['a.json', 'a.json'], ['../a.json'], ['https://example.org/a.json'], ['a.png'],
+      ['art/.detail/pack.json'], ['art/.pack.json'], [`a${longest}`], [`${'a/'.repeat(17)}pack.json`],
+      Array.from({ length: GUEST_ICON_PACKS_MAX + 1 }, (_, i) => `${i}.json`)]) {
+      expect(withContributes({ iconPacks: paths })).toMatchObject({ ok: false, code: 'invalid-icon-packs' });
+    }
+  });
+
+  test('pack and catalog images stay within machine file limits after adding the manifest folder', () => {
+    const pack = { id: 'mono', name: 'Mono', tint: true };
+    const boundary = `${'a/'.repeat(16)}${'b'.repeat(464)}.png`;
+    const catalog = (image: string, detail: string) => guestIconPacksSchema.safeParse([{
+      ...pack, icons: { cat: image }, details: { cat: detail },
+    }]).success;
+    expect(catalog(boundary, 'art/eyes.dark.PNG')).toBe(true);
+    for (const path of ['art/.detail/cat.png', 'art/.cat.png', `a${boundary}`, `${'a/'.repeat(17)}cat.png`]) {
+      expect(catalog(path, 'eyes.png')).toBe(false);
+      expect(catalog('cat.png', path)).toBe(false);
+    }
+  });
+
+  test('each pack owns its PNG paths and detail layers, and a key from a newer SDK is dropped', () => {
+    const pixel = { id: 'pixel', name: 'Pixel', icons: { '025': 'icons/025.png' } };
+    const mono = { ...pixel, id: 'mono', tint: true, details: { '025': 'details/025.png' } };
+    expect(guestIconPacksSchema.parse([{ ...pixel, labels: { '025': 'Pal' } }, mono])).toEqual([pixel, mono]);
+    expect(guestIconPacksSchema.safeParse([pixel, pixel]).success).toBe(false);
+    const tooMany = Object.fromEntries(Array.from({ length: GUEST_ICON_PACK_ICONS_MAX + 1 }, (_, i) => [i, `${i}.png`]));
+    for (const change of [
+      { id: 'pack:id' }, { name: ' ' }, { icons: {} }, { icons: tooMany }, { icons: { 'bad:key': 'icon.png' } },
+      { icons: { ...pixel.icons, ['__proto__']: 'icon.png' } },
+      { icons: { a: '../icon.png' } }, { icons: { a: 'icon.svg' } }, { details: { '025': '/025.png' } },
+      { details: { absent: 'a.png' } }, { tint: 'yes' },
+    ]) expect(guestIconPackSchema.safeParse({ ...pixel, ...change }).success).toBe(false);
+  });
+
+  test('an icon image is a PNG whose sides fit the limit', () => {
+    const header = (width: number, height: number) => {
+      const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 0, 0, 0, 0, 0]);
+      const view = new DataView(bytes.buffer);
+      view.setUint32(16, width);
+      view.setUint32(20, height);
+      return bytes;
+    };
+    const max = GUEST_ICON_PACK_IMAGE_SIDE_MAX;
+    expect(isIconPngHeader(header(max, max))).toBe(true);
+    expect(isIconPngHeader(header(max + 1, 1))).toBe(false);
+    expect(isIconPngHeader(header(1, max + 1))).toBe(false);
+    expect(isIconPngHeader(header(0, 1))).toBe(false);
+    expect(isIconPngHeader(header(1, 1).subarray(0, 20))).toBe(false);
+    expect(isIconPngHeader(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(false);
+  });
+
+  test('a stored extension icon has three unambiguous identity parts', () => {
+    expect(parseGuestIconRef('poke-chamber:Pack.1:025_A')).toEqual({ extensionId: 'poke-chamber', packId: 'Pack.1', iconId: '025_A' });
+    for (const value of ['cat', 'X:mono:025', 'x::025', 'x:mono:', 'x:mono:025:', 'x:mono:../a', `x:mono:${'x'.repeat(129)}`]) {
+      expect(parseGuestIconRef(value)).toBeNull();
+    }
   });
 
   test('provider logos need no page and no capability', () => {

@@ -1,3 +1,4 @@
+import { parseGuestIconRef } from '@openchamber/sdk';
 import type { IconName } from '@/components/icon/icons';
 import { isHexColor } from '@/lib/colorPresets';
 
@@ -7,7 +8,7 @@ export const LEAD_BOT_KEYS = [
   'bear', 'bunny', 'chef', 'graduate', 'cowboy', 'signal', 'shades', 'glasses',
 ] as const;
 
-export type LeadBotKey = (typeof LEAD_BOT_KEYS)[number];
+type LeadBotKey = (typeof LEAD_BOT_KEYS)[number];
 
 export const LEAD_BOT_ICONS = {
   antenna: 'lead-bot-antenna',
@@ -48,11 +49,11 @@ const isLeadColor = (value: string): boolean => isLeadColorKey(value) || isHexCo
 
 export const leadColorValue = (color: string): string => (isLeadColorKey(color) ? `var(--syntax-${color})` : color);
 
-export type LeadAvatar = { icon: LeadBotKey; color: string | null };
+export type LeadAvatar = { icon: string; color: string | null };
 
 type StoredLeadAvatar = { icon: string; color?: string };
 
-const isLeadBotKey = (value: string): value is LeadBotKey => LEAD_BOT_KEYS.some((key) => key === value);
+export const isLeadBotKey = (value: string): value is LeadBotKey => LEAD_BOT_KEYS.some((key) => key === value);
 
 const markHash = (at: number): number => {
   const text = String(at);
@@ -64,7 +65,7 @@ const markHash = (at: number): number => {
   return hash >>> 0;
 };
 
-export const derivedLeadAvatar = (at: number): LeadAvatar => {
+export const derivedLeadAvatar = (at: number): LeadAvatar & { icon: LeadBotKey } => {
   const hash = markHash(at);
   return {
     icon: LEAD_BOT_KEYS[hash % LEAD_BOT_KEYS.length],
@@ -81,16 +82,19 @@ export const resolveLeadAvatar = (at: number, stored: StoredLeadAvatar | undefin
   const derived = derivedLeadAvatar(at);
   if (!stored) return derived;
   return {
-    icon: isLeadBotKey(stored.icon) ? stored.icon : derived.icon,
+    icon: isLeadBotKey(stored.icon) || parseGuestIconRef(stored.icon) ? stored.icon : derived.icon,
     color: storedColor(stored.color, derived.color),
   };
 };
 
-export const shuffledLeadAvatar = (current: LeadAvatar, random: () => number): LeadAvatar => {
-  const pairs = LEAD_BOT_KEYS.length * LEAD_COLOR_KEYS.length;
-  const currentPair = LEAD_COLOR_KEYS.findIndex((color) => color === current.color) * LEAD_BOT_KEYS.length + LEAD_BOT_KEYS.indexOf(current.icon);
-  const others = currentPair < 0 ? pairs : pairs - 1;
+export const shuffledLeadAvatar = (current: LeadAvatar, random: () => number, icons: readonly string[], tint: boolean): LeadAvatar => {
+  const colors = tint ? LEAD_COLOR_KEYS : [current.color];
+  const iconIndex = icons.indexOf(current.icon);
+  const colorIndex = colors.findIndex((color) => color === current.color);
+  const currentPair = iconIndex < 0 || colorIndex < 0 ? -1 : colorIndex * icons.length + iconIndex;
+  const others = icons.length * colors.length - (currentPair < 0 ? 0 : 1);
+  if (others === 0) return current;
   let pick = Math.min(others - 1, Math.floor(random() * others));
   if (currentPair >= 0 && pick >= currentPair) pick += 1;
-  return { icon: LEAD_BOT_KEYS[pick % LEAD_BOT_KEYS.length], color: LEAD_COLOR_KEYS[Math.floor(pick / LEAD_BOT_KEYS.length)] };
+  return { icon: icons[pick % icons.length], color: colors[Math.floor(pick / icons.length)] };
 };

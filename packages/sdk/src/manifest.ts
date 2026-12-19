@@ -586,6 +586,7 @@ export type OpenChamberContributes = {
   commands?: GuestCommandContribution[];
   tools?: GuestToolContribution[];
   providerLogos?: Record<string, string>;
+  iconPacks?: string[];
   fileEditors?: FileEditorContribution[];
   sourceControl?: SourceControlContribution;
   sessionEvents?: SessionEventsContribution;

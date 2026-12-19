@@ -4,6 +4,7 @@ import { createContextObligatoryRuntime } from '../context-obligatory/runtime.js
 import { createSessionWarmingRuntime, type SessionWarmingRuntimeOptions } from '../session-warming/runtime.js';
 import { getCheckedOutBranch, getWorktrees, readRenameableGeneratedBranch } from '../git/service.js';
 import { createGuestAgentContext } from '../guests/agent-context.js';
+import { hasAvailableGuestIcon } from '../guests/catalog.js';
 import { createGuestInstructions } from '../guests/instructions.js';
 import { extensionsPersistPath } from '../guests/persist.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
@@ -38,7 +39,8 @@ export const createSessionContext = ({
 }: Options) => {
   const { dataDir, buildOpenCodeUrl, getOpenCodeAuthHeaders } = lead;
   const guestInstructions = createGuestInstructions({ dataDir });
-  const guestAgentContext = createGuestAgentContext({ persistPath: extensionsPersistPath(dataDir), instructions: guestInstructions });
+  const persistPath = extensionsPersistPath(dataDir);
+  const guestAgentContext = createGuestAgentContext({ persistPath, instructions: guestInstructions });
   const sessionLead = createSessionLeadServer({
     ...lead,
     broadcast,
@@ -53,6 +55,7 @@ export const createSessionContext = ({
     syncBriefEntry: (id, directory, brief): Promise<boolean> => sessionKnowledgeRuntime.syncLeadBrief(id, directory, brief),
     readSessionMetadata: readStoredSessionMetadata,
     updateMetadata: (id, decide, directory) => updateSessionMetadataWith(id, decide, { directory }),
+    hasAvailableIcon: (extensionId, packId, iconId) => hasAvailableGuestIcon(persistPath, extensionId, packId, iconId),
     createError: (message, status) => new OpenChamberControlError(message, status),
     isSessionWarm: (id, lifetime) => sessionWarmingRuntime.isSessionWarm(id, lifetime),
   });

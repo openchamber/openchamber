@@ -172,6 +172,10 @@ export const loadMachineGuestLogo = (nodeId: string, guestId: string, path: stri
   loadFile(nodeId, guestId, { path, logo })
 );
 
+export const loadMachineGuestAsset = (nodeId: string, guestId: string, path: string): Promise<Response> => (
+  loadFile(nodeId, guestId, { path })
+);
+
 type MachineCall =
   | { call: 'service'; payload: GuestServiceRequest }
   | { call: 'storage'; payload: GuestStorageRequest }

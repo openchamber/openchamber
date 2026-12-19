@@ -5,6 +5,7 @@ import { resolveAttachEntry, resolvePageEntry, resolveStatusSectionEntry } from 
 import { parseManifestJson } from '@openchamber/sdk/schemas';
 
 import { listRelativeGuestAssetHrefs, resolveGuestHtmlRelativePath } from './html-tokens.js';
+import { readGuestIconPackManifest } from './package-assets.js';
 import { createFolderChangeWatch } from '../fs/folder-change-watch.js';
 import { hasErrorMessage } from './input-guards.js';
 
@@ -41,6 +42,11 @@ const loadedFiles = async (root: string, fs: typeof import('node:fs/promises')) 
   const contributes = parsed.manifest.contributes;
   if (contributes.panel.icon.toLowerCase().endsWith('.svg')) files.push(contributes.panel.icon);
   files.push(...Object.values(contributes.providerLogos ?? {}));
+  for (const manifestPath of contributes.iconPacks ?? []) {
+    files.push(manifestPath);
+    const pack = await readGuestIconPackManifest(root, manifestPath);
+    if (pack) files.push(...Object.values(pack.icons), ...Object.values(pack.details ?? {}));
+  }
   const pages = [
     contributes.panel.entry,
     contributes.background?.entry,

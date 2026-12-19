@@ -166,9 +166,9 @@ export function handSessionToLead(sessionId: string, leadId: string): Promise<vo
 }
 
 async function sendLeadAvatar(sessionId: string, { at, avatar, directory }: LeadAvatarPick, isCurrent: () => boolean): Promise<void> {
-  await runLeadAction("lead.avatar", { sessionId, at, icon: avatar.icon, color: avatar.color }, directory)
+  await postLeadAction("lead.avatar", { sessionId, at, icon: avatar.icon, color: avatar.color }, directory, isCurrent)
   const held = useGlobalSessionsStore.getState().entityById.get(sessionId)
-  if (!held || !isCurrent()) return
+  if (!held || held.directory !== directory || !isCurrent()) return
   const updated = withSessionMetadata(held, withLeadAvatar(held.metadata ?? {}, at, avatar))
   useGlobalSessionsStore.getState().upsertSession(updated)
   mirrorSessionIntoLiveStores(updated, updated.directory)

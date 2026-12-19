@@ -97,8 +97,7 @@ export {
   hasGuestCapability,
   hasGuestPage,
   isGuestApproved,
-  isGuestPackageSvgIcon,
-  isGuestProviderLogoPath,
+  isGuestPackageSvgIcon, isGuestProviderLogoPath,
   NOTIFICATIONS_GUEST_ID_MAX,
   notificationProviderIdOf,
   requestedGuestCapabilities,
@@ -334,6 +333,7 @@ export type {
   SocketBinding,
   SocketPlatform,
 } from './manifest.ts';
+export { GUEST_ICON_PACKS_MAX, GUEST_ICON_PACK_ICONS_MAX, GUEST_ICON_PACK_IMAGE_BYTES_MAX, GUEST_ICON_PACK_IMAGE_SIDE_MAX, GUEST_ICON_PACK_MANIFEST_BYTES_MAX, parseGuestIconRef, type GuestIconPack } from './icon-packs.ts';
 export {
   GUEST_FILE_EDITORS_MAX,
   GUEST_FILE_EDITOR_CONTENT_MAX,

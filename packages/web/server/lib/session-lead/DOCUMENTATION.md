@@ -344,8 +344,11 @@ page and lets other clients pay only for the digest they already show.
 - `avatar` (`{ icon, color }`) is the face the user picked, written only by
   `lead.avatar`, which is the user's alone (it refuses a call from a session,
   `403`). It takes `sessionId`, `at` (the `lead.at` the user saw), `icon`
-  (one of `LEAD_BOT_KEYS`) and `color` (one of `LEAD_COLOR_KEYS`, a `#rrggbb`
-  hex, or null) and refuses anything else (`400`). Under the metadata lock it
+  (one of `LEAD_BOT_KEYS` or an `extensionId:packId:iconId` reference) and
+  `color` (one of `LEAD_COLOR_KEYS`, a `#rrggbb` hex, or null) and refuses
+  anything else (`400`). A reference must name an icon of an enabled, approved
+  extension on the machine that holds the lead: `400` when it does not, `503`
+  when the catalog cannot be read. Under the metadata lock it
   refuses with `409` when the session is no lead or its `at` differs, and
   otherwise writes the whole avatar, null as `none`. The key lists mirror
   `packages/ui/src/lib/leadAvatar.ts`; a test pins them equal. Digest and
@@ -581,6 +584,11 @@ what the UI shows, and lands on whatever `lead` is stored when it arrives, so
 no color was lost, a lone color could be stored, and a pick could land on a
 mark made again. The action writes the whole avatar under the metadata lock,
 only for the mark the user saw, as `lead.answer` does for answers.
+
+An extension's icon key stays in metadata while the extension is missing or
+paused, so the same choice can render when the pack returns. The catalog is
+needed only when the user saves an extension icon. A remote lead's request
+goes to its own machine and checks that machine's catalog.
 
 ### Why the server records answers, before the lead is woken
 

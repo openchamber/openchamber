@@ -347,7 +347,7 @@ host.onResolve(async ({ command, args }) => {
 
 开启 OpenCode 的 Code Mode 后，智能体通过一段简短的脚本调用工具，而不是逐个调用。只调用一次工具的脚本会显示为该工具的行，`output` 是脚本返回的内容。在 `match` 里，把脚本中的点写成 `_`：脚本里的 `tools.github.list_issues` 对应 `github_list_issues`。调用多次的脚本仍显示为脚本自己的行。
 
-只给工具定制样式的扩展根本不需要页面：不写 `panel.entry`，它就没有侧栏图标，只在 设置 → 扩展 里有一张卡片。没有页面时，它只能声明 `tools` 和 `providerLogos`，别的什么都不写。另一个例外是带自己 `entry` 的 Work Status 分区、文件编辑器或全屏页面，见上文。
+只给工具定制样式的扩展根本不需要页面：不写 `panel.entry`，它就没有侧栏图标，只在 设置 → 扩展 里有一张卡片。没有页面时，它只能声明 `tools`、`providerLogos` 和 `iconPacks`，别的什么都不写。另一个例外是带自己 `entry` 的 Work Status 分区、文件编辑器或全屏页面，见上文。 `iconPacks` 为 Lead 会话添加可选的符号，即在 JSON 文件中列出的 PNG 图片。参见[格式说明](https://github.com/openchamber/openchamber/blob/main/packages/sdk/API.md#lead-icon-packs)。
 
 要将 `script` 输入显示为带语法高亮的 JavaScript，请在工具规则中添加 `"inputCode": { "field": "script", "language": "javascript" }`。请使用顶层输入字段的确切名称。字段缺失、值为空白或不是字符串时，不会显示代码块。添加 `"hideInputPreview": true` 可隐藏默认输入预览，即使没有可显示的代码。工具和模型收到的数据保持不变。
 
