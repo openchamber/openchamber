@@ -22,6 +22,17 @@ import {
 } from 'jsonc-parser';
 import { resolveNpmRegistryRequest } from '../../web/server/lib/npm/npm-registry-config.js';
 import { writeFileAtomic } from '../../web/server/lib/opencode/atomic-write.js';
+import { declaredAgentName, fileDefinesAgent, findAgentFile, listAgentFiles } from '../../web/server/lib/opencode/agent-files.js';
+import {
+  NO_OVERRIDE_REVISION,
+  builtInModeUnderOverride,
+  changedOverride,
+  jsonRevision,
+  markdownRevision,
+  planAgentWrite,
+  removedOverride,
+  takeAgentWriteGuard,
+} from '../../web/server/lib/opencode/agent-override.js';
 import { toLoadablePluginSpec } from '../../web/server/lib/opencode/loadable-plugin-spec.js';
 import { isGitSpec, isPluginControlSpec } from '../../web/server/lib/opencode/plugin-spec.js';
 import { mergeCustomProviderConfig, validateCustomProviderConfig } from '../../web/server/lib/opencode/providers.js';
@@ -173,21 +184,18 @@ const ensureProjectAgentDir = (workingDirectory: string): string => {
   return projectAgentDir;
 };
 
-const getProjectAgentPath = (workingDirectory: string, agentName: string): string => {
-  const preferred = path.join(workingDirectory, '.opencode', 'agents', `${agentName}.md`);
+const projectAgentDirs = (workingDirectory: string): string[] => {
   const worktreeRoot = findWorktreeRoot(workingDirectory) || path.resolve(workingDirectory);
-  for (const base of getAncestors(workingDirectory, worktreeRoot)) {
-    for (const dirName of PROJECT_AGENT_DIR_NAMES) {
-      const candidate = path.join(base, '.opencode', dirName, `${agentName}.md`);
-      if (fs.existsSync(candidate)) return candidate;
-    }
-  }
-  return preferred;
+  return getAncestors(workingDirectory, worktreeRoot)
+    .flatMap((base) => PROJECT_AGENT_DIR_NAMES.map((dirName) => path.join(base, '.opencode', dirName)));
 };
+
+const getProjectAgentPath = (workingDirectory: string, agentName: string): string =>
+  findAgentFile(projectAgentDirs(workingDirectory), agentName)
+    ?? path.join(workingDirectory, '.opencode', 'agents', `${agentName}.md`);
 
 type AgentLookupCache = {
   userAgentIndexByName: Map<string, string>;
-  userAgentLookupByName: Map<string, string | null>;
   userAgentIndexReady: boolean;
   userAgentIndexBuiltAt: number;
 };
@@ -196,7 +204,6 @@ const AGENT_LOOKUP_CACHE_TTL_MS = 1000;
 
 const createAgentLookupCache = (): AgentLookupCache => ({
   userAgentIndexByName: new Map<string, string>(),
-  userAgentLookupByName: new Map<string, string | null>(),
   userAgentIndexReady: false,
   userAgentIndexBuiltAt: 0,
 });
@@ -205,7 +212,6 @@ const globalAgentLookupCache = createAgentLookupCache();
 
 const resetAgentLookupCache = (cache: AgentLookupCache): void => {
   cache.userAgentIndexByName.clear();
-  cache.userAgentLookupByName.clear();
   cache.userAgentIndexReady = false;
   cache.userAgentIndexBuiltAt = 0;
 };
@@ -216,65 +222,17 @@ const buildUserAgentIndex = (cache: AgentLookupCache): void => {
   }
 
   cache.userAgentIndexByName.clear();
-  cache.userAgentLookupByName.clear();
   cache.userAgentIndexReady = true;
   cache.userAgentIndexBuiltAt = Date.now();
 
-  if (!fs.existsSync(AGENT_DIR)) return;
-
-  const dirsToVisit: string[] = [AGENT_DIR];
-  while (dirsToVisit.length > 0) {
-    const dir = dirsToVisit.pop();
-    if (!dir) continue;
-
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-
-    for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-      const discoveredAgentName = entry.name.slice(0, -3);
-      if (!cache.userAgentIndexByName.has(discoveredAgentName)) {
-        cache.userAgentIndexByName.set(discoveredAgentName, path.join(dir, entry.name));
-      }
-    }
-
-    for (let i = entries.length - 1; i >= 0; i -= 1) {
-      const entry = entries[i];
-      if (entry?.isDirectory()) {
-        dirsToVisit.push(path.join(dir, entry.name));
-      }
-    }
+  for (const file of USER_AGENT_DIRS.flatMap((dir) => listAgentFiles(dir))) {
+    if (!cache.userAgentIndexByName.has(file.id)) cache.userAgentIndexByName.set(file.id, file.path);
   }
-};
-
-const getIndexedUserAgentPath = (agentName: string, cache: AgentLookupCache): string | null => {
-  if (cache.userAgentLookupByName.has(agentName)) {
-    return cache.userAgentLookupByName.get(agentName) || null;
-  }
-
-  buildUserAgentIndex(cache);
-  const found = cache.userAgentIndexByName.get(agentName) || null;
-  cache.userAgentLookupByName.set(agentName, found);
-  return found;
 };
 
 const getUserAgentPath = (agentName: string, lookupCache: AgentLookupCache = globalAgentLookupCache): string => {
-  const preferred = path.join(AGENT_DIR, `${agentName}.md`);
-  for (const dir of USER_AGENT_DIRS) {
-    const candidate = path.join(dir, `${agentName}.md`);
-    if (fs.existsSync(candidate)) return candidate;
-  }
-
-  const found = getIndexedUserAgentPath(agentName, lookupCache);
-  if (found) return found;
-
-  return preferred;
+  buildUserAgentIndex(lookupCache);
+  return lookupCache.userAgentIndexByName.get(agentName) ?? path.join(AGENT_DIR, `${agentName}.md`);
 };
 
 const getAgentScope = (
@@ -284,13 +242,13 @@ const getAgentScope = (
 ): { scope: AgentScope | null; path: string | null } => {
   if (workingDirectory) {
     const projectPath = getProjectAgentPath(workingDirectory, agentName);
-    if (fs.existsSync(projectPath)) {
+    if (fileDefinesAgent(projectPath, agentName)) {
       return { scope: AGENT_SCOPE.PROJECT, path: projectPath };
     }
   }
   
   const userPath = getUserAgentPath(agentName, lookupCache);
-  if (fs.existsSync(userPath)) {
+  if (fileDefinesAgent(userPath, agentName)) {
     return { scope: AGENT_SCOPE.USER, path: userPath };
   }
   
@@ -2094,6 +2052,7 @@ export const getAgentPermissions = (agentName: string, workingDirectory?: string
   effective: EffectivePermissionRule[];
   source: 'md' | 'json' | 'none';
   path: string | null;
+  revision: string;
 } => {
   const layers = readConfigLayers(workingDirectory);
   const globalRules = [
@@ -2109,6 +2068,7 @@ export const getAgentPermissions = (agentName: string, workingDirectory?: string
     effective: effectiveAgentRules(globalRules, agentRules),
     source: agent.source,
     path: agent.path,
+    revision: agent.revision,
   };
 };
 
@@ -2142,10 +2102,10 @@ const readMdAgent = (mdPath: string) => {
 
 export const getAgentSources = (agentName: string, workingDirectory?: string): ConfigSources => {
   const projectPath = workingDirectory ? getProjectAgentPath(workingDirectory, agentName) : null;
-  const projectExists = Boolean(projectPath) && fs.existsSync(projectPath as string);
+  const projectExists = projectPath !== null && fileDefinesAgent(projectPath, agentName);
 
   const userPath = getUserAgentPath(agentName);
-  const userExists = fs.existsSync(userPath);
+  const userExists = fileDefinesAgent(userPath, agentName);
 
   const mdPath = projectExists ? projectPath : (userExists ? userPath : null);
   const mdScope = projectExists ? AGENT_SCOPE.PROJECT : (userExists ? AGENT_SCOPE.USER : null);
@@ -2184,11 +2144,18 @@ export const getAgentConfig = (agentName: string, workingDirectory?: string): {
   path: string | null;
   legacy: boolean;
   config: AgentEntity;
+  revision: string;
+  builtInMode: AgentEntity['mode'];
 } => {
+  const builtInMode = builtInModeUnderOverride(
+    agentName,
+    () => [...(workingDirectory ? projectAgentDirs(workingDirectory) : []), ...USER_AGENT_DIRS],
+    () => readConfigLayers(workingDirectory),
+  );
   const { scope, path: mdPath } = getAgentScope(agentName, workingDirectory);
   if (mdPath) {
     const md = readMdAgent(mdPath);
-    return { source: 'md', scope, path: mdPath, legacy: md.legacy, config: md.entity };
+    return { source: 'md', scope, path: mdPath, legacy: md.legacy, config: md.entity, revision: markdownRevision(mdPath), builtInMode };
   }
 
   const layers = readConfigLayers(workingDirectory);
@@ -2200,40 +2167,21 @@ export const getAgentConfig = (agentName: string, workingDirectory?: string): {
       path: jsonSource.path,
       legacy: Boolean(jsonSource.legacy),
       config: toAgentEntity(jsonSource.section),
+      revision: jsonRevision(jsonSource.path, jsonSource.section),
+      builtInMode,
     };
   }
 
-  return { source: 'none', scope: null, path: null, legacy: false, config: {} };
-};
-
-const collectAgentIds = (dir: string, prefix: string, ids: Set<string>): void => {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      collectAgentIds(path.join(dir, entry.name), `${prefix}${entry.name}/`, ids);
-    } else if (entry.isFile() && entry.name.endsWith('.md')) {
-      ids.add(`${prefix}${entry.name.slice(0, -3)}`);
-    }
-  }
+  return { source: 'none', scope: null, path: null, legacy: false, config: {}, revision: NO_OVERRIDE_REVISION, builtInMode };
 };
 
 export type DisabledAgent = { name: string; scope: AgentScope | null; path: string | null; description?: string };
 
 export const listDisabledAgents = (workingDirectory?: string): DisabledAgent[] => {
   const names = new Set<string>();
-  for (const dir of USER_AGENT_DIRS) collectAgentIds(dir, '', names);
-  if (workingDirectory) {
-    const worktreeRoot = findWorktreeRoot(workingDirectory) || path.resolve(workingDirectory);
-    for (const base of getAncestors(workingDirectory, worktreeRoot)) {
-      for (const dirName of PROJECT_AGENT_DIR_NAMES) {
-        collectAgentIds(path.join(base, '.opencode', dirName), '', names);
-      }
-    }
+  const dirs = [...USER_AGENT_DIRS, ...(workingDirectory ? projectAgentDirs(workingDirectory) : [])];
+  for (const file of dirs.flatMap((dir) => listAgentFiles(dir))) {
+    if (readMdAgent(file.path).entity.disabled === true) names.add(file.id);
   }
   const { mergedConfig } = readConfigLayers(workingDirectory);
   for (const sectionKey of ['agents', 'agent', 'mode']) {
@@ -2259,12 +2207,14 @@ export const listDisabledAgents = (workingDirectory?: string): DisabledAgent[] =
 
 const writeAgentMd = (targetPath: string, entity: AgentEntity): void => {
   const { fields, system } = fromAgentEntity(entity);
+  const name = declaredAgentName(targetPath);
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  writeMdFile(targetPath, fields, system);
+  writeMdFile(targetPath, name === null ? fields : { name, ...fields }, system);
 };
 
 export const createAgent = (agentName: string, config: Record<string, unknown>, workingDirectory?: string, scope?: AgentScope) => {
   ensureDirs();
+  resetAgentLookupCache(globalAgentLookupCache);
 
   const projectPath = workingDirectory ? getProjectAgentPath(workingDirectory, agentName) : null;
   const userPath = getUserAgentPath(agentName);
@@ -2361,14 +2311,26 @@ const applyAgentUpdates = (entity: AgentEntity, updates: Record<string, unknown>
 
 export const updateAgent = (agentName: string, updates: Record<string, unknown>, workingDirectory?: string) => {
   ensureDirs();
+  resetAgentLookupCache(globalAgentLookupCache);
 
+  const guard = takeAgentWriteGuard(updates);
   const current = getAgentConfig(agentName, workingDirectory);
   const entity: AgentEntity = applyAgentUpdates(current.config, updates);
+  const plan = planAgentWrite(entity, current.revision, guard);
+  if (current.source !== 'none' && plan === 'conflict') return changedOverride;
+  const written = () => ({
+    revision: guard.overrideRevision === current.revision ? getAgentConfig(agentName, workingDirectory).revision : null,
+  });
 
   if (current.source === 'md' && current.path) {
+    if (plan === 'remove') {
+      fs.unlinkSync(current.path);
+      resetAgentLookupCache(globalAgentLookupCache);
+      return removedOverride;
+    }
     writeAgentMd(current.path, entity);
     resetAgentLookupCache(globalAgentLookupCache);
-    return { source: 'md' as const, scope: current.scope, path: current.path };
+    return { source: 'md' as const, scope: current.scope, path: current.path, ...written() };
   }
 
   if (current.source === 'json') {
@@ -2387,24 +2349,37 @@ export const updateAgent = (agentName: string, updates: Record<string, unknown>,
       }
       entity.system = rawSystem;
     }
+    if (plan === 'remove' && !isPromptFileReference(rawSystem)) {
+      const targetPath = jsonSource.path || CONFIG_FILE;
+      if (deleteSectionEntry(config, 'agents', agentName)) {
+        writeConfig(config, targetPath);
+      }
+      return removedOverride;
+    }
     writeSectionEntry(config, 'agents', agentName, entity);
     const targetPath = jsonSource.path || CONFIG_FILE;
     writeConfig(config, targetPath);
-    return { source: 'json' as const, scope: current.scope, path: targetPath };
+    return { source: 'json' as const, scope: current.scope, path: targetPath, ...written() };
   }
 
+  if (Object.keys(entity).length === 0) return removedOverride;
+
   const { scope, path: targetPath } = getAgentWritePath(agentName, workingDirectory, AGENT_SCOPE.USER);
+  if (fs.existsSync(targetPath)) {
+    throw new Error(`${targetPath} defines another agent: ${declaredAgentName(targetPath)}`);
+  }
   writeAgentMd(targetPath, entity);
   resetAgentLookupCache(globalAgentLookupCache);
-  return { source: 'md' as const, scope, path: targetPath };
+  return { source: 'md' as const, scope, path: targetPath, ...written() };
 };
 
 export const deleteAgent = (agentName: string, workingDirectory?: string, scope?: AgentScope) => {
+  resetAgentLookupCache(globalAgentLookupCache);
   const requestedScope = scope === AGENT_SCOPE.PROJECT || scope === AGENT_SCOPE.USER ? scope : null;
 
   if ((!requestedScope || requestedScope === AGENT_SCOPE.PROJECT) && workingDirectory) {
     const projectPath = getProjectAgentPath(workingDirectory, agentName);
-    if (fs.existsSync(projectPath)) {
+    if (fileDefinesAgent(projectPath, agentName)) {
       fs.unlinkSync(projectPath);
       resetAgentLookupCache(globalAgentLookupCache);
       return;
@@ -2413,7 +2388,7 @@ export const deleteAgent = (agentName: string, workingDirectory?: string, scope?
 
   if (!requestedScope || requestedScope === AGENT_SCOPE.USER) {
     const userPath = getUserAgentPath(agentName);
-    if (fs.existsSync(userPath)) {
+    if (fileDefinesAgent(userPath, agentName)) {
       fs.unlinkSync(userPath);
       resetAgentLookupCache(globalAgentLookupCache);
       return;

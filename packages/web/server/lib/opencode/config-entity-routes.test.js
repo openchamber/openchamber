@@ -16,6 +16,10 @@ const createApp = () => {
     resolveOptionalProjectDirectory: async () => ({ directory: '/work/project' }),
     getAgentSources: () => ({ md: { exists: false }, json: { exists: false } }),
     createAgent: record('createAgent'),
+    updateAgent: (name, updates, directory, options) => {
+      calls.push({ action: 'updateAgent', name, updates, directory, options });
+      return {};
+    },
     deleteAgent: record('deleteAgent'),
     createCommand: record('createCommand'),
     getCommandConfig: (name, directory) => ({ read: name, directory }),
@@ -105,5 +109,17 @@ describe('config entity names', () => {
       { action: 'createAgent', name: 'reviewer' },
       { action: 'createCommand', name: 'git/commit' },
     ]);
+  });
+
+  it('passes the override guard separately from the agent fields', async () => {
+    const { app, calls } = createApp();
+    await request(app).patch('/api/config/agents/reviewer').send({ description: null, removeIfEmpty: true, overrideRevision: 'read' }).expect(200);
+    expect(calls).toEqual([{
+      action: 'updateAgent',
+      name: 'reviewer',
+      updates: { description: null },
+      directory: '/work/project',
+      options: { removeIfEmpty: true, overrideRevision: 'read' },
+    }]);
   });
 });

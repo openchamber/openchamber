@@ -134,11 +134,14 @@ kept change over when it has read the file, so the change and any later one
 are written together and the change shows at once. A save that runs before
 that writes the kept change itself; when the instance on screen then had
 nothing to write, the editor remounts so it reads the file again. When the agent is on screen, a
-save advances its baseline only if the form still shows what was written. Coming
-back to an agent while its write is held reads the file before the write lands;
-leaving the baseline at that read lets the re-read after the write bring the form
-up to date, where an advanced baseline would mark the stale form dirty and write
-it back on the next blur. Until the newly selected agent's config has been read, its
+save the server confirmed advances its baseline even when the catalog refresh
+after it fails, so switching a field back still writes. A read that lands while
+the write is in flight leaves the form alone. Coming back to an agent while its
+write is held reads the file before the write lands; that form keeps the baseline
+of its own read and the file is read again after the write, where an advanced
+baseline would mark the stale form dirty and write it back on the next blur. A
+queued save also compares with the fields in flight when it was requested, so
+returning to the pre-save value is written while an untouched form is not. Until the newly selected agent's config has been read, its
 form stays disabled: the fields still show the previous agent, a save has no
 baseline to compare against, and the read would overwrite whatever was typed, so
 an edit made then was lost or written next to stale values (the
@@ -1176,7 +1179,7 @@ that deletes the tunnels the page never read.
 - Settings → Usage stays in the OpenChamber group and has its own machine picker, the same trigger and menu, in its sidebar header (`SettingsTargetArea` `usage`). It starts at this computer and, unlike the other two, survives a reload (`openchamber.settings.usageMachine.v1`, kept with its runtime). The sidebar and the page read that machine's usage scope (`stores/DOCUMENTATION.md`, *Usage per machine*). A machine that is not online, or that answered its usage with `needs_update`, a refusal or unreachable, shows the shared machine-unavailable state with usage wording, and Use this computer switches only this picker. Usage credentials (Cursor, exe.dev, ZenMux) and the Claude Code sign-in are set up on the machine that holds them: for another machine the page says so in place of the form, because the hub's policy refuses those writes. A Z.ai gift reset goes to the machine whose usage is shown.
 - With no paired machines, the three pickers and their reserved label space disappear. Settings reads the recent session page when machine marks have not loaded yet. Until it answers, a saved machine with no mark stays pending. If the loaded list omits it, its area returns to this computer and forgets that choice, including the saved Usage preference.
 - Settings project selection leaves the chat, session list and file tree in place. Provider detail selection is page-local because the chat's provider selection records a manual model choice.
-- An agent override without a stored mode keeps its resolved mode, so an unrelated edit cannot turn a built-in agent into a subagent. Duplicating carries the stored permission rules into creation.
+- An agent override without a stored mode keeps its resolved mode, so an unrelated edit cannot turn a built-in agent into a subagent. Choosing the inherited mode again clears the mode override. For an override already on disk that mode comes from the server (`builtInMode`), because the catalog only has the effective one. Clearing the last field or permission rule of an override for a runtime-provided agent asks the server to remove its file or entry; custom definitions keep theirs. `useAgentOverride` owns that request: it names the revision the form read or last wrote, the permission editor writes through it too, and a refusal (the override changed on disk) reads the agent again. A built-in agent id translates to its localized label only when its source was confirmed built-in; a failed source read keeps the folder's last known answer, and an unknown one shows the agent's own name. Duplicating carries the stored permission rules into creation.
 - The last agent available to a chat cannot be switched off. Disabled custom agents remain manageable while OpenCode removes them from its runtime list.
 - Policy re-reads keep the last successful rules for the same directory. Changing directories clears them before reading, so failure cannot apply another project's rules. Policy-changing controls wait for a successful read.
 - A selected skill is discarded as missing only after its list loads, since VS Code can select it before that read. Renaming moves the directory in place to preserve supporting files.

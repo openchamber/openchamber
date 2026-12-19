@@ -39,6 +39,61 @@ plugin({
   },
 });
 const { AgentsPage } = await import('./AgentsPage');
+type TestStoredAgent = { mode?: 'primary' | 'subagent' | 'all'; description?: string; permissions?: PermissionRule[] };
+const emptyRequest = { settings: {}, headers: {}, body: {} };
+const modeButton = (label: string) => [...container.querySelectorAll('button')]
+  .find((button) => button.textContent === label && button.hasAttribute('aria-pressed') && button.closest('fieldset'));
+const click = async (button: HTMLButtonElement | undefined) => {
+  if (!button) throw new Error('Missing button');
+  await act(async () => { button.click(); });
+};
+const blurDescription = async () => {
+  await act(async () => {
+    container.querySelector('textarea[rows="2"]')?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  });
+};
+const renderPage = async () => {
+  await act(async () => { root.render(<I18nProvider><AgentsPage /></I18nProvider>); });
+};
+
+const builtInAgentOnDisk = (initial: TestStoredAgent | null = null) => {
+  const disk = { stored: initial, refreshFails: false, hold: null as Promise<void> | null };
+  const writes: Array<{ mode?: string | null; removeIfEmpty?: boolean }> = [];
+  const build = { id: 'build', name: 'build', displayName: 'build', request: emptyRequest, hidden: false, permissions: [] };
+  const other = { ...build, id: 'other', name: 'other', displayName: 'other', mode: 'subagent' as const };
+  const revision = () => (disk.stored ? JSON.stringify(disk.stored) : 'none');
+  const refresh = () => useAgentsStore.setState({
+    agentsByDirectory: { __default__: [{ ...build, mode: disk.stored?.mode ?? 'primary' }, other] },
+  });
+  useAgentsStore.setState({
+    selectedAgentName: 'build', agentDraft: null,
+    getAgentByName: (name: string) => useAgentsStore.getState().agentsByDirectory.__default__?.find((entry) => entry.name === name),
+    fetchAgentEntity: async (name: string) => (name === 'other'
+      ? { source: 'json', scope: 'user', path: '/other.md', legacy: false, config: { mode: 'subagent' }, revision: 'other' }
+      : { source: disk.stored ? 'md' : 'none', scope: disk.stored ? 'user' : null, path: null, legacy: false,
+        config: { ...disk.stored }, revision: revision(), builtInMode: 'primary' }),
+    fetchAgentPermissions: async () => ({ global: [], agent: disk.stored?.permissions ?? [], effective: [], source: 'md', path: null, revision: revision() }),
+    updateAgent: async (_name, config, _directory, guard) => {
+      writes.push({ mode: config.mode, removeIfEmpty: guard?.removeIfEmpty });
+      await disk.hold;
+      const next: TestStoredAgent = { ...disk.stored };
+      if (config.mode === null) delete next.mode;
+      else if (config.mode) next.mode = config.mode;
+      if (config.description === null) delete next.description;
+      else if (config.description) next.description = config.description;
+      if (config.permissions?.length) next.permissions = config.permissions;
+      else if (config.permissions) delete next.permissions;
+      const matched = guard?.overrideRevision === revision();
+      const empty = Object.keys(next).length === 0;
+      if (empty && guard?.removeIfEmpty && !matched) return { ok: false, conflict: true };
+      disk.stored = empty && guard?.removeIfEmpty ? null : next;
+      if (!disk.refreshFails) refresh();
+      return { ok: !disk.refreshFails, written: true, revision: matched ? revision() : null };
+    },
+  });
+  refresh();
+  return { disk, writes, refresh };
+};
 const container = document.createElement('div');
 document.body.appendChild(container);
 let root: ReturnType<typeof createRoot>;
@@ -92,7 +147,7 @@ test('an agent catalog refresh during save preserves the newer blurred draft', a
 
 test('a newly selected agent cannot be edited until its config is read, so an early edit is never overwritten', async () => {
   const pending = new Map<string, (description: string) => void>();
-  const writes: Array<{ name: string; description?: string | null; mode?: string }> = [];
+  const writes: Array<{ name: string; description?: string | null; mode?: string | null }> = [];
   const agent = (name: string) => ({ id: name, name, displayName: name, mode: 'subagent' as const,
     request: { settings: {}, headers: {}, body: {} }, hidden: false, permissions: [] });
   useAgentsStore.setState({
@@ -126,8 +181,119 @@ test('a newly selected agent cannot be edited until its config is read, so an ea
   if (!field || !setValue) throw new Error('Missing description field');
   await act(async () => { setValue.call(field, 'Edited second'); field.dispatchEvent(new Event('input', { bubbles: true })); });
   await act(async () => { field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
-  expect(writes).toEqual([{ name: 'second', description: 'Edited second', mode: 'subagent' }]);
+  expect(writes).toEqual([{ name: 'second', description: 'Edited second', mode: null }]);
 });
+
+test('switching a built-in agent mode away and back removes the override', async () => {
+  const { disk, writes } = builtInAgentOnDisk();
+  await renderPage();
+  expect(modeButton('Primary')?.getAttribute('aria-pressed')).toBe('true');
+  await click(modeButton('Subagent'));
+  expect(disk.stored).toEqual({ mode: 'subagent' });
+  await click(modeButton('Primary'));
+  expect(writes.map((write) => write.mode)).toEqual(['subagent', null]);
+  expect(disk.stored).toBeNull();
+});
+
+test('an override already on disk is removed when its mode goes back to the built-in one', async () => {
+  const { disk } = builtInAgentOnDisk({ mode: 'subagent' });
+  await renderPage();
+  expect(modeButton('Subagent')?.getAttribute('aria-pressed')).toBe('true');
+  await click(modeButton('Primary'));
+  expect(disk.stored).toBeNull();
+});
+
+test('a mode saved before the catalog refresh failed can still be switched back', async () => {
+  const { disk, writes } = builtInAgentOnDisk();
+  await renderPage();
+  disk.refreshFails = true;
+  await click(modeButton('Subagent'));
+  expect(disk.stored).toEqual({ mode: 'subagent' });
+  await blurDescription();
+  expect(writes).toHaveLength(1);
+  await click(modeButton('Primary'));
+  expect(disk.stored).toBeNull();
+  await blurDescription();
+  expect(writes).toHaveLength(2);
+});
+
+test('blurring an untouched form after the agent changed on disk writes nothing', async () => {
+  const { disk, writes, refresh } = builtInAgentOnDisk();
+  await renderPage();
+  await click(modeButton('Subagent'));
+  await act(async () => { disk.stored = { mode: 'all', description: 'Edited elsewhere' }; refresh(); });
+  expect(modeButton('All')?.getAttribute('aria-pressed')).toBe('true');
+  await blurDescription();
+  expect(writes).toHaveLength(1);
+  expect(disk.stored).toEqual({ mode: 'all', description: 'Edited elsewhere' });
+});
+
+test('an override replaced on disk is kept and shown instead of being removed', async () => {
+  const { disk } = builtInAgentOnDisk({ mode: 'subagent' });
+  await renderPage();
+  disk.stored = { description: 'Replaced' };
+  await click(modeButton('Primary'));
+  expect(disk.stored).toEqual({ description: 'Replaced' });
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[rows="2"]')?.value).toBe('Replaced');
+});
+
+test('clearing the last permission rule removes the override', async () => {
+  const { disk } = builtInAgentOnDisk({ permissions: [{ action: '*', resource: '*', effect: 'deny' }] });
+  await renderPage();
+  const unset = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Default' && button.closest('fieldset') === null);
+  await click(unset);
+  expect(disk.stored).toBeNull();
+});
+
+test('a built-in agent waits for its resolved mode before it can be edited', async () => {
+  const writes: Array<{ mode?: string | null; description?: string | null }> = [];
+  const build = { id: 'build', name: 'build', displayName: 'build', mode: 'primary' as const,
+    request: { settings: {}, headers: {}, body: {} }, hidden: false, permissions: [] };
+  useAgentsStore.setState({
+    selectedAgentName: 'build', agentDraft: null, agentsByDirectory: { __default__: [] },
+    getAgentByName: () => useAgentsStore.getState().agentsByDirectory.__default__?.[0] ?? null,
+    fetchAgentEntity: async () => ({ source: 'none', scope: null, path: null, legacy: false, config: {} }),
+    fetchAgentPermissions: async () => ({ global: [], agent: [], effective: [], source: 'none', path: null }),
+    updateAgent: async (_name, config) => {
+      writes.push({ mode: config.mode, description: config.description });
+      return { ok: true };
+    },
+  });
+  await act(async () => { root.render(<I18nProvider><AgentsPage /></I18nProvider>); });
+  const description = () => container.querySelector<HTMLTextAreaElement>('textarea[rows="2"]');
+  expect(description()?.closest('fieldset')?.disabled).toBe(true);
+
+  await act(async () => { useAgentsStore.setState({ agentsByDirectory: { __default__: [build] } }); });
+  expect(description()?.closest('fieldset')?.disabled).toBe(false);
+  expect(modeButton('Primary')?.getAttribute('aria-pressed')).toBe('true');
+
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  const field = description();
+  if (!field || !setValue) throw new Error('Missing description field');
+  await act(async () => { setValue.call(field, 'Edited description'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => { field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+  expect(writes).toEqual([{ mode: null, description: 'Edited description' }]);
+});
+
+for (const leaves of [false, true]) {
+  test(`switching a built-in agent mode back while its first save is running removes the override${leaves ? ' after leaving the agent and coming back' : ''}`, async () => {
+    const { disk, writes } = builtInAgentOnDisk();
+    let releaseFirstSave = () => {};
+    disk.hold = new Promise<void>((resolve) => { releaseFirstSave = resolve; });
+    await renderPage();
+    await click(modeButton('Subagent'));
+    await click(modeButton('Primary'));
+    expect(writes).toEqual([{ mode: 'subagent', removeIfEmpty: true }]);
+    if (leaves) {
+      await act(async () => { useAgentsStore.setState({ selectedAgentName: 'other' }); });
+      await act(async () => { useAgentsStore.setState({ selectedAgentName: 'build' }); });
+    }
+    await act(async () => { releaseFirstSave(); });
+    expect(writes.map((write) => write.mode)).toEqual(['subagent', null]);
+    expect(disk.stored).toBeNull();
+    expect(modeButton('Primary')?.getAttribute('aria-pressed')).toBe('true');
+  });
+}
 
 test('an agent whose config could not be read says so and reads it again on Retry', async () => {
   let reads = 0;

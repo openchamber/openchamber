@@ -16,7 +16,9 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 - Credential sources resolve URL and authentication headers on each call because a managed restart can change both. Browser-login renewal creates the active replacement before deleting the old row, so host requests retain a login throughout; a row changed during token exchange wins over the exchanged tokens. Refresh tokens remain with OpenCode and the issuer exchange.
 - Authorization-header redaction runs before generic key/value redaction. An unquoted authorization value contains a scheme and a credential separated by whitespace, so redacting only its first word exposes the credential.
 - Disabled agents and providers remain discoverable from their configuration files because OpenCode omits them from its live catalogs and Settings must offer a way to enable them again.
-- Partial agent updates preserve the caller's entity and translate cleared legacy fields to their native locations. A file-backed system prompt retains its reference while the referenced file receives the edit.
+- Partial agent updates preserve the caller's entity and translate cleared legacy fields to their native locations. A PATCH with `removeIfEmpty: true` that clears the last field of an agent override removes its markdown file or JSON entry so a runtime-provided agent returns, but only when `overrideRevision` matches the override on disk: a flag alone could delete a file that replaced it or a higher-priority one added after the form read. A mismatch writes nothing. `agent-override.ts` holds this rule for the web server and VS Code.
+- A Markdown agent is looked up by the ID OpenCode gives it: the frontmatter `name`, else its path inside the agent folder (`agent-files.ts`). Folders are tried in order of precedence, and within one the last path wins, as in OpenCode, whether the ID comes from the filename or from `name`. A filename match alone would show an alias of `explore` as built-in and edit or delete a file that defines another agent. Saving keeps the declared `name`.
+- `builtInMode` comes from a table of OpenCode's own agents because its API only reports the effective mode. It is omitted when a second definition of the agent exists, since clearing one override then falls back to the other. A file-backed system prompt retains its reference while the referenced file receives the edit.
 - Agent and command names are relative paths inside their owned directories. Express decodes encoded separators, so validation accepts nested names while refusing absolute paths and traversal. The disabled-agent catalog has a separate route so an agent named `disabled` remains addressable.
 - MCP conversion preserves handwritten protocol and startup-timeout fields even though the editor has no controls for them. Agent markdown bodies override frontmatter `system`, matching OpenCode's reader.
 - The minimum OpenCode version agrees with `engines.opencode` in the web package manifest. A future major remains unsupported until its contract is checked.
@@ -1504,7 +1506,9 @@ back with `formatModelSelection(selection)`. Both are exported from
   "scope": "project",
   "path": "…/.opencode/agent/reviewer.md",
   "legacy": true,
-  "config": { /* AgentEntity */ }
+  "config": { /* AgentEntity */ },
+  "revision": "…",                 // identifies this exact definition; "none" without one
+  "builtInMode": "subagent"        // only when just a built-in agent is underneath
 }
 ```
 
@@ -1516,7 +1520,8 @@ back with `formatModelSelection(selection)`. Both are exported from
   "effective": [ { "action": "edit", "resource": "*", "effect": "allow", "source": "global" },
                  { "action": "edit", "resource": "*", "effect": "deny",  "source": "agent" } ],
   "source": "md",
-  "path": "…"
+  "path": "…",
+  "revision": "…"
 }
 ```
 `effective` is in evaluation order: global rules first, agent rules last. Last
@@ -1527,9 +1532,13 @@ match wins, so a later rule overrides an earlier one.
 `{ success: true, message, scope, path }`.
 
 `PATCH /api/config/agents/:name` — body is a partial `AgentEntity`. `null`
-removes a field, an omitted field is left alone. `permission` (a v1 map) and
-`prompt` (the v1 name for `system`) are still accepted and translated. Answers
-`{ success: true, message, source, scope, path }`.
+removes a field, an omitted field is left alone. An optional `removeIfEmpty:
+true` removes the override file or JSON entry when the update clears its last
+field and `overrideRevision` is the revision on disk; otherwise the route
+answers 409 with `conflict: true` and changes nothing. `permission` (a v1 map) and `prompt` (the v1 name for `system`) are still
+accepted and translated. Answers
+`{ success: true, message, source, scope, path, revision }`; `revision` is null
+when the write did not start from `overrideRevision`.
 
 `DELETE /api/config/agents/:name` — optional body `{ scope }`. Answers
 `{ success: true, message }`.

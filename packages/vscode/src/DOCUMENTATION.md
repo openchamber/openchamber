@@ -649,7 +649,11 @@ Ownership and the v1 fallback policy are documented once, in
   `.opencode/commands/`, `.opencode/skills/<id>/`, `.opencode/plugins/`).
 - Files are never moved. Updating an entity that lives in a v1 file rewrites it
   at its own path in v2 shape, and a v1 JSON entry moves to the v2 section key
-  inside the same file. Every mutation returns the `path` it wrote.
+  inside the same file. Every mutation returns the `path` it wrote. A `PATCH`
+  with `removeIfEmpty: true` that clears the last field of an agent override
+  removes its markdown file or JSON entry when `overrideRevision` still matches,
+  and answers `conflict: true` otherwise. The rule and the Markdown agent lookup
+  are the web server's `agent-override.ts` and `agent-files.ts`.
 
 Bridge surface (`bridge-config-runtime.ts`), matching the web routes:
 

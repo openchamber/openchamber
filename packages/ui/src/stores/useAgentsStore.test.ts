@@ -318,3 +318,19 @@ describe('useAgentsStore project switches', () => {
     expect(useAgentsStore.getState().agents.map((agent) => agent.name)).toEqual(['reviewer']);
   });
 });
+
+describe('useAgentsStore agent writes', () => {
+  test('a confirmed write is reported with its revision even when the list refresh after it fails', async () => {
+    agentConfigResponses.set('build', { success: true, revision: 'written' });
+    listGate = Promise.reject(new Error('offline'));
+    listGate.catch(() => undefined);
+    const result = await useAgentsStore.getState().updateAgent('build', { mode: null }, DIRECTORY);
+    expect(result).toEqual({ ok: false, written: true, revision: 'written' });
+  });
+
+  test('a refused removal is reported as a conflict, not as a write', async () => {
+    agentConfigResponses.set('build', { success: false, conflict: true });
+    const result = await useAgentsStore.getState().updateAgent('build', { mode: null }, DIRECTORY, { overrideRevision: 'old', removeIfEmpty: true });
+    expect(result).toEqual({ ok: false, conflict: true });
+  });
+});
