@@ -516,7 +516,7 @@ describe('provider edit helpers', () => {
     expect(state.baseURL).toBe('https://llm.example.edu/v1');
     expect(state.apiKey).toBe('{env:CAMPUS_KEY}');
     expect(state.protocol).toBe('openai-chat');
-    expect(state.models[0]).toEqual({ ...MODEL_ROW_DEFAULTS, row: state.models[0].row, id: 'fast', name: 'Fast', variants: '', savedVariants: {} });
+    expect(state.models[0]).toEqual({ ...MODEL_ROW_DEFAULTS, row: state.models[0].row, id: 'fast', savedID: 'fast', name: 'Fast', variants: '', savedVariants: {} });
     expect(state.headers[0]).toEqual({ row: state.headers[0].row, key: 'X-Campus', value: '1' });
   });
 
@@ -544,7 +544,7 @@ describe('provider edit helpers', () => {
     expect(state.protocol).toBe('anthropic-messages');
     expect(state.baseURL).toBe('https://llm.example.edu/v1');
     expect(state.headers[0]).toEqual({ row: state.headers[0].row, key: 'X-Campus', value: '1' });
-    expect(state.models[0]).toEqual({ ...MODEL_ROW_DEFAULTS, row: state.models[0].row, id: 'fast-model', name: 'Fast', variants: '', savedVariants: {} });
+    expect(state.models[0]).toEqual({ ...MODEL_ROW_DEFAULTS, row: state.models[0].row, id: 'fast', savedID: 'fast', providerModelID: 'fast-model', name: 'Fast', variants: '', savedVariants: {} });
   });
 
   test('a v2 provider with only a known package still reads as custom', () => {
@@ -805,6 +805,29 @@ describe('edit form from the stored config entry', () => {
     expect(config?.models.fast).toEqual({ modelID: 'fast', name: 'Fast', variants: [{ id: 'max', body: { think: true } }] });
   });
 
+  test('renaming a model keeps its provider mapping and leaves a sibling on the same provider model alone', () => {
+    const form = providerToEditFormState(live, storedProviderEntrySchema.parse({
+      models: {
+        fast: { modelID: 'chat-v1', name: 'Fast' },
+        high: { modelID: 'chat-v1', name: 'High' },
+        plain: { modelID: 'plain', name: 'Plain' },
+      },
+    }));
+    form.models[0].name = 'Quick';
+    expect(editAndSave(form)?.models).toEqual({
+      fast: { modelID: 'chat-v1', name: 'Quick', variants: [] },
+      high: { modelID: 'chat-v1', name: 'High', variants: [] },
+      plain: { modelID: 'plain', name: 'Plain', variants: [] },
+    });
+    form.models[0].id = 'quick';
+    form.models[2].id = 'plain-v2';
+    expect(editAndSave(form)?.models).toEqual({
+      quick: { modelID: 'chat-v1', name: 'Quick', renamedFrom: 'fast', variants: [] },
+      high: { modelID: 'chat-v1', name: 'High', variants: [] },
+      'plain-v2': { modelID: 'plain-v2', name: 'Plain', renamedFrom: 'plain', variants: [] },
+    });
+  });
+
   test('keeps saved limits and capabilities through an edit', () => {
     const stored = storedProviderEntrySchema.parse({
       name: 'Campus LLM',
@@ -815,9 +838,12 @@ describe('edit form from the stored config entry', () => {
         capabilities: { tools: true, input: ['text', 'image'], output: ['text'] },
       } },
     });
-    const config = editAndSave(providerToEditFormState(live, stored));
+    const form = providerToEditFormState(live, stored);
+    const config = editAndSave(form);
     expect(config?.models.vision?.limit).toEqual({ context: 200000, output: 8192 });
     expect(config?.models.vision?.capabilities).toEqual({ tools: true, input: ['text', 'image'], output: ['text'] });
+    form.models[0].maxOutputTokens = '';
+    expect(editAndSave(form)?.models.vision?.limit).toEqual({ context: 200000, output: null });
   });
 
   test('a model that overrides only tools leaves its inputs and outputs to the canonical provider', () => {

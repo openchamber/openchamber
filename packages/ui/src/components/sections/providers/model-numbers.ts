@@ -7,9 +7,9 @@ type PriceFields = Record<ModelPriceField, string>;
 export type ModelPrices = PriceFields & { savedPrices: (PriceFields & { modelID: string }) | null };
 export type ModelNumberErrors = Partial<ReturnType<typeof modelNumberErrors>>;
 export type ModelPrice = { input: number; output: number; cache?: { read?: number; write?: number } };
-type ModelLimit = { context?: number; output?: number };
+type ModelLimit = { context?: number | null; output?: number | null };
 type ModelNumberConfig = { limit?: ModelLimit; cost?: ModelPrice | null };
-type ModelNumbers = Record<ModelLimitField, string> & ModelPrices & { id: string };
+type ModelNumbers = Record<ModelLimitField, string> & ModelPrices & { id: string; savedLimit?: ModelLimit };
 
 const PRICE_FIELDS: readonly ModelPriceField[] = ['inputPrice', 'outputPrice', 'cacheReadPrice', 'cacheWritePrice'];
 const PRICE_PATTERN = /^(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
@@ -100,7 +100,9 @@ export function modelNumberConfig(model: ModelNumbers): ModelNumberConfig {
   const context = parsePositiveInteger(model.contextWindow);
   const output = parsePositiveInteger(model.maxOutputTokens);
   if (context) limit.context = context;
+  else if (model.savedLimit?.context) limit.context = null;
   if (output) limit.output = output;
+  else if (model.savedLimit?.output) limit.output = null;
   if (Object.keys(limit).length > 0) config.limit = limit;
   if (pricesUntouched(model)) return config;
   const price = modelPrice(model);
