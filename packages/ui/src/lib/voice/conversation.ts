@@ -9,16 +9,31 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { abortCurrentOperation } from '@/sync/session-actions';
-import { stopActiveReading } from './activeReading';
+import { stopActiveReading, stopReadingUnderKey } from './activeReading';
+import type { LatestReplyRecord } from '@/lib/messages/latestReply';
+import type { Part } from '@/lib/opencode/model';
+import { ConversationSpeech, spokenText, visibleSpeech, type SpokenUpdate, type VoicePublications } from './conversationSpeech';
 import { claimReplyForAutoRead } from '@/lib/messages/autoReadClaims';
 import { conversationAudio, decodePcm } from './conversationAudio';
-import { resemblesPlayback, speechTurns } from './speechTurns';
+import { conversationVocabulary, resemblesPlayback, speechTurns } from './speechTurns';
 
 const instruction = `The next user message is a transcript from conversation mode. You receive text only and cannot hear or judge the actual audio. For that message only, answer like a person talking to them. Lead with the answer, usually in one to three short sentences in their language. Keep working with tools as usual. Avoid code blocks, URLs, paths, tables and markup in your spoken reply. Explain what changed in plain speech. If you need a decision, ask one short question and wait. Resume your normal style for subsequent typed messages.`;
 
 export type Phase = 'starting' | 'listening' | 'speaking' | 'transcribing' | 'working' | 'reading' | 'paused' | 'failed';
 export interface ConversationTarget { sessionId: string | null; directory: string | null }
 export const useConversationOwner = create<{ owner: Conversation | null }>(() => ({ owner: null }));
+
+function voiceSelection(sessionId: string | null) {
+    const config = useConfigStore.getState();
+    const selection = useSelectionStore.getState();
+    const pick = sessionId ? selection.getSessionModelPick(sessionId) : null;
+    return {
+        provider: pick?.providerId ?? config.currentProviderId,
+        model: pick?.modelId ?? config.currentModelId,
+        agent: (sessionId && selection.getSessionAgentPick(sessionId)) || config.currentAgentName,
+        variant: config.currentVariant,
+    };
+}
 
 export function prefersConversation() {
     try { return localStorage.getItem('openchamber.conversation') === 'true'; } catch { return false; }
@@ -42,22 +57,40 @@ export class Conversation {
     private phase: Phase = 'starting';
     private generation = 0;
     private replyGeneration = 0;
+    private readonly speech = new ConversationSpeech();
+    private readonly readings: SpokenUpdate[] = [];
+    private reading?: SpokenUpdate;
+    private requestKey?: string;
+    private announcing = false;
+    private interrupted = false;
     private lastSpoken = '';
+    private vocabulary = '';
     private echoUntil = 0;
     private prompt?: string;
     private readonly draft?: ReturnType<typeof useSessionUIStore.getState>['newSessionDraft'];
     private ended = false;
     private busy = false;
+    private blocked = false;
     private capturing = false;
     private pending = 0;
     private echo = '';
+    private selection: ReturnType<typeof voiceSelection>;
 
     constructor(
         readonly target: ConversationTarget,
         private readonly mic: DictationAudioSource,
         private readonly update: (phase: Phase | null) => void,
     ) {
+        this.selection = voiceSelection(target.sessionId);
         if (!target.sessionId) this.draft = useSessionUIStore.getState().newSessionDraft;
+    }
+
+    canSwitch() {
+        return !this.ended && !this.capturing && !this.pending && this.phase !== 'starting';
+    }
+
+    canResume() {
+        return !this.ended && !this.blocked && !this.requestKey;
     }
 
     private sameDraft(next: ReturnType<typeof useSessionUIStore.getState>['newSessionDraft']) {
@@ -79,6 +112,10 @@ export class Conversation {
     private release() {
         this.generation++;
         this.replyGeneration++;
+        this.readings.length = 0;
+        this.reading = undefined;
+        if (this.requestKey) stopReadingUnderKey(this.requestKey);
+        this.announcing = false;
         this.worker?.terminate();
         this.worker = undefined;
         this.audio?.close();
@@ -89,6 +126,7 @@ export class Conversation {
         this.backlog = this.pending = 0;
         this.queue = Promise.resolve();
         this.lastSpoken = this.echo = '';
+        this.vocabulary = '';
         this.capturing = false;
         this.prompt = undefined;
     }
@@ -116,7 +154,7 @@ export class Conversation {
         this.set(failed ? 'failed' : 'paused');
     };
 
-    start(takeRecording?: UseDictationResult['takeRecording']) {
+    start(takeRecording?: UseDictationResult['takeRecording'], paused = false) {
         useConversationOwner.getState().owner?.end();
         useConversationOwner.setState({ owner: this });
         const visibility = () => {
@@ -129,10 +167,16 @@ export class Conversation {
             () => window.removeEventListener('pagehide', this.end),
             subscribeRuntimeEndpointWillChange(this.end),
             useSessionUIStore.subscribe(state => {
-                if (this.target.sessionId) {
-                    if (state.currentSessionId && state.currentSessionId !== this.target.sessionId) this.end();
-                } else if (!this.sameDraft(state.newSessionDraft)) {
-                    this.end();
+                if (!this.target.sessionId && !this.sameDraft(state.newSessionDraft)) this.end();
+                if (this.target.sessionId && state.currentSessionId === this.target.sessionId && state.currentSessionDirectory) {
+                    this.target.directory = state.currentSessionDirectory;
+                }
+            }),
+            useConfigStore.subscribe((state, previous) => {
+                if (this.target.sessionId !== useSessionUIStore.getState().currentSessionId) return;
+                if (state.currentProviderId !== previous.currentProviderId || state.currentModelId !== previous.currentModelId
+                    || state.currentAgentName !== previous.currentAgentName || state.currentVariant !== previous.currentVariant) {
+                    this.selection = voiceSelection(this.target.sessionId);
                 }
             }),
             dictationClient.subscribeConnectionStatus(connected => {
@@ -141,12 +185,14 @@ export class Conversation {
                 }
             }),
         );
-        this.resume(takeRecording);
+        if (paused) this.set('paused');
+        else this.resume(takeRecording);
     }
 
     resume(takeRecording?: UseDictationResult['takeRecording']) {
-        if (this.ended || !this.current() || this.worker) return;
+        if (!this.canResume() || !this.current() || this.worker) return;
         this.startedAt = Date.now();
+        this.interrupted = false;
         this.set('starting');
         stopActiveReading();
         const epoch = this.generation;
@@ -164,11 +210,21 @@ export class Conversation {
             const mobile = isCapacitorApp();
             const { chunks, stream } = takeRecording?.(!mobile) ?? { chunks: [] };
             const started = Promise.all([audio.start(), mobile ? true : this.mic.start(stream)]);
-            void started.catch(fail);
+            let live = false;
+            let received = false;
+            const listen = () => {
+                if (valid() && live && received && this.phase === 'starting') this.set(this.busy ? 'working' : 'listening');
+            };
+            void started.then(([, active]) => {
+                if (!active) return fail();
+                live = true;
+                listen();
+            }).catch(fail);
             let remaining = 0;
             const detect = speechTurns(() => {
                 this.echo = this.phase === 'reading' || performance.now() < this.echoUntil ? this.lastSpoken : '';
                 this.capturing = true;
+                this.interrupted = true;
                 this.prompt = undefined;
                 this.interrupt();
                 this.set('speaking');
@@ -181,15 +237,12 @@ export class Conversation {
                 if (!valid()) return;
                 if (data === 'error') return fail();
                 if (data === 'consumed') { this.backlog--; return; }
-                if (data === 'ready') {
-                    void started.then(([, live]) => {
-                        if (!valid()) return;
-                        if (!live) return fail();
-                        if (this.phase === 'starting') this.set('listening');
-                    }).catch(fail);
-                    return;
-                }
+                if (data === 'ready') return;
                 try {
+                    if (!received) {
+                        received = true;
+                        listen();
+                    }
                     remaining -= 512;
                     detect(data.frame, data.probability, remaining > 0);
                 } catch { fail(); }
@@ -217,12 +270,14 @@ export class Conversation {
         if (this.pending >= 4) return this.pause(true);
         this.pending++;
         this.set('transcribing');
+        const vocabulary = this.vocabulary;
         const epoch = this.generation;
         const valid = () => epoch === this.generation && !this.ended && this.current();
         this.queue = this.queue.then(async () => {
             if (!valid()) return;
             const options = getDictationStartOptions();
             delete options.correct;
+            if (options.provider === 'local') options.localVocabulary = vocabulary;
             const sender = new DictationStreamSender({ client: dictationClient, getStartOptions: () => options });
             this.senders.add(sender);
             try {
@@ -233,6 +288,7 @@ export class Conversation {
                 }
                 const { text } = await sender.finish(sender.getFinalSeq());
                 if (valid() && !resemblesPlayback(text, echo)) await this.send(text.trim(), valid);
+                else if (valid() && !this.capturing && this.pending === 1) this.interrupted = false;
             } finally {
                 sender.clearAll();
                 this.senders.delete(sender);
@@ -244,16 +300,14 @@ export class Conversation {
     }
 
     private async send(text: string, valid: () => boolean) {
-        const { currentProviderId, currentModelId, currentAgentName, currentVariant } = useConfigStore.getState();
         const { sessionId, directory } = this.target;
         const ui = useSessionUIStore.getState();
-        if (sessionId ? sessionId !== ui.currentSessionId : !this.sameDraft(ui.newSessionDraft)) {
-            return this.end();
-        }
-        if (!currentProviderId || !currentModelId) throw new Error('No model');
-        const agent = (sessionId && useSelectionStore.getState().getSessionAgentPick(sessionId)) || currentAgentName;
-        await ui.sendMessage(text, currentProviderId, currentModelId, agent || undefined, undefined, undefined,
-            [{ synthetic: true, text: instruction }], currentVariant, 'normal', {
+        if (!sessionId && !this.sameDraft(ui.newSessionDraft)) return this.end();
+        if (!sessionId || sessionId === ui.currentSessionId) this.selection = voiceSelection(sessionId);
+        const { provider, model, agent, variant } = this.selection;
+        if (!provider || !model) throw new Error('No model');
+        await ui.sendMessage(text, provider, model, agent || undefined, undefined, undefined,
+            [{ synthetic: true, text: instruction }], variant, 'normal', {
                 userInitiated: true, queuedGoal: null, slashRoute: { kind: 'prompt' }, isCurrentRuntime: valid,
                 delivery: this.busy ? 'steer' : undefined,
                 target: sessionId && directory ? { runtimeKey: this.runtimeKey, sessionId, directory } : undefined,
@@ -264,46 +318,97 @@ export class Conversation {
                         this.target.sessionId = id;
                         if (path) this.target.directory = path;
                     },
-                    messageMinted: id => { if (valid()) this.prompt = id; },
+                    messageMinted: id => {
+                        if (valid() && !this.capturing && this.pending === 1) {
+                            this.prompt = id;
+                            this.interrupted = false;
+                        }
+                    },
                 },
             });
     }
 
     interrupt() {
         this.replyGeneration++;
+        this.readings.length = 0;
+        this.reading = undefined;
         this.audio?.interrupt();
         this.echoUntil = performance.now() + 550;
     }
 
     activity(busy: boolean, blocked: boolean) {
         this.busy = busy;
+        this.blocked = blocked;
         if (blocked && this.worker) this.pause();
         else if (this.phase === 'working' || this.phase === 'listening') this.set(busy ? 'working' : 'listening');
+    }
+
+    request(key: string | undefined, play: (key: string) => void) {
+        if (this.ended || this.requestKey === key) return;
+        const announce = Boolean(this.worker || this.announcing);
+        if (this.requestKey) stopReadingUnderKey(this.requestKey);
+        if (key && this.worker) this.pause();
+        this.requestKey = key;
+        this.announcing = Boolean(key && announce);
+        if (key && announce) play(key);
     }
 
     prepare(id: string, text: string) {
         if (this.prompt && !this.capturing) this.audio?.prepare(id, text);
     }
 
-    reply(promptId: string, id: string, text: string) {
-        if (this.prompt !== promptId || !this.audio) return false;
-        this.prompt = undefined;
-        if (this.capturing || this.pending > 1) return false;
-        const version = ++this.replyGeneration;
-        const current = () => version === this.replyGeneration;
+    observe(history: LatestReplyRecord[], chat: boolean, published?: VoicePublications) {
+        const { changed, updates } = this.speech.observe(history, chat, this.prompt, published);
+        if (changed) this.vocabulary = '';
+        if (changed && chat) {
+            const visible = visibleSpeech(history);
+            const remaining = this.readings.filter(visible);
+            this.readings.length = 0;
+            if (this.reading && !visible(this.reading)) {
+                this.interrupt();
+                this.set(this.busy ? 'working' : 'listening');
+            }
+            this.readings.push(...remaining);
+        }
+        for (const update of updates) this.say(update);
+        this.nextReading();
+    }
+
+    stream(record: LatestReplyRecord, parts: Part[]) {
+        for (const update of this.speech.stream(record, parts)) this.say(update);
+    }
+
+    say(update: SpokenUpdate) {
+        if (!this.audio || this.interrupted || this.capturing || this.pending > 1) return;
+        if (update.final) this.prompt = undefined;
+        if (this.readings.length >= 32) this.readings.shift();
+        this.readings.push(update);
+        this.nextReading();
+    }
+
+    private nextReading() {
+        if (!this.audio || this.reading || !this.readings.length) return;
+        const item = this.readings.shift()!;
+        this.reading = item;
+        const version = this.replyGeneration;
+        const current = () => version === this.replyGeneration && this.reading === item;
         const audio = this.audio;
-        void claimReplyForAutoRead(id).catch(() => true).then(claimed => {
+        void claimReplyForAutoRead(item.key).catch(() => true).then(async claimed => {
             if (!claimed || !current()) return;
-            return audio.speak(id, text, sentence => {
+            const text = await spokenText(item);
+            if (!current()) return;
+            return audio.speak(item.message, text, sentence => {
                 if (!current()) return;
                 this.lastSpoken = sentence;
+                this.vocabulary = conversationVocabulary(sentence);
                 this.set('reading');
             });
         }).then(() => {
             if (!current()) return;
+            this.reading = undefined;
             this.echoUntil = performance.now() + 550;
-            this.set('listening');
+            if (this.readings.length) this.nextReading();
+            else this.set(this.busy ? 'working' : 'listening');
         }).catch(() => { if (current()) this.pause(true); });
-        return true;
     }
 }

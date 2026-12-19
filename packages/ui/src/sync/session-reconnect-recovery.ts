@@ -95,7 +95,7 @@ export async function resyncDirectoryAfterReconnect(
   }))
 
   if (isStale()) return
-  const blockingRequestsSucceeded = await resyncBlockingRequestsForDirectory(directory, store, requestSessionIds)
+  const blockingRequestsSucceeded = (await resyncBlockingRequestsForDirectory(directory, store, requestSessionIds)).succeeded
 
   if (isStale()) return
   ingestDirectoryStateIntoRoutingIndex(routingIndex, directory, store.getState())

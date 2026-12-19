@@ -9,6 +9,8 @@ import { useUIStore } from '@/stores/useUIStore';
 import { WORK_STATUS_COLUMN_WIDTH, WORK_STATUS_PANEL_WIDTH } from './useWorkStatusVisibility';
 import { setWorkStatusColumn } from '@/components/layout/rightSlot';
 import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
+import { panelSpringDuration } from '@/lib/motion/panelSpring';
+import { springCss } from '@/lib/motion/springs';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { WorkStatusSectionsDialog } from './WorkStatusSectionsDialog';
 import { WorkStatusSectionList } from './WorkStatusSectionList';
@@ -29,10 +31,13 @@ type Props = {
 };
 
 const PANEL_TRANSITION_EASING = LAYOUT_ANIMATION_EASING;
+const WORK_STATUS_SPRING = springCss({ duration: panelSpringDuration(WORK_STATUS_COLUMN_WIDTH), bounce: 0 });
 
 export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible, reserved = false, besidePanel = false, repositoryEnabled = true, overlay = false }) => {
   const { t, direction } = useI18n();
-  const panelTransitionMs = useLayoutAnimationMs();
+  const baseTransitionMs = useLayoutAnimationMs();
+  const panelTransitionMs = baseTransitionMs > 0 ? (overlay ? baseTransitionMs : WORK_STATUS_SPRING.durationMs) : 0;
+  const panelTransitionEasing = overlay ? PANEL_TRANSITION_EASING : WORK_STATUS_SPRING.easing;
   const setScrollTop = useUIStore((state) => state.setWorkStatusScrollTop);
   const setOverlayOpen = useUIStore((state) => state.setWorkStatusOverlayOpen);
   const sectionLayout = useWorkStatusSectionLayout();
@@ -142,7 +147,7 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
         transformOrigin: direction === 'rtl' ? 'top left' : 'top right',
         transitionProperty: overlay ? 'transform, box-shadow' : undefined,
         transitionDuration: `${panelTransitionMs}ms`,
-        transitionTimingFunction: PANEL_TRANSITION_EASING,
+        transitionTimingFunction: panelTransitionEasing,
         pointerEvents: interactive ? undefined : 'none',
       }}
     >

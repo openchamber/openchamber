@@ -72,6 +72,8 @@ Run one review per change. A second review may only recheck fixes to severe find
 
 ## Validation Matrix
 
+Apply root `AGENTS.md`, *Validation*, before choosing commands. The defaults here and in *Refactoring under the behavior net* apply unless the active local policy specifies different checks for this branch and operation.
+
 | Change | Minimum validation |
 |---|---|
 | Executable source | Proof of the changed behavior (*Proof*, below); type-check and lint come from the pre-commit gate. TypeScript and lint do not cover server JS, CLI JS, Electron helpers, or native code: run `node --check`, focused tests, or the build for those |
@@ -86,9 +88,9 @@ Run one review per change. A second review may only recheck fixes to severe find
 | Platform/runtime behavior | Relevant runtime build or manual/integration check; static checks are insufficient |
 | Desktop update or quit/install sequence | A real update run; read `references/updater-testing.md` first, because a run done the obvious way completes the update and reports success while testing nothing |
 
-`bun run check:changed` is the pre-commit gate: run it once, right before a commit, on the finished diff. While iterating, run only the focused tests for the behavior you just changed; an edit to docs, comments, or strings needs no check at all.
+Run the applicable pre-commit gate once on the finished diff, right before committing. While iterating, run only focused tests for the behavior you just changed. For wording alone, read the result in context and check placeholders and escaping. Keys, paths and protocol values affect behavior.
 
-When several agents edit one checkout in parallel, they edit and run single test files only. The coordinator runs type-check, lint, builds and full suites once, serially, on the combined diff: each type-check holds over a gigabyte, parallel copies have frozen the machine, and a check run mid-edit reports the other agents' half-finished work.
+When several agents share a checkout, coordinate edits. Each can run isolated tests by file or name. Where the local fast gate queues itself, each agent needing it invokes it directly on finished changes. The coordinator runs the remaining shared checks once, serially, on the combined diff.
 
 Use a sufficiently long timeout for broad checks.
 
@@ -98,15 +100,24 @@ For type-only shared contracts, validate compile-time consumers. Add runtime ser
 
 A test is proof when it is deterministic and fails without the change: a pure function, a page script, a reducer. Behavior that lives in a runtime is proven by running that runtime and watching the scenario; a test there that only mirrors the implementation through mocks or races real timers adds upkeep and flakes, and the run already shows more.
 
-Pick the scenarios before counting them. First run the plain path a user takes, end to end in the running app; then break it the ordinary ways it breaks: a credential the server stops accepting, a server that is down, a sign-in the user cancels or that fails, an empty or slow answer. Look at what the user sees each time. These ordinary breaks are where shipped bugs sit, so they come before rare races and exotic inputs, which earn coverage only with a concrete reason. Tests then pin what the runs found.
+For an app flow, first run the plain path a user takes, end to end in the running app; then break it the ordinary ways it breaks: a credential the server stops accepting, a server that is down, a sign-in the user cancels or that fails, an empty or slow answer. Look at what the user sees each time. These ordinary breaks are where shipped bugs sit, so they come before rare races and exotic inputs, which earn coverage only with a concrete reason. Tests then pin what the runs found.
 
 ## Where to run it
 
-Run the scenario in the runtime that executes the changed code. Every route below starts its own instance on free ports, beside the user's own app and dev servers.
+Before editing, choose the smallest runtime that reproduces the behavior. Repeat the same check after the edit. Use your own instance on free ports.
+
+In one checkout, serialize preparation for dev, verify, React Lab app, web builds and Electron. They can rewrite shared built-in extensions or the staged OpenCode server. Wait until readers have stopped before rebuilding those artifacts. Give concurrent runs separate ports, profiles, data and output directories.
+
+Verify and React Lab app share two stand slots by default across worktrees using the same user's temporary directory. This is an upper bound. Check actual load and local limits first. `--keep` holds a slot until shutdown. `--attach` reuses a stand and the component lab runs outside the queue. Both still consume resources.
+
+Run automated React Lab checks headless, the default in both modes. Use `--headed` only when a person will interact with the visible tab. App `--keep` alone stays headless. Follow [React Lab cleanup](../../../tools/react-lab/README.md#cleanup) even after errors or a forced stop.
 
 | Change lives in | Run it with |
 |---|---|
-| Shared UI or server (also what desktop and VS Code render) | `OPENCHAMBER_HMR_UI_PORT=<port> OPENCHAMBER_HMR_API_PORT=<port> bun run dev`, then the browser panel at `http://localhost:<ui-port>` |
+| Component layout or interaction reproducible with synthetic props and providers | [React Lab component scene](../../../tools/react-lab/README.md): `start` in a background shell job before editing, then `after`. Inspect both frames and the final state. A pixel diff alone proves only that pixels changed. Use `replay` for a fresh mount. Finish with `close` even if `after` fails. |
+| Chat, composer or Git diff that needs the surrounding web app | [React Lab app](../../../tools/react-lab/app/README.md) opens a fixture session in `chat`, `diff` or `split`. Inspect the result yourself. It runs no verify assertions. For interaction, run `--keep` in a background shell job and send SIGTERM to its printed `pid` when done. |
+| User flow a verify scenario already exercises and checks | Run [the matching scenario](../../../scripts/verify/DOCUMENTATION.md) with `bun run verify -- <id>`. |
+| Shared UI or server behavior the scene, fixture or scenario cannot reproduce | `OPENCHAMBER_HMR_UI_PORT=<port> OPENCHAMBER_HMR_API_PORT=<port> bun run dev`, then the browser panel at `http://localhost:<ui-port>`. For real sessions, turns or extensions, use the isolated setup below. |
 | Mobile web | The same server at `/mobile.html`, the panel at the mobile viewport |
 | Electron main, preload, native windows | `electron:dev` with a debugging port, driven over CDP (`desktop-shell`, *Validation*) |
 | The in-app browser panel and its agent actions | `electron:dev`, then the actions through that instance's control route (`packages/web/server/lib/browser-control/DOCUMENTATION.md`) |
@@ -123,16 +134,16 @@ The panel's browser actions run in the app the agent itself works from, so they 
 
 ## Refactoring under the behavior net
 
-The net is the gate at handoff, run once on the finished change: when the work is about to be committed, pushed or opened as a pull request, or handed to the maintainer to test. While building and trying things out, look at the result yourself in a dev instance (*Where to run it*) and run focused tests; a net run in the middle of the work spends minutes of a shared machine on code that is about to change again. A refactor is the exception in one place only: step 2 below runs the selection before the first edit.
+Under the default policy, run the selected scenarios once on the finished change before commit, push, PR or handoff for testing. For a refactor, also establish the baseline before editing (step 2). During development, use the running app (*Where to run it*) and focused checks for the behavior in question. If a local policy replaces these runs, follow it for both baseline and handoff.
 
-A split, move or rewrite of a large file keeps behavior identical. `bun run verify` proves it for the features its map covers: it starts its own isolated instance, plays the user scenarios and exits non-zero on a red one. For a normal change the command is `bun run verify -- --changed`: it runs only the scenarios whose sources the change's files are, or import, and prints which file led to which feature and which changed files no scenario covers. The full run (about 25 minutes) is for merging a large batch and before a release. It plays on CI, never on the laptop: push the branch and run `gh workflow run "pr checks" --ref <branch>`; the green counts only when the log says `N of M scenarios` with N above 0. Locally play only the scenarios you are fixing.
+A split, move or rewrite of a large file keeps behavior identical. `bun run verify` proves it for the features its map covers: it starts its own isolated instance, plays the user scenarios and exits non-zero on a red one. The default handoff command is `bun run verify -- --changed`: it runs only the scenarios whose sources the change's files are, or import, and prints which file led to which feature and which changed files no scenario covers. For a large merge or release, run the full net on CI: when authorized, push the branch and run `gh workflow run "pr checks" --ref <branch>`; the green counts only when the log says `N of M scenarios` with N above 0. For local reproduction or proof, select the relevant scenario by id.
 
 1. See what your files select: `bun run verify -- --changed --list` once the first edit is in, or the zones by name before it (`bun run verify -- --list composer`). A file reported as covered by no scenario has no net yet.
 2. Before the first edit, run the selection on the unchanged code (`bun run verify -- composer.send chat.footer`). All green. A red scenario on untouched code is a finding: report it before refactoring.
 3. Give each behavior your change touches and no scenario plays a scenario now, green on the old code (format in `scripts/verify/DOCUMENTATION.md`).
 4. After the change, run `bun run verify -- --changed`. Done means the selected scenarios green, and the files it lists as uncovered named in your report. A red one is a behavior change, so fix the code. Edit a scenario only when the markup it points at moved, and then the selector in `vocabulary.json`, with the step's meaning unchanged. A split or a rename of a listed source updates the feature's `sources` in the same change; the run refuses a source that does not exist.
 
-While iterating, `--keep` holds the stand and `--attach <run>/stand.json` reruns against it in seconds. A run is one heavy job (a dev server and Chrome). Runs in separate worktrees do not disturb each other, and a machine runs two at once: a third waits for a free slot by itself and says so, so never work around the wait. Start every net run as a background command and carry on or end the turn; its result arrives when it finishes. A run prints nothing useful for minutes even without a queue, so a foreground call only blocks the session.
+Follow *Where to run it* for shared artifacts and stand slots. Let queued runs wait. Start every net run as a background command and carry on or end the turn; its result arrives when it finishes. Use `--attach <run>/stand.json` to reuse a kept stand.
 
 ## Test Design
 

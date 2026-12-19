@@ -2590,6 +2590,7 @@ export const dict: LocaleDictionary = {
   'voice.chat.mute': 'Couper',
   'voice.chat.resume': 'Reprendre',
   'voice.chat.end': 'Terminer',
+  'voice.chat.switchHere': 'Parler ici',
   'chat.dictation.start': 'Démarrer la dictée',
   'chat.dictation.overlayAria': 'Dictée',
   'chat.dictation.downloadingModel': 'Téléchargement du modèle vocal...',

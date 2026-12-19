@@ -127,19 +127,25 @@ const withProbe = async (includeChild: boolean, assert: () => Promise<void>, opt
     projects.mockRestore()
     bootstrap.mockRestore()
     window.__OPENCHAMBER_SURFACE__ = previousSurface
+    if (options?.coldVSCode) Reflect.deleteProperty(window, '__VSCODE_CONFIG__')
     dom.restore()
   }
 }
 
 describe('useSessionBlockingRequests', () => {
-  test('reads only uncovered pending descendants in admitted directories', async () => {
+  test('reads uncovered pending descendants in admitted directories and admitted lineages', async () => {
     const previousEntities = useGlobalSessionsStore.getState().entityById
     const previousProjects = useProjectsStore.getState().projects
     const childPermission = permission('pending-child', 'child')
+    const detachedPermission = permission('pending-detached', 'detached')
+    const detachedForm = form('pending-detached-form', 'detached')
     const listPermissions = spyOn(opencodeClient, 'listPendingPermissions').mockImplementation(async (options) => (
-      options?.directories?.includes(CHILD_DIR) ? [childPermission] : []
+      options?.directories?.includes(CHILD_DIR) ? [childPermission]
+        : options?.directories?.includes('/unadmitted') ? [detachedPermission] : []
     ))
-    const listForms = spyOn(opencodeClient, 'listPendingForms').mockResolvedValue([])
+    const listForms = spyOn(opencodeClient, 'listPendingForms').mockImplementation(async (options) => (
+      options?.directories?.includes('/unadmitted') ? [detachedForm] : []
+    ))
     resetGlobalBlockingRequests()
     try {
       await withProbe(true, async () => {
@@ -173,8 +179,9 @@ describe('useSessionBlockingRequests', () => {
             properties: permission('pending-detached', 'detached'),
           }])
         })
-        expect(composerRequests.permissions).toEqual([childPermission])
-        expect(listPermissions.mock.calls.flatMap(([options]) => options?.directories ?? []).filter((dir) => dir !== PARENT_DIR)).toEqual([CHILD_DIR])
+        expect(composerRequests.permissions).toEqual([detachedPermission, childPermission])
+        expect(composerRequests.forms).toEqual([detachedForm])
+        expect(listPermissions.mock.calls.flatMap(([options]) => options?.directories ?? []).filter((dir) => dir !== PARENT_DIR)).toEqual([CHILD_DIR, '/unadmitted'])
         expect(manager.getChild('/unrelated')).toBeUndefined()
         expect(manager.getChild('/unadmitted')).toBeUndefined()
         await act(async () => {
@@ -275,6 +282,45 @@ describe('useSessionBlockingRequests', () => {
         })
         expect(composerRequests.permissions).toEqual([])
         expect(composerRequests.forms).toEqual([])
+      }, { coldVSCode: true })
+    } finally {
+      active.mockRestore()
+      listForms.mockRestore()
+      listPermissions.mockRestore()
+      resetGlobalBlockingRequests()
+      useGlobalSessionsStore.setState({ entityById: previousEntities })
+      useProjectsStore.setState({ projects: previousProjects })
+      useConfigStore.setState({ isConnected: wasConnected })
+    }
+  })
+
+  test('cold VS Code discovery surfaces a detached descendant through its admitted lineage', async () => {
+    const previousEntities = useGlobalSessionsStore.getState().entityById
+    const previousProjects = useProjectsStore.getState().projects
+    const wasConnected = useConfigStore.getState().isConnected
+    const detachedPermission = permission('cold-detached-permission', 'detached')
+    const active = spyOn(opencodeClient, 'getActiveSessionStatuses').mockResolvedValueOnce(null)
+      .mockResolvedValue({ detached: { type: 'busy' } })
+    const listPermissions = spyOn(opencodeClient, 'listPendingPermissions').mockImplementation(async (options) => (
+      options?.directories?.includes('/unadmitted') ? [detachedPermission] : []
+    ))
+    const listForms = spyOn(opencodeClient, 'listPendingForms').mockResolvedValue([])
+    resetGlobalBlockingRequests()
+    useConfigStore.setState({ isConnected: false })
+    try {
+      await withProbe(false, async () => {
+        await act(async () => {
+          useProjectsStore.setState({ projects: [{ id: 'parent-project', path: PARENT_DIR, addedAt: 1 }] })
+          useGlobalSessionsStore.setState({ entityById: new Map([
+            ['parent', session('parent', PARENT_DIR)],
+            ['detached', session('detached', '/unadmitted', 'parent')],
+          ]) })
+        })
+        expect(composerRequests.permissions).toEqual([])
+        await act(async () => useConfigStore.setState({ isConnected: true }))
+        expect(composerRequests.permissions).toEqual([detachedPermission])
+        expect(manager.getChild('/unadmitted')).toBeUndefined()
+        expect(listPermissions.mock.calls.filter(([options]) => options?.directories?.includes('/unadmitted'))).toHaveLength(1)
       }, { coldVSCode: true })
     } finally {
       active.mockRestore()

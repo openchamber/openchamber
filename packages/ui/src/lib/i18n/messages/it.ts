@@ -2595,6 +2595,7 @@ export const dict = {
   'voice.chat.mute': 'Silenzia',
   'voice.chat.resume': 'Riprendi',
   'voice.chat.end': 'Termina',
+  'voice.chat.switchHere': 'Parla qui',
   'chat.dictation.start': "Avvia la dettatura",
   'chat.dictation.overlayAria': "Dettatura",
   'chat.dictation.downloadingModel': "Download del modello vocale...",

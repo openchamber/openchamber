@@ -13,14 +13,17 @@ import {
   subscribeSessionStatusTransitions,
 } from "./global-session-status"
 import { resetSessionOrdering, useSessionOrderingStore } from "./session-ordering"
-import { resetSessionActivityTiming, useSessionActivityTimingStore } from "./session-activity-timing"
+import { needsHostTurnStarts, resetSessionActivityTiming, useSessionActivityTimingStore } from "./session-activity-timing"
 import { applyBackgroundShellEvents, resetBackgroundShells } from "./background-shells"
 import { applyPrWatches, resetPrWatchesForRuntimeSwitch } from "./pr-watch"
+import { applyExtensionWaits, resetExtensionWaitsForRuntimeSwitch } from "./extension-waits"
 
 beforeEach(() => {
   replaceGlobalSessionStatusById(new Map())
   resetSessionOrdering()
   resetSessionActivityTiming()
+  resetPrWatchesForRuntimeSwitch()
+  resetExtensionWaitsForRuntimeSwitch()
 })
 
 describe("global session status index", () => {
@@ -405,12 +408,17 @@ describe("a background command keeps its session's turn open", () => {
   })
 })
 
-describe("a pull request watch keeps its session's turn open", () => {
-  const busy = (sessionID: string): SyncEvent => ({
+describe("a pull request watch marks a waiting session without holding its turn timer", () => {
+  const busy = (sessionID: string, at = Date.now(), source: "live" | "host" = "live"): SyncEvent => ({
     type: "session.status",
-    properties: { sessionID, status: { type: "busy" }, turnStart: { at: Date.now(), source: "live" } },
+    properties: { sessionID, status: { type: "busy" }, turnStart: { at, source } },
   })
-  const idle = (sessionID: string): SyncEvent => ({ type: "session.idle", properties: { sessionID } } as SyncEvent)
+  const idle = (sessionID: string): SyncEvent => ({ type: "session.idle", properties: { sessionID } })
+  const shellStarted: SyncEvent = {
+    type: "shell.started",
+    properties: { shell: { id: "sh_1", sessionID: "session", command: "sleep 300", file: "/tmp/sh_1.out", startedAt: 1 } },
+  }
+  const shellEnded: SyncEvent = { type: "shell.ended", properties: { shellID: "sh_1", end: { kind: "exited", status: "exited", exit: 0 }, endedAt: 2 } }
   const watch = {
     sessionID: "session", directory: "/repo", url: "https://example.test/pr/1", number: 1, title: "PR", status: "pending" as const, startedAt: 1,
   }
@@ -418,48 +426,127 @@ describe("a pull request watch keeps its session's turn open", () => {
 
   beforeEach(() => {
     resetBackgroundShells()
-    resetPrWatchesForRuntimeSwitch()
   })
 
-  test("the timer runs through the wait and settles when the user stops the watch", () => {
+  test("the timer settles when the session goes idle on the watch", () => {
     applyGlobalSessionStatusEvents("/repo", [busy("session")])
     applyPrWatches(1, "session", [watch])
     applyGlobalSessionStatusEvents("/repo", [idle("session")])
-    expect(timing().startedAt.has("session")).toBe(true)
-
-    applyPrWatches(2, "session", [])
     expect(timing().startedAt.has("session")).toBe(false)
     expect(timing().settledMs.has("session")).toBe(true)
+
+    const settled = timing().settledMs.get("session")
+    applyPrWatches(2, "session", [])
+    expect(timing().startedAt.has("session")).toBe(false)
+    expect(timing().settledMs.get("session")).toBe(settled)
   })
 
-  test("a wake runs on inside the same turn", () => {
-    applyGlobalSessionStatusEvents("/repo", [busy("session")])
+  test("a wake starts a new turn with its own start", () => {
+    const firstStart = Date.now() - 60_000
+    applyGlobalSessionStatusEvents("/repo", [busy("session", firstStart)])
     applyPrWatches(1, "session", [watch])
     applyGlobalSessionStatusEvents("/repo", [idle("session")])
-    const start = timing().startedAt.get("session")
+    expect(timing().startedAt.has("session")).toBe(false)
 
-    applyGlobalSessionStatusEvents("/repo", [busy("session")])
+    const wakeStart = Date.now()
+    applyGlobalSessionStatusEvents("/repo", [busy("session", wakeStart, "host")])
     applyPrWatches(2, "session", [])
-    expect(timing().startedAt.get("session")).toBe(start)
+    expect(timing().startedAt.get("session")).toBe(wakeStart)
+
+    applyGlobalSessionStatusEvents("/repo", [idle("session")])
+    expect(timing().settledMs.get("session")).toBeLessThan(60_000)
   })
 
   test("a watch ending leaves a session its command still holds", () => {
     applyGlobalSessionStatusEvents("/repo", [busy("session")])
     applyPrWatches(1, "session", [watch])
-    applyBackgroundShellEvents("/repo", [{
-      type: "shell.started",
-      properties: { shell: { id: "sh_1", sessionID: "session", command: "sleep 300", file: "/tmp/sh_1.out", startedAt: 1 } },
-    }])
+    applyBackgroundShellEvents("/repo", [shellStarted])
     applyGlobalSessionStatusEvents("/repo", [idle("session")])
+    expect(timing().startedAt.has("session")).toBe(true)
+
     applyPrWatches(2, "session", [])
     expect(timing().startedAt.has("session")).toBe(true)
   })
 
-  test("a status snapshot does not settle a session waiting on its pull request", () => {
+  test("a command ending settles the timer while the watch remains", () => {
     applyGlobalSessionStatusEvents("/repo", [busy("session")])
     applyPrWatches(1, "session", [watch])
-    applyGlobalSessionStatusSnapshot("/repo", {}, ["session"])
+    applyBackgroundShellEvents("/repo", [shellStarted])
+    applyGlobalSessionStatusEvents("/repo", [idle("session")])
     expect(timing().startedAt.has("session")).toBe(true)
+
+    applyBackgroundShellEvents("/repo", [shellEnded])
+    expect(timing().startedAt.has("session")).toBe(false)
+    expect(timing().settledMs.has("session")).toBe(true)
+  })
+
+  test("a status snapshot leaves a settled wait settled", () => {
+    applyGlobalSessionStatusEvents("/repo", [busy("session")])
+    applyPrWatches(1, "session", [watch])
+    applyGlobalSessionStatusEvents("/repo", [idle("session")])
+    const settled = timing().settledMs.get("session")
+
+    applyGlobalSessionStatusSnapshot("/repo", {}, ["session"])
+    expect(timing().startedAt.has("session")).toBe(false)
+    expect(timing().settledMs.get("session")).toBe(settled)
+  })
+
+  test("a status snapshot does not start a turn for an idle session waiting on its pull request", () => {
+    resetSessionActivityTiming()
+    applyPrWatches(1, "session", [watch])
+    applyGlobalSessionStatusSnapshot("/repo", {}, ["session"])
+    expect(timing().startedAt.has("session")).toBe(false)
+    expect(needsHostTurnStarts()).toBe(false)
+  })
+})
+
+describe("an extension wait marks a waiting session without holding its turn timer", () => {
+  const busy = (sessionID: string, at = Date.now(), source: "live" | "host" = "live"): SyncEvent => ({
+    type: "session.status",
+    properties: { sessionID, status: { type: "busy" }, turnStart: { at, source } },
+  })
+  const idle = (sessionID: string): SyncEvent => ({ type: "session.idle", properties: { sessionID } })
+  const wait = {
+    waitId: "timer-1", sessionID: "session", directory: "/repo", source: "timer", extension: "OpenChamber",
+    title: "Timer", label: null, args: { minutes: 30 }, startedAt: 1, status: "waiting" as const,
+  }
+  const timing = () => useSessionActivityTimingStore.getState()
+
+  test("the timer settles when the session goes idle on the wait", () => {
+    applyGlobalSessionStatusEvents("/repo", [busy("session")])
+    applyExtensionWaits(1, "session", [wait])
+    applyGlobalSessionStatusEvents("/repo", [idle("session")])
+    expect(timing().startedAt.has("session")).toBe(false)
+    expect(timing().settledMs.has("session")).toBe(true)
+
+    const settled = timing().settledMs.get("session")
+    applyExtensionWaits(2, "session", [])
+    expect(timing().startedAt.has("session")).toBe(false)
+    expect(timing().settledMs.get("session")).toBe(settled)
+  })
+
+  test("a wake starts a new turn with its own start", () => {
+    const firstStart = Date.now() - 60_000
+    applyGlobalSessionStatusEvents("/repo", [busy("session", firstStart)])
+    applyExtensionWaits(1, "session", [wait])
+    applyGlobalSessionStatusEvents("/repo", [idle("session")])
+    expect(timing().startedAt.has("session")).toBe(false)
+
+    const wakeStart = Date.now()
+    applyGlobalSessionStatusEvents("/repo", [busy("session", wakeStart, "host")])
+    applyExtensionWaits(2, "session", [])
+    expect(timing().startedAt.get("session")).toBe(wakeStart)
+
+    applyGlobalSessionStatusEvents("/repo", [idle("session")])
+    expect(timing().settledMs.get("session")).toBeLessThan(60_000)
+  })
+
+  test("a status snapshot does not start a turn for an idle session waiting on an extension", () => {
+    resetSessionActivityTiming()
+    applyExtensionWaits(1, "session", [wait])
+    applyGlobalSessionStatusSnapshot("/repo", {}, ["session"])
+    expect(timing().startedAt.has("session")).toBe(false)
+    expect(needsHostTurnStarts()).toBe(false)
   })
 })
 

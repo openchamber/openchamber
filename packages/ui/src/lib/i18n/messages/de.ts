@@ -2601,6 +2601,7 @@ export const dict = {
   'voice.chat.mute': 'Stumm',
   'voice.chat.resume': 'Fortsetzen',
   'voice.chat.end': 'Beenden',
+  'voice.chat.switchHere': 'Hier sprechen',
   'chat.dictation.start': 'Dictation starten',
   'chat.dictation.overlayAria': 'Dictation',
   'chat.dictation.downloadingModel': 'Sprachmodell wird heruntergeladen...',

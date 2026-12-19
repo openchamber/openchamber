@@ -20,12 +20,12 @@ const archivedShellNote = (shells: readonly [ShellJob, ...ShellJob[]]) => {
     text: (single
       ? [
         `The user archived this session or the session it works for, and that stopped the background command ${describeShell(shells[0])}.`,
-        'The completion notice for it that follows reports it as cancelled, or on an older server as an error such as Shell.NotFoundError. The command did not fail on its own.',
+        'Older servers may report cancellation or Shell.NotFoundError. The command did not fail on its own.',
         'Do not start it again because of that notice.',
       ]
       : [
         `The user archived this session or the session it works for, and that stopped these background commands: ${shells.map(describeShell).join(', ')}.`,
-        'The completion notices for them that follow report them as cancelled, or on an older server as errors such as Shell.NotFoundError. The commands did not fail on their own.',
+        'Older servers may report cancellations or Shell.NotFoundError. The commands did not fail on their own.',
         'Do not start them again because of those notices.',
       ]).join(' '),
     description: single ? 'Background command stopped on archive' : 'Background commands stopped on archive',
@@ -63,7 +63,7 @@ export const createArchivedSessionShellStop = (client: (directory?: string) => S
     const note = archivedShellNote(shells);
     const directory = (await client().session.get({ sessionID: owner })).location?.directory;
     await client().session.synthetic({ sessionID: owner, text: note.text, description: note.description, metadata: note.metadata, resume: false });
-    const results = await Promise.allSettled(shells.map((shell) => client().experimental.job.cancel({ id: shell.id })
+    const results = await Promise.allSettled(shells.map((shell) => client().experimental.job.cancel({ id: shell.id, quiet: true })
       .catch(() => client(directory).shell.remove({ id: shell.id }))));
     results.forEach((result, index) => {
       if (result.status === 'rejected') console.warn(`[archived-session-shells] could not stop ${shells[index]?.id} of ${owner}:`, describeError(result.reason));

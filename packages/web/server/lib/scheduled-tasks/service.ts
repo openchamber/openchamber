@@ -4,7 +4,7 @@ import path from 'node:path';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { directoryReachability } from '../directory-reachability/index.js';
 import { discoverLoopFiles, loopFingerprint, parseLoopDefinition, setLoopFileEnabled } from './loops.js';
-import { withLoopFileWriteLock } from './personal-loop-files.js';
+import { personalLoopNeedsApproval, withLoopFileWriteLock } from './personal-loop-files.js';
 import type { resolvePrimaryWorktreeRoot as resolveGitWorktreeRoot } from '../git/service.js';
 import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStore, SessionProject } from '../projects/contracts.js';
 import type { createProjectConfigRuntime } from '../projects/project-config.js';
@@ -188,14 +188,20 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     return { id, task };
   };
 
-  const setLoopEnabled = async (projectID: string | null, taskID: string | null, enabled: ScheduledTaskInput['enabled']) => {
+  const setLoopEnabled = async (projectID: string | null, taskID: string | null, enabled: ScheduledTaskInput['enabled'], assertMayEnable?: (loopFile: string) => void) => {
     if (!isBoolean(enabled)) {
       throw new OpenChamberControlError('enabled must be a boolean', 400);
     }
     const { id, task } = await findLoopTask(projectID, taskID);
+    const definition = enabled ? parseLoopDefinition(task.loopFile) : null;
+    if (definition) await assertNamedModelKnown(id, { execution: definition.execution });
+    const checked = definition && loopFingerprint(definition);
     await withLoopFileWriteLock(task.loopFile, async () => {
-      const definition = enabled ? parseLoopDefinition(task.loopFile) : null;
-      if (definition) await assertNamedModelKnown(id, { execution: definition.execution });
+      if (enabled) assertMayEnable?.(task.loopFile);
+      const current = enabled ? parseLoopDefinition(task.loopFile) : null;
+      if ((current && loopFingerprint(current)) !== checked) {
+        throw new OpenChamberControlError(`"${task.name}" changed while it was being turned on. Try again.`, 409);
+      }
       try {
         if (!setLoopFileEnabled(task.loopFile, enabled)) {
           throw new OpenChamberControlError('Loop file must be valid before changing its enabled state', 400);
@@ -205,7 +211,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
         const message = error instanceof Error ? error.message : 'Failed to update loop file';
         throw new OpenChamberControlError(message, 500);
       }
-      await projectConfigRuntime.setLoopApproval(id, task.loopFile, definition ? loopFingerprint(definition) : null);
+      await projectConfigRuntime.setLoopApproval(id, task.loopFile, checked);
     });
     const tasks = await scheduledTasksRuntime.syncProject(id);
     return tasks.find((entry) => entry.id === taskID) || null;
@@ -302,7 +308,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     return response;
   };
 
-  const setEnabled = async (projectID: string | null, taskID: string | null, enabled: boolean) => {
+  const setEnabled = async (projectID: string | null, taskID: string | null, enabled: boolean, caller: { fromHub?: boolean } = {}) => {
     const project = await findProjectByID(projectID);
     const tasks = await scheduledTasksRuntime.syncProject(project.id);
     const task = tasks.find((entry) => entry?.id === taskID);
@@ -314,10 +320,16 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     if (enabled === task.enabled) return task;
     await directoryReachability.assertReachable(path.dirname(task.loopFile));
     if (enabled) await directoryReachability.assertReachable(project.path);
-    if (enabled && isRepositoryLoop(project.path, task.loopFile)) {
-      throw new OpenChamberControlError(`"${task.name}" comes from this repository. Enable it in Scheduled tasks.`, 409);
-    }
-    return setLoopEnabled(project.id, task.id, enabled);
+    const assertMayEnable = (loopFile: string) => {
+      if (isRepositoryLoop(project.path, loopFile)) {
+        throw new OpenChamberControlError(`"${task.name}" comes from this repository. Enable it in Scheduled tasks.`, 409);
+      }
+      if (caller.fromHub && personalLoopNeedsApproval(loopFile)) {
+        throw new OpenChamberControlError(`"${task.name}" came from another device and needs this machine's approval. Enable it in Scheduled tasks on this machine.`, 409, { code: 'approve_on_machine' });
+      }
+    };
+    if (enabled) assertMayEnable(task.loopFile);
+    return setLoopEnabled(project.id, task.id, enabled, assertMayEnable);
   };
 
   const status = async () => {

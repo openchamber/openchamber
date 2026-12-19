@@ -25,7 +25,7 @@ describe('sanitizeForTTS', () => {
         expect(sanitizeForTTS('CPU M5', 'piper-uk_UA-oleksa-high')).toBe('сі-пі-ю ем-п’ять');
         expect(sanitizeForTTS('CPU M5', 'holos-uk-v1')).toBe('сі-пі-ю ем-п’ять');
         expect(sanitizeForTTS('CPU on M5 at 12%', 'piper-uk_UA-oleksa-high')).toContain('twelve percent');
-        expect(sanitizeForTTS('Перевір CPU на M5.', 'kokoro-en-v0_19')).toContain('сі-пі-ю ем-п’ять');
+    expect(sanitizeForTTS('Перевір CPU на M5.', 'kokoro-en-v0_19')).toBe('Перевір сі-пі-ю на ем-п’ять.');
         expect(sanitizeForTTS('Дата зміни: 18/12/2026.')).toBe('Дата зміни: вісімнадцяте грудня дві тисячі двадцять шостого року.');
     });
 

@@ -421,7 +421,7 @@ export function registerProviderRoutes(app: Router, {
       try {
         impl = await loadImplementation(id);
         const instance = requestInstance(req);
-        const dynamic = await impl.auth.capabilities({ instance });
+        const dynamic = await impl.auth.capabilities({ instance, noDeviceGrant: req.query?.noDeviceGrant === '1' });
         const { capabilities } = descriptor;
         const published = {
           identity: { provider: id, instance },

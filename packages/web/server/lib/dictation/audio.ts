@@ -8,7 +8,7 @@ export function parsePcmRateFromFormat(format: string, fallback: number | null =
   return Number.isFinite(rate) && rate > 0 ? rate : fallback;
 }
 
-function toInt16Samples(pcm16le: Buffer) {
+export function toInt16Samples(pcm16le: Buffer) {
   if (pcm16le.byteOffset % 2 !== 0) {
     const copy = Buffer.from(pcm16le);
     return new Int16Array(copy.buffer, copy.byteOffset, copy.byteLength / 2);

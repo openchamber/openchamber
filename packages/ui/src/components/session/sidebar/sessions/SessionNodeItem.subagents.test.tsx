@@ -19,6 +19,8 @@ import { sessionExpansionKey } from '../sessionSidebarRowModel';
 import type { SessionNode } from '../types';
 import type { SessionNodeItemProps } from './SessionNodeItem';
 import { SessionNodeItem } from './SessionNodeItem';
+import { useSessionRowPlace } from './useSessionRowPlace';
+import { useSessionRowContext } from './useSessionRowContext';
 
 const subagentParentNode = (subagentDirectory = '/project-a'): SessionNode => ({
   session: {
@@ -339,3 +341,44 @@ for (const renderContext of ['project', 'tree-chat'] as const) {
     expect(badge?.closest('[data-session-row-main]')?.parentElement?.querySelector(`[class*="${VSCODE_ACTIONS_ROOM}"]`)).not.toBeNull();
   });
 }
+
+// The row tooltip's project line (`tooltipProjectLabel`) comes from this hook; Base UI's tooltip does not open in happy-dom.
+type RowProjectNames = { tooltipProjectLabel: string | null; timelineProjectId: string | null };
+const rowContextOf = async (
+  placeProps: { projectId: string; ownerProjectId: string | null | undefined },
+  renderContext: 'mixed-compact' | 'timeline-mixed' = 'mixed-compact',
+): Promise<RowProjectNames> => {
+  useProjectsStore.setState({ projects: [{ id: 'project-a', path: '/project-a', label: 'graphforge' }, { id: 'project-b', path: '/project-b', label: 'train-opt' }] });
+  const child = subagentParentNode('/project-b').children[0];
+  let result: RowProjectNames = { tooltipProjectLabel: null, timelineProjectId: null };
+  const Probe = (): null => {
+    const place = useSessionRowPlace({ session: child.session, groupDirectory: '/project-a', ...placeProps, selectionScopeKey: undefined, folderOwnerKey: 'project-a' });
+    const context = useSessionRowContext({
+      node: child, projectId: placeProps.projectId, secondaryMeta: null, renderContext, archivedBucket: false, isVSCode: true,
+      sessionDirectory: '/project-b', sessionProjectId: place.sessionProjectId, projectRootDirectory: null,
+    });
+    result = { tooltipProjectLabel: context.tooltipProjectLabel, timelineProjectId: context.timelineProject?.id ?? null };
+    return null;
+  };
+  await act(async () => root.render(<I18nProvider><SyncRuntimeContext.Provider value={runtime}><Probe /></SyncRuntimeContext.Provider></I18nProvider>));
+  return result;
+};
+const tooltipProjectLabelOf = async (placeProps: { projectId: string; ownerProjectId: string | null | undefined }): Promise<string | null> => (
+  (await rowContextOf(placeProps)).tooltipProjectLabel
+);
+
+test('the tooltip of a child session in another repository names its own project, not the group it is listed under', async () => {
+  expect(await tooltipProjectLabelOf({ projectId: 'project-a', ownerProjectId: 'project-b' })).toBe('train-opt');
+});
+
+test('the tooltip falls back to the group project when no owner is stamped', async () => {
+  expect(await tooltipProjectLabelOf({ projectId: 'project-a', ownerProjectId: undefined })).toBe('graphforge');
+});
+
+test('the tooltip names no project when the owner is unresolved', async () => {
+  expect(await tooltipProjectLabelOf({ projectId: 'project-a', ownerProjectId: null })).toBeNull();
+});
+
+test('a detailed zone row keeps its project icon when the owner index has no owner for its directory', async () => {
+  expect((await rowContextOf({ projectId: 'project-a', ownerProjectId: null }, 'timeline-mixed')).timelineProjectId).toBe('project-a');
+});

@@ -2888,6 +2888,7 @@ export const dict: Record<I18nKey, string> = {
   'voice.chat.mute': '음소거',
   'voice.chat.resume': '계속',
   'voice.chat.end': '종료',
+  'voice.chat.switchHere': '여기서 대화',
   'chat.dictation.start': '받아쓰기 시작',
   'chat.dictation.overlayAria': '받아쓰기',
   'chat.dictation.downloadingModel': '음성 모델 다운로드 중...',

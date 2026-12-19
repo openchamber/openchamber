@@ -18,12 +18,15 @@ const RENDER_STEP = 50;
 type LongVoicePickerProps = {
     voices: readonly string[];
     value: string | null;
+    triggerLabel?: string;
+    ariaLabel?: string;
+    languagePicker?: boolean;
     onPick: (id: string) => void;
-    onPickCustom: () => void;
-    triggerRef: (node: HTMLElement | null) => void;
+    onPickCustom?: () => void;
+    triggerRef?: (node: HTMLElement | null) => void;
 };
 
-export function LongVoicePicker({ voices, value, onPick, onPickCustom, triggerRef }: LongVoicePickerProps) {
+export function LongVoicePicker({ voices, value, triggerLabel, ariaLabel, languagePicker, onPick, onPickCustom, triggerRef }: LongVoicePickerProps) {
     const { t } = useI18n();
     const { isMobile } = useDeviceInfo();
     const [open, setOpen] = React.useState(false);
@@ -49,15 +52,15 @@ export function LongVoicePicker({ voices, value, onPick, onPickCustom, triggerRe
         changeOpen(false);
     };
     const chooseCustom = () => {
-        onPickCustom();
+        onPickCustom?.();
         changeOpen(false);
     };
 
-    const label = t('settings.voice.page.field.voice');
+    const label = ariaLabel ?? t('settings.voice.page.field.voice');
     const customLabel = t('settings.voice.page.field.voiceCustom');
-    const searchLabel = t('settings.voice.page.voiceList.search');
+    const searchLabel = languagePicker ? t('settings.voice.page.field.selectLanguagePlaceholder') : t('settings.voice.page.voiceList.search');
     const noMatches = matches.length === 0
-        ? <div className="px-2 py-6 text-center typography-meta text-muted-foreground">{t('settings.voice.page.voiceList.noMatches')}</div>
+        ? <div className="px-2 py-6 text-center typography-meta text-muted-foreground">{languagePicker ? t('filesView.preview.find.noMatches') : t('settings.voice.page.voiceList.noMatches')}</div>
         : null;
     const listEnd = open && visible.length < matches.length ? <div ref={listEndRef} aria-hidden="true" className="h-px" /> : null;
     const trigger = (
@@ -66,9 +69,9 @@ export function LongVoicePicker({ voices, value, onPick, onPickCustom, triggerRe
             type="button"
             aria-label={label}
             onClick={isMobile ? () => changeOpen(true) : undefined}
-            className={cn(dropdownTriggerVariants(), SETTINGS_SELECT_ROW_TRIGGER_CLASS, 'shrink-0')}
+            className={cn(dropdownTriggerVariants(), SETTINGS_SELECT_ROW_TRIGGER_CLASS, onPickCustom ? 'shrink-0' : 'min-w-0 shrink')}
         >
-            <span className="min-w-0 truncate">{value ?? customLabel}</span>
+            <span className="min-w-0 truncate">{triggerLabel ?? value ?? customLabel}</span>
             <Icon name="arrow-down-s" className="size-4 opacity-50" />
         </button>
     );
@@ -82,7 +85,7 @@ export function LongVoicePicker({ voices, value, onPick, onPickCustom, triggerRe
                     title={label}
                     onClose={() => changeOpen(false)}
                     subheader={<MobileSheetSearch value={query} onChange={changeQuery} placeholder={searchLabel} />}
-                    footer={(
+                    footer={onPickCustom && (
                         <MobileSheetRow selected={value === null} onClick={chooseCustom}>{customLabel}</MobileSheetRow>
                     )}
                 >
@@ -90,7 +93,7 @@ export function LongVoicePicker({ voices, value, onPick, onPickCustom, triggerRe
                         {noMatches}
                         {visible.map((id) => (
                             <MobileSheetRow key={id} selected={id === value} onClick={() => choose(id)}>
-                                <span dir="ltr">{id}</span>
+                                <span dir="auto">{id}</span>
                             </MobileSheetRow>
                         ))}
                         {listEnd}
@@ -107,7 +110,8 @@ export function LongVoicePicker({ voices, value, onPick, onPickCustom, triggerRe
                 ref={contentRef}
                 align="start"
                 portalToBody
-                className="flex max-h-[min(var(--available-height),24rem)] w-[var(--anchor-width)] min-w-[16rem] flex-col overflow-hidden p-0"
+                className={cn('flex max-h-[min(var(--available-height),24rem)] flex-col overflow-hidden p-0',
+                    onPickCustom ? 'w-[var(--anchor-width)] min-w-[16rem]' : 'w-[min(23rem,var(--available-width))]')}
             >
                 <Command
                     shouldFilter={false}
@@ -119,13 +123,13 @@ export function LongVoicePicker({ voices, value, onPick, onPickCustom, triggerRe
                         <CommandGroup>
                             {visible.map((id) => (
                                 <CommandItem key={id} value={`voice:${id}`} onSelect={() => choose(id)}>
-                                    <span dir="ltr" className="min-w-0 flex-1 break-all text-start">{id}</span>
+                                    <span dir="auto" className="min-w-0 flex-1 [overflow-wrap:anywhere] text-start">{id}</span>
                                     {id === value ? <Icon name="check" className="size-4" /> : null}
                                 </CommandItem>
                             ))}
                         </CommandGroup>
                         {listEnd}
-                        <div className="oc-surface-elevated sticky bottom-0 bg-surface-elevated">
+                        {onPickCustom && <div className="oc-surface-elevated sticky bottom-0 bg-surface-elevated">
                             <CommandSeparator alwaysRender />
                             <CommandGroup>
                                 <CommandItem value="custom" onSelect={chooseCustom}>
@@ -133,7 +137,7 @@ export function LongVoicePicker({ voices, value, onPick, onPickCustom, triggerRe
                                     {value === null ? <Icon name="check" className="size-4" /> : null}
                                 </CommandItem>
                             </CommandGroup>
-                        </div>
+                        </div>}
                     </CommandList>
                 </Command>
             </DropdownMenuContent>

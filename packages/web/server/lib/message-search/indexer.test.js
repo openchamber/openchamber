@@ -737,6 +737,22 @@ describe('snippets', () => {
     const text = `see github first ${'filler '.repeat(40)} then git rebase later`;
     expect(mark(buildSnippet(text, ['git', 'rebase'], 20))).toContain('[rebase]');
   });
+
+  it('keeps leading context before the anchor and extends the left edge to a whole word', () => {
+    const text = 'We investigated the root cause of the production outage in detail over several hours and finally found the exact regression in the parser module yesterday afternoon.';
+    expect(mark(buildSnippet(text, ['regression'], 90))).toBe(
+      '…root cause of the production outage in detail over several hours and finally found the exact [regression] in the parser module yesterday afternoon.',
+    );
+
+    const multiTerm = `see github first ${'filler '.repeat(40)} then git rebase later`;
+    expect(mark(buildSnippet(multiTerm, ['git', 'rebase'], 20))).toBe('…filler filler then [git] [rebase] later');
+
+    const leadingWord = 'supercalifragilistic middle words before target here';
+    expect(mark(buildSnippet(leadingWord, ['target'], 25))).toBe('supercalifragilistic middle words before [target] here');
+
+    const longUnspaced = `${'a'.repeat(40)} target`;
+    expect(mark(buildSnippet(longUnspaced, ['target'], 10))).toBe(`…${'a'.repeat(9)} [target]`);
+  });
 });
 
 describe('match counts', () => {

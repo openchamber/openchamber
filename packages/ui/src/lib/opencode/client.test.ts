@@ -2035,6 +2035,7 @@ describe("stopBackgroundShells", () => {
       "POST /api/experimental/job/sh_1/cancel",
       "DELETE /api/shell/sh_2",
     ])
+    expect(requests[2].url.searchParams.get("quiet")).toBe("true")
   })
 
   test("removes every command on an OpenCode without a job list", async () => {

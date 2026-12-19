@@ -51,7 +51,7 @@ export const beginLayoutAnimation = (durationMs: number = LAYOUT_ANIMATION_MS): 
   if (starting) notifyAnimationStart();
 };
 
-export const holdLayoutAnimation = (axis: 'width' | 'height' = 'width'): (() => void) => {
+const acquireHold = (axis: 'width' | 'height' | null): (() => void) => {
   if (!globalThis.document) return () => {};
   const starting = !isLayoutAnimating();
   const widthStarting = axis === 'width' && widthHolds === 0;
@@ -70,6 +70,10 @@ export const holdLayoutAnimation = (axis: 'width' | 'height' = 'width'): (() => 
     settleFrame = requestAnimationFrame(settle);
   };
 };
+
+export const holdLayoutTransition = (): (() => void) => acquireHold(null);
+
+export const holdLayoutAnimation = (axis: 'width' | 'height' = 'width'): (() => void) => acquireHold(axis);
 
 export const onWidthDragStart = (listener: () => void): (() => void) => {
   widthDragListeners.add(listener);

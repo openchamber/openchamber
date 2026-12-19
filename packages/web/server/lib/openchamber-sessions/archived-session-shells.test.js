@@ -18,7 +18,7 @@ const fakeOpenCode = ({ jobs, sessions = {}, failCancel = [], failNote = [], job
     const rawBody = request ? await request.text() : init.body;
     const body = rawBody ? JSON.parse(rawBody) : null;
     const directory = (request ? request.headers : new Headers(init.headers)).get('x-opencode-directory');
-    calls.push({ method, path: url.pathname, body, directory: directory ? decodeURIComponent(directory) : null });
+    calls.push({ method, path: url.pathname, quiet: url.searchParams.get('quiet'), body, directory: directory ? decodeURIComponent(directory) : null });
     if (/^\/api\/shell\/[^/]+$/.test(url.pathname) && method === 'DELETE') return new Response(null, { status: 204 });
     if (url.pathname === '/api/experimental/job' && method === 'GET') return json(jobs.filter((job) => !stopped.has(job.id)), jobListStatus);
     const cancel = /^\/api\/experimental\/job\/([^/]+)\/cancel$/.exec(url.pathname);
@@ -76,6 +76,7 @@ describe('archived session shells', () => {
     await createStop().stop('ses_root');
 
     expect(openCode.cancelled().sort()).toEqual(['sh_child', 'sh_grandchild', 'sh_root']);
+    expect(openCode.calls.filter((call) => call.path.endsWith('/cancel')).map((call) => call.quiet)).toEqual(['true', 'true', 'true']);
     expect(openCode.notes().map((note) => [note.sessionID, note.metadata.openchamberShellCancellation.shellIDs, note.resume]).sort())
       .toEqual([['ses_child', ['sh_child'], false], ['ses_grandchild', ['sh_grandchild'], false], ['ses_root', ['sh_root'], false]]);
     expect(openCode.notes().find((note) => note.sessionID === 'ses_root').text).toContain('`bun run dev`');
@@ -113,7 +114,7 @@ describe('archived session shells', () => {
 
     expect(openCode.calls.filter((call) => call.method === 'DELETE').map((call) => [call.path, call.directory])).toEqual([['/api/shell/sh_root', '/repo/root']]);
     const [note] = openCode.notes();
-    expect(note.text).toContain('or on an older server as an error such as Shell.NotFoundError');
+    expect(note.text).toContain('Older servers may report cancellation or Shell.NotFoundError');
     expect(note.text).toContain('Do not start it again');
   });
 

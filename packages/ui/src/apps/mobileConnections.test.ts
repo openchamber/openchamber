@@ -349,14 +349,21 @@ describe('direct address probing', () => {
       return new Promise(() => undefined);
     } });
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
-      { id: 'lan', label: 'LAN', lastUsedAt: 1, candidates: [{ kind: 'direct', url: 'http://10.0.0.1:1' }, { kind: 'direct', url: 'http://10.0.0.2:1' }, { kind: 'direct', url: 'http://10.0.0.3:1' }] },
+      { id: 'lan', label: 'LAN', lastUsedAt: 1, candidates: [
+        { kind: 'direct', url: 'http://10.0.0.1:1' }, { kind: 'direct', url: 'http://10.0.0.1:1/' },
+        { kind: 'direct', url: 'http://10.0.0.2:1' }, { kind: 'direct', url: 'http://10.0.0.3:1' },
+      ] },
     ]));
 
     const started = Date.now();
     expect(await autoConnectLastInstance({ fast: true })).toEqual({ status: 'unreachable', label: 'LAN' });
     // One fast window, not three in a row.
     expect(Date.now() - started).toBeLessThan(4_500);
-    expect(asked.filter((url) => url.endsWith('/health'))).toHaveLength(3);
+    // The repeated address is asked once, though a list without a relay keeps its stored copies.
+    expect(asked.filter((url) => url.endsWith('/health'))).toEqual([
+      'http://10.0.0.1:1/health', 'http://10.0.0.2:1/health', 'http://10.0.0.3:1/health',
+    ]);
+    expect((await loadMobileConnections())[0]?.candidates).toHaveLength(4);
 
     live = 'http://10.0.0.2:1';
     asked.length = 0;
@@ -1113,6 +1120,52 @@ describe('relay probe while the runtime is on the relay', () => {
       expect(getActiveRelayTunnel()?.getStatus().state).toBe('connected');
     } finally {
       proxy.close();
+      restoreRelayGlobals();
+    }
+  });
+
+  test('refreshing the advertised addresses collapses saved copies of an HTTPS LAN address and then leaves the list alone', async () => {
+    const results: string[] = [];
+    const logSpy = spyOn(console, 'info').mockImplementation((_tag, step, detail) => {
+      if (step === 'candidates:refresh-result') results.push(String(detail));
+    });
+    try {
+      installRelayWindow();
+      // Run the delayed candidate refresh at once.
+      const timer = window.setTimeout;
+      Object.defineProperty(window, 'setTimeout', { value: (handler: () => void, delay?: number) => timer(handler, delay === 5_000 ? 0 : delay) });
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([
+        {
+          id: 'relay-device', label: 'Relay', lastUsedAt: 1,
+          candidates: [
+            { kind: 'direct', url: 'https://lan.example' }, { kind: 'direct', url: 'https://lan.example/' },
+            { kind: 'direct', url: 'https://public.example' }, { kind: 'direct', url: 'https://lan.example' },
+            { kind: 'relay', relay: liveRelay },
+          ],
+        },
+      ]));
+      const asked: string[] = [];
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, value: async (input: RequestInfo | URL) => {
+        asked.push(String(input));
+        throw new TypeError('Fixture offline');
+      } });
+      connectThroughRuntimeTunnel(async (path) => Response.json(path.endsWith('/connection/candidates')
+        ? { serverId: liveRelay.serverId, candidates: [{ type: 'lan', url: 'https://lan.example/' }] }
+        : { authenticated: true, scope: 'client' }), `relay:${liveRelay.serverId}@${liveRelay.relayUrl}`);
+
+      expect(await reprobeActiveConnection()).toBe('unchanged');
+      expect(asked).toEqual(['https://lan.example/health', 'https://public.example/health']);
+
+      // A refresh that changed the list probes again, which schedules the second refresh.
+      const deadline = Date.now() + 3_000;
+      while (!results.includes(JSON.stringify({ result: 'unchanged' })) && Date.now() < deadline) await sleep(10);
+      expect(results).toContain(JSON.stringify({ result: 'updated' }));
+      expect(results).toContain(JSON.stringify({ result: 'unchanged' }));
+      const saved = (await loadMobileConnections())[0]?.candidates;
+      expect(saved?.map((candidate) => candidate.kind === 'relay' ? candidate.relay.serverId : candidate.url))
+        .toEqual(['https://lan.example', 'https://public.example', liveRelay.serverId]);
+    } finally {
+      logSpy.mockRestore();
       restoreRelayGlobals();
     }
   });

@@ -199,7 +199,7 @@ describe('conditional plan updates', () => {
 });
 
 beforeEach(async () => {
-  projectsDirPath = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-project-context-'));
+  projectsDirPath = await fsPromises.mkdtemp(path.join(await fsPromises.realpath(os.tmpdir()), 'oc-project-context-'));
   idCounter = 0;
   runtime = createProjectContextRuntime({
     fsPromises,

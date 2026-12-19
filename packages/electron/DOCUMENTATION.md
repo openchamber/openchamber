@@ -48,6 +48,14 @@ on the opposite surface and switch back when the chat next scrolls.
 Check the actual desktop over a patterned background when measuring:
 `capturePage` alone cannot show whether DWM is still drawing Acrylic.
 
+#### Why macOS appearance belongs to each window
+
+Only the splash may override Electron's process theme. Restore `system`
+when the UI takes over: changing `nativeTheme.themeSource` for a second
+instance also changes `prefers-color-scheme` in every system-following
+window. Set the AppKit appearance on the owner and its backdrop together,
+including panels created later. Only the main window saves splash colours.
+
 #### Why the macOS backdrop uses one shared panel
 
 WindowServer still blurs the entire window behind an opaque chat, even with

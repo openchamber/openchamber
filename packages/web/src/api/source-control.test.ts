@@ -1456,6 +1456,15 @@ describe('createWebSourceControlAPI', () => {
     })).rejects.toMatchObject({ code: 'SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN' });
   });
 
+  it('asks for capabilities without a device grant when the caller says so', async () => {
+    const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ identity: { provider: 'gitlab', instance: 'https://gitlab.com' } }));
+    await api.capabilities({ provider: 'gitlab', instance: 'https://gitlab.com' }, undefined, { noDeviceGrant: true });
+    expect(runtimeFetchMock.mock.calls.map(([path, init]) => [path, init?.query])).toEqual([
+      ['/api/source-control/gitlab/capabilities', new URLSearchParams({ instance: 'https://gitlab.com', noDeviceGrant: '1' })],
+    ]);
+  });
+
   it('keeps a confirmed plain-HTTP instance confirmed on capabilities, auth status and token save', async () => {
     const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
     const confirmed = { provider: 'gitlab', instance: 'http://192.168.1.20:8080/', insecureHttpConfirmed: true };

@@ -198,6 +198,44 @@ describe('captureSelectionMarkdownForChat', () => {
     expect(selection.isCollapsed).toBe(true);
   });
 
+  test('quotes rendered diff text when the document range is collapsed and the shadow root has no selection', () => {
+    Object.defineProperty(globalThis, 'document', { value: dom.document, configurable: true });
+    Object.defineProperty(globalThis, 'window', { value: dom, configurable: true });
+    const card = document.createElement('div');
+    card.dataset.streamdown = 'code-block';
+    card.innerHTML = '<div data-streamdown="code-block-body" data-language="diff"><diffs-container></diffs-container></div>';
+    const body = card.firstElementChild!;
+    const shadow = body.firstElementChild!.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<div>  selected line</div><div>next line</div>';
+    document.body.append(card);
+    const line = shadow.firstChild!.firstChild!;
+    const selected = document.createRange();
+    selected.selectNodeContents(line);
+    const collapsed = document.createRange();
+    collapsed.setStart(body, 0);
+    collapsed.collapse(true);
+    let cleared = 0;
+    const selection = {
+      rangeCount: 1,
+      isCollapsed: true,
+      toString: () => '  selected line',
+      getRangeAt: () => collapsed,
+      getComposedRanges: () => [selected],
+      removeAllRanges: () => { cleared += 1; },
+    };
+    const original = dom.document.getSelection;
+    const originalWindowSelection = dom.getSelection;
+    Object.assign(dom.document, { getSelection: () => selection });
+    Object.assign(dom, { getSelection: () => selection });
+    try {
+      expect(captureSelectionMarkdownForChat()).toBe('````md\n```diff\n  selected line\n```\n````');
+      expect(cleared).toBe(1);
+    } finally {
+      Object.assign(dom.document, { getSelection: original });
+      Object.assign(dom, { getSelection: originalWindowSelection });
+    }
+  });
+
   test('ignores a DOM selection inside the chat composer', () => {
     Object.defineProperty(globalThis, 'document', { value: dom.document, configurable: true });
     Object.defineProperty(globalThis, 'window', { value: dom, configurable: true });

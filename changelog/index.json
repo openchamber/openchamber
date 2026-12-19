@@ -1,5 +1,80 @@
 [
   {
+    "version": "2.11.0",
+    "date": "2026-12-18",
+    "title": "Look Ma, hands-free chat",
+    "intro": null,
+    "app": {
+      "new": [
+        "**Voice:** tap the microphone and choose Conversation to talk to your agent hands-free. You can interrupt the agent mid-reply or keep talking while you look at another chat.",
+        "Mobile: keep talking with your phone locked. You can end the conversation from the lock screen on iOS and Android.",
+        "Voice: choose a voice for each language when you use local voices or macOS Say.",
+        "Voice: the agent speaks in Conversation mode even if you've turned off automatic reading for other messages.",
+        "Voice: dictate in Ukrainian with Parakeet and hear replies in Ukrainian with HolosTTS.",
+        "Voice: you can run Supertonic 3 and Qwen3-TTS on your own computer.",
+        "Voice: use your existing OpenCode providers for dictation and reading replies aloud.",
+        "Sessions: right-click a session and choose Open in > New tab. It stays open when you click another session. (thanks to @yulia-ivashko)",
+        "Chat: see all the images in a chat under Context sources. Select an image to find the message it came from.",
+        "Providers: on OpenCode 2.6 or later, new custom providers update their model lists automatically. For existing providers, choose Automatic.",
+        "Desktop: you can turn window transparency on or off separately on each computer.",
+        "Code Mode: scripts can show forms in chat and ask for passwords privately.",
+        "Workflows: you can write scripts in TypeScript. OpenChamber checks for errors before you approve a script and shows you which line to fix."
+      ],
+      "improvements": [
+        "**Chat:** switching chats is faster, and scrolling is smoother while the agent writes a long reply.",
+        "Workspace: chat and context panels each have their own frame. The sidebar and panels open and close more smoothly.",
+        "Code Mode: follow each step of a script and see its result. You can keep earlier steps open while the script runs.",
+        "Chat: arrow keys scroll the chat. Use `Alt+Up` and `Alt+Down` to jump between your messages.",
+        "Chat: with OpenCode 2.6.4, stopping or archiving a session ends background commands without prompting the agent to reply again.",
+        "Catch up: start a new chat to review work across the project and choose which sessions to mark done. In an existing chat, you get a recap of that task."
+      ],
+      "fixes": [
+        "**Long chats:** fixed a bug that made OpenCode run out of memory and crash during long conversations.",
+        "Chat: switching chats no longer flashes a blank screen or loses your place.",
+        "Chat: your message no longer jumps up a line just after you send it.",
+        "Composer: pressing Up while typing no longer replaces your draft. To browse earlier messages, press Up in an empty text box.",
+        "Notifications: you get one error alert if the agent can't finish its reply. You won't get alerts while it retries. (thanks to @yulia-ivashko)",
+        "Chat: you can see Submit and Cancel as soon as the agent asks a question, even if it's still working. (thanks to @yulia-ivashko)",
+        "Skills: typing `$` brings up the list right away, even with hundreds of skills. (thanks to @yulia-ivashko)",
+        "Files: closing a large one-line JSON file or switching away from it no longer freezes the app. (thanks to @yulia-ivashko)",
+        "Leads: when all tasks use the same worktree, the lead's chat now shows changes and previews from that worktree.",
+        "Leads: an idle lead no longer sends an extra reply when a report is waiting.",
+        "Worktrees: Git submodules no longer block deletion of a worktree with no uncommitted changes. (thanks to @yulia-ivashko)",
+        "Windows: you can delete a worktree after moving the last session out of it, even if background tools were using it.",
+        "Machines: chats from another computer no longer appear under a subfolder when they belong to the main project. (thanks to @yulia-ivashko)",
+        "Desktop: signing back in through a private relay no longer leaves you stuck on \"OpenCode isn't answering\". (thanks to @yulia-ivashko)",
+        "Windows: Keep computer awake now stops your PC from going to sleep when idle. (thanks to @yulia-ivashko)",
+        "Windows: the Workflows window now lists your runs even when you open it separately. (thanks to @airtaxi)",
+        "macOS: opening a light window no longer makes a dark window flash.",
+        "Desktop: you can drag the window from the space above the sidebar even when the tabs scroll. (thanks to @yulia-ivashko)",
+        "Workspace: you can drag a panel to the right side again when that side is empty.",
+        "Sidebar: if you chose to hide Chats, it disappears again when you remove the last chat. (thanks to @yulia-ivashko)",
+        "Integrations: sign in to your Git host outside OpenChamber and you'll see the updated connection status when you return. (thanks to @ChangeHow)"
+      ],
+      "misc": [
+        "OpenChamber now includes OpenCode 2.6.4."
+      ]
+    },
+    "vscode": {
+      "new": [
+        "Settings: when adding or editing a custom provider, choose Automatic to keep its model list up to date. Requires OpenCode 2.6 or later."
+      ],
+      "improvements": [
+        "**Chat:** switching chats is faster, and scrolling is smoother while the agent writes a long reply.",
+        "Code Mode: see the result of each step as a script runs. Earlier steps stay open while you read them.",
+        "Chat: arrow keys scroll the chat. Use `Alt+Up` and `Alt+Down` to jump between your messages."
+      ],
+      "fixes": [
+        "Chat: switching chats no longer flashes a blank screen or loses your place.",
+        "Composer: pressing Up while typing no longer replaces your draft. To browse earlier messages, press Up in an empty text box.",
+        "Chat: Submit and Cancel stay visible when the agent asks a question while working. (thanks to @yulia-ivashko)",
+        "Skills: typing `$` opens the skill list faster in a new chat or worktree. (thanks to @yulia-ivashko)",
+        "Windows: you can delete a worktree even if tools opened the same folder as both `Repo` and `repo`."
+      ],
+      "misc": []
+    }
+  },
+  {
     "version": "2.10.2",
     "date": "2026-12-16",
     "title": "A little less micromanagement",
@@ -228,12 +303,14 @@
       ],
       "fixes": [
         "**Desktop: the app no longer burns CPU while idle** when the sidebar has a collapsed session with archived children.",
+        "Web and Desktop: opening multiple windows could cause high CPU usage, rising memory use and crashes (thanks to @40960).",
         "Usage: OpenCode no longer freezes while usage history is counted on a large database (thanks to @yulia-ivashko).",
         "Sidebar: no more \"Something went wrong\" on every launch after linking over 300 pull requests (thanks to @rmk40).",
         "Chat: a sent prompt stays above its reply, and sending one mid-turn no longer makes the chat jump (thanks to @IbrahimKhan12).",
         "Chat: queueing a follow-up keeps your reading position (thanks to @mv2sa).",
         "Chat: reopening a long autonomous session no longer hides every reply behind Load older messages (thanks to @mv2sa).",
         "Chat: sent images no longer blink, and the `/btw` panel no longer closes by itself (thanks to @Naputt1).",
+        "Chat: background Code Mode scripts now show their status in the Script row. Expand it to see formatted output with line breaks (thanks to @40960).",
         "Composer: a message whose send failed comes back to the composer with its context (thanks to @IbrahimKhan12).",
         "Composer: `#3` followed by Enter sends your message and no longer opens the snippet dialog.",
         "Composer: capitalized commands such as `/Goal` work, so phone keyboards no longer break them (thanks to @mv2sa).",
@@ -302,6 +379,7 @@
         "Chat: a queued message is sent once when two editor tabs are open (thanks to @IbrahimKhan12).",
         "Connection: password-protected OpenCode services connect again when the OpenCode CLI starts slowly (thanks to @yulia-ivashko).",
         "Chat: a file dropped from the Explorer on Windows is added once (thanks to @yulia-ivashko).",
+        "Chat: background Code Mode scripts now show their status in the Script row. Expand it to see formatted output with line breaks (thanks to @40960).",
         "Chat: a sent prompt stays above its reply, and sending one mid-turn no longer makes the chat jump (thanks to @IbrahimKhan12).",
         "Chat: queueing a follow-up keeps your reading position (thanks to @mv2sa).",
         "Composer: `#3` followed by Enter sends your message and no longer opens the snippet dialog.",

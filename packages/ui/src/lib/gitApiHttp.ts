@@ -1246,7 +1246,7 @@ export async function stageGitFile(directory: string, filePath: string): Promise
 }
 
 export async function stageGitFiles(directory: string, filePaths: string[]): Promise<void> {
-  const paths = filePaths.map((path) => path.trim()).filter(Boolean);
+  const paths = filePaths.filter(Boolean);
 
   if (paths.length === 0) {
     throw new Error('path is required to stage git changes');
@@ -1271,7 +1271,7 @@ export async function unstageGitFile(directory: string, filePath: string): Promi
 }
 
 export async function unstageGitFiles(directory: string, filePaths: string[]): Promise<void> {
-  const paths = filePaths.map((path) => path.trim()).filter(Boolean);
+  const paths = filePaths.filter(Boolean);
 
   if (paths.length === 0) {
     throw new Error('path is required to unstage git changes');

@@ -26,6 +26,8 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import process from "node:process"
 
 import { wait } from "./cdp.mjs"
+import { spawnProfileProcess } from "./profile-process.mjs"
+import { acquireMacHeavyJob } from "../lib/mac-check-coordination.mjs"
 import { AGENT_READ_FILES, agentReadFileContent, fixtureProviderConfig } from "./fixture-provider.mjs"
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
@@ -98,6 +100,7 @@ const alive = (pid) => {
 
 /** Stops a process tree this module started: the process group, then any child left. */
 const stopTree = async (child) => {
+  if (child.stopProfile) return child.stopProfile()
   if (!child.pid || child.exitCode !== null) return []
   if (platform() === "win32") {
     try {
@@ -115,9 +118,9 @@ const stopTree = async (child) => {
 }
 
 /** Starts the fixture provider unless one already listens on `port`. */
-export const startFixture = async ({ port, logFile, verifyControl = false, onSpawn }) => {
+export const startFixture = async ({ port, logFile, verifyControl = false, onSpawn, launch = spawn }) => {
   if (await portInUse(port)) return { pid: null, reused: true, stop: async () => undefined }
-  const child = spawn(process.execPath, [FIXTURE_SCRIPT, String(port), ...(verifyControl ? ["--verify-control"] : [])], {
+  const child = launch(process.execPath, [FIXTURE_SCRIPT, String(port), ...(verifyControl ? ["--verify-control"] : [])], {
     detached: true,
     stdio: ["ignore", logFile ? "pipe" : "ignore", logFile ? "pipe" : "ignore"],
     env: isolatedEnv(),
@@ -132,7 +135,7 @@ export const startFixture = async ({ port, logFile, verifyControl = false, onSpa
     await stopTree(child)
     throw new Error(`The fixture provider did not start on port ${port}${logFile ? `; see ${logFile}` : ""}.`)
   }
-  return { pid: child.pid, reused: false, stop: () => stopTree(child) }
+  return { pid: child.targetPid ?? child.pid, reused: false, stop: () => stopTree(child) }
 }
 
 /** The main chunk a build's index.html loads, or null. */
@@ -251,7 +254,7 @@ export const snapshotState = (state, seed) => {
  * main chunk checked against the build's index.html. `env` adds variables to
  * the server's (and so OpenCode's) environment.
  */
-export const startIsolatedServer = async ({ repo, dist, state, project, port, fixturePort, opencodeBinary = defaultOpencodeBinary(), logFile, env: extraEnv = {} }) => {
+export const startIsolatedServer = async ({ repo, dist, state, project, port, fixturePort, opencodeBinary = defaultOpencodeBinary(), logFile, env: extraEnv = {}, launch = spawn }) => {
   if (await portInUse(port)) throw new Error(`Port ${port} is already in use; stop that server or pass another port.`)
   const built = builtMainChunk(dist)
   if (!built) throw new Error(`${dist}/index.html has no main chunk; build it first.`)
@@ -279,7 +282,7 @@ export const startIsolatedServer = async ({ repo, dist, state, project, port, fi
   if (opencodeBinary) env.OPENCODE_BINARY = opencodeBinary
   const sourceResolver = join(repo, "packages/web/scripts/register-server-sources.mjs")
   const preload = existsSync(sourceResolver) ? ["--import", pathToFileURL(sourceResolver).href] : []
-  const child = spawn(process.execPath, [...preload, join(repo, "packages/web/bin/cli.js"), "serve", "--port", String(port), "--foreground"], {
+  const child = launch(process.execPath, [...preload, join(repo, "packages/web/bin/cli.js"), "serve", "--port", String(port), "--foreground"], {
     cwd: project ?? join(state, "home"),
     env,
     // Its own process group, so stopping it stops the OpenCode it manages.
@@ -310,7 +313,7 @@ export const startIsolatedServer = async ({ repo, dist, state, project, port, fi
     await stop()
     throw new Error(`The server serves ${served} but ${dist} built ${built}; the page would not run this build.`)
   }
-  return { url, pid: child.pid, bundle, stop }
+  return { url, pid: child.targetPid ?? child.pid, bundle, stop }
 }
 
 const parseArgs = (argv) => {
@@ -333,15 +336,18 @@ const parseArgs = (argv) => {
 
 const main = async () => {
   const options = parseArgs(process.argv.slice(2))
+  // main returns while the server is still listening. Shutdown exits after both children stop.
+  process.once("exit", await acquireMacHeavyJob("profile"))
   const state = join(options.root, "state")
   // The fixture log is opened before startServer creates anything under the
   // root, so a first run on a new --root needs the directory made here.
   mkdirSync(options.root, { recursive: true })
   if (options.fresh) restoreState(state, join(options.root, "seed"))
-  const fixture = await startFixture({ port: options.fixturePort, logFile: join(options.root, "fixture.log") })
+  const fixture = await startFixture({ port: options.fixturePort, logFile: join(options.root, "fixture.log"), launch: spawnProfileProcess })
   let server
   try {
     server = await startIsolatedServer({
+      launch: spawnProfileProcess,
       repo: options.repo, dist: options.dist, state, project: join(options.root, "project"),
       port: options.port, fixturePort: options.fixturePort, opencodeBinary: options.opencodeBinary,
       logFile: join(options.root, "server.log"),

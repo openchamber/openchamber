@@ -1645,6 +1645,7 @@ export const dict: Record<I18nKey, string> = {
   'voice.chat.mute': 'Wycisz',
   'voice.chat.resume': 'Wznów',
   'voice.chat.end': 'Zakończ',
+  'voice.chat.switchHere': 'Rozmawiaj tutaj',
   'chat.dictation.start': 'Rozpocznij dyktowanie',
   'chat.dictation.overlayAria': 'Dyktowanie',
   'chat.dictation.downloadingModel': 'Pobieranie modelu mowy...',

@@ -8,7 +8,8 @@ This module owns GitLab instance validation, authentication, remote resolution, 
 
 - Instance identity is the normalized URL origin. HTTPS is required except HTTP loopback instances used for local deployments and tests.
 - Selecting a self-managed instance intentionally allows authenticated users to reach private-network and loopback GitLab origins. Probe, OAuth, and token-verification requests never follow redirects, so those requests stay bound to the selected origin.
-- Device-flow probing first confirms GitLab through `/api/v4/version`, accepting either a version payload or an authenticated response carrying GitLab's response marker, then probes `/oauth/authorize_device`. Network and server failures are not reported as unsupported device flow.
+- Device-flow probing first confirms GitLab through `/api/v4/version`, accepting either a version payload or an authenticated response carrying GitLab's response marker, then probes `/oauth/authorize_device`. A caller can opt out of that second request with `noDeviceGrant` (`noDeviceGrant=1` on the capabilities route): the probe stops after `/api/v4/version` and reports the device method as unavailable with reason `not-checked`. Network and server failures are not reported as unsupported device flow.
+- Status without an account confirms the instance through `/api/v4/version` alone and never calls `/oauth/authorize_device`: every call there creates a real device grant, and status runs for gitlab.com on every client start and resume.
 - Starting device flow makes one `/oauth/authorize_device` request with the `api` scope. It does not create a disposable grant before the grant returned to the user.
 - Device-flow start exposes only an opaque OpenChamber `flowId`, user code, verification URL, expiry, and polling interval. The process-local source-control registry retains the raw provider code and the client ID used at start. Completion requires the same normalized instance and consumes terminal results once; pending and slow-down results remain pollable. Restart, unknown IDs, consumed IDs, and instance mismatch return `410`, while an overlapping poll returns `409`.
 - OAuth and personal access tokens are verified through `/api/v4/user` before storage.
@@ -170,6 +171,10 @@ using the two required regular-expression groups.
 ### Why the GitLab client library loads on first use
 
 `@gitbeaker/rest` builds a class for every GitLab API resource when it loads: about 3 MB of heap in the process that hosts the server, which in the desktop app is the Electron main process, for every user whether or not they ever connect GitLab. `client.ts` imports only its types and `require`s the package the first time `createGitLabClient` runs, which costs about 40 ms once. The package ships a CommonJS build next to its ES module one; the server loads only the CommonJS one, so it is never held twice.
+
+### Why the merge request panel and page skip the device grant
+
+They read only static capabilities such as draft and merge, and every `/oauth/authorize_device` probe creates a real grant that gitlab.com rate-limits, so they pass `noDeviceGrant`. Settings (`ProviderInstanceAccounts.tsx`) keeps the full probe, because that is where the person looks at sign-in and it needs the answer to decide whether to offer browser sign-in.
 
 ## Review drafts
 

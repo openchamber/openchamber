@@ -50,6 +50,12 @@ Coordinates are normalized `0..1`, not pixels. Prefer `tap` for simple taps; do 
 
 If accessibility lookup cannot identify a target, report the missing target instead of guessing coordinates.
 
+## Pairing and Notifications
+
+- Pair with a server from the welcome screen: copy the link from the server's add-device dialog (`openchamber://connect?v=2&p=…`), open Connect by address and type it into Server URL (`bunx serve-sim type -d <udid> "<link>"`). The app redeems it as soon as it parses, so a compact `v=3` QR link can redeem a cut-off address halfway through typing. `xcrun simctl openurl` with this link opens the app and pairs nothing. Account links are a different kind, see *Testing on the simulator* in `packages/mobile/DOCUMENTATION.md`.
+- A link whose addresses are all plain `http`, with no relay candidate, pairs for the home network only. The server sends that device no push, so an app with no account and no other saved connection never asks for notification permission, and `xcrun simctl push` is refused until it is granted.
+- To open a notification once the permission is granted, tap its live banner: `xcrun simctl push <udid> com.openchamber.app <payload.json>`, wait about 5 s for the banner, then `bunx serve-sim tap -d <udid> 0.5 0.125`.
+
 ## iPhone Duo (foldable)
 
 - Runtime: the Duo-specific one (`xcodebuild -downloadPlatform iOS -buildVersion 27.2` gives `SimRuntime.iOS-27-2-iPhone19-4`). On the generic iOS 27.1 runtime AccessibilityUIServer crash-loops at launch and macOS shows endless crash dialogs.

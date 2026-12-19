@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { resemblesPlayback, speechTurns } from './speechTurns';
+import { conversationVocabulary, resemblesPlayback, speechTurns } from './speechTurns';
+
+test('short replies receive bounded words from the spoken sentence, without control syntax or negations', () => {
+    expect(conversationVocabulary('Не повторюй Framework. Останнє слово — полуни́ця, полуниця!')).toBe('полуниця слово останнє framework повторюй');
+    expect(conversationVocabulary('ні так не 12345 abc123 усі')).toBe('');
+    expect(conversationVocabulary('alpha bravo charlie delta elephant foxtrot guitar hotel india juliet kitten lemon mango').split(' ')).toHaveLength(12);
+});
 
 function recording() {
     let starts = 0;
@@ -13,6 +19,15 @@ function recording() {
 }
 
 describe('conversation turns', () => {
+    test('keeps quiet opening words before the first confident speech detection', () => {
+        const turns: Int16Array[] = [];
+        const accept = speechTurns(() => {}, samples => turns.push(samples));
+        accept(new Int16Array(512).fill(42), 0.31);
+        for (let i = 0; i < 24; i++) accept(new Int16Array(512), 0.2);
+        for (let i = 0; i < 6; i++) accept(new Int16Array(512).fill(800), 0.9);
+        for (let i = 0; i < 94; i++) accept(new Int16Array(512), 0);
+        expect(turns[0][0]).toBe(42);
+    });
     test('ignores isolated clicks, keeps word onset, and waits through a short pause', () => {
         const { feed, turns, starts } = recording();
         feed(2, true);

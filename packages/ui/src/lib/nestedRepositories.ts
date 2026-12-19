@@ -28,11 +28,11 @@ export const awaitsAutoNestedRepo = (answer: {
   rootIsGitRepo: boolean | null;
   nestedRepos: readonly string[] | string | null | undefined;
   nestedRepoSelection: string | null | undefined;
-  staleCleared: ReadonlySet<string> | null | undefined;
+  excluded: ReadonlySet<string> | null | undefined;
 }): boolean => {
-  const { root, rootIsGitRepo, nestedRepos, nestedRepoSelection, staleCleared } = answer;
+  const { root, rootIsGitRepo, nestedRepos, nestedRepoSelection, excluded } = answer;
   if (!root || rootIsGitRepo !== false || nestedRepoSelection || !Array.isArray(nestedRepos)) return false;
-  return chooseAutoNestedRepo(root, nestedRepos.filter((repository) => !staleCleared?.has(repository))) !== null;
+  return chooseAutoNestedRepo(root, nestedRepos.filter((repository) => !excluded?.has(repository))) !== null;
 };
 
 export const findFileRepository = (file: string, repositories: readonly string[]): string | null => {

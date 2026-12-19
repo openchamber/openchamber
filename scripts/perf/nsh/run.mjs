@@ -1,6 +1,7 @@
 import { cpSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { acquireMacHeavyJob } from '../../lib/mac-check-coordination.mjs'
 import { build } from './build.mjs'
 import { cloneAssets } from './packaged.mjs'
 import { lifetime } from './lifetime.mjs'
@@ -11,7 +12,7 @@ import { startStream, getCutoffMs } from './stream.mjs'
 
 let phase = 'arguments'
 const stage = name => { phase = name }
-let resources, data, guard, cleanupTask
+let resources, data, guard, cleanupTask, release
 const cleanup = () => {
   cleanupTask ??= (async () => {
     clearInterval(guard)
@@ -51,6 +52,8 @@ async function main() {
   if (!Number.isSafeInteger(seed) || ![.5, 1, 2, 4].includes(speed)
     || !modes.every(mode => /^(off|0\.5x|1x|2x|4x|1|10|30|60|120|200)$/.test(mode)) || !Number.isInteger(seconds) || seconds < 2 || seconds > 160
     || !Number.isInteger(repeats) || repeats < 1 || repeats > 10) throw new Error('arguments')
+  stage('coordination')
+  release = await acquireMacHeavyJob('profile')
   stage('capacity')
   const initial = capacity()
   resources = lifetime()
@@ -104,4 +107,6 @@ try { await main() }
 catch {
   console.error(JSON.stringify({ ok: false, phase }))
   process.exitCode = 1
-} finally { await cleanup() }
+} finally {
+  try { await cleanup() } finally { release?.() }
+}

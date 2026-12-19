@@ -2865,6 +2865,7 @@ export const dict: Record<I18nKey, string> = {
   'voice.chat.mute': '靜音',
   'voice.chat.resume': '繼續',
   'voice.chat.end': '結束',
+  'voice.chat.switchHere': '在這裡交談',
   'chat.dictation.start': '開始語音輸入',
   'chat.dictation.overlayAria': '語音輸入',
   'chat.dictation.downloadingModel': '正在下載語音模型...',

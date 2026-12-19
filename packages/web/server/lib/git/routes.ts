@@ -1067,7 +1067,7 @@ export function registerGitRoutes(app: Application, {
 
       const { path, paths } = fieldsOf(req.body) ?? {};
       const filePaths = Array.isArray(paths) ? paths : [path];
-      if (!filePaths.some((value) => isString(value) && value.trim())) {
+      if (!filePaths.some((value) => isString(value) && value !== '')) {
         return res.status(400).json({ error: 'path parameter is required' });
       }
 
@@ -1089,7 +1089,7 @@ export function registerGitRoutes(app: Application, {
 
       const { path, paths } = fieldsOf(req.body) ?? {};
       const filePaths = Array.isArray(paths) ? paths : [path];
-      if (!filePaths.some((value) => isString(value) && value.trim())) {
+      if (!filePaths.some((value) => isString(value) && value !== '')) {
         return res.status(400).json({ error: 'path parameter is required' });
       }
 

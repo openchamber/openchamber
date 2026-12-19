@@ -19,6 +19,7 @@ import { mkdirSync } from "node:fs"
 import { readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import process from "node:process"
+import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 
 import { CdpClient, createPageTarget, evaluateValue, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "./perf/cdp.mjs"
 import { mainThreadTasks, percentile, round } from "./perf/metrics.mjs"
@@ -234,6 +235,7 @@ const SHIFT = 8
 
 const main = async () => {
   const options = parseArgs(process.argv.slice(2))
+  using coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const output = resolve(options.output ?? join("artifacts", `composer-profile-${new Date().toISOString().replace(/[:.]/g, "-")}`))
   mkdirSync(output, { recursive: true })
   const profile = resolveProfileDir(options.profileDir, "composer")

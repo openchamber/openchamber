@@ -2749,6 +2749,7 @@ export const dict = {
   'voice.chat.mute': 'השתקה',
   'voice.chat.resume': 'המשך',
   'voice.chat.end': 'סיום',
+  'voice.chat.switchHere': 'לדבר כאן',
   'chat.dictation.start': 'התחל הכתבה',
   'chat.dictation.overlayAria': 'הכתבה',
   'chat.dictation.downloadingModel': 'מוריד מודל דיבור…',
