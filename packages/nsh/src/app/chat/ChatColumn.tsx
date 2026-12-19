@@ -805,7 +805,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
             {showsPlaceholder() && !expandedInput() ? placeholder() : null}
             <View
               testID={part("timeline")}
-              class={showsPlaceholder() || expandedInput() ? "hidden" : "relative min-h-0 flex-1"}
+              class={showsPlaceholder() || expandedInput() ? "hidden" : `relative min-h-0 flex-1 ${entry.findingPlace() ? "opacity-0" : ""}`}
               onLayout={({ bounds }) => timelineHasLayout.set(bounds.size.height > 0)}
             >
               <Each of={transcriptOwners()} key={(owner) => owner}>{mountTranscript}</Each>

@@ -1,3 +1,4 @@
+import { signal } from "nsh";
 import type { Accessor } from "nsh";
 
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
@@ -22,6 +23,7 @@ import { unreadReplyStart } from "../../ui/unread-reply-start";
 import type { ChatData } from "./chat-data";
 
 const REMEMBERED_OLDER_PAGES = 3;
+const REMEMBERED_PLACE_WAIT_MS = 800;
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
 type Entry = { sessionId: string; key: string; decided: boolean; since: number | undefined; taken?: boolean; older?: "reading" | "read" };
@@ -41,6 +43,22 @@ export function createEntryPosition(input: {
   let entry: Entry | null = null;
   let linkShowing: MessageLink | null = null;
   let olderRequest: { sessionId: string; result: Promise<void> } | null = null;
+  const findingPlace = signal(false);
+  let waitTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const showRows = () => {
+    clearTimeout(waitTimer);
+    waitTimer = undefined;
+    findingPlace.set(false);
+  };
+  const showRowsInTime = () => {
+    if (findingPlace() && waitTimer === undefined) waitTimer = setTimeout(showRows, REMEMBERED_PLACE_WAIT_MS);
+  };
+  const showRowsWhenSettled = (current: Entry) => {
+    if (findingPlace()) void nextFrame().then(nextFrame).then(() => {
+      if (entry === current) showRows();
+    });
+  };
 
   const leave = () => {
     if (!entry) return;
@@ -109,6 +127,7 @@ export function createEntryPosition(input: {
     current.taken = true;
     void showLinkedMessage(link, current).finally(() => {
       if (linkShowing === link) linkShowing = null;
+      showRowsWhenSettled(current);
     });
   };
 
@@ -128,10 +147,12 @@ export function createEntryPosition(input: {
     const cacheOnly = data.opened().cacheOnly === true;
     const link = peekMessageFocus(current.sessionId);
     if (link) {
+      showRowsInTime();
       openLink(link, current, cacheOnly);
       return;
     }
     if (transcript.rows().length === 0 || current.decided) return;
+    showRowsInTime();
     const row = data.sessions().find((candidate) => candidate.id === current.sessionId);
     const working = transcript.busy() || row?.busy === true;
     const unread = unreadReplyStart(transcript.unreadReply(current.since, working), transcript.indexOfRowKey);
@@ -142,6 +163,7 @@ export function createEntryPosition(input: {
         if (entry !== current || current.taken) return;
         if (opensAtUnreadStart(unread.index, end)) view.scrollToRow(unread.index, UNREAD_REPLY_TOP_GAP);
         else if (remembered && transcript.indexOfAnchor(remembered) >= 0) view.holdAnchor(remembered);
+        showRowsWhenSettled(current);
       });
       return;
     }
@@ -160,22 +182,28 @@ export function createEntryPosition(input: {
     current.decided = true;
     if (remembered && found) view.holdAnchor(remembered);
     else void view.endPosition();
+    showRowsWhenSettled(current);
   };
 
   return {
     sessionId: () => entry?.sessionId ?? null,
+    findingPlace,
     enter(sessionId: string) {
       leave();
+      showRows();
       beginSessionVisit(sessionId);
       const recorded = useGlobalSessionsStore.getState().entityById.has(sessionId) ? { baseline: readVisitBaseline(sessionId) } : null;
       const row = data.sessions().find((candidate) => candidate.id === sessionId);
       entry = { sessionId, key: sessionScrollKey(sessionId, input.directory()), decided: false, since: visitBaseline(recorded, row) };
+      findingPlace.set(true);
     },
     close() {
       leave();
       entry = null;
+      showRows();
     },
     takeViewport() {
+      showRows();
       if (!entry) return;
       entry.decided = true;
       entry.taken = true;
