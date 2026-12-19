@@ -1735,7 +1735,8 @@ setting; VS Code's separate extension bridge does not.
   - `start()`
   - `stop()`
 - Behavior:
-  - Waits for OpenCode readiness before attaching the watcher.
+  - Waits for OpenCode readiness before attaching the watcher. Calling `stop()` while readiness is pending cancels that startup immediately without subscribing, starting the hub/reader, or delivering events when readiness later settles; concurrent `start()` calls share the active startup, failed readiness clears state for retry, and a later `start()` after `stop()` starts a fresh lifecycle.
+  - Event, status, and deferred `onConnect` callbacks check that their lifecycle generation is still active before running, so events emitted after `stop()` or mid-fanout are dropped.
   - In production wiring, subscribes to the shared global message-stream hub instead of opening its own `/api/event` connection.
   - Can still create its own `/api/event` reader when no shared hub is provided, which keeps module tests and isolated reuse simple.
   - Reuses event-stream parsing, `Last-Event-ID`, stall timeout, and reconnect behavior.

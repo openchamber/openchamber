@@ -350,4 +350,287 @@ describe('createOpenCodeWatcherRuntime', () => {
     expect(onPayload).not.toHaveBeenCalled();
     expect(onDisconnect).toHaveBeenCalledTimes(2);
   });
+
+  it('does not subscribe or deliver events when stopped while waiting for readiness on a shared hub', async () => {
+    const gate = Promise.withResolvers();
+    const events = new Set();
+    const statuses = new Set();
+    let hubStartCalls = 0;
+    const onPayload = vi.fn();
+    const onWirePayload = vi.fn();
+    const onConnect = vi.fn();
+
+    const watcher = createOpenCodeWatcherRuntime({
+      waitForOpenCodePort: () => gate.promise,
+      buildOpenCodeUrl: () => {
+        throw new Error('No network is needed');
+      },
+      getOpenCodeAuthHeaders: () => ({}),
+      onPayload,
+      onWirePayload,
+      onConnect,
+      globalEventHub: {
+        start() {
+          hubStartCalls += 1;
+        },
+        isConnected: () => true,
+        subscribeEvent(listener) {
+          events.add(listener);
+          return () => events.delete(listener);
+        },
+        subscribeStatus(listener) {
+          statuses.add(listener);
+          return () => statuses.delete(listener);
+        },
+      },
+    });
+
+    const starting = watcher.start();
+    watcher.stop();
+    await starting;
+
+    gate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    for (const receive of events) receive({ payload: { type: 'fixture.event' } });
+
+    expect(events.size).toBe(0);
+    expect(statuses.size).toBe(0);
+    expect(hubStartCalls).toBe(0);
+    expect(onWirePayload).not.toHaveBeenCalled();
+    expect(onPayload).not.toHaveBeenCalled();
+    expect(onConnect).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late readiness rejection after stop and skips opening a standalone SSE reader', async () => {
+    const gate = Promise.withResolvers();
+    const fetchImpl = vi.fn();
+    const buildOpenCodeUrl = vi.fn(() => 'http://127.0.0.1:4096/api/event');
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      const watcher = createOpenCodeWatcherRuntime({
+        waitForOpenCodePort: () => gate.promise,
+        buildOpenCodeUrl,
+        getOpenCodeAuthHeaders: () => ({}),
+        onPayload: vi.fn(),
+        fetchImpl,
+      });
+
+      const starting = watcher.start();
+      watcher.stop();
+      await starting;
+
+      gate.reject(new Error('Timed out waiting for OpenCode port'));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(buildOpenCodeUrl).not.toHaveBeenCalled();
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('suppresses late events, status callbacks, mid-payload delivery, and deferred onConnect after stop', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const capturedEvents = [];
+    const capturedStatuses = [];
+    const events = new Set();
+    const statuses = new Set();
+    const onPayload = vi.fn();
+    const onConnect = vi.fn();
+    const onDisconnect = vi.fn();
+    let stopInWirePayload = false;
+
+    const watcher = createOpenCodeWatcherRuntime({
+      waitForOpenCodePort: async () => {},
+      buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      onPayload,
+      onConnect,
+      onDisconnect,
+      onWirePayload: () => {
+        if (stopInWirePayload) {
+          watcher.stop();
+        }
+      },
+      globalEventHub: {
+        start() {},
+        isConnected: () => false,
+        subscribeEvent(listener) {
+          events.add(listener);
+          capturedEvents.push(listener);
+          return () => events.delete(listener);
+        },
+        subscribeStatus(listener) {
+          statuses.add(listener);
+          capturedStatuses.push(listener);
+          return () => statuses.delete(listener);
+        },
+      },
+    });
+
+    await watcher.start();
+    capturedStatuses[0]({ type: 'connect' });
+    watcher.stop();
+    await Promise.resolve();
+
+    expect(onConnect).not.toHaveBeenCalled();
+
+    const renamed = { id: 'evt-1', type: 'session.renamed', location: { directory: '/tmp/project' }, data: { sessionID: 'ses_1', title: 'After stop' } };
+    for (const listener of capturedEvents) listener({ payload: { payload: renamed } });
+    for (const listener of capturedStatuses) {
+      listener({ type: 'connect' });
+      listener({ type: 'disconnect', reason: 'closed' });
+    }
+    await Promise.resolve();
+
+    expect(onPayload).not.toHaveBeenCalled();
+    expect(onConnect).not.toHaveBeenCalled();
+    expect(onDisconnect).not.toHaveBeenCalled();
+
+    stopInWirePayload = true;
+    await watcher.start();
+    const latestEventListener = capturedEvents.at(-1);
+    latestEventListener({ payload: { payload: renamed } });
+    await Promise.resolve();
+
+    expect(events.size).toBe(0);
+    expect(statuses.size).toBe(0);
+    expect(onPayload).not.toHaveBeenCalled();
+    expect(onConnect).not.toHaveBeenCalled();
+  });
+
+  it('restarts cleanly after stop while an earlier readiness promise is still pending', async () => {
+    const firstGate = Promise.withResolvers();
+    const secondGate = Promise.withResolvers();
+    let waitCalls = 0;
+    const events = new Set();
+    const statuses = new Set();
+    let hubStartCalls = 0;
+    const payloads = [];
+
+    const watcher = createOpenCodeWatcherRuntime({
+      waitForOpenCodePort: () => {
+        waitCalls += 1;
+        return waitCalls === 1 ? firstGate.promise : secondGate.promise;
+      },
+      buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      onPayload: (payload) => payloads.push(payload),
+      globalEventHub: {
+        start() {
+          hubStartCalls += 1;
+        },
+        isConnected: () => false,
+        subscribeEvent(listener) {
+          events.add(listener);
+          return () => events.delete(listener);
+        },
+        subscribeStatus(listener) {
+          statuses.add(listener);
+          return () => statuses.delete(listener);
+        },
+      },
+    });
+
+    const firstStart = watcher.start();
+    watcher.stop();
+    const secondStart = watcher.start();
+
+    firstGate.resolve();
+    await firstStart;
+    await Promise.resolve();
+
+    expect(events.size).toBe(0);
+    expect(statuses.size).toBe(0);
+    expect(hubStartCalls).toBe(0);
+
+    secondGate.resolve();
+    await secondStart;
+
+    expect(events.size).toBe(1);
+    expect(statuses.size).toBe(1);
+    expect(hubStartCalls).toBe(1);
+
+    const renamed = { id: 'evt-2', type: 'session.renamed', location: { directory: '/tmp/project' }, data: { sessionID: 'ses_2', title: 'Restarted' } };
+    for (const listener of events) listener({ payload: { payload: renamed } });
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]).toMatchObject({
+      type: 'session.updated',
+      properties: { sessionID: 'ses_2', info: { id: 'ses_2', title: 'Restarted' } },
+    });
+
+    watcher.stop();
+    expect(events.size).toBe(0);
+    expect(statuses.size).toBe(0);
+  });
+
+  it('deduplicates concurrent start calls and recovers after a readiness failure', async () => {
+    const firstGate = Promise.withResolvers();
+    const secondGate = Promise.withResolvers();
+    let waitCalls = 0;
+    const events = new Set();
+    const statuses = new Set();
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      const watcher = createOpenCodeWatcherRuntime({
+        waitForOpenCodePort: () => {
+          waitCalls += 1;
+          return waitCalls === 1 ? firstGate.promise : secondGate.promise;
+        },
+        buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
+        getOpenCodeAuthHeaders: () => ({}),
+        onPayload: () => {},
+        globalEventHub: {
+          start() {},
+          isConnected: () => false,
+          subscribeEvent(listener) {
+            events.add(listener);
+            return () => events.delete(listener);
+          },
+          subscribeStatus(listener) {
+            statuses.add(listener);
+            return () => statuses.delete(listener);
+          },
+        },
+      });
+
+      const p1 = watcher.start();
+      const p2 = watcher.start();
+      expect(p2).toBe(p1);
+      expect(waitCalls).toBe(1);
+
+      firstGate.reject(new Error('OpenCode not ready yet'));
+      await expect(p1).rejects.toThrow('OpenCode not ready yet');
+      await Promise.resolve();
+      expect(unhandled).toEqual([]);
+      expect(events.size).toBe(0);
+      expect(statuses.size).toBe(0);
+
+      const p3 = watcher.start();
+      const p4 = watcher.start();
+      expect(p4).toBe(p3);
+      expect(waitCalls).toBe(2);
+
+      secondGate.resolve();
+      await Promise.all([p3, p4]);
+      expect(events.size).toBe(1);
+      expect(statuses.size).toBe(1);
+
+      watcher.stop();
+      expect(events.size).toBe(0);
+      expect(statuses.size).toBe(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });

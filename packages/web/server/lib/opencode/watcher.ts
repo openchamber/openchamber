@@ -38,18 +38,32 @@ export const createOpenCodeWatcherRuntime = (deps: OpenCodeWatcherDependencies) 
   } = deps;
 
   let abortController: AbortController | null = null;
+  let startPromise: Promise<void> | null = null;
   let reader: ReturnType<typeof createUpstreamSseReader> | null = null;
   let unsubscribeEvent: (() => void) | null = null;
   let unsubscribeStatus: (() => void) | null = null;
 
-  const emitTranslated = (payload: JsonValue, spaceId: string | null = null, nodeId: string | null = null) => {
+  const emitTranslated = (
+    payload: JsonValue,
+    isActive: () => boolean,
+    spaceId: string | null = null,
+    nodeId: string | null = null,
+  ) => {
+    if (!isActive()) return;
     onWirePayload?.(payload, { spaceId, nodeId });
-    for (const translated of translateWireEvent(payload)) onPayload(translated, { spaceId, nodeId });
+    if (!isActive()) return;
+    for (const translated of translateWireEvent(payload)) {
+      if (!isActive()) return;
+      onPayload(translated, { spaceId, nodeId });
+    }
   };
 
-  const notifyConnected = () => {
-    if (!onConnect) return;
-    void Promise.resolve().then(onConnect).catch((error) => {
+  const notifyConnected = (isActive: () => boolean) => {
+    if (!onConnect || !isActive()) return;
+    void Promise.resolve().then(() => {
+      if (!isActive()) return;
+      return onConnect();
+    }).catch((error) => {
       console.warn('[PushWatcher] reading running sessions failed:', errorFields(error)?.message ?? error);
     });
   };
@@ -66,92 +80,171 @@ export const createOpenCodeWatcherRuntime = (deps: OpenCodeWatcherDependencies) 
     return eventData;
   };
 
-  const start = async () => {
+  const waitForReadiness = (signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+
+    let settled = false;
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      finish();
+    };
+    const onAbort = () => settle(resolve);
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    let readiness: Promise<number | null | void>;
+    try {
+      readiness = Promise.resolve(waitForOpenCodePort());
+    } catch (error) {
+      settle(() => reject(error));
+      return;
+    }
+
+    readiness.then(
+      () => settle(resolve),
+      (error) => settle(() => reject(error)),
+    );
+  });
+
+  const start = (): Promise<void> => {
+    if (startPromise) {
+      return startPromise;
+    }
     if (abortController) {
-      return;
+      return Promise.resolve();
     }
 
-    await waitForOpenCodePort();
+    const controller = new AbortController();
+    const signal = controller.signal;
+    abortController = controller;
+    const isActive = () => abortController === controller && !signal.aborted;
 
-    abortController = new AbortController();
-    const signal = abortController.signal;
+    const run = (async () => {
+      try {
+        await waitForReadiness(signal);
+        if (!isActive()) {
+          return;
+        }
 
-    if (globalEventHub) {
-      unsubscribeEvent = globalEventHub.subscribeEvent((event) => {
-        const payload = unwrapGlobalEventPayload(event.payload);
-        if (!payload) {
+        if (globalEventHub) {
+          unsubscribeEvent = globalEventHub.subscribeEvent((event) => {
+            if (!isActive()) {
+              return;
+            }
+            const payload = unwrapGlobalEventPayload(event.payload);
+            if (!payload) {
+              return;
+            }
+            emitTranslated(payload, isActive, event.spaceId ?? null, event.nodeId ?? null);
+          }, { remotes: true });
+          unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
+            if (!isActive()) {
+              return;
+            }
+            if (status.type === 'connect') {
+              console.log('[PushWatcher] connected');
+              notifyConnected(isActive);
+              return;
+            }
+            if (status.type === 'error' || status.type === 'initial-error') {
+              console.warn('[PushWatcher] disconnected', errorFields(errorFields(status.error)?.error)?.message ?? errorFields(status.error)?.message ?? status.error);
+            }
+            if (status.type === 'disconnect' || status.type === 'error' || status.type === 'initial-error') onDisconnect?.();
+          });
+          globalEventHub.start();
+          if (isActive() && globalEventHub.isConnected()) notifyConnected(isActive);
           return;
         }
-        emitTranslated(payload, event.spaceId ?? null, event.nodeId ?? null);
-      }, { remotes: true });
-      unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
-        if (signal.aborted) {
-          return;
+
+        reader = createUpstreamSseReader({
+          signal,
+          buildUrl: () => buildOpenCodeUrl('/api/event', ''),
+          getHeaders: getOpenCodeAuthHeaders,
+          fetchImpl,
+          stallTimeoutMs: upstreamStallTimeoutMs,
+          reconnectDelayMs: upstreamReconnectDelayMs,
+          onConnect() {
+            if (!isActive()) {
+              return;
+            }
+            console.log('[PushWatcher] connected');
+            notifyConnected(isActive);
+          },
+          onEvent(event) {
+            if (!isActive()) {
+              return;
+            }
+            const payload = unwrapGlobalEventPayload(event.payload);
+            if (!payload) {
+              return;
+            }
+            emitTranslated(payload, isActive);
+          },
+          onDisconnect() {
+            if (!isActive()) {
+              return;
+            }
+            onDisconnect?.();
+          },
+          onError(error) {
+            if (!isActive()) {
+              return;
+            }
+            console.warn('[PushWatcher] disconnected', errorFields(errorFields(error)?.error)?.message ?? errorFields(error)?.message ?? error);
+            onDisconnect?.();
+          },
+        });
+
+        void reader.start();
+      } catch (error) {
+        if (isActive()) {
+          stop();
         }
-        if (status.type === 'connect') {
-          console.log('[PushWatcher] connected');
-          notifyConnected();
-          return;
+        throw error;
+      } finally {
+        if (abortController === controller) {
+          startPromise = null;
         }
-        if (status.type === 'error' || status.type === 'initial-error') {
-          console.warn('[PushWatcher] disconnected', errorFields(errorFields(status.error)?.error)?.message ?? errorFields(status.error)?.message ?? status.error);
-        }
-        if (status.type === 'disconnect' || status.type === 'error' || status.type === 'initial-error') onDisconnect?.();
-      });
-      globalEventHub.start();
-      if (globalEventHub.isConnected()) notifyConnected();
-      return;
+      }
+    })();
+
+    if (isActive()) {
+      startPromise = run;
     }
-
-    reader = createUpstreamSseReader({
-      signal,
-      buildUrl: () => buildOpenCodeUrl('/api/event', ''),
-      getHeaders: getOpenCodeAuthHeaders,
-      fetchImpl,
-      stallTimeoutMs: upstreamStallTimeoutMs,
-      reconnectDelayMs: upstreamReconnectDelayMs,
-      onConnect() {
-        console.log('[PushWatcher] connected');
-        notifyConnected();
-      },
-      onEvent(event) {
-        const payload = unwrapGlobalEventPayload(event.payload);
-        if (!payload) {
-          return;
-        }
-        emitTranslated(payload);
-      },
-      onDisconnect() {
-        onDisconnect?.();
-      },
-      onError(error) {
-        if (signal.aborted) {
-          return;
-        }
-        console.warn('[PushWatcher] disconnected', errorFields(errorFields(error)?.error)?.message ?? errorFields(error)?.message ?? error);
-        onDisconnect?.();
-      },
-    });
-
-    void reader.start();
+    return run;
   };
 
   const stop = () => {
     if (!abortController) {
       return;
     }
-    try {
-      abortController.abort();
-      reader?.stop();
-      unsubscribeEvent?.();
-      unsubscribeStatus?.();
-    } catch {
-      reader = null;
-    }
+    const currentController = abortController;
+    const currentReader = reader;
+    const currentUnsubscribeEvent = unsubscribeEvent;
+    const currentUnsubscribeStatus = unsubscribeStatus;
+
+    abortController = null;
+    startPromise = null;
     reader = null;
     unsubscribeEvent = null;
     unsubscribeStatus = null;
-    abortController = null;
+
+    for (const cleanup of [
+      () => currentController.abort(),
+      () => currentReader?.stop(),
+      () => currentUnsubscribeEvent?.(),
+      () => currentUnsubscribeStatus?.(),
+    ]) {
+      try {
+        cleanup();
+      } catch {
+        continue;
+      }
+    }
   };
 
   return {
