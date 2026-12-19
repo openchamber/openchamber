@@ -383,7 +383,7 @@ export function createMessageQueueRuntime({
       loadPromise = readFile()
         .then((stored) => {
           for (const [sessionId, entry] of Object.entries(stored.sessions)) queues.set(sessionId, entry);
-          revision = Math.max(revision, stored.revision);
+          revision = Math.max(revision, stored.revision, now());
         })
         .catch((error) => {
           loadPromise = null;

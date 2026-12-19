@@ -343,7 +343,18 @@ its triggers started.
   `../pr-watch` under a session id of its own, `wftrigger_<hash>`
   (`isWorkflowTriggerOwner`), hashed from the workflow, the trigger's index and
   the approved fingerprint, so a wait of an earlier version that outlives its
-  stop wakes no trigger and is dropped. Those runtimes hand a wake for such an id to
+  stop wakes no trigger and is dropped. At startup a changed or missing file
+  still has its approved fingerprint, so the server can reconstruct the old
+  owner IDs and stop their persisted waits in both stores. A read error
+  other than a missing file leaves those waits in place for the retry, and a
+  wake that arrives meanwhile is held until the file can be read. It is held
+  instead of refused because each refusal counts toward the wait's eight
+  delivery attempts, which run out before the five-minute retry. The same holds
+  for a workflow that is already running its triggers: a read error when a
+  fire is admitted keeps the triggers armed, gives the event's claim back and
+  holds the wake, and a queued event stays queued until the file is readable.
+  A schedule time that meets the error is recorded as failed and not repeated.
+  Those runtimes hand a wake for such an id to
   `routeWake` instead of posting it to a session; the trigger fires and starts
   the wait again a second later, since one wake ends a wait. When the
   service answers `complete`, the wait runtime tells the trigger only after

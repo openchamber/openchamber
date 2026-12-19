@@ -1287,7 +1287,7 @@ const extensionWaitsRuntime = createExtensionWaitsRuntime({
   buildOpenCodeUrl, getOpenCodeAuthHeaders,
   dataDir: OPENCHAMBER_DATA_DIR,
   broadcastUiEvent: broadcastOpenChamberUiEvent,
-  isSessionArchived: (sessionID) => !isWorkflowTriggerOwner(sessionID) && openChamberSessionService.sessionArchive.isArchived(sessionID),
+  readArchiveState: async (sessionID) => (isWorkflowTriggerOwner(sessionID) ? 'active' : openChamberSessionService.sessionArchive.archiveState(sessionID)),
   routeWake: (...wake) => workflowRuntime.triggers.receiveWake(...wake),
   onComplete: (owner) => workflowRuntime.triggers.receiveCompletion(owner),
   insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),

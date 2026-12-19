@@ -17,7 +17,8 @@ import {
   supportsScripts,
 } from './script-wait.js';
 import type { ScriptAutomationRequest } from './script-wait.js';
-import type { StartWaitInput, Wait } from './runtime.js';
+import type { StartWaitInput } from './runtime.js';
+import type { Wait } from './wait-file.js';
 import type { WaitArgs } from './wake-message.js';
 
 export const TIMER_SOURCE = 'timer';
