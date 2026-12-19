@@ -32,7 +32,7 @@ The smoke and the preview run the landed page on the fixture's own OpenChamber s
 - One round at a time: a lock on the client, and a second one on the worker for a client that lost its connection.
 - The worker has its own checkout and Cargo cache. Nothing here reads or writes the lab's `native-cargo-cache`, whose sources the lab pins by hash.
 - The worker never has GitHub credentials.
-- `real` never changes the data of the server it shows.
+- `real` never changes the settings, accounts or devices of the server it shows, and never restarts it.
 
 ## Set up a client
 
@@ -105,6 +105,8 @@ It used to be dropped whenever the disk had under 60 GiB free. Other work kept t
 
 All of `nsh test` had not finished after 13 minutes and 23 GB, and some files never end on the worker. A touched file gets 90 seconds and then counts as failed, and a whole run gets 45 minutes. Tests that open the shared harness (`tests/helpers/open-unit.ts`) draw an empty screen on the worker, so a changed test file is compared with its result on the parent commit. A new one has to pass: give it its own small app, as `tests/chat/list-scroll-anchor-app.tsx` does.
 
-### Why the real-data preview is a local proxy that only reads
+### Why the real-data preview is a local proxy
 
-NSH needs the page and the API on one origin. The proxy listens on loopback of the machine that has the data, so chats never pass through the worker. Opening the page alone already sends a settings update and marks the opened chat as read, so every request that could change data is answered by the proxy. The person types the server's password; the proxy neither stores it nor asks for a device token, so the server registers no new client.
+NSH needs the page and the API on one origin. The proxy listens on loopback of the machine that has the data, so chats never pass through the worker. The person types the server's password; the proxy neither stores it nor asks for a device token, so the server registers no new client.
+
+It is an ordinary client: sending, files, Git and terminals work on the real data. The maintainer decided that; before, it only read. What belongs to the installed app stays out of reach, because the page is a test build: settings, providers, keys, account, pairing and push, and everything that restarts or updates the app or OpenCode. `HELD` in `real-preview.mjs` is the list. The page saves its settings on opening, so a refused settings update in `real.log` is normal.

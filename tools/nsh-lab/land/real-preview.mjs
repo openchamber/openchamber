@@ -2,7 +2,8 @@
 // The published NSH page on the data of an OpenChamber server that is already running on this machine.
 //   node real-preview.mjs <listen port> <page url> <server url>
 // One loopback origin: /api, /auth and /health go to the server, everything else to the page. The server sees a
-// browser that signed in with the UI password, and only reads: a request that could change its data is answered here.
+// browser that signed in with the UI password. It may work in chats, files, Git and terminals like any other. What
+// belongs to the installed app stays as it is: a request listed in HELD is answered here.
 import http from "node:http"
 import net from "node:net"
 
@@ -14,9 +15,17 @@ if (!listenPort || !pageAddress || !serverAddress) {
 const page = new URL(pageAddress), server = new URL(serverAddress)
 const ownHosts = new Set([`127.0.0.1:${listenPort}`, `localhost:${listenPort}`])
 const toServer = (path) => /^\/(api|auth|health)(\/|$)/.test(path)
-// POSTs that only read: a URL token lives in the server's memory, the other two take their list of folders in the body.
-const READING_POSTS = new Set(["/auth/url-token", "/api/git/projects", "/api/fs/directory-stats"])
-const READING_SOCKETS = new Set(["/api/global/event/ws", "/api/event/ws"])
+const HELD = [
+  // Settings, providers, keys and account of the installed app. `/api/config/reload` also restarts OpenCode.
+  /^\/api\/(config|behavior|environment|magic-prompts|provider|integration|credential|auth|global\/config)(\/|$)/,
+  /^\/api\/(openchamber-account|quota\/credentials|linear\/auth|tracker\/[^/]+\/auth)(\/|$)/,
+  // A second device or another way in.
+  /^\/api\/(client-auth|passkeys|push(?!\/visibility$))(\/|$)/, /^\/auth\/(?!url-token$)/,
+  /^\/api\/openchamber\/(relay|tunnel|nodes?)(\/|$)/,
+  // Restarts and updates.
+  /^\/api\/(system\/(dev-)?shutdown|openchamber\/update-install|opencode\/(install-v2|upgrade))(\/|$)/, /\/dispose$/,
+]
+const isHeld = (path) => HELD.some((pattern) => pattern.test(path))
 const pathOf = (url) => new URL(url, "http://preview").pathname
 const sameOrigin = (req) => !req.headers.origin || (URL.canParse(req.headers.origin) && ownHosts.has(new URL(req.headers.origin).host))
 
@@ -24,7 +33,7 @@ const loginPage = (message) => `<!doctype html><meta charset="utf-8"><meta name=
 <style>:root{color-scheme:light dark}body{font:15px system-ui;display:grid;place-items:center;min-height:90vh}form{display:grid;gap:12px;width:280px}input,button{font:inherit;padding:8px 10px}p{margin:0}</style>
 <form method="post" action="/preview-login"><label for="password">OpenChamber UI password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
-<button>Sign in</button><p role="alert">${message}</p><p>Read-only: you can look at your chats, sending is off.</p></form>`
+<button>Sign in</button><p role="alert">${message}</p><p>These are your real chats: what you send and change here is real. App settings stay as they are.</p></form>`
 
 const sendHtml = (res, status, body, headers = {}) => {
   res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...headers })
@@ -80,16 +89,16 @@ async function handle(req, res) {
   if (path === "/preview-login" && req.method === "POST") { await signIn(req, res); return }
   const reads = req.method === "GET" || req.method === "HEAD"
   if (toServer(path)) {
-    if (!reads && !(req.method === "POST" && READING_POSTS.has(path))) {
+    if (!reads && isHeld(path)) {
       req.resume()
       console.log(`held back ${req.method} ${path}`)
-      refuse(res, "This preview is read-only")
+      refuse(res, "This preview does not change the app's own settings")
       return
     }
     forward(req, res, server, req.headers.host)
     return
   }
-  if (!reads) { refuse(res, "This preview is read-only"); return }
+  if (!reads) { refuse(res, "Nothing to write to here"); return }
   if (String(req.headers.accept ?? "").includes("text/html") && (await ask(req, "/auth/session")).statusCode === 401) {
     sendHtml(res, 200, loginPage(""))
     return
@@ -104,7 +113,7 @@ const listener = http.createServer((req, res) => {
 })
 listener.on("upgrade", (req, socket, head) => {
   const path = pathOf(req.url)
-  if (!ownHosts.has(req.headers.host) || !sameOrigin(req) || !READING_SOCKETS.has(path)) {
+  if (!ownHosts.has(req.headers.host) || !sameOrigin(req) || !path.startsWith("/api/") || isHeld(path)) {
     console.log(`held back socket ${path}`)
     socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n")
     return

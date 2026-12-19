@@ -508,7 +508,7 @@ def main():
         command.set_defaults(run=submit, check=check)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
-    live = commands.add_parser("real", help="serve the published build on this machine's own OpenChamber data, read-only")
+    live = commands.add_parser("real", help="serve the published build on this machine's own OpenChamber data; chats there are real")
     live.add_argument("--stop", action="store_true")
     live.set_defaults(run=real)
     commands.add_parser("status", help="the branch tip, the preview and the worker's disk").set_defaults(run=status)
