@@ -358,6 +358,21 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     };
   };
 
+  const counts = async (): Promise<Record<string, number>> => {
+    const ids = (await listProjects()).map((project) => project.id);
+    if (chatsScope) ids.push(chatsScope.id);
+    const entries = await Promise.all(ids.map(async (id): Promise<[string, number][]> => {
+      try {
+        const tasks = await projectConfigRuntime.listScheduledTasks(id);
+        return [[chatsScope ? chatsScope.toPublicID(id) : id, tasks.length]];
+      } catch (error) {
+        console.warn('[ScheduledTasks] failed to count tasks of a project:', error);
+        return [];
+      }
+    }));
+    return Object.fromEntries(entries.flat());
+  };
+
   return {
     assertPeerAccess,
     listProjects,
@@ -371,5 +386,6 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     setLoopEnabled,
     removeLoopFile,
     status,
+    counts,
   };
 };

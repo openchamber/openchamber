@@ -207,6 +207,15 @@ export const registerScheduledTaskRoutes = (app: Application, dependencies: Sche
     }
   });
 
+  app.get('/api/openchamber/scheduled-tasks/counts', async (_req, res) => {
+    try {
+      return res.json({ counts: await scheduledTaskService.counts() });
+    } catch (error) {
+      console.error('[ScheduledTasks] failed to count scheduled tasks:', error);
+      return res.status(500).json({ error: 'Failed to count scheduled tasks' });
+    }
+  });
+
   app.get('/api/openchamber/scheduled-tasks/status', async (_req, res) => {
     try {
       return res.json(await scheduledTaskService.status());

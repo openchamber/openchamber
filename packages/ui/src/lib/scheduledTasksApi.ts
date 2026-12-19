@@ -83,6 +83,18 @@ export const fetchScheduledTasks = async (projectID: string): Promise<ScheduledT
   return parsed.tasks as ScheduledTask[];
 };
 
+export type TaskCounts = Readonly<Record<string, number>>;
+
+const taskCountsResponseSchema = z.object({ counts: z.record(z.string(), z.number()) });
+
+export const fetchScheduledTaskCounts = async (): Promise<TaskCounts> => {
+  const response = await runtimeFetch('/api/openchamber/scheduled-tasks/counts');
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Failed to count scheduled tasks'));
+  }
+  return taskCountsResponseSchema.parse(await response.json()).counts;
+};
+
 export const upsertScheduledTask = async (projectID: string, task: Partial<ScheduledTask>): Promise<ScheduledTask[]> => {
   const safeProjectID = ensureProjectID(projectID);
   const response = await runtimeFetch(`/api/projects/${encodeURIComponent(safeProjectID)}/scheduled-tasks`, {

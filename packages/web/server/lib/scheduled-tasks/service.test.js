@@ -23,7 +23,7 @@ const createService = (overrides = {}) => {
   };
   const service = createScheduledTaskService({
     readSettingsFromDiskMigrated: async () => ({
-      projects: [{ id: 'project-test', path: '/repo' }],
+      projects: overrides.projects ?? [{ id: 'project-test', path: '/repo' }],
     }),
     sanitizeProjects: (projects) => projects,
     projectConfigRuntime,
@@ -71,6 +71,28 @@ describe('scheduled-task service list', () => {
 
     await expect(service.list('project-test')).rejects.toBe(syncError);
     expect(projectConfigRuntime.listScheduledTasks).not.toHaveBeenCalled();
+  });
+});
+
+describe('scheduled-task counts', () => {
+  it('counts stored tasks of chats and projects without syncing them, and leaves out a project it cannot read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const chatsScope = createChatsScope('/chats');
+    const { service, scheduledTasksRuntime } = createService({
+      chatsScope,
+      projects: [{ id: 'busy', path: '/a' }, { id: 'empty', path: '/b' }, { id: 'broken', path: '/c' }],
+      projectConfigRuntime: {
+        listScheduledTasks: async (projectID) => {
+          if (projectID === 'broken') throw new Error('unreadable config');
+          if (projectID === 'empty') return [];
+          return projectID === chatsScope.id ? [loopTask] : [loopTask, loopTask];
+        },
+      },
+    });
+
+    await expect(service.counts()).resolves.toEqual({ busy: 2, empty: 0, [CHATS_SCOPE_PUBLIC_ID]: 1 });
+    expect(scheduledTasksRuntime.syncProject).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 

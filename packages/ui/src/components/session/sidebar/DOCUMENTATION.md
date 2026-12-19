@@ -2061,6 +2061,11 @@ session list instead of reading the order the sidebar last drew, because the
 sidebar is not mounted on every surface (the phone drawer while closed,
 another VS Code webview).
 
+Scheduled tasks puts the projects that have tasks above the rest and adds a
+search, with the sidebar's order inside each group. A second copy of the sort
+menu there was proposed (#9015): the sidebar's menu is one click away at every
+desktop width, and no sort says which projects have tasks.
+
 ### Why one view replaced Tree and List
 
 Tree grouped sessions by worktree and List grouped them by project or time,
