@@ -37,6 +37,7 @@ export const idleUpdateWindowHtml = ({ locale, seconds }) => {
   const title = escape(Object.hasOwn(titles, locale) ? titles[locale] : titles.en);
   const body = escape(countdownText(locale, seconds));
   const cancel = escape(messages(locale)['updateDialog.actions.cancelIdleInstall']);
+  const installNow = escape(messages(locale)['updateDialog.actions.installNow']);
   return `<!doctype html>
 <html lang="${escape(locale)}" dir="${getLocaleDirection(locale)}">
 <meta charset="utf-8">
@@ -46,12 +47,17 @@ export const idleUpdateWindowHtml = ({ locale, seconds }) => {
   main { padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; }
   h1 { margin: 0; font-size: 15px; font-weight: 600; }
   p { margin: 0; color: #d4d4d8; }
-  a { align-self: flex-start; color: inherit; text-decoration: none; border: 1px solid #3f3f46; border-radius: 8px; padding: 6px 12px; }
+  a { color: inherit; text-decoration: none; border: 1px solid #3f3f46; border-radius: 8px; padding: 6px 12px; }
+  a.primary { background: #f4f4f5; border-color: #f4f4f5; color: #1c1c1c; font-weight: 600; }
+  nav { display: flex; gap: 8px; }
 </style>
 <main>
   <h1>${title}</h1>
   <p id="countdown">${body}</p>
-  <a href="https://idle-update.invalid/cancel">${cancel}</a>
+  <nav>
+    <a class="primary" href="https://idle-update.invalid/now">${installNow}</a>
+    <a href="https://idle-update.invalid/cancel">${cancel}</a>
+  </nav>
 </main>
 </html>`;
 };

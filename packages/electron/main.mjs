@@ -531,10 +531,12 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   });
 }
 
-const confirmUserExit = ({ stopServer = false, checkQuitRisk = true } = {}) => unsavedPageGuard.confirmUserExit({
-  state, quitRisk,
+const confirmUserExit = ({ stopServer = false, checkQuitRisk = true, isCurrent } = {}) => unsavedPageGuard.confirmUserExit({
+  state, quitRisk, isCurrent,
   shouldCheckRisk: checkQuitRisk && (stopServer || (state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled()) || !keepsServerAfterQuit()),
 });
+
+const confirmUnsavedPages = async (isCurrent) => !unsavedPageGuard.hasAny() || confirmUserExit({ checkQuitRisk: false, isCurrent });
 
 const requestQuitWithConfirmation = async ({ stopServer = false, relaunch = false, installOnQuit = true } = {}) => {
   if (!(await confirmUserExit({ stopServer, checkQuitRisk: !relaunch }))) return false;
@@ -3068,6 +3070,7 @@ const idleUpdateController = createDesktopIdleUpdate({
   state,
   emitToAllWindows,
   isLocalRuntimeUrl,
+  confirmInstall: confirmUnsavedPages,
   install: installDownloadedUpdate,
   locale: () => appMenuLocale, hasUnsavedChanges: () => unsavedPageGuard.hasAny(),
 });
@@ -4243,10 +4246,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       const applyUpdate = Boolean(state.pendingUpdate?.downloaded && app.isPackaged);
       log.info(`[electron] desktop_restart applyUpdate=${applyUpdate} packaged=${app.isPackaged}`);
       if (state.updateInstallPending || state.installingUpdate) return null;
-      if (unsavedPageGuard.hasAny()) {
-        const confirmed = await confirmUserExit({ checkQuitRisk: false });
-        if (!confirmed) return null;
-      }
+      if (!(await confirmUnsavedPages())) return null;
       if (applyUpdate) return await idleUpdateController.beginInstall();
       setImmediate(() => {
         void performConfirmedQuit({ relaunch: true });
