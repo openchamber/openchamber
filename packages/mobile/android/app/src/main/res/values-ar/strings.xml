@@ -19,4 +19,5 @@
     <string name="page_push_body">أرسل لك %1$s صفحة</string>
     <string name="voice_conversation">محادثة صوتية</string>
     <string name="voice_end">إنهاء المحادثة</string>
+    <string name="dictation_recording">جارٍ تسجيل الإملاء</string>
 </resources>

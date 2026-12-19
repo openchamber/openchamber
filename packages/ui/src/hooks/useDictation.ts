@@ -206,7 +206,15 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
             }
         },
         onError: (err) => {
-            onErrorRef.current?.(err);
+            const capturing = durationIntervalRef.current !== null;
+            if (!capturing) {
+                onErrorRef.current?.(err);
+                return;
+            }
+            statusRef.current = 'failed';
+            stopDurationTracking();
+            void audioStopRef.current().catch(() => undefined);
+            handleFailure(err);
         },
     });
     const audioStopRef = useRef<() => Promise<void>>(async () => undefined);

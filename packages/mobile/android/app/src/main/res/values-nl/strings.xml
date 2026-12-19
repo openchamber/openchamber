@@ -19,4 +19,5 @@
     <string name="page_push_body">%1$s heeft je een pagina gestuurd</string>
     <string name="voice_conversation">Spraakgesprek</string>
     <string name="voice_end">Gesprek beëindigen</string>
+    <string name="dictation_recording">Dicteren wordt opgenomen</string>
 </resources>

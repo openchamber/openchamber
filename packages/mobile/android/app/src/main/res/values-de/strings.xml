@@ -19,4 +19,5 @@
     <string name="page_push_body">%1$s hat dir eine Seite gesendet</string>
     <string name="voice_conversation">Sprachgespräch</string>
     <string name="voice_end">Gespräch beenden</string>
+    <string name="dictation_recording">Spracheingabe wird aufgenommen</string>
 </resources>

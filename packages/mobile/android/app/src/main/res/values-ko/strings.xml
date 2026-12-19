@@ -19,4 +19,5 @@
     <string name="page_push_body">%1$s 님이 페이지를 보냈습니다</string>
     <string name="voice_conversation">음성 대화</string>
     <string name="voice_end">대화 종료</string>
+    <string name="dictation_recording">받아쓰기 녹음 중</string>
 </resources>

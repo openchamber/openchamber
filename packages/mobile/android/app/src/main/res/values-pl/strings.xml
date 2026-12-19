@@ -19,4 +19,5 @@
     <string name="page_push_body">%1$s wysyła Ci stronę</string>
     <string name="voice_conversation">Rozmowa głosowa</string>
     <string name="voice_end">Zakończ rozmowę</string>
+    <string name="dictation_recording">Nagrywanie dyktowania</string>
 </resources>

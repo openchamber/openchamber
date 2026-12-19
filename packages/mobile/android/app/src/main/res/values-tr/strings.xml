@@ -19,4 +19,5 @@
     <string name="page_push_body">%1$s size bir sayfa gönderdi</string>
     <string name="voice_conversation">Sesli görüşme</string>
     <string name="voice_end">Görüşmeyi bitir</string>
+    <string name="dictation_recording">Dikte kaydediliyor</string>
 </resources>

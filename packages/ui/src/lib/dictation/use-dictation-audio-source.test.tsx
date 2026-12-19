@@ -3,18 +3,31 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-import { useDictationAudioSource, type DictationAudioSource } from './use-dictation-audio-source';
+const holdCalls: string[] = [];
+// Capacitor reads this once, when it loads.
+Object.assign(globalThis, {
+    Capacitor: {
+        PluginHeaders: [{ name: 'DictationHold', methods: [{ name: 'hold', rtype: 'promise' }, { name: 'release', rtype: 'promise' }] }],
+        nativePromise: async (_plugin: string, method: string) => { holdCalls.push(method); },
+    },
+});
+
+const { holdDictation } = await import('./dictationHold');
+const { useDictationAudioSource } = await import('./use-dictation-audio-source');
+type DictationAudioSource = import('./use-dictation-audio-source').DictationAudioSource;
 
 const node = () => ({ connect: () => {}, disconnect: () => {} });
 
 // Records what start() does synchronously, inside the click that called it.
 const events: string[] = [];
+// Where the end of the graph was connected.
+const connections: string[] = [];
 let closeResult: Promise<void> = Promise.resolve();
 
 class FakeAudioContext {
     state = 'suspended';
     sampleRate = 48_000;
-    destination = node();
+    destination = { ...node(), name: 'speaker' };
     constructor() {
         events.push('context');
     }
@@ -35,14 +48,20 @@ class FakeAudioContext {
         return { ...node(), onaudioprocess: null };
     }
     createGain() {
-        return { ...node(), gain: { value: 1 } };
+        return { ...node(), connect: (target: { name: string }) => connections.push(target.name), gain: { value: 1 } };
+    }
+    createMediaStreamDestination() {
+        return { ...node(), name: 'stream' };
     }
 }
 
 let grantMicrophone: (() => void) | null = null;
 const stoppedTracks: string[] = [];
 
-const stream = () => ({ getTracks: () => [{ stop: () => stoppedTracks.push('track') }] });
+const stream = () => {
+    const tracks = [{ stop: () => stoppedTracks.push('track') }];
+    return { getTracks: () => tracks, getAudioTracks: () => tracks };
+};
 
 let dom: Window;
 let root: Root;
@@ -55,6 +74,7 @@ const Probe = () => {
 
 beforeEach(async () => {
     events.length = 0;
+    connections.length = 0;
     stoppedTracks.length = 0;
     closeResult = Promise.resolve();
     grantMicrophone = null;
@@ -125,4 +145,30 @@ test('stopping does not wait for the audio context to close', async () => {
 
     expect(order).toEqual(['stopped', 'closed']);
     expect(stoppedTracks).toEqual(['track']);
+});
+
+test('holds an Android recording from the granted microphone until the last overlapping recording stops', async () => {
+    Object.assign(window, { Capacitor: { getPlatform: () => 'android' } });
+    const started = audio.start();
+    expect(holdCalls).toEqual([]);
+    grantMicrophone?.();
+    await started;
+    await Promise.resolve();
+    expect(holdCalls).toEqual(['hold']);
+
+    const releaseOther = holdDictation();
+    await audio.stop();
+    expect(holdCalls).toEqual(['hold']);
+    releaseOther();
+    await Promise.resolve();
+    expect(holdCalls).toEqual(['hold', 'release']);
+});
+
+test('an iPhone recording never reaches the speaker, so leaving the app does not interrupt its context', async () => {
+    Object.assign(window, { Capacitor: { getPlatform: () => 'ios' } });
+    const started = audio.start();
+    grantMicrophone?.();
+    await started;
+    expect(connections).toEqual(['stream']);
+    await audio.stop();
 });
