@@ -1,7 +1,9 @@
 import { expect, test } from "nsh/test";
 import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "openchamber-native";
 
+import { opencodeClient } from "@/lib/opencode/client";
 import type { SyntheticMessage } from "@/lib/opencode/model";
+import { notifyStreamGap } from "@/sync/stream-gap";
 import type { Row } from "../../src/chat/rows";
 import { createTranscriptStore } from "../../src/stores/transcript";
 import type { TranscriptMessage, TranscriptSource } from "../../src/sources/transcript-source";
@@ -404,4 +406,26 @@ test("a textless prompt retains its real origin link", () => {
   store.load();
   expect(turnsOf(store.rows())).toEqual(["u1", "u2"]);
   expect(store.rows().find((row) => row.key === "u:u2")).toMatchObject({ kind: "user", blank: true, origin: { sessionID: "source", title: "Source session" } });
+});
+
+test("a turn the server dropped while the link was down stops working once the link is back", async () => {
+  const held = opencodeClient.getActiveSessionStatuses;
+  let active: Awaited<ReturnType<typeof held>> = { s: { type: "busy" } };
+  opencodeClient.getActiveSessionStatuses = async () => active;
+  try {
+    const live = source([user("u1"), { ...assistant("a1", [part("a1:text:0", "a1")]), completed: undefined, finish: undefined }]);
+    const store = createTranscriptStore(live);
+    store.load();
+    live.emit([{ kind: "busy", busy: true }]);
+    await Promise.resolve();
+    expect(store.running()).toBe(true);
+    active = {};
+    notifyStreamGap("host");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.running()).toBe(false);
+    expect(store.idleOnServer()).toBe(true);
+  } finally {
+    opencodeClient.getActiveSessionStatuses = held;
+  }
 });

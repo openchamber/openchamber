@@ -12,6 +12,7 @@ import type { TranscriptMessage, TranscriptSource } from "../sources/transcript-
 import { createTranscriptSearch } from "./transcript-search";
 import { opencodeClient } from "@/lib/opencode/client";
 import { useUIStore } from "@/stores/useUIStore";
+import { subscribeStreamGap } from "@/sync/stream-gap";
 
 export type TranscriptStore = ReturnType<typeof createTranscriptStore>;
 
@@ -434,7 +435,8 @@ export function createTranscriptStore(source: TranscriptSource) {
         || next.expandReasoningWhileStreaming !== previous.expandReasoningWhileStreaming
         || next.keepStepNotes !== previous.keepStepNotes) rebuildAll();
     });
-    stop = () => { unsubscribe(); unsubscribeSettings(); };
+    const unsubscribeGap = subscribeStreamGap(readServerActive);
+    stop = () => { unsubscribe(); unsubscribeSettings(); unsubscribeGap(); };
   };
 
   return {
