@@ -60,7 +60,7 @@ export const renderPathLikeGitChanges = (path: string, grow = true, testID?: str
           /
         </NshText>
       ) : null}
-      <NshText testID={part(testID, "dir")} class="min-w-0 truncate text-muted-foreground" style={startTruncated()}>
+      <NshText testID={part(testID, "dir")} class="min-w-0 shrink truncate text-muted-foreground" style={startTruncated()}>
         {displayDir}
       </NshText>
       <NshText testID={part(testID, "name")} class="shrink-0" style={ltrText}>
@@ -86,13 +86,13 @@ export const renderAnimatedPathWithIcon = (
       <View
         testID={testID}
         tooltip={pathTooltip(path, testID)}
-        class={cx("min-w-0 flex-row items-center gap-1 overflow-hidden", grow && "flex-1")}
+        class={cx("min-w-0 shrink flex-row items-center gap-1 overflow-hidden", grow && "flex-1")}
       >
         {icon}
         <Text
           testID={part(testID, "name")}
           variant={variant}
-          class={cx("min-w-0 truncate whitespace-nowrap text-tools-title", textClassName, grow && "flex-1")}
+          class={cx("min-w-0 shrink truncate whitespace-nowrap text-tools-title", textClassName, grow && "flex-1")}
         >
           {path}
         </Text>
@@ -104,12 +104,12 @@ export const renderAnimatedPathWithIcon = (
     <View
       testID={testID}
       tooltip={pathTooltip(path, testID)}
-      class={cx("min-w-0 flex-row items-center gap-1 overflow-hidden", grow && "flex-1")}
+      class={cx("min-w-0 shrink flex-row items-center gap-1 overflow-hidden", grow && "flex-1")}
     >
       {icon}
       <View
         testID={part(testID, "path")}
-        class={cx("min-w-0 max-w-full flex-row items-baseline overflow-hidden", textClassName, grow && "flex-1")}
+        class={cx("min-w-0 max-w-full shrink flex-row items-baseline overflow-hidden", textClassName, grow && "flex-1")}
         style={{ direction: "ltr" }}
       >
         {hasAbsoluteRoot ? (
