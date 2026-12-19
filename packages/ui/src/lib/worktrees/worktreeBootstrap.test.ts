@@ -46,6 +46,7 @@ mock.module('@/lib/gitApiHttp', () => ({
 }));
 
 const {
+  adoptFailedWorktreeBootstrap,
   clearWorktreeBootstrapState,
   getWorktreeBootstrapState,
   markWorktreeBootstrapPending,
@@ -341,6 +342,119 @@ describe('worktreeBootstrap.waitForWorktreeBootstrap', () => {
     await waitFor(() => bootstrapStatusCalls.length === 1);
     expect(bootstrapStatusCalls).toEqual(['/repo-wt']);
     clearWorktreeBootstrapState('/repo-wt');
+  });
+
+  test('re-checks fresh server status when a cached failure has recovered on the server', async () => {
+    setWorktreeBootstrapState('/repo-wt', {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree files could not be downloaded from the partial-clone source',
+      errorCode: 'TRANSPORT_FAILED',
+      updatedAt: 1,
+    });
+    bootstrapStatusResult = {
+      status: 'ready',
+      phase: 'setup-ready',
+      error: null,
+      updatedAt: 2,
+    };
+
+    await waitForWorktreeBootstrap('/repo-wt');
+
+    expect(bootstrapStatusCalls).toEqual(['/repo-wt']);
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(bootstrapStatusResult);
+  });
+
+  test('adoptFailedWorktreeBootstrap re-checks a cached failure and clears it once the server reports ready', async () => {
+    setWorktreeBootstrapState('/repo-wt', {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree files could not be downloaded from the partial-clone source',
+      errorCode: 'TRANSPORT_FAILED',
+      updatedAt: 1,
+    });
+    bootstrapStatusResult = {
+      status: 'ready',
+      phase: 'setup-ready',
+      error: null,
+      updatedAt: 2,
+    };
+
+    const stillFailed = await adoptFailedWorktreeBootstrap('/repo-wt', () => true);
+
+    expect(stillFailed).toBe(false);
+    expect(bootstrapStatusCalls).toEqual(['/repo-wt']);
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(bootstrapStatusResult);
+    expect(toastErrors).toEqual([]);
+  });
+
+  test('adoptFailedWorktreeBootstrap keeps a cached failure without duplicating toasts when the server still reports failed', async () => {
+    const failed: GitWorktreeBootstrapStatus = {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree files could not be downloaded from the partial-clone source',
+      errorCode: 'TRANSPORT_FAILED',
+      updatedAt: 1,
+    };
+    setWorktreeBootstrapState('/repo-wt', failed);
+    bootstrapStatusResult = failed;
+
+    const stillFailed = await adoptFailedWorktreeBootstrap('/repo-wt', () => true);
+
+    expect(stillFailed).toBe(true);
+    expect(bootstrapStatusCalls).toEqual(['/repo-wt']);
+    expect(toastErrors).toEqual([]);
+  });
+
+  test('first-time adoption after reload tracks lifecycle version so subsequent server recovery clears failure and resolves waits', async () => {
+    const failed: GitWorktreeBootstrapStatus = {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree files could not be downloaded from the partial-clone source',
+      errorCode: 'TRANSPORT_FAILED',
+      updatedAt: 1,
+    };
+    const ready: GitWorktreeBootstrapStatus = {
+      status: 'ready',
+      phase: 'setup-ready',
+      error: null,
+      updatedAt: 2,
+    };
+
+    // Simulate reload: no prior state or lifecycle version in memory.
+    bootstrapStatusResult = failed;
+    expect(await adoptFailedWorktreeBootstrap('/repo-wt', () => true)).toBe(true);
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(failed);
+
+    // Server recovers the worktree; waitForWorktreeBootstrap must resolve (not throw cancelled)
+    // and adoptFailedWorktreeBootstrap must clear the cached failure.
+    bootstrapStatusResult = ready;
+    await waitForWorktreeBootstrap('/repo-wt');
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(ready);
+
+    // Also test direct second adoptFailedWorktreeBootstrap after reload adoption -> server ready.
+    clearWorktreeBootstrapState('/repo-wt');
+    bootstrapStatusResult = failed;
+    expect(await adoptFailedWorktreeBootstrap('/repo-wt', () => true)).toBe(true);
+    bootstrapStatusResult = ready;
+    expect(await adoptFailedWorktreeBootstrap('/repo-wt', () => true)).toBe(false);
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(ready);
+  });
+
+  test('a slow failed answer cannot replace the ready state a faster request already stored', async () => {
+    const failed: GitWorktreeBootstrapStatus = { status: 'failed', phase: 'directory-created', error: 'Download failed', updatedAt: 1 };
+    const ready: GitWorktreeBootstrapStatus = { status: 'ready', phase: 'setup-ready', error: null, updatedAt: 2 };
+    setWorktreeBootstrapState('/repo-wt', failed);
+    let answerSlowly: (status: GitWorktreeBootstrapStatus) => void = () => {};
+    getBootstrapStatus = () => new Promise((resolve) => { answerSlowly = resolve; });
+    const slow = waitForWorktreeBootstrap('/repo-wt');
+    getBootstrapStatus = () => Promise.resolve(ready);
+    await waitForWorktreeBootstrap('/repo-wt');
+
+    answerSlowly(failed);
+    await slow;
+
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(ready);
   });
 });
 

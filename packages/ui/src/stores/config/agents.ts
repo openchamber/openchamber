@@ -4,7 +4,7 @@ import { fromDirectoryKey, normalizeConfigPath as resolveConfigDirectory, toDire
 import { getProjectDefaultsForConfigDirectory } from './projectDefaults';
 import { markStartupTrace, measureStartupTrace } from '@/lib/startupTrace';
 import { opencodeClient, OpencodeApiError } from '@/lib/opencode/client';
-import { adoptFailedWorktreeBootstrap } from '@/lib/worktrees/worktreeBootstrap';
+import { adoptFailedWorktreeBootstrap, reconcileFailedWorktreeBootstrap } from '@/lib/worktrees/worktreeBootstrap';
 import {
     catalogLifecycle,
     markCatalogLoaded,
@@ -95,6 +95,7 @@ export const createAgentCatalog: ConfigSlice<'loadAgents'> = (set, get) => ({
                 ]);
 
                 if (!isCurrentAgentLoad()) return false;
+                if (configDirectory) void reconcileFailedWorktreeBootstrap(configDirectory, () => isConfigRuntimeContextCurrent(runtimeContext));
                 if (!defaultsLoaded && !get().settingsDefaultsLoaded) {
                     throw new Error('Session defaults are not available yet');
                 }

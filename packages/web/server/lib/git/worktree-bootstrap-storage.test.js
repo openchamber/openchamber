@@ -469,4 +469,48 @@ describe('worktree bootstrap storage', () => {
     expect(completions.filter(Boolean)).toHaveLength(1);
     await expect(first.read(worktree)).resolves.toMatchObject({ status: 'ready', phase: 'setup-ready' });
   });
+
+  it('keeps non-hydration TRANSPORT_FAILED distinct from checkout hydration failures', async () => {
+    const dataDirectory = await temporaryDirectory('worktree-bootstrap-promisor-message-');
+    const filePath = path.join(dataDirectory, 'bootstrap.json');
+    const store = createWorktreeBootstrapStore({ filePath });
+    const worktree = path.join(dataDirectory, 'partial-wt');
+
+    const stored = await store.write(worktree, {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Raw error with /private/path and https://user:secret@example.com/org/repo.git',
+      errorCode: 'TRANSPORT_FAILED',
+      updatedAt: 21,
+    });
+
+    expect(stored.error).toBe('Worktree files could not be downloaded from the partial-clone source');
+    expect(stored.error).not.toContain('hydration');
+    const encoded = await fs.readFile(filePath, 'utf8');
+    expect(encoded).not.toContain('/private/path');
+    expect(encoded).not.toContain('secret');
+  });
+
+  it('atomically recovers a matching pre-checkout failure and rejects mismatched or invalid transitions', async () => {
+    const dataDirectory = await temporaryDirectory('worktree-bootstrap-recover-failure-');
+    const filePath = path.join(dataDirectory, 'bootstrap.json');
+    const store = createWorktreeBootstrapStore({ filePath });
+    const worktree = path.join(dataDirectory, 'repaired-wt');
+    const expected = await store.write(worktree, {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree files could not be downloaded from the partial-clone source',
+      errorCode: 'TRANSPORT_FAILED',
+      updatedAt: 10,
+    });
+    const stale = { ...expected, updatedAt: 9 };
+    const ready = { status: 'ready', phase: 'setup-ready', error: null, updatedAt: 20 };
+
+    await expect(store.recoverFailure(worktree, stale, ready)).resolves.toBeNull();
+    await expect(store.read(worktree)).resolves.toEqual(expected);
+
+    await expect(store.recoverFailure(worktree, expected, ready)).resolves.toEqual(ready);
+    await expect(store.read(worktree)).resolves.toEqual(ready);
+    await expect(store.recoverFailure(worktree, expected, ready)).resolves.toBeNull();
+  });
 });

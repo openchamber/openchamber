@@ -64,9 +64,12 @@ export interface BootstrapStore {
   read(directory: string): Promise<WorktreeBootstrapState | null>;
   remove(directory: string, options?: { ifMissingFailed?: boolean }): Promise<boolean>;
   completeHydration(directory: string): Promise<WorktreeBootstrapState | null>;
+  recoverFailure?(directory: string, expected: WorktreeBootstrapState, ready: WorktreeBootstrapState): Promise<WorktreeBootstrapState | null>;
 }
 export interface BootstrapOptions {
   bootstrapStore?: BootstrapStore | undefined;
+  disposeInstance?: WorktreeRemovalInput['disposeInstance'];
+  recover?: boolean | undefined;
 }
 export const RESOLVED_WORKTREE_START_COMMIT = Symbol('resolvedWorktreeStartCommit');
 

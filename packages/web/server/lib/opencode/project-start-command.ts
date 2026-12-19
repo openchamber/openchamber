@@ -30,6 +30,11 @@ export const openCodeProjectStartCommandSource = ({
   },
 });
 
+export const readProjectStartCommandStrict = async (directory: string) => {
+  if (!source) return '';
+  return await source.read(directory);
+};
+
 export const readProjectStartCommand = async (directory: string) => {
   if (!source) return '';
   try {

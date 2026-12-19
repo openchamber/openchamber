@@ -1727,7 +1727,7 @@ export function registerGitRoutes(app: Application, {
         return res.status(501).json({ error: 'Worktree bootstrap storage is not available' });
       }
 
-      const status = await getWorktreeBootstrapStatus(directory, { bootstrapStore: worktreeBootstrapStore });
+      const status = await getWorktreeBootstrapStatus(directory, { bootstrapStore: worktreeBootstrapStore, disposeInstance: instanceDisposer() });
       res.json(status);
     } catch (error) {
       console.error('Failed to get worktree bootstrap status:', error);
