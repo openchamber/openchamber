@@ -51,6 +51,7 @@ import { DesktopMachineConnectionDialog, type DesktopConnectionMethod } from './
 import {
   desktopSshLogsClear,
   desktopSshLogs,
+  SSH_CONNECT_CANCELLED_ERROR,
   type DesktopSshInstance,
   type DesktopSshPortForward,
   type DesktopSshPortForwardType,
@@ -1098,6 +1099,10 @@ export const RemoteInstancesPage: React.FC = () => {
     setSettingsDialogOpen(false);
   }, [setSettingsDialogOpen, t]);
 
+  const reportSshFailure = React.useCallback((key: I18nKey, description: string) => {
+    if (description !== SSH_CONNECT_CANCELLED_ERROR) toast.error(t(key), { description });
+  }, [t]);
+
   const currentHost = directHosts.find((host) => runtimeKeyForDesktopHost(host) === runtimeKey) ?? resolveCurrentDesktopHost(runtimeKey.startsWith('host:') ? [] : directHosts);
   const desktopWindows: DesktopWindows | undefined = showInstanceManagement ? {
     hosts: directHosts,
@@ -1118,13 +1123,13 @@ export const RemoteInstancesPage: React.FC = () => {
       sshStatuses: statusesById,
       sshStateText: (phase) => t(instanceStateLabelKey(instanceState(phase))),
     }, {
-      run: (work) => void work.catch((error) => toast.error(t('settings.remoteInstances.sidebar.toast.connectFailed'), { description: error instanceof Error ? error.message : String(error) })),
+      run: (work) => void work.catch((error) => reportSshFailure('settings.remoteInstances.sidebar.toast.connectFailed', error instanceof Error ? error.message : String(error))),
       connectSsh: (id) => connect(id),
       switchTo: (host, ssh) => (ssh ? openInstance(ssh.id) : activateDesktopHost(host.id).then(() => setSettingsDialogOpen(false))),
       openWindow: (host) => desktopOpenNewWindowForHost(host.id),
       setDefault: (hostId) => void setDefaultDirectHost(hostId),
       edit: (host, ssh) => (ssh ? setSelectedId(ssh.id) : beginEditDirectHost(host)),
-      toggleSsh: (id, connected) => void (connected ? disconnect(id) : connect(id)).catch((error) => toast.error(t(connected ? 'settings.remoteInstances.sidebar.toast.disconnectFailed' : 'settings.remoteInstances.sidebar.toast.connectFailed'), { description: error instanceof Error ? error.message : String(error) })),
+      toggleSsh: (id, connected) => void (connected ? disconnect(id) : connect(id)).catch((error) => reportSshFailure(connected ? 'settings.remoteInstances.sidebar.toast.disconnectFailed' : 'settings.remoteInstances.sidebar.toast.connectFailed', error instanceof Error ? error.message : String(error))),
       remove: async (host, ssh) => {
         if (ssh) await removeInstance(ssh.id);
         else await handleRemoveDirectHost(host.id);
@@ -1207,9 +1212,7 @@ export const RemoteInstancesPage: React.FC = () => {
         await connect(nextInstance.id);
         toast.success(t('settings.remoteInstances.sidebar.toast.retriedWithRandomPort'));
       } catch (error) {
-        toast.error(t('settings.remoteInstances.page.toast.connectFailed'), {
-          description: error instanceof Error ? error.message : String(error),
-        });
+        reportSshFailure('settings.remoteInstances.page.toast.connectFailed', error instanceof Error ? error.message : String(error));
       }
       return;
     }
@@ -1222,7 +1225,7 @@ export const RemoteInstancesPage: React.FC = () => {
       }
       remotePortRef.current?.scrollIntoView({ block: 'center' });
     }, 0);
-  }, [connect, selectedInstance, t, upsertInstance]);
+  }, [connect, reportSshFailure, selectedInstance, t, upsertInstance]);
 
   const readLogsForInstance = React.useCallback(async (id: string) => {
     const lines = await desktopSshLogs(id, 600);
@@ -1340,14 +1343,12 @@ export const RemoteInstancesPage: React.FC = () => {
             ? 'settings.remoteInstances.page.toast.disconnectFailed'
             : 'settings.remoteInstances.page.toast.cancelConnectionFailed')
           : 'settings.remoteInstances.page.toast.connectFailed';
-        toast.error(t(key), {
-          description: error instanceof Error ? error.message : String(error),
-        });
+        reportSshFailure(key, error instanceof Error ? error.message : String(error));
       })
       .finally(() => {
         setIsPrimaryActionPending(false);
       });
-  }, [canDisconnect, connectWithPortRecovery, disconnect, draft, isReady, t]);
+  }, [canDisconnect, connectWithPortRecovery, disconnect, draft, isReady, reportSshFailure, t]);
 
   const handleRetryAction = React.useCallback(() => {
     if (!draft) {
@@ -1365,14 +1366,12 @@ export const RemoteInstancesPage: React.FC = () => {
 
     void operation
       .catch((error) => {
-        toast.error(t('settings.remoteInstances.page.toast.retryFailed'), {
-          description: error instanceof Error ? error.message : String(error),
-        });
+        reportSshFailure('settings.remoteInstances.page.toast.retryFailed', error instanceof Error ? error.message : String(error));
       })
       .finally(() => {
         setIsRetryPending(false);
       });
-  }, [connectWithPortRecovery, disconnect, draft, isConnecting, isReconnecting, retry, t]);
+  }, [connectWithPortRecovery, disconnect, draft, isConnecting, isReconnecting, reportSshFailure, retry]);
 
   const retryButtonLabel = isConnecting
     ? t('settings.remoteInstances.page.actions.connecting')

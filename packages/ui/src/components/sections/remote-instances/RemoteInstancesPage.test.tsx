@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import type { DesktopHost, HostProbeResult } from '@/lib/desktopHosts';
+import { SSH_CONNECT_CANCELLED_ERROR, type DesktopSshInstance, type DesktopSshInstanceStatus } from '@/lib/desktopSsh';
 import type { Machine } from '@/lib/locations/nodes-api';
 
 const dom = new Window({ url: 'http://localhost/' });
@@ -15,8 +16,13 @@ Object.assign(globalThis, {
   getComputedStyle: dom.getComputedStyle.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
 });
 
+const failures: [string, string | undefined][] = [];
+let sshFailure = '';
+const failSsh = async () => { throw new Error(sshFailure); };
+interface SshMachines { instances: DesktopSshInstance[]; statusesById: Record<string, DesktopSshInstanceStatus> }
+const noSsh: SshMachines = { instances: [], statusesById: {} };
 const sshState = {
-  instances: [], statusesById: {}, importCandidates: [],
+  ...noSsh, importCandidates: [], connect: failSsh, disconnect: failSsh,
   load: async () => {}, loadImports: async () => {}, refreshStatuses: async () => {},
 };
 mock.module('@/stores/useDesktopSshStore', () => ({ useDesktopSshStore: (select: (state: unknown) => unknown) => select(sshState) }));
@@ -26,7 +32,7 @@ mock.module('@/stores/useUIStore', () => ({
   useUIStore: Object.assign((select: (state: unknown) => unknown) => select(uiState), { getState: () => uiState, subscribe: () => () => {} }),
 }));
 mock.module('@/hooks/useRuntimeAPIs', () => ({ useRuntimeAPIs: () => ({}) }));
-mock.module('@/components/ui', () => ({ toast: { error() {}, warning() {} } }));
+mock.module('@/components/ui', () => ({ toast: { error(title: string, options?: { description?: string }) { failures.push([title, options?.description]); }, warning() {} } }));
 
 const desktop = await import('@/lib/desktop');
 mock.module('@/lib/desktop', () => ({ ...desktop, isDesktopShell: () => true, isElectronShell: () => true }));
@@ -85,6 +91,8 @@ afterEach(async () => {
   globalThis.fetch = realFetch;
   Reflect.deleteProperty(window, '__OPENCHAMBER_LOCAL_ORIGIN__');
   switchRuntimeEndpoint({ apiBaseUrl: '' });
+  Object.assign(sshState, noSsh);
+  failures.length = 0;
 });
 
 const render = async () => {
@@ -217,3 +225,26 @@ test("on another computer's server lists each computer once, marks that server, 
   expect(rows()).toEqual(['Workshop', 'Root']);
   expect((await openMenu('Workshop')).at(-1)!.textContent).toBe('Remove from http://192.0.2.10:3000/studio');
 });
+
+const sshOutcomes: { phase: DesktopSshInstanceStatus['phase']; action: string; failure: string; reported: typeof failures }[] = [
+  { phase: 'idle', action: 'Connect', failure: SSH_CONNECT_CANCELLED_ERROR, reported: [] },
+  { phase: 'idle', action: 'Connect', failure: 'Host key verification failed', reported: [['Failed to connect the machine', 'Host key verification failed']] },
+  { phase: 'ready', action: 'Disconnect', failure: 'ssh did not exit', reported: [['Failed to disconnect the machine', 'ssh did not exit']] },
+];
+for (const { phase, action, failure, reported } of sshOutcomes) {
+  test(`${action} on an SSH machine that ends with "${failure}" ${reported.length ? 'reports the failure' : 'reports nothing'}`, async () => {
+    host = { id: 'ssh-1', label: 'SSH box', url: 'http://localhost:4321' };
+    sshState.instances = [{
+      id: 'ssh-1', sshCommand: 'ssh box', connectionTimeoutSec: 60,
+      remoteOpenchamber: { mode: 'managed', keepRunning: true, bindHost: '127.0.0.1', installMethod: 'auto', uploadBundleOverSsh: false },
+      localForward: { bindHost: '127.0.0.1' }, auth: {}, portForwards: [],
+    }];
+    sshState.statusesById = { 'ssh-1': { id: 'ssh-1', phase, startedByUs: false, retryAttempt: 0, requiresUserAction: false, updatedAtMs: 0 } };
+    sshFailure = failure;
+    await render();
+    const items = await openMenu('SSH box');
+    await act(async () => items.find((item) => item.textContent === action)!.click());
+
+    expect(failures).toEqual(reported);
+  });
+}

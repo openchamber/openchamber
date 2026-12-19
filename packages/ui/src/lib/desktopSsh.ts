@@ -412,10 +412,19 @@ export const openDesktopProjectInAppOverSsh = async (projectPath: string, appId:
   }
 };
 
+export const SSH_CONNECT_CANCELLED_ERROR = 'SSH connection cancelled';
+const WHOLE_CANCELLED_CONNECT_INVOKE_ERROR = new RegExp(`^Error invoking remote method '[^']+': SshConnectCancelled: ${SSH_CONNECT_CANCELLED_ERROR}$`);
+
 export const desktopSshConnect = async (id: string): Promise<void> => {
   const invoke = getInvoke();
   if (!invoke) return;
-  await invoke('desktop_ssh_connect', { id });
+  try {
+    await invoke('desktop_ssh_connect', { id });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (WHOLE_CANCELLED_CONNECT_INVOKE_ERROR.test(message)) throw new Error(SSH_CONNECT_CANCELLED_ERROR);
+    throw error;
+  }
 };
 
 export const desktopSshDisconnect = async (id: string): Promise<void> => {
