@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { signal, Text, untracked, View } from "nsh";
 
 import { isFullFolderPath } from "@/lib/guests/folders";
 import type { InstalledGuest } from "@/lib/guests/types";
@@ -57,14 +57,17 @@ function ExtensionFoldersField(props: FoldersFieldProps & Partial<HeldDraftProps
 
   return (
     <View testID={props.testID} class="flex-col gap-2">
-      {props.folders.length === 0 ? (
+      <If when={props.folders.length === 0}>
         <Text testID={part("everywhere")} class={SETTINGS_HELPER_CLASS}>{t("settings.extensions.folders.everywhere")}</Text>
-      ) : (
+      </If>
+      <If when={!(props.folders.length === 0)}>
         <View class="flex-col gap-1">
-          {props.folders.map((folder, index) => (
-            <View testID={part(`folder-${index}`)} class="min-w-0 flex-row items-center gap-1">
+          <Each of={props.folders} key={(folder) => folder}>{(item, index) => {
+            const folder = untracked(item);
+            return (
+            <View testID={part(`folder-${index()}`)} class="min-w-0 flex-row items-center gap-1">
               <Text
-                testID={part(`folder-${index}-path`)}
+                testID={part(`folder-${index()}-path`)}
                 style={LTR}
                 class="min-w-0 truncate whitespace-nowrap font-mono text-[12.5px] leading-[18px] text-foreground"
                 tooltip={rowTooltip(folder)}
@@ -72,7 +75,7 @@ function ExtensionFoldersField(props: FoldersFieldProps & Partial<HeldDraftProps
                 {shown(folder)}
               </Text>
               <Button
-                testID={part(`folder-${index}-remove`)}
+                testID={part(`folder-${index()}-remove`)}
                 variant="ghost"
                 size="icon"
                 class="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
@@ -83,9 +86,10 @@ function ExtensionFoldersField(props: FoldersFieldProps & Partial<HeldDraftProps
                 <Icon name="close" class="size-3.5" />
               </Button>
             </View>
-          ))}
+            );
+          }}</Each>
         </View>
-      )}
+      </If>
       <View class={cx(SETTINGS_CONTROL_CLUSTER_CLASS, "flex-row items-center gap-2")}>
         <View class="relative min-w-0 flex-1 flex-row items-center">
           <Input
@@ -98,7 +102,7 @@ function ExtensionFoldersField(props: FoldersFieldProps & Partial<HeldDraftProps
             class={cx("h-8 min-w-0 flex-1 rounded-md ps-3 font-mono", nativePaths() ? "pe-8" : "pe-3")}
             disabled={props.disabled}
           />
-          {nativePaths() ? (
+          <If when={nativePaths()}>
             <Button
               testID={part("browse")}
               variant="ghost"
@@ -110,7 +114,7 @@ function ExtensionFoldersField(props: FoldersFieldProps & Partial<HeldDraftProps
             >
               <Icon name="folder" class="h-4 w-4" />
             </Button>
-          ) : null}
+          </If>
         </View>
         <Button
           testID={part("add")}

@@ -34,7 +34,7 @@ export function ClassificationProvidersPageFixture() {
         titleLeading={<Text>‹</Text>}
         onOpenProvider={(provider) => probe(`provider:${provider}`)()}
         routing={routing()}
-        sourceName={(source) => (source === "zen-promo" ? "OpenCode Zen" : source)}
+        sourceNames={{ "zen-promo": "OpenCode Zen" }}
         openExternalUrl={(url) => probe(`url:${url}`)()}
       />
     </View>

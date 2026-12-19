@@ -63,6 +63,7 @@ export default defineConfig({
     rules: {
       "openchamber/nsh-platform-font": "error",
       "openchamber/nsh-scrollbar-thumb-id": "error",
+      "openchamber/nsh-stale-target": "error",
     },
   }, {
     files: ["packages/nsh/src/**/*.tsx", "packages/nsh/harness/**/*.tsx", "packages/nsh/tests/**/*.tsx"],

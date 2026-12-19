@@ -23,6 +23,12 @@ The desktop app is the NSH app on macOS, Windows and Linux: `useSettingsRuntimeC
 - **Address.** Open Settings is `?settings=<page>` in the browser, so a reload opens the same page and Back walks the pages (`app/web-settings-route.ts`). NSH adds a history entry of its own for the open window, so the first page is written into that entry. Writing it earlier, when the store opens, leaves an entry behind the window that reopens Settings on Back. The window opens one turn after the address is written: in the same turn the engine would write it into the window's entry. Settings opened from the address therefore sit above an entry React does not have, and a browser Back that closes them goes one entry further, to the page before the reload. The phone layout opens the page the address names and then drops it from the address, as React's does.
 - **A Settings chunk that does not load** closes Settings again and shows "Part of OpenChamber didn't load", as React does.
 
+## When a page is built again
+
+`SettingsView` builds a page once per opening: again only for another slug, another machine area or a change in the page's availability. `SettingsApp` hands over its props as one computed object, so `renderPage`, `renderSidebar` and `renderMachineTarget` are new functions after every shell change; the view calls them untracked. `mobile` and `showing` are `computed` for the same reason: every prop reports a change when any field of that object changes, and the page sits inside conditions on both. A page that rebuilt with them would lose what is typed in it, and would miss a one-time request it took on opening, such as "Set up access" opening Classification providers.
+
+The machine target takes the page as a function and builds it inside its providers, so the page reads the machine's credential lock (`MachineCredentialLock`); a page built before it would see the default, unlocked. It is built again for another runtime or directory, as React's key does, and not when the machine's status is read again.
+
 ## Not wired
 
 - Cmd+W close-tab target. packages/ui's `lib/closeTabTarget` ranks DOM areas and listens for `openchamber:close-tab`, which nothing in NSH dispatches; registering there would take away the window's own Mod+W binding, so `SettingsWindow` keeps that binding.

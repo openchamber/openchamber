@@ -1,5 +1,6 @@
 import { computed, resource, signal, Text, View } from "nsh";
 
+import { testClassifier as requestClassifierTest } from "@/lib/routing/routingApi";
 import type { ClassifierTestResult, CustomEndpointInput } from "@/lib/routing/routingApi";
 
 import { direction, t, type LayoutDirection } from "../lib/i18n";
@@ -74,12 +75,9 @@ export function ClassifierTestButton(props: ClassifierTestButtonProps) {
     if (disabled()) return;
     const custom = props.draft?.();
     if (custom === null) return;
-    const { directory, savedCustom, testClassifier } = props;
-    if (testClassifier) {
-      request.set((signal) => testClassifier(custom, directory, savedCustom, signal));
-    } else {
-      result.mutate({ kind: "done", result: { ok: false, reason: "unavailable" } });
-    }
+    const { directory, savedCustom } = props;
+    const testClassifier = props.testClassifier ?? requestClassifierTest;
+    request.set((signal) => testClassifier(custom, directory, savedCustom, signal));
   };
 
   return (

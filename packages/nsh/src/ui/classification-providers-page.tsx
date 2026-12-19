@@ -8,7 +8,9 @@ import { t, translate } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { Button } from "./button";
 import { ClassifierTestButton } from "./classifier-test-button";
+import type { ClassifierTestButtonProps } from "./classifier-test-button";
 import { CustomEndpointFields } from "./custom-endpoint-fields";
+import type { CustomEndpointFieldsProps } from "./custom-endpoint-fields";
 import { Input } from "./input/input";
 import { SettingsInlineLink } from "./jev-access-note";
 import { SettingsPageLayout } from "./settings-page-layout";
@@ -36,6 +38,8 @@ export type ClassificationRouting = Pick<
   clearToken: () => Promise<void>;
   setGeminiKey: (key: string) => Promise<void>;
   clearGeminiKey: () => Promise<void>;
+  setCustomEndpoint?: CustomEndpointFieldsProps["setCustomEndpoint"];
+  clearCustomEndpoint?: CustomEndpointFieldsProps["clearCustomEndpoint"];
 };
 
 export type ClassificationProvidersPageProps = {
@@ -44,7 +48,8 @@ export type ClassificationProvidersPageProps = {
   routing?: ClassificationRouting;
   hubLocked?: boolean;
   remoteTarget?: boolean;
-  sourceName?: (source: ClassifierSource | null) => string | null;
+  sourceNames?: ClassifierTestButtonProps["classifierSourceNames"];
+  directory?: string;
   openExternalUrl?: (url: string) => void;
   testID?: string;
 };
@@ -102,6 +107,7 @@ function KeyField(props: {
         <View class="w-full min-w-0 flex-row items-center gap-2">
           <Input
             testID={part(props.testID, "input")}
+            masked
             value={input()}
             onChange={(value) => input.set(value)}
             onSubmit={save}
@@ -118,7 +124,7 @@ function KeyField(props: {
             disabled={busy() || input().trim().length === 0}
             label={t("settings.routing.token.save")}
           />
-          {props.present ? (
+          <If when={props.present}>
             <Button
               testID={part(props.testID, "remove")}
               size="sm"
@@ -127,10 +133,10 @@ function KeyField(props: {
               disabled={busy()}
               label={t("settings.routing.token.remove")}
             />
-          ) : null}
+          </If>
         </View>
       </SettingsFieldRow>
-      {error() ? <Text testID={part(props.testID, "error")} class={SETTINGS_DESCRIPTION_CLASS}>{error()}</Text> : null}
+      <If when={error()}><Text testID={part(props.testID, "error")} class={SETTINGS_DESCRIPTION_CLASS}>{error()}</Text></If>
     </>
   );
 }
@@ -168,7 +174,7 @@ export function ClassificationProvidersPage(props: ClassificationProvidersPagePr
     }
     if (!classifier || classifier.selected === "off") return null;
     if (classifier.effective === null) return t("settings.classification.status.none");
-    const effectiveName = props.sourceName?.(classifier.effective) ?? null;
+    const effectiveName = classifier.effective === "off" ? null : props.sourceNames?.[classifier.effective] ?? null;
     return classifier.effective !== classifier.selected && effectiveName
       ? t("settings.classification.status.fallback", { provider: effectiveName })
       : null;
@@ -176,19 +182,17 @@ export function ClassificationProvidersPage(props: ClassificationProvidersPagePr
 
   const usable = (source: ClassifierSource) => routing()?.classifier?.sources.find((entry) => entry.id === source)?.usable === true;
 
+  const classifier = () => routing()?.classifier ?? null;
+  const ready = () => Boolean(routing()?.loaded && routing()?.available && classifier());
+  const editable = () => !locked();
+  const custom = () => routing()?.customEndpoint ?? null;
+
   const body = () => {
-    const current = routing();
-    if (!current) return null;
-    const classifier = current.classifier;
-    if (!current.loaded) return null;
-    if (!current.available || !classifier) {
-      return <Text testID={part(props.testID, "unavailable")} class={SETTINGS_DESCRIPTION_CLASS}>{t("settings.classification.unavailable")}</Text>;
-    }
-    const selected = classifier.selected;
+    const selected = () => classifier()?.selected;
     const option = (source: ClassifierSource, label: string, description: JSX.Element, disabled: boolean) => (
       <SettingsRadioOption
         testID={part(props.testID, `source-${source}`)}
-        selected={selected === source}
+        selected={selected() === source}
         disabled={disabled}
         onSelect={() => void pick(source)}
         label={label}
@@ -216,7 +220,7 @@ export function ClassificationProvidersPage(props: ClassificationProvidersPagePr
               {option("off", t("settings.classification.source.off.name"), t("settings.classification.source.off.description"), remoteLocked())}
               {locked() ? null : (
                 <>
-                  {usable("zen-promo") || selected === "zen-promo"
+                  {usable("zen-promo") || selected() === "zen-promo"
                     ? option(
                       "zen-promo",
                       t("settings.classification.source.zenPromo.name"),
@@ -253,49 +257,61 @@ export function ClassificationProvidersPage(props: ClassificationProvidersPagePr
                   {option(
                     "typesafe",
                     t("settings.classification.source.typesafe.name"),
-                    current.tokenPresent ? t("settings.classification.source.typesafe.description") : t("settings.classification.source.typesafe.missing"),
-                    !current.tokenPresent,
+                    routing()?.tokenPresent ? t("settings.classification.source.typesafe.description") : t("settings.classification.source.typesafe.missing"),
+                    !routing()?.tokenPresent,
                   )}
                 </>
               )}
-              {!locked() || current.customEndpoint?.pinned
+              {!locked() || custom()?.pinned
                 ? option(
                   "custom",
                   t("settings.classification.source.custom.name"),
-                  current.customEndpoint && usable("custom")
-                    ? t("settings.classification.source.custom.description", { url: current.customEndpoint.url })
+                  custom() && usable("custom")
+                    ? t("settings.classification.source.custom.description", { url: custom()?.url ?? "" })
                     : t("settings.classification.source.custom.missing"),
                   !usable("custom") || remoteLocked(),
                 )
                 : null}
             </SettingsRadioGroup>
 
-            {locked() ? null : (
+            <If when={editable()}>
               <KeyField
                 testID={part(props.testID, "token")}
                 label={t("settings.routing.token.label")}
                 info={t("settings.routing.token.info")}
-                present={current.tokenPresent}
-                save={current.setToken}
-                clear={current.clearToken}
+                present={routing()?.tokenPresent ?? false}
+                save={async (token) => routing()?.setToken(token)}
+                clear={async () => routing()?.clearToken()}
               />
-            )}
-            {locked() ? null : (
               <KeyField
                 testID={part(props.testID, "gemini")}
                 label={t("settings.classification.gemini.key.label")}
                 info={t("settings.classification.gemini.key.info")}
-                present={current.geminiKeyPresent}
-                save={current.setGeminiKey}
-                clear={current.clearGeminiKey}
+                present={routing()?.geminiKeyPresent ?? false}
+                save={async (key) => routing()?.setGeminiKey(key)}
+                clear={async () => routing()?.clearGeminiKey()}
               />
-            )}
+            </If>
             <SettingsFieldRow label={null}>
-              <ClassifierTestButton disabled={remoteLocked() || classifier.effective === null} />
+              <ClassifierTestButton
+                testID={part(props.testID, "test")}
+                disabled={remoteLocked() || (classifier()?.effective ?? null) === null}
+                directory={props.directory}
+                classifierSourceNames={props.sourceNames}
+              />
             </SettingsFieldRow>
           </View>
         </SettingsSection>
-        {!locked() || current.customEndpoint?.pinned ? <CustomEndpointFields /> : null}
+        <If when={editable() || custom()?.pinned}>
+          <CustomEndpointFields
+            testID={part(props.testID, "custom")}
+            customEndpoint={custom()}
+            setCustomEndpoint={async (endpoint) => routing()?.setCustomEndpoint?.(endpoint)}
+            clearCustomEndpoint={async () => routing()?.clearCustomEndpoint?.()}
+            directory={props.directory}
+            classifierSourceNames={props.sourceNames}
+          />
+        </If>
       </>
     );
   };
@@ -318,7 +334,10 @@ export function ClassificationProvidersPage(props: ClassificationProvidersPagePr
         const loadError = routing()?.loadError;
         return loadError ? <Text testID={part(props.testID, "load-error")} class={SETTINGS_DESCRIPTION_CLASS}>{t("settings.routing.loadError", { error: loadError })}</Text> : null;
       }}
-      {body}
+      <If when={routing()?.loaded && !ready()}>
+        <Text testID={part(props.testID, "unavailable")} class={SETTINGS_DESCRIPTION_CLASS}>{t("settings.classification.unavailable")}</Text>
+      </If>
+      <If when={ready()}>{body()}</If>
     </SettingsPageLayout>
   );
 }

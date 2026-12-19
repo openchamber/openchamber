@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, View } from "nsh";
 import { isGuestApproved } from "@openchamber/sdk";
 
 import { resolveGuestIconName } from "@/lib/guests/icon";
@@ -18,6 +18,7 @@ import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { IntegrationCatalogCard } from "./integration-catalog-card";
 import { NotificationChannelCard } from "./notification-channel-card";
+import type { NotificationChannelCardProps } from "./notification-channel-card";
 import { SettingsSection, SettingsStackedField } from "./settings-section";
 import { toast } from "./toast";
 import { TrackerSettings } from "./tracker-settings";
@@ -92,7 +93,7 @@ export function GuestIntegrationCard(props: GuestIntegrationCardProps) {
   const ownerRuntimeKey = host().runtimeKey?.() ?? "";
   let mounted = true;
   const isCurrent = () => mounted && (host().runtimeKey?.() ?? "") === ownerRuntimeKey;
-  const status = () => oauth().status(props.guest.id);
+  const status = computed(() => oauth().status(props.guest.id));
 
   const stopWaiting = () => {
     if (pollTimer !== null) {
@@ -281,92 +282,88 @@ export function GuestIntegrationCard(props: GuestIntegrationCardProps) {
     copiedTimer = setTimeout(() => copied.set(false), 1500);
   };
 
-  return () => {
-    const current = integration();
-    if (!current) return null;
-    const auth = current.auth;
-    const account = status()?.connection.account.trim() || "";
-    const waiting = isWaiting();
-    const isConnected = connected();
-    const statusLabel = waiting
-      ? t("settings.integrations.guests.status.waiting")
-      : isConnected
-        ? (account || t("settings.integrations.guests.status.connected"))
-        : t("settings.integrations.guests.status.notConnected");
-    const statusTone = waiting ? "warning" : isConnected ? "success" : "neutral";
-    const busy = isBusy();
-    const redirectUri = status()?.redirectUri ?? "";
+  const auth = () => integration()?.auth;
+  const usernameLabel = () => integration()?.token?.usernameLabel ?? t("settings.integrations.guests.field.username");
+  const redirectUri = () => status()?.redirectUri ?? "";
+  const statusLabel = () => {
+    if (isWaiting()) return t("settings.integrations.guests.status.waiting");
+    if (!connected()) return t("settings.integrations.guests.status.notConnected");
+    return status()?.connection.account.trim() || t("settings.integrations.guests.status.connected");
+  };
 
-    return (
+  return (
+    <If when={integration()}>
       <IntegrationCatalogCard
         testID={props.testID}
         logo={<GuestIcon icon={resolveGuestIconName(props.guest.icon)} iconSrc={host().iconSrcOf?.(props.guest)} class="size-5 text-foreground" />}
-        name={current.name}
-        description={current.description}
-        status={statusLabel}
-        statusTone={statusTone}
-        open={waiting || open()}
+        name={name()}
+        description={integration()?.description ?? ""}
+        status={statusLabel()}
+        statusTone={isWaiting() ? "warning" : connected() ? "success" : "neutral"}
+        open={isWaiting() || open()}
         onOpenChange={(nextOpen: boolean) => open.set(isWaiting() ? true : nextOpen)}
       >
         <View testID={part("fields")} class="flex-col gap-3">
-          {auth === "oauth" ? (
+          <If when={auth() === "oauth"}>
             <View class="flex-col gap-3">
               <SettingsStackedField label={t("settings.integrations.guests.field.clientId")} controlClass={FIELD_CONTROL}>
-                <Input testID={part("client-id")} label={t("settings.integrations.guests.field.clientId")} value={clientId()} onChange={clientId.set} class={FIELD_INPUT} disabled={busy} />
+                <Input testID={part("client-id")} label={t("settings.integrations.guests.field.clientId")} value={clientId()} onChange={clientId.set} class={FIELD_INPUT} disabled={isBusy()} />
               </SettingsStackedField>
               <SettingsStackedField label={t("settings.integrations.guests.field.clientSecret")} controlClass={FIELD_CONTROL}>
-                <Input testID={part("client-secret")} label={t("settings.integrations.guests.field.clientSecret")} value={clientSecret()} onChange={clientSecret.set} class={FIELD_INPUT} disabled={busy} />
+                <Input testID={part("client-secret")} label={t("settings.integrations.guests.field.clientSecret")} masked value={clientSecret()} onChange={clientSecret.set} class={FIELD_INPUT} disabled={isBusy()} />
               </SettingsStackedField>
             </View>
-          ) : null}
-          {needsUsername() ? (
-            <SettingsStackedField label={current.token?.usernameLabel ?? t("settings.integrations.guests.field.username")} controlClass={FIELD_CONTROL}>
-              <Input testID={part("username")} label={current.token?.usernameLabel ?? t("settings.integrations.guests.field.username")} value={username()} onChange={username.set} class={FIELD_INPUT} disabled={busy} />
+          </If>
+          <If when={needsUsername()}>
+            <SettingsStackedField label={usernameLabel()} controlClass={FIELD_CONTROL}>
+              <Input testID={part("username")} label={usernameLabel()} value={username()} onChange={username.set} class={FIELD_INPUT} disabled={isBusy()} />
             </SettingsStackedField>
-          ) : null}
-          {auth === "token" ? (
+          </If>
+          <If when={auth() === "token"}>
             <SettingsStackedField label={t("settings.integrations.guests.field.token")} info={t("settings.integrations.guests.field.token.info")} controlClass={FIELD_CONTROL}>
-              <Input testID={part("token")} label={t("settings.integrations.guests.field.token")} value={token()} onChange={token.set} class={FIELD_INPUT} disabled={busy} />
+              <Input testID={part("token")} label={t("settings.integrations.guests.field.token")} masked value={token()} onChange={token.set} class={FIELD_INPUT} disabled={isBusy()} />
             </SettingsStackedField>
-          ) : null}
-          {(current.settings ?? []).map((field) => (
-            <SettingsStackedField label={field.label} controlClass={FIELD_CONTROL}>
+          </If>
+          <Each of={integration()?.settings ?? []} key={(field) => field.id}>{(field) => (
+            <SettingsStackedField label={field().label} controlClass={FIELD_CONTROL}>
               <Input
-                testID={part(`setting-${field.id}`)}
-                label={field.label}
-                placeholder={field.secret && status()?.secretsSet.includes(field.id) ? t("settings.integrations.guest.secret.saved") : undefined}
-                value={settings()[field.id] ?? ""}
-                onChange={(value: string) => settings.set({ ...settings(), [field.id]: value })}
+                testID={part(`setting-${field().id}`)}
+                label={field().label}
+                masked={field().secret === true}
+                placeholder={field().secret && status()?.secretsSet.includes(field().id) ? t("settings.integrations.guest.secret.saved") : undefined}
+                value={settings()[field().id] ?? ""}
+                onChange={(value: string) => settings.set({ ...settings(), [field().id]: value })}
                 onBlur={() => void saveDeclaredSettings()}
                 class={FIELD_INPUT}
-                disabled={busy}
+                disabled={isBusy()}
               />
             </SettingsStackedField>
-          ))}
-          {auth === "oauth" ? (
+          )}</Each>
+          <If when={auth() === "oauth"}>
             <SettingsStackedField label={t("settings.integrations.guests.field.redirectUri")} info={t("settings.integrations.guests.field.redirectUri.info")} controlClass={FIELD_CONTROL}>
-              <Input testID={part("redirect")} label={t("settings.integrations.guests.field.redirectUri")} value={redirectUri} class={FIELD_INPUT} />
-              <Button testID={part("copy-redirect")} size="sm" variant="outline" disabled={!redirectUri} onPress={() => void copyRedirect()}>
+              <Input testID={part("redirect")} label={t("settings.integrations.guests.field.redirectUri")} value={redirectUri()} class={FIELD_INPUT} />
+              <Button testID={part("copy-redirect")} size="sm" variant="outline" disabled={!redirectUri()} onPress={() => void copyRedirect()}>
                 <Text>{copied() ? t("settings.integrations.guests.actions.copied") : t("settings.integrations.guests.actions.copyRedirect")}</Text>
               </Button>
             </SettingsStackedField>
-          ) : null}
+          </If>
           <View class="flex-row flex-wrap items-center gap-2">
-            {isConnected ? (
-              <Button testID={part("disconnect")} size="sm" variant="destructive" disabled={busy} onPress={() => void disconnect()}>
+            <If when={connected()}>
+              <Button testID={part("disconnect")} size="sm" variant="destructive" disabled={isBusy()} onPress={() => void disconnect()}>
                 <Text>{t("settings.integrations.guests.actions.disconnect")}</Text>
               </Button>
-            ) : (
-              <Button testID={part("connect")} size="sm" disabled={busy || waiting} onPress={() => void startConnect()}>
-                {busy ? <Icon name="loader-4" class="size-3.5 animate-spin" /> : null}
+            </If>
+            <If when={!connected()}>
+              <Button testID={part("connect")} size="sm" disabled={isBusy() || isWaiting()} onPress={() => void startConnect()}>
+                <If when={isBusy()}><Icon name="loader-4" class="size-3.5 animate-spin" /></If>
                 <Text>{t("settings.integrations.guests.actions.connect")}</Text>
               </Button>
-            )}
+            </If>
           </View>
         </View>
       </IntegrationCatalogCard>
-    );
-  };
+    </If>
+  );
 }
 
 export type GuestIntegrationsSectionProps = {
@@ -377,6 +374,7 @@ export type GuestIntegrationsSectionProps = {
   loadNotificationChannels?: () => Promise<NotificationChannel[] | null>;
   trackerSettings?: (descriptor: TrackerDescriptor) => Omit<TrackerSettingsProps, "descriptor" | "extension" | "testID">;
   trackerDescriptors?: () => readonly TrackerDescriptor[];
+  channelActions?: Pick<NotificationChannelCardProps, "connectNotificationChannel" | "disconnectNotificationChannel" | "authenticatedAsset">;
   testID?: string;
 };
 
@@ -411,18 +409,15 @@ export function GuestIntegrationsSection(props: GuestIntegrationsSectionProps) {
 
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
-  return () => {
-    if (props.isVSCodeRuntime) return null;
-    const all = guests();
-    const extensionTrackers = (props.trackerDescriptors?.() ?? []).flatMap((descriptor) => {
-      const guest = extensionTrackerGuest(descriptor, all);
-      return guest?.tracker ? [{ descriptor, extension: { guest, tracker: guest.tracker } }] : [];
-    });
-    const cards = all.filter((guest) => guest.source !== "bundled" && guest.integration && guest.enabled !== false && isGuestApproved(guest.capabilities));
-    const channelList = channels();
-    if (cards.length === 0 && channelList.length === 0 && extensionTrackers.length === 0) return null;
+  const extensionTrackers = computed(() => (props.trackerDescriptors?.() ?? []).flatMap((descriptor) => {
+    const guest = extensionTrackerGuest(descriptor, guests());
+    return guest?.tracker ? [{ descriptor, extension: { guest, tracker: guest.tracker } }] : [];
+  }));
+  const cards = computed(() => guests().filter((guest) =>
+    guest.source !== "bundled" && guest.integration && guest.enabled !== false && isGuestApproved(guest.capabilities)));
 
-    return (
+  return (
+    <If when={!props.isVSCodeRuntime && (cards().length > 0 || channels().length > 0 || extensionTrackers().length > 0)}>
       <SettingsSection
         testID={props.testID}
         title={t("settings.integrations.guests.title")}
@@ -430,20 +425,28 @@ export function GuestIntegrationsSection(props: GuestIntegrationsSectionProps) {
         settingsItem="integrations.guests"
         contentClass="gap-3"
       >
-        {cards.map((guest) => (
-          <GuestIntegrationCard testID={part(guest.id)} guest={guest} oauth={props.oauth} host={props.host} />
-        ))}
-        {channelList.map((channel) => (
+        <Each of={cards()} key={(guest) => `${runtimeKey()}:${guest.id}`}>{(guest) => (
+          <GuestIntegrationCard testID={part(guest().id)} guest={guest()} oauth={props.oauth} host={props.host} />
+        )}</Each>
+        <Each of={channels()} key={(channel) => `${runtimeKey()}:${channel.providerId}`}>{(channel) => (
           <NotificationChannelCard
-            channel={channel}
-            guest={all.find((guest) => guest.id === channel.guestId) ?? null}
+            {...props.channelActions}
+            testID={part(`channel-${channel().providerId}`)}
+            channel={channel()}
+            guest={guests().find((guest) => guest.id === channel().guestId) ?? null}
             onChanged={refreshChannels}
           />
-        ))}
-        {extensionTrackers.map(({ descriptor, extension }) => (
-          <TrackerSettings {...props.trackerSettings?.(descriptor)} descriptor={descriptor} extension={extension} />
-        ))}
+        )}</Each>
+        <Each of={extensionTrackers()} key={(entry) => `${runtimeKey()}:${entry.descriptor.id}`}>{(entry) => (
+          <TrackerSettings
+            {...props.trackerSettings?.(entry().descriptor)}
+            testID={part(`tracker-${entry().descriptor.id}`)}
+            extensionIconSrc={props.host?.iconSrcOf?.(entry().extension.guest)}
+            descriptor={entry().descriptor}
+            extension={entry().extension}
+          />
+        )}</Each>
       </SettingsSection>
-    );
-  };
+    </If>
+  );
 }

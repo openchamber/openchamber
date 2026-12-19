@@ -300,6 +300,7 @@ thread_local! {
     static SESSION_EVENTS: RefCell<Log> = RefCell::default();
     static EVENT_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static FILE_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
+    static CATALOG_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
     static FIRST_ROOT_PAGE: RefCell<Option<RootPreview>> = const { RefCell::new(None) };
 }
 
@@ -426,6 +427,15 @@ impl Workspace {
             *next
         });
         Stop::new(move || FILE_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+    }
+
+    pub fn subscribe_catalog_events(#[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
+        let id = CATALOG_LISTENERS.with_borrow_mut(|(next, listeners)| {
+            *next += 1;
+            listeners.push((*next, listener));
+            *next
+        });
+        Stop::new(move || CATALOG_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
     }
 
     /// The sessions among `ids` that are known children, as `id` and `parent` pairs.
@@ -1034,6 +1044,7 @@ pub(super) struct SessionEvents {
     changes: Vec<SessionEvent>,
     notices: Vec<SessionEventNotice>,
     files: Vec<SessionEventNotice>,
+    catalogs: Vec<SessionEventNotice>,
 }
 
 impl SessionEvents {
@@ -1043,6 +1054,10 @@ impl SessionEvents {
         }
         if asks_the_user(ty) {
             self.notices.push(notice(ty, data));
+        }
+        if catalog_event(ty) {
+            self.catalogs.push(SessionEventNotice { kind: ty.to_owned(), data: data.to_string(), parent_id: None });
+            return;
         }
         if !ty.starts_with("session.") {
             return;
@@ -1082,6 +1097,13 @@ impl SessionEvents {
             FILE_LISTENERS.with_borrow(|(_, listeners)| {
                 for (_, listener) in listeners {
                     listener.post(self.files.clone());
+                }
+            });
+        }
+        if !self.catalogs.is_empty() {
+            CATALOG_LISTENERS.with_borrow(|(_, listeners)| {
+                for (_, listener) in listeners {
+                    listener.post(self.catalogs.clone());
                 }
             });
         }
@@ -1143,6 +1165,15 @@ fn without_output(data: &Value) -> Value {
         *output = Value::String(String::new());
     }
     data
+}
+
+fn catalog_event(ty: &str) -> bool {
+    matches!(
+        ty,
+        "mcp.status.changed" | "config.updated" | "agent.updated" | "command.updated" | "skill.updated"
+            | "plugin.updated" | "credential.updated" | "credential.switched" | "provider.updated" | "model.updated"
+            | "websearch.updated" | "integration.updated"
+    )
 }
 
 /// The events the shared session stores act on.

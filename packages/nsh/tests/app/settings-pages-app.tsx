@@ -12,6 +12,9 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { SETTINGS_PAGES } from "../../src/app/settings-pages";
 import { createGitIdentities } from "../../src/app/settings-pages/git-identities";
+import { bridgeI18n } from "../../src/state/i18n-bridge";
+
+bridgeI18n();
 
 const DIRECTORY = "/work/app";
 const RECORD_KEY = "settings-pages.record";

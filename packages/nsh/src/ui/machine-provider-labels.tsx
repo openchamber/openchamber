@@ -1,4 +1,6 @@
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, signal, Text, untracked, View } from "nsh";
+
+import { runtimeFetch } from "@/lib/runtime-fetch";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
@@ -29,6 +31,8 @@ export type MachineProviderLabelsProps = {
 
 type AddedRow = { row: string; id: string; name: string };
 
+const NO_FIELDS: Fields = {};
+
 let rowCounter = 0;
 const nextRowKey = () => `row-${++rowCounter}`;
 
@@ -43,8 +47,7 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
   const failed = signal(false);
   const controller = new AbortController();
   cleanup(() => controller.abort());
-  const fetcher = props.runtimeFetch
-    ?? ((path: string, init: RuntimeFetchInit) => fetch(path, { signal: init.signal, method: init.method, headers: init.headers, body: init.body, cache: init.cache }));
+  const fetcher = props.runtimeFetch ?? runtimeFetch;
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
   void fetcher(`/api/provider/${encodeURIComponent(props.providerId)}/labels/machine`, { directory: props.directory, signal: controller.signal, cache: "no-store" })
@@ -145,15 +148,15 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
 
   return (
     <SettingsSection title={t("settings.providers.page.custom.editTitle")}>
-      {draft()?.supportsEndpoint ? (
-        <MachineProviderEndpoint directory={props.directory} providerId={props.providerId} version={draft()?.version ?? ""} onSaved={props.onSaved} />
-      ) : null}
+      <If when={draft()?.supportsEndpoint}>
+        <MachineProviderEndpoint testID={part("endpoint")} directory={props.directory} providerId={props.providerId} version={draft()?.version ?? ""} onSaved={props.onSaved} />
+      </If>
       <View testID={props.testID} class="gap-3">
-        {draft() ? (
+        <If when={draft()}>
           <>
-            {draft()?.path ? (
+            <If when={draft()?.path}>
               <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.providers.page.configuredIn", { sources: draft()?.path ?? "" })}</Text>
-            ) : null}
+            </If>
             <SettingsStackedField label={t("settings.providers.page.custom.field.name.label")}>
               <Input
                 testID={part("name")}
@@ -167,37 +170,40 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
                 }}
               />
             </SettingsStackedField>
-            {draft()?.supportsHeader ? (
+            <If when={draft()?.supportsHeader}>
               <>
                 <SettingsStackedField label={t("settings.providers.page.custom.headers.keyLabel")}>
                   <Input testID={part("header-name")} label={t("settings.providers.page.custom.headers.keyLabel")} value={headerName()} disabled={busy()} onChange={(value) => headerName.set(value)} />
                 </SettingsStackedField>
                 <SettingsStackedField label={t("settings.providers.page.custom.headers.valueLabel")}>
-                  <Input testID={part("header-value")} label={t("settings.providers.page.custom.headers.valueLabel")} value={headerValue()} disabled={busy()} onChange={(value) => headerValue.set(value)} />
+                  <Input testID={part("header-value")} masked label={t("settings.providers.page.custom.headers.valueLabel")} value={headerValue()} disabled={busy()} onChange={(value) => headerValue.set(value)} />
                 </SettingsStackedField>
               </>
-            ) : null}
-            {draft()?.models.map(({ id, name, removable }) => (
+            </If>
+            <Each of={draft()?.models ?? []} key={(model) => model.id}>{(model) => {
+              const id = untracked(model).id;
+              const locked = () => busy() || removed().has(id) || draft()?.writable === false;
+              return (
               <SettingsStackedField label={id}>
-                <Input testID={part(`model-${id}`)} disabled={busy() || removed().has(id)} label={id} value={name} onChange={(value) => setModelName(id, value)} />
-                {draft()?.limits
-                  ? (["context", "output"] as const).map((field) => {
-                    const text = t(field === "context" ? "settings.providers.page.custom.models.contextWindow" : "settings.providers.page.custom.models.maxOutputTokens");
-                    const saved = draft()?.limits?.[id]?.[field];
+                <Input testID={part(`model-${id}`)} disabled={busy() || removed().has(id)} label={id} value={model().name} onChange={(value) => setModelName(id, value)} />
+                <If when={draft()?.limits}>
+                  {(["context", "output"] as const).map((field) => {
+                    const text = () => t(field === "context" ? "settings.providers.page.custom.models.contextWindow" : "settings.providers.page.custom.models.maxOutputTokens");
+                    const saved = () => draft()?.limits?.[id]?.[field];
                     return (
-                      <SettingsStackedField label={text}>
+                      <SettingsStackedField label={text()}>
                         <Input
                           testID={part(`model-${id}-${field}`)}
-                          label={`${id}: ${text}`}
-                          disabled={busy() || removed().has(id) || draft()?.writable === false}
-                          value={saved === undefined ? "" : String(saved)}
+                          label={`${id}: ${text()}`}
+                          disabled={locked()}
+                          value={String(saved() ?? "")}
                           onChange={(value) => setLimit(id, field, value)}
                         />
                       </SettingsStackedField>
                     );
-                  })
-                  : null}
-                {removable ? (
+                  })}
+                </If>
+                <If when={model().removable}>
                   <Button
                     testID={part(`model-${id}-remove`)}
                     size="xs"
@@ -206,29 +212,29 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
                     onPress={() => toggleRemoved(id)}
                     label={t(removed().has(id) ? "projectEditDialog.actions.undoRemove" : "settings.providers.page.custom.models.remove")}
                   />
-                ) : null}
-                {(() => {
-                  const fields = draft()?.metadata?.[id];
-                  return fields ? (
-                    <View class={busy() || removed().has(id) || draft()?.writable === false ? "pointer-events-none opacity-50" : ""}>
-                      <MachineModelFields value={fields} onChange={(value: Fields) => setMetadata(id, value)} />
-                    </View>
-                  ) : null;
-                })()}
+                </If>
+                <If when={draft()?.metadata?.[id]}>
+                  <View class={locked() ? "pointer-events-none opacity-50" : ""}>
+                    <MachineModelFields testID={part(`model-${id}-fields`)} value={draft()?.metadata?.[id] ?? NO_FIELDS} onChange={(value: Fields) => setMetadata(id, value)} />
+                  </View>
+                </If>
               </SettingsStackedField>
-            ))}
-            {added().map((item) => (
+              );
+            }}</Each>
+            <Each of={added()} key={(row) => row.row}>{(item) => {
+              const row = untracked(item).row;
+              return (
               <View class="gap-2">
                 {(["id", "name"] as const).map((field) => {
-                  const text = t(field === "id" ? "settings.providers.page.custom.models.idLabel" : "settings.providers.page.custom.models.nameLabel");
+                  const text = () => t(field === "id" ? "settings.providers.page.custom.models.idLabel" : "settings.providers.page.custom.models.nameLabel");
                   return (
-                    <SettingsStackedField label={text}>
+                    <SettingsStackedField label={text()}>
                       <Input
-                        testID={part(`added-${item.row}-${field}`)}
+                        testID={part(`added-${row}-${field}`)}
                         disabled={busy()}
-                        label={text}
-                        value={item[field]}
-                        onChange={(value) => added.set(added().map((row) => (row.row === item.row ? { ...row, [field]: value } : row)))}
+                        label={text()}
+                        value={item()[field]}
+                        onChange={(value) => added.set(added().map((entry) => (entry.row === row ? { ...entry, [field]: value } : entry)))}
                       />
                     </SettingsStackedField>
                   );
@@ -237,11 +243,12 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
                   size="xs"
                   variant="ghost"
                   disabled={busy()}
-                  onPress={() => added.set(added().filter((row) => row.row !== item.row))}
+                  onPress={() => added.set(added().filter((entry) => entry.row !== row))}
                   label={t("settings.providers.page.custom.models.remove")}
                 />
               </View>
-            ))}
+              );
+            }}</Each>
             <Button
               testID={part("add-model")}
               size="xs"
@@ -251,12 +258,12 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
               label={t("settings.providers.page.custom.models.add")}
             />
           </>
-        ) : null}
-        {failed() ? (
+        </If>
+        <If when={failed()}>
           <Text testID={part("failed")} accessibilityLiveRegion="assertive" class="text-[16px] leading-[24px]">
             {t(draft() ? "settings.providers.page.toast.customProviderSaveFailed" : "settings.providers.page.toast.providerSourcesLoadFailed")}
           </Text>
-        ) : null}
+        </If>
         <View class="flex-row gap-2">
           <Button testID={part("save")} disabled={!canSave()} size="xs" onPress={() => void save()} label={t("settings.providers.page.custom.actions.save")} />
           <Button testID={part("cancel")} disabled={busy()} variant="outline" size="xs" onPress={props.onCancel} label={t("settings.common.actions.cancel")} />

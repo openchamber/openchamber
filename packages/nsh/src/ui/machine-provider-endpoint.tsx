@@ -2,6 +2,9 @@ import { batch, Canvas, cleanup, signal, Text, token, View } from "nsh";
 import type { InputRef } from "nsh";
 import { Input } from "nsh/base";
 
+import { z } from "zod";
+
+import { runtimeFetch } from "@/lib/runtime-fetch";
 import { generateUuid } from "@/lib/uuid";
 
 import { t } from "../lib/i18n";
@@ -40,6 +43,20 @@ export type MachineProviderEndpointProps = {
   saving?: boolean;
   testID?: string;
 };
+
+const refusal = z.object({ code: z.string() });
+
+async function saveOnMachine({ directory, ...request }: MachineProviderEndpointRequest, abort: AbortSignal): Promise<MachineProviderEndpointResult> {
+  const response = await runtimeFetch("/api/provider/edit-connection/machine", {
+    directory,
+    method: "POST",
+    signal: abort,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  if (response.ok) return { ok: true };
+  return { ok: false, code: refusal.safeParse(await response.json()).data?.code ?? "failed" };
+}
 
 function EndpointField(props: {
   testID?: string;
@@ -125,11 +142,12 @@ export function MachineProviderEndpoint(props: MachineProviderEndpointProps) {
       copyInput?.focus();
       return;
     }
+    const { providerId } = props;
     pending.set(true);
     try {
-      const response = await props.saveEndpoint?.({
+      const response = await (props.saveEndpoint ?? saveOnMachine)({
         directory: props.directory,
-        providerID: props.providerId,
+        providerID: providerId,
         version: props.version,
         attempt,
         baseURL: url(),
@@ -137,13 +155,13 @@ export function MachineProviderEndpoint(props: MachineProviderEndpointProps) {
         copyID: copyId() || undefined,
       }, signal);
       if (signal.aborted) return;
-      if (response?.ok) {
+      if (response.ok) {
         props.onSaved();
         return;
       }
       batch(() => {
-        result.set(response?.code ?? "failed");
-        if (response?.code === "conflict") copyId.set(`${props.providerId}-new`);
+        result.set(response.code);
+        if (response.code === "conflict") copyId.set(`${providerId}-new`);
       });
     } catch {
       if (!signal.aborted) result.set("failed");
@@ -182,7 +200,7 @@ export function MachineProviderEndpoint(props: MachineProviderEndpointProps) {
         />
         <Text class="min-w-0">{summary()}</Text>
       </View>
-      {open() ? (
+      <If when={open()}>
         <View testID={id("form")} class="gap-3">
           <Text testID={id("warning")}>{t("settings.providers.endpoint.warning")}</Text>
           <EndpointField
@@ -205,7 +223,7 @@ export function MachineProviderEndpoint(props: MachineProviderEndpointProps) {
             onChange={key.set}
             onSubmit={submit}
           />
-          {copying() ? (
+          <If when={copying()}>
             <>
               <Text testID={id("conflict")}>{t("settings.providers.endpoint.conflict")}</Text>
               <EndpointField
@@ -218,10 +236,10 @@ export function MachineProviderEndpoint(props: MachineProviderEndpointProps) {
                 onSubmit={submit}
               />
             </>
-          ) : null}
-          {result() && result() !== "conflict" ? (
+          </If>
+          <If when={result() && result() !== "conflict"}>
             <Text testID={id("alert")} role="alert" accessibilityLiveRegion="assertive">{alert()}</Text>
-          ) : null}
+          </If>
           <Button
             testID={id("submit")}
             class={`self-start ${FOCUS_FILL}`}
@@ -231,7 +249,7 @@ export function MachineProviderEndpoint(props: MachineProviderEndpointProps) {
             label={t(copyId() ? "settings.providers.endpoint.copy" : "settings.providers.endpoint.replace")}
           />
         </View>
-      ) : null}
+      </If>
     </View>
   );
 }

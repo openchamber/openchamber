@@ -15,6 +15,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { status } from "../sources/desktop-data";
 import { select } from "../state/bind";
+import { subscribeCatalogEvents } from "./catalog-events";
 import { initializeWithRetries } from "./connection/startup-initialization";
 
 function activateColdProjectCatalog(): void {
@@ -58,6 +59,7 @@ let booted = false;
 export function bootLikeReact(): void {
   activateColdProjectCatalog();
   if (!booted || !useConfigStore.getState().isInitialized) void initializeWithRetries();
+  subscribeCatalogEvents();
   if (booted) return;
   booted = true;
   void useEnterprisePolicyStore.getState().load();

@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { host, View } from "nsh";
 
 import { useGuestsStore } from "@/lib/guests/store";
 import { getRuntimeKey } from "@/lib/runtime-switch";
@@ -9,6 +9,11 @@ import { probe } from "../probe";
 
 const never = <T,>() => new Promise<T>(() => {});
 
+const pickedZip = (name: string) => {
+  const file = new File(["zip bytes"], name, { type: "application/zip" });
+  return { name, size: file.size, type: file.type, file, status: "read" as const };
+};
+
 const services = (id: string): ExtensionsPageProps => ({
   loadGuestCatalog: async () => probe(`${id}:load`)(),
   guestInstall: {
@@ -18,6 +23,14 @@ const services = (id: string): ExtensionsPageProps => ({
     },
     setGuestEnabled: async (guestId, enabled) => {
       probe(`${id}:enabled:${guestId}:${enabled}`)();
+      return true;
+    },
+    uploadGuestZip: async (file, options) => {
+      probe(`${id}:upload:${file.name}:${await file.text()}:${options?.replace ? "replace" : "new"}`)();
+      return { ok: false, code: "already-installed", id: "jira-bridge" };
+    },
+    setGuestFolders: async (guestId, folders) => {
+      probe(`${id}:folders:${guestId}:${folders.join("|")}`)();
       return true;
     },
     uninstallGuest: async (guestId) => {
@@ -33,6 +46,8 @@ const services = (id: string): ExtensionsPageProps => ({
     },
   },
   gitIdentities: { getGitIdentities: () => never(), getGlobalGitIdentity: () => never() },
+  reloadGuestCatalog: async () => probe(`${id}:reload`)(),
+  pickFiles: async () => [pickedZip(host.params.picked ?? "bridge.zip")],
   closeGuestTabsById: (guestId) => probe(`${id}:close-tabs:${guestId}`)(),
   openExternalUrl: async (url) => {
     probe(`${id}:open:${url}`)();
@@ -45,7 +60,7 @@ export function ExtensionsPageFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {extensionsPageStates.map(({ id, width, direction }) => (
-        <View testID={`${id}-frame`} style={{ width, direction }}>
+        <View testID={`${id}-frame`} style={{ width, height: 720, direction }}>
           <ExtensionsPage testID={id} {...services(id)} />
         </View>
       ))}

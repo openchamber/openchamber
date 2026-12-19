@@ -1,5 +1,6 @@
-import { cleanup, keymap, openUrl, signal, Text, View } from "nsh";
+import { cleanup, keymap, openUrl, signal, Text, untracked, View } from "nsh";
 
+import { connectionNeedsAuth } from "@/components/sections/providers/providerAuth";
 import type { AccountRenewState, CredentialConnection } from "@/components/sections/providers/providerAuth";
 import { ascendingIdCreatedAt } from "@/lib/opencode/ids";
 import type { IntegrationConnection as ConnectionInfo } from "@/lib/opencode/model";
@@ -54,8 +55,6 @@ const METHOD_LABEL_KEYS = {
 } as const satisfies Record<CredentialConnection["method"], Record<"plain" | "unused" | "added", string>>;
 
 const SUBTITLE = "text-[12px] leading-[17px]";
-
-const noAuthNeeded = () => false;
 
 const sub = (testID: string | undefined, part: string) => (testID ? `${testID}-${part}` : undefined);
 
@@ -163,7 +162,7 @@ function Spinner() {
 
 export function ProviderAccounts(props: ProviderAccountsProps) {
   const renamingId = signal<string | null>(null);
-  const needsAuth = (connection: ConnectionInfo) => (props.connectionNeedsAuth ?? noAuthNeeded)(connection);
+  const needsAuth = (connection: ConnectionInfo) => (props.connectionNeedsAuth ?? connectionNeedsAuth)(connection);
   const open = (url: string) => (props.openExternalUrl ?? openUrl)(url);
   const signInUrl = (connection: ConnectionInfo) => (needsAuth(connection) ? connection.status?.url : undefined);
   const repeatedLabels = () => {
@@ -174,52 +173,58 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
 
   return (
     <View testID={props.testID}>
-      {props.connections.map((connection, index) => {
-        if (connection.type === "env") {
-          const rowID = sub(props.testID, `env-${connection.name}`);
+      <Each of={props.connections} key={(connection) => (connection.type === "env" ? `env-${connection.name}` : connection.id)}>{(item, index) => {
+        const first = untracked(item);
+        if (first.type === "env") {
+          const connection = item;
+          const rowID = sub(props.testID, `env-${first.name}`);
           return (
-            <View testID={rowID} class={rowClass(index)}>
+            <View testID={rowID} class={rowClass(index())}>
               <AccountTile icon="terminal-box" />
               <View class="min-w-0 flex-1">
-                <Text class="truncate font-mono text-[13.5px] leading-[20px] text-foreground">{connection.name}</Text>
+                <Text class="truncate font-mono text-[13.5px] leading-[20px] text-foreground">{first.name}</Text>
                 <AccountSubtitle
                   testID={sub(rowID, "subtitle")}
-                  connection={connection}
-                  needsAuth={needsAuth(connection)}
+                  connection={connection()}
+                  needsAuth={needsAuth(connection())}
                   fallback={t("settings.providers.accounts.environment")}
                 />
               </View>
-              <SignInAgainButton testID={sub(rowID, "sign-in")} url={signInUrl(connection)} account={connection.name} open={open} />
+              <SignInAgainButton testID={sub(rowID, "sign-in")} url={signInUrl(connection())} account={first.name} open={open} />
             </View>
           );
         }
 
-        const rowID = sub(props.testID, connection.id);
+        const connection = (): CredentialConnection => {
+          const current = item();
+          return current.type === "credential" ? current : first;
+        };
+        const rowID = sub(props.testID, first.id);
         const renewingId = () => props.renewingId ?? null;
         const replacingId = () => props.replacingId ?? null;
-        const active = () => connection.id === props.activeId;
-        const unused = () => props.unusedIds.has(connection.id);
+        const active = () => first.id === props.activeId;
+        const unused = () => props.unusedIds.has(first.id);
         const busy = () => props.busyId !== null || renewingId() !== null || replacingId() !== null;
-        const renewState = () => props.renewStates?.[connection.id];
-        const hasExternalSignInUrl = () => Boolean(needsAuth(connection) && connection.status?.url);
-        const showInPlaceSignIn = () => connection.method === "oauth"
+        const renewState = () => props.renewStates?.[first.id];
+        const hasExternalSignInUrl = () => Boolean(needsAuth(connection()) && connection().status?.url);
+        const showInPlaceSignIn = () => connection().method === "oauth"
           && !hasExternalSignInUrl()
-          && replacingId() !== connection.id
+          && replacingId() !== first.id
           && Boolean(props.onReauthenticate)
           && (renewState()?.status === "needs_signin" || renewState()?.status === "unsupported");
-        const showCheckRenew = () => connection.method === "oauth"
+        const showCheckRenew = () => connection().method === "oauth"
           && !hasExternalSignInUrl()
-          && replacingId() !== connection.id
+          && replacingId() !== first.id
           && !showInPlaceSignIn()
           && Boolean(props.onRenew);
-        const labelKeys = METHOD_LABEL_KEYS[connection.method];
+        const labelKeys = () => METHOD_LABEL_KEYS[connection().method];
         const methodLabel = () => {
-          if (unused()) return t(labelKeys.unused);
-          const added = repeatedLabels().has(connection.label) ? formatAddedDate(connection.id) : null;
-          return added ? t(labelKeys.added, { date: added }) : t(labelKeys.plain);
+          if (unused()) return t(labelKeys().unused);
+          const added = repeatedLabels().has(connection().label) ? formatAddedDate(first.id) : null;
+          return added ? t(labelKeys().added, { date: added }) : t(labelKeys().plain);
         };
-        const methodIcon: IconName = connection.method === "oauth" ? "user-3" : connection.method === "external" ? "terminal-box" : "key";
-        const renaming = () => renamingId() === connection.id;
+        const methodIcon = (): IconName => connection().method === "oauth" ? "user-3" : connection().method === "external" ? "terminal-box" : "key";
+        const renaming = () => renamingId() === first.id;
         const methodID = () => {
           const state = renewState();
           return state && (state.status === "needs_signin" || state.status === "unsupported") ? state.methodID : undefined;
@@ -229,82 +234,83 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
           <ContextMenu
             disabled={busy() || renaming()}
             triggerTestID={rowID}
-            triggerClass={rowClass(index, unused() ? "opacity-60" : "")}
+            triggerClass={rowClass(index(), unused() ? "opacity-60" : "")}
             trigger={
               <>
-                <AccountTile icon={methodIcon} />
-                {renaming() ? (
+                <AccountTile icon={methodIcon()} />
+                <If when={renaming()}>
                   <RenameField
                     testID={sub(rowID, "rename")}
-                    initial={connection.label}
+                    initial={connection().label}
                     onCancel={() => renamingId.set(null)}
                     onSave={(label) => {
                       renamingId.set(null);
-                      props.onRename(connection, label);
+                      props.onRename(connection(), label);
                     }}
                   />
-                ) : (
+                </If>
+                <If when={!(renaming())}>
                   <>
                     <View class="min-w-0 flex-1">
                       <View class="min-w-0 flex-row items-center gap-2">
-                        <Text class="truncate text-[13.5px] leading-[20px] font-medium text-foreground">{connection.label}</Text>
-                        {props.showActive && active() ? (
+                        <Text class="truncate text-[13.5px] leading-[20px] font-medium text-foreground">{connection().label}</Text>
+                        <If when={props.showActive && active()}>
                           <View testID={sub(rowID, "active")} class="shrink-0 rounded-full bg-interactive-selection px-2 py-px">
                             <Text class="text-[0.625rem] leading-[15px] font-medium text-interactive-selection-foreground">
                               {t("settings.providers.accounts.active")}
                             </Text>
                           </View>
-                        ) : null}
+                        </If>
                       </View>
                       <AccountSubtitle
                         testID={sub(rowID, "subtitle")}
-                        connection={connection}
-                        needsAuth={needsAuth(connection)}
+                        connection={connection()}
+                        needsAuth={needsAuth(connection())}
                         fallback={methodLabel()}
                         renewState={renewState()}
                       />
                     </View>
-                    <SignInAgainButton testID={sub(rowID, "sign-in")} url={signInUrl(connection)} account={connection.label} open={open} />
-                    {showInPlaceSignIn() && props.onReauthenticate ? (
+                    <SignInAgainButton testID={sub(rowID, "sign-in")} url={signInUrl(connection())} account={connection().label} open={open} />
+                    <If when={showInPlaceSignIn() && props.onReauthenticate}>
                       <Button
                         testID={sub(rowID, "sign-in-again")}
                         variant="outline"
                         size="xs"
                         disabled={busy()}
                         class="font-normal shrink-0"
-                        onPress={() => props.onReauthenticate?.(connection, methodID())}
-                        accessibilityLabel={t("settings.providers.accounts.signInAria", { account: connection.label })}
+                        onPress={() => props.onReauthenticate?.(connection(), methodID())}
+                        accessibilityLabel={t("settings.providers.accounts.signInAria", { account: connection().label })}
                         label={t("settings.providers.accounts.signInAgain")}
                       />
-                    ) : null}
-                    {showCheckRenew() && props.onRenew ? (
+                    </If>
+                    <If when={showCheckRenew() && props.onRenew}>
                       <Button
                         testID={sub(rowID, "check-renew")}
                         variant="outline"
                         size="xs"
                         disabled={busy()}
                         class="font-normal shrink-0"
-                        onPress={() => props.onRenew?.(connection)}
-                        accessibilityLabel={t("settings.providers.accounts.checkRenewAria", { account: connection.label })}
+                        onPress={() => props.onRenew?.(connection())}
+                        accessibilityLabel={t("settings.providers.accounts.checkRenewAria", { account: connection().label })}
                       >
-                        {renewingId() === connection.id ? <Spinner /> : null}
+                        <If when={renewingId() === first.id}><Spinner /></If>
                         <Text>{t("settings.providers.accounts.checkRenew")}</Text>
                       </Button>
-                    ) : null}
-                    {props.canSwitch && !active() && !unused() ? (
+                    </If>
+                    <If when={props.canSwitch && !active() && !unused()}>
                       <Button
                         testID={sub(rowID, "use")}
                         variant="outline"
                         size="xs"
                         disabled={busy()}
                         class="font-normal shrink-0"
-                        onPress={() => props.onActivate(connection)}
-                        accessibilityLabel={t("settings.providers.accounts.useAria", { account: connection.label })}
+                        onPress={() => props.onActivate(connection())}
+                        accessibilityLabel={t("settings.providers.accounts.useAria", { account: connection().label })}
                       >
-                        {props.busyId === connection.id ? <Spinner /> : null}
+                        <If when={props.busyId === first.id}><Spinner /></If>
                         <Text>{t("settings.providers.accounts.use")}</Text>
                       </Button>
-                    ) : null}
+                    </If>
                     <DropdownMenu
                       testID={sub(rowID, "menu")}
                       align="end"
@@ -315,7 +321,7 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
                           size="icon"
                           disabled={busy()}
                           class={cx(SETTINGS_ICON_BUTTON_CLASS, "shrink-0")}
-                          accessibilityLabel={t("settings.providers.accounts.menuAria", { account: connection.label })}
+                          accessibilityLabel={t("settings.providers.accounts.menuAria", { account: connection().label })}
                         >
                           <Icon name="more" class="size-4" />
                         </Button>
@@ -325,18 +331,18 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
                         testID={sub(rowID, "menu-rename")}
                         icon="pencil"
                         label={t("settings.providers.accounts.rename")}
-                        onSelect={() => renamingId.set(connection.id)}
+                        onSelect={() => renamingId.set(first.id)}
                       />
                       <DropdownMenuItem
                         testID={sub(rowID, "menu-remove")}
                         icon="delete-bin"
                         variant="destructive"
                         label={t("settings.providers.accounts.remove")}
-                        onSelect={() => props.onRemove(connection)}
+                        onSelect={() => props.onRemove(connection())}
                       />
                     </DropdownMenu>
                   </>
-                )}
+                </If>
               </>
             }
           >
@@ -344,18 +350,18 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
               testID={sub(rowID, "context-rename")}
               icon="pencil"
               label={t("settings.providers.accounts.rename")}
-              onSelect={() => renamingId.set(connection.id)}
+              onSelect={() => renamingId.set(first.id)}
             />
             <ContextMenuItem
               testID={sub(rowID, "context-remove")}
               icon="delete-bin"
               variant="destructive"
               label={t("settings.providers.accounts.remove")}
-              onSelect={() => props.onRemove(connection)}
+              onSelect={() => props.onRemove(connection())}
             />
           </ContextMenu>
         );
-      })}
+      }}</Each>
     </View>
   );
 }

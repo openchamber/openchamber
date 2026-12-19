@@ -1,4 +1,4 @@
-import { cleanup, effect, openUrl, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, openUrl, signal, Text, untracked, View } from "nsh";
 
 import type { SourceControlAPI } from "@/lib/api/types";
 import { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from "@/lib/api/types";
@@ -25,33 +25,9 @@ import {
   SettingsFieldRow,
 } from "./settings-section";
 import { SourceControlAccountList } from "./source-control-account-list";
+import type { ProviderSettings } from "./source-control-instance-settings";
 
 type ConnectMethod = "device" | "pat";
-
-export type ProviderSettingsCopy = {
-  notConnected: () => string;
-  operationFailed: () => string;
-  tokenRejected: (provider: string) => string;
-  tokenLabel: () => string;
-  tokenInfo: (scopes: string, provider: string) => string;
-  createToken: () => string;
-  tokenScopes: (scopes: string) => string;
-  deviceLabel: () => string;
-  connect: (provider: string) => string;
-  deviceWaiting: (provider: string) => string;
-  openProvider: (provider: string) => string;
-  cliLabel: (cli: string) => string;
-  cliInfo: (cli: string) => string;
-  enableCli: (cli: string) => string;
-  disableCli: (cli: string) => string;
-  useCli: (cli: string) => string;
-};
-
-export type ProviderSettings = {
-  copy: ProviderSettingsCopy;
-  asksForUsername: boolean;
-  tokenCreationUrl: (instance: string) => string | null;
-};
 
 export type SourceControlAuthEntry = {
   status: SourceControlAuthStatus | null;
@@ -61,6 +37,8 @@ export type SourceControlAuthEntry = {
 
 export type ProviderAccountsAPI = Pick<
   SourceControlAPI,
+  | "authInstances"
+  | "authStatus"
   | "capabilities"
   | "authStart"
   | "authComplete"
@@ -174,18 +152,21 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
     unsubscribe();
   });
 
+  const identityKey = computed(() => `${props.identity.provider}\u0000${props.identity.instance}`);
+  const storedSshUrl = computed(() => props.identity.instanceSshUrl ?? "");
   effect(() => {
-    void props.identity.instance;
-    void props.identity.provider;
+    void identityKey();
     stopFlow();
   });
   effect(() => {
-    sshUrl.set(props.identity.instanceSshUrl ?? "");
+    void identityKey();
+    sshUrl.set(storedSshUrl());
     sshUrlFailed.set(false);
     sshUrlInvalid.set(false);
   });
-  const storedAliasesText = () => aliasesText(props.identity.instanceAliases);
+  const storedAliasesText = computed(() => aliasesText(props.identity.instanceAliases));
   effect(() => {
+    void identityKey();
     aliases.set(storedAliasesText());
     aliasError.set(null);
   });
@@ -197,7 +178,8 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
     let cancelled = false;
     const isCurrentRuntime = captureRuntime();
     capabilitiesFailed.set(false);
-    void Promise.all([api.capabilities(identity), refreshStatus(serviceLogin() ? { force: true } : undefined)])
+    const options = serviceLogin() ? { force: true } : undefined;
+    void untracked(() => Promise.all([api.capabilities(identity), refreshStatus(options)]))
       .then(([nextCapabilities]) => {
         if (!cancelled && isCurrentRuntime()) capabilities.set(nextCapabilities);
       })
@@ -491,13 +473,13 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
           <Text testID={part(props.testID, "instance")} class="truncate text-[13.5px] leading-[20px] font-medium text-foreground">
             {props.identity.instance.replace(/^https?:\/\//, "")}
           </Text>
-          {statusMessage() ? (
+          <If when={statusMessage()}>
             <Text testID={part(props.testID, "status")} class="mt-0.5 text-[12.5px] leading-[18px] text-muted-foreground">
               {statusMessage()}
             </Text>
-          ) : null}
+          </If>
         </View>
-        {unreachable() ? (
+        <If when={unreachable()}>
           <Button
             testID={part(props.testID, "retry")}
             size="sm"
@@ -506,10 +488,10 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
             onPress={() => capabilitiesAttempt.set(capabilitiesAttempt() + 1)}
             label={t("sessionAuth.error.retry")}
           />
-        ) : null}
+        </If>
       </View>
 
-      {takesSshUrl() ? (
+      <If when={takesSshUrl()}>
         <SettingsFieldRow
           label={t("settings.sourceControl.field.sshUrl.label")}
           info={t("settings.sourceControl.field.sshUrl.info")}
@@ -540,9 +522,9 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
             />
           </View>
         </SettingsFieldRow>
-      ) : null}
+      </If>
 
-      {takesAliases() ? (
+      <If when={takesAliases()}>
         <SettingsFieldRow
           label={t("settings.sourceControl.field.aliases.label")}
           info={t("settings.sourceControl.field.aliases.info")}
@@ -573,9 +555,9 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
             />
           </View>
         </SettingsFieldRow>
-      ) : null}
+      </If>
 
-      {accounts().length > 0 && settings() ? (
+      <If when={accounts().length > 0 && settings()}>
         <View testID={part(props.testID, "accounts")}>
           <SourceControlAccountList
             accounts={accounts()}
@@ -594,7 +576,7 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
             renderActions={(account: SourceControlAuthAccount) =>
               serviceOnly() && account.source === "cli" ? null : (
                 <>
-                  {account.status === "invalid" && account.source !== "cli" ? (
+                  <If when={account.status === "invalid" && account.source !== "cli"}>
                     <Button
                       testID={part(props.testID, `reauthenticate-${account.id}`)}
                       size="sm"
@@ -603,8 +585,8 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                       disabled={busy()}
                       label={t("settings.sourceControl.actions.reauthenticate")}
                     />
-                  ) : null}
-                  {account.source === "cli" && !account.current ? (
+                  </If>
+                  <If when={account.source === "cli" && !account.current}>
                     <Button
                       testID={part(props.testID, `use-cli-${account.id}`)}
                       size="sm"
@@ -613,7 +595,7 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                       disabled={busy()}
                       label={(copy()?.useCli(cliName()) ?? "")}
                     />
-                  ) : null}
+                  </If>
                   <Button
                     testID={part(props.testID, `remove-${account.id}`)}
                     size="sm"
@@ -631,9 +613,9 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
             }
           />
         </View>
-      ) : null}
+      </If>
 
-      {connected() && connectMethods().length > 0 && !isAddingAccount() ? (
+      <If when={connected() && connectMethods().length > 0 && !isAddingAccount()}>
         <View class="flex-row">
           <Button
             testID={part(props.testID, "add-account")}
@@ -644,11 +626,11 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
             label={t("settings.github.page.actions.addAccount")}
           />
         </View>
-      ) : null}
+      </If>
 
-      {showConnectionMethods() && settings() ? (
+      <If when={showConnectionMethods() && settings()}>
         <View testID={part(props.testID, "connect")} class={SETTINGS_FIELDS_STACK_CLASS}>
-          {connectMethods().length > 1 && !flow() ? (
+          <If when={connectMethods().length > 1 && !flow()}>
             <SettingsFieldRow label={t("settings.sourceControl.method.label")}>
               <SettingsChipGroup
                 testID={part(props.testID, "method")}
@@ -661,8 +643,8 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                 onChange={(value: ConnectMethod) => chosenMethod.set(value)}
               />
             </SettingsFieldRow>
-          ) : null}
-          {method() === "device" && !flow() ? (
+          </If>
+          <If when={method() === "device" && !flow()}>
             <SettingsFieldRow label={(copy()?.deviceLabel() ?? "")}>
               <View class="flex-row">
                 <Button
@@ -674,8 +656,8 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                 />
               </View>
             </SettingsFieldRow>
-          ) : null}
-          {flow() ? (
+          </If>
+          <If when={flow()}>
             <DeviceFlowCode
               code={flow()?.userCode ?? ""}
               description={(copy()?.deviceWaiting(provider()) ?? "")}
@@ -686,8 +668,8 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
               }}
               onCancel={cancelAddAccount}
             />
-          ) : null}
-          {method() === "pat" && !flow() && needsUsername() ? (
+          </If>
+          <If when={method() === "pat" && !flow() && needsUsername()}>
             <SettingsFieldRow
               label={t("settings.sourceControl.field.username.label")}
               info={t("settings.sourceControl.field.username.info", { provider: provider() })}
@@ -702,15 +684,15 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                 />
               </View>
             </SettingsFieldRow>
-          ) : null}
-          {method() === "pat" && !flow() ? (
+          </If>
+          <If when={method() === "pat" && !flow()}>
             <SettingsFieldRow
               label={(copy()?.tokenLabel() ?? "")}
               info={(copy()?.tokenInfo(scopes(), provider()) ?? "")}
               description={
                 createTokenUrl() || scopes() ? (
                   <View class="flex flex-col items-start gap-0.5">
-                    {createTokenUrl() ? (
+                    <If when={createTokenUrl()}>
                       <Button
                         testID={part(props.testID, "create-token")}
                         size="xs"
@@ -722,12 +704,12 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                         }}
                         label={(copy()?.createToken() ?? "")}
                       />
-                    ) : null}
-                    {scopes() ? (
+                    </If>
+                    <If when={scopes()}>
                       <Text class="text-[12.5px] leading-[18px] text-muted-foreground">
                         {(copy()?.tokenScopes(scopes()) ?? "")}
                       </Text>
-                    ) : null}
+                    </If>
                   </View>
                 ) : undefined
               }
@@ -736,6 +718,7 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                 <Input
                   testID={part(props.testID, "token")}
                   class="w-full min-w-0"
+                  masked
                   value={token()}
                   onChange={(value) => token.set(value)}
                   label={(copy()?.tokenLabel() ?? "")}
@@ -750,8 +733,8 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                 />
               </View>
             </SettingsFieldRow>
-          ) : null}
-          {isAddingAccount() && !flow() ? (
+          </If>
+          <If when={isAddingAccount() && !flow()}>
             <View class="flex-row justify-end">
               <Button
                 testID={part(props.testID, "cancel-add")}
@@ -762,11 +745,11 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
                 label={t("settings.common.actions.cancel")}
               />
             </View>
-          ) : null}
+          </If>
         </View>
-      ) : null}
+      </If>
 
-      {showCli() && settings() ? (
+      <If when={showCli() && settings()}>
         <View>
           <SettingsFieldRow
             label={(copy()?.cliLabel(cliName()) ?? "")}
@@ -788,7 +771,7 @@ export function ProviderInstanceAccounts(props: ProviderInstanceAccountsProps) {
             </View>
           </SettingsFieldRow>
         </View>
-      ) : null}
+      </If>
       {sshUrlConfirm.dialog}
     </View>
   );

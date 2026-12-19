@@ -6,6 +6,7 @@ import { getWebSearchScopeKey, useWebSearchStore } from "@/stores/useWebSearchSt
 import { select } from "../../state/bind";
 import { WebSearchPage } from "../../ui/web-search-page";
 import type { WebSearchHost } from "../../ui/web-search-page";
+import { MachineCredentialLock } from "../../ui/settings-machine-target";
 import { settingsTargetHost } from "./settings-target";
 
 const webSearchHost: WebSearchHost = {
@@ -17,6 +18,7 @@ const webSearchHost: WebSearchHost = {
 
 export function WebSearchPageHost(props: { testID?: string }) {
   const target = settingsTargetHost("opencode");
+  const machineLock = MachineCredentialLock();
   const scope = computed(() => {
     target.target();
     return getWebSearchScopeKey();
@@ -30,7 +32,7 @@ export function WebSearchPageHost(props: { testID?: string }) {
       state={state()}
       host={webSearchHost}
       enterpriseMode={enterpriseMode()}
-      machineLock={null}
+      machineLock={machineLock()}
       projectSelector={target.projectSelector()}
     />
   );

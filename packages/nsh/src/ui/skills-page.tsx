@@ -138,7 +138,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
     return Math.max(260, Math.min(clamped, vh - 220));
   };
   const selected = computed(() => props.skills?.find((skill) => skill.name === props.selectedSkillName) ?? null);
-  const isNew = () => Boolean(props.skillDraft && props.skillDraft.name === props.selectedSkillName && !selected());
+  const isNew = computed(() => Boolean(props.skillDraft && props.skillDraft.name === props.selectedSkillName && !selected()));
   const isReadOnly = () => selected()?.path === "<built-in>";
   const staleSelection = () => Boolean(props.skillsLoaded && props.selectedSkillName && !selected() && !props.skillDraft);
   const editorKey = computed(() => JSON.stringify([getRuntimeKey(), directory(), props.selectedSkillName, selected()?.path, isNew()]));
@@ -409,8 +409,15 @@ function SkillsInstalledPage(props: SkillsPageProps) {
     if (instructionsKey()) return keymap.bind("mod+enter", requestSave, { when: "always", forFocus: true, overFocused: true });
   });
 
+  const nothingOpen = computed(() => (!props.selectedSkillName && !props.skillDraft) || staleSelection());
+  const subtitle = () => {
+    const service = mcpSkillServer(selected());
+    if (service) return t("settings.skills.page.subtitle.mcpSkill", { server: service });
+    return selected() ? t("settings.skills.page.subtitle.skillLocation", { location: selectedLocation() }) : t("settings.skills.page.subtitle.newSkill");
+  };
+
   return () => {
-    const empty = (!props.selectedSkillName && !props.skillDraft) || staleSelection();
+    const empty = nothingOpen();
     if (empty || loading()) {
       return (
         <View testID={part(props.testID, empty ? "empty" : "loading")} class="h-full items-center justify-center px-4">
@@ -420,12 +427,9 @@ function SkillsInstalledPage(props: SkillsPageProps) {
         </View>
       );
     }
-    const service = mcpSkillServer(selected());
-    const subtitle = service ? t("settings.skills.page.subtitle.mcpSkill", { server: service })
-      : selected() ? t("settings.skills.page.subtitle.skillLocation", { location: selectedLocation() }) : t("settings.skills.page.subtitle.newSkill");
     return (
       <>
-        <SettingsPageLayout title={isNew() ? t("settings.skills.page.title.newSkill") : props.selectedSkillName} description={subtitle}>
+        <SettingsPageLayout title={isNew() ? t("settings.skills.page.title.newSkill") : props.selectedSkillName} description={subtitle()}>
           <SettingsSection testID={part(props.testID, "basic")} title={t("settings.skills.page.section.basicInformation")} settingsItem="skills.basic-information" contentClass="gap-0">
             {isNew() ? (
               <SettingsFieldRow label={t("settings.skills.page.field.skillNameLocation")} info={t("settings.skills.page.field.skillNameHint")}>

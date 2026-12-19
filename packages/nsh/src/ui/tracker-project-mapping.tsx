@@ -100,66 +100,74 @@ export function TrackerProjectMapping(props: TrackerProjectMappingProps) {
     </Text>
   );
 
-  return () => {
+  const locked = () => isSaving() || projects().length === 0;
+  const noneLabel = () => template(copy().defaultProjectNone);
+  const useDefault = () => template(copy().containerUseDefault);
+  const saveDefault = (value: string) => {
     const current = mapping();
-    if (loadFailed() && !current) return note("load-failed", t(copy().loadFailed, { provider: props.provider }));
-    if (!current) return null;
-    const disabled = isSaving() || projects().length === 0;
-    const noneLabel = template(copy().defaultProjectNone);
-    const useDefault = template(copy().containerUseDefault);
-    return (
-      <View testID={props.testID} class={SETTINGS_FIELDS_STACK_CLASS}>
-        {projects().length === 0 ? note("empty-projects", t(copy().emptyProjects, { provider: props.provider })) : null}
-
-        <SettingsFieldRow
-          label={template(copy().defaultProject)}
-          info={t(copy().defaultProjectInfo, { provider: props.provider })}
-          settingsItem={`integrations.${props.providerId}.mapping`}
-        >
-          <Select
-            testID={partID("default")}
-            label={t(copy().defaultProjectAria, { provider: props.provider })}
-            placeholder={noneLabel}
-            value={current.defaultProjectPath || NONE}
-            disabled={disabled}
-            triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
-            options={projectOptions(current.defaultProjectPath, { value: NONE, title: noneLabel })}
-            renderValue={(option) => <Text>{!option || option.value === NONE ? noneLabel : projectLabel(option.value)}</Text>}
-            onValueChange={(value) => void saveMapping({ ...current, defaultProjectPath: value === NONE ? null : value })}
-          />
-        </SettingsFieldRow>
-
-        <SettingsControlGroup title={template(copy().containers)} info={template(copy().containersInfo)}>
-          {current.containers.length === 0 ? (
-            note("empty-containers", t(copy().emptyContainers, { provider: props.provider }))
-          ) : (
-            <View class={SETTINGS_FIELDS_STACK_CLASS}>
-              {current.containers.map((team) => (
-                <SettingsFieldRow label={team.key ? `${team.key} · ${team.name}` : team.name}>
-                  <Select
-                    testID={partID(`container-${team.id}`)}
-                    label={t(copy().containerAria, { team: team.key ?? team.name, provider: props.provider })}
-                    placeholder={useDefault}
-                    value={team.projectPath || INHERIT}
-                    disabled={disabled}
-                    triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
-                    options={projectOptions(team.projectPath, { value: INHERIT, title: useDefault })}
-                    renderValue={(option) => <Text>{!option || option.value === INHERIT ? useDefault : projectLabel(option.value)}</Text>}
-                    onValueChange={(value) =>
-                      void saveMapping({
-                        ...current,
-                        containers: current.containers.map((entry) =>
-                          entry.id === team.id ? { ...entry, projectPath: value === INHERIT ? null : value } : entry,
-                        ),
-                      })
-                    }
-                  />
-                </SettingsFieldRow>
-              ))}
-            </View>
-          )}
-        </SettingsControlGroup>
-      </View>
-    );
+    if (current) void saveMapping({ ...current, defaultProjectPath: value === NONE ? null : value });
   };
+  const saveContainer = (id: string, value: string) => {
+    const current = mapping();
+    if (!current) return;
+    void saveMapping({
+      ...current,
+      containers: current.containers.map((entry) => entry.id === id ? { ...entry, projectPath: value === INHERIT ? null : value } : entry),
+    });
+  };
+
+  return (
+    <>
+      <If when={loadFailed() && !mapping()}>{note("load-failed", t(copy().loadFailed, { provider: props.provider }))}</If>
+      <If when={mapping()}>
+        <View testID={props.testID} class={SETTINGS_FIELDS_STACK_CLASS}>
+          <If when={projects().length === 0}>{note("empty-projects", t(copy().emptyProjects, { provider: props.provider }))}</If>
+
+          <SettingsFieldRow
+            label={template(copy().defaultProject)}
+            info={t(copy().defaultProjectInfo, { provider: props.provider })}
+            settingsItem={`integrations.${props.providerId}.mapping`}
+          >
+            <Select
+              testID={partID("default")}
+              label={t(copy().defaultProjectAria, { provider: props.provider })}
+              placeholder={noneLabel()}
+              value={mapping()?.defaultProjectPath || NONE}
+              disabled={locked()}
+              triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
+              options={projectOptions(mapping()?.defaultProjectPath ?? null, { value: NONE, title: noneLabel() })}
+              renderValue={(option) => <Text>{!option || option.value === NONE ? noneLabel() : projectLabel(option.value)}</Text>}
+              onValueChange={saveDefault}
+            />
+          </SettingsFieldRow>
+
+          <SettingsControlGroup title={template(copy().containers)} info={template(copy().containersInfo)}>
+            <If when={mapping()?.containers.length === 0}>{note("empty-containers", t(copy().emptyContainers, { provider: props.provider }))}</If>
+            <If when={(mapping()?.containers.length ?? 0) > 0}>
+              <View class={SETTINGS_FIELDS_STACK_CLASS}>
+                <Each of={mapping()?.containers ?? []} key={(team) => team.id}>{(team) => {
+                  const teamId = untracked(team).id;
+                  return (
+                    <SettingsFieldRow label={team().key ? `${team().key} · ${team().name}` : team().name}>
+                      <Select
+                        testID={partID(`container-${teamId}`)}
+                        label={t(copy().containerAria, { team: team().key ?? team().name, provider: props.provider })}
+                        placeholder={useDefault()}
+                        value={team().projectPath || INHERIT}
+                        disabled={locked()}
+                        triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
+                        options={projectOptions(team().projectPath, { value: INHERIT, title: useDefault() })}
+                        renderValue={(option) => <Text>{!option || option.value === INHERIT ? useDefault() : projectLabel(option.value)}</Text>}
+                        onValueChange={(value) => saveContainer(teamId, value)}
+                      />
+                    </SettingsFieldRow>
+                  );
+                }}</Each>
+              </View>
+            </If>
+          </SettingsControlGroup>
+        </View>
+      </If>
+    </>
+  );
 }

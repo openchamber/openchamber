@@ -1,9 +1,12 @@
-import { Clipboard, cleanup, effect, openUrl, signal, Text, untracked, View } from "nsh";
+import { Clipboard, cleanup, computed, effect, openUrl, signal, Text, untracked, View } from "nsh";
 
 import type { FormField, FormValue } from "@/lib/opencode/model";
-import type { getIntegrationClient } from "@/lib/opencode/integration-catalog";
+import { nodeIdOfLocation, remoteDirectoryHeaders } from "@/lib/locations/location";
+import { getIntegrationClient } from "@/lib/opencode/integration-catalog";
 import { normalizeOpencodeError, type OpencodeApiError } from "@/lib/opencode/client";
-import type * as providerOAuth from "@/components/sections/providers/provider-oauth";
+import { isAmbiguousTransportFailure } from "@/lib/relay/transport-error";
+import { runtimeFetch } from "@/lib/runtime-fetch";
+import * as providerOAuth from "@/components/sections/providers/provider-oauth";
 import type { OAuthAttempt } from "@/components/sections/providers/provider-oauth";
 import type { SignInMethod } from "@/components/sections/providers/providerAuth";
 import { t, translate, type I18nKey } from "../lib/i18n";
@@ -79,6 +82,17 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 
 const oauthTranslator: providerOAuth.ProviderOAuthTranslator = (key, params) => translate(key, params ?? undefined);
 
+async function submitCallbackToMachine(directory: string, integrationId: string, attemptID: string, code: string): Promise<boolean> {
+  const response = await runtimeFetch(`/api/integration/${encodeURIComponent(integrationId)}/connect/oauth/${encodeURIComponent(attemptID)}/callback`, {
+    method: "POST",
+    headers: { ...remoteDirectoryHeaders(directory), "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  return response.ok;
+}
+
+type AttemptOwner = { client: ProviderOAuthIntegrationClient; integrationID: string; directory: string | null | undefined; remote: boolean };
+
 export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
   const flow = signal<Flow>(IDLE);
   const fieldValues = signal<Record<string, FormValue>>({});
@@ -86,21 +100,21 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
   const redirectInput = signal("");
   const redirectSubmit = signal<{ submitting: boolean; error: string | null }>({ submitting: false, error: null });
   let activeAttempt: string | null = null;
+  let owner: AttemptOwner | null = null;
   let unmounted = false;
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
 
-  const client = (): ProviderOAuthIntegrationClient | undefined => props.integrationClient;
-  const isRemote = () => props.isRemoteDirectory?.(props.directory) ?? false;
-  const missingClient = () => Promise.reject(new Error(t("settings.providers.page.toast.oauthStartFailed")));
+  const client = (): ProviderOAuthIntegrationClient => props.integrationClient ?? getIntegrationClient(props.directory);
+  const helpers = (): ProviderOAuthHelpers => props.oauth ?? providerOAuth;
+  const isRemote = () => props.isRemoteDirectory?.(props.directory) ?? Boolean(nodeIdOfLocation(props.directory));
 
   const describe = (error: Error | OpencodeApiError | { name?: string; message?: string }, fallbackKey: I18nKey): string =>
-    props.oauth
-      ? props.oauth.describeOAuthError(error, oauthTranslator, fallbackKey)
-      : (error.message || translate(fallbackKey));
+    helpers().describeOAuthError(error, oauthTranslator, fallbackKey);
 
   const cancelAttempt = (attemptID: string) => {
     activeAttempt = null;
-    void client()?.integration.oauth.cancel({ integrationID: props.integrationId, attemptID }).catch(() => undefined);
+    const started = owner;
+    if (started) void started.client.integration.oauth.cancel({ integrationID: started.integrationID, attemptID }).catch(() => undefined);
   };
 
   cleanup(() => {
@@ -113,7 +127,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
     const current = flow();
     return current.phase === "idle" ? null : current.methodID;
   };
-  const signInActive = () => flow().phase !== "idle" && flow().phase !== "failed";
+  const signInActive = computed(() => flow().phase !== "idle" && flow().phase !== "failed");
 
   effect(() => {
     const onActiveChange = props.onActiveChange;
@@ -148,16 +162,14 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
     flow.set({ phase: "failed", methodID, message: describe(error, fallbackKey) });
   };
 
-  const pollAttempt = async (methodID: string, attempt: OAuthAttempt) => {
+  const pollAttempt = async (methodID: string, attempt: OAuthAttempt, started: AttemptOwner) => {
     const { attemptID, paste } = attempt;
     let pollInterval = STATUS_POLL_INTERVAL_MS;
     while (activeAttempt === attemptID) {
       await wait(pollInterval);
       if (activeAttempt !== attemptID) return;
       try {
-        const current = client();
-        if (!current) throw new Error(t("settings.providers.page.toast.oauthCompleteFailed"));
-        const { data: status } = await current.integration.oauth.status({ integrationID: props.integrationId, attemptID });
+        const { data: status } = await started.client.integration.oauth.status({ integrationID: started.integrationID, attemptID });
         if (activeAttempt !== attemptID) return;
         pollInterval = STATUS_POLL_INTERVAL_MS;
         if (status.status === "complete") {
@@ -171,7 +183,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
         }
       } catch (error) {
         if (activeAttempt !== attemptID) return;
-        if (paste && props.isAmbiguousTransportFailure?.(normalizeOpencodeError("integration.oauth.status", error))) {
+        if (paste && (props.isAmbiguousTransportFailure ?? isAmbiguousTransportFailure)(normalizeOpencodeError("integration.oauth.status", error))) {
           pollInterval = Math.min(pollInterval * 2, MAX_STATUS_POLL_RETRY_INTERVAL_MS);
           continue;
         }
@@ -184,15 +196,11 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
   const runExternalConnect = async (methodID: string, answer: Record<string, FormValue>) => {
     flow.set({ phase: "connecting", methodID });
     try {
-      const current = client();
-      if (!current) await missingClient();
-      else {
-        await current.integration.connect.external({
-          integrationID: props.integrationId,
-          methodID,
-          answer: Object.keys(answer).length > 0 ? answer : undefined,
-        });
-      }
+      await client().integration.connect.external({
+        integrationID: props.integrationId,
+        methodID,
+        answer: Object.keys(answer).length > 0 ? answer : undefined,
+      });
     } catch (error) {
       fail(methodID, error instanceof Error ? error : new Error(String(error)), "settings.providers.page.toast.externalConnectFailed");
       return;
@@ -216,17 +224,14 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
       return;
     }
     flow.set({ phase: "connecting", methodID: method.id });
+    const started: AttemptOwner = { client: client(), integrationID: props.integrationId, directory: props.directory, remote: isRemote() };
+    owner = started;
 
     let attempt: OAuthAttempt;
     try {
-      const directory = props.directory;
-      const current = client();
-      const remote = Boolean(directory) && isRemote();
-      const response = directory && remote && props.oauth
-        ? await props.oauth.startMachineSignIn(directory, props.integrationId, method.id, answer)
-        : current
-          ? await current.integration.oauth.connect(connectInput(method.id, answer))
-          : await missingClient();
+      const response = started.directory && started.remote
+        ? await helpers().startMachineSignIn(started.directory, started.integrationID, method.id, answer)
+        : await started.client.integration.oauth.connect(connectInput(method.id, answer));
       const data = response.data;
       attempt = {
         attemptID: data.attemptID,
@@ -235,7 +240,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
         instructions: data.instructions,
         paste: data.paste === true,
         machineCallback: "machineCallback" in data && data.machineCallback === true,
-        machineOnly: isRemote() && props.oauth?.loopbackCallbackMode(data.url) === "fragment",
+        machineOnly: started.remote && helpers().loopbackCallbackMode(data.url) === "fragment",
       };
     } catch (error) {
       fail(method.id, error instanceof Error ? error : new Error(String(error)), "settings.providers.page.toast.oauthStartFailed");
@@ -248,8 +253,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
     }
     activeAttempt = attempt.attemptID;
 
-    const opens = props.oauth ? props.oauth.shouldOpenAuthorizationUrl(props.integrationId, attempt.url) : Boolean(attempt.url);
-    if (!attempt.machineOnly && opens) void openUrl(attempt.url);
+    if (!attempt.machineOnly && helpers().shouldOpenAuthorizationUrl(started.integrationID, attempt.url)) void openUrl(attempt.url);
 
     if (attempt.mode === "code") {
       codeInput.set("");
@@ -260,17 +264,16 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
     redirectInput.set("");
     redirectSubmit.set({ submitting: false, error: null });
     flow.set({ phase: "waiting", methodID: method.id, attempt });
-    await pollAttempt(method.id, attempt);
+    await pollAttempt(method.id, attempt, started);
   };
 
   const beginConnect = (method: SignInMethod) => {
-    const helpers = props.oauth;
-    const fields = helpers ? (method.form ?? []).filter(helpers.isAnswerableField) : [];
+    const fields = (method.form ?? []).filter(helpers().isAnswerableField);
     if (fields.length === 0) {
       void runConnect(method, {});
       return;
     }
-    fieldValues.set(helpers ? helpers.defaultFieldValues(fields) : {});
+    fieldValues.set(helpers().defaultFieldValues(fields));
     flow.set({ phase: "prompting", methodID: method.id, fields, error: null });
   };
 
@@ -285,27 +288,25 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
   const submitFields = (method: SignInMethod) => {
     const current = flow();
     if (current.phase !== "prompting") return;
-    const helpers = props.oauth;
-    const unanswered = helpers?.firstUnansweredField(current.fields, fieldValues());
-    if (helpers && unanswered) {
-      flow.set({ ...current, error: t("settings.providers.page.auth.oauth.promptRequired", { field: helpers.fieldLabel(unanswered) }) });
+    const unanswered = helpers().firstUnansweredField(current.fields, fieldValues());
+    if (unanswered) {
+      flow.set({ ...current, error: t("settings.providers.page.auth.oauth.promptRequired", { field: helpers().fieldLabel(unanswered) }) });
       return;
     }
-    void runConnect(method, helpers ? helpers.collectFieldAnswer(current.fields, fieldValues()) : {});
+    void runConnect(method, helpers().collectFieldAnswer(current.fields, fieldValues()));
   };
 
   const submitCode = async () => {
     const current = flow();
-    if (current.phase !== "awaitingCode") return;
+    const started = owner;
+    if (current.phase !== "awaitingCode" || !started) return;
     const code = codeInput().trim();
     if (!code) return;
     const { methodID, attempt } = current;
     codeInput.set("");
     flow.set({ ...current, submitting: true });
     try {
-      const sdk = client();
-      if (!sdk) await missingClient();
-      else await sdk.integration.oauth.complete({ integrationID: props.integrationId, attemptID: attempt.attemptID, code });
+      await started.client.integration.oauth.complete({ integrationID: started.integrationID, attemptID: attempt.attemptID, code });
       await succeed();
     } catch {
       activeAttempt = null;
@@ -315,27 +316,23 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
 
   const submitRedirect = async () => {
     const current = flow();
-    if (current.phase !== "waiting") return;
+    const started = owner;
+    if (current.phase !== "waiting" || !started) return;
     const address = redirectInput().trim();
     if (!address) return;
     const { attemptID } = current.attempt;
     redirectInput.set("");
-    if (isRemote() && URL.parse(address)?.hash) {
+    if (started.remote && URL.parse(address)?.hash) {
       flow.set({ ...current, attempt: { ...current.attempt, machineOnly: true } });
       return;
     }
     redirectSubmit.set({ submitting: true, error: null });
     try {
-      const directory = props.directory;
-      if (directory && current.attempt.machineCallback) {
-        const accepted = props.submitMachineCallback
-          ? await props.submitMachineCallback(directory, props.integrationId, attemptID, address)
-          : false;
+      if (started.directory && current.attempt.machineCallback) {
+        const accepted = await (props.submitMachineCallback ?? submitCallbackToMachine)(started.directory, started.integrationID, attemptID, address);
         if (!accepted) throw new Error("Callback refused");
       } else {
-        const sdk = client();
-        if (!sdk) await missingClient();
-        else await sdk.integration.oauth.complete({ integrationID: props.integrationId, attemptID, code: address });
+        await started.client.integration.oauth.complete({ integrationID: started.integrationID, attemptID, code: address });
       }
     } catch {
       if (activeAttempt !== attemptID) return;
@@ -353,7 +350,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
   };
 
   const attemptDetails = (attempt: () => OAuthAttempt, prefix: string) => {
-    const userCode = () => props.oauth?.extractUserCode(attempt().instructions);
+    const userCode = () => helpers().extractUserCode(attempt().instructions);
     return (
       <>
         <If when={attempt().instructions}>

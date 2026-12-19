@@ -1,4 +1,4 @@
-import { host, signal, View } from "nsh";
+import { effect, host, signal, untracked, View } from "nsh";
 
 import { showLocale } from "../../src/lib/i18n";
 import { Button } from "../../src/ui/button";
@@ -8,6 +8,8 @@ import { FIXTURE_SEARCH_URL, FIXTURE_WEB_SEARCH_KEY, storedFixtureCredential, WE
 import type { WebSearchFixtureState } from "../../src/ui/web-search-page.states";
 import { probe } from "../probe";
 
+const refreshes = signal(0);
+
 function Scene(props: { fixture: WebSearchFixtureState }) {
   const fixture = props.fixture;
   const scope = fixture.id;
@@ -15,6 +17,16 @@ function Scene(props: { fixture: WebSearchFixtureState }) {
   const state = signal<WebSearchPageProps["state"]>({ kind: "idle" });
   let attempts = 0;
   const show = () => state.set({ kind: "ready", snapshot: snapshot() });
+  effect(() => {
+    if (refreshes() === 0) return;
+    untracked(() => {
+      const current = snapshot();
+      const access = current.access && Object.fromEntries(Object.entries(current.access).map(([id, entry]) =>
+        [id, { ...entry, connect: entry.connect && { ...entry.connect, fields: entry.connect.fields.map((field) => ({ ...field })) } }]));
+      snapshot.set({ ...current, access, providers: current.providers.map((entry) => ({ ...entry })), connectable: current.connectable.map((entry) => ({ ...entry })) });
+      show();
+    });
+  });
   const runtime: WebSearchHost = {
     load: async () => {
       attempts += 1;
@@ -54,6 +66,7 @@ export function WebSearchPageFixture() {
   return <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
     <View class="flex-row flex-wrap gap-1">
       {webSearchStates.map((state) => <Button testID={`${WEB_SEARCH_ID}-state-${state.id}`} label={state.id} size="xs" onPress={() => selected.set(state)} />)}
+      <Button testID={`${WEB_SEARCH_ID}-refresh`} label="refresh" size="xs" onPress={() => refreshes.update((count) => count + 1)} />
       <Button testID={`${WEB_SEARCH_ID}-arabic`} label="العربية" size="xs" onPress={() => void showLocale("ar")} />
     </View>
     {() => { const fixture = selected(); return <Scene fixture={fixture} />; }}

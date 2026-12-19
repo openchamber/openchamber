@@ -1,4 +1,4 @@
-import { context, signal, Text, View } from "nsh";
+import { computed, context, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import type { SettingsSearchAvailabilityContext } from "@/lib/settings/search";
 import { useUIStore } from "@/stores/useUIStore";
@@ -172,50 +172,52 @@ export type SettingsSectionProps = {
 export function SettingsSection(props: SettingsSectionProps) {
   const anchor = settingsAnchor(() => props.settingsItem);
   const isMobile = select(useUIStore, (state) => state.isMobile);
-  return () => {
-    const { title, description, titleAccessory, info, headerAction, divider = false, settingsItem, testID } = props;
-    const hasHeader = title != null || description != null || headerAction != null || info != null;
-    return (
-      <View ref={anchor.ref} testID={testID} class={cx("flex flex-col gap-5 pt-10 first:pt-0", divider && "border-t border-oc-edge", props.class, anchor.highlightClass())}>
-        {hasHeader ? (
-          <View testID={part(testID, "header")} class="flex flex-row items-start justify-between gap-3">
-            <View class="flex min-w-0 shrink flex-col gap-1">
-              {title != null ? (
-                <View
-                  testID={part(testID, "title-row")}
-                  class={cx("flex flex-row flex-wrap content-center items-center gap-x-2 gap-y-1", headerAction != null && "min-h-7")}
-                >
-                  {isText(title) ? (
-                    <Text testID={part(testID, "title")} role="header" accessibilityLevel={2} class={cx(isMobile() ? "text-[15px] leading-[1.2] font-semibold text-foreground" : SETTINGS_SECTION_TITLE_CLASS, "max-w-full")}>
-                      {String(title)}
-                    </Text>
-                  ) : (
-                    title
-                  )}
-                  <SettingsNewBadge testID={part(testID, "new")} items={[settingsItem]} />
-                  {titleAccessory}
-                  {info != null ? (
-                    <Info testID={testID} infoTestID={props.infoTestID} infoPopupTestID={props.infoPopupTestID}>
-                      {info}
-                    </Info>
-                  ) : null}
-                </View>
-              ) : null}
-              {description != null ? <Content node={description} class={SETTINGS_DESCRIPTION_CLASS} testID={part(testID, "description")} /> : null}
-            </View>
-            {headerAction ? (
-              <View testID={part(testID, "action")} class="shrink-0">
-                {headerAction}
+  const title = computed(() => props.title);
+  const description = computed(() => props.description);
+  const info = computed(() => props.info);
+  const headerAction = computed(() => props.headerAction);
+  return (
+    <View ref={anchor.ref} testID={props.testID} class={cx("flex flex-col gap-5 pt-10 first:pt-0", props.divider && "border-t border-oc-edge", props.class, anchor.highlightClass())}>
+      <If when={title() != null || description() != null || headerAction() != null || info() != null}>
+        <View testID={part(props.testID, "header")} class="flex flex-row items-start justify-between gap-3">
+          <View class="flex min-w-0 shrink flex-col gap-1">
+            <If when={title() != null}>
+              <View
+                testID={part(props.testID, "title-row")}
+                class={cx("flex flex-row flex-wrap content-center items-center gap-x-2 gap-y-1", headerAction() != null && "min-h-7")}
+              >
+                {isText(title()) ? (
+                  <Text testID={part(props.testID, "title")} role="header" accessibilityLevel={2} class={cx(isMobile() ? "text-[15px] leading-[1.2] font-semibold text-foreground" : SETTINGS_SECTION_TITLE_CLASS, "max-w-full")}>
+                    {String(title())}
+                  </Text>
+                ) : (
+                  title()
+                )}
+                <SettingsNewBadge testID={part(props.testID, "new")} items={[props.settingsItem]} />
+                {props.titleAccessory}
+                <If when={info() != null}>
+                  <Info testID={props.testID} infoTestID={props.infoTestID} infoPopupTestID={props.infoPopupTestID}>
+                    {info()}
+                  </Info>
+                </If>
               </View>
-            ) : null}
+            </If>
+            <If when={description() != null}>
+              <Content node={description()} class={SETTINGS_DESCRIPTION_CLASS} testID={part(props.testID, "description")} />
+            </If>
           </View>
-        ) : null}
-        <View testID={part(testID, "content")} class={cx(props.contentClass)}>
-          {props.children}
+          <If when={headerAction()}>
+            <View testID={part(props.testID, "action")} class="shrink-0">
+              {headerAction()}
+            </View>
+          </If>
         </View>
+      </If>
+      <View testID={part(props.testID, "content")} class={cx(props.contentClass)}>
+        {props.children}
       </View>
-    );
-  };
+    </View>
+  );
 }
 
 export type SettingsTwoColumnProps = {
@@ -270,28 +272,32 @@ export type SettingsControlGroupProps = {
 
 export function SettingsControlGroup(props: SettingsControlGroupProps) {
   const anchor = settingsAnchor(() => props.settingsItem);
-  return () => {
-    const { title, description, info, settingsItem, testID } = props;
-    return (
-      <View ref={anchor.ref} testID={testID} class={cx("flex flex-col gap-2", props.class, anchor.highlightClass())}>
-        {title != null || description != null || info != null ? (
-          <View testID={part(testID, "header")} class="flex flex-col gap-0.5">
-            {title != null ? (
-              <View testID={part(testID, "title-row")} class="flex flex-row items-center gap-1.5">
-                <SettingsGroupTitle testID={part(testID, "title")}>{title}</SettingsGroupTitle>
-                <SettingsNewBadge testID={part(testID, "new")} items={[settingsItem]} />
-                {info != null ? <SettingsInfoHint testID={part(testID, "info")}>{info}</SettingsInfoHint> : null}
-              </View>
-            ) : null}
-            {description != null ? <Content node={description} class={SETTINGS_HELPER_CLASS} testID={part(testID, "description")} /> : null}
-          </View>
-        ) : null}
-        <View testID={part(testID, "content")} class={cx(props.contentClass)}>
-          {props.children}
+  const title = computed(() => props.title);
+  const description = computed(() => props.description);
+  const info = computed(() => props.info);
+  return (
+    <View ref={anchor.ref} testID={props.testID} class={cx("flex flex-col gap-2", props.class, anchor.highlightClass())}>
+      <If when={title() != null || description() != null || info() != null}>
+        <View testID={part(props.testID, "header")} class="flex flex-col gap-0.5">
+          <If when={title() != null}>
+            <View testID={part(props.testID, "title-row")} class="flex flex-row items-center gap-1.5">
+              <SettingsGroupTitle testID={part(props.testID, "title")}>{title()}</SettingsGroupTitle>
+              <SettingsNewBadge testID={part(props.testID, "new")} items={[props.settingsItem]} />
+              <If when={info() != null}>
+                <SettingsInfoHint testID={part(props.testID, "info")}>{info()}</SettingsInfoHint>
+              </If>
+            </View>
+          </If>
+          <If when={description() != null}>
+            <Content node={description()} class={SETTINGS_HELPER_CLASS} testID={part(props.testID, "description")} />
+          </If>
         </View>
+      </If>
+      <View testID={part(props.testID, "content")} class={cx(props.contentClass)}>
+        {props.children}
       </View>
-    );
-  };
+    </View>
+  );
 }
 
 export type SettingsStackedFieldProps = {
@@ -308,27 +314,32 @@ export type SettingsStackedFieldProps = {
 
 export function SettingsStackedField(props: SettingsStackedFieldProps) {
   const anchor = settingsAnchor(() => props.settingsItem);
-  return () => {
-    const { label, description, info, descriptionPlacement = "before", settingsItem, testID } = props;
-    const descriptionNode = () =>
-      description != null ? <Content node={description} class={SETTINGS_HELPER_CLASS} testID={part(testID, "description")} /> : null;
-    return (
-      <View ref={anchor.ref} testID={testID} class={cx("flex flex-col gap-2", props.class, anchor.highlightClass())}>
-        <View testID={part(testID, "header")} class="flex flex-col gap-0.5">
-          <View testID={part(testID, "label-row")} class="flex flex-row items-center gap-1.5">
-            <Content node={label} class={SETTINGS_FIELD_LABEL_CLASS} testID={part(testID, "label")} />
-            <SettingsNewBadge testID={part(testID, "new")} items={[settingsItem]} />
-            {info != null ? <SettingsInfoHint testID={part(testID, "info")}>{info}</SettingsInfoHint> : null}
-          </View>
-          {descriptionPlacement === "before" ? descriptionNode() : null}
+  const label = computed(() => props.label);
+  const description = computed(() => props.description);
+  const info = computed(() => props.info);
+  const placement = () => props.descriptionPlacement ?? "before";
+  return (
+    <View ref={anchor.ref} testID={props.testID} class={cx("flex flex-col gap-2", props.class, anchor.highlightClass())}>
+      <View testID={part(props.testID, "header")} class="flex flex-col gap-0.5">
+        <View testID={part(props.testID, "label-row")} class="flex flex-row items-center gap-1.5">
+          <Content node={label()} class={SETTINGS_FIELD_LABEL_CLASS} testID={part(props.testID, "label")} />
+          <SettingsNewBadge testID={part(props.testID, "new")} items={[props.settingsItem]} />
+          <If when={info() != null}>
+            <SettingsInfoHint testID={part(props.testID, "info")}>{info()}</SettingsInfoHint>
+          </If>
         </View>
-        <View testID={part(testID, "control")} class={cx("flex flex-row min-w-0 max-w-[24rem] items-center gap-2", props.controlClass)}>
-          {props.children}
-        </View>
-        {descriptionPlacement === "after" ? descriptionNode() : null}
+        <If when={description() != null && placement() === "before"}>
+          <Content node={description()} class={SETTINGS_HELPER_CLASS} testID={part(props.testID, "description")} />
+        </If>
       </View>
-    );
-  };
+      <View testID={part(props.testID, "control")} class={cx("flex flex-row min-w-0 max-w-[24rem] items-center gap-2", props.controlClass)}>
+        {props.children}
+      </View>
+      <If when={description() != null && placement() === "after"}>
+        <Content node={description()} class={SETTINGS_HELPER_CLASS} testID={part(props.testID, "description")} />
+      </If>
+    </View>
+  );
 }
 
 export type SettingsFieldRowProps = {
@@ -346,48 +357,50 @@ export type SettingsFieldRowProps = {
 
 export function SettingsFieldRow(props: SettingsFieldRowProps) {
   const anchor = settingsAnchor(() => props.settingsItem);
-  return () => {
-    const { label, description, info, settingsItem, labelAccessory, alignEnd = true, testID } = props;
-    return (
-      <View
-        ref={anchor.ref}
-        testID={testID}
-        class={cx("flex flex-col gap-2 py-1 @xl:flex-row @xl:items-center @xl:gap-8", props.class, anchor.highlightClass())}
-      >
-        <View testID={part(testID, "label-column")} class="min-w-0 shrink @xl:w-56 @xl:shrink-0">
-          <View testID={part(testID, "label-row")} class="flex flex-row min-w-0 items-center gap-1.5">
-            {isText(label) ? (
-              <Text testID={part(testID, "label")} class={cx("min-w-0 shrink truncate", SETTINGS_FIELD_LABEL_CLASS)}>
-                {String(label)}
-              </Text>
-            ) : (
-              <View testID={part(testID, "label")} class={cx("min-w-0 shrink overflow-hidden", SETTINGS_FIELD_LABEL_CLASS)}>
-                {label}
-              </View>
-            )}
-            <SettingsNewBadge testID={part(testID, "new")} items={[settingsItem]} />
-            {labelAccessory}
-            {info != null ? (
-              <Info testID={testID} infoTestID={props.infoTestID} infoPopupTestID={props.infoPopupTestID}>
-                {info}
-              </Info>
-            ) : null}
-          </View>
-          {description != null ? <Content node={description} class={cx(SETTINGS_HELPER_CLASS, "mt-0.5")} testID={part(testID, "description")} /> : null}
-        </View>
-        <View
-          testID={part(testID, "control")}
-          class={cx(
-            "flex flex-row min-w-0 flex-1 items-center gap-2 @xl:w-fit @xl:flex-none",
-            alignEnd && "@xl:justify-end",
-            props.controlClass,
+  const label = computed(() => props.label);
+  const description = computed(() => props.description);
+  const info = computed(() => props.info);
+  return (
+    <View
+      ref={anchor.ref}
+      testID={props.testID}
+      class={cx("flex flex-col gap-2 py-1 @xl:flex-row @xl:items-center @xl:gap-8", props.class, anchor.highlightClass())}
+    >
+      <View testID={part(props.testID, "label-column")} class="min-w-0 shrink @xl:w-56 @xl:shrink-0">
+        <View testID={part(props.testID, "label-row")} class="flex flex-row min-w-0 items-center gap-1.5">
+          {isText(label()) ? (
+            <Text testID={part(props.testID, "label")} class={cx("min-w-0 shrink truncate", SETTINGS_FIELD_LABEL_CLASS)}>
+              {String(label())}
+            </Text>
+          ) : (
+            <View testID={part(props.testID, "label")} class={cx("min-w-0 shrink overflow-hidden", SETTINGS_FIELD_LABEL_CLASS)}>
+              {label()}
+            </View>
           )}
-        >
-          {props.children}
+          <SettingsNewBadge testID={part(props.testID, "new")} items={[props.settingsItem]} />
+          {props.labelAccessory}
+          <If when={info() != null}>
+            <Info testID={props.testID} infoTestID={props.infoTestID} infoPopupTestID={props.infoPopupTestID}>
+              {info()}
+            </Info>
+          </If>
         </View>
+        <If when={description() != null}>
+          <Content node={description()} class={cx(SETTINGS_HELPER_CLASS, "mt-0.5")} testID={part(props.testID, "description")} />
+        </If>
       </View>
-    );
-  };
+      <View
+        testID={part(props.testID, "control")}
+        class={cx(
+          "flex flex-row min-w-0 flex-1 items-center gap-2 @xl:w-fit @xl:flex-none",
+          (props.alignEnd ?? true) && "@xl:justify-end",
+          props.controlClass,
+        )}
+      >
+        {props.children}
+      </View>
+    </View>
+  );
 }
 
 export type SettingsInsetProps = {

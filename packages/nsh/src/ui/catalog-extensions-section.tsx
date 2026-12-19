@@ -1,4 +1,4 @@
-import { Image, openUrl, signal, Text, View } from "nsh";
+import { computed, Image, openUrl, signal, Text, View } from "nsh";
 
 import { errorToastKey, updateErrorToastKey } from "@/components/sections/extensions/extensionToasts";
 import {
@@ -149,21 +149,30 @@ export function CatalogExtensionsSection(props: CatalogExtensionsSectionProps) {
     }
   };
 
+  const primaryAction = (kind: CatalogExtensionState["kind"], definition: CatalogExtensionDefinition) => {
+    switch (kind) {
+      case "not-installed":
+        return { key: "install", label: t("settings.integrations.thirdParty.actions.install"), onPress: () => void install(definition), variant: "default" as const };
+      case "update-available":
+        return { key: "update", label: t("settings.integrations.thirdParty.actions.update"), onPress: () => void update(definition), variant: "default" as const };
+      case "paused":
+        return { key: "enable", label: t("settings.integrations.extensionCatalog.actions.enable"), onPress: () => void enable(definition), variant: "default" as const };
+      case "needs-approval":
+      case "blocked":
+        return { key: "manage", label: t("settings.integrations.extensionCatalog.actions.manage"), onPress: openExtensionsPage, variant: "outline" as const };
+      case "installed":
+        return null;
+    }
+  };
+
   const card = (definition: CatalogExtensionDefinition) => {
-    const state = getCatalogExtensionState(guests(), definition);
-    const loading = catalogStatus() === "idle" || catalogStatus() === "loading";
-    const { status, tone } = loading ? { status: t("common.loading"), tone: "neutral" as const } : describeState(state);
-    const busy = pending()?.guestId === definition.guestId || loading;
+    const state = computed(() => getCatalogExtensionState(guests(), definition));
+    const loading = () => catalogStatus() === "idle" || catalogStatus() === "loading";
+    const described = computed(() => loading() ? { status: t("common.loading"), tone: "neutral" as const } : describeState(state()));
+    const busy = () => pending()?.guestId === definition.guestId || loading();
     const id = definition.guestId;
-    const primary = state.kind === "not-installed"
-      ? { key: "install", label: t("settings.integrations.thirdParty.actions.install"), onPress: () => void install(definition), variant: "default" as const }
-      : state.kind === "update-available"
-        ? { key: "update", label: t("settings.integrations.thirdParty.actions.update"), onPress: () => void update(definition), variant: "default" as const }
-        : state.kind === "paused"
-          ? { key: "enable", label: t("settings.integrations.extensionCatalog.actions.enable"), onPress: () => void enable(definition), variant: "default" as const }
-          : state.kind === "needs-approval" || state.kind === "blocked"
-            ? { key: "manage", label: t("settings.integrations.extensionCatalog.actions.manage"), onPress: openExtensionsPage, variant: "outline" as const }
-            : null;
+    const kind = computed(() => state().kind);
+    const primary = computed(() => primaryAction(kind(), definition));
     return (
       <IntegrationCatalogCard
         testID={part(id)}
@@ -173,8 +182,8 @@ export function CatalogExtensionsSection(props: CatalogExtensionsSectionProps) {
           : <Image src={iconSources.get(definition.logo.name)} accessibilityElementsHidden class="size-5 text-foreground tint-current" />}
         name={nameOf(definition)}
         description={translate(definition.descriptionKey)}
-        status={status}
-        statusTone={tone}
+        status={described().status}
+        statusTone={described().tone}
         open={openIds().has(id)}
         onOpenChange={(next: boolean) => {
           const ids = new Set(openIds());
@@ -184,56 +193,57 @@ export function CatalogExtensionsSection(props: CatalogExtensionsSectionProps) {
         }}
       >
         <View class="flex-row flex-wrap items-center gap-2">
-          {primary ? (
-            <Button testID={part(`${id}-${primary.key}`)} size="sm" variant={primary.variant} onPress={primary.onPress} disabled={busy}>
-              {busy ? <Icon name="loader-4" class="size-3.5 animate-spin" /> : null}
-              <Text>{primary.label}</Text>
+          <Each of={[primary()].filter((action) => action !== null)} key={(action) => action.key}>{(action) => (
+            <Button testID={part(`${id}-${action().key}`)} size="sm" variant={action().variant} onPress={() => action().onPress()} disabled={busy()}>
+              <If when={busy()}><Icon name="loader-4" class="size-3.5 animate-spin" /></If>
+              <Text>{action().label}</Text>
             </Button>
-          ) : null}
+          )}</Each>
           <Button testID={part(`${id}-docs`)} size="sm" variant="secondary" onPress={() => void openUrl(definition.homepage)}>
             <Icon name="external-link" class="size-3.5" />
             <Text>{t("settings.integrations.thirdParty.actions.docs")}</Text>
           </Button>
-          {state.kind !== "not-installed" ? (
-            <Button testID={part(`${id}-remove`)} size="sm" variant="destructive" onPress={() => removeTarget.set(definition)} disabled={busy}>
+          <If when={kind() !== "not-installed"}>
+            <Button testID={part(`${id}-remove`)} size="sm" variant="destructive" onPress={() => removeTarget.set(definition)} disabled={busy()}>
               <Icon name="delete-bin" class="size-3.5" />
               <Text>{t("settings.integrations.thirdParty.actions.remove")}</Text>
             </Button>
-          ) : null}
+          </If>
         </View>
       </IntegrationCatalogCard>
     );
   };
 
-  return () => {
-    if (catalogStatus() === "unsupported" || props.mobileSurface) return null;
+  const removeName = () => {
     const target = removeTarget();
-    return (
-      <>
-        <SettingsSection
-          testID={props.testID}
-          title={t("settings.integrations.extensionCatalog.title")}
-          info={t("settings.integrations.extensionCatalog.info")}
-          settingsItem="integrations.extensions"
-          contentClass="gap-3"
-        >
-          {CATALOG_EXTENSIONS.map(card)}
-        </SettingsSection>
-        <Dialog open={target !== null} onOpenChange={(next) => { if (!next) removeTarget.set(null); }}>
-          <DialogContent testID={part("remove-dialog")} class="max-w-md">
-            <DialogHeader>
-              <DialogTitle>{t("settings.integrations.extensionCatalog.dialog.remove.title")}</DialogTitle>
-              <DialogDescription>
-                {t("settings.integrations.extensionCatalog.dialog.remove.description", { name: target ? nameOf(target) : "" })}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button testID={part("remove-cancel")} size="sm" variant="ghost" onPress={() => removeTarget.set(null)} label={t("settings.common.actions.cancel")} />
-              <Button testID={part("remove-confirm")} size="sm" variant="destructive" onPress={() => void remove()} label={t("settings.integrations.thirdParty.actions.remove")} />
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      </>
-    );
+    return target ? nameOf(target) : "";
   };
+
+  return (
+    <If when={catalogStatus() !== "unsupported" && !props.mobileSurface}>
+      <SettingsSection
+        testID={props.testID}
+        title={t("settings.integrations.extensionCatalog.title")}
+        info={t("settings.integrations.extensionCatalog.info")}
+        settingsItem="integrations.extensions"
+        contentClass="gap-3"
+      >
+        {CATALOG_EXTENSIONS.map(card)}
+      </SettingsSection>
+      <Dialog open={removeTarget() !== null} onOpenChange={(next) => { if (!next) removeTarget.set(null); }}>
+        <DialogContent testID={part("remove-dialog")} class="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("settings.integrations.extensionCatalog.dialog.remove.title")}</DialogTitle>
+            <DialogDescription>
+              {t("settings.integrations.extensionCatalog.dialog.remove.description", { name: removeName() })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button testID={part("remove-cancel")} size="sm" variant="ghost" onPress={() => removeTarget.set(null)} label={t("settings.common.actions.cancel")} />
+            <Button testID={part("remove-confirm")} size="sm" variant="destructive" onPress={() => void remove()} label={t("settings.integrations.thirdParty.actions.remove")} />
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </If>
+  );
 }

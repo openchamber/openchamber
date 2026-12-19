@@ -19,6 +19,16 @@ import { ConfirmDialogFixture } from "./fixtures/confirm-dialog";
 import { ContentStateFixture } from "./fixtures/content-state";
 import { ContextMenuFixture } from "./fixtures/context-menu";
 import { ContextUsageDisplayFixture } from "./fixtures/context-usage-display";
+import { GuestIntegrationsSectionFixture } from "./fixtures/guest-integrations-section";
+import { SettingsViewRefreshFixture } from "./fixtures/settings-view-refresh";
+import { SettingsViewFixture } from "./fixtures/settings-view";
+import { SettingsMachineTargetFixture } from "./fixtures/settings-machine-target";
+import { ProviderInstanceAccountsFixture } from "./fixtures/provider-instance-accounts";
+import { SettingsEditorsRefreshFixture } from "./fixtures/settings-editors-refresh";
+import { ProviderSignInOwnerFixture } from "./fixtures/provider-sign-in-owner";
+import { WebSearchPageFixture } from "./fixtures/web-search-page";
+import { EnvironmentVariablesEditorFixture } from "./fixtures/environment-variables-editor";
+import { ExtensionsPageFixture } from "./fixtures/extensions-page";
 import { DateTimeClockFixture, DateTimeFixture, DateTimeOpenFixture } from "./fixtures/date-time";
 import { DialogNestedFixture, DialogNestedSettingsFixture, DialogSiblingFixture } from "./fixtures/dialog-nested";
 import { DialogFixture, DialogFullFixture, DialogRtlFixture, DialogSheetFixture } from "./fixtures/dialog";
@@ -320,6 +330,16 @@ const fixtures = new Map([
   ["tooltip", TooltipFixture],
   ["update-dialog", UpdateDialogFixture],
   ["mcp-page", McpPageFixture],
+  ["environment-variables-editor", EnvironmentVariablesEditorFixture],
+  ["extensions-page", ExtensionsPageFixture],
+  ["guest-integrations-section", GuestIntegrationsSectionFixture],
+  ["settings-view-refresh", SettingsViewRefreshFixture],
+  ["settings-view", SettingsViewFixture],
+  ["settings-machine-target", SettingsMachineTargetFixture],
+  ["provider-instance-accounts", ProviderInstanceAccountsFixture],
+  ["settings-editors-refresh", SettingsEditorsRefreshFixture],
+  ["provider-sign-in-owner", ProviderSignInOwnerFixture],
+  ["web-search-page", WebSearchPageFixture],
   ["space-places-settings", SpacePlacesSettingsFixture],
   ["mobile-session-swipe", MobileSwipeActionsRowFixture],
   ["session-menu-slots", SessionMenuSlotsFixture],

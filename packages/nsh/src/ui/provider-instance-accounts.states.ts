@@ -225,10 +225,7 @@ const capabilities = (owner: SourceControlIdentity, methods: readonly Method[]):
 const stateOf = (owner: SourceControlIdentity) =>
   providerInstanceAccountsStates.find((state) => state.identity.instance === owner.instance);
 
-export const fakeProviderAccountsApi = (onCall: (name: string) => void = () => {}): ProviderAccountsAPI & {
-  authStatus: (owner: SourceControlIdentity) => Promise<SourceControlAuthStatus>;
-  authInstances: () => Promise<SourceControlIdentity[]>;
-} => ({
+export const fakeProviderAccountsApi = (onCall: (name: string) => void = () => {}): ProviderAccountsAPI => ({
   capabilities: async (owner) => capabilities(owner, stateOf(owner)?.descriptor.auth.methods ?? []),
   authStatus: async (owner) => stateOf(owner)?.status ?? disconnected(owner),
   authInstances: async () => providerInstanceIdentities,

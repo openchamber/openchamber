@@ -199,6 +199,7 @@ function SecretField(props: { directory: string; name: string; webhook: WebhookV
           <Field label={t("workflows.panel.webhook.secret")}>
             <Input
               testID={part(id, "input")}
+              masked
               value={draft()}
               onChange={(next) => draft.set(next)}
               placeholder={t("workflows.panel.webhook.secretPlaceholder")}

@@ -19,8 +19,12 @@ export type GitHubAuthEntry = { status: SourceControlAuthStatus | null; isLoadin
 
 export type GitHubComAccountSectionProps = {
   authEntry?: GitHubAuthEntry;
-  refreshStatus?: (sourceControl: SourceControl, identity: SourceControlIdentity, options?: { force?: boolean }) => Promise<void>;
-  refreshInstances?: (sourceControl: SourceControl, options?: { force?: boolean }) => Promise<void>;
+  refreshStatus?: (
+    sourceControl: SourceControl,
+    identity: SourceControlIdentity,
+    options?: { force?: boolean },
+  ) => Promise<SourceControlAuthStatus | null | void>;
+  refreshInstances?: (sourceControl: SourceControl, options?: { force?: boolean }) => Promise<SourceControlIdentity[] | void>;
   setStatus?: (identity: SourceControlIdentity, status: SourceControlAuthStatus | null) => void;
   openExternalUrl?: (url: string) => Promise<void>;
   testID?: string;

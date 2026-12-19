@@ -77,7 +77,7 @@ export function IntegrationsPage(props: IntegrationsPageProps) {
           </Tooltip>
         ) : undefined}
       >
-        {hasBuiltIn() ? (
+        <If when={hasBuiltIn()}>
           <SettingsSection
             testID={part("first-party")}
             title={t("settings.integrations.firstParty.title")}
@@ -85,12 +85,12 @@ export function IntegrationsPage(props: IntegrationsPageProps) {
             settingsItem="integrations.first-party"
             contentClass="space-y-3"
           >
-            {sourceControl().map((descriptor) => (
-              <SourceControlProviderCard {...props.sourceControlCard?.(descriptor)} testID={part(`source-${descriptor.id}`)} descriptor={descriptor} />
-            ))}
-            {trackers().map((descriptor) => (
-              <TrackerSettings {...props.trackerSettings?.(descriptor)} testID={part(`tracker-${descriptor.id}`)} descriptor={descriptor} />
-            ))}
+            <Each of={sourceControl()} key={(descriptor) => descriptor.id}>{(descriptor) => (
+              <SourceControlProviderCard {...props.sourceControlCard?.(descriptor())} testID={part(`source-${descriptor().id}`)} descriptor={descriptor()} />
+            )}</Each>
+            <Each of={trackers()} key={(descriptor) => descriptor.id}>{(descriptor) => (
+              <TrackerSettings {...props.trackerSettings?.(descriptor())} testID={part(`tracker-${descriptor().id}`)} descriptor={descriptor()} />
+            )}</Each>
             <Each of={builtInGuests()} key={(guest) => `${runtimeKey()}:${guest.id}`}>{(guest) => (
               <GuestIntegrationCard
                 guest={guest()}
@@ -100,7 +100,7 @@ export function IntegrationsPage(props: IntegrationsPageProps) {
               />
             )}</Each>
           </SettingsSection>
-        ) : null}
+        </If>
         <CatalogExtensionsSection testID={part("catalog")} extensionActions={props.extensionActions} mobileSurface={mobileSurface()} />
         <GuestIntegrationsSection
           {...props.guestIntegrations}

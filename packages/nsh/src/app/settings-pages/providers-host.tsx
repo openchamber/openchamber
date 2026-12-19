@@ -2,6 +2,7 @@ import { computed, effect, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 
 import { useClassificationTarget } from "@/components/sections/classification/classification-target";
+import { useClassifierSourceName } from "@/components/sections/classification/classifierSources";
 import { listCanonicalProviders, listConnectableProviders } from "@/components/sections/providers/connectableProviders";
 import {
   CUSTOM_PROVIDER_ID,
@@ -57,17 +58,28 @@ import { useUIStore } from "@/stores/useUIStore";
 import type { ModelMetadata } from "@/types";
 
 import { t } from "../../lib/i18n";
-import { select } from "../../state/bind";
+import { select, track } from "../../state/bind";
+import { providerAccountSwitch } from "./provider-account-switch";
 import { settingsTargetHost } from "./settings-target";
 import { useHook } from "../../state/hooks/use-hook";
-import { ProviderLogo } from "../../ui/provider-logo";
 import { ProvidersPage } from "../../ui/providers-page";
+import { MachineCredentialLock } from "../../ui/settings-machine-target";
 import type { ProviderModelDetails, ProviderPageDetails } from "../../ui/providers-page";
 
 type Runtime = { key: Accessor<string> };
-type PersistOutcome = "saved" | "key-failed" | "stale";
+type PersistOutcome = "saved" | "stale";
 type PersistResult = { value: PersistOutcome };
 type SourceRead = { sources: ProviderSources; stored: StoredProviderSource | null };
+
+const useClassifierSourceNames = () => ({
+  "zen-promo": useClassifierSourceName("zen-promo"),
+  "zen-key": useClassifierSourceName("zen-key"),
+  openrouter: useClassifierSourceName("openrouter"),
+  vercel: useClassifierSourceName("vercel"),
+  gemini: useClassifierSourceName("gemini"),
+  typesafe: useClassifierSourceName("typesafe"),
+  custom: useClassifierSourceName("custom"),
+});
 
 const formatTokens = (value?: number | null) => {
   if (value === undefined || value === null || Number.isNaN(value)) return undefined;
@@ -112,11 +124,12 @@ export function ProvidersPageHost(props: { testID?: string; runtime: Runtime; is
   const nodeId = () => nodeIdOfLocation(directory());
   const remote = () => Boolean(nodeId());
   const runtimeKey = props.runtime.key;
-  const chatProviders = computed(() => useConfigStore((state) => selectProvidersForDirectory(state, directory())));
-  const settingsOnly = computed(() => useConfigStore((state) => selectSettingsOnlyProvidersForDirectory(state, directory())));
+  const machineLock = MachineCredentialLock();
+  const chatProviders = select(useConfigStore, (state) => selectProvidersForDirectory(state, directory()));
+  const settingsOnly = select(useConfigStore, (state) => selectSettingsOnlyProvidersForDirectory(state, directory()));
   const reloadRevision = select(useConfigStore, (state) => state.catalogReloadRevision);
   const classifier = useHook(() => useClassificationTarget(nodeId(), directory()));
-  const routing = computed(() => classifier().store((state) => state));
+  const routing = computed(() => track(classifier().store));
   const classificationStatus = computed(() => {
     const route = routing();
     if (!route.available) return null;
@@ -159,6 +172,10 @@ export function ProvidersPageHost(props: { testID?: string; runtime: Runtime; is
     return manageable.length > 0 ? [...chatProviders(), ...manageable] : chatProviders();
   });
   const connectedIds = computed(() => new Set(providers().map((provider) => provider.id)));
+  const usedAccountCount = (id: string) => {
+    const provider = providers().find((entry) => entry.id === id);
+    return getCredentialConnections(findIntegrationForProvider(integrationList() ?? [], provider?.integrationID ?? id)).length;
+  };
   const projectIds = projectProviderIds(providers, directory);
 
   effect(() => {
@@ -188,7 +205,14 @@ export function ProvidersPageHost(props: { testID?: string; runtime: Runtime; is
   const machineLogo = useHook(() => useMachineProviderLogo(selectedId(), remote() ? directory() : null, runtimeKey()));
   const logoPlan = useHook(() => useLocalProviderLogoPlan());
   const i18n = useHook(() => useI18n());
-  const enterpriseLocked = () => hubLocked();
+  const enterpriseLocked = () => hubLocked() || machineLock() !== null;
+  const sourceNames = useHook(() => useClassifierSourceNames());
+  const accountSwitch = providerAccountSwitch(computed(() => {
+    const id = selectedId();
+    return id && providers().some((provider) => provider.id === id) && usedAccountCount(id) > 0 && !isVSCodeRuntime()
+      ? { providerId: id, directory: directory(), runtime: runtimeKey() }
+      : null;
+  }));
 
   const details = computed((): ReadonlyMap<string, ProviderPageDetails> => {
     const id = selectedId();
@@ -253,7 +277,6 @@ export function ProvidersPageHost(props: { testID?: string; runtime: Runtime; is
       selectedSources?.project.exists ? "settings.providers.page.connectionDetails.source.projectConfig" as const : null,
       selectedSources?.custom?.exists ? "settings.providers.page.connectionDetails.source.customConfig" as const : null,
     ].filter((entry) => entry !== null);
-    const logoPreview = customProviderLogos()[id] ? <ProviderLogo providerId={id} class="size-5" /> : null;
     const detail: ProviderPageDetails = {
       sources: selectedSources ?? null,
       configuredIn,
@@ -275,12 +298,13 @@ export function ProvidersPageHost(props: { testID?: string; runtime: Runtime; is
       },
       environmentConnections,
       activeAccount: accounts,
-      accountSwitching: { count: usedCredentials.length, borrows: borrowsAccountsOnLimit(usedIntegrationId) },
+      accountSwitching: { count: usedCredentials.length, borrows: borrowsAccountsOnLimit(usedIntegrationId), ...accountSwitch() },
       showModels: sections.models && shouldShowModelsSection({ modelCount: provider.models.length, integrationsLoaded: integrationList() !== null, hasCredentials, isEditableCustomProvider: isEditable }),
+      showEmptyModels: sections.models,
       canHideModels: visibility().ready && !settingsOnly().includes(provider),
       modelDetails,
       localLogo: {
-        preview: logoPreview,
+        stored: Boolean(customProviderLogos()[id]),
         busy: logoPlan().logoBusyId === id,
         onPick: (file) => void logoPlan().applyLogoPlan(id, { kind: "upload", file }),
         onRemove: () => void logoPlan().applyLogoPlan(id, { kind: "remove" }),
@@ -322,110 +346,113 @@ export function ProvidersPageHost(props: { testID?: string; runtime: Runtime; is
     if (ui.settingsProvidersClassificationRequested) ui.setSettingsProvidersClassificationRequested(false);
     if (ui.settingsProvidersOpenRequested) ui.setSettingsProvidersOpenRequested(null);
   };
-  const reloadFresh = () => void useConfigStore.getState().loadProviders({ directory: directory(), source: "settings:providers", fresh: true });
+  const reloadFresh = (dir = directory()) => void useConfigStore.getState().loadProviders({ directory: dir, source: "settings:providers", fresh: true });
 
-  const persistCustom = async (plan: CustomProviderPersistPlan, scope: ProviderConfigScope): Promise<PersistOutcome> => {
+  const persistCustom = async (plan: CustomProviderPersistPlan, scope: ProviderConfigScope, onKeyFailure: () => void): Promise<PersistOutcome> => {
     const outcome: PersistResult = { value: "stale" };
-    const current = captureRuntimeInstance();
-    try {
-      await persistCustomProvider(plan, {
-        directory: directory(),
-        remote: remote(),
-        current,
-        resolveScope: () => scope,
-      }, {
-        t: i18n().t,
-        setCustomProviderIcon: useUIStore.getState().setCustomProviderIcon,
-        applyLogoPlan: logoPlan().applyLogoPlan,
-        onKeyFailure: () => { outcome.value = "key-failed"; },
-        onSaved: (finishAttempt) => {
-          outcome.value = "saved";
-          finishAttempt();
-          integrations().markCredentialSaved(plan.providerID);
-          refreshAll();
-        },
-      });
-    } catch (error) {
-      if (outcome.value === "key-failed") return outcome.value;
-      throw error;
-    }
+    const { markCredentialSaved } = integrations();
+    await persistCustomProvider(plan, {
+      directory: directory(),
+      remote: remote(),
+      current: captureRuntimeInstance(),
+      resolveScope: () => scope,
+    }, {
+      t: i18n().t,
+      setCustomProviderIcon: useUIStore.getState().setCustomProviderIcon,
+      applyLogoPlan: logoPlan().applyLogoPlan,
+      onKeyFailure,
+      onSaved: (finishAttempt) => {
+        outcome.value = "saved";
+        finishAttempt();
+        markCredentialSaved(plan.providerID);
+        refreshAll();
+      },
+    });
     return outcome.value;
   };
 
-  return () => {
-    const read = integrations();
-    const currentCatalog = read.catalog;
-    const disabledState = disabled();
-    const route = routing();
-    return (
-      <ProvidersPage
-        testID={props.testID}
-        classificationStatus={classificationStatus()}
-        projectSelector={targetHost.projectSelector()}
-        directory={directory()}
-        runtimeKey={runtimeKey()}
-        reloadRevision={reloadRevision()}
-        remote={remote()}
-        mobile={props.isMobile}
-        vscode={isVSCodeRuntime()}
-        enterprise={{ locked: hubLocked(), organization: organization(), policyUnreadable: policyUnreadable() }}
-        gridDetails={{
-          directory: directory(),
-          runtimeKey: runtimeKey(),
-          blocked: listBlockedProviders(policyConfig(), currentCatalog, providers(), disabledState.disabledProviders),
-          projectProviderIds: projectIds(),
-          statuses: new Map(providers().map((provider) => [provider.id, getProviderCardStatus({
-            integrations: read.catalog?.integrations ?? null,
-            providerId: provider.id,
-            optionsApiKey: readProviderApiKeySetting(provider),
-            machineCredentials: usesMachineCredentials(provider),
-            noModels: provider.models.length === 0,
-          })])),
-          restricted: policyConfig()?.policies.some((policy) => policy.effect === "deny") ?? null,
-        }}
-        providers={providers()}
-        catalog={currentCatalog}
-        catalogProviders={currentCatalog ? listCanonicalProviders(currentCatalog) : read.integrationsLoadFailed ? "failed" : "loading"}
-        connectableProviders={currentCatalog ? listConnectableProviders(currentCatalog, connectedIds()) : null}
-        integrationsLoadFailed={read.integrationsLoadFailed}
-        classification={{ routing: route }}
-        disabledProviders={disabledState.disabledProviders}
-        details={details()}
-        candidateAuth={candidateAuth()}
-        visibility={visibility()}
-        request={request()}
-        onRequestHandled={handled}
-        onSelectProvider={(id) => selectedId.set(id === CUSTOM_PROVIDER_ID ? "" : id)}
-        updateDisabledProvider={async (id, disable) => {
-          const ok = await disabledState.updateDisabledProvider(id, disable);
-          if (ok) reloadFresh();
-          return ok;
-        }}
-        connectKey={(request) => connectProviderKey(directory(), request)}
-        onAuthSaved={(id) => {
-          integrations().markCredentialSaved(id);
-          selectedId.set(id);
-          refreshAll();
-        }}
-        onRemoveSettled={(id, removed) => {
-          if (removed && remote()) {
-            const dir = directory();
-            if (dir) providerCreationAttempt(dir, id).finish();
-          }
-          refreshAll();
-          reloadFresh();
-        }}
-        onMachineLabelsSaved={() => {
-          refreshSources();
-          reloadFresh();
-        }}
-        persistCustom={persistCustom}
-        disconnectCustom={async (id) => {
-          await removeProviderCredentials(directory(), integrationList(), id);
-          refreshAll();
-        }}
-      />
-    );
-  };
+  const gridDetails = computed(() => {
+    const current = catalog();
+    const policies = policyConfig();
+    return {
+      directory: directory(),
+      runtimeKey: runtimeKey(),
+      blocked: listBlockedProviders(policies, current, providers(), disabled().disabledProviders),
+      projectProviderIds: projectIds(),
+      statuses: new Map(providers().map((provider) => [provider.id, getProviderCardStatus({
+        integrations: current?.integrations ?? null,
+        providerId: provider.id,
+        optionsApiKey: readProviderApiKeySetting(provider),
+        machineCredentials: usesMachineCredentials(provider),
+        noModels: provider.models.length === 0,
+      })])),
+      restricted: policies?.policies.some((policy) => policy.effect === "deny") ?? null,
+    };
+  });
+  const loadFailed = () => integrations().integrationsLoadFailed;
+  const catalogProviders = computed(() => {
+    const current = catalog();
+    return current ? listCanonicalProviders(current) : loadFailed() ? "failed" as const : "loading" as const;
+  });
+  const connectableProviders = computed(() => {
+    const current = catalog();
+    return current ? listConnectableProviders(current, connectedIds()) : null;
+  });
+
+  return (
+    <ProvidersPage
+      testID={props.testID}
+      classificationStatus={classificationStatus()}
+      projectSelector={targetHost.projectSelector()}
+      directory={directory()}
+      runtimeKey={runtimeKey()}
+      reloadRevision={reloadRevision()}
+      remote={remote()}
+      mobile={props.isMobile}
+      vscode={isVSCodeRuntime()}
+      machineLock={machineLock()}
+      enterprise={{ locked: hubLocked(), organization: organization(), policyUnreadable: policyUnreadable() }}
+      gridDetails={gridDetails()}
+      providers={providers()}
+      catalog={catalog()}
+      catalogProviders={catalogProviders()}
+      connectableProviders={connectableProviders()}
+      integrationsLoadFailed={loadFailed()}
+      classification={{ routing: routing(), sourceNames: sourceNames(), directory: classifier().directory }}
+      disabledProviders={disabled().disabledProviders}
+      details={details()}
+      candidateAuth={candidateAuth()}
+      visibility={visibility()}
+      request={request()}
+      onRequestHandled={handled}
+      onSelectProvider={(id) => selectedId.set(id === CUSTOM_PROVIDER_ID ? "" : id)}
+      updateDisabledProvider={async (id, disable) => {
+        const dir = directory();
+        const ok = await disabled().updateDisabledProvider(id, disable);
+        if (ok) reloadFresh(dir);
+        return ok;
+      }}
+      connectKey={(request) => connectProviderKey(directory(), request)}
+      onAuthSaved={(id) => {
+        integrations().markCredentialSaved(id);
+        selectedId.set(id);
+        refreshAll();
+      }}
+      onRemoveSettled={(id, removed, dir) => {
+        if (removed && dir && nodeIdOfLocation(dir)) providerCreationAttempt(dir, id).finish();
+        refreshAll();
+        reloadFresh(dir);
+      }}
+      onMachineLabelsSaved={() => {
+        refreshSources();
+        reloadFresh();
+      }}
+      persistCustom={persistCustom}
+      disconnectCustom={async (id) => {
+        await removeProviderCredentials(directory(), integrationList(), id);
+        refreshAll();
+      }}
+    />
+  );
 }
 

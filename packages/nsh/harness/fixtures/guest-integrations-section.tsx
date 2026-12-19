@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { host, View } from "nsh";
 
 import { useGuestsStore } from "@/lib/guests/store";
 
@@ -9,6 +9,11 @@ import { probe } from "../probe";
 
 export function GuestIntegrationsSectionFixture() {
   useGuestsStore.setState({ guests: guestIntegrationGuests, status: "ready" });
+  const reloadCatalog = () => {
+    const guests = guestIntegrationGuests.map((guest) => ({ ...guest, integration: guest.integration && { ...guest.integration } }));
+    const arrived = { ...guests[0], id: "late-arrival", name: "Late Arrival" };
+    useGuestsStore.setState({ guests: [arrived, ...guests], status: "ready" });
+  };
   const connected = probe("guest-connect");
   const oauth: GuestOauthAccess = {
     status: (guestId) => guestIntegrationStatuses.get(guestId),
@@ -28,6 +33,7 @@ export function GuestIntegrationsSectionFixture() {
   };
   return (
     <View testID="fixture" class="self-start items-start gap-6 bg-background p-4 text-foreground antialiased">
+      {host.params.refresh === "true" ? <View testID="refresh" style={{ width: 8, height: 8 }} onPress={reloadCatalog} /> : null}
       {guestIntegrationDirections.map((direction) => (
         <View testID={`guests-${direction}-frame`} style={{ width: GUEST_INTEGRATIONS_WIDTH, direction }}>
           <GuestIntegrationsSection testID={`guests-${direction}`} oauth={oauth} loadNotificationChannels={async () => []} />

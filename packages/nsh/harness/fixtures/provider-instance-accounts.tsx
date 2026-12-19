@@ -4,7 +4,8 @@ import type { SourceControlProviderDescriptor } from "@/lib/source-control/provi
 
 import { t } from "../../src/lib/i18n";
 import { ProviderInstanceAccounts } from "../../src/ui/provider-instance-accounts";
-import type { ProviderSettings, SourceControlAuthEntry } from "../../src/ui/provider-instance-accounts";
+import type { SourceControlAuthEntry } from "../../src/ui/provider-instance-accounts";
+import type { ProviderSettings } from "../../src/ui/source-control-instance-settings";
 import {
   fakeProviderAccountsApi,
   providerInstanceAccountsStates,

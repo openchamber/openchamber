@@ -26,7 +26,7 @@ test("pending, empty, failed and old runtime settings remain distinct", async ()
   expect(pending.count(part("retry"))).toBe(0);
   const empty = await openState("empty");
   expect(empty.texts()).toContain("OpenCode offers no web search providers.");
-  expect(empty.count(part("mode-random"))).toBe(0);
+  expect(empty.count(part("mode-chip-random"))).toBe(0);
   const failed = await openState("failed");
   expect(failed.texts()).toContain("Couldn't read web search settings from OpenCode.");
   expect(failed.accessibility(part("retry"))?.label).toBe("Retry");
@@ -40,7 +40,7 @@ test("pending, empty, failed and old runtime settings remain distinct", async ()
 
 test("the project override disables mode and provider selection", async () => {
   const app = await openState("project-override");
-  expect(app.enabled(part("mode-off"))).toBe(false);
+  expect(app.enabled(part("mode-chip-off"))).toBe(false);
   expect(app.texts().join(" ")).toContain("/work/projects/dashboard/opencode.json");
   await app.press(part("provider-basic"));
   expect(app.enabled(part("use"))).toBe(false);
@@ -49,10 +49,10 @@ test("the project override disables mode and provider selection", async () => {
 
 test("selection changes the mode and using a provider updates its in-use badge", async () => {
   const app = await openState("providers");
-  await app.press(part("mode-random"));
+  await app.press(part("mode-chip-random"));
   expect(probeCount(app, "providers:selection:random")).toBe(1);
   expect(app.texts().join(" ")).toContain("rate limit");
-  await app.press(part("provider-basic"));
+  await app.press(part("provider-basic-card"));
   await app.press(part("use"));
   expect(probeCount(app, "providers:selection:basic")).toBe(1);
   await app.press(part("back"));
@@ -88,12 +88,12 @@ test("a form saves its required URL and optional region without sending a key", 
 
 test("environment keys have no edit or removal controls and unknown keys stay unknown", async () => {
   const app = await openState("providers");
-  await app.press(part("provider-env"));
+  await app.press(part("provider-env-card"));
   expect(app.texts().join(" ")).toContain("SEARCH_TEST_KEY");
   expect(app.count(part("save"))).toBe(0);
   expect(app.count(part("remove"))).toBe(0);
   const unknown = await openState("unknown-keys");
-  await unknown.press(part("provider-basic"));
+  await unknown.press(part("provider-basic-card"));
   expect(unknown.texts()).toContain("Couldn't read which keys are set.");
   expect(unknown.count(part("key"))).toBe(0);
 });
@@ -106,10 +106,26 @@ for (const state of ["enterprise", "machine"]) {
     expect(app.count(part("save"))).toBe(0);
     if (state === "machine") expect(app.texts().join(" ")).toContain("Build machine:");
     await app.press(part("back"));
-    await app.press(part("provider-saved"));
+    await app.press(part("provider-saved-card"));
     expect(app.enabled(part("remove"))).toBe(true);
     await app.press(part("remove"));
     expect(probeCount(app, `${state}:remove:saved`)).toBe(1);
     expect(app.count(part("key"))).toBe(0);
   });
 }
+
+test("reading the provider list again keeps a half-typed key and half-filled form", async () => {
+  const app = await openState("providers");
+  await app.press(part("provider-key"));
+  await app.type(part("key"), FIXTURE_WEB_SEARCH_KEY.slice(0, 7));
+  await app.press(part("refresh"));
+  expect(app.value(part("key"))).toBe(FIXTURE_WEB_SEARCH_KEY.slice(0, 7));
+  await app.press(part("back"));
+  await app.press(part("provider-form"));
+  await app.type(part("field-url"), FIXTURE_SEARCH_URL);
+  await app.type(part("field-region"), "europe");
+  await app.press(part("refresh"));
+  expect(app.value(part("field-region"))).toBe("europe");
+  await app.press(part("save"));
+  expect(probeCount(app, "providers:credential:form:matches")).toBe(1);
+});

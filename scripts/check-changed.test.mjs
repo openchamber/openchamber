@@ -64,15 +64,18 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     }
     mkdirSync(path.join(root, 'packages/web'), { recursive: true });
     writeFileSync(path.join(root, 'packages/web/package.json'), JSON.stringify({ scripts: { 'lint:server': 'echo server-lint-ran' } }));
-    writeFileSync(path.join(root, 'oxlint.anti-slop.config.ts'), 'export default { rules: { "no-debugger": "error" } };\n');
+    writeFileSync(path.join(root, 'oxlint.anti-slop.config.ts'), 'export default { rules: { "no-debugger": "error" }, overrides: [{ files: ["packages/web/**/*.ts"], rules: { "no-var": "error" } }] };\n');
     const first = path.join(root, 'packages/web/a file.ts');
     const large = path.join(root, 'packages/web/large.ts');
+    const scoped = path.join(root, 'packages/web/scoped.ts');
     writeFileSync(first, '// ї\n');
+    writeFileSync(scoped, 'export var backlog = 1;\n');
     writeFileSync(large, '// line\n'.repeat(801));
     execFileSync('git', ['init', '--quiet'], { cwd: root });
     execFileSync('git', ['add', '.'], { cwd: root });
     const base = execFileSync('git', ['write-tree'], { cwd: root, encoding: 'utf8' }).trim();
     writeFileSync(first, '');
+    writeFileSync(scoped, 'export var backlog = 2;\n');
     writeFileSync(large, '// line\n'.repeat(802));
     writeFileSync(path.join(root, 'probe.js'), 'debugger;\n');
 
@@ -86,6 +89,7 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     assert.match(check.stdout, /server-lint-ran/);
     assert.match(check.stdout, /packages\/web\/large\.ts: 801 → 802 lines/);
     assert.match(check.stdout, /no-debugger\): 0 → 1 \(grew in probe\.js\)/);
+    assert.doesNotMatch(check.stdout, /no-var/, 'the backlog of a rule limited to some files is counted at the base too');
     const deslop = run('anti-slop.mjs', ['file', 'probe.js', '--claims-dir', path.join(root, 'claims')]);
     assert.equal(deslop.status, 0, deslop.stderr);
     assert.match(deslop.stdout, /1 findings[\s\S]+no-debugger/);

@@ -1,7 +1,15 @@
 import { signal, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { removeProviderCredentials } from "@/components/sections/providers/provider-key-writes";
+import { checkMachineProviderRemoval, removeProviderFromConfig } from "@/components/sections/providers/providerSource";
 import type { ProviderSources } from "@/components/sections/providers/providerSource";
+import { writeMachineProviderIcon } from "@/lib/customProviderIcons";
+import { providerLogoUploadSupported, removeProviderLogo } from "@/lib/customProviderLogos";
+import { nodeIdOfLocation } from "@/lib/locations/location";
+import { loadIntegrationCatalog } from "@/lib/opencode/integration-catalog";
+import { updateDesktopSettings } from "@/lib/persistence";
+import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
 import { captureRuntimeInstance } from "../state/runtime-switch";
@@ -33,6 +41,35 @@ export type ProviderPageActionsProps = {
   testID?: string;
 };
 
+async function clearLocalProviderAppearance(providerId: string): Promise<void> {
+  const ui = useUIStore.getState();
+  if (ui.customProviderIcons[providerId]) {
+    const icons = { ...ui.customProviderIcons };
+    delete icons[providerId];
+    await updateDesktopSettings({ customProviderIcons: icons });
+    ui.setCustomProviderIcon(providerId, null);
+  }
+  if (ui.customProviderLogos[providerId] && providerLogoUploadSupported()) {
+    await removeProviderLogo(providerId);
+    ui.setCustomProviderLogo(providerId, null);
+  }
+}
+
+const PROVIDER_REMOVAL: ProviderRemoval = {
+  nodeIdOfLocation,
+  checkMachineProviderRemoval,
+  removeLocalProviderCredentials: async (directory, providerId, isCurrent) => {
+    const { integrations } = await loadIntegrationCatalog(directory);
+    if (isCurrent()) await removeProviderCredentials(directory, integrations, providerId);
+  },
+  removeProviderFromConfig,
+  removeProviderLogo,
+  clearMachineProviderIcon: async (directory, providerId) => {
+    await writeMachineProviderIcon(directory, providerId, null);
+  },
+  clearLocalProviderAppearance,
+};
+
 function ProviderActionHint(props: { text: string; children: JSX.Element }) {
   return (
     <View class="shrink-0" tooltip={<TooltipContent side="bottom" sideOffset={6}>{props.text}</TooltipContent>}>
@@ -51,11 +88,12 @@ export function ProviderPageActions(props: ProviderPageActionsProps) {
   const removing = signal(false);
 
   const remove = async () => {
-    const { providerId, providerName, directory, removableFrom, onRemoveSettled, providerRemoval } = props;
+    const { providerId, providerName, directory, removableFrom, onRemoveSettled } = props;
+    const providerRemoval = props.providerRemoval ?? PROVIDER_REMOVAL;
     if (!removableFrom || removing()) return;
 
     const current = captureRuntimeInstance();
-    const machine = directory && providerRemoval?.nodeIdOfLocation(directory);
+    const machine = directory && providerRemoval.nodeIdOfLocation(directory);
     const checkoutOnly = machine && !directory?.endsWith("@settings");
     const { custom, project, user } = removableFrom;
     const files = (checkoutOnly ? [project] : [custom, project, user])
@@ -72,7 +110,6 @@ export function ProviderPageActions(props: ProviderPageActionsProps) {
     let removed = false;
     const failure = t("settings.providers.remove.toast.failed", { provider: providerName });
     try {
-      if (!providerRemoval) throw new Error(failure);
       if (machine && directory) {
         await providerRemoval.checkMachineProviderRemoval(providerId, directory, failure);
       } else {

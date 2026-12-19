@@ -1,4 +1,4 @@
-import { Text, View, effect, openUrl, signal, untracked } from "nsh";
+import { Text, View, computed, effect, openUrl, signal, untracked } from "nsh";
 
 import { guestPackageIconSrc, resolveGuestIconName } from "@/lib/guests/icon";
 import type { InstalledGuest } from "@/lib/guests/types";
@@ -42,6 +42,34 @@ const unavailable: typeof Channels.connectNotificationChannel = async () => ({ o
 const notRemoved: typeof Channels.disconnectNotificationChannel = async () => false;
 const openOutside = async (url: string): Promise<boolean> => (await openUrl(url)).opened;
 
+type ChannelFieldProps = {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  masked?: boolean;
+  placeholder?: string;
+  info?: string;
+  testID?: string;
+};
+
+function ChannelField(props: ChannelFieldProps) {
+  return (
+    <SettingsStackedField testID={props.testID ? `${props.testID}-field` : undefined} label={props.label} info={props.info} controlClass="w-full max-w-none">
+      <Input
+        testID={props.testID}
+        masked={props.masked}
+        value={props.value}
+        onChange={(value) => props.onChange(value)}
+        placeholder={props.placeholder}
+        label={props.label}
+        class="h-8 min-w-0 flex-1 rounded-md px-3"
+        disabled={props.disabled}
+      />
+    </SettingsStackedField>
+  );
+}
+
 export function NotificationChannelCard(props: NotificationChannelCardProps) {
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
   const iconSrc = () => {
@@ -59,15 +87,24 @@ export function NotificationChannelCard(props: NotificationChannelCardProps) {
   effect(() => () => { mounted = false; });
   const isCurrent = () => mounted && getRuntimeKey() === ownerRuntimeKey;
 
+  const storedInstance = computed(() => props.channel.account?.instance);
   effect(() => {
-    const storedInstance = props.channel.account?.instance;
-    if (storedInstance) untracked(() => instance.set(storedInstance));
+    const stored = storedInstance();
+    if (stored) instance.set(stored);
   });
 
   const label = () => props.channel.channel.label;
   const account = () => props.channel.account;
   const connected = () => Boolean(account() && account()?.account.status === "valid");
   const needsAttention = () => Boolean(account() && account()?.account.status === "invalid");
+  const instanceLabel = () => {
+    const { instances } = props.channel.channel;
+    return instances.kind === "user" ? instances.label : "";
+  };
+  const instancePlaceholder = () => {
+    const { instances } = props.channel.channel;
+    return (instances.kind === "user" ? instances.placeholder : undefined) ?? "https://";
+  };
   const needsUsername = () => props.channel.channel.token.username;
   const accountName = () => {
     const current = account();
@@ -163,20 +200,6 @@ export function NotificationChannelCard(props: NotificationChannelCardProps) {
     }
   };
 
-  const field = (key: string, labelText: string, value: () => string, onChange: (value: string) => void, extra: { placeholder?: string; info?: string } = {}) => (
-    <SettingsStackedField testID={id(`${key}-field`)} label={labelText} info={extra.info} controlClass="w-full max-w-none">
-      <Input
-        testID={id(key)}
-        value={value()}
-        onChange={onChange}
-        placeholder={extra.placeholder}
-        label={labelText}
-        class="h-8 min-w-0 flex-1 rounded-md px-3"
-        disabled={isBusy()}
-      />
-    </SettingsStackedField>
-  );
-
   return (
     <IntegrationCatalogCard
       testID={props.testID}
@@ -196,28 +219,36 @@ export function NotificationChannelCard(props: NotificationChannelCardProps) {
       onOpenChange={(next: boolean) => open.set(next)}
     >
       <View class="gap-3">
-        {account() ? (
+        <If when={account()}>
           <Text testID={id("account")} class="text-[12.5px] leading-[18px] text-muted-foreground">
             {t("settings.integrations.channels.account", { account: accountName(), instance: account()?.instance ?? "" })}
           </Text>
-        ) : null}
-        {needsAttention() ? (
+        </If>
+        <If when={needsAttention()}>
           <Text testID={id("attention")} class="text-[12.5px] leading-[18px] text-status-warning">
             {account()?.account.invalidReason === "instance-changed"
               ? t("settings.integrations.channels.invalid.movedHint", { name: label() })
               : t("settings.integrations.channels.invalid.hint", { name: label() })}
           </Text>
-        ) : null}
-        {props.channel.channel.instances.kind === "user"
-          ? field("instance", props.channel.channel.instances.label, instance, (value) => instance.set(value), {
-            placeholder: props.channel.channel.instances.placeholder ?? "https://",
-          })
-          : null}
-        {needsUsername() ? field("username", t("settings.integrations.guests.field.username"), username, (value) => username.set(value)) : null}
-        {field("token", t("settings.integrations.guests.field.token"), token, (value) => token.set(value), { info: t("settings.integrations.channels.field.token.info") })}
-        {createTokenUrl() || props.channel.channel.token.scopes.length > 0 ? (
+        </If>
+        <If when={props.channel.channel.instances.kind === "user"}>
+          <ChannelField testID={id("instance")} label={instanceLabel()} value={instance()} onChange={instance.set} disabled={isBusy()} placeholder={instancePlaceholder()} />
+        </If>
+        <If when={needsUsername()}>
+          <ChannelField testID={id("username")} label={t("settings.integrations.guests.field.username")} value={username()} onChange={username.set} disabled={isBusy()} />
+        </If>
+        <ChannelField
+          testID={id("token")}
+          label={t("settings.integrations.guests.field.token")}
+          info={t("settings.integrations.channels.field.token.info")}
+          masked
+          value={token()}
+          onChange={token.set}
+          disabled={isBusy()}
+        />
+        <If when={createTokenUrl() || props.channel.channel.token.scopes.length > 0}>
           <View class="flex-col items-start gap-0.5">
-            {createTokenUrl() ? (
+            <If when={createTokenUrl()}>
               <Button
                 testID={id("create-token")}
                 size="xs"
@@ -229,17 +260,17 @@ export function NotificationChannelCard(props: NotificationChannelCardProps) {
                   if (url) void (props.openExternalUrl ?? openOutside)(url);
                 }}
               />
-            ) : null}
-            {props.channel.channel.token.scopes.length > 0 ? (
+            </If>
+            <If when={props.channel.channel.token.scopes.length > 0}>
               <Text testID={id("scopes")} class="text-[12.5px] leading-[18px] text-muted-foreground">
                 {`${t("settings.integrations.channels.field.token.scopes")} `}
                 <Text class="font-mono text-foreground">{props.channel.channel.token.scopes.join(", ")}</Text>
               </Text>
-            ) : null}
+            </If>
           </View>
-        ) : null}
+        </If>
         <View class="flex-row flex-wrap items-center gap-2">
-          {account() ? (
+          <If when={account()}>
             <Button
               testID={id("disconnect")}
               size="sm"
@@ -248,9 +279,9 @@ export function NotificationChannelCard(props: NotificationChannelCardProps) {
               label={t("settings.integrations.guests.actions.disconnect")}
               onPress={() => void disconnect()}
             />
-          ) : null}
+          </If>
           <Button testID={id("connect")} size="sm" disabled={isBusy()} onPress={() => void connect()}>
-            {isBusy() ? <Icon name="loader-4" class="size-3.5 animate-spin" /> : null}
+            <If when={isBusy()}><Icon name="loader-4" class="size-3.5 animate-spin" /></If>
             <Text>{account() ? t("settings.integrations.channels.actions.reconnect") : t("settings.integrations.guests.actions.connect")}</Text>
           </Button>
         </View>

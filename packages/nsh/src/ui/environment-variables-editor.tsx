@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { signal, Text, untracked, View } from "nsh";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
@@ -64,19 +64,22 @@ export function EnvironmentVariablesEditor(props: EnvironmentVariablesEditorProp
 
   return (
     <View testID={props.testID} class="gap-3">
-      {props.names.length === 0 ? (
+      <If when={props.names.length === 0}>
         <Text testID={sub(props.testID, "empty")} class={SETTINGS_HELPER_CLASS}>{t("settings.environment.editor.empty")}</Text>
-      ) : (
+      </If>
+      <If when={!(props.names.length === 0)}>
         <View testID={sub(props.testID, "list")} class="w-full max-w-[32rem] gap-1">
-          {props.names.map((name) => {
+          <Each of={props.names} key={(name) => name}>{(item) => {
+            const name = untracked(item);
             const rowID = sub(props.testID, `row-${name}`);
             return (
               <View testID={rowID} class="min-h-8 flex-row flex-wrap items-center gap-2">
                 <Text testID={sub(rowID, "label")} class="min-w-0 truncate font-mono text-[12px] leading-[16px] text-foreground">{name}</Text>
-                {replacing() === name ? (
+                <If when={replacing() === name}>
                   <View class="min-w-0 flex-1 flex-row items-center gap-2">
                     <Input
                       testID={sub(rowID, "new-value")}
+                      masked
                       autoFocus
                       value={replacementValue()}
                       onChange={(next) => replacementValue.set(next)}
@@ -105,7 +108,8 @@ export function EnvironmentVariablesEditor(props: EnvironmentVariablesEditorProp
                       label={t("settings.common.actions.cancel")}
                     />
                   </View>
-                ) : (
+                </If>
+                <If when={!(replacing() === name)}>
                   <View class="ms-auto shrink-0 flex-row items-center gap-1">
                     <Button
                       testID={sub(rowID, "replace")}
@@ -133,12 +137,12 @@ export function EnvironmentVariablesEditor(props: EnvironmentVariablesEditorProp
                       <Icon name="delete-bin" class="size-3.5" />
                     </Button>
                   </View>
-                )}
+                </If>
               </View>
             );
-          })}
+          }}</Each>
         </View>
-      )}
+      </If>
 
       <View testID={sub(props.testID, "add-form")} class="gap-1.5">
         <View class="w-full max-w-[32rem] flex-row flex-wrap items-center gap-2">
@@ -156,6 +160,7 @@ export function EnvironmentVariablesEditor(props: EnvironmentVariablesEditorProp
           />
           <Input
             testID={sub(props.testID, "value")}
+            masked
             value={newValue()}
             onChange={(next) => newValue.set(next)}
             onSubmit={() => void handleAdd()}
@@ -178,11 +183,11 @@ export function EnvironmentVariablesEditor(props: EnvironmentVariablesEditorProp
             <Text>{t("settings.environment.editor.add")}</Text>
           </Button>
         </View>
-        {nameInvalid() ? (
+        <If when={nameInvalid()}>
           <Text testID={sub(props.testID, "invalid")} class="text-[12.5px] leading-[18px] text-status-error">
             {t("settings.environment.editor.invalidName")}
           </Text>
-        ) : null}
+        </If>
       </View>
     </View>
   );

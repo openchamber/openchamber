@@ -27,7 +27,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 import { gateCache, lintIncrementally } from './lib/fast-gate.mjs';
@@ -201,14 +201,32 @@ export const parseOxlintReport = (stdout) => {
   return JSON.parse(stdout.slice(start)).diagnostics;
 };
 
-const runOxlint = (bun, files, cwd) => {
+const runOxlint = (bun, files, cwd, config = OXLINT_CONFIG) => {
   if (files.length === 0) return [];
-  const result = spawnSync(bun, ['x', 'oxlint', '-c', OXLINT_CONFIG, '-f', 'json', ...files], {
+  const result = spawnSync(bun, ['x', 'oxlint', '-c', config, '-f', 'json', ...files], {
     cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
   });
   if (result.error) throw result.error;
   if (!result.stdout) throw new Error(`oxlint produced no report: ${result.stderr?.trim() || result.signal || `exit code ${result.status}`}`);
   return parseOxlintReport(result.stdout);
+};
+
+/**
+ * The ratchet config for a copy of the base in `dir`. oxlint matches an
+ * override's `files` against the folder its config is in, so with the
+ * repository's own config a rule limited to `packages/nsh/**` reports nothing
+ * for the copy and its whole backlog looks new.
+ */
+const writeBaseOxlintConfig = (dir) => {
+  const target = path.join(dir, 'oxlint-base.config.mjs');
+  writeFileSync(target, `import path from 'node:path';
+import config from ${JSON.stringify(pathToFileURL(OXLINT_CONFIG).href)};
+export default {
+  ...config,
+  jsPlugins: (config.jsPlugins ?? []).map((plugin) => ({ ...plugin, specifier: path.resolve(${JSON.stringify(REPO_ROOT)}, plugin.specifier) })),
+};
+`);
+  return target;
 };
 
 const checkRatchet = (bun, base, files, renames, deleted) => {
@@ -226,7 +244,7 @@ const checkRatchet = (bun, base, files, renames, deleted) => {
       writeFileSync(target, content);
       baseFiles.push(target);
     }
-    const baseCounts = countFindings(runOxlint(bun, baseFiles, baseDir), (file) => path.relative(baseDir, path.resolve(baseDir, file)));
+    const baseCounts = countFindings(runOxlint(bun, baseFiles, baseDir, writeBaseOxlintConfig(baseDir)), (file) => path.relative(baseDir, path.resolve(baseDir, file)));
     return { violations: findRatchetViolations(baseCounts, current), baseSizes };
   } finally {
     rmSync(baseDir, { recursive: true, force: true });

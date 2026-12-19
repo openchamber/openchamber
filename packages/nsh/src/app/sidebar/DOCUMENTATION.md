@@ -155,6 +155,11 @@ the bounded fallback releases the load for an empty or hidden sidebar.
   gets a badge and, as in React, no toast. On the web `src/host/window.ts` answers `document.hasFocus()`
   from the page's real focus, because the app runs in a blank frame that never has it and every request
   would count as off screen.
+- Catalog and MCP status events take their own channel
+  (`Workspace.subscribeCatalogEvents`). `src/app/catalog-events.ts` gives them to
+  React's `scheduleCatalogReload` and `scheduleMcpStatusRefresh`, which read the
+  shared agents, commands, skills, plugins, MCP and provider stores again. The child store
+  manager it passes stays empty: no NSH page reads a directory's config from one.
 - `group-status.ts` says what an empty group shows: loading, a failure with
   Try again, or nothing, with the rules of React's `useSidebarGroupStatus`
   over the shared list's load and the native reads. A failed native read is

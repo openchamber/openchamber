@@ -6,6 +6,7 @@ import type { CustomEndpointFormat, CustomEndpointInput, RoutingState, testClass
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { ClassifierTestButton } from "./classifier-test-button";
+import type { ClassifierTestButtonProps } from "./classifier-test-button";
 import { FIELD_SURFACE, FieldEdges } from "./input/input";
 import { SettingsChipGroup, SettingsFieldRow, SettingsSection, SETTINGS_DESCRIPTION_CLASS } from "./settings-section";
 
@@ -17,6 +18,7 @@ export type CustomEndpointFieldsProps = {
   clearCustomEndpoint?: () => Promise<void>;
   testClassifier?: typeof testClassifier;
   directory?: string;
+  classifierSourceNames?: ClassifierTestButtonProps["classifierSourceNames"];
   testID?: string;
 };
 
@@ -127,13 +129,6 @@ export function CustomEndpointFields(props: CustomEndpointFieldsProps) {
   const testDisabled = () => busy() || (testsSaved()
     ? model() !== savedModel() || key() !== "" || format() !== savedFormat()
     : !canSave());
-  const testForTarget = computed(() => {
-    const test = props.testClassifier;
-    const directory = props.directory;
-    if (!test || !directory) return test;
-    const forDirectory: typeof testClassifier = (draft, _directory, savedCustom) => test(draft, directory, savedCustom);
-    return forDirectory;
-  });
 
   return (
     <SettingsSection
@@ -144,7 +139,7 @@ export function CustomEndpointFields(props: CustomEndpointFieldsProps) {
       infoPopupTestID={id("section-info-popup")}
     >
       <View class="gap-4">
-          {pinned() ? (
+          <If when={pinned()}>
             <>
               <Text testID={id("pinned")} class={SETTINGS_DESCRIPTION_CLASS}>
                 {t("settings.classification.custom.pinned", { url: saved()?.url ?? "", model: savedModel() })}
@@ -155,7 +150,8 @@ export function CustomEndpointFields(props: CustomEndpointFieldsProps) {
                 </Text>
               </SettingsFieldRow>
             </>
-          ) : (
+          </If>
+          <If when={!pinned()}>
             <>
               <SettingsFieldRow
                 testID={id("format-row")}
@@ -239,7 +235,7 @@ export function CustomEndpointFields(props: CustomEndpointFieldsProps) {
                   disabled={busy() || !canSave()}
                   label={t("settings.classification.custom.save")}
                 />
-                {saved() ? (
+                <If when={saved()}>
                   <Button
                     testID={id("remove")}
                     size="sm"
@@ -249,20 +245,22 @@ export function CustomEndpointFields(props: CustomEndpointFieldsProps) {
                     disabled={busy()}
                     label={t("settings.classification.custom.remove")}
                   />
-                ) : null}
+                </If>
               </SettingsFieldRow>
-              {error() ? <Text testID={id("error")} class={SETTINGS_DESCRIPTION_CLASS}>{error()}</Text> : null}
+              <If when={error()}><Text testID={id("error")} class={SETTINGS_DESCRIPTION_CLASS}>{error()}</Text></If>
               <SettingsFieldRow testID={id("test-row")} label={null}>
                 <ClassifierTestButton
                   testID={id("test")}
                   disabled={testDisabled()}
                   savedCustom={testsSaved()}
                   draft={testsSaved() ? undefined : draftEndpoint}
-                  testClassifier={testForTarget()}
+                  testClassifier={props.testClassifier}
+                  directory={props.directory}
+                  classifierSourceNames={props.classifierSourceNames}
                 />
               </SettingsFieldRow>
             </>
-          )}
+          </If>
       </View>
     </SettingsSection>
   );

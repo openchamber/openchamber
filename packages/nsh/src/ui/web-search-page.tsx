@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 import { Input as NativeInput } from "nsh/base";
 
 import type { WebSearchConnectAnswer, WebSearchConnectMethod, WebSearchProvider, WebSearchProviderAccess, WebSearchSelection } from "@/lib/opencode/websearch";
@@ -32,6 +32,7 @@ type ModeValue = WebSearchSelection["kind"];
 type ProviderChoice = { scope: string; id: string };
 type ModeOption = { value: ModeValue; label: string; disabled?: boolean };
 type Choose = (selection: WebSearchSelection) => void;
+type KeyInput = { id: string; field: string | null; name: string; placeholder: string; url: boolean };
 
 const META = "text-[12.5px] leading-[18px]";
 const INPUT_CLASS = "min-w-0 flex-1 rounded-md px-3 font-mono text-xs";
@@ -119,8 +120,6 @@ function ProviderKeyRow(props: { entry: ProviderEntry; access: WebSearchProvider
   const draft = signal("");
   const answers = signal<ReadonlyMap<string, string>>(new Map());
   const busy = signal(false);
-  let mounted = true;
-  cleanup(() => { mounted = false; });
   const provider = () => props.entry.provider;
   const takesKey = () => props.connect.kind === "key";
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
@@ -134,7 +133,6 @@ function ProviderKeyRow(props: { entry: ProviderEntry; access: WebSearchProvider
     const answer: WebSearchConnectAnswer = Object.fromEntries([...answers()].map(([name, value]) => [name, value.trim()]).filter(([, value]) => value !== ""));
     busy.set(true);
     const ok = await host.saveKey(current.id, { key: key ? draft().trim() : "", answer }).catch(() => false);
-    if (!mounted) return;
     busy.set(false);
     if (ok) {
       draft.set("");
@@ -149,7 +147,6 @@ function ProviderKeyRow(props: { entry: ProviderEntry; access: WebSearchProvider
     if (!host || busy() || props.access.key.kind !== "stored") return;
     busy.set(true);
     const ok = await host.removeKey(provider().id).catch(() => false);
-    if (!mounted) return;
     busy.set(false);
     if (!ok) toast.error(t("settings.webSearch.toast.keyRemoveFailed"));
   };
@@ -161,28 +158,43 @@ function ProviderKeyRow(props: { entry: ProviderEntry; access: WebSearchProvider
   };
   const rowLabel = () => takesKey() ? t("settings.webSearch.keys.label")
     : props.connect.fields.length === 1 ? props.connect.fields[0].label : t("settings.webSearch.keys.connectionLabel");
-  const editor = () => {
-    const inputs = props.connect.fields.map((field) => <CredentialInput label={t("settings.webSearch.keys.fieldAria", { provider: provider().name, field: field.label })}
-      testID={part(`field-${field.key}`)} placeholder={field.label} value={answers().get(field.key) ?? ""}
-      url={field.url} onChange={(next) => answers.update((current) => new Map(current).set(field.key, next))} onSubmit={() => void save()} />);
-    if (takesKey()) inputs.push(
-      <CredentialInput testID={part("key")} masked label={t("settings.webSearch.keys.inputAria", { provider: provider().name })}
-        placeholder={t("settings.webSearch.keys.placeholder")} value={draft()} onChange={(value) => draft.set(value)} onSubmit={() => void save()} />,
-    );
-    const action = <Button size="xs" testID={part("save")} label={t("settings.webSearch.keys.save")} disabled={!canSave()} onPress={() => void save()} />;
-    return inputs.length === 1 ? <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex-row items-center gap-2`}>{inputs}{action}</View>
-      : <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex-col gap-2`}>{inputs.slice(0, -1)}<View class="flex-row items-center gap-2">{inputs.at(-1)}{action}</View></View>;
+  const inputs = computed((): KeyInput[] => [
+    ...props.connect.fields.map((field) => ({ id: `field-${field.key}`, field: field.key, name: t("settings.webSearch.keys.fieldAria", { provider: provider().name, field: field.label }), placeholder: field.label, url: field.url })),
+    ...(takesKey() ? [{ id: "key", field: null, name: t("settings.webSearch.keys.inputAria", { provider: provider().name }), placeholder: t("settings.webSearch.keys.placeholder"), url: false }] : []),
+  ]);
+  const input = (item: () => KeyInput) => <CredentialInput testID={part(item().id)} label={item().name} placeholder={item().placeholder} masked={item().field === null} url={item().url}
+    value={item().field === null ? draft() : answers().get(item().field ?? "") ?? ""} onSubmit={() => void save()}
+    onChange={(next) => {
+      const { field } = item();
+      if (field === null) draft.set(next);
+      else answers.update((current) => new Map(current).set(field, next));
+    }} />;
+  const status = () => props.access.key;
+  const stored = () => status().kind === "stored";
+  const environmentName = () => {
+    const current = status();
+    return current.kind === "env" ? current.name : null;
   };
-  const control = () => {
-    const status = props.access.key;
-    if (status.kind === "stored") return <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex-row items-center justify-end gap-2`}>
-      <Text class={`${META} text-muted-foreground`}>{t(takesKey() ? "settings.webSearch.keys.saved" : "settings.webSearch.keys.connected")}</Text>
-      <Button size="xs" variant="outline" testID={part("remove")} disabled={busy() || !props.host} label={t("settings.webSearch.keys.remove")} onPress={() => void remove()} />
-    </View>;
-    if (status.kind === "env") return <Text class={`${META} text-muted-foreground`}>{t("settings.webSearch.keys.fromEnv", { name: status.name })}</Text>;
-    return props.locked ? null : editor();
-  };
-  return <SettingsFieldRow label={rowLabel()} info={hint()}>{control()}</SettingsFieldRow>;
+  return <SettingsFieldRow label={rowLabel()} info={hint()}>
+    <If when={stored()}>
+      <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex-row items-center justify-end gap-2`}>
+        <Text class={`${META} text-muted-foreground`}>{t(takesKey() ? "settings.webSearch.keys.saved" : "settings.webSearch.keys.connected")}</Text>
+        <Button size="xs" variant="outline" testID={part("remove")} disabled={busy() || !props.host} label={t("settings.webSearch.keys.remove")} onPress={() => void remove()} />
+      </View>
+    </If>
+    <If when={environmentName() !== null}>
+      <Text class={`${META} text-muted-foreground`}>{t("settings.webSearch.keys.fromEnv", { name: environmentName() ?? "" })}</Text>
+    </If>
+    <If when={!stored() && environmentName() === null && !props.locked}>
+      <View class={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex-col gap-2`}>
+        <Each of={inputs().slice(0, -1)} key={(item) => item.id}>{input}</Each>
+        <View class="flex-row items-center gap-2">
+          <Each of={inputs().slice(-1)} key={(item) => item.id}>{input}</Each>
+          <Button size="xs" testID={part("save")} label={t("settings.webSearch.keys.save")} disabled={!canSave()} onPress={() => void save()} />
+        </View>
+      </View>
+    </If>
+  </SettingsFieldRow>;
 }
 
 function ProviderDetail(props: { entry: ProviderEntry; snapshot: WebSearchSnapshot; choose: Choose; onBack: () => void; enterpriseMode?: boolean; machineLock?: string | null; host?: WebSearchHost; testID?: string }) {
@@ -193,11 +205,9 @@ function ProviderDetail(props: { entry: ProviderEntry; snapshot: WebSearchSnapsh
     : props.entry.usable ? null
     : t(props.entry.access?.connect?.kind === "form" ? "settings.webSearch.detail.needsSetup" : "settings.webSearch.detail.needsKey", { provider: provider().name });
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
-  const account = () => {
+  const connection = () => {
     const access = props.entry.access;
-    if (!access) return <Text class={SETTINGS_HELPER_CLASS}>{t("settings.webSearch.state.keysUnavailable")}</Text>;
-    return access.connect ? <ProviderKeyRow entry={props.entry} access={access} connect={access.connect} locked={locked()} host={props.host} testID={props.testID} />
-      : <Text class={SETTINGS_HELPER_CLASS}>{t("settings.webSearch.detail.noKey")}</Text>;
+    return access?.connect ? [{ access, connect: access.connect }] : [];
   };
   return <SettingsPageLayout title={provider().name} titleLeading={<SettingsBackButton testID={part("back")} label={t("settings.webSearch.detail.back")} onClick={props.onBack} />} showSaveStatus>
     <SettingsSection>
@@ -210,7 +220,11 @@ function ProviderDetail(props: { entry: ProviderEntry; snapshot: WebSearchSnapsh
     <SettingsSection>
       <View class="gap-4">
         {locked() ? <Text class={SETTINGS_HELPER_CLASS}>{props.machineLock ? `${props.machineLock}: ` : ""}{t("settings.webSearch.keys.enterpriseMode")}</Text> : null}
-        {account()}
+        <If when={props.entry.access === null}><Text class={SETTINGS_HELPER_CLASS}>{t("settings.webSearch.state.keysUnavailable")}</Text></If>
+        <If when={props.entry.access !== null && props.entry.access.connect === null}><Text class={SETTINGS_HELPER_CLASS}>{t("settings.webSearch.detail.noKey")}</Text></If>
+        <Each of={connection()} key={() => provider().id}>
+          {(current) => <ProviderKeyRow entry={props.entry} access={current().access} connect={current().connect} locked={locked()} host={props.host} testID={props.testID} />}
+        </Each>
       </View>
     </SettingsSection>
   </SettingsPageLayout>;
@@ -238,36 +252,54 @@ export function WebSearchPage(props: WebSearchPageProps) {
       if (!ok && scope() === currentScope) toast.error(t("settings.webSearch.toast.saveFailed"));
     });
   };
-  const body = () => {
+  const ready = () => {
     const current = snapshot();
-    if (current) return <>
-      <ModeSection snapshot={current} choose={choose} testID={part("mode")} />
-      <SettingsSection title={t("settings.webSearch.section.providers")} info={t("settings.webSearch.section.providersInfo")} settingsItem="web-search.providers">
-        {entries().length ? <View class={SETTINGS_CARD_GRID_CLASS}>
-          {entries().map((entry) => <ProviderCard testID={part(`provider-${entry.provider.id}`)} entry={entry} snapshot={current} choose={choose}
-            onOpen={() => opened.set({ scope: scope(), id: entry.provider.id })} />)}
-        </View> : <Text class={SETTINGS_HELPER_CLASS}>{t("settings.webSearch.state.noProviders")}</Text>}
-        {current.access === null ? <Text class={`${SETTINGS_HELPER_CLASS} mt-3`}>{t("settings.webSearch.state.keysUnavailable")}</Text> : null}
-      </SettingsSection>
-    </>;
-    const state = props.state;
-    if (state?.kind === "failed" && state.scope === scope()) return <SettingsSection>
-      <View class="flex-row flex-wrap items-center gap-3">
-        <Text class={`${META} text-status-error`}>{t(state.needsUpdate ? "settings.machines.error.needs_update" : "settings.webSearch.state.loadFailed")}</Text>
-        <Button testID={part("retry")} variant="outline" size="xs" label={t("settings.webSearch.actions.retry")} disabled={!props.host} onPress={() => load(props.host)} />
-      </View>
-    </SettingsSection>;
-    return <SettingsSection><Text class={SETTINGS_HELPER_CLASS}>{t("settings.webSearch.state.loading")}</Text></SettingsSection>;
+    return current ? [current] : [];
   };
-  const content = () => {
+  const detail = () => {
     const current = snapshot();
     const entry = active();
-    if (current && entry) return <ProviderDetail entry={entry} snapshot={current} choose={choose} onBack={() => opened.set(null)} host={props.host}
-      enterpriseMode={props.enterpriseMode} machineLock={props.machineLock} testID={props.testID} />;
-    return <SettingsPageLayout title={t("settings.page.webSearch.title")} namedBySidebar showSaveStatus>
-      <SettingsProjectSelector {...props.projectSelector} desktopTriggerGlyphClass="size-4 shrink-0" className="ms-auto mb-4 w-56 max-w-full" />
-      <View>{body()}</View>
-    </SettingsPageLayout>;
+    return current && entry ? [{ entry, snapshot: current }] : [];
   };
-  return <View testID={props.testID} class="min-h-0 flex-1">{content()}</View>;
+  const failure = () => {
+    const state = props.state;
+    return !snapshot() && state?.kind === "failed" && state.scope === scope() ? state : null;
+  };
+  return <View testID={props.testID} class="min-h-0 flex-1">
+    <Each of={detail()} key={(current) => current.entry.provider.id}>
+      {(current) => <ProviderDetail entry={current().entry} snapshot={current().snapshot} choose={choose} onBack={() => opened.set(null)} host={props.host}
+        enterpriseMode={props.enterpriseMode} machineLock={props.machineLock} testID={props.testID} />}
+    </Each>
+    <If when={detail().length === 0}>
+      <SettingsPageLayout title={t("settings.page.webSearch.title")} namedBySidebar showSaveStatus>
+        <SettingsProjectSelector {...props.projectSelector} desktopTriggerGlyphClass="size-4 shrink-0" className="ms-auto mb-4 w-56 max-w-full" />
+        <Each of={ready()} key={(current) => current.scope}>
+          {(current) => <View>
+            <ModeSection snapshot={current()} choose={choose} testID={part("mode")} />
+            <SettingsSection title={t("settings.webSearch.section.providers")} info={t("settings.webSearch.section.providersInfo")} settingsItem="web-search.providers">
+              <If when={entries().length > 0}>
+                <View class={SETTINGS_CARD_GRID_CLASS}>
+                  <Each of={entries()} key={(entry) => entry.provider.id}>
+                    {(entry) => <ProviderCard testID={part(`provider-${entry().provider.id}`)} entry={entry()} snapshot={current()} choose={choose}
+                      onOpen={() => opened.set({ scope: scope(), id: entry().provider.id })} />}
+                  </Each>
+                </View>
+              </If>
+              <If when={entries().length === 0}><Text class={SETTINGS_HELPER_CLASS}>{t("settings.webSearch.state.noProviders")}</Text></If>
+              <If when={current().access === null}><Text class={`${SETTINGS_HELPER_CLASS} mt-3`}>{t("settings.webSearch.state.keysUnavailable")}</Text></If>
+            </SettingsSection>
+          </View>}
+        </Each>
+        <If when={failure() !== null}>
+          <SettingsSection>
+            <View class="flex-row flex-wrap items-center gap-3">
+              <Text class={`${META} text-status-error`}>{t(failure()?.needsUpdate ? "settings.machines.error.needs_update" : "settings.webSearch.state.loadFailed")}</Text>
+              <Button testID={part("retry")} variant="outline" size="xs" label={t("settings.webSearch.actions.retry")} disabled={!props.host} onPress={() => load(props.host)} />
+            </View>
+          </SettingsSection>
+        </If>
+        <If when={!snapshot() && failure() === null}><SettingsSection><Text class={SETTINGS_HELPER_CLASS}>{t("settings.webSearch.state.loading")}</Text></SettingsSection></If>
+      </SettingsPageLayout>
+    </If>
+  </View>;
 }

@@ -9,9 +9,73 @@ import { fileURLToPath } from 'node:url';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-lone-spread-props', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
+const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-lone-spread-props', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'nsh-stale-target', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
 
 const FILES = {
+  'packages/nsh/src/ui/stale-target.tsx': [
+    'import { cleanup, computed, effect, untracked } from "nsh";',
+    'export function Panel(props: PanelProps) {',
+    '  const project = () => props.project;',
+    '  const name = computed(() => project().name);',
+    '  const cancel = (id: string) => void props.client.cancel(props.owner, id);',
+    '  const isCurrent = (runtime: string) => props.runtime === runtime;',
+    '  const open = (id: string) => { const next = props.next; if (!next) return false; go(next, id); return true; };',
+    '  const reload = async () => {',
+    '    await props.api.save(props.project.id);',
+    '    await props.api.reload(props.project.id);',
+    '    toast(name());',
+    '    if (open("a")) return;',
+    '  };',
+    '  const remove = async (id: string) => {',
+    '    if (id === "") { await props.api.clear(); return; }',
+    '    for (const entry of props.entries) await entry.remove(id);',
+    '    void props.api.load().then(() => props.list.set(project().id));',
+    '  };',
+    '  effect(() => () => cancel("effect"));',
+    '  effect(() => { return () => cancel("effect"); });',
+    '  cleanup(() => cancel("cleanup"));',
+    '  const kept = async (runtime: string) => {',
+    '    const target = props.project;',
+    '    const load = props.load;',
+    '    const direct = props.id ? await load(props.project.id) : props.fallback;',
+    '    if (!isCurrent(runtime) || props.project.id !== target.id || untracked(() => props.project.id) !== target.id) return;',
+    '    const run = props.update;',
+    '    if (props.open) props.onSaved?.(target.id);',
+    '    await run?.(target.id, direct);',
+    '    (props.notify ?? toast)(target.name);',
+    '  };',
+    '  return { reload, remove, kept };',
+    '}',
+    'export async function helper(id: string, props: { id: string }) {',
+    '  const local = { id };',
+    '  await load(local.id);',
+    '  return local.id;',
+    '}',
+  ],
+  'packages/nsh/src/ui/stale-flow.tsx': [
+    'export function Flow(props: PanelProps) {',
+    '  const current = () => { return props.id; };',
+    '  return async (kind: string, items: string[]) => {',
+    '    const target = props.id;',
+    '    switch (kind) { case "save": await save(); break; default: go(props.id); }',
+    '    go(+props.id);',
+    '    for (const item of items) { if (!item) { await save(); continue; } go(props.id); }',
+    '    for (const item of items) { if (item) { await save(); break; } else { go(item); } }',
+    '    if (current() !== target) return;',
+    '    go(props.id);',
+    '  };',
+    '}',
+    'export function Breaks(props: PanelProps) {',
+    '  return async (items: string[]) => {',
+    '    for (const item of items) { if (item) { await save(); break; } go(props.id); }',
+    '    for (const item of items) { await save(item); break; }',
+    '    go(props.id);',
+    '  };',
+    '}',
+    'export function Repeated(props: PanelProps) {',
+    '  return () => { var target = props.id; var target = target; go(target); };',
+    '}',
+  ],
   'packages/web/server/lib/type-escape.ts': [
     'Object.prototype.valueOf.call(input);',
     'Object["prototype"]["valueOf"].apply(input, []);',
@@ -335,6 +399,11 @@ test('a product component takes no effect, timer, bare fetch, wire type or runti
 test('the native port picks no font family by platform and names the scrollbar thumb, not its track', () => {
   assert.deepEqual(linesOf('packages/nsh/src/ui/badge.tsx', 'nsh-platform-font'), [3, 7]);
   assert.deepEqual(linesOf('packages/nsh/src/ui/badge.tsx', 'nsh-scrollbar-thumb-id'), [5]);
+});
+
+test('a native action keeps its target from the start instead of reading live props after it waited', () => {
+  assert.deepEqual(linesOf('packages/nsh/src/ui/stale-target.tsx', 'nsh-stale-target'), [10, 11, 12, 17, 19, 20, 21]);
+  assert.deepEqual(linesOf('packages/nsh/src/ui/stale-flow.tsx', 'nsh-stale-target'), [6, 7, 10, 17]);
 });
 
 test('the native port spreads an optional props object alone into a component only once it is known to exist', () => {

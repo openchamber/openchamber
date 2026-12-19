@@ -1,4 +1,4 @@
-import { cleanup, Clipboard, Image, openUrl, signal, Text, View } from "nsh";
+import { cleanup, Clipboard, computed, effect, Image, openUrl, signal, Text, untracked, View } from "nsh";
 import type { PublicTracker } from "@openchamber/sdk";
 
 import { trackerSettingsCopy } from "@/components/sections/integrations/trackerSettingsCopy";
@@ -20,6 +20,7 @@ import { IntegrationCatalogCard } from "./integration-catalog-card";
 import { SettingsChipGroup, SettingsStackedField } from "./settings-section";
 import { toast } from "./toast";
 import { TrackerProjectMapping } from "./tracker-project-mapping";
+import type { TrackerMappingProject } from "./tracker-project-mapping";
 import { TrackerSessionComments } from "./tracker-session-comments";
 
 const AUTHORIZATION_WATCH_MS = 3 * 60_000;
@@ -27,6 +28,7 @@ const AUTHORIZATION_POLL_MS = 1_500;
 const COPIED_MS = 1_500;
 
 type AuthStatus = TrackerAuthStatus & { error?: string };
+type TrackerStoredAccount = NonNullable<TrackerAuthStatus["accounts"]>[number];
 
 export type TrackerAuthAccess = {
   entry: { status: AuthStatus | null; isLoading: boolean; hasChecked: boolean };
@@ -78,6 +80,7 @@ export type TrackerSettingsProps = {
   trackerAuth?: TrackerAuthAccess;
   extensionIconSrc?: string;
   trackers?: TrackerAPI;
+  projects?: readonly TrackerMappingProject[];
   isDesktopShell?: boolean;
   onFocusWindow?: () => void;
   testID?: string;
@@ -139,10 +142,14 @@ export function TrackerSettings(props: TrackerSettingsProps) {
     if (current && trackers) void trackers.authCancel(providerId(), current).catch(() => undefined);
   };
 
-  const signsInThroughService = Boolean(props.extension?.tracker.login);
-  if (trackers && (signsInThroughService || !auth().entry.hasChecked)) {
-    void auth().refreshStatus(trackers, providerId(), signsInThroughService ? { force: true } : undefined);
-  }
+  const signsInThroughService = computed(() => Boolean(props.extension?.tracker.login));
+  const needsRead = computed(() => signsInThroughService() || !auth().entry.hasChecked);
+  const trackerId = computed(providerId);
+  effect(() => {
+    const id = trackerId();
+    const options = signsInThroughService() ? { force: true } : undefined;
+    if (trackers && needsRead()) void untracked(() => auth().refreshStatus(trackers, id, options));
+  });
 
   const failureText = (result: Extract<TrackerConnectResult, { ok: false }>): string => {
     const name = provider();
@@ -346,8 +353,7 @@ export function TrackerSettings(props: TrackerSettingsProps) {
     copiedTimer = setTimeout(() => copied.set(false), COPIED_MS);
   };
 
-  return () => {
-    if (!trackers) return null;
+  const view = computed(() => {
     const { descriptor, extension } = props;
     const { capabilities } = descriptor;
     const d = derived();
@@ -363,13 +369,6 @@ export function TrackerSettings(props: TrackerSettingsProps) {
     const storedAccounts = status?.accounts ?? [];
     const removable = (connected && account?.method !== "service") || storedAccounts.some((entry) => entry.method !== "service");
     const serviceLogin = extension?.tracker.login ?? null;
-    const serviceNote = !serviceLogin || connected
-      ? null
-      : status?.error
-        ? <Text testID={part("service-error")} class={cx(META, "text-status-error")} style={{ writingDirection: "auto" }}>{status.error}</Text>
-        : hasChecked && storedAccounts.length === 0
-          ? <Text testID={part("service-hint")} class={cx(META, "text-muted-foreground")}>{serviceLogin.hint}</Text>
-          : null;
     const writtenOff = !connected ? storedAccounts.find((entry) => entry.status === "invalid" || entry.health) ?? null : null;
     const attentionHealth = account?.health ?? writtenOff?.health ?? null;
     const invalidAccount = account?.status === "invalid" || (!connected && storedAccounts.some((entry) => entry.status === "invalid"));
@@ -386,53 +385,57 @@ export function TrackerSettings(props: TrackerSettingsProps) {
           : connected
             ? account?.name?.trim() || translate(c.connected)
             : translate(c.notConnected);
-    const settingsItem = `integrations.${providerId()}`;
     const showForms = Boolean(extension) && (!connected || (capabilities.multipleAccounts && adding()) || reconnectFor() !== null);
-    const busy = isBusy();
-    const waiting = isWaiting();
-    const connect = d.connect;
+    const site = d.connect?.instances;
+    const instanceField = d.needsInstance && site?.kind === "user" ? { label: site.label, placeholder: site.placeholder } : null;
+    return {
+      ...d, instanceField, extension, capabilities, isLoading, hasChecked, name, copy: c, icon, canConnect, connected, account, user, storedAccounts, removable,
+      serviceLogin, writtenOff, attentionHealth, invalidAccount, needsAttention, otherAccounts, displayName, workspaceName, statusLabel, showForms,
+    };
+  });
 
-    const connectForms = showForms ? (
+  const connectForms = () => (
+    <If when={view().showForms}>
       <View testID={part("forms")} class="gap-3">
-        {d.bothMethods ? (
+        <If when={view().bothMethods}>
           <SettingsChipGroup
             accessibilityLabel={t("settings.integrations.tracker.method.label")}
-            value={d.formMethod}
+            value={view().formMethod}
             onChange={(value: "oauth" | "token") => method.set(value)}
             options={[
               { value: "oauth", label: t("settings.integrations.tracker.method.oauth") },
               { value: "token", label: t("settings.integrations.tracker.method.token") },
             ]}
           />
-        ) : null}
-        {d.needsInstance && connect?.instances.kind === "user" ? (
-          <SettingsStackedField label={connect.instances.label} controlClass="w-full max-w-none">
+        </If>
+        <If when={view().instanceField}>
+          <SettingsStackedField label={view().instanceField?.label ?? ""} controlClass="w-full max-w-none">
             <Input
               testID={part("instance")}
               value={instance()}
               onChange={(value) => instance.set(value)}
-              placeholder={connect.instances.placeholder ?? "https://"}
-              label={connect.instances.label}
+              placeholder={view().instanceField?.placeholder ?? "https://"}
+              label={view().instanceField?.label ?? ""}
               class={FIELD}
-              disabled={busy || waiting}
+              disabled={isBusy() || isWaiting()}
             />
           </SettingsStackedField>
-        ) : null}
-        {d.formMethod === "oauth" && d.needsClient ? (
+        </If>
+        <If when={view().formMethod === "oauth" && view().needsClient}>
           <>
             <SettingsStackedField label={t("settings.integrations.tracker.field.clientId")} controlClass="w-full max-w-none">
-              <Input testID={part("client-id")} value={clientId()} onChange={(value) => clientId.set(value)} label={t("settings.integrations.tracker.field.clientId")} class={FIELD} disabled={busy || waiting} />
+              <Input testID={part("client-id")} value={clientId()} onChange={(value) => clientId.set(value)} label={t("settings.integrations.tracker.field.clientId")} class={FIELD} disabled={isBusy() || isWaiting()} />
             </SettingsStackedField>
             <SettingsStackedField label={t("settings.integrations.tracker.field.clientSecret")} controlClass="w-full max-w-none">
-              <Input testID={part("client-secret")} value={clientSecret()} onChange={(value) => clientSecret.set(value)} label={t("settings.integrations.tracker.field.clientSecret")} class={FIELD} disabled={busy || waiting} />
+              <Input testID={part("client-secret")} masked value={clientSecret()} onChange={(value) => clientSecret.set(value)} label={t("settings.integrations.tracker.field.clientSecret")} class={FIELD} disabled={isBusy() || isWaiting()} />
             </SettingsStackedField>
-            {connect?.redirectUri ? (
+            <If when={view().connect?.redirectUri}>
               <SettingsStackedField
                 label={t("settings.integrations.tracker.field.redirectUri")}
-                info={t("settings.integrations.tracker.field.redirectUri.info", { provider: name })}
+                info={t("settings.integrations.tracker.field.redirectUri.info", { provider: view().name })}
                 controlClass="w-full max-w-none"
               >
-                <Input testID={part("redirect")} value={connect.redirectUri} label={t("settings.integrations.tracker.field.redirectUri")} disabled class={FIELD} />
+                <Input testID={part("redirect")} value={view().connect?.redirectUri ?? ""} label={t("settings.integrations.tracker.field.redirectUri")} disabled class={FIELD} />
                 <Button
                   testID={part("copy-redirect")}
                   size="sm"
@@ -441,246 +444,287 @@ export function TrackerSettings(props: TrackerSettingsProps) {
                   label={copied() ? t("settings.integrations.tracker.actions.copied") : t("settings.integrations.tracker.actions.copyRedirect")}
                 />
               </SettingsStackedField>
-            ) : null}
+            </If>
           </>
-        ) : null}
-        {d.formMethod === "token" ? (
+        </If>
+        <If when={view().formMethod === "token"}>
           <>
-            {d.needsUsername ? (
+            <If when={view().needsUsername}>
               <SettingsStackedField label={t("settings.integrations.tracker.field.username")} controlClass="w-full max-w-none">
-                <Input testID={part("username")} value={username()} onChange={(value) => username.set(value)} label={t("settings.integrations.tracker.field.username")} class={FIELD} disabled={busy} />
+                <Input testID={part("username")} value={username()} onChange={(value) => username.set(value)} label={t("settings.integrations.tracker.field.username")} class={FIELD} disabled={isBusy()} />
               </SettingsStackedField>
-            ) : null}
+            </If>
             <SettingsStackedField
               label={t("settings.integrations.tracker.field.token")}
-              info={t("settings.integrations.tracker.field.token.info", { provider: name })}
+              info={t("settings.integrations.tracker.field.token.info", { provider: view().name })}
               controlClass="w-full max-w-none"
             >
-              <Input testID={part("token")} value={token()} onChange={(value) => token.set(value)} label={t("settings.integrations.tracker.field.token")} class={FIELD} disabled={busy} />
+              <Input testID={part("token")} masked value={token()} onChange={(value) => token.set(value)} label={t("settings.integrations.tracker.field.token")} class={FIELD} disabled={isBusy()} />
             </SettingsStackedField>
-            {d.createTokenUrl || (d.tokenFormat?.scopes.length ?? 0) > 0 ? (
+            <If when={view().createTokenUrl || (view().tokenFormat?.scopes.length ?? 0) > 0}>
               <View class={cx(META, "flex-col items-start gap-0.5 text-muted-foreground")}>
-                {d.createTokenUrl ? (
+                <If when={view().createTokenUrl}>
                   <Button
                     testID={part("create-token")}
                     size="xs"
                     variant="link"
                     class="h-auto p-0"
-                    onPress={() => { if (d.createTokenUrl) void openUrl(d.createTokenUrl); }}
+                    onPress={() => {
+                      const url = view().createTokenUrl;
+                      if (url) void openUrl(url);
+                    }}
                     label={t("settings.sourceControl.token.create")}
                   />
-                ) : null}
-                {d.tokenFormat && d.tokenFormat.scopes.length > 0 ? (
+                </If>
+                <If when={(view().tokenFormat?.scopes.length ?? 0) > 0}>
                   <Text>
                     {`${t("settings.integrations.tracker.field.token.scopes")} `}
-                    <Text class="font-mono text-foreground">{d.tokenFormat.scopes.join(", ")}</Text>
+                    <Text class="font-mono text-foreground">{view().tokenFormat?.scopes.join(", ") ?? ""}</Text>
                   </Text>
-                ) : null}
+                </If>
               </View>
-            ) : null}
+            </If>
           </>
-        ) : null}
+        </If>
       </View>
-    ) : null;
+    </If>
+  );
 
-    const addAccount = () => {
-      const picksSite = capabilities.multipleAccounts && connect?.instances.kind === "user";
-      if (!extension || (!picksSite && d.formMethod === "oauth" && !d.bothMethods && connect?.hasClient && !d.needsInstance)) {
-        void startConnect();
-        return;
-      }
-      instance.set(connect?.instance ?? "");
-      adding.set(true);
-    };
+  const addAccount = () => {
+    const { extension, capabilities, connect, ...d } = view();
+    const picksSite = capabilities.multipleAccounts && connect?.instances.kind === "user";
+    if (!extension || (!picksSite && d.formMethod === "oauth" && !d.bothMethods && connect?.hasClient && !d.needsInstance)) {
+      void startConnect();
+      return;
+    }
+    instance.set(connect?.instance ?? "");
+    adding.set(true);
+  };
 
-    const reconnect = (accountId?: string) => {
-      if (!extension) {
-        void startConnect();
-        return;
-      }
-      const target = accountId ?? account?.id ?? writtenOff?.id ?? "";
-      const stored = storedAccounts.find((entry) => entry.id === target);
-      reconnectFor.set(target);
-      adding.set(false);
-      if (d.bothMethods) method.set(stored?.method === "token" ? "token" : "oauth");
-      else if (d.takesToken) method.set("token");
-      if (d.needsUsername) username.set(stored?.login ?? "");
-    };
+  const reconnect = (accountId?: string) => {
+    const { extension, account, writtenOff, storedAccounts, ...d } = view();
+    if (!extension) {
+      void startConnect();
+      return;
+    }
+    const target = accountId ?? account?.id ?? writtenOff?.id ?? "";
+    const stored = storedAccounts.find((entry) => entry.id === target);
+    reconnectFor.set(target);
+    adding.set(false);
+    if (d.bothMethods) method.set(stored?.method === "token" ? "token" : "oauth");
+    else if (d.takesToken) method.set("token");
+    if (d.needsUsername) username.set(stored?.login ?? "");
+  };
 
-    const connectLabel = translate(c.connect, { provider: name });
-    const connectButtons = (
-      <View testID={part("buttons")} class="flex-row flex-wrap items-center gap-2">
-        {showForms ? (
-          <Button
-            testID={part("connect")}
-            size="sm"
-            variant="default"
-            onPress={() => void (d.formMethod === "token" ? connectToken() : startConnect())}
-            disabled={busy || waiting || (isLoading && !hasChecked)}
-          >
-            {busy ? <TrackerGlyph name="loader-4" class="size-3.5 animate-spin" /> : null}
-            <Text>{connectLabel}</Text>
-          </Button>
-        ) : null}
-        {!extension && d.takesOauth && !connected ? (
-          <Button testID={part("connect")} size="sm" variant="default" onPress={() => void startConnect()} disabled={busy || waiting || (isLoading && !hasChecked)}>
-            {busy ? <TrackerGlyph name="loader-4" class="size-3.5 animate-spin" /> : null}
-            <Text>{connectLabel}</Text>
-          </Button>
-        ) : null}
-        {connected && capabilities.multipleAccounts && canConnect && !showForms ? (
-          <Button testID={part("add-account")} size="sm" variant="outline" onPress={addAccount} disabled={busy || waiting} label={translate(c.addAccount, { provider: name })} />
-        ) : null}
-        {connected && showForms ? (
-          <Button testID={part("cancel")} size="sm" variant="ghost" onPress={cancelSignIn} disabled={busy} label={t("settings.common.actions.cancel")} />
-        ) : null}
-        {removable ? (
-          <Button testID={part("disconnect")} size="sm" variant="destructive" onPress={() => void disconnect()} disabled={busy} label={translate(c.disconnect)} />
-        ) : null}
-      </View>
-    );
+  const connectLabel = () => translate(view().copy.connect, { provider: view().name });
+  const connectButtons = () => (
+    <View testID={part("buttons")} class="flex-row flex-wrap items-center gap-2">
+      <If when={view().showForms}>
+        <Button
+          testID={part("connect")}
+          size="sm"
+          variant="default"
+          onPress={() => void (view().formMethod === "token" ? connectToken() : startConnect())}
+          disabled={isBusy() || isWaiting() || (view().isLoading && !view().hasChecked)}
+        >
+          <If when={isBusy()}><TrackerGlyph name="loader-4" class="size-3.5 animate-spin" /></If>
+          <Text>{connectLabel()}</Text>
+        </Button>
+      </If>
+      <If when={!view().extension && view().takesOauth && !view().connected}>
+        <Button testID={part("connect")} size="sm" variant="default" onPress={() => void startConnect()} disabled={isBusy() || isWaiting() || (view().isLoading && !view().hasChecked)}>
+          <If when={isBusy()}><TrackerGlyph name="loader-4" class="size-3.5 animate-spin" /></If>
+          <Text>{connectLabel()}</Text>
+        </Button>
+      </If>
+      <If when={view().connected && view().capabilities.multipleAccounts && view().canConnect && !view().showForms}>
+        <Button testID={part("add-account")} size="sm" variant="outline" onPress={addAccount} disabled={isBusy() || isWaiting()} label={translate(view().copy.addAccount, { provider: view().name })} />
+      </If>
+      <If when={view().connected && view().showForms}>
+        <Button testID={part("cancel")} size="sm" variant="ghost" onPress={cancelSignIn} disabled={isBusy()} label={t("settings.common.actions.cancel")} />
+      </If>
+      <If when={view().removable}>
+        <Button testID={part("disconnect")} size="sm" variant="destructive" onPress={() => void disconnect()} disabled={isBusy()} label={translate(view().copy.disconnect)} />
+      </If>
+    </View>
+  );
 
-    const instanceLine = (value: string, testID?: string) => (
-      <Text testID={testID} class={cx(SMALL, "mt-0.5 truncate text-muted-foreground")}>{t("settings.integrations.tracker.account.instance", { instance: value })}</Text>
-    );
+  const instanceLine = (value: () => string) => (
+    <Text class={cx(SMALL, "mt-0.5 truncate text-muted-foreground")}>{t("settings.integrations.tracker.account.instance", { instance: value() })}</Text>
+  );
 
-    return (
-      <IntegrationCatalogCard
-        testID={props.testID}
-        settingsItem={settingsItem}
-        logo={extension ? (
-          <GuestIcon icon={resolveGuestIconName(extension.guest.icon)} iconSrc={props.extensionIconSrc} class="size-5 text-foreground" />
-        ) : (
-          <TrackerGlyph name={icon} class="size-5 text-foreground" />
-        )}
-        name={name}
-        description={extension
-          ? t("settings.integrations.tracker.extension.description", { name: extension.guest.name })
-          : translate(c.description, { provider: name })}
-        status={statusLabel}
-        statusTone={waiting ? "warning" : needsAttention ? "warning" : connected ? "success" : "neutral"}
-        open={waiting || open()}
-        onOpenChange={(next: boolean) => open.set(isWaiting() || next)}
-      >
-        <View class="gap-3">
-          {connected ? (
-            <View testID={part("account")} class="min-w-0 flex-row items-center gap-3">
-              {user?.avatarUrl ? (
-                <Image
-                  src={user.avatarUrl}
-                  accessibilityLabel={translate(c.avatarAlt, { name: displayName, provider: name })}
-                  class="size-10 shrink-0 rounded-full border border-interactive-border bg-surface-muted"
-                  style={{ objectFit: "cover" }}
-                />
-              ) : (
-                <View class="size-10 shrink-0 items-center justify-center rounded-full border border-interactive-border bg-surface-muted">
-                  <TrackerGlyph name={icon} class="size-4 text-muted-foreground" />
-                </View>
-              )}
-              <View class="min-w-0 flex-1">
-                <Text class={cx(NAME, "truncate")}>{displayName}</Text>
-                {workspaceName ? <Text class={cx(SMALL, "mt-0.5 truncate text-muted-foreground")}>{workspaceName}</Text> : null}
-                {connect?.instance ? instanceLine(connect.instance) : null}
+  const serviceNote = () => (
+    <>
+      <If when={!view().connected && view().serviceLogin && view().status?.error}>
+        <Text testID={part("service-error")} class={cx(META, "text-status-error")} style={{ writingDirection: "auto" }}>{view().status?.error}</Text>
+      </If>
+      <If when={!view().connected && view().serviceLogin && !view().status?.error && view().hasChecked && view().storedAccounts.length === 0}>
+        <Text testID={part("service-hint")} class={cx(META, "text-muted-foreground")}>{view().serviceLogin?.hint}</Text>
+      </If>
+    </>
+  );
+
+  const accountNote = (entry: TrackerStoredAccount) => {
+    if (entry.status === "invalid") return <Text class={cx(SMALL, "truncate text-status-warning")}>{t("settings.integrations.tracker.status.invalid")}</Text>;
+    if (entry.health) return <Text class={cx(SMALL, "truncate text-status-warning")}>{entry.health.reason}</Text>;
+    if (entry.user?.name && entry.user.name !== entry.name) return <Text class={cx(SMALL, "truncate text-muted-foreground")}>{entry.user.name}</Text>;
+    return null;
+  };
+
+  if (!trackers) return null;
+
+  return (
+    <IntegrationCatalogCard
+      testID={props.testID}
+      settingsItem={`integrations.${providerId()}`}
+      logo={props.extension ? (
+        <GuestIcon icon={resolveGuestIconName(props.extension.guest.icon)} iconSrc={props.extensionIconSrc} class="size-5 text-foreground" />
+      ) : (
+        <TrackerGlyph name={view().icon} class="size-5 text-foreground" />
+      )}
+      name={view().name}
+      description={props.extension
+        ? t("settings.integrations.tracker.extension.description", { name: props.extension.guest.name })
+        : translate(view().copy.description, { provider: view().name })}
+      status={view().statusLabel}
+      statusTone={isWaiting() ? "warning" : view().needsAttention ? "warning" : view().connected ? "success" : "neutral"}
+      open={isWaiting() || open()}
+      onOpenChange={(next: boolean) => open.set(isWaiting() || next)}
+    >
+      <View class="gap-3">
+        <If when={view().connected}>
+          <View testID={part("account")} class="min-w-0 flex-row items-center gap-3">
+            <If when={view().user?.avatarUrl}>
+              <Image
+                src={view().user?.avatarUrl ?? undefined}
+                accessibilityLabel={translate(view().copy.avatarAlt, { name: view().displayName, provider: view().name })}
+                class="size-10 shrink-0 rounded-full border border-interactive-border bg-surface-muted"
+                style={{ objectFit: "cover" }}
+              />
+            </If>
+            <If when={!(view().user?.avatarUrl)}>
+              <View class="size-10 shrink-0 items-center justify-center rounded-full border border-interactive-border bg-surface-muted">
+                <TrackerGlyph name={view().icon} class="size-4 text-muted-foreground" />
               </View>
+            </If>
+            <View class="min-w-0 flex-1">
+              <Text class={cx(NAME, "truncate")}>{view().displayName}</Text>
+              <If when={view().workspaceName}><Text class={cx(SMALL, "mt-0.5 truncate text-muted-foreground")}>{view().workspaceName}</Text></If>
+              <If when={view().connect?.instance}>{instanceLine(() => view().connect?.instance ?? "")}</If>
             </View>
-          ) : waiting ? (
-            <Text class={cx(SMALL, "text-muted-foreground")}>{translate(c.flowDescription, { provider: name })}</Text>
-          ) : null}
-          {needsAttention ? (
-            <View testID={part("attention")} class="gap-0.5">
-              {writtenOff?.name ? <Text class={cx(NAME, "truncate")}>{writtenOff.name}</Text> : null}
-              {!connected && connect?.instance ? instanceLine(connect.instance) : null}
-              {invalidAccount ? <Text class={cx(META, "text-status-warning")}>{t("settings.integrations.tracker.invalid.hint", { provider: name })}</Text> : null}
-              {attentionHealth ? (
-                <>
-                  <Text class={cx(META, "text-muted-foreground")}>{attentionHealth.reason}</Text>
-                  {canConnect ? (
-                    <View class="flex-row">
+          </View>
+        </If>
+        <If when={!view().connected && isWaiting()}>
+          <Text class={cx(SMALL, "text-muted-foreground")}>{translate(view().copy.flowDescription, { provider: view().name })}</Text>
+        </If>
+        <If when={view().needsAttention}>
+          <View testID={part("attention")} class="gap-0.5">
+            <If when={view().writtenOff?.name}><Text class={cx(NAME, "truncate")}>{view().writtenOff?.name}</Text></If>
+            <If when={!view().connected && view().connect?.instance}>{instanceLine(() => view().connect?.instance ?? "")}</If>
+            <If when={view().invalidAccount}><Text class={cx(META, "text-status-warning")}>{t("settings.integrations.tracker.invalid.hint", { provider: view().name })}</Text></If>
+            <If when={view().attentionHealth}>
+              <>
+                <Text class={cx(META, "text-muted-foreground")}>{view().attentionHealth?.reason ?? ""}</Text>
+                <If when={view().canConnect}>
+                  <View class="flex-row">
+                    <Button
+                      testID={part("reconnect")}
+                      size="sm"
+                      variant="outline"
+                      onPress={() => reconnect(view().account?.id ?? view().writtenOff?.id)}
+                      disabled={isBusy() || isWaiting()}
+                      label={t("settings.integrations.tracker.actions.reconnect")}
+                    />
+                  </View>
+                </If>
+              </>
+            </If>
+          </View>
+        </If>
+
+        <If when={view().connected}>
+          <>
+            <If when={view().capabilities.projectMapping}>
+              <TrackerProjectMapping
+                testID={part("mapping")}
+                trackers={trackers}
+                providerId={providerId()}
+                provider={view().name}
+                accountId={view().account?.id ?? null}
+                projects={props.projects}
+                onSaveStateChange={reportSettingsSaveState}
+              />
+            </If>
+            <If when={view().capabilities.sessionComments}>
+              <TrackerSessionComments
+                testID={part("comments")}
+                trackers={trackers}
+                providerId={providerId()}
+                provider={view().name}
+                reportSettingsSaveState={reportSettingsSaveState}
+              />
+            </If>
+            <If when={view().otherAccounts.length > 0}>
+              <View class="gap-2">
+                <Text class={cx(MICRO, "text-muted-foreground")}>{translate(view().copy.otherAccounts, { provider: view().name })}</Text>
+                <View class="gap-1">
+                  <Each of={view().otherAccounts} key={(entry) => entry.id}>{(entry, index) => (
+                    <View testID={part(`other-${index()}`)} class="flex-row items-center justify-between gap-3 rounded-md bg-tile-inset px-3 py-2">
+                      <View class="min-w-0 flex-1">
+                        <Text class={cx(NAME, "truncate")}>{entry().name?.trim() || translate(view().copy.connected)}</Text>
+                        {accountNote(entry())}
+                        <If when={entry().instance}>{instanceLine(() => entry().instance ?? "")}</If>
+                      </View>
+                      <If when={entry().health}>
+                        <Button
+                          testID={part(`other-${index()}-reconnect`)}
+                          size="sm"
+                          variant="outline"
+                          onPress={() => reconnect(entry().id)}
+                          disabled={isBusy() || isWaiting()}
+                          label={t("settings.integrations.tracker.actions.reconnect")}
+                        />
+                      </If>
                       <Button
-                        testID={part("reconnect")}
+                        testID={part(`other-${index()}-switch`)}
                         size="sm"
-                        variant="outline"
-                        onPress={() => reconnect(account?.id ?? writtenOff?.id)}
-                        disabled={busy || waiting}
-                        label={t("settings.integrations.tracker.actions.reconnect")}
+                        variant="ghost"
+                        onPress={() => void activateAccount(entry().id)}
+                        disabled={isBusy() || entry().status === "invalid"}
+                        label={translate(view().copy.switchTo)}
                       />
                     </View>
-                  ) : null}
-                </>
-              ) : null}
-            </View>
-          ) : null}
-
-          {connected ? (
-            <>
-              {capabilities.projectMapping ? (
-                <TrackerProjectMapping trackers={trackers} providerId={providerId()} provider={name} accountId={account?.id ?? null} />
-              ) : null}
-              {capabilities.sessionComments ? (
-                <TrackerSessionComments trackers={trackers} providerId={providerId()} provider={name} />
-              ) : null}
-              {otherAccounts.length > 0 ? (
-                <View class="gap-2">
-                  <Text class={cx(MICRO, "text-muted-foreground")}>{translate(c.otherAccounts, { provider: name })}</Text>
-                  <View class="gap-1">
-                    {otherAccounts.map((entry, index) => (
-                      <View testID={part(`other-${index}`)} class="flex-row items-center justify-between gap-3 rounded-md bg-tile-inset px-3 py-2">
-                        <View class="min-w-0 flex-1">
-                          <Text class={cx(NAME, "truncate")}>{entry.name?.trim() || translate(c.connected)}</Text>
-                          {entry.status === "invalid" ? (
-                            <Text class={cx(SMALL, "truncate text-status-warning")}>{t("settings.integrations.tracker.status.invalid")}</Text>
-                          ) : entry.health ? (
-                            <Text class={cx(SMALL, "truncate text-status-warning")}>{entry.health.reason}</Text>
-                          ) : entry.user?.name && entry.user.name !== entry.name ? (
-                            <Text class={cx(SMALL, "truncate text-muted-foreground")}>{entry.user.name}</Text>
-                          ) : null}
-                          {entry.instance ? instanceLine(entry.instance) : null}
-                        </View>
-                        {entry.health ? (
-                          <Button
-                            testID={part(`other-${index}-reconnect`)}
-                            size="sm"
-                            variant="outline"
-                            onPress={() => reconnect(entry.id)}
-                            disabled={busy || waiting}
-                            label={t("settings.integrations.tracker.actions.reconnect")}
-                          />
-                        ) : null}
-                        <Button
-                          testID={part(`other-${index}-switch`)}
-                          size="sm"
-                          variant="ghost"
-                          onPress={() => void activateAccount(entry.id)}
-                          disabled={busy || entry.status === "invalid"}
-                          label={translate(c.switchTo)}
-                        />
-                      </View>
-                    ))}
-                  </View>
+                  )}</Each>
                 </View>
-              ) : null}
-              {connectForms}
-              {connectButtons}
-            </>
-          ) : waiting ? (
-            <View testID={part("waiting")} class="flex-row flex-wrap items-center gap-2">
-              <View class="flex-row items-baseline">
-                <Text class={cx(MICRO, "text-muted-foreground")}>{translate(c.flowWaiting)}</Text>
-                <BusyDots />
               </View>
-              <Button testID={part("cancel")} size="sm" variant="ghost" disabled={busy} onPress={cancelSignIn} label={t("settings.common.actions.cancel")} />
+            </If>
+            {connectForms()}
+            {connectButtons()}
+          </>
+        </If>
+        <If when={!view().connected && isWaiting()}>
+          <View testID={part("waiting")} class="flex-row flex-wrap items-center gap-2">
+            <View class="flex-row items-baseline">
+              <Text class={cx(MICRO, "text-muted-foreground")}>{translate(view().copy.flowWaiting)}</Text>
+              <BusyDots />
             </View>
-          ) : canConnect ? (
-            <>
-              {serviceNote}
-              {connectForms}
-              {connectButtons}
-            </>
-          ) : serviceLogin ? serviceNote : (
-            <Text testID={part("unsupported")} class={cx(META, "text-muted-foreground")}>{translate(c.unsupportedSignIn, { provider: name })}</Text>
-          )}
-        </View>
-      </IntegrationCatalogCard>
-    );
-  };
+            <Button testID={part("cancel")} size="sm" variant="ghost" disabled={isBusy()} onPress={cancelSignIn} label={t("settings.common.actions.cancel")} />
+          </View>
+        </If>
+        <If when={!view().connected && !isWaiting() && view().canConnect}>
+          <>
+            {serviceNote()}
+            {connectForms()}
+            {connectButtons()}
+          </>
+        </If>
+        <If when={!view().connected && !isWaiting() && !view().canConnect && view().serviceLogin}>
+          {serviceNote()}
+        </If>
+        <If when={!view().connected && !isWaiting() && !view().canConnect && !view().serviceLogin}>
+          <Text testID={part("unsupported")} class={cx(META, "text-muted-foreground")}>{translate(view().copy.unsupportedSignIn, { provider: view().name })}</Text>
+        </If>
+      </View>
+    </IntegrationCatalogCard>
+  );
 }

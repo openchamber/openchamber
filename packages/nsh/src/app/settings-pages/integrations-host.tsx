@@ -23,21 +23,25 @@ import { useGuestsStore } from "@/lib/guests/store";
 import { closeGuestTabsById } from "@/lib/guests/tabs";
 import type { InstalledGuest } from "@/lib/guests/types";
 import { updateGuest } from "@/lib/guests/updates";
-import { loadNotificationChannels } from "@/lib/notifications/channels";
+import { connectNotificationChannel, disconnectNotificationChannel, loadNotificationChannels } from "@/lib/notifications/channels";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { getRuntimeUrlResolver } from "@/lib/runtime-url";
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface";
+import { unknownProviderDescriptor } from "@/lib/source-control/providers/descriptor";
 import { useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
 import { useTrackerRegistry } from "@/lib/trackers/registry";
 import { useEnterpriseMode } from "@/stores/useEnterprisePolicyStore";
 import { getSourceControlAuthKey, useSourceControlAuthStore } from "@/stores/useSourceControlAuthStore";
+import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useTrackerAuthStore } from "@/stores/useTrackerAuthStore";
 
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import type { GuestIntegrationHost, GuestOauthAccess } from "../../ui/guest-integrations-section";
 import type { CatalogExtensionActions } from "../../ui/catalog-extensions-section";
+import { useProjectsInSidebarOrder } from "../../ported/components/session/sidebar/list/useProjectsInSidebarOrder";
 import { IntegrationsPage } from "../../ui/integrations-page";
+import type { SourceControlProviderCardProps } from "../../ui/source-control-provider-card";
 import type { TrackerSettingsProps } from "../../ui/tracker-settings";
 import { refreshIntegrationRegistries } from "./integration-registries";
 
@@ -58,6 +62,12 @@ const GUEST_HOST: GuestIntegrationHost = {
   onFocusWindow: () => void focusDesktopWindow(),
   openExternalUrl: (url) => void openUrl(url),
   copyText: async (text) => ({ ok: await Clipboard.writeText(text) !== "failed" }),
+};
+
+const CHANNEL_ACTIONS = {
+  connectNotificationChannel,
+  disconnectNotificationChannel,
+  authenticatedAsset: (path: string) => getRuntimeUrlResolver().authenticatedAsset(path),
 };
 
 function guestOauth(): GuestOauthAccess {
@@ -89,21 +99,42 @@ export function IntegrationsPageHost(props: { testID?: string; isMobile: boolean
   const enterpriseMode = useHook(() => useEnterpriseMode());
   const oauth = guestOauth();
   const vscode = isVSCodeRuntime();
+  const projects = select(useProjectsStore, (state) => state.projects);
+  const orderedProjects = useHook(() => useProjectsInSidebarOrder(projects()));
   const trackerSettings = (descriptor: TrackerDescriptor): Omit<TrackerSettingsProps, "descriptor" | "testID"> => {
     const store = useTrackerAuthStore.getState();
-    const entry = trackerEntries()[descriptor.id];
     return {
       trackerAuth: {
-        entry: { status: entry?.status ?? null, isLoading: entry?.isLoading ?? false, hasChecked: entry?.hasChecked ?? false },
+        get entry() {
+          const entry = trackerEntries()[descriptor.id];
+          return { status: entry?.status ?? null, isLoading: entry?.isLoading ?? false, hasChecked: entry?.hasChecked ?? false };
+        },
         current: () => useTrackerAuthStore.getState().entries[descriptor.id]?.status ?? null,
         refreshStatus: store.refreshStatus,
         setStatus: store.setStatus,
       },
       trackers: getRegisteredRuntimeAPIs()?.trackers,
+      get projects() {
+        return orderedProjects();
+      },
       isDesktopShell: isDesktopShell(),
       onFocusWindow: () => void focusDesktopWindow(),
     };
   };
+  const sourceControlStore = useSourceControlAuthStore.getState();
+  const sourceControlCard: Omit<SourceControlProviderCardProps, "descriptor" | "testID"> = {
+    get identities() {
+      return identities();
+    },
+    authEntryOf: (identity) => authEntries()[getSourceControlAuthKey(identity)],
+    refreshInstances: sourceControlStore.refreshInstances,
+    refreshStatus: sourceControlStore.refreshStatus,
+    setStatus: sourceControlStore.setStatus,
+    identitiesError: () => useSourceControlAuthStore.getState().identitiesError,
+    providerLabel: (id) => sourceControl().find((descriptor) => descriptor.id === id)?.label ?? unknownProviderDescriptor(id).label,
+    sourceControlProviderSettings: SourceControlProviderSettings,
+  };
+  const guestIntegrations = { oauth, host: GUEST_HOST, loadGuestCatalog, loadNotificationChannels, trackerSettings, channelActions: CHANNEL_ACTIONS };
   return (
     <IntegrationsPage
       testID={props.testID}
@@ -114,14 +145,9 @@ export function IntegrationsPageHost(props: { testID?: string; isMobile: boolean
       sourceControlProviders={sourceControl()}
       trackerDescriptors={trackers()}
       activeBuiltInGuests={vscode ? [] : guests().filter((guest) => guest.source === "bundled" && guest.integration && isGuestActive(guest))}
-      sourceControlCard={() => ({
-        identities: identities(),
-        authEntryOf: (identity) => authEntries()[getSourceControlAuthKey(identity)],
-        refreshInstances: (api) => void useSourceControlAuthStore.getState().refreshInstances(api),
-        sourceControlProviderSettings: SourceControlProviderSettings,
-      })}
+      sourceControlCard={() => sourceControlCard}
       trackerSettings={trackerSettings}
-      guestIntegrations={{ oauth, host: GUEST_HOST, loadGuestCatalog, loadNotificationChannels, trackerSettings }}
+      guestIntegrations={guestIntegrations}
       extensionActions={EXTENSION_ACTIONS}
     />
   );

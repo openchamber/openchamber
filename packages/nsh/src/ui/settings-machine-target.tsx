@@ -1,4 +1,4 @@
-import { context } from "nsh";
+import { computed, context } from "nsh";
 import type { Accessor, JSX } from "nsh";
 
 import type { useMachineSettingsSupport } from "@/hooks/useMachineSettingsSupport";
@@ -57,21 +57,21 @@ export function SettingsMachineTarget(props: SettingsMachineTargetProps) {
   const machineName = () => target().machine ? props.node?.name || target().machine : null;
   const lock = () => target().machine && support()?.enterpriseMode !== false ? machineName() : null;
   const key = () => JSON.stringify([props.runtimeKey, target().routeDirectory]);
+  const unavailable = computed(() => unavailableReason(target(), props.node, support()));
   const content = () => {
-    const selected = target();
-    const { machine } = selected;
-    const reason = unavailableReason(selected, props.node, support());
+    const reason = unavailable();
     if (reason === "pending") return null;
     if (reason) return (
       <SettingsMachineUnavailable
         area={props.area}
-        machine={machine}
+        machine={target().machine}
         name={machineName() ?? t("settings.machines.thisComputer")}
         reason={reason}
         onRetry={() => {
+          const { machine, available } = target();
           if (machine) {
             void (props.retryMachine?.(machine) ?? Promise.resolve()).catch(() => undefined).then(() => props.refreshRecentGlobalSessions?.());
-          } else if (!selected.available) void props.refreshRecentGlobalSessions?.();
+          } else if (!available) void props.refreshRecentGlobalSessions?.();
           props.retrySupport?.();
         }}
         onSelectTarget={props.onSelectTarget}

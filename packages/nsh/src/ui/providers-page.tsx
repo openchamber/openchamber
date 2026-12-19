@@ -1,4 +1,4 @@
-import { computed, effect, Image, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, Image, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { CustomProviderPersistPlan, ProviderConfigScope } from "@/components/sections/providers/custom-provider-form";
@@ -22,11 +22,11 @@ import { ProviderAuthMethodCards } from "./provider-auth-method-cards";
 import { ProviderAuthMethodsLoading } from "./provider-auth-methods-loading";
 import { ProviderConnectPicker } from "./provider-connect-picker";
 import { ProviderGrid, type ProviderGridProps } from "./provider-grid";
-import { ProviderLogo } from "./provider-logo";
 import { ProviderLogoImageControl } from "./provider-logo-image-control";
 import { ProviderPageActions } from "./provider-page-actions";
 import { SettingsBackButton } from "./settings-cards";
 import { SettingsInfoHint } from "./settings-info-hint";
+import { SettingsProviderLogo } from "./settings-provider-logo";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { SettingsSection } from "./settings-section";
 import { toast } from "./toast";
@@ -54,11 +54,12 @@ export type ProviderPageDetails = {
   auth?: AuthResult;
   environmentConnections?: Parameters<typeof ProviderAccounts>[0]["connections"];
   activeAccount?: Auth["accounts"];
-  accountSwitching?: { count: number; borrows: boolean };
+  accountSwitching?: Pick<Parameters<typeof ProviderAccountSwitchToggle>[0], "borrows" | "enabled" | "pending" | "error" | "onEnabledChange"> & { count: number };
   showModels?: boolean;
+  showEmptyModels?: boolean;
   canHideModels?: boolean;
   modelDetails?: ReadonlyMap<string, ProviderModelDetails>;
-  localLogo?: Parameters<typeof ProviderLogoImageControl>[0];
+  localLogo?: Omit<Parameters<typeof ProviderLogoImageControl>[0], "preview"> & { stored: boolean };
   machineLogo?: Parameters<typeof MachineProviderLogoControl>[0];
   showLogo?: boolean;
 };
@@ -69,6 +70,10 @@ type Visibility = {
   hiddenModels: readonly { providerID: string; modelID: string }[];
   set: (providerId: string, modelIds: string[], mode: "show" | "hide" | "replace") => void | Promise<void>;
 };
+
+type LocalEdit = Extract<ProviderPageDetails["editable"], { kind: "local" }>;
+
+type PageView = { key: string; kind: "grid" | "classification" | "provider" | "connect"; id: string };
 
 type PageTarget = { kind: "grid" | "classification" } | { kind: "provider" | "connect"; id: string };
 
@@ -100,14 +105,15 @@ export type ProvidersPageProps = {
   updateDisabledProvider?: (providerId: string, disabled: boolean) => Promise<boolean>;
   connectKey?: Auth["connectKey"];
   onAuthSaved?: (providerId: string) => void;
-  onRemoveSettled?: (providerId: string, removed: boolean) => void;
+  onRemoveSettled?: (providerId: string, removed: boolean, directory: string | null) => void;
   onMachineLabelsSaved?: (providerId: string) => void;
-  persistCustom?: (plan: CustomProviderPersistPlan, scope: ProviderConfigScope) => Promise<"saved" | "key-failed" | "stale">;
+  persistCustom?: (plan: CustomProviderPersistPlan, scope: ProviderConfigScope, onKeyFailure: () => void) => Promise<"saved" | "stale">;
   disconnectCustom?: (providerId: string) => Promise<void>;
   testID?: string;
 };
 
 const INITIAL_DISABLED: DisabledProviderList = { status: "pending", ids: [] };
+const NO_IDS: ReadonlySet<string> = new Set();
 const GRID_TARGET: PageTarget = { kind: "grid" };
 const CONNECT_TARGET: PageTarget = { kind: "connect", id: "" };
 const CUSTOM = "__custom_provider__";
@@ -122,7 +128,7 @@ function fallbackAuth(id: string): AuthResult {
 
 export function ProvidersPage(props: ProvidersPageProps) {
   const target = signal<PageTarget>(props.request ?? GRID_TARGET);
-  const editing = signal(false);
+  const editing = signal<{ local?: LocalEdit } | null>(null);
   const query = signal("");
   const busy = signal(false);
   const keyFailed = signal<string | null>(null);
@@ -141,15 +147,19 @@ export function ProvidersPage(props: ProvidersPageProps) {
 
   const navigate = (next: PageTarget) => {
     selection++;
-    setEditing(false);
+    stopEditing();
     query.set("");
     target.set(next);
     if (next.kind === "provider") props.onSelectProvider?.(next.id);
   };
-  function setEditing(value: boolean) {
-    editing.set(value);
+  function stopEditing() {
+    editing.set(null);
     keyFailed.set(null);
   }
+  const startEditing = (editable: NonNullable<ProviderPageDetails["editable"]>) => {
+    keyFailed.set(null);
+    editing.set(editable.kind === "local" ? { local: editable } : {});
+  };
   effect(() => {
     const current = scope();
     if (lastScope === current) return;
@@ -196,9 +206,10 @@ export function ProvidersPage(props: ProvidersPageProps) {
     busy.set(true);
     keyFailed.set(null);
     try {
-      const result = await props.persistCustom(plan, configScope);
+      const result = await props.persistCustom(plan, configScope, () => {
+        if (scope() === location && selection === page) keyFailed.set(plan.providerID);
+      });
       if (scope() !== location || selection !== page) return;
-      if (result === "key-failed") keyFailed.set(plan.providerID);
       if (result === "saved") {
         toast.success(t("settings.providers.page.toast.customProviderSaved", { provider: plan.name }));
         authSaved(plan.providerID);
@@ -225,19 +236,36 @@ export function ProvidersPage(props: ProvidersPageProps) {
       if (scope() === location) busy.set(false);
     }
     if (scope() !== location || selection !== page) return;
-    setEditing(false);
+    stopEditing();
     if (target().kind === "connect") navigate(CONNECT_TARGET);
   };
 
-  const authCards = (id: string, data: AuthResult = fallbackAuth(id)) => {
-    const location = scope();
-    const page = selection;
+  const view = computed((): PageView => {
+    const page = target();
+    if (page.kind === "classification") return { key: `classification:${scope()}`, kind: "classification", id: "" };
+    if (page.kind === "connect" && !locked()) return { key: `connect:${scope()}:${page.id}`, kind: "connect", id: page.id };
+    if (page.kind === "provider" && providerIds().has(page.id)) return { key: `provider:${scope()}:${page.id}`, kind: "provider", id: page.id };
+    return { key: "grid", kind: "grid", id: "" };
+  });
+
+  const authCards = (id: string, data: () => AuthResult) => {
+    const shown = untracked(view).key;
+    const location = untracked(scope);
+    let mounted = true;
+    cleanup(() => { mounted = false; });
     const onSaved = () => {
-      if (scope() === location && selection === page) authSaved(id);
+      if (mounted && view().key === shown) authSaved(id);
     };
     return (
       <ProviderAuthMethodCards
-        {...data}
+        integrationId={data().integrationId}
+        showApiKey={data().showApiKey}
+        keyMethod={data().keyMethod}
+        signInIntegrationId={data().signInIntegrationId}
+        signInMethods={data().signInMethods}
+        credentials={data().credentials}
+        accounts={data().accounts}
+        inUseWithoutCredential={data().inUseWithoutCredential}
         directory={directory()}
         canAdd={!locked()}
         connectKey={async (request: Parameters<Auth["connectKey"]>[0]) => {
@@ -251,201 +279,274 @@ export function ProvidersPage(props: ProvidersPageProps) {
     );
   };
 
-  const customForm = (edit?: Extract<ProviderPageDetails["editable"], { kind: "local" }>, id?: string) => (
-    <CustomProviderForm
-      mode={edit ? "edit" : "create"}
-      directory={directory()}
-      existingProviderIDs={providerIds()}
-      catalogProviders={props.catalogProviders ?? (props.integrationsLoadFailed ? "failed" : "loading")}
-      initialValues={edit?.initial}
-      allowExistingAuth={edit?.allowExistingAuth}
-      busy={busy()}
-      authFailureHint={keyFailed() ? t("settings.providers.page.custom.authFailure.keyAfterConfig") : null}
-      onCancel={() => edit ? setEditing(false) : navigate(CONNECT_TARGET)}
-      onOpenSavedProvider={(id: string) => navigate({ kind: "provider", id })}
-      onDisconnect={id || keyFailed() ? () => void disconnect(id ?? keyFailed() ?? "") : undefined}
-      onSubmit={(plan: CustomProviderPersistPlan) => persist(plan, edit?.scope ?? "user")}
-    />
-  );
+  const customForm = (edit?: LocalEdit, id?: string) => {
+    const allowExistingAuth = () => {
+      const editable = id ? props.details?.get(id)?.editable : undefined;
+      return editable?.kind === "local" ? editable.allowExistingAuth : edit?.allowExistingAuth;
+    };
+    return (
+      <CustomProviderForm
+        testID={part("custom")}
+        mode={edit ? "edit" : "create"}
+        directory={directory()}
+        remote={props.remote}
+        existingProviderIDs={providerIds()}
+        catalogProviders={props.catalogProviders ?? (props.integrationsLoadFailed ? "failed" : "loading")}
+        initialValues={edit?.initial}
+        allowExistingAuth={allowExistingAuth()}
+        busy={busy()}
+        authFailureHint={keyFailed() ? t("settings.providers.page.custom.authFailure.keyAfterConfig") : null}
+        onCancel={() => edit ? stopEditing() : navigate(CONNECT_TARGET)}
+        onOpenSavedProvider={(saved: string) => navigate({ kind: "provider", id: saved })}
+        onDisconnect={id || keyFailed() ? () => void disconnect(id ?? keyFailed() ?? "") : undefined}
+        onSubmit={(plan: CustomProviderPersistPlan) => persist(plan, edit?.scope ?? "user")}
+      />
+    );
+  };
 
   const connect = (id: string) => {
     const isCustom = id === CUSTOM;
-    const name = props.connectableProviders?.find((entry) => entry.id === id)?.name ?? id;
-    const title = !id || isCustom ? t("settings.providers.page.connect.title") : name;
-    const leading = id && !isCustom ? <View class="flex-row items-center gap-2">{back(CONNECT_TARGET)}<ProviderLogo providerId={id} class="size-5 shrink-0" /></View> : back(id ? CONNECT_TARGET : GRID_TARGET);
+    const title = () => !id || isCustom
+      ? t("settings.providers.page.connect.title")
+      : props.connectableProviders?.find((entry) => entry.id === id)?.name ?? id;
+    const leading = id && !isCustom
+      ? <View class="flex-row items-center gap-2">{back(CONNECT_TARGET)}<SettingsProviderLogo providerId={id} class="size-5 shrink-0" /></View>
+      : back(id ? CONNECT_TARGET : GRID_TARGET);
     return (
       <View testID={part(!id ? "picker" : isCustom ? "create" : "candidate")} class="min-h-0 flex-1">
-        <SettingsPageLayout title={title} titleLeading={leading} showSaveStatus={false}>
-          {!id ? (
+        <SettingsPageLayout title={title()} titleLeading={leading} showSaveStatus={false}>
+          <If when={!id}>
             <ProviderConnectPicker
               providers={props.connectableProviders ?? null}
               splitConnectableProviders={splitConnectableProviders}
               loadFailed={props.integrationsLoadFailed ?? false}
-              onSelect={(id: string) => navigate({ kind: "connect", id })}
+              onSelect={(picked: string) => navigate({ kind: "connect", id: picked })}
               onSelectCustom={props.remote && !canDisable() ? null : () => navigate({ kind: "connect", id: CUSTOM })}
               testID={part("connect-list")}
             />
-          ) : isCustom ? customForm() : (
+          </If>
+          <If when={isCustom}>{customForm()}</If>
+          <If when={Boolean(id) && !isCustom}>
             <SettingsSection title={t("settings.providers.page.auth.title")} settingsItem="providers.auth" contentClass="gap-4">
-              {authLoading() ? <Text class={META}>{t("settings.providers.page.auth.loadingMethods")}</Text> : authCards(id, props.candidateAuth?.get(id))}
+              <If when={authLoading()}><Text class={META}>{t("settings.providers.page.auth.loadingMethods")}</Text></If>
+              <If when={!authLoading()}>{authCards(id, () => props.candidateAuth?.get(id) ?? fallbackAuth(id))}</If>
             </SettingsSection>
-          )}
+          </If>
         </SettingsPageLayout>
       </View>
     );
   };
 
-  const models = (provider: CatalogProvider, details: ProviderPageDetails | undefined) => {
-    const id = provider.id;
-    const rows = () => rankByQuery(provider.models, query(), (model) => [model.name, model.id]);
-    const canHide = () => Boolean(details?.canHideModels && props.visibility);
+  const models = (id: string, provider: () => CatalogProvider, details: () => ProviderPageDetails | undefined) => {
+    const rows = computed(() => rankByQuery(provider().models, query(), (model) => [model.name, model.id]));
+    const empty = () => provider().models.length === 0;
+    const canHide = () => Boolean(details()?.canHideModels && props.visibility);
     const update = (ids: string[], mode: "hide" | "show" | "replace") => void props.visibility?.set(id, ids, mode);
-    const accessory = <Text class="text-[12px] leading-[17px] text-muted-foreground">{`(${provider.models.length})`}</Text>;
-    if (provider.models.length === 0) return details?.showModels ? (
-      <SettingsSection title={t("settings.providers.page.models.title")} titleAccessory={accessory} settingsItem="providers.models">
-        <Text class={META}>{t("settings.providers.page.models.none")}</Text>
-      </SettingsSection>
-    ) : null;
-    if (details?.showModels === false) return null;
+    const accessory = () => <Text class="text-[12px] leading-[17px] text-muted-foreground">{`(${provider().models.length})`}</Text>;
     return (
-      <SettingsSection
-        title={t("settings.providers.page.models.title")}
-        titleAccessory={accessory}
-        settingsItem="providers.models"
-        headerAction={canHide() ? (
-          <View class="flex-row items-center gap-1">
-            <Button variant="outline" size="xs" class="font-normal" disabled={props.visibility?.saving} testID={part("hide-all")} label={t("settings.providers.page.actions.hideAll")} onPress={() => update(provider.models.map(({ id }) => id).filter(Boolean), "replace")} />
-            <Button variant="outline" size="xs" class="font-normal" disabled={props.visibility?.saving} testID={part("show-all")} label={t("settings.providers.page.actions.showAll")} onPress={() => update([], "replace")} />
-          </View>
-        ) : null}
-      >
-        {props.visibility?.saveFailed ? <Text role="alert" class={META}>{t("settings.common.status.saveFailed")}</Text> : null}
-        <View class="relative mb-2">
-          <Input testID={part("model-filter")} value={query()} onChange={(value: string) => query.set(value)} placeholder={t("settings.providers.page.models.filterPlaceholder")} class="h-7 ps-8 w-full" />
-          <View class="pointer-events-none absolute inset-y-0 inset-s-2 justify-center" accessibilityElementsHidden>
-            <Icon name="search" class="size-3.5 text-muted-foreground" />
-          </View>
-        </View>
-        {rows().length === 0 ? <Text class={`${META} py-4 text-center`}>{t("settings.providers.page.models.noModelsMatchFilter")}</Text> : (
-          <View>
-            <Each of={rows()} key={(model) => model.id}>
-              {(model, index) => {
-                const key = model().id;
-                const hidden = () => canHide() && props.visibility?.hiddenModels.some((entry) => entry.providerID === id && entry.modelID === key);
-                const iconLabel = () => t(hidden() ? "settings.providers.page.models.actions.showModel" : "settings.providers.page.models.actions.hideModel");
-                return (
-                  <View testID={part(`model-${key}`)} class={`flex-row items-center gap-3 py-1.5 ${index() ? "border-t border-surface-subtle" : ""}`} style={{ opacity: hidden() ? 0.5 : 1 }}>
-                    <Text class="min-w-0 flex-1 truncate text-[12.5px] leading-[18px] font-medium text-foreground">{model().name || key}</Text>
-                    <ModelBadges data={details?.modelDetails?.get(key)} mobile={props.mobile} />
-                    {canHide() ? (
-                      <View role="button" focusable testID={part(`visibility-${key}`)} accessibilityLabel={iconLabel()} disabled={props.visibility?.saving}
-                        tooltip={<Text>{t(hidden() ? "settings.providers.page.models.actions.showModelInSelectors" : "settings.providers.page.models.actions.hideModelFromSelectors")}</Text>}
-                        class="size-6 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground"
-                        onPress={() => update([key], hidden() ? "show" : "hide")}>
-                        <Icon name={hidden() ? "eye-off" : "eye"} class="size-3.5" />
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              }}
-            </Each>
-          </View>
-        )}
-      </SettingsSection>
+      <>
+        <If when={empty() && (details()?.showEmptyModels ?? details()?.showModels)}>
+          <SettingsSection title={t("settings.providers.page.models.title")} titleAccessory={accessory()} settingsItem="providers.models">
+            <Text class={META}>{t("settings.providers.page.models.none")}</Text>
+          </SettingsSection>
+        </If>
+        <If when={!empty() && details()?.showModels !== false}>
+          <SettingsSection
+            title={t("settings.providers.page.models.title")}
+            titleAccessory={accessory()}
+            settingsItem="providers.models"
+            headerAction={canHide() ? (
+              <View class="flex-row items-center gap-1">
+                <Button variant="outline" size="xs" class="font-normal" disabled={props.visibility?.saving} testID={part("hide-all")} label={t("settings.providers.page.actions.hideAll")} onPress={() => update(provider().models.map((model) => model.id).filter(Boolean), "replace")} />
+                <Button variant="outline" size="xs" class="font-normal" disabled={props.visibility?.saving} testID={part("show-all")} label={t("settings.providers.page.actions.showAll")} onPress={() => update([], "replace")} />
+              </View>
+            ) : null}
+          >
+            <If when={props.visibility?.saveFailed}><Text role="alert" class={META}>{t("settings.common.status.saveFailed")}</Text></If>
+            <View class="relative mb-2">
+              <Input testID={part("model-filter")} value={query()} onChange={(value: string) => query.set(value)} placeholder={t("settings.providers.page.models.filterPlaceholder")} class="h-7 ps-8 w-full" />
+              <View class="pointer-events-none absolute inset-y-0 inset-s-2 justify-center" accessibilityElementsHidden>
+                <Icon name="search" class="size-3.5 text-muted-foreground" />
+              </View>
+            </View>
+            <If when={rows().length === 0}><Text class={`${META} py-4 text-center`}>{t("settings.providers.page.models.noModelsMatchFilter")}</Text></If>
+            <View>
+              <Each of={rows()} key={(model) => model.id}>
+                {(model, index) => {
+                  const key = model().id;
+                  const hidden = () => canHide() && props.visibility?.hiddenModels.some((entry) => entry.providerID === id && entry.modelID === key);
+                  const iconLabel = () => t(hidden() ? "settings.providers.page.models.actions.showModel" : "settings.providers.page.models.actions.hideModel");
+                  return (
+                    <View testID={part(`model-${key}`)} class={`flex-row items-center gap-3 py-1.5 ${index() ? "border-t border-surface-subtle" : ""}`} style={{ opacity: hidden() ? 0.5 : 1 }}>
+                      <Text class="min-w-0 flex-1 truncate text-[12.5px] leading-[18px] font-medium text-foreground">{model().name || key}</Text>
+                      <ModelBadges data={details()?.modelDetails?.get(key)} mobile={props.mobile} />
+                      <If when={canHide()}>
+                        <View role="button" focusable testID={part(`visibility-${key}`)} accessibilityLabel={iconLabel()} disabled={props.visibility?.saving}
+                          tooltip={<Text>{t(hidden() ? "settings.providers.page.models.actions.showModelInSelectors" : "settings.providers.page.models.actions.hideModelFromSelectors")}</Text>}
+                          class="size-6 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground"
+                          onPress={() => update([key], hidden() ? "show" : "hide")}>
+                          <Icon name={hidden() ? "eye-off" : "eye"} class="size-3.5" />
+                        </View>
+                      </If>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </SettingsSection>
+        </If>
+      </>
     );
   };
 
-  const detail = (provider: CatalogProvider) => {
-    const id = provider.id;
-    const name = provider.name || id;
-    const data = props.details?.get(id);
-    const remote = props.remote;
-    const canEdit = !locked() && Boolean(data?.editable) && (!remote || canDisable());
-    const canRemove = !locked() && (!remote || canDisable());
-    const configSources = data?.configuredIn ?? [];
-    const org = props.machineLock;
-    const leading = (
+  const detail = (id: string) => {
+    const location = untracked(scope);
+    const opened = untracked(() => ({ runtime: props.runtimeKey, directory: directory() }));
+    let latest = untracked(providers).find((entry) => entry.id === id);
+    const provider = (): CatalogProvider => {
+      latest = providers().find((entry) => entry.id === id) ?? latest;
+      return latest ?? { id, name: id, activation: "enabled", package: "", models: [] };
+    };
+    const name = () => provider().name || id;
+    const data = () => props.details?.get(id);
+    const canWrite = () => !locked() && (!props.remote || canDisable());
+    const canEdit = () => canWrite() && Boolean(data()?.editable);
+    const configSources = () => data()?.configuredIn ?? [];
+    const accounts = () => data()?.activeAccount ?? data()?.auth?.accounts;
+    const isEditing = () => editing() !== null && canEdit();
+    const leading = () => (
       <View class="flex-row items-center gap-2">
         {back()}
-        {remote && data?.machineLogo?.preview ? <Image src={data.machineLogo.preview} class="size-5 shrink-0" /> : <ProviderLogo providerId={id} ignoreCustomIcon={remote} class="size-5 shrink-0" />}
+        <If when={props.remote && data()?.machineLogo?.preview}>
+          <Image src={data()?.machineLogo?.preview ?? ""} class="size-5 shrink-0" />
+        </If>
+        <If when={!(props.remote && data()?.machineLogo?.preview)}>
+          <SettingsProviderLogo providerId={id} ignoreCustomIcon={props.remote} class="size-5 shrink-0" />
+        </If>
       </View>
     );
-    const description = <Text class={DESCRIPTION}><Text class="font-mono">{id}</Text>{configSources.length ? ` · ${t("settings.providers.page.configuredIn", { sources: configSources.map((key) => t(key)).join(", ") })}` : ""}</Text>;
-    const location = scope();
-    if (editing() && canEdit && data?.editable) {
-      const dir = directory();
+    const description = () => (
+      <Text class={DESCRIPTION}><Text class="font-mono">{id}</Text>{configSources().length ? ` · ${t("settings.providers.page.configuredIn", { sources: configSources().map((key) => t(key)).join(", ") })}` : ""}</Text>
+    );
+    const editor = () => {
+      const local = untracked(editing)?.local;
       return (
         <View testID={part("edit")} class="min-h-0 flex-1">
-          <SettingsPageLayout title={name} titleLeading={leading} description={data.editable.kind === "local" ? description : undefined} showSaveStatus={false}>
-            {data.editable.kind === "local" ? customForm(data.editable, id) : dir ? (
-              <MachineProviderLabels directory={dir} providerId={id} onCancel={() => setEditing(false)} onSaved={() => {
-                if (scope() !== location) return;
-                setEditing(false);
-                props.onMachineLabelsSaved?.(id);
-              }} />
-            ) : null}
+          <SettingsPageLayout title={name()} titleLeading={leading()} description={local ? description() : undefined} showSaveStatus={false}>
+            <If when={local !== undefined}>{customForm(local, id)}</If>
+            <If when={local === undefined && directory()}>
+              <MachineProviderLabels
+                testID={part("labels")}
+                directory={directory() ?? ""}
+                providerId={id}
+                onCancel={stopEditing}
+                onSaved={() => {
+                  if (scope() !== location) return;
+                  stopEditing();
+                  props.onMachineLabelsSaved?.(id);
+                }}
+              />
+            </If>
           </SettingsPageLayout>
         </View>
       );
-    }
-    const accounts = data?.activeAccount ?? data?.auth?.accounts;
-    const dir = directory();
+    };
+    const accountsSection = () => (
+      <SettingsSection title={t("settings.providers.accounts.title")} info={t("settings.providers.accounts.info")} settingsItem="providers.auth" contentClass="gap-4" headerAction={(
+        <ProviderPageActions
+          testID={part("actions")}
+          providerId={id}
+          providerName={name()}
+          directory={directory()}
+          removableFrom={canWrite() && configSources().length ? data()?.sources ?? null : null}
+          onEdit={canEdit() ? () => {
+            const editable = data()?.editable;
+            if (editable) startEditing(editable);
+          } : null}
+          onDisable={canDisable() ? () => void setDisabled(id, true) : null}
+          toggleLockReason={lockReason()}
+          onRemoveSettled={(removed: boolean) => {
+            if (props.runtimeKey !== opened.runtime) return;
+            if (removed && scope() === location) navigate(GRID_TARGET);
+            props.onRemoveSettled?.(id, removed, opened.directory);
+          }}
+        />
+      )}>
+        <If when={data()?.environmentConnections?.length && accounts()}>
+          <ProviderAccounts
+            testID={part("environment")}
+            connections={data()?.environmentConnections ?? []}
+            activeId={accounts()?.activeId ?? null}
+            unusedIds={accounts()?.unusedIds ?? NO_IDS}
+            busyId={accounts()?.busyId ?? null}
+            canSwitch={false}
+            showActive={false}
+            onActivate={(account) => accounts()?.onActivate(account)}
+            onRename={(account, label) => accounts()?.onRename(account, label)}
+            onRemove={(account) => accounts()?.onRemove(account)}
+          />
+        </If>
+        <If when={authLoading()}><ProviderAuthMethodsLoading integrationId={id} canAdd={!locked()} /></If>
+        <If when={!authLoading()}>{authCards(id, () => data()?.auth ?? fallbackAuth(id))}</If>
+        <If when={(data()?.accountSwitching?.count ?? 0) > 0 && !props.vscode}>
+          <ProviderAccountSwitchToggle
+            testID={part("account-switch")}
+            directory={directory()}
+            providerId={id}
+            accountCount={data()?.accountSwitching?.count ?? 0}
+            borrows={data()?.accountSwitching?.borrows ?? false}
+            enabled={data()?.accountSwitching?.enabled}
+            pending={data()?.accountSwitching?.pending}
+            error={data()?.accountSwitching?.error}
+            onEnabledChange={(enabled) => data()?.accountSwitching?.onEnabledChange?.(enabled)}
+          />
+        </If>
+        <If when={locked()}><Text class={META}>{props.machineLock ? `${props.machineLock}: ` : ""}{t("settings.providers.enterpriseMode")}</Text></If>
+      </SettingsSection>
+    );
     return (
-      <View testID={part("detail")} class="min-h-0 flex-1">
-        <SettingsPageLayout title={name} titleLeading={leading} description={description} showSaveStatus={false}>
-          <SettingsSection title={t("settings.providers.accounts.title")} info={t("settings.providers.accounts.info")} settingsItem="providers.auth" contentClass="gap-4" headerAction={(
-            <ProviderPageActions
-              providerId={id}
-              providerName={name}
-              directory={dir}
-              removableFrom={canRemove && configSources.length ? data?.sources ?? null : null}
-              onEdit={canEdit ? () => setEditing(true) : null}
-              onDisable={canDisable() ? () => void setDisabled(id, true) : null}
-              toggleLockReason={lockReason()}
-              onRemoveSettled={(removed: boolean) => {
-                if (scope() !== location) return;
-                if (removed) navigate(GRID_TARGET);
-                props.onRemoveSettled?.(id, removed);
-              }}
-            />
-          )}>
-            {data?.environmentConnections?.length && accounts ? (
-              <ProviderAccounts {...accounts} connections={data.environmentConnections} canSwitch={false} showActive={false} />
-            ) : null}
-            {authLoading() ? <ProviderAuthMethodsLoading integrationId={id} canAdd={!locked()} /> : authCards(id, data?.auth)}
-            {data?.accountSwitching && data.accountSwitching.count > 0 && !props.vscode ? (
-              <ProviderAccountSwitchToggle directory={dir} providerId={id} accountCount={data.accountSwitching.count} borrows={data.accountSwitching.borrows} />
-            ) : null}
-            {locked() ? <Text class={META}>{org ? `${org}: ` : ""}{t("settings.providers.enterpriseMode")}</Text> : null}
-          </SettingsSection>
-          {remote && dir && canEdit ? <MachineProviderDiscovery directory={dir} providerId={id} /> : null}
-          {data?.showLogo ? (
-            <SettingsSection title={t("settings.providers.page.logo.title")} info={t("settings.providers.page.logo.info")} settingsItem="providers.logo">
-              {remote && data.machineLogo ? <MachineProviderLogoControl {...data.machineLogo} /> : !remote && data.localLogo ? <ProviderLogoImageControl {...data.localLogo} /> : null}
-            </SettingsSection>
-          ) : null}
-          {models(provider, data)}
-        </SettingsPageLayout>
-      </View>
+      <>
+        <If when={isEditing()}>{editor()}</If>
+        <If when={!isEditing()}>
+          <View testID={part("detail")} class="min-h-0 flex-1">
+            <SettingsPageLayout title={name()} titleLeading={leading()} description={description()} showSaveStatus={false}>
+              {accountsSection()}
+              <If when={props.remote && directory() && canEdit()}>
+                <MachineProviderDiscovery testID={part("discovery")} directory={directory() ?? ""} providerId={id} />
+              </If>
+              <If when={data()?.showLogo}>
+                <SettingsSection title={t("settings.providers.page.logo.title")} info={t("settings.providers.page.logo.info")} settingsItem="providers.logo">
+                  <If when={props.remote && data()?.machineLogo}>
+                    <MachineProviderLogoControl
+                      testID={part("machine-logo")}
+                      preview={data()?.machineLogo?.preview}
+                      exists={data()?.machineLogo?.exists}
+                      busy={data()?.machineLogo?.busy}
+                      failed={data()?.machineLogo?.failed}
+                      save={data()?.machineLogo?.save}
+                    />
+                  </If>
+                  <If when={!props.remote && data()?.localLogo}>
+                    <ProviderLogoImageControl
+                      testID={part("logo")}
+                      preview={data()?.localLogo?.stored ? <SettingsProviderLogo providerId={id} alt="" class="size-5" /> : null}
+                      busy={data()?.localLogo?.busy}
+                      onPick={(file) => data()?.localLogo?.onPick(file)}
+                      onRemove={() => data()?.localLogo?.onRemove()}
+                    />
+                  </If>
+                </SettingsSection>
+              </If>
+              {models(id, provider, data)}
+            </SettingsPageLayout>
+          </View>
+        </If>
+      </>
     );
   };
 
-  return () => {
-    const page = target();
-    if (page.kind === "classification") {
-      return <ClassificationProvidersPage
-        {...props.classification}
-        titleLeading={back()}
-        hubLocked={props.enterprise?.locked}
-        remoteTarget={props.remote}
-        onOpenProvider={(id: string) => navigate({ kind: providerIds().has(id) ? "provider" : "connect", id })}
-        testID={part("classification")}
-      />;
-    }
-    if (page.kind === "connect" && !locked()) return connect(page.id);
-    const provider = page.kind === "provider" ? providers().find(({ id }) => id === page.id) : undefined;
-    if (provider) return detail(provider);
-    return <ProviderGrid
+  const grid = () => (
+    <ProviderGrid
       providers={providers()}
       catalog={props.catalog ?? null}
       directory={directory()}
@@ -461,11 +562,37 @@ export function ProvidersPage(props: ProvidersPageProps) {
       machineLock={props.machineLock}
       details={props.gridDetails}
       toggleLockReason={lockReason()}
-      requestedProviderId={page.kind === "provider" ? page.id : ""}
+      requestedProviderId={requestedId()}
       onEnableProvider={(id: string) => void setDisabled(id, false)}
       testID={part("grid")}
-    />;
+    />
+  );
+  const requestedId = () => {
+    const page = target();
+    return page.kind === "provider" ? page.id : "";
   };
+
+  const classification = () => (
+    <ClassificationProvidersPage
+      routing={props.classification?.routing}
+      sourceNames={props.classification?.sourceNames}
+      directory={props.classification?.directory}
+      titleLeading={back()}
+      hubLocked={props.enterprise?.locked}
+      remoteTarget={props.remote}
+      onOpenProvider={(id: string) => navigate(providerIds().has(id) ? { kind: "provider", id } : { kind: "connect", id })}
+      testID={part("classification")}
+    />
+  );
+
+  return (
+    <Each of={[view()]} key={(entry) => entry.key}>{(entry) => {
+      const { kind, id } = untracked(entry);
+      if (kind === "classification") return classification();
+      if (kind === "connect") return connect(id);
+      return kind === "provider" ? detail(id) : grid();
+    }}</Each>
+  );
 }
 
 function ModelBadges(props: { data?: ProviderModelDetails; mobile?: boolean }) {

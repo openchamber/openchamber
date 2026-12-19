@@ -79,7 +79,7 @@ export function CustomProviderModelRow(props: CustomProviderModelRowProps) {
   const fieldError = (field: string, message?: string) =>
     message ? <Text testID={part(`error-${field}`)} class={`mt-1 ${META} text-status-error`}>{message}</Text> : null;
 
-  const field = (key: ModelTextField, label: string, options: { placeholder?: string; mono?: boolean; error?: string; invalid?: boolean }) => (
+  const field = (key: Exclude<ModelTextField, "variants">, label: string, options: { placeholder?: string; mono?: boolean }) => (
     <View testID={part(`field-${key}`)}>
       <Text class={SETTINGS_FIELD_LABEL_CLASS}>{label}</Text>
       <Input
@@ -89,10 +89,10 @@ export function CustomProviderModelRow(props: CustomProviderModelRowProps) {
         placeholder={options.placeholder}
         class={FIELD_INPUT}
         inputClass={options.mono ? MONO_INPUT : undefined}
-        invalid={options.invalid}
+        invalid={Boolean(props.errors?.[key])}
         label={label}
       />
-      {fieldError(key, options.error)}
+      {fieldError(key, props.errors?.[key])}
     </View>
   );
 
@@ -122,14 +122,14 @@ export function CustomProviderModelRow(props: CustomProviderModelRowProps) {
               >
                 {title()}
               </Text>
-              {name() && id() && name() !== id() ? (
+              <If when={name() && id() && name() !== id()}>
                 <Text testID={part("id")} class="truncate font-mono text-[12px] leading-[16px] text-muted-foreground">{id()}</Text>
-              ) : null}
+              </If>
             </View>
-            {summary() ? <Text testID={part("summary")} class={cx("truncate", SETTINGS_HELPER_CLASS)}>{summary()}</Text> : null}
+            <If when={summary()}><Text testID={part("summary")} class={cx("truncate", SETTINGS_HELPER_CLASS)}>{summary()}</Text></If>
           </View>
         </View>
-        {props.onRemove ? (
+        <If when={props.onRemove}>
           <Button
             testID={part("remove")}
             variant="ghost"
@@ -140,23 +140,19 @@ export function CustomProviderModelRow(props: CustomProviderModelRowProps) {
           >
             <Icon name="delete-bin" class="size-4" />
           </Button>
-        ) : null}
+        </If>
       </View>
 
-      {props.expanded ? (
+      <If when={props.expanded}>
         <View testID={part("editor")} class="gap-3 pb-4 ps-7 pe-1 pt-1">
           <Grid>
             {[
               field("id", t("settings.providers.page.custom.models.idLabel"), {
                 placeholder: t("settings.providers.page.custom.models.idPlaceholder"),
                 mono: true,
-                error: props.errors?.id,
-                invalid: Boolean(props.errors?.id),
               }),
               field("name", t("settings.providers.page.custom.models.nameLabel"), {
                 placeholder: t("settings.providers.page.custom.models.namePlaceholder"),
-                error: props.errors?.name,
-                invalid: Boolean(props.errors?.name),
               }),
             ]}
           </Grid>
@@ -166,14 +162,10 @@ export function CustomProviderModelRow(props: CustomProviderModelRowProps) {
               field("contextWindow", t("settings.providers.page.custom.models.contextWindow"), {
                 placeholder: "128000",
                 mono: true,
-                error: props.errors?.contextWindow,
-                invalid: Boolean(props.errors?.contextWindow),
               }),
               field("maxOutputTokens", t("settings.providers.page.custom.models.maxOutputTokens"), {
                 placeholder: "16384",
                 mono: true,
-                error: props.errors?.maxOutputTokens,
-                invalid: Boolean(props.errors?.maxOutputTokens),
               }),
             ]}
           </Grid>
@@ -185,7 +177,7 @@ export function CustomProviderModelRow(props: CustomProviderModelRowProps) {
             </View>
             <Grid>
               {PRICE_FIELDS.map(({ field: key, labelKey }) =>
-                field(key, t(labelKey), { mono: true, error: props.errors?.[key], invalid: Boolean(props.errors?.[key]) }),
+                field(key, t(labelKey), { mono: true }),
               )}
             </Grid>
           </View>
@@ -243,15 +235,15 @@ export function CustomProviderModelRow(props: CustomProviderModelRowProps) {
             ariaLabel={t("settings.providers.page.custom.models.tools")}
           />
 
-          {props.model.metadataSource === "models.dev" || props.model.metadataSource === "provider-api" ? (
+          <If when={props.model.metadataSource === "models.dev" || props.model.metadataSource === "provider-api"}>
             <Text testID={part("source")} class={SETTINGS_HELPER_CLASS}>
               {props.model.metadataSource === "models.dev"
                 ? t("settings.providers.page.custom.discovery.source.models.dev")
                 : t("settings.providers.page.custom.discovery.source.provider-api")}
             </Text>
-          ) : null}
+          </If>
         </View>
-      ) : null}
+      </If>
     </View>
   );
 }

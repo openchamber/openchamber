@@ -1,4 +1,4 @@
-import { cleanup, effect, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh";
 
 import type { AutosaveResult } from "@/components/sections/shared/SettingsAutosave";
 import { formatModelSelection, parseModelIdentifier, parseModelSelection } from "@/lib/modelIdentifier";
@@ -133,10 +133,11 @@ export function CommandsPage(props: CommandsPageProps) {
     const name = selectedCommandName();
     return name ? store().getCommandByName(name, directory()) ?? null : null;
   };
-  const isNewCommand = () => {
+  const isNewCommand = computed(() => {
     const draft = store().commandDraft;
     return Boolean(draft && draft.name === selectedCommandName() && !selectedCommand());
-  };
+  });
+  const opened = computed(() => Boolean(selectedCommandName()));
 
   const draftName = signal("");
   const draftScope = signal<CommandScope>("user");
@@ -471,7 +472,7 @@ export function CommandsPage(props: CommandsPageProps) {
     </SettingsPageLayout>
   );
 
-  return () => (selectedCommandName() ? (
+  return () => (opened() ? (
     <View testID={props.testID} class="h-full">{editor()}</View>
   ) : (
     <View testID={props.testID} class="h-full items-center justify-center">

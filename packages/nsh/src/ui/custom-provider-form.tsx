@@ -1,4 +1,4 @@
-import { effect, Image, signal, Text, untracked, View } from "nsh";
+import { computed, effect, Image, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import {
@@ -7,6 +7,8 @@ import {
   createEmptyCustomProviderForm,
   createHeaderRow,
   createModelRow,
+  modelDiscoveryErrorSchema,
+  modelDiscoveryResponseSchema,
   modelRowFromDiscovery,
   storedClientCertificateOf,
   validateCustomProvider,
@@ -21,7 +23,11 @@ import type {
   HeaderFieldErrors,
   ModelFieldErrors,
 } from "@/components/sections/providers/custom-provider-form";
+import { providerCreationAttempt } from "@/components/sections/providers/provider-creation-attempt";
 import type { CustomProviderIcon } from "@/lib/customProviderIcons";
+import { providerLogoUploadSupported } from "@/lib/customProviderLogos";
+import { nodeIdOfLocation } from "@/lib/locations/location";
+import { runtimeFetch } from "@/lib/runtime-fetch";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { Button } from "./button";
@@ -34,10 +40,10 @@ import type { ModelTextField } from "./custom-provider-model-row";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { Input } from "./input/input";
-import { ProviderLogo } from "./provider-logo";
 import { ProviderLogoImageControl } from "./provider-logo-image-control";
 import { Select } from "./select";
 import { SettingsInfoHint } from "./settings-info-hint";
+import { SettingsProviderLogo } from "./settings-provider-logo";
 import {
   SettingsSection,
   SettingsStackedField,
@@ -120,10 +126,25 @@ const PROTOCOLS = ["openai-chat", "openai-responses", "anthropic-messages"] as c
 const ERROR_CLASS = "mt-1 text-[12.5px] leading-[18px] text-status-error";
 const MONO_INPUT = "font-mono text-xs";
 
+async function fetchProviderModels(request: ModelDiscoveryRequest, directory: string | null | undefined): Promise<DiscoveredModel[]> {
+  const response = await runtimeFetch(nodeIdOfLocation(directory) ? "/api/provider/discover-models/machine" : "/api/provider/discover-models", {
+    query: directory ? { directory } : { machineOnly: "1" },
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  const payload = await response.json().catch(() => null);
+  const parsed = modelDiscoveryResponseSchema.safeParse(payload);
+  if (!response.ok || !parsed.success) {
+    throw new Error(modelDiscoveryErrorSchema.safeParse(payload).data?.error || t("settings.providers.page.custom.discovery.failed"));
+  }
+  return parsed.data.models;
+}
+
 export function CustomProviderForm(props: CustomProviderFormProps) {
   const isEdit = () => (props.mode ?? "create") === "edit";
   const busy = () => props.busy ?? false;
-  const remote = () => props.remote ?? false;
+  const remote = () => props.remote ?? Boolean(nodeIdOfLocation(props.directory));
   const initial = untracked(() => props.initialValues);
   const form = signal<CustomProviderFormState>(initial ?? createEmptyCustomProviderForm());
   const err = signal<FieldErrors>({});
@@ -143,15 +164,30 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
     remote() && [form().apiKey, ...form().headers.flatMap(({ key, value }) => [key, value])].some((field) => /\{(?:env|file):/i.test(field));
   const logoProviderId = () => form().providerID.trim() || "custom";
   const savedId = () => form().providerID.trim();
-  const pending = (id: string) => props.isProviderCreationPending?.(id) ?? false;
+  const pending = (id: string) => {
+    if (props.isProviderCreationPending) return props.isProviderCreationPending(id);
+    return Boolean(props.directory) && providerCreationAttempt(props.directory ?? "", id).pending();
+  };
   const canOpenSaved = () => remote() && Boolean(props.directory) && props.existingProviderIDs.has(savedId()) && pending(savedId());
-  const hasLogo = () => !remote() && (props.hasProviderLogo?.(logoProviderId()) ?? false);
+  const hasLogo = () => !remote() && (props.hasProviderLogo ? props.hasProviderLogo(logoProviderId()) : true);
   const customLogos = select(useUIStore, (state) => state.customProviderLogos);
   const storedLogo = () => !remote() && Boolean(customLogos()[logoProviderId()]);
-  const pickedLogoUrl = () => {
+  const pickedLogoFile = computed(() => {
     const logo = form().logo;
-    return logo !== null && logo !== "removed" ? (props.logoPreviewUrl?.(logo) ?? null) : null;
-  };
+    return logo === null || logo === "removed" ? null : logo;
+  });
+  const pickedLogoUrl = signal<string | null>(null);
+  effect(() => {
+    const file = pickedLogoFile();
+    const preview = props.logoPreviewUrl;
+    if (!file || preview) {
+      pickedLogoUrl.set(file && preview ? preview(file) : null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    pickedLogoUrl.set(url);
+    return () => URL.revokeObjectURL(url);
+  });
 
   effect(() => {
     const values = props.initialValues;
@@ -215,11 +251,10 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
     discoveryError.set(null);
     const current = untracked(form);
     try {
-      if (!props.discoverModels) throw new Error(t("settings.providers.page.custom.discovery.failed"));
       const headers = Object.fromEntries(
         current.headers.map((header) => [header.key.trim(), header.value.trim()] as const).filter(([key, value]) => key && value),
       );
-      const models = await props.discoverModels(
+      const models = await (props.discoverModels ?? fetchProviderModels)(
         {
           providerID: isEdit() ? current.providerID : undefined,
           baseURL: current.baseURL,
@@ -396,7 +431,12 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
             form().icon === null,
             () => update((previous) => ({ ...previous, icon: null })),
             hasLogo() ? (
-              <ProviderLogo providerId={logoProviderId()} class="size-4" ignoreCustomIcon />
+              <SettingsProviderLogo
+                providerId={logoProviderId()}
+                class="size-4"
+                ignoreCustomIcon
+                fallback={<Icon name="checkbox-blank-circle" class="size-4 text-muted-foreground" />}
+              />
             ) : (
               <Icon name="checkbox-blank-circle" class="size-4 text-muted-foreground" />
             ),
@@ -413,14 +453,14 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
         </View>
       </SettingsStackedField>
 
-      {props.logoUploadSupported ?? true ? (
+      {props.logoUploadSupported ?? providerLogoUploadSupported() ? (
         <SettingsStackedField label={t("settings.providers.page.logo.title")} info={t("settings.providers.page.logo.info")} settingsItem="providers.logo">
           <ProviderLogoImageControl
             preview={
               pickedLogoUrl() ? (
                 <Image testID={partID("logo-preview")} src={pickedLogoUrl() ?? ""} accessibilityElementsHidden class="size-5 object-contain" />
               ) : form().logo === null && storedLogo() ? (
-                <ProviderLogo providerId={logoProviderId()} alt="" class="size-5" />
+                <SettingsProviderLogo providerId={logoProviderId()} alt="" class="size-5" />
               ) : null
             }
             busy={busy()}
@@ -531,39 +571,40 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
       </View>
 
       <View class={SETTINGS_CONTROL_CLUSTER_CLASS}>
-        {form().models.map((model, index) => (
+        <Each of={form().models} key={(model) => model.row}>{(model, index) => (
           <CustomProviderModelRow
-            testID={partID(`model-${index}`)}
-            model={model}
-            errors={modelErrors()[index]}
-            expanded={expandedRows().has(model.row)}
-            onToggle={() => toggleRow(model.row)}
-            onChange={(key: ModelTextField, value: string) => setModel(index, key, value)}
-            onToggleCapability={(target: ModelCapabilityList, capability: string) => toggleCapability(index, target, capability)}
+            testID={partID(`model-${index()}`)}
+            model={model()}
+            errors={modelErrors()[index()]}
+            expanded={expandedRows().has(model().row)}
+            onToggle={() => toggleRow(model().row)}
+            onChange={(key: ModelTextField, value: string) => setModel(index(), key, value)}
+            onToggleCapability={(target: ModelCapabilityList, capability: string) => toggleCapability(index(), target, capability)}
             onToolsChange={(tools: boolean) =>
               update((previous) => ({
                 ...previous,
                 models: previous.models.map((entry, rowIndex) =>
-                  rowIndex === index ? { ...entry, tools, capabilitiesKnown: { ...entry.capabilitiesKnown, tools: true }, metadataSource: "manual" } : entry,
+                  rowIndex === index() ? { ...entry, tools, capabilitiesKnown: { ...entry.capabilitiesKnown, tools: true }, metadataSource: "manual" } : entry,
                 ),
               }))
             }
             onImageGenerationChange={(imageGeneration: boolean) =>
               update((previous) => ({
                 ...previous,
-                models: previous.models.map((entry, rowIndex) => (rowIndex === index ? { ...entry, type: imageGeneration ? "image" : "chat" } : entry)),
+                models: previous.models.map((entry, rowIndex) => (rowIndex === index() ? { ...entry, type: imageGeneration ? "image" : "chat" } : entry)),
               }))
             }
             onRemove={
               form().models.length > 1
                 ? () => {
-                    update((previous) => ({ ...previous, models: previous.models.filter((_, rowIndex) => rowIndex !== index) }));
-                    modelErrors.set(untracked(modelErrors).filter((_, rowIndex) => rowIndex !== index));
+                    const at = index();
+                    update((previous) => ({ ...previous, models: previous.models.filter((_, rowIndex) => rowIndex !== at) }));
+                    modelErrors.set(untracked(modelErrors).filter((_, rowIndex) => rowIndex !== at));
                   }
                 : undefined
             }
           />
-        ))}
+        )}</Each>
       </View>
       <Button
         testID={partID("add-model")}
@@ -584,55 +625,56 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
   const headersSection = () => (
     <SettingsSection testID={partID("headers")} title={t("settings.providers.page.custom.headers.title")} contentClass={SETTINGS_FIELDS_STACK_CLASS}>
       <Text class={SETTINGS_HELPER_CLASS}>{t("settings.providers.page.custom.headers.description")}</Text>
-      {form().headers.map((header, index) => (
-        <View testID={partID(`header-${index}`)} class={`${SETTINGS_CONTROL_CLUSTER_CLASS} gap-2`}>
+      <Each of={form().headers} key={(header) => header.row}>{(header, index) => (
+        <View testID={partID(`header-${index()}`)} class={`${SETTINGS_CONTROL_CLUSTER_CLASS} gap-2`}>
           <View class="flex-row items-start gap-2">
             <View class="min-w-0 flex-1 gap-2">
               <View>
                 <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.providers.page.custom.headers.keyLabel")}</Text>
                 <Input
-                  testID={partID(`header-${index}-key`)}
-                  value={header.key}
-                  onChange={(value) => setHeader(index, "key", value)}
+                  testID={partID(`header-${index()}-key`)}
+                  value={header().key}
+                  onChange={(value) => setHeader(index(), "key", value)}
                   placeholder={t("settings.providers.page.custom.headers.keyPlaceholder")}
                   class="mt-1"
                   inputClass={MONO_INPUT}
                   label={t("settings.providers.page.custom.headers.keyLabel")}
                 />
-                {fieldError(`header-${index}-key`, headerErrors()[index]?.key)}
+                {fieldError(`header-${index()}-key`, headerErrors()[index()]?.key)}
               </View>
               <View>
                 <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.providers.page.custom.headers.valueLabel")}</Text>
                 <Input
-                  testID={partID(`header-${index}-value`)}
-                  value={header.value}
-                  onChange={(value) => setHeader(index, "value", value)}
+                  testID={partID(`header-${index()}-value`)}
+                  value={header().value}
+                  onChange={(value) => setHeader(index(), "value", value)}
                   placeholder={t("settings.providers.page.custom.headers.valuePlaceholder")}
                   class="mt-1"
                   inputClass={MONO_INPUT}
                   label={t("settings.providers.page.custom.headers.valueLabel")}
                 />
-                {fieldError(`header-${index}-value`, headerErrors()[index]?.value)}
+                {fieldError(`header-${index()}-value`, headerErrors()[index()]?.value)}
               </View>
             </View>
             <Button
-              testID={partID(`header-${index}-remove`)}
+              testID={partID(`header-${index()}-remove`)}
               variant="ghost"
               size="icon"
               class={SETTINGS_ICON_BUTTON_CLASS}
               disabled={form().headers.length <= 1}
               accessibilityLabel={t("settings.providers.page.custom.headers.remove")}
               onPress={() => {
+                const at = index();
                 if (untracked(form).headers.length <= 1) return;
-                update((previous) => ({ ...previous, headers: previous.headers.filter((_, rowIndex) => rowIndex !== index) }));
-                headerErrors.set(untracked(headerErrors).filter((_, rowIndex) => rowIndex !== index));
+                update((previous) => ({ ...previous, headers: previous.headers.filter((_, rowIndex) => rowIndex !== at) }));
+                headerErrors.set(untracked(headerErrors).filter((_, rowIndex) => rowIndex !== at));
               }}
             >
               <Icon name="delete-bin" class="size-4" />
             </Button>
           </View>
         </View>
-      ))}
+      )}</Each>
       <Button
         testID={partID("add-header")}
         variant="outline"

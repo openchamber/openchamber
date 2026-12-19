@@ -40,38 +40,37 @@ export function OpenCodePluginBanner(props: OpenCodePluginBannerProps) {
     void loadGuestCatalog?.();
   };
 
-  return () => {
+  const offer = () => props.notice.kind === "offer" ? props.notice : null;
+  const settled = () => {
     const notice = props.notice;
-    if (notice.kind !== "offer") {
-      return (
-        <View testID={props.testID} class={frameClass}>
-          <Text class={textClass}>
-            {notice.kind === "added"
-              ? t("settings.extensions.opencodePlugin.added", { path: notice.path })
-              : notice.kind === "inGlobalConfig"
-                ? t("settings.extensions.opencodePlugin.inGlobal", { path: notice.path })
-                : t("settings.extensions.opencodePlugin.remote")}
-          </Text>
-        </View>
-      );
-    }
-    return (
-      <View testID={props.testID} class={`flex-row flex-wrap items-center justify-between gap-2 ${frameClass}`}>
-        <Text class={`min-w-0 flex-1 basis-64 ${textClass}`}>
-          {notice.delivery === "none"
-            ? t("settings.extensions.opencodePlugin.external")
-            : t("settings.extensions.opencodePlugin.ownConfig")}
-        </Text>
-        <Button
-          testID={props.testID ? `${props.testID}-add` : undefined}
-          size="sm"
-          class={`ms-auto ${FOCUS_FILL}`}
-          disabled={props.busy || adding()}
-          accessibilityLabel={t("settings.extensions.opencodePlugin.addToGlobal.aria", { name: props.guest.name })}
-          onPress={() => void add()}
-          label={t("settings.extensions.opencodePlugin.addToGlobal")}
-        />
-      </View>
-    );
+    if (notice.kind === "added") return t("settings.extensions.opencodePlugin.added", { path: notice.path });
+    if (notice.kind === "inGlobalConfig") return t("settings.extensions.opencodePlugin.inGlobal", { path: notice.path });
+    return t("settings.extensions.opencodePlugin.remote");
   };
+
+  return (
+    <>
+      <If when={!offer()}>
+        <View testID={props.testID} class={frameClass}><Text class={textClass}>{settled()}</Text></View>
+      </If>
+      <If when={offer()}>
+        <View testID={props.testID} class={`flex-row flex-wrap items-center justify-between gap-2 ${frameClass}`}>
+          <Text class={`min-w-0 flex-1 basis-64 ${textClass}`}>
+            {offer()?.delivery === "none"
+              ? t("settings.extensions.opencodePlugin.external")
+              : t("settings.extensions.opencodePlugin.ownConfig")}
+          </Text>
+          <Button
+            testID={props.testID ? `${props.testID}-add` : undefined}
+            size="sm"
+            class={`ms-auto ${FOCUS_FILL}`}
+            disabled={props.busy || adding()}
+            accessibilityLabel={t("settings.extensions.opencodePlugin.addToGlobal.aria", { name: props.guest.name })}
+            onPress={() => void add()}
+            label={t("settings.extensions.opencodePlugin.addToGlobal")}
+          />
+        </View>
+      </If>
+    </>
+  );
 }

@@ -61,6 +61,13 @@ On the test-build line these packages/ui modules are imported although `shared-m
 - `SETTINGS_SIDEBARS` holds the page sidebars React's `renderPageSidebar` mounts (Agents, Commands, Projects). The desktop and phone shells use the same registry so Settings can mount each live page and its sidebar by slug.
 - The Projects sidebar orders projects with NSH's ported `useProjectsInSidebarOrder`, not packages/ui's: that one reaches the sync layer's per-event modules.
 - After the server's "Update now" applies, React reloads the page; NSH's UI is local, so About re-reads the server's version and re-runs the update and OpenCode checks instead.
+- A form survives a refresh of what the page shows. A unit returns static JSX and reads its data inside attributes, `<If when>` and `<Each key>`; a body returned as `() => JSX`, or a block ternary around an input, is built again whenever something it reads changes, which drops the typed text, the caret and an open card. The shared containers in `ui/settings-section.tsx` are static for the same reason, so an input inside them keeps its element when a title, hint or disabled state changes.
+- An edit form takes its starting values once. Providers keeps the edited configuration and its scope from the press on Edit, so a catalog refresh cannot swap them under a half-edited form; a page is built again only for another provider, directory or runtime, as React's keys do.
+- An action that waits for an answer finishes where it started. Props and the current selection are live here, while React's closures keep the values of the press, so after an `await` and in `cleanup` a page uses what it stored at the start. A sign-in keeps its client, integration and folder (`AttemptOwner` in `ui/provider-o-auth-methods.tsx`): cancelled after a switch of folder or machine, it would otherwise stay open on the old one and the request would go to the new one. Signing in again to an account keeps the accounts as they were at the start, because the new credential becomes active before the sign-in ends and the previously active one has to be restored.
+- Provider units call React's own modules when their host passes no replacement (`props.x ?? module`); fixtures pass replacements. So Providers, Claude Code, MCP and the machine pages get the same requests from every mount.
+- Lists refresh after a change made elsewhere through `subscribeCatalogEvents` (`app/catalog-events.ts`). A native subscription ends with the component that made it, so `bootLikeReact` subscribes for every app root, before its once-only guard. The native list of these events (`catalog_event` in `sync/workspace.rs`) names the same ones as `lib/opencode/events.ts`; a new catalog event goes into both.
+- Secrets are drawn with the input's `masked` exactly where React uses `type="password"`.
+- An extension's ZIP is uploaded as bytes on the web: `Browse ZIP` opens the page's file picker and a drop is read by the native `FileDropZone` (up to 512 MiB). The hover handlers sit on the zone itself: on the web only the nearest view with any file-drag handler gets the drag, so on a view around the zone they never run and the drop hint stays hidden, and on a view inside it they take the file away from the zone. Where the app can ask for a path (`canRequestNativeDirectoryAccess`), the path is sent instead, as in React.
 - React hooks run through `useHook` (`src/state/hooks`), not through ports: the page follows packages/ui's logic as it changes.
 - The agent browser login setting requires a native desktop shell. A desktop-sized web window can show the Browser provider, but it cannot show or search for the login setting.
 
@@ -99,7 +106,7 @@ The test-build line imports these packages/ui modules before the admission sweep
 | `lib/notifications/channels.ts` | Integrations | Notification channels |
 | `lib/runtime-url.ts` | Integrations | Authenticated guest icon URLs |
 | `lib/runtimeSurface.ts` | Integrations | Whether the catalog can be browsed here |
-| `components/sections/openchamber/sourceControlProviderSettings.ts` | Integrations | Source-control instance settings copy and checks |
+| `components/sections/openchamber/sourceControlProviderSettings.ts` | Integrations | Source-control instance settings copy and checks; `ui/source-control-instance-settings.ts` gives its i18n keys to the unit |
 | `stores/useUpdateStore.ts` | About | Update check, download, restart, idle install; the connected server's update |
 | `components/update/openCodeUpgrade.ts` | About | OpenCode's version and its upgrade |
 | `hooks/useDesktopRemoteHostActive.ts` | About | Whether this desktop app is connected to a remote host |
@@ -117,6 +124,14 @@ The test-build line imports these packages/ui modules before the admission sweep
 | `components/sections/providers/useLocalProviderLogoPlan.ts`, `lib/customProviderLogos.ts`, `hooks/useMachineProviderLogo.ts` | Providers | Provider logos |
 | `hooks/useProviderModelVisibility.ts` | Providers | Hiding models from the selectors |
 | `components/sections/classification/classification-target.ts` | Providers | The classification page's routing store for the target machine |
+| `components/sections/classification/classifierSources.ts` | Providers | The names of the classifier sources |
+| `components/sections/providers/provider-oauth.ts` | Providers | Starting, polling and cancelling a sign-in, and a key form's extra fields |
+| `components/sections/providers/discovered-model.ts` | Providers | The answer of "Find models" |
+| `lib/opencode/integration-catalog.ts` | Providers | The integration client a sign-in uses |
+| `lib/routing/routingApi.ts` | Providers | The classifier test request |
+| `lib/persistence.ts` | Providers, Integrations | The save status, and the account-switch setting of servers without its route |
+| `hooks/useProviderLogo.ts`, `lib/guests/provider-logos.ts`, `lib/customProviderIcons.ts` | Providers | A provider's chosen icon, uploaded image and extension logo (`ui/settings-provider-logo.tsx`) |
+| `lib/guests/opencode-plugin.ts` | Extensions | Adding an extension's plugin to the global OpenCode config |
 | `lib/numberFormat.ts` | Providers | Token counts on model rows |
 | `hooks/useSettingsDirectory.ts` | Agents, Commands | `hasSettingsCheckout`: whether a project scope exists for the target |
 | `lib/i18n/useI18n.ts` | Providers, Remote instances | packages/ui's `t` for the custom provider persistence, whose keys NSH's catalog type does not carry |

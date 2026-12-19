@@ -2,7 +2,9 @@ import { batch, cleanup, signal, Text, View } from "nsh";
 import type { InputRef } from "nsh";
 import { Input } from "nsh/base";
 
+import { modelDiscoveryErrorSchema, modelDiscoveryResponseSchema } from "@/components/sections/providers/discovered-model";
 import type { DiscoveredModel } from "@/components/sections/providers/discovered-model";
+import { runtimeFetch } from "@/lib/runtime-fetch";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
@@ -46,6 +48,21 @@ type DiscoveryFieldProps = {
 };
 
 const META = "text-[12.5px] leading-[18px] text-start";
+
+async function discoverOnMachine({ directory, signal: abort, ...request }: MachineDiscoveryRequest): Promise<readonly Model[]> {
+  const response = await runtimeFetch("/api/provider/discover-models/machine", {
+    directory,
+    method: "POST",
+    signal: abort,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  const result = await response.json();
+  if (!response.ok) {
+    throw new Error(modelDiscoveryErrorSchema.safeParse(result).data?.error ?? t("settings.providers.page.custom.discovery.failed"));
+  }
+  return modelDiscoveryResponseSchema.parse(result).models;
+}
 
 function DiscoveryField(props: DiscoveryFieldProps) {
   let input: InputRef | undefined;
@@ -111,7 +128,7 @@ export function MachineProviderDiscovery(props: MachineProviderDiscoveryProps) {
     discovery.set({ status: "loading" });
     const failed = () => t("settings.providers.page.custom.discovery.failed");
     try {
-      const models = await props.discoverModels?.({
+      const models = await (props.discoverModels ?? discoverOnMachine)({
         directory: props.directory,
         providerID: props.providerId,
         baseURL,
@@ -120,10 +137,6 @@ export function MachineProviderDiscovery(props: MachineProviderDiscoveryProps) {
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      if (!models) {
-        discovery.set({ status: "error", error: failed() });
-        return;
-      }
       batch(() => {
         discovery.set({ status: "success", models });
         apiKey.set("");

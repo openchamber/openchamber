@@ -81,4 +81,7 @@ export const fixtureProviderSettings = {
     const value = raw.trim().replace(/\/+$/, "");
     return /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(value) ? value.toLowerCase() : null;
   },
+  asksForUsername: (descriptor: SourceControlProviderDescriptor) => descriptor.settings.fields.some((field) => field.kind === "username"),
+  tokenCreationUrl: (descriptor: SourceControlProviderDescriptor, instance: string) =>
+    descriptor.auth.token?.createPath ? `${instance}${descriptor.auth.token.createPath}` : null,
 } satisfies NonNullable<SourceControlProviderCardProps["sourceControlProviderSettings"]>;

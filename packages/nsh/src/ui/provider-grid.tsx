@@ -16,6 +16,7 @@ import { ProviderLogo } from "./provider-logo";
 import { SETTINGS_CARD_GRID_CLASS, SettingsAddCard, SettingsCard, SettingsCardChip, SettingsCardPill, SettingsCardToolbar } from "./settings-cards";
 import { SettingsPageLayout } from "./settings-page-layout";
 import { SettingsProjectSelector } from "./settings-project-selector";
+import { SettingsProviderLogo } from "./settings-provider-logo";
 import { SettingsSection } from "./settings-section";
 import { Tooltip } from "./tooltip";
 
@@ -125,7 +126,7 @@ function DisabledRow(props: { providerId: string; requested: boolean; lock?: str
   });
   return (
     <View testID={props.testID} ref={ref.set} class="flex-row items-center gap-2 py-1">
-      <ProviderLogo providerId={props.providerId} class="size-4 shrink-0 opacity-60" />
+      <SettingsProviderLogo providerId={props.providerId} class="size-4 shrink-0 opacity-60" />
       <Text class={cx(LABEL, "min-w-0 flex-1 truncate text-muted-foreground")}>{props.providerId}</Text>
       <Tooltip disabled={!props.lock} content={<Text>{props.lock}</Text>}>
         <Button
@@ -210,7 +211,7 @@ export function ProviderGrid(props: ProviderGridProps) {
           return (
             <SettingsCard
               testID={part(props.testID, `provider-${provider.id}`)}
-              icon={<ProviderLogo providerId={provider.id} class="size-5" />}
+              icon={<SettingsProviderLogo providerId={provider.id} class="size-5" />}
               title={provider.name || provider.id}
               description={billing ? t(billing) : undefined}
               badges={(() => { const value = status(); return value ? <StatusPill status={value} /> : null; })()}
