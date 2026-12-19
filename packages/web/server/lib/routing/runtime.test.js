@@ -5,6 +5,7 @@ import { excerptHead, excerptHeadTail, turnsToHistory } from './history.js';
 import { createJevClient, decidePermission, decideRouting } from './jev.js';
 import { SAFETY_RISKY_CATEGORIES } from './defaults.js';
 import { classifierEndpoint, parseCustomEndpointUrl, readPinnedCustomEndpoint, resolveClassifier } from './classifier.js';
+import { projectCredentialEntries } from '../opencode/auth.js';
 
 const AUTO = { providerID: 'openchamber', id: 'auto' };
 const FALLBACK = { model: { providerID: 'anthropic', modelID: 'claude-sonnet-5' }, variant: 'medium' };
@@ -584,6 +585,47 @@ describe('resolveClassifier', () => {
 describe('readOpenCodeKeys', () => {
   const env = { OPENROUTER_API_KEY: 'or-env', AI_GATEWAY_API_KEY: ' gw-env ' };
 
+  it('uses the active Copilot account and preserves its inference endpoint', async () => {
+    const accounts = [
+      {
+        integrationID: 'github-copilot', active: false, label: 'Other account',
+        value: { type: 'oauth', methodID: 'device', access: 'other', refresh: 'other', expires: 0, metadata: { apiEndpoint: 'https://other.example.com' } },
+      },
+      {
+        integrationID: 'github-copilot', active: true, label: 'Selected account',
+        value: { type: 'oauth', methodID: 'device', access: 'unused-access', refresh: 'copilot-selected', expires: 0, metadata: { apiEndpoint: 'https://api.business.githubcopilot.com' } },
+      },
+    ];
+    const readAuth = () => projectCredentialEntries(accounts);
+    const keys = await readOpenCodeKeys({ readAuth, env: { GH_TOKEN: 'unrelated-github-token' } });
+    expect(keys.copilot).toEqual({ token: 'copilot-selected', baseURL: 'https://api.business.githubcopilot.com' });
+
+    accounts[0].active = true;
+    accounts[1].active = false;
+    const switched = await readOpenCodeKeys({ readAuth, env: {} });
+    expect(switched.copilot).toEqual({ token: 'other', baseURL: 'https://other.example.com' });
+  });
+
+  it('supports Copilot keys and its dedicated variable without borrowing publishing credentials', async () => {
+    const saved = await readOpenCodeKeys({
+      readAuth: () => ({ 'github-copilot': { type: 'api', key: 'saved-copilot', metadata: { apiEndpoint: 'https://account.example/copilot' } } }),
+      env: { COPILOT_GITHUB_TOKEN: 'environment-copilot' },
+    });
+    expect(saved.copilot).toEqual({ token: 'saved-copilot', baseURL: 'https://account.example/copilot' });
+    expect((await readOpenCodeKeys({ readAuth: () => ({}), env: { COPILOT_GITHUB_TOKEN: ' environment-copilot ' } })).copilot)
+      .toEqual({ token: 'environment-copilot', baseURL: 'https://api.githubcopilot.com' });
+    expect((await readOpenCodeKeys({ readAuth: () => ({}), env: { GH_TOKEN: 'publishing-token', GITHUB_TOKEN: 'another-publishing-token' } })).copilot)
+      .toBeUndefined();
+    expect((await readOpenCodeKeys({
+      readAuth: () => ({ 'github-copilot': { type: 'oauth', refresh: 'broken\ntoken', expires: 0 } }),
+      env: { COPILOT_GITHUB_TOKEN: 'different-account' },
+    })).copilot).toBeUndefined();
+    expect((await readOpenCodeKeys({
+      readAuth: () => { throw new Error('credential service unavailable'); },
+      env: { COPILOT_GITHUB_TOKEN: 'different-account' },
+    })).copilot).toBeUndefined();
+  });
+
   it('prefers a key saved in OpenCode and falls back to the variable OpenCode reads', async () => {
     const readAuth = () => ({
       opencode: { type: 'api', key: 'zen' },
@@ -810,15 +852,22 @@ describe('classifier pick', () => {
   });
 
   it('keeps Jev off in enterprise mode, whatever is picked or saved', async () => {
-    const { runtime, store, jev } = makeRuntime({ enterprise: true, classifierSource: 'typesafe', answers: {} });
-    expect(await runtime.describe()).toMatchObject({ enterpriseMode: true, jevAvailable: false, autoReady: false, classification: { selected: 'off', effective: null } });
-    expect(await runtime.classifierEndpoint()).toBeNull();
-    await expect(runtime.setClassifierSource('zen-promo')).rejects.toMatchObject({ status: 403 });
-    await expect(runtime.setToken('secret')).rejects.toMatchObject({ status: 403 });
-    await runtime.setClassifierSource('off');
-    expect(store.writeClassifierSource).toHaveBeenCalledTimes(1);
-    expect(store.writeToken).not.toHaveBeenCalled();
-    expect(jev.ask).not.toHaveBeenCalled();
+    for (const classifierSource of ['typesafe', 'copilot']) {
+      const { runtime, store, jev } = makeRuntime({
+        enterprise: true, classifierSource, answers: {},
+        providerKeys: { copilot: { token: 'copilot-fixture', baseURL: 'https://api.githubcopilot.com' } },
+      });
+      expect(await runtime.describe()).toMatchObject({ enterpriseMode: true, jevAvailable: false, autoReady: false, classification: { selected: 'off', effective: null } });
+      expect(await runtime.classifierEndpoint()).toBeNull();
+      await expect(runtime.testClassifier()).resolves.toEqual({ ok: false, reason: 'unavailable' });
+      await expect(runtime.setClassifierSource('zen-promo')).rejects.toMatchObject({ status: 403 });
+      await expect(runtime.setClassifierSource('copilot')).rejects.toMatchObject({ status: 403 });
+      await expect(runtime.setToken('secret')).rejects.toMatchObject({ status: 403 });
+      await runtime.setClassifierSource('off');
+      expect(store.writeClassifierSource).toHaveBeenCalledTimes(1);
+      expect(store.writeToken).not.toHaveBeenCalled();
+      expect(jev.ask).not.toHaveBeenCalled();
+    }
   });
 
   describe('an endpoint pinned in the server environment', () => {

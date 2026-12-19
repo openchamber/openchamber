@@ -14,6 +14,7 @@ import {
   parseCustomEndpointUrl,
   readPinnedCustomEndpoint,
   resolveClassifier,
+  validatedCopilotAuth,
 } from './classifier.js';
 import { loadRoutingHistory } from './history.js';
 import { PROMPT_CACHE_TTL_MS, cacheHoldCategory, warmWindowMs } from './cache.js';
@@ -110,6 +111,10 @@ const apiKeySchema = z.object({ type: z.literal('api'), key: z.string().min(1) }
 const envKeySchema = z.string().trim().min(1);
 const geminiKeySchema = z.string().trim().regex(/^[\x21-\x7e]{1,4000}$/);
 const usableGeminiKey = (key: string | null | undefined) => geminiKeySchema.safeParse(key).data ?? null;
+const copilotMetadataSchema = z.object({
+  apiEndpoint: z.string().trim().min(1).optional(),
+  enterpriseUrl: z.string().trim().min(1).optional(),
+});
 
 const PROVIDER_ENV_KEYS = {
   openrouter: ['OPENROUTER_API_KEY'],
@@ -119,12 +124,24 @@ const PROVIDER_ENV_KEYS = {
 
 export const readOpenCodeKeys = async ({ readAuth = readOpenCodeCredentials, env = process.env }: { readAuth?: () => LegacyAuthFile | Promise<LegacyAuthFile>; env?: NodeJS.ProcessEnv } = {}) => {
   let auth: LegacyAuthFile = {};
+  let authReadSucceeded = false;
   try {
     auth = await readAuth();
+    authReadSucceeded = true;
   } catch {
     auth = {};
   }
   const saved = (providerId: string) => apiKeySchema.safeParse(auth[providerId]).data?.key ?? null;
+  const copilotEntry = auth['github-copilot'];
+  let copilot: ReturnType<typeof validatedCopilotAuth> = null;
+  if (copilotEntry?.type === 'oauth') {
+    copilot = validatedCopilotAuth({ token: copilotEntry.refresh ?? '', baseURL: copilotEntry.apiEndpoint, enterpriseUrl: copilotEntry.enterpriseUrl });
+  } else if (copilotEntry?.type === 'api') {
+    const metadata = copilotMetadataSchema.safeParse(copilotEntry.metadata ?? {});
+    if (metadata.success) copilot = validatedCopilotAuth({ token: copilotEntry.key, baseURL: metadata.data.apiEndpoint, enterpriseUrl: metadata.data.enterpriseUrl });
+  } else if (!copilotEntry && authReadSucceeded) {
+    copilot = validatedCopilotAuth({ token: env.COPILOT_GITHUB_TOKEN?.trim() ?? '' });
+  }
   const fromEnv = (providerId: keyof typeof PROVIDER_ENV_KEYS, parse: (value: string | undefined) => string | null | undefined = (value) => envKeySchema.safeParse(value).data) => PROVIDER_ENV_KEYS[providerId]
     .map((name) => parse(env[name]))
     .find(Boolean) ?? null;
@@ -133,6 +150,7 @@ export const readOpenCodeKeys = async ({ readAuth = readOpenCodeCredentials, env
     openrouterKey: saved('openrouter') ?? fromEnv('openrouter'),
     vercelKey: saved('vercel') ?? fromEnv('vercel'),
     geminiKey: usableGeminiKey(saved('google')) ?? fromEnv('google', usableGeminiKey),
+    ...(copilot ? { copilot } : {}),
   };
 };
 
@@ -186,11 +204,16 @@ export function createRoutingRuntime({
     const selected = !enterpriseMode() ? stored : pinned && stored !== 'off' ? 'custom' : 'off';
     const classifier = resolveClassifier({ selected, ...keys, zenPromotionActive });
     const source = classifier.effective;
-    const endpoint = source === 'custom'
-      ? customEndpoint ? classifierEndpoint(source, { ...keys, customEndpoint }) : null
-      : source === 'gemini'
-        ? keys.geminiKey ? classifierEndpoint(source, { ...keys, geminiKey: keys.geminiKey }) : null
-        : source ? classifierEndpoint(source, keys) : null;
+    let endpoint: ReturnType<typeof classifierEndpoint> | null = null;
+    if (source === 'custom') {
+      if (customEndpoint) endpoint = classifierEndpoint(source, { ...keys, customEndpoint });
+    } else if (source === 'gemini') {
+      if (keys.geminiKey) endpoint = classifierEndpoint(source, { ...keys, geminiKey: keys.geminiKey });
+    } else if (source === 'copilot') {
+      if (keys.copilot) endpoint = classifierEndpoint(source, { ...keys, copilot: keys.copilot });
+    } else if (source) {
+      endpoint = classifierEndpoint(source, keys);
+    }
     return {
       classifier, endpoint, tokenPresent: Boolean(typesafeKey), geminiKeyPresent: Boolean(ownGeminiKey), customEndpoint, pinned: pinned !== null,
     };

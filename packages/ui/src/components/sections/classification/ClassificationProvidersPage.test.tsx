@@ -37,7 +37,7 @@ afterAll(() => {
   browser.close();
 });
 
-const sources = ['off', 'zen-promo', 'zen-key', 'openrouter', 'vercel', 'gemini', 'typesafe', 'custom'];
+const sources = ['off', 'zen-promo', 'zen-key', 'openrouter', 'vercel', 'copilot', 'gemini', 'typesafe', 'custom'];
 
 interface SavedCustomEndpoint {
   url: string;
@@ -140,6 +140,81 @@ test('shows what Gemini is and the free-tier note before a key is saved', async 
   expect(text).toContain(FREE_TIER);
   expect(text).toContain('No Gemini key here');
   expect(keyField).not.toBeNull();
+});
+
+test('offers Copilot setup before a connection exists', async () => {
+  const { text } = await renderPage(false);
+  expect(text).toContain('GitHub Copilot');
+  expect(text).toContain('No GitHub Copilot connection in OpenCode.');
+  expect(text).toContain('Open GitHub Copilot');
+});
+
+test('selects Copilot, tests its native model, and explains a refused login', async () => {
+  let selected = 'off';
+  let refused = false;
+  let finishTest: (() => void) | null = null;
+  const state = () => ({
+    available: true, autoReady: false, jevAvailable: selected === 'copilot',
+    tokenPresent: false, geminiKeyPresent: false, jevSource: 'zen-free', config: null, builtins: [],
+    classification: {
+      selected, effective: selected === 'copilot' ? 'copilot' : null,
+      sources: sources.map((id) => ({ id, usable: id === 'off' || id === 'copilot' })),
+    },
+  });
+  fetchSpy.mockImplementation(async (input, init) => {
+    const request = new Request(input instanceof Request ? input : new URL(input, window.location.href), init);
+    const path = new URL(request.url).pathname;
+    if (path === '/api/routing' && request.method === 'GET') return Response.json(state());
+    if (path === '/api/routing/classifier' && request.method === 'PUT') {
+      selected = z.object({ source: z.literal('copilot') }).parse(await request.json()).source;
+      return Response.json(state());
+    }
+    if (path === '/api/routing/classifier/test' && request.method === 'POST') {
+      finishTest?.();
+      return Response.json(refused
+        ? { ok: false, reason: 'http', status: 403, source: 'copilot', model: 'microsoft-decision-1-1' }
+        : { ok: true, source: 'copilot', model: 'microsoft-decision-1-1', ms: 12 });
+    }
+    if (path === '/api/session') return Response.json({ data: [], cursor: { previous: null, next: null } });
+    return Response.json({}, { status: 404 });
+  });
+  useRoutingStore.getState().resetForRuntime();
+  const loaded = waitForRoutingLoad();
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(<I18nProvider><ClassificationProvidersPage titleLeading={null} onOpenProvider={() => {}} /></I18nProvider>);
+    });
+    await act(async () => { await loaded; });
+    const option = Array.from(container.querySelectorAll<HTMLElement>('[role="button"]'))
+      .find((element) => element.textContent?.startsWith('GitHub Copilot'));
+    expect(option).toBeDefined();
+    const saved = waitForNextStoreUpdate();
+    await act(async () => { option!.click(); });
+    await act(async () => { await saved; });
+    expect(option!.getAttribute('aria-pressed')).toBe('true');
+    expect(selected).toBe('copilot');
+    const section = option!.closest('section')!;
+    const testButton = Array.from(section.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Test')!;
+    const nextTestCall = () => new Promise<void>((resolve) => { finishTest = resolve; });
+    const firstTest = nextTestCall();
+    await act(async () => { testButton.click(); });
+    await act(async () => { await firstTest; });
+    expect(section.textContent).toContain('Works: GitHub Copilot answered with microsoft-decision-1-1');
+    refused = true;
+    const refusedTest = nextTestCall();
+    await act(async () => { testButton.click(); });
+    await act(async () => { await refusedTest; });
+    const status = section.querySelector('[role="status"]')?.textContent ?? '';
+    expect(status).toContain('GitHub Copilot refused access');
+    expect(status).toContain('decision-model access in OpenCode');
+    expect(status).not.toContain('Check the API key');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
 });
 
 test('saves and tests custom endpoint format, mapping System One back to absence', async () => {

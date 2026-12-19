@@ -8,7 +8,7 @@ import {
   toGeminiDecisionsRequest,
   toOpenAIDecisionsRequest,
 } from './jev.js';
-import { classifierEndpoint } from './classifier.js';
+import { classifierEndpoint, resolveClassifier, validatedCopilotAuth } from './classifier.js';
 import { buildTurnEndRequest } from '../session-work/questions.js';
 import { buildJevAuditRequest } from '../session-goal/audit.js';
 
@@ -33,6 +33,89 @@ const client = (fetchImpl) => createJevClient({ fetchImpl, timeoutMs: 4000, ling
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('Copilot classification requests', () => {
+  it('uses Copilot only when explicitly selected and keeps it out of fallback destinations', () => {
+    const copilot = { token: 'test-token', baseURL: 'https://api.githubcopilot.com' };
+    const chosen = resolveClassifier({ selected: 'copilot', copilot, zenPromotionActive: false });
+    expect(chosen.effective).toBe('copilot');
+    expect(chosen.sources.find((source) => source.id === 'copilot')?.usable).toBe(true);
+    expect(resolveClassifier({ selected: null, copilot, zenPromotionActive: false }).effective).toBeNull();
+    expect(resolveClassifier({ selected: 'off', copilot, zenPromotionActive: false }).effective).toBeNull();
+    expect(resolveClassifier({ selected: 'vercel', copilot, zenPromotionActive: false }).effective).toBeNull();
+  });
+
+  it('uses the Copilot public or enterprise default when an older login has no saved endpoint', () => {
+    expect(validatedCopilotAuth({ token: 'test-token' })).toEqual({
+      token: 'test-token', baseURL: 'https://api.githubcopilot.com',
+    });
+    expect(validatedCopilotAuth({ token: 'test-token', enterpriseUrl: 'https://ghe.example' })).toEqual({
+      token: 'test-token', baseURL: 'https://copilot-api.ghe.example',
+    });
+    expect(validatedCopilotAuth({ token: 'test-token', baseURL: 'https://account.example/prefix/', enterpriseUrl: 'ghe.example' }))
+      .toEqual({ token: 'test-token', baseURL: 'https://account.example/prefix' });
+    expect(validatedCopilotAuth({ token: 'test-token', enterpriseUrl: 'https://user:password@ghe.example' })).toBeNull();
+    expect(validatedCopilotAuth({ token: 'test-token', enterpriseUrl: 'https://ghe.example/path' })).toBeNull();
+  });
+
+  it('refuses credentials with an unsafe endpoint or an invalid authorization header', () => {
+    const invalid = [
+      { token: 'test-token', baseURL: 'https://user:password@example.com' },
+      { token: 'test-token', baseURL: 'https://api.githubcopilot.com?token=secret' },
+      { token: 'test-token', baseURL: 'http://remote.example.com' },
+      { token: 'test-token\nsecret', baseURL: 'https://api.githubcopilot.com' },
+    ];
+    for (const copilot of invalid) {
+      const state = resolveClassifier({ selected: 'copilot', copilot, zenPromotionActive: false });
+      expect(state.effective).toBeNull();
+      expect(() => classifierEndpoint('copilot', { copilot })).toThrow('GitHub Copilot credentials are unavailable');
+    }
+  });
+
+  it('uses the selected account endpoint and native Microsoft model without following redirects', async () => {
+    let sent;
+    const fetchImpl = async (url, init) => {
+      sent = { url, headers: init.headers, redirect: init.redirect, body: JSON.parse(init.body) };
+      return Response.json({ answers: { probe: { choice: 'blue', confidence: 0.99 } } });
+    };
+    const endpoint = classifierEndpoint('copilot', {
+      copilot: { token: 'copilot-test-token', baseURL: 'https://api.business.githubcopilot.com' },
+    });
+    const result = await client(fetchImpl).ask(buildProbeRequest(), endpoint);
+
+    expect(sent.url).toBe('https://api.business.githubcopilot.com/v1/systemone');
+    expect(sent.headers.authorization).toBe('Bearer copilot-test-token');
+    expect(sent.redirect).toBe('error');
+    expect(sent.body).toEqual({ ...buildProbeRequest(), model: 'microsoft-decision-1-1' });
+    expect(result.answers.probe).toEqual({ choice: 'blue', confidence: 0.99 });
+  });
+
+  it('sends turn-end instructions as strings and preserves boolean criteria', async () => {
+    let sent;
+    const fetchImpl = async (_url, init) => {
+      sent = JSON.parse(init.body);
+      return Response.json({ answers: {} });
+    };
+    const request = buildTurnEndRequest({
+      history: [], request: 'ship it', answer: 'Done.', ask: { wrapUp: true, reviewReady: true, recap: true, nextStep: true },
+    });
+    await client(fetchImpl).ask(request, classifierEndpoint('copilot', {
+      copilot: { token: 'copilot-test-token', baseURL: 'https://api.githubcopilot.com' },
+    }));
+
+    expect(sent.state).toEqual(request.state);
+    expect(sent.questions.report.instructions).toBe(request.questions.report.instructions.join('\n'));
+    expect(sent.questions.recap.criteria).toEqual(request.questions.recap.criteria);
+  });
+
+  it('keeps transport failures from exposing a Copilot credential', async () => {
+    const fetchImpl = async () => { throw new Error('Rejected Authorization: Bearer copilot-test-token'); };
+    const endpoint = classifierEndpoint('copilot', {
+      copilot: { token: 'copilot-test-token', baseURL: 'https://api.githubcopilot.com' },
+    });
+    await expect(client(fetchImpl).ask(buildProbeRequest(), endpoint)).rejects.toThrow('Could not reach GitHub Copilot');
+  });
 });
 
 describe('jev client timeout', () => {

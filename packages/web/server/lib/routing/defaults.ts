@@ -31,6 +31,8 @@ export const VERCEL_JEV_MODEL = 'typesafe-ai/jev';
 export const GEMINI_DECISIONS_API_URL = 'https://generativelanguage.googleapis.com/v1beta/decisions';
 export const GEMINI_DECISIONS_MODEL = 'gemini-decision-1';
 
+export const COPILOT_DECISIONS_MODEL = 'microsoft-decision-1-1';
+
 export const JEV_TIMEOUT_MS = 4000;
 
 export const JEV_BACKGROUND_TIMEOUT_MS = 15_000;

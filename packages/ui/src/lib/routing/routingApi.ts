@@ -28,7 +28,7 @@ const builtinCategorySchema = z.object({ id: z.string().min(1), name: z.string()
 
 const jevSourceSchema = z.enum(['typesafe', 'zen-free']);
 
-const classifierSourceSchema = z.enum(['off', 'zen-promo', 'zen-key', 'openrouter', 'vercel', 'gemini', 'typesafe', 'custom']);
+const classifierSourceSchema = z.enum(['off', 'zen-promo', 'zen-key', 'openrouter', 'vercel', 'copilot', 'gemini', 'typesafe', 'custom']);
 
 const customEndpointFormatSchema = z.enum(['systemone', 'decisions']);
 export type CustomEndpointFormat = z.infer<typeof customEndpointFormatSchema>;

@@ -337,7 +337,8 @@ scores moved up to 0.1 between runs.
 Every classification source takes a `choice` question, since routing already
 sends one through each (`toGeminiDecisionsRequest` and
 `toOpenAIDecisionsRequest` map it), so no source keeps the score question.
-Not measured: Google's `gemini-decision-1`, a custom endpoint's model, and the
+Not measured on these sets: Copilot's `microsoft-decision-1-1`, Google's
+`gemini-decision-1`, a custom endpoint's model, and the
 free Zen model, which answered 429 to every probe on the day of the change.
 
 The card keeps the seven labels it had (`SAFETY_KINDS`, also the second answer
@@ -382,6 +383,20 @@ A user who wants Google only for decisions needs somewhere else to put the key,
 so OpenChamber keeps one of its own for Jev, and it wins over OpenCode's key
 and the variables. Without it, the Google key OpenCode already has is used, the
 way OpenRouter and Vercel borrow theirs.
+
+### Why Copilot uses the existing HTTP classifier transport
+
+Microsoft's Copilot decision model speaks System One, so it keeps the existing
+question wording, verdict parsing and deadlines. The active OpenCode credential
+is read on every request. Its saved inference endpoint takes precedence over
+the enterprise-domain fallback and the public Copilot endpoint. An invalid
+credential or endpoint makes the source unavailable. No token exchange, CLI
+process or additional credential file is needed.
+
+OpenCode's generation route still builds a full location and can start local
+MCP servers ([upstream issue 59605](https://github.com/anomalyco/opencode/issues/59605)).
+Its Copilot chat catalog also excludes native decision models. Classification
+therefore calls the native endpoint directly, as the other sources do.
 
 ### Why the server puts the agent back and not the composer
 
@@ -460,6 +475,17 @@ Classification providers:
   `api`). Both gateways implement TypeSafe's request and response shapes, so
   `jev.js` is the same for every source. Both answer 401 without a key
   (checked 2026-09-27); a paid call is not verified live yet.
+- `copilot`: Microsoft's `microsoft-decision-1-1` through the active OpenCode
+  Copilot connection, at `/v1/systemone` on the account's inference endpoint.
+  The selected OAuth credential supplies the GitHub token and endpoint metadata;
+  a stored Copilot key also works. Without a saved connection, the dedicated
+  `COPILOT_GITHUB_TOKEN` variable can supply the token. Publishing credentials
+  (`GH_TOKEN`, `GITHUB_TOKEN` and the GitHub CLI account) never supply it.
+  A failed credential read keeps Copilot unavailable, since it cannot establish
+  whether a different saved account should take precedence over the variable.
+  The source being usable means a connection exists; the Settings Test checks
+  whether that account can use this model. The token stays server-side, redirects
+  are refused, and transport failures cannot expose a token through error text.
 - `gemini`: Google's Decisions API,
   `generativelanguage.googleapis.com/v1beta/decisions` as `gemini-decision-1`,
   billed to the Google account behind the key. On Google's free tier Google may
@@ -537,10 +563,9 @@ key (`typesafe`, `custom`, `openrouter`, `vercel`, `zen-key`: what the user set
 up in OpenChamber for Jev before keys borrowed from OpenCode); none usable
 means no Jev.
 `zen-promo` needs no credential, so it is never a fallback: only an explicit
-pick sends anything there, and `off` never falls back. `gemini` is never a
-fallback either: a Google key in OpenCode or the environment is no choice to
-send excerpts to Google, and a user who picked another source before Gemini
-existed would otherwise start doing so the day that pick stops working.
+pick sends anything there, and `off` never falls back. `copilot` and `gemini`
+are never fallback destinations either. A connection in OpenCode is not consent
+to send classification excerpts there when a different provider stops working.
 The OpenCode keys are read on every request, so a key added or removed in
 OpenCode counts from the next request on.
 

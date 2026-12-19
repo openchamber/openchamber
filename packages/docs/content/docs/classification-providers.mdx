@@ -22,7 +22,7 @@ Without a provider, the safety net and Auto are hidden, and sessions in work get
 
 ## Set it up
 
-Jev is off until you turn it on: nothing from your conversations goes to a classification provider unless you pick one. Open **Settings → Providers → Classification providers** and pick where Jev requests go. Besides **Off**, there are seven options.
+Jev is off until you turn it on: nothing from your conversations goes to a classification provider unless you pick one. Open **Settings → Providers → Classification providers** and pick where classification requests go.
 
 ### OpenCode Zen promotion
 
@@ -52,6 +52,18 @@ Uses the AI Gateway API key saved in OpenCode, billed to your Vercel account. A 
 
 1. Open **Settings → Providers** and add an API key to the **Vercel AI Gateway** provider.
 2. Come back to **Classification providers** and pick **Vercel AI Gateway key**.
+
+### GitHub Copilot
+
+Uses Microsoft's native `microsoft-decision-1-1` model through the active GitHub Copilot connection in OpenCode. It uses the same account as that connection; there is no separate classification key to save here.
+
+1. Connect **GitHub Copilot** in **Settings → Providers**.
+2. Come back to **Classification providers** and pick **GitHub Copilot**.
+3. Press **Test** to check that the selected account can use the decision model.
+
+A saved Copilot key or `COPILOT_GITHUB_TOKEN` also works. A saved connection wins over the variable. OpenChamber does not borrow `GH_TOKEN`, `GITHUB_TOKEN` or the GitHub CLI login. Copilot decision models do not need to appear in the chat model picker.
+
+Copilot is used only when you pick it here. It is never an automatic fallback destination, and enterprise mode keeps it off along with the other hosted classification providers.
 
 ### Google Gemini
 
@@ -103,7 +115,7 @@ The card on **Settings → Providers** shows **Ready** once a provider works.
 
 ## When your pick stops working
 
-If the provider you picked can't be used (the promotion ended, a key was removed), OpenChamber falls back to the first of your own keys that works: TypeSafe key, then your custom endpoint, then OpenRouter, then Vercel AI Gateway, then Zen key. It never falls back to the promotion or to Google Gemini, and **Off** stays off. The page tells you which one it uses right now.
+If the provider you picked can't be used (the promotion ended, a key was removed), OpenChamber falls back to the first of your own keys that works: TypeSafe key, then your custom endpoint, then OpenRouter, then Vercel AI Gateway, then Zen key. It never falls back to the promotion, GitHub Copilot or Google Gemini, and **Off** stays off. The page tells you which one it uses right now.
 
 If Jev is slow or fails on a single request, nothing breaks. Each feature has a safe answer for that case:
 
@@ -116,7 +128,7 @@ If Jev is slow or fails on a single request, nothing breaks. Each feature has a 
 
 Jev gets your latest message and, for context, excerpts of the recent conversation: up to three previous turns, cut down to a few hundred characters each, and when a turn ends, the agent's answer, cut down to its start and end. For the safety net it also gets the action the agent asks permission for, the way OpenCode describes it: the command the agent wants to run, or the file and the change for an edit. When the agent creates a file, that change is the whole file, images written as text such as SVG included. When Jev checks a goal, it gets the goal and the agent's last answer, up to 10,000 characters of it.
 
-Requests go from the OpenChamber server straight to OpenCode Zen, OpenRouter, Vercel AI Gateway, Google, TypeSafe or your custom endpoint, depending on your pick.
+Requests go from the OpenChamber server straight to OpenCode Zen, OpenRouter, Vercel AI Gateway, GitHub Copilot, Google, TypeSafe or your custom endpoint, depending on your pick.
 
 ## Where it works
 

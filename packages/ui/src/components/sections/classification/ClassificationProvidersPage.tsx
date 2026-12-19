@@ -177,6 +177,7 @@ export const ClassificationProvidersPage: React.FC<ClassificationProvidersPagePr
   const zenKeyUsable = usable('zen-key');
   const openrouterUsable = usable('openrouter');
   const vercelUsable = usable('vercel');
+  const copilotUsable = usable('copilot');
   const geminiUsable = usable('gemini');
   const customUsable = usable('custom');
 
@@ -269,6 +270,21 @@ export const ClassificationProvidersPage: React.FC<ClassificationProvidersPagePr
                           text={t('settings.classification.source.vercel.missing')}
                           linkLabel={t('settings.classification.source.openProvider', { provider: 'Vercel AI Gateway' })}
                           onOpen={() => onOpenProvider('vercel')}
+                        />
+                      )}
+                  />
+                  <SettingsRadioOption
+                    selected={classifier.selected === 'copilot'}
+                    onSelect={() => void pick('copilot')}
+                    disabled={!copilotUsable}
+                    label={t('settings.classification.source.copilot.name')}
+                    description={copilotUsable
+                      ? t('settings.classification.source.copilot.description')
+                      : (
+                        <MissingKeyDescription
+                          text={t('settings.classification.source.copilot.missing')}
+                          linkLabel={t('settings.classification.source.openProvider', { provider: 'GitHub Copilot' })}
+                          onOpen={() => onOpenProvider('github-copilot')}
                         />
                       )}
                   />

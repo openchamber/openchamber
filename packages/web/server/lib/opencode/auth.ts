@@ -6,7 +6,7 @@ import { LOCATION_PLUGINS_NOT_READY, waitForLocationPlugins } from './location-p
 
 export type LegacyAuthEntry =
   | { type: 'api'; key: string; label?: string; metadata?: { [key: string]: JsonValue } }
-  | { type: 'oauth'; access: string | undefined; refresh: string | undefined; expires: number | undefined; label?: string; methodID?: string; accountId?: string; enterpriseUrl?: string; server?: string; orgID?: string };
+  | { type: 'oauth'; access: string | undefined; refresh: string | undefined; expires: number | undefined; label?: string; methodID?: string; accountId?: string; apiEndpoint?: string; enterpriseUrl?: string; server?: string; orgID?: string };
 export type LegacyAuthFile = Record<string, LegacyAuthEntry>;
 
 type Metadata = NonNullable<CredentialOAuth['metadata']>;
@@ -105,10 +105,12 @@ const projectCredentialValue = (value: ProjectableCredential): LegacyAuthEntry =
   const entry: Extract<LegacyAuthEntry, { type: 'oauth' }> = { type: 'oauth', access: value.access, refresh: value.refresh, expires: value.expires };
   if (value.type === 'oauth') entry.methodID = value.methodID;
   const accountId = metadataString.safeParse(value.metadata?.accountID).data;
+  const apiEndpoint = metadataString.safeParse(value.metadata?.apiEndpoint).data;
   const enterpriseUrl = metadataString.safeParse(value.metadata?.enterpriseUrl).data;
   const server = metadataString.safeParse(value.metadata?.server).data;
   const orgID = metadataString.safeParse(value.metadata?.orgID).data;
   if (accountId !== undefined) entry.accountId = accountId;
+  if (apiEndpoint !== undefined) entry.apiEndpoint = apiEndpoint;
   if (enterpriseUrl !== undefined) entry.enterpriseUrl = enterpriseUrl;
   if (server !== undefined) entry.server = server;
   if (orgID !== undefined) entry.orgID = orgID;
