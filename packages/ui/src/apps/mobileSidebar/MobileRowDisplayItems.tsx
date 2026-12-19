@@ -14,6 +14,8 @@ export const MobileRowDisplayItems: React.FC<{ hasMachines: boolean }> = ({ hasM
   const { t } = useI18n();
   const detailedZoneRows = useSessionDisplayStore((state) => state.detailedZoneRows);
   const setDetailedZoneRows = useSessionDisplayStore((state) => state.setDetailedZoneRows);
+  const groupWorktreeSessions = useSessionDisplayStore((state) => state.groupWorktreeSessions);
+  const setGroupWorktreeSessions = useSessionDisplayStore((state) => state.setGroupWorktreeSessions);
   const worktreeNameByBranch = useSessionDisplayStore((state) => state.worktreeNameByBranch);
   const setWorktreeNameByBranch = useSessionDisplayStore((state) => state.setWorktreeNameByBranch);
   const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
@@ -42,6 +44,10 @@ export const MobileRowDisplayItems: React.FC<{ hasMachines: boolean }> = ({ hasM
       {item('detailed', 'sessions.sidebar.header.displayMode.detailedZoneRows', detailedZoneRows, () => {
         setDetailedZoneRows(!detailedZoneRows);
         void updateDesktopSettings({ sidebarDetailedZoneRows: !detailedZoneRows });
+      })}
+      {item('group-worktrees', 'sessions.sidebar.header.displayMode.groupWorktreeSessions', groupWorktreeSessions, () => {
+        setGroupWorktreeSessions(!groupWorktreeSessions);
+        void updateDesktopSettings({ sidebarGroupWorktreeSessions: !groupWorktreeSessions });
       })}
       {item('branch-names', 'sessions.sidebar.header.displayMode.worktreeNameByBranch', worktreeNameByBranch, () => {
         setWorktreeNameByBranch(!worktreeNameByBranch);

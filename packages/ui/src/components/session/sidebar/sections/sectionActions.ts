@@ -20,7 +20,7 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { nextSidebarPageOrder } from '../pages/sidebarPageOrder';
 
 type PinListRequest = { pin: (listId: string) => void };
-type PinToRequest = { current: string | null; pin: (list: string | null) => void; unpin: () => void };
+type PinToRequest = { title?: string; unpinLabel?: string; current: string | null; pin: (list: string | null) => void; unpin: () => void };
 
 type SidebarSectionsUiState = {
   managerOpen: boolean;

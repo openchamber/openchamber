@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
-import type { SessionNode } from '../types';
+import { buildSidebarWorkIndex, findWorkFolderId } from '../works/sidebarWorks';
+import type { SessionGroup, SessionNode } from '../types';
 import { buildSidebarWorkFacts, EMPTY_SIDEBAR_LIVE_FACTS } from './workFacts';
 import { EMPTY_SIDEBAR_SECTION_FILTER, matchesSidebarSectionFilter, type SidebarSectionFilter } from '@/lib/sidebarSections';
 
@@ -16,6 +17,57 @@ const factsFor = (record: Session, doneHintEnabled = true) => buildSidebarWorkFa
 );
 
 describe('buildSidebarWorkFacts', () => {
+  test('session display inherits worktree filters without matching a sibling title', () => {
+    const record = session({});
+    const sibling = { ...session({}), id: 's2', title: 'Billing audit' };
+    const group: SessionGroup = {
+      id: 'wt', label: 'Release notes', branch: 'fix/relay', description: null, isMain: false, directory: '/wt',
+      worktree: { path: '/wt', projectDirectory: '/p', branch: 'fix/relay', label: 'Release notes', pinnedAt: 10, pinList: 'named' },
+      sessions: [record, sibling].map((session) => ({ session, children: [], worktree: null })),
+    };
+    const index = buildSidebarWorkIndex([{ project: { id: 'p', normalizedPath: '/p' }, groups: [group] }], true);
+    const ref = index.bySessionId.get('s1');
+    if (!ref) throw new Error('Expected projected session');
+    const folderByMember = new Map([['worktree:/wt', { folderId: 'work-folder', projectId: 'p' }]]);
+    expect(findWorkFolderId(ref, folderByMember)).toBe('work-folder');
+    const facts = buildSidebarWorkFacts(ref, {
+      sessionById: new Map([['s1', record], ['s2', sibling]]), childrenMap: new Map(), runKeyBySessionId: new Map(),
+      live: EMPTY_SIDEBAR_LIVE_FACTS, planSessionIds: new Set(), folderByMember, doneHintEnabled: true,
+    });
+    expect(facts).toMatchObject({ kind: 'session', pins: ['named'], folderId: 'work-folder' });
+    const matches = (text: string, exclude?: string) => matchesSidebarSectionFilter({
+      ...EMPTY_SIDEBAR_SECTION_FILTER, text: [text],
+      exclude: { ...EMPTY_SIDEBAR_SECTION_FILTER, text: exclude ? [exclude] : [] },
+    }, facts, 4);
+    const worktrees: SidebarSectionFilter = { ...EMPTY_SIDEBAR_SECTION_FILTER, kinds: ['worktree'] };
+    expect(matchesSidebarSectionFilter(worktrees, facts, 4)).toBe(true);
+    expect(matchesSidebarSectionFilter({ ...worktrees, text: ['Nightly triage'] }, facts, 4)).toBe(true);
+    expect(matchesSidebarSectionFilter({ ...worktrees, text: ['Billing audit'] }, facts, 4)).toBe(false);
+    expect(matchesSidebarSectionFilter({ ...worktrees, work: ['done'] }, facts, 4)).toBe(false);
+    expect(matchesSidebarSectionFilter({ ...worktrees, work: ['done'] }, { ...facts, done: true }, 4)).toBe(true);
+    const notWorktree = { ...EMPTY_SIDEBAR_SECTION_FILTER, text: ['Nightly triage'], exclude: worktrees };
+    expect(matchesSidebarSectionFilter(notWorktree, facts, 4)).toBe(false);
+    expect(matchesSidebarSectionFilter(notWorktree, factsFor(record), 4)).toBe(true);
+    expect(matches('fix/relay')).toBe(true);
+    expect(matches('Release notes')).toBe(true);
+    expect(matches('Nightly triage')).toBe(true);
+    expect(matches('Nightly triage', 'fix/relay')).toBe(false);
+    expect(matches('Billing audit')).toBe(false);
+    folderByMember.set('s1', { folderId: 'own-folder', projectId: 'p' });
+    expect(findWorkFolderId(ref, folderByMember)).toBe('own-folder');
+  });
+  test('an explicit session pin list takes precedence over its projected worktree pin', () => {
+    const record = session({ openchamber: { pinned: { at: 1, list: 'reviews' } } });
+    const originGroup: SessionGroup = {
+      id: 'wt', label: 'topic', branch: 'topic', description: null, isMain: false, directory: '/wt',
+      worktree: { path: '/wt', projectDirectory: '/p', branch: 'topic', label: 'topic', pinnedAt: 10 },
+      sessions: [{ session: record, children: [], worktree: null }],
+    };
+    expect(buildSidebarWorkFacts(
+      { kind: 'session', key: 'session:s1', projectId: 'p', rootSessionId: 's1', originGroup },
+      { sessionById: new Map([['s1', record]]), childrenMap: new Map(), runKeyBySessionId: new Map(), live: EMPTY_SIDEBAR_LIVE_FACTS, planSessionIds: new Set(), folderByMember: new Map(), doneHintEnabled: true },
+    ).pins).toEqual(['reviews']);
+  });
   test('a session names the folder holding it', () => {
     expect(factsFor(session({})).folderId).toBe('folder');
   });

@@ -320,7 +320,8 @@ no Shift.
   the phone renders the request `requestPinTo` stores. The
   display menu holds Grouping (by project or by time, `sidebarGrouping`), the
   project sort while grouped by project, Show pinned section, Show In work,
-  "Also show in work under projects", Detailed rows, "Name worktrees by
+  "Also show in work under projects", Detailed rows, "Group sessions in
+  worktrees", "Name worktrees by
   branch" and Reorder projects. Chats
   shows while the per-surface show-chats setting is on, which Settings owns
   (#5354); the header's New chat starts a chat, so Chats has no "+" of its own.
@@ -701,10 +702,10 @@ changes update rows. See `lib/multirun/DOCUMENTATION.md`.
 
 ## Works
 
-The desktop and web sidebar lists works, not sessions (`works/DOCUMENTATION.md`
-owns the details). A work is either a linked worktree or an isolated space
-with every session in it, or a root session of the project root with what
-nests under it. Nesting is display lineage (`lib/sessionWorkLineage.ts`,
+By default the sidebar lists each linked worktree or isolated space as one
+work, and each root session of the project root as a work with what nests
+under it. With "Group sessions in worktrees" off, that root session rule
+applies inside local worktrees too (`works/DOCUMENTATION.md`). Nesting is display lineage (`lib/sessionWorkLineage.ts`,
 `resolveSessionNestingParentId`): a subagent under its run (`parentID`), and
 under the session it grew out of an auto-review (`originalSessionID`), and a
 `/btw` side conversation, promoted or not (`originalSessionID`, after
@@ -820,6 +821,15 @@ session: renaming it by hand or by the agent renames the task too
 keeps user ownership in the worktree. No marker is required to seed the title.
 A move onto a branch that already exists keeps that branch's name.
 
+"Group sessions in worktrees" in the display menu (`groupWorktreeSessions`,
+`sidebarGroupWorktreeSessions`, on by default, per surface, on the phone too)
+decides whether those rows exist. Off, every root conversation of a local
+worktree is a row of its own in projects, the timeline and sections. Under a
+project they join the root's sessions in one order, under one "Show more";
+the branch moves to a detailed row's second line and the tooltip. Spaces,
+machine worktrees and empty worktrees keep their rows. How a worktree row is
+named is a separate choice. VS Code lists no worktrees, so it has no switch.
+
 ### Spaces
 
 An isolated space is a work like a worktree (`isGroupWork`, maintainer
@@ -885,7 +895,7 @@ time, everything else groups by project); the phone follows the same
 setting, and VS Code always groups by project. The display menu (the header's
 "…", titled Display mode) opens with Select sessions, then Grouping, then
 (grouped by project) the project sort and project display, Detailed rows,
-"Name worktrees by branch", then Collapse all / Expand all, and last Mark all
+"Group sessions in worktrees", "Name worktrees by branch", then Collapse all / Expand all, and last Mark all
 as read, which marks every unread session the
 client knows of seen (`markAllSessionsViewed`), hidden sections included, and
 is disabled while none is unread. Customize sections is its own header button

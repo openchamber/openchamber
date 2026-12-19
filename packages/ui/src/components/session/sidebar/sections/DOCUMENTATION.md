@@ -47,6 +47,11 @@ with its named pin lists. How the rows are drawn stays with the row model
 - Facts derived from session metadata cache by record identity because records
   replace on updates and a sidebar can contain thousands of them. Subagent work
   state does not count as the user's work state.
+- With worktree grouping off, each root in a local worktree matches filters independently.
+  Its subagents contribute live activity only to their own root. A root inherits
+  the worktree's folder and pin list unless it has its own, and still counts as
+  a worktree for the Worktree condition and its exclusion (`inWorktree`).
+  Grouped, one set of facts covers the whole worktree.
 - Custom time-grouped sections support `filter.exclude`, with the same values
   as the positive filter. Every positive category must match one of its values.
   Any matching excluded value rejects the work, including a value also included.

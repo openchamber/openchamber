@@ -1,7 +1,7 @@
 import type React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import type { WorktreeMetadata } from '@/types/worktree';
-import type { RowPlace, SessionNode } from '../types';
+import type { RowPlace, SessionNode, WorktreePin } from '../types';
 import type { SessionSidebarRenderContext } from '../sessionSidebarRowModel';
 import type { StartSessionWorktreeMenuLoadResult } from '../sessionWorktreeMenu';
 import type { BlockingBadgeSessionScope } from './sessionNodeItemUtils';
@@ -17,6 +17,7 @@ export type SessionNodeItemProps = {
   node: SessionNode;
   depth?: number;
   ownsWork: boolean;
+  worktreePin?: WorktreePin;
   groupDirectory?: string | null;
   projectId?: string | null;
   folderOwnerKey?: string | null;

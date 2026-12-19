@@ -65,6 +65,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     node: structuralNode,
     depth = 0,
     ownsWork,
+    worktreePin,
     groupDirectory,
     projectId,
     folderOwnerKey,
@@ -164,6 +165,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const { canTrackWork, pinBlocksWork, isInWork, showDoneHint, toggleWork } = useSessionRowWork({
     node,
     ownsWork,
+    pinnedWithWorktree: worktreePin !== undefined,
     archivedBucket,
     groupDirectory,
     pinnedSessionIds,
@@ -179,6 +181,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     contextMenuInstanceKey,
     archivedBucket,
     isPinnedSession,
+    worktreePin,
     canTrackWork,
     pinBlocksWork,
     isInWork,

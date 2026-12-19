@@ -4,7 +4,7 @@ import { ContextMenuContent } from '@/components/ui/context-menu';
 import { MoveSessionDialog } from '@/components/session/MoveSessionDialog';
 import type { Session } from '@/lib/opencode/model';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import type { SessionNode } from '../types';
+import type { SessionNode, WorktreePin } from '../types';
 import type { StartSessionWorktreeMenuLoadResult } from '../sessionWorktreeMenu';
 import type { WorktreeMetadata } from '@/types/worktree';
 import { SessionActionsMenuItems } from './SessionActionsMenuItems';
@@ -22,6 +22,7 @@ type SessionRowMenusInput = {
   contextMenuInstanceKey: string | null;
   archivedBucket: boolean;
   isPinnedSession: boolean;
+  worktreePin?: WorktreePin;
   canTrackWork: boolean;
   pinBlocksWork: boolean;
   isInWork: boolean;
@@ -57,6 +58,7 @@ export function useSessionRowMenus({
   contextMenuInstanceKey,
   archivedBucket,
   isPinnedSession,
+  worktreePin,
   canTrackWork,
   pinBlocksWork,
   isInWork,
@@ -117,6 +119,7 @@ export function useSessionRowMenus({
       slots={slots}
       archived={archivedBucket && Boolean(session.time?.archived)}
       pinned={isPinnedSession}
+      worktreePin={worktreePin}
       work={canTrackWork ? { inWork: isInWork, toggle: toggleWork } : pinBlocksWork ? 'blocked-by-pin' : null}
       projectId={projectId ?? null}
       currentWorktree={currentWorktreeMetadata}
