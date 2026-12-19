@@ -54,7 +54,11 @@ export const waitForPluginList = async (
 };
 
 export const waitForLocationPlugins = (client: Pick<OpenCodeClient, 'plugin'>, signal?: AbortSignal) => (
-  waitForPluginList((bounded) => client.plugin.list(undefined, { signal: bounded }).then((response) => response.data), signal)
+  waitForPluginList((bounded) => client.plugin.list(undefined, { signal: bounded }).then((response) => {
+    const plugins: unknown = response.data;
+    if (!Array.isArray(plugins)) throw new TypeError('The plugin list is unreadable');
+    return plugins;
+  }), signal)
 );
 
 export const readLocationCatalog = async (client: Pick<OpenCodeClient, 'plugin' | 'model' | 'provider'>) => {

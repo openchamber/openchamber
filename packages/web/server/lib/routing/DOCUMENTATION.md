@@ -100,7 +100,11 @@ Auto. There is no env gate — the feature shipped dark behind
   failure answers with an error and leaves the form pending. Both sit ahead of
   the generic proxy, which replays a parsed body.
   The message queue calls `resolveAutoSelection` itself and applies the answer
-  with the model/agent switches it already makes. Without a fallback model the
+  with the model/agent switches it already makes. For a scheduled item it
+  passes `checkAgent`, which routing calls with the agent it is about to send,
+  or `null` when it names none, on every branch and before it changes its record
+  of the agent to go back to, so a refused or cancelled send leaves that record
+  as it was. Without a fallback model the
   runtime throws 400 rather than forwarding. The OpenChamber session service
   (`openchamber-sessions/routes.js`) talks to OpenCode through the SDK and can
   pick Auto up from Session Defaults, so it calls `resolveAutoSelection` itself

@@ -16,7 +16,7 @@ import { controlErrorFields } from '../openchamber-control/error.js';
 import type { ExistingSessionDependencies, ExistingSessionTaskRunEvent } from './existing-session.js';
 import type { ScheduledTask, ScheduledTaskStatePatch, ScheduledTaskStore, ScheduledWorktreeCleanup, ScheduledTaskStateResult } from '../projects/contracts.js';
 import type { ScheduledWorktree, ScheduledWorktreeBridge, RemoveScheduledWorktreeInput } from './worktree-bridge.js';
-import { readModelCatalog, type resolveSessionDefaults } from './session-defaults.js';
+import { assertAgentAvailable, readModelCatalog, resolveRunSelection, type resolveSessionDefaults } from './session-defaults.js';
 import type { createRoutingRuntime } from '../routing/runtime.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import { isString } from '../shared/object-guards.js';
@@ -234,30 +234,6 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     existingDependencies.assertCheckAllowed = assertLoopCheckApproved;
     existingSessionTasks = createExistingSessionTasks(existingDependencies);
   }
-
-  const resolveRunSelection = async (projectID: string, task: ScheduledTask, client: ReturnType<typeof createScopedClient>) => {
-    const execution = task.execution;
-    if (!execution.useDefaults) {
-      return {
-        providerID: execution.providerID ?? null,
-        modelID: execution.modelID ?? null,
-        variant: execution.variant ?? null,
-        agent: execution.agent ?? null,
-      };
-    }
-    try {
-      const defaults = readSessionDefaults ? await readSessionDefaults(projectID, await readModelCatalog(client)) : null;
-      return {
-        providerID: defaults?.providerID ?? null,
-        modelID: defaults?.modelID ?? null,
-        variant: defaults?.variant ?? null,
-        agent: defaults?.agent ?? null,
-      };
-    } catch (error) {
-      logger.warn?.('[scheduled-tasks] session defaults unavailable, using OpenCode defaults:', controlErrorFields(error)?.message ?? error);
-      return { providerID: null, modelID: null, variant: null, agent: null };
-    }
-  };
 
   let started = false;
   const pendingCleanups = new Map<string, AbortController>();
@@ -645,9 +621,10 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     let cleanupRecord;
     try {
       if (runDirectory !== projectPath && deps.isTrustedDirectory && !await deps.isTrustedDirectory(runDirectory)) throw new Error('Trust the scheduled run folder on this machine');
-      selection = await resolveRunSelection(projectID, task, client);
+      selection = await resolveRunSelection(task.execution, client, readSessionDefaults && ((catalog) => readSessionDefaults(projectID, catalog)), logger);
       autoRun = isAutoModel(selection);
       if (autoRun && !resolveAutoSelection) throw new Error('Auto routing is not available on this server. Choose a model.');
+      if (!autoRun) await assertAgentAvailable(client, selection.agent);
       const sessionInput: ScheduledSessionInput = {
         title,
         location: { directory: runDirectory },
@@ -728,6 +705,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
           requestText: withCheckContext(expandSnippets(task.execution.prompt, runDirectory), checkContext),
         });
         if (!routed) throw new TypeError("Cannot read properties of null (reading 'model')");
+        await assertAgentAvailable(client, routed.agent || selection.agent);
         await client.session.switchModel({ sessionID, model: routed.model });
         if (routed.agent && routed.agent !== selection.agent) {
           await client.session.switchAgent({ sessionID, agent: routed.agent });
@@ -1046,6 +1024,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       let sessionDirectory;
       let durationMs = 0;
       let errorMessage;
+      let errorStatusCode;
       let runIsolation: RunIsolation | null = null;
       let createdSessionID;
       const recordCreatedSession = async (id: string, isolation: RunIsolation | null = null) => {
@@ -1103,6 +1082,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
           }
           status = 'error';
           errorMessage = safeErrorMessage(error);
+          errorStatusCode = controlErrorFields(error)?.statusCode;
           logger.warn?.('[ScheduledTasks] run failed', {
             projectID,
             taskID,
@@ -1204,6 +1184,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
           directory: sessionDirectory,
           task: stateResult.task || recoveredTask,
           error: status === 'sent' ? undefined : errorMessage,
+          statusCode: errorStatusCode,
           persistError: message,
           reason: 'completion-state-failed',
         };
@@ -1233,6 +1214,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         directory: sessionDirectory,
         task: stateResult.task || null,
         error: errorMessage,
+        statusCode: errorStatusCode,
       };
       if (runIsolation) result.isolation = runIsolation;
       return result;

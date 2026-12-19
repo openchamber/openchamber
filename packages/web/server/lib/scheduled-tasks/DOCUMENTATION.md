@@ -468,6 +468,43 @@ A failed or timed-out dispatch records `'error'`. The task-run event preserves
 `sent` through the shared client translator. Stored `success` values from older
 runs remain unchanged.
 
+### Why a run checks its agent before sending
+
+OpenCode creates a session, or switches one, to an agent its location lacks and
+only fails the turn (`Agent not found`), so the task would record `sent`.
+`assertAgentAvailable` in `session-defaults.ts` looks the agent up in the run
+folder's agent list where the agent to send is final: for a new session before
+the session is created (pinned or from the session defaults), or on Auto after
+routing and before the session switches model or agent, because routing can
+replace a missing pinned agent; for an existing session in
+`beforeSend`, right before the queue sends the prompt, so admission never waits
+on OpenCode and an agent removed while the prompt waited is still caught
+(pinned only: `useDefaults` keeps the target's agent). `beforeSend` checks the
+target and its trust first, so a revoked folder stays a retryable 403, then the
+agent, then the target again, whose 403 outranks the agent's 422, then the task
+again, so a retarget or pause that lands while the agent lookup waits refuses
+the send. A pause followed by a resume leaves no trace in the task, so the queue
+marks the attempt itself as cancelled (message queue documentation, *Scheduled
+items*). The queue drops a scheduled item refused with 422 as `failed` instead of retrying
+it. A cold
+location answers that list empty before it has loaded, so an empty list or one
+without the agent waits for the location with `waitForLocationPlugins`, the
+readiness the control API's session selection waits on, and reads the list
+again. The run fails, `error` (Run now answers 422) for a new session and
+`failed` for an existing one, only when the location is ready and a non-empty
+list lacks the agent. A location that is not ready, a plugin list that can't be
+read, or an agent list that can't be read or holds entries without an id, lets
+the run through: a false failure loses a
+scheduled run, and a false `sent` is what happened before this check. An
+existing-session task on Auto gets its agent from routing inside the queue's
+send, so the queue's first `beforeSend` leaves the pinned agent out. Routing
+runs it with the agent it is about to send, a category agent, the one Auto
+keeps or none, before it changes its record of the agent to go back to; chat sends
+through the same routing skip it. Saving a task
+does not check its agent: that would need a live OpenCode call on every save,
+and the run-time check also covers a task moved to another project with its old
+agent.
+
 ## Worktree isolation
 
 Project tasks with `runInWorktree: true` create a fresh worktree for each run

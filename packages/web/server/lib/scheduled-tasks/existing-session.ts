@@ -13,11 +13,12 @@ import type { resolvePrimaryWorktreeRoot } from '../git/service.js';
 import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
 import { retryNote } from './once-delivery.js';
 import { isCommandPrompt, runTaskCheck, withCheckContext, type RunCheckCommand } from './run-check.js';
+import { assertAgentAvailable } from './session-defaults.js';
 
 export interface ExistingSessionDependencies {
   projectConfigRuntime: ScheduledTaskConfig;
   messageQueueRuntime: Pick<ReturnType<typeof createMessageQueueRuntime>, 'enqueue' | 'cancelScheduledTask'>;
-  createClient: (directory: string) => Pick<ReturnType<typeof OpenCode.make>, 'session'>;
+  createClient: (directory: string) => Pick<ReturnType<typeof OpenCode.make>, 'session' | 'agent' | 'plugin'>;
   listProjects: () => Promise<SessionProject[]>;
   chatsScope?: ReturnType<typeof createChatsScope> | null;
   resolvePrimaryWorktreeRoot?: typeof resolvePrimaryWorktreeRoot | null;
@@ -230,17 +231,27 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
     }
   };
 
-  const beforeSend = async (sessionId: string, directory: string, item: { scheduledTask: ScheduledTaskProvenance }) => {
+  const beforeSend = async (sessionId: string, directory: string, item: { scheduledTask: ScheduledTaskProvenance; sendConfig: { agent?: string | undefined } }) => {
     const { projectId, taskId, scheduled } = item.scheduledTask;
     const assertCurrent = async () => {
       const task = await readTask(projectId, taskId);
       if (!task || task.targetSessionId !== sessionId) throw new OpenChamberControlError('Scheduled task target changed or was removed', 409);
       if (scheduled && !task.enabled) throw new OpenChamberControlError('Scheduled task is paused', 409);
     };
+    const assertTarget = async () => {
+      const target = await validateTarget(projectId, sessionId);
+      if (target.directory !== directory) throw new OpenChamberControlError('Scheduled target moved', 409);
+    };
     await assertCurrent();
-    const target = await validateTarget(projectId, sessionId);
-    if (target.directory !== directory) throw new OpenChamberControlError('Scheduled target moved', 409);
-    if (scheduled) await assertCurrent();
+    await assertTarget();
+    if (item.sendConfig.agent) {
+      try {
+        await assertAgentAvailable(createClient(directory), item.sendConfig.agent);
+      } finally {
+        await assertTarget();
+      }
+    }
+    await assertCurrent();
   };
 
   return {

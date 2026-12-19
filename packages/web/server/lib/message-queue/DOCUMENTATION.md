@@ -103,6 +103,8 @@ reads enforce these invariants without casts or non-null assertions.
 - `routes.ts` — `registerMessageQueueRoutes(app, runtime)`, the HTTP boundary.
 - `enqueue-cancels.ts` — cancels by client key: the cancels that overtook their
   enqueue and the keys already delivered.
+- `scheduled-sends.ts` — the guard around one attempt to send a scheduled item:
+  its task and agent check, the cancel mark, and which refusals are final.
 - `skills.ts` — queued `$skill` mentions: parses them off an item, resolves
   them against OpenCode's catalog per send, admits the instruction for the
   unresolved ones, and sends the prompt with the attachments (including the
@@ -209,10 +211,13 @@ keep the target session selection. Normal composer items still require their
 captured model. The UI retains both kinds in the same projection.
 
 Scheduled send guards and terminal result callbacks apply only to scheduled
-items. A definitive before-send target or task refusal with 404 or 409 removes
-that item and lets the next item proceed. This includes removed or retargeted
-tasks and moved targets. Other validation errors, an OpenCode that does not
-report the session's state, and all send failures, including model-switch 404
+items. A definitive before-send target or task refusal with 404 or 409, or 422
+for an agent the task's project lacks, removes that item and lets the next item
+proceed. This includes removed or retargeted tasks and moved targets. For a
+scheduled item on Auto that first check leaves the pinned agent out, and
+routing runs the same guard with the agent it is about to send, before it
+changes its record of the agent to go back to. Ordinary items never call it. Other validation errors,
+an OpenCode that does not report the session's state, and all send failures, including model-switch 404
 or 409 responses, use the queue's backoff with a limit: each failed attempt
 reports `queued` with the reason, and the tenth removes the item and reports
 `failed` with it, so the next item proceeds. The count is in memory and starts
@@ -221,7 +226,12 @@ Successful send reports `sent` without waiting for an assistant reply. Removing,
 clearing or evicting a waiting scheduled item reports `cancelled`. Scheduled
 items can be reordered and removed, but cannot be taken for editing or manual
 send. Bulk take returns only ordinary items and leaves scheduled items queued.
-Disable, delete and retarget use `cancelScheduledTask`. Existing composer
+Disable, delete and retarget use `cancelScheduledTask`. It removes a waiting item
+and marks the one being sent: `scheduled-sends.ts` refuses that attempt after
+every guard, after routing and right before the prompt, and a marked attempt is
+never retried. The mark holds the item's id and goes when the attempt ends, so a
+task resumed meanwhile still loses the old item and its next one is unaffected.
+Existing composer
 persistence, retries, directory query and delivery gates remain unchanged.
 
 ### Why a scheduled item gives up and an ordinary one does not
