@@ -175,3 +175,29 @@ export function useHoverTooltipAnchor() {
         },
     };
 }
+
+export const LINKED_EVENTS = [
+    'onPointerEnter', 'onPointerDown', 'onPointerMove', 'onPointerUp', 'onPointerCancel',
+    'onMouseOver', 'onMouseMove', 'onMouseLeave',
+    'onClickCapture', 'onClick', 'onContextMenu', 'onKeyDown', 'onFocus', 'onBlur',
+] as const;
+
+export type LinkedProps = Pick<React.HTMLAttributes<HTMLElement>, (typeof LINKED_EVENTS)[number]>;
+
+export function useLinkedTrigger(
+    target: HTMLElement,
+    linked: React.RefObject<LinkedProps | null>,
+    props: LinkedProps,
+    ref: React.Ref<HTMLElement> | undefined,
+) {
+    React.useImperativeHandle(ref, () => target, [target]);
+    React.useLayoutEffect(() => {
+        linked.current = props;
+        const attributes = Object.entries(props).filter(([name, value]) => name.startsWith('data-') && value !== undefined);
+        for (const [name, value] of attributes) target.setAttribute(name, String(value));
+        return () => {
+            linked.current = null;
+            for (const [name] of attributes) target.removeAttribute(name);
+        };
+    });
+}

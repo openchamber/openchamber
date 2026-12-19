@@ -280,3 +280,110 @@ test('a context submenu gives the caller ref and the overlay scrollbar the popup
   expect(document.querySelector('[data-slot="dropdown-menu-sub-content"]') === null).toBe(true);
   expect(calls.slice(1)).toEqual(['cleanup']);
 });
+
+const RowMenu = ({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) => {
+  const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = menus;
+  const [open, setOpen] = React.useState(false);
+  return (
+    <DropdownMenu deferred open={open} onOpenChange={(next) => { onOpenChange?.(next); setOpen(next); }}>
+      <DropdownMenuTrigger aria-label="Row actions">More</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuItem>Rename</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+};
+
+const menuShown = () => document.querySelector('[data-slot="dropdown-menu-content"]') !== null;
+
+const closeWithEscape = async () => {
+  await act(async () => {
+    document.querySelector('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await dom.happyDOM.waitUntilComplete();
+  });
+  expect(menuShown()).toBe(false);
+};
+
+test('a deferred row menu opens from a mouse press once the pointer reached its trigger, and closes as before', async () => {
+  const changes: boolean[] = [];
+  await act(async () => root.render(<RowMenu onOpenChange={(open) => changes.push(open)} />));
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Row actions"]')!;
+  // React derives onPointerEnter from pointerover, as a browser sends it when the pointer arrives.
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: document.body }));
+  });
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0 }));
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+  });
+  expect(menuShown()).toBe(true);
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  await closeWithEscape();
+  expect(changes).toEqual([true, false]);
+});
+
+test('a deferred row menu opens from a click no pointer or focus came before, as a screen reader sends', async () => {
+  await act(async () => root.render(<RowMenu />));
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Row actions"]')!;
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => {
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await dom.happyDOM.waitUntilComplete();
+  });
+  expect(menuShown()).toBe(true);
+  await closeWithEscape();
+});
+
+test('a deferred row menu opens from the keyboard once focus reached its trigger', async () => {
+  await act(async () => root.render(<RowMenu />));
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Row actions"]')!;
+  await act(async () => { trigger.focus(); });
+  await act(async () => {
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+    await dom.happyDOM.waitUntilComplete();
+  });
+  expect(menuShown()).toBe(true);
+  // Base UI knows a key opened it, so focus starts on the first item, not on the menu.
+  expect(document.activeElement?.getAttribute('role')).toBe('menuitem');
+  await closeWithEscape();
+});
+
+test('a deferred row menu first opened by a tap returns focus to its trigger, not to what had focus before', async () => {
+  const { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } = menus;
+  const Row = () => {
+    const [open, setOpen] = React.useState(false);
+    return (
+      <>
+        <textarea aria-label="Composer" />
+        <DropdownMenu deferred open={open} onOpenChange={setOpen}>
+          <DropdownMenuTrigger aria-label="Row actions">More</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem>Pin</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>
+    );
+  };
+  await act(async () => root.render(<Row />));
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Row actions"]')!;
+  await act(async () => { document.querySelector<HTMLElement>('[aria-label="Composer"]')!.focus(); });
+  // A tap sends pointerover and pointerdown in one task, then the compat mouse events after the finger
+  // lifts. iOS does not focus a tapped button, so the composer keeps focus until the menu opens.
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch', relatedTarget: document.body }));
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', button: 0 }));
+  });
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', button: 0 }));
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+  });
+  await act(async () => {
+    trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, detail: 1 }));
+    await dom.happyDOM.waitUntilComplete();
+  });
+  expect(menuShown()).toBe(true);
+  await closeWithEscape();
+  expect(document.activeElement === trigger).toBe(true);
+});
