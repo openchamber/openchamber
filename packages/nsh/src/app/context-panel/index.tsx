@@ -13,6 +13,7 @@ import type { ContextZone } from "@/lib/workspace/zones";
 import type { ContextPanelTab } from "@/stores/ui/types";
 import { normalizeContextPanelDirectoryKey, resolveContextZoneReturnTarget, useUIStore } from "@/stores/useUIStore";
 import { getSessionIDFromDedupeKey, useSessionTitleMap } from "@/components/layout/contextPanelSessionTitles";
+import { isZoneDisplaced } from "@/components/layout/zoneFitWatch";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { useGuestSurfaces, useGuestTabsInScope } from "@/hooks/useGuestSurfaces";
 import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
@@ -53,7 +54,7 @@ export type ContextPanelScreenProps = {
   files?: JSX.Element;
   diff?: (input: { tab: () => ContextPanelTab; visible: () => boolean }) => JSX.Element;
   walkthrough?: (input: { directory: () => string; visible: () => boolean }) => JSX.Element;
-  guestPane?: (props: { mode: PluginContextPanelMode; active: boolean }) => JSX.Element | null;
+  guestPane?: (props: { mode: PluginContextPanelMode; active: boolean; panelOpen?: boolean }) => JSX.Element | null;
   testID?: string;
 };
 
@@ -249,12 +250,13 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
     runtimeGeneration.update((count) => count + 1);
   }));
   const keptGuests = memo(() => keptGuestPanes(guestTabs(), seenGuests(), shownGuestId()));
+  const guestsPanelOpen = memo(() => zoneView().isOpen || isZoneDisplaced(directoryKey(), zone()));
   const GuestPaneOfTab = props.guestPane ?? GuestModePane;
   const keptContent = (
     <Each of={keptGuests()} key={(pane) => `${untracked(runtimeGeneration)}:${pane.id}`}>
       {(pane) => (
         <View testID={props.testID ? `${props.testID}-guest-pane` : undefined} accessibilityElementsHidden={!pane().active} class={pane().active ? "absolute inset-0" : "invisible pointer-events-none absolute inset-0"}>
-          <GuestPaneOfTab mode={pane().mode} active={pane().active} />
+          <GuestPaneOfTab mode={pane().mode} active={pane().active} panelOpen={guestsPanelOpen()} />
         </View>
       )}
     </Each>

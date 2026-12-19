@@ -5,6 +5,7 @@ import { collectSessionSubtreeIds, undoArchive } from "@/components/session/side
 import { openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { sessionEvents } from "@/lib/sessionEvents";
 import type { ProjectActionRun } from "@/components/layout/useProjectActionsRunner";
+import { watchZoneFit, type SidebarFoldReason } from "@/components/layout/zoneFitWatch";
 import { failureOfError, spaceFailureText } from "@/components/session/spaces/spaceFailureText";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { useGuestSurfaces } from "@/hooks/useGuestSurfaces";
@@ -106,7 +107,8 @@ import { useProjectActionsRunner } from "./project-actions";
 import type { ProjectActionScope } from "./project-actions";
 import { sessionMenuPlacements } from "./session-menu-placement";
 import { SessionDialogsHost } from "./session-dialogs-host";
-import { watchExpandedZoneSidebar } from "./zone-fit-watch";
+
+type SidebarFold = { current: SidebarFoldReason | null };
 
 export type SidebarListControlsSlot = { show: (controls: JSX.Element | null) => void };
 
@@ -255,11 +257,6 @@ export function AppShell(props: AppShellProps) {
     const effective = hooked().effectiveDirectory;
     return effective ? normalizeContextPanelDirectoryKey(effective) : "";
   });
-  effect(() => {
-    const key = directoryKey();
-    if (!key) return;
-    return watchExpandedZoneSidebar(key);
-  });
   const panelState = memo(() => {
     const key = directoryKey();
     return key ? track(useUIStore).contextPanelByDirectory[key] : undefined;
@@ -291,6 +288,12 @@ export function AppShell(props: AppShellProps) {
   const railAtBottom = () => railDockOf(contextSurfaceZones() ?? {}) === "bottom";
   const webPanel = props.contextPanels ? createWebContextWindow(() => hooked().effectiveDirectory) : null;
   const detached = () => Boolean(webPanel?.detached() || (props.contextPanels && contextPanelWindow()));
+  const sidebarFold: SidebarFold = { current: null };
+  effect(() => {
+    const key = directoryKey();
+    if (!key || detached()) return;
+    return untracked(() => watchZoneFit({ directoryKey: key, folded: sidebarFold, readRowWidth: () => untracked(contextAreaWidth) }));
+  });
   const railProps = () => ({
     directoryKey: directoryKey(),
     contextSurfaceZones: contextSurfaceZones(),

@@ -8,7 +8,7 @@ import { getRuntimeKey } from "../../state/runtime-switch";
 import { PluginPane } from "../../ui/plugin-pane";
 import { GuestSurfaceViewer } from "./guest-surface-viewer";
 
-export function GuestPane(props: { mode: PluginContextPanelMode; active: boolean; testID?: string }) {
+export function GuestPane(props: { mode: PluginContextPanelMode; active: boolean; panelOpen?: boolean; testID?: string }) {
   const guest = select(useGuestsStore, (state) => machinePluginOf(props.mode) ? undefined : state.guests.find((entry) => entry.id === pluginIdFromMode(props.mode)));
   const catalogCurrent = select(useGuestsStore, (state) => state.status === "ready" && state.runtimeKey === getRuntimeKey());
   const paths = select(useGuestScopeStore, (state) => state.paths);
@@ -19,7 +19,7 @@ export function GuestPane(props: { mode: PluginContextPanelMode; active: boolean
   });
   return () => {
     const current = guest();
-    if (current?.entry) return <PluginPane mode={props.mode} visible={props.active} isActive={() => props.active} testID={props.testID} />;
+    if (current?.entry) return <PluginPane mode={props.mode} visible={props.active} panelOpen={props.panelOpen} isActive={() => props.active} testID={props.testID} />;
     if (current && mayView()) {
       return <GuestSurfaceViewer
         mode={props.mode}
