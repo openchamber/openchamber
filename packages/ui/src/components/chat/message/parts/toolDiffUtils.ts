@@ -1,6 +1,7 @@
 import { carriesFileDiffs, isEditTool, isPatchTool, isWriteTool } from '@/lib/opencode/tools';
 import { parsePatchFiles } from '@pierre/diffs';
 
+import { readDiffLines } from './diffLines';
 import { isToolDiffPreviewOversized } from './toolDiffPreview';
 
 export type DiffPatchEntry = {
@@ -15,7 +16,6 @@ const APPLY_PATCH_ENVELOPE_PATTERN = /^\*\*\*\s+(?:Begin Patch|End Patch|Add Fil
 const HUNK_HEADER_PATTERN = /^@@\s+-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/m;
 const GIT_DIFF_FILE_BREAK_PATTERN = /(?=^diff --git\s+)/gm;
 const GIT_DIFF_FILE_BREAK_TEST = /^diff --git\s+/m;
-const UNIFIED_DIFF_FILE_BREAK_PATTERN = /(?=^---\s+\S)/gm;
 const UNIFIED_DIFF_FILE_BREAK_TEST = /^---\s+\S/m;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => {
@@ -83,11 +83,11 @@ const formatHunkRange = (start: string, count: number): string => {
 };
 
 const recountUnifiedHunkHeaders = (patch: string): string => {
-    const lines = patch.split('\n');
-    const result = [...lines];
+    const lines = [...readDiffLines(patch)];
+    const result = lines.map(({ line }) => line);
 
     for (let index = 0; index < lines.length; index += 1) {
-        const header = lines[index] ?? '';
+        const header = lines[index]?.line ?? '';
         const match = header.match(/^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@(.*)$/);
         if (!match) {
             continue;
@@ -96,8 +96,8 @@ const recountUnifiedHunkHeaders = (patch: string): string => {
         let oldCount = 0;
         let newCount = 0;
         for (let bodyIndex = index + 1; bodyIndex < lines.length; bodyIndex += 1) {
-            const line = lines[bodyIndex] ?? '';
-            if (line.startsWith('@@') || line.startsWith('--- ') || line.startsWith('diff --git')) {
+            const { kind, line } = lines[bodyIndex];
+            if (kind === 'hunk' || kind === 'file') {
                 break;
             }
 
@@ -105,12 +105,12 @@ const recountUnifiedHunkHeaders = (patch: string): string => {
                 continue;
             }
 
-            if (line.startsWith('+')) {
+            if (kind === 'added') {
                 newCount += 1;
                 continue;
             }
 
-            if (line.startsWith('-')) {
+            if (kind === 'removed') {
                 oldCount += 1;
                 continue;
             }
@@ -256,8 +256,7 @@ export const extractFirstChangedLineFromDiff = (diffText: string): number | unde
 
     let currentNewLine: number | undefined;
     let firstHunkStart: number | undefined;
-    for (const rawLine of diffText.split('\n')) {
-        const line = rawLine.replace(/\r$/, '');
+    for (const { kind, line } of readDiffLines(diffText)) {
         const hunkMatch = line.match(/^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/);
         if (hunkMatch) {
             const parsed = Number.parseInt(hunkMatch[1] ?? '', 10);
@@ -271,10 +270,7 @@ export const extractFirstChangedLineFromDiff = (diffText: string): number | unde
         if (currentNewLine === undefined) {
             continue;
         }
-        if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ')) {
-            continue;
-        }
-        if (line.startsWith('+')) {
+        if (kind === 'added') {
             return currentNewLine;
         }
         if (line.startsWith(' ')) {
@@ -408,6 +404,15 @@ export const getRenderablePatchInfo = (patch: string): { patch: string; title?: 
     }
 };
 
+const splitUnifiedDiffFiles = (patch: string): string[] => {
+    const files: string[][] = [[]];
+    for (const { kind, line } of readDiffLines(patch)) {
+        if (kind === 'file' && line.startsWith('---')) files.push([]);
+        files.at(-1)?.push(line);
+    }
+    return files.map((lines) => lines.join('\n'));
+};
+
 const getPatchChunks = (patch: string): string[] => {
     const isGitDiff = GIT_DIFF_FILE_BREAK_TEST.test(patch);
     const hasUnifiedDiff = UNIFIED_DIFF_FILE_BREAK_TEST.test(patch);
@@ -415,8 +420,7 @@ const getPatchChunks = (patch: string): string[] => {
         return [];
     }
 
-    return patch
-        .split(isGitDiff ? GIT_DIFF_FILE_BREAK_PATTERN : UNIFIED_DIFF_FILE_BREAK_PATTERN)
+    return (isGitDiff ? patch.split(GIT_DIFF_FILE_BREAK_PATTERN) : splitUnifiedDiffFiles(patch))
         .map((chunk) => chunk.trim())
         .filter((chunk) => chunk.length > 0);
 };

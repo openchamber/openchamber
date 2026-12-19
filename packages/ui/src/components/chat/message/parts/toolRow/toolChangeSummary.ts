@@ -1,47 +1,15 @@
 import type { Metadata } from '@/lib/opencode/model';
+import { readDiffLines } from '../diffLines';
 import { getPatchText } from '../toolDiffUtils';
 import { toolFileDiffs } from '@/lib/opencode/tools';
 
-const HUNK_RANGES = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
-
 const countVisibleChanges = (diffText: string) => {
-    const lines = diffText.split('\n');
     let added = 0;
     let removed = 0;
-    let inHunk = false;
-    let oldRemaining = 0;
-    let newRemaining = 0;
-
-    const startsNextFile = (index: number): boolean => {
-        if (!lines[index].startsWith('--- ') || !lines[index + 1]?.startsWith('+++ ')) return false;
-        const following = lines[index + 2];
-        const pairCompletesHunk = oldRemaining === 1 && newRemaining === 1;
-        if (following?.startsWith('@@')) return !pairCompletesHunk;
-        return !following && oldRemaining <= 0 && newRemaining <= 0;
-    };
-
-    for (const [index, line] of lines.entries()) {
-        if (line.startsWith('@@')) {
-            const ranges = HUNK_RANGES.exec(line);
-            inHunk = true;
-            oldRemaining = ranges ? Number(ranges[1] ?? 1) : 0;
-            newRemaining = ranges ? Number(ranges[2] ?? 1) : 0;
-            continue;
-        }
-        if (line.startsWith('diff --git ') || (inHunk && startsNextFile(index))) inHunk = false;
-
-        if (line.startsWith('+')) {
-            if (inHunk || !line.startsWith('+++')) added++;
-            newRemaining--;
-        } else if (line.startsWith('-')) {
-            if (inHunk || !line.startsWith('---')) removed++;
-            oldRemaining--;
-        } else if (!line.startsWith('\\')) {
-            oldRemaining--;
-            newRemaining--;
-        }
+    for (const { kind } of readDiffLines(diffText)) {
+        if (kind === 'added') added++;
+        if (kind === 'removed') removed++;
     }
-
     return { added, removed };
 };
 
