@@ -109,7 +109,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 
 ### Directories and projects
 
-- Directory priority is session, worktree attachment or metadata, draft override, chat root, then the global directory. The hook and the imperative resolver share this one ordering.
+- Directory priority is the live session, the global session record's own `directory`, worktree attachment or metadata, draft override, chat root, the selected session directory, then the global directory. The hook and the imperative resolver share this one ordering. The record covers a session whose folder has no live store yet (#8996). Its `project.worktree` never counts, because it names the project's folder and not the session's, and a selection on another machine wins over a record that still names the old one.
 - `useEffectiveDirectory` follows the chat column it renders in, so a chat pinned beside the view reads its own session's folder, except in the detached panel window, where the folder that window follows wins for every caller. `useChatColumnDirectory` is the column's own folder in any window. `useVisibleDirectory` is the live form of `resolveEffectiveDirectory`: the window's view, which a pinned column does not change. A control that opens something in the view compares these two.
 - A managed chat never falls back to the active project, because that project's files, commands and skills would leak into the chat, and project actions would run inside the chat folder.
 - A concrete directory that resolves to no project owns nothing. Falling back to the active project there shows one project's knowledge under another project's name; the fallback exists only for states with no directory at all.
