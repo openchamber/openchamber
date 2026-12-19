@@ -27,6 +27,7 @@ export const createTasksSyncAdapter = ({ projectConfigRuntime: store, projectIde
   store.configureTaskSyncDevice(deviceId, previousDeviceIds);
   const ownDevices = new Set([...previousDeviceIds, deviceId]);
   const pauseMayBeClaim = (baseOwner: string | null, pausedHere: boolean) => baseOwner === null || ownDevices.has(baseOwner) === pausedHere;
+  void scheduler.syncAllProjects().catch((error) => console.warn('[account-sync] tasks were not refreshed for this device:', error instanceof Error ? error.message : error));
   const itemOf = (task: ScheduledTask) => {
     const definition: PortableTask = {
       id: task.id, name: task.name, schedule: task.schedule, execution: task.execution,

@@ -329,3 +329,83 @@ it('merges independent offline edits to a loop field and its prompt', async () =
     await pair.stop();
   }
 });
+
+it('keeps another device\'s task when a same-named loop here would take its id', async () => {
+  const pair = await knowledgePair(factory);
+  const { a, b } = pair;
+  try {
+    await a.projectConfigRuntime.upsertScheduledTask(a.project, { ...taskInput, id: `loop:user:${taskInput.name}` });
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    const definition = {
+      name: taskInput.name, enabled: true, schedule: { kind: 'cron' as const, cron: '0 9 * * *' },
+      execution: { prompt: 'Loop prompt', providerID: 'openai', modelID: 'gpt-5' },
+    };
+    const tasks = await b.projectConfigRuntime.reconcileLoopTasks(b.project, [{ scope: 'user', filePath: path.join(b.homeDir, '.agents', 'loops', 'report.md'), definition }]);
+    for (const task of tasks.filter(({ loopFile }) => loopFile)) {
+      await b.projectConfigRuntime.updateScheduledTaskState(b.project, task.id, { lastStatus: 'running' });
+    }
+    await b.engine.syncAll();
+    await a.engine.syncAll();
+    expect(await a.projectConfigRuntime.listScheduledTasks(a.project)).toMatchObject([
+      { id: `loop:user:${taskInput.name}`, enabled: true, execution: { prompt: taskInput.execution.prompt } },
+    ]);
+  } finally {
+    await pair.stop();
+  }
+});
+
+it('imports a task whose id a local loop already holds and keeps both', async () => {
+  const pair = await knowledgePair(factory);
+  const { a, b } = pair;
+  const id = `loop:user:${taskInput.name}`;
+  try {
+    const loop = {
+      scope: 'user' as const, filePath: path.join(b.homeDir, '.agents', 'loops', 'report.md'),
+      definition: {
+        name: taskInput.name, enabled: true, schedule: { kind: 'cron' as const, cron: '0 9 * * *' },
+        execution: { prompt: 'Loop prompt', providerID: 'openai', modelID: 'gpt-5' },
+      },
+    };
+    await b.projectConfigRuntime.reconcileLoopTasks(b.project, [loop]);
+    await b.projectConfigRuntime.updateScheduledTaskState(b.project, id, { lastStatus: 'running', lastRunAt: 111 });
+    await a.projectConfigRuntime.upsertScheduledTask(a.project, { ...taskInput, id });
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    expect(await b.projectConfigRuntime.listScheduledTasks(b.project)).toMatchObject([{ id, loopFile: loop.filePath, state: { lastStatus: 'running' } }]);
+
+    await b.projectConfigRuntime.updateScheduledTaskState(b.project, id, { lastStatus: 'success' });
+    await b.engine.syncAll();
+    const first = await b.projectConfigRuntime.reconcileLoopTasks(b.project, [loop]);
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    const second = await b.projectConfigRuntime.reconcileLoopTasks(b.project, [loop]);
+
+    expect(second.map((task) => task.id)).toEqual(first.map((task) => task.id));
+    expect(second).toMatchObject([
+      { enabled: true, loopFile: loop.filePath, execution: { prompt: 'Loop prompt' }, state: { lastStatus: 'success', lastRunAt: 111 } },
+      { id, enabled: false, runsOn: a.deviceId, execution: { prompt: taskInput.execution.prompt } },
+    ]);
+    expect(second[0]?.id).not.toBe(id);
+    expect(second[1]?.loopFile).toBeUndefined();
+    expect(await a.projectConfigRuntime.listScheduledTasks(a.project)).toMatchObject([{ id, enabled: true }]);
+  } finally {
+    await pair.stop();
+  }
+});
+
+it('syncs the projects again once the store knows this device', async () => {
+  const pair = await knowledgePair(() => []);
+  const { b } = pair;
+  try {
+    const { task } = await b.projectConfigRuntime.upsertScheduledTask(b.project, taskInput);
+    // Paused, so only the device id can tell whose it is: a task enabled here is always this device's.
+    const own = { ...task, enabled: false, runsOn: b.deviceId };
+    const ownedAtSync: boolean[] = [];
+    expect(b.projectConfigRuntime.ownsScheduledTask(own)).toBe(false);
+    createTasksSyncAdapter({ ...b, scheduledTasksRuntime: { ...b.scheduledTasksRuntime, syncAllProjects: async () => { ownedAtSync.push(b.projectConfigRuntime.ownsScheduledTask(own)); } } });
+    expect(ownedAtSync).toEqual([true]);
+  } finally {
+    await pair.stop();
+  }
+});

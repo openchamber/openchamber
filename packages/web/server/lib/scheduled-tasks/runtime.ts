@@ -1019,17 +1019,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         }
       } else {
         try {
-          const startResult = await projectConfigRuntime.updateScheduledTaskState(projectID, taskID, {
-            lastRunAt: runStartedAt,
-            lastStatus: 'running',
-            runningOwner,
-            lastError: undefined,
-            lastSessionId: undefined,
-            updatedAt: runStartedAt,
-          });
-          if (startResult.task) {
-            updateInMemoryTask(projectID, startResult.task);
-          }
+          if (!await runningRecovery.claimManualStart(projectID, task, runStartedAt, runningOwner)) return { ok: false, skipped: true };
         } catch (startError) {
           const message = safeErrorMessage(startError);
           logger.warn?.('[ScheduledTasks] manual start state write failed', {

@@ -17,6 +17,7 @@ import { projectConfigFileStemOf, projectPathFromId } from './project-id.js';
 import { MAX_TASK_NAME_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
 import { normalizeExecution } from './scheduled-task-execution.js';
 import { normalizeSchedule } from './scheduled-task-schedule.js';
+import { adoptLoopDefinition, holdUnapprovedLoops, loopAdoptionGuard } from './loop-task-adoption.js';
 import { createScheduledTaskSync } from './scheduled-task-sync.js';
 import {
   EMPTY_SHARED_PROJECT_CONFIG,
@@ -358,6 +359,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
 
   const taskSync = createScheduledTaskSync({
     withLock: withProjectWriteLock, read: (project) => readProjectConfigFromDisk(project, true),
+    createId: taskIDFactory,
     normalize: (input, existingTask) => normalizeTaskForStorage(assertTaskTextWithinLimits(input),
       { now: Date.now(), createId: taskIDFactory, existingTask, allowCreate: true, refreshUpdatedAt: false }),
     write: (project, current, tasks, replacedIDs) => writeProjectConfigToDisk(project,
@@ -374,7 +376,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         : -1;
       const existingTask = existingIndex >= 0 ? current.scheduledTasks[existingIndex] : null;
 
-      const normalizedTask = normalizeTaskForStorage(assertTaskTextWithinLimits(taskInput), {
+      const normalizedTask = normalizeTaskForStorage(assertTaskTextWithinLimits({ ...taskInput, loopFile: existingTask?.loopFile }), {
         now,
         createId: taskIDFactory,
         existingTask,
@@ -496,13 +498,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       const tasks = current.scheduledTasks;
       const approvals = readLoopApprovals(await readRawProjectConfigFromDisk(projectID));
       const heldBack = new Map<string, NonNullable<ScheduledTask['loopApproval']>>();
-      loops = loops.map((loop) => {
-        if (loop?.scope !== 'project' || loop.definition?.enabled !== true || approvals[loop.filePath] === loop.fingerprint) {
-          return loop;
-        }
-        heldBack.set(loop.filePath, approvals[loop.filePath] ? 'outdated' : 'required');
-        return { ...loop, definition: { ...loop.definition, enabled: false } };
-      });
+      loops = holdUnapprovedLoops(loops, approvals, heldBack);
 
       const activeLoopFilePaths = new Set();
       const pendingLoops = new Map<string, ResolvedLoop>();
@@ -518,11 +514,13 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         }
       }
 
+      const canAdopt = loopAdoptionGuard(tasks, taskSync.methods.ownsScheduledTask);
       const consumedLoopPaths = new Set();
       const nextTasks = [];
       const replacedIDs = new Set<string>();
       for (const task of tasks) {
-        if (task.loopFile && !activeLoopFilePaths.has(task.loopFile)) {
+        const foreign = taskSync.isForeignLoopBinding(task);
+        if (task.loopFile && (!activeLoopFilePaths.has(task.loopFile) || (foreign && loopsByPath.has(task.loopFile)))) {
           continue;
         }
         if (task.takenOver && !task.loopFile) {
@@ -533,15 +531,10 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         const loop = task.loopFile
           ? loopsByPath.get(task.loopFile) || null
           : pendingLoops.get(`name:${task.name}`);
-        if (loop) {
+        if (loop && canAdopt(task, loop)) {
           try {
             const adopted = normalizeTaskForStorage(
-              {
-                ...task,
-                ...loop.definition,
-                execution: { ...task.execution, ...loop.definition.execution, check: loop.definition.execution.check },
-                loopFile: loop.filePath,
-              },
+              adoptLoopDefinition(task, loop, taskSync.methods.ownsScheduledTask(task)),
               {
                 now,
                 createId: taskIDFactory,
@@ -553,10 +546,8 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
             nextTasks.push(adopted);
             replacedIDs.add(adopted.id);
             pendingLoops.delete(loopGroup(loop));
-            if (task.loopFile) {
-              consumedLoopPaths.add(task.loopFile);
-              loopsByPath.delete(task.loopFile);
-            }
+            consumedLoopPaths.add(loop.filePath);
+            loopsByPath.delete(loop.filePath);
           } catch (error) {
             console.warn(`[scheduled-tasks] skipped loop ${loop.filePath} for task "${task.name}":`, (hasReadableErrorFields(error) ? error.message : undefined) ?? error);
             nextTasks.push(task);
@@ -565,16 +556,17 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         }
 
         if (task.loopFile && consumedLoopPaths.has(task.loopFile)) continue;
-        const held = Boolean(task.enabled && task.loopFile && heldLoopPaths.has(task.loopFile));
+        const held = Boolean(task.enabled && task.loopFile && (foreign || heldLoopPaths.has(task.loopFile)));
         if (held) replacedIDs.add(task.id);
         nextTasks.push(held ? { ...task, enabled: false } : task);
       }
 
+      const takenIDs = new Set(nextTasks.map((task) => task.id));
       for (const loop of pendingLoops.values()) {
         try {
           const id = loop.accountImportId ?? `loop:${loop.scope}:${loop.definition.name}`;
           const created = normalizeTaskForStorage(
-            { id, ...loop.definition, loopFile: loop.filePath },
+            { id: takenIDs.has(id) ? undefined : id, ...loop.definition, loopFile: loop.filePath },
             {
               now,
               createId: taskIDFactory,
@@ -585,6 +577,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
           );
           nextTasks.push(created);
           replacedIDs.add(created.id);
+          takenIDs.add(created.id);
         } catch (error) {
           console.warn(`[scheduled-tasks] skipped loop ${loop.filePath}:`, (hasReadableErrorFields(error) ? error.message : undefined) ?? error);
         }

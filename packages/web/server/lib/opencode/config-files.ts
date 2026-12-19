@@ -140,7 +140,7 @@ function getConfigPaths(workingDirectory?: string | null) {
   };
 }
 
-function realPathOrResolved(filePath: string) {
+export function realPathOrResolved(filePath: string) {
   try {
     return fs.realpathSync(filePath);
   } catch {
