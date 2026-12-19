@@ -111,7 +111,7 @@ export function KnowledgeComposer(props: KnowledgeComposerProps) {
         autoComplete="off"
         accessibilityLabel={props.placeholder}
         class={cx(
-          phoneSurface() ? "text-[16px] leading-[23px]" : isMobile() ? "text-[12.5px] leading-[18px]" : "text-[14px] leading-[24px] md:text-[13.5px] md:leading-[24px]",
+          phoneSurface() ? "text-[16px] leading-[23px]" : isMobile() ? "text-[12.5px] leading-[18px]" : "text-[14px] leading-[24px] md:text-[13.5px] md:leading-[20px]",
           "min-h-6 w-full min-w-0 flex-1 bg-transparent py-0.5 text-foreground placeholder:text-muted-foreground",
           multiline() ? "max-h-[244px]" : "max-h-[124px]",
         )}
