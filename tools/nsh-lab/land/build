@@ -48,6 +48,9 @@ MEMORY_LIMITS = ("MemoryHigh=infinity", "MemoryMax=28G", "MemorySwapMax=1G")
 KEEP_KEYS, LOW_DISK_KEYS, LOW_DISK_GIB, KEEP_DECLARATIONS, MOST_LAYERS = 12, 3, 45, 12, 6
 # Part of the key, so that a change here starts new layers.
 PROFILE = {"CARGO_PROFILE_DEV_DEBUG": "0"}
+if os.environ.get("NSH_LOOP_PROFILE"):
+    PROFILE.update(CARGO_INCREMENTAL="1", CARGO_PROFILE_WEB_LTO="off", CARGO_PROFILE_WEB_CODEGEN_UNITS="64",
+                   CARGO_PROFILE_WEB_OPT_LEVEL="0", CARGO_PROFILE_WEB_INCREMENTAL="true", CARGO_PROFILE_DESCRIBE_INCREMENTAL="true")
 STEP_LIMIT = 30 * 60
 MOUNT_AND_RUN = '''mount -t overlay overlay -o "volatile,lowerdir=$1,upperdir=$2/files,workdir=$2/work" "$3" &&
 exec setpriv --reuid "$4" --regid "$5" --init-groups "${@:6}"'''
@@ -56,7 +59,7 @@ exec setpriv --reuid "$4" --regid "$5" --init-groups "${@:6}"'''
 def rust_files(source):
     """What the compiled part of the app depends on: {file: hash}."""
     package = source / "packages/nsh"
-    files = [package / "nsh.json", package / "scripts/nsh", package / "nsh-rust.lock"]
+    files = [package / "nsh.json", package / "scripts/nsh", package / "scripts/nsh-patches.sh", package / "nsh-rust.lock"]
     for folder in ("ext", "patches"):
         files += sorted(path for path in (package / folder).rglob("*") if "target" not in path.parts and path.name != "Cargo.lock")
     return {str(path.relative_to(package)): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -82,7 +85,9 @@ def locked(path, how=fcntl.LOCK_EX):
 def read_key(key):
     """The layers of this Rust, newest first, and the steps they hold the compiled code of."""
     with contextlib.suppress(FileNotFoundError):
-        return json.loads((KEYS / key).read_text())
+        saved = json.loads((KEYS / key).read_text())
+        if all((LAYERS / layer / "files").is_dir() for layer in saved["layers"]):
+            return saved
     return {"layers": [], "steps": []}
 
 
@@ -248,7 +253,8 @@ def mounted(below, run, command):
     lower = ":".join(str(LAYERS / layer / "files") for layer in below)
     process = subprocess.Popen(
         ["sudo", "-n", "unshare", "-m", "--propagation", "private", "bash", "-c", MOUNT_AND_RUN, "_",
-         lower, str(run), str(MOUNT), str(os.getuid()), str(os.getgid()), *command], stdin=subprocess.PIPE)
+         lower, str(run), str(MOUNT), str(os.getuid()), str(os.getgid()),
+         "env", f"NSH_LOOP_PROFILE={os.environ.get('NSH_LOOP_PROFILE', '')}", *command], stdin=subprocess.PIPE)
     try:
         return process.wait()
     finally:
@@ -533,6 +539,7 @@ def main():
     parser.add_argument("--out", type=Path)
     parser.add_argument("--base", action="store_true")
     parser.add_argument("--keep", type=Path)
+    parser.add_argument("--reason", choices=["packaging", "macos-windows", "phone-apps", "desktop-shell"])
     parser.add_argument("--mounted", help=argparse.SUPPRESS)
     parser.add_argument("steps", nargs="*", metavar="STEP")
     args = parser.parse_intermixed_args()
@@ -542,6 +549,8 @@ def main():
     source, out = args.source.resolve(), args.out and args.out.resolve()
     if args.mounted:
         sys.exit(build_mounted(json.loads(args.mounted), source, out, args.steps))
+    if LAND.name == "nsh-land" and not args.reason and not (args.keep and os.environ.get("NSH_LOOP_PROFILE")):
+        parser.error("Use ~/.openchamber-nsh/loop. A separate build requires --reason packaging|macos-windows|phone-apps|desktop-shell")
     if args.base:
         args.steps, out = ["check", "package", "test=tests/chat/list-scroll-anchor.test.tsx"], Path(tempfile.mkdtemp())
     # The type check reads declarations that `nsh check` writes; without it they are the last build's.

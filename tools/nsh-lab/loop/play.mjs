@@ -2,7 +2,7 @@
 //   node play.mjs <file>.mjs [--only a,b] [--sides react,nsh] [--theme dark]
 // Sides: react, nsh (your checkout), tip (the branch tip without your edits).
 // A file exports `scenarios`: [{ name, width?, height?, touch?, query?, run(side, ctx) }].
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import process from "node:process"
@@ -19,7 +19,8 @@ mkdirSync(out, { recursive: true })
 const { scenarios } = await import(pathToFileURL(resolve(file)).href)
 const state = readState(), now = fixedNow()
 const picked = scenarios.filter((scenario) => !only.length || only.includes(scenario.name))
-if (!picked.length) { console.error(`names: ${scenarios.map((scenario) => scenario.name).join(", ")}`); process.exit(2) }
+if (new Set(sides).size !== sides.length || sides.some((kind) => !["react", "nsh", "before", "tip"].includes(kind))) throw Error("Unknown or duplicate side")
+if (!picked.length || only.some((name) => !picked.some((item) => item.name === name))) { console.error(`names: ${scenarios.map((scenario) => scenario.name).join(", ")}`); process.exit(2) }
 const CHAT = { react: { sel: '[data-scrollbar="chat"]' }, nsh: { sel: "#transcript, [data-testid=transcript]" } }
 
 /** Faults on the way to the server, for one app's page: late, failed or broken answers, and streams cut off. */
@@ -30,12 +31,23 @@ const network = (port) => {
     return response.json()
   }
   return {
+    unanswered: async (id = state.sessions.main) => {
+      const match = `/session/${id}/message`
+      const answer = await fetch(`http://127.0.0.1:${state.server}/api${match}`)
+      if (!answer.ok) throw Error(`History: ${answer.status}`)
+      const body = await answer.json()
+      const user = body.data.findIndex((m) => m.type === "user")
+      if (user < 2 || body.data[0].type !== "idle" || body.data[0].outcome !== "succeeded") throw Error("Need a completed turn")
+      body.data.splice(1, user - 1)
+      await call("fault", { match, method: "GET", status: 200, body })
+      return body.data[1].text
+    },
     /** rule: { match: "part of the path", method?, status?, body?, delay?, drop?, times? } */
     fault: (rule) => call("fault", rule),
     cut: (seconds = 0) => call("cut", { seconds }),
     clear: () => call("clear"),
     log: () => call("log"),
-    reset: () => call("reset"),
+    reset: async () => { await call("reset"); Object.assign(state, readState()) },
   }
 }
 
@@ -75,7 +87,8 @@ const fresh = async (net) => {
 
 const chrome = await launch({ touch: picked.every((scenario) => scenario.touch) })
 for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => { void chrome.stop().then(() => process.exit(130)) })
-let differs = 0
+let differs = 0, errors = 0, compared = 0
+const differences = []
 try {
   for (const scenario of picked) {
     const notes = {}, motions = {}, films = {}
@@ -101,32 +114,49 @@ try {
       }
       try {
         await fresh(net)
-        await side.prepare({ theme, viewport: { width: scenario.width ?? 1454, height: scenario.height ?? 841, deviceScaleFactor: 1 }, now, connection: state, touch: scenario.touch, locale: scenario.locale })
+        await net.clear()
+        await scenario.setup?.({ state, sessions: state.sessions, kind, net })
+        await side.prepare({ theme: scenario.theme ?? theme, viewport: { width: scenario.width ?? 1454, height: scenario.height ?? 841, deviceScaleFactor: 1 }, now, connection: state, touch: scenario.touch, locale: scenario.locale })
         await side.open(state, scenario.query ? scenario.query({ sessions: state.sessions, kind, state }) : `?session=${state.sessions.main}`)
         await scenario.run(side, { sessions: state.sessions, state, kind, note, shot, motion, net, wait, react: kind === "react" })
       } catch (error) {
+        errors++
         differs = 1
         log.set("ERROR", String(error.message).slice(0, 500))
         await shot("error").catch(() => undefined)
       } finally {
         await net.clear().catch(() => undefined)
-        if (side.errors.length) log.set("page errors", [...new Set(side.errors)].slice(0, 6))
+        const unexpected = side.errors.filter((message) => !scenario.expectedConsole?.(message))
+        if (unexpected.length || side.exceptions.length) {
+          errors++
+          log.set("page errors", [...new Set([...side.exceptions, ...unexpected])].slice(0, 6))
+        }
         await close()
       }
     }
     console.log(`\n# ${scenario.name}`)
+    if (sides.every((kind) => notes[kind].size || Object.values(motions).some((motion) => motion[kind]))) compared++
     for (const key of new Set(sides.flatMap((kind) => [...notes[kind].keys()]))) {
       const shown = sides.map((kind) => JSON.stringify(notes[kind].get(key)))
       if (shown.every((value) => value === shown[0])) { console.log(`  same  ${key}: ${shown[0]?.slice(0, 300)}`); continue }
       differs = 1
+      differences.push([scenario.name, key, shown])
       console.log(`  DIFF  ${key}`)
       sides.forEach((kind, index) => console.log(`        ${kind.padEnd(5)} ${shown[index]?.slice(0, 600)}`))
     }
     for (const [label, recorded] of Object.entries(motions)) {
+      if (sides.some((kind) => !recorded[kind])) {
+        console.error(`Incomplete motion: ${label}`)
+        errors++
+        continue
+      }
       const [first, ...others] = sides.filter((kind) => recorded[kind])
       for (const other of others) {
         const { same, different, lines } = compareMotion(recorded[first], recorded[other], [first, other])
-        if (different) differs = 1
+        if (different) {
+          differs = 1
+          differences.push([scenario.name, label, first, other, lines])
+        }
         console.log(`  ${different ? "DIFF" : "same"}  motion ${label}: ${same} movements alike, ${different} not (${recorded[first].frames} and ${recorded[other].frames} frames)`)
         for (const line of lines.slice(0, 60)) console.log(`        ${line}`)
       }
@@ -139,4 +169,8 @@ try {
     }
   }
 } finally { await chrome.stop() }
-process.exit(differs)
+if (!errors && compared === picked.length && sides.includes("react") && sides.includes("nsh")) {
+  const { tree, tip } = JSON.parse(readFileSync(join(WORK, "state.json"), "utf8"))
+  writeFileSync(join(out, "pair.json"), JSON.stringify({ tree, tip, sides, scenarios: picked.map((s) => s.name), differs, differences, arguments: [basename(file), ...argv.slice(1)] }))
+}
+process.exit(errors || compared !== picked.length ? 11 : differs ? 10 : 0)

@@ -2,7 +2,11 @@
 """See, test and compare an edit of this checkout in seconds, on the branch tip's compiled app.
 
   loop show                     put the edits on your page; prints its address on the worker
-  loop test FILE...             run these test files
+  loop bundle                   publish the bundle without starting a server
+  loop update                   move your edits to the latest tip
+  loop pin NAME                 remember this version for pair --before NAME
+  loop bisect GOOD BAD SCENARIO find the first change that differs from React
+  loop test [--affected|--all|FILE...]  run affected tests by default
   loop types                    type-check
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop view                     open your pages on this Mac until Ctrl+C
@@ -21,6 +25,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import uuid
 
 WORKER = [os.environ.get("NSH_LOOP_SSH", str(Path.home() / ".openchamber-nsh/bb.sh"))]
 HOME = "oc-workers/nsh-loop"
@@ -45,21 +50,27 @@ def tree_now():
         return git("write-tree", env=env)
 
 
-def package(root, before, after, extra):
+def package(root, before, after, extra, tip, reference=None):
     """What the worker needs to go from one tree to the other."""
     changed, gone = [], []
     items = git("diff-tree", "-r", "-z", "--no-renames", "--name-status", before, after).split("\0") if before != after else []
     for status, path in zip(items[::2], items[1::2]):
         (gone if status == "D" else changed).append(path)
+    changes = git("diff", "--name-only", "-z", "--no-renames", tip, after).split("\0")[:-1]
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w") as tar:
         def add(name, content):
             info = tarfile.TarInfo(name)
             info.size = len(content)
             tar.addfile(info, io.BytesIO(content))
-        add("request.json", json.dumps({"before": before, "after": after, "gone": gone}).encode())
-        for path in changed:
-            tar.add(root / path, f"files/{path}", recursive=False)
+        add("request.json", json.dumps({"before": before, "after": after, "gone": gone, "tip": tip, "changes": changes, "reference": reference}).encode())
+        if changed:
+            with tempfile.TemporaryDirectory() as temp:
+                env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
+                git("read-tree", after, env=env)
+                subprocess.run(["git", "checkout-index", "-z", "--stdin", f"--prefix={temp}/files/"], env=env,
+                               input=b"".join(os.fsencode(path) + b"\0" for path in changed), check=True)
+                tar.add(Path(temp) / "files", "files")
         for name, path in extra.items():
             tar.add(path, f"scenario/{name}")
     return data.getvalue(), changed, gone
@@ -70,65 +81,211 @@ def call(name, arguments, data=b"", **how):
     return subprocess.run([*WORKER, command], input=data, **how)
 
 
-def send(name, root, arguments, extra=None):
-    after, state = tree_now(), Path(git("rev-parse", "--absolute-git-dir")) / "nsh-loop.json"
+def send(name, root, arguments, extra=None, version=None, reference=None):
+    after = version or tree_now()
+    state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
     known = json.loads(state.read_text()) if state.exists() else {}
     for _ in range(3):
         before = known.get("tree") or ""
-        if not before or git("cat-file", "-t", before, check=False) is None:
-            git("fetch", "-q", "origin", "port/nsh")
+        tip = known.get("tip")
+        if not tip or not before or git("cat-file", "-t", before, check=False) is None:
             place = json.loads(call(name, ["start"], stdout=subprocess.PIPE, check=True).stdout)
-            before, tip = place["tree"], git("rev-parse", "origin/port/nsh")
-            if place["tip"] != tip:
-                print(f"`tip` here is {place['tip'][:9]}; the branch is at {tip[:9]}. Your own files are sent whole, so only `tip` is older", flush=True)
-        data, changed, gone = package(root, before, after, extra or {})
+            before, tip = place["tree"], place["tip"]
+            if not git("cat-file", "-t", tip, check=False):
+                git("fetch", "-q", "origin", "port/nsh")
+            if not git("cat-file", "-t", before, check=False):
+                call(name, ["close"], check=True)
+                continue
+            print(f"Loop base: {tip[:9]}", flush=True)
+        data, changed, gone = package(root, before, after, extra or {}, tip, reference)
         if changed or gone:
             print(f"{len(changed)} files sent" + (f", {len(gone)} deleted" if gone else ""), flush=True)
         code = call(name, arguments, data).returncode
         if code != MOVED:
             # The worker took the files before it ran anything, so also after a failed test.
-            state.write_text(json.dumps({"tree": after}))
+            state.write_text(json.dumps({"tree": after, "tip": tip}))
             return code
         known = {}
     sys.exit("The worker's copy keeps changing; is another session using this checkout?")
+
+
+def update(root):
+    if root.parent != Path.home() / ".openchamber-nsh/land/copies" or git("symbolic-ref", "-q", "HEAD", check=False):
+        sys.exit("Use a detached landing copy")
+    git("fetch", "-q", "origin", "port/nsh")
+    head, tip = git("rev-parse", "HEAD"), git("rev-parse", "origin/port/nsh")
+    if head == tip:
+        return
+    if git("rev-list", "--merges", f"{tip}..{head}"):
+        sys.exit("Keep this merge copy intact. Update a separate landing copy instead.")
+    if git("ls-files", "-u") or git("rev-parse", "--verify", "MERGE_HEAD", check=False):
+        sys.exit("Finish the merge first")
+    before = tree_now()
+    saved = git("commit-tree", before, "-p", head, "-m", "before loop update")
+    merged = git("merge-tree", "--write-tree", tip, saved, check=False)
+    if not merged:
+        sys.exit("Overlapping edits. Your files are unchanged. Resolve in a new landing copy.")
+    git("update-ref", f"refs/loop/{root.name}/saved/{saved}", saved)
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        git("read-tree", before, env=env)
+        git("update-index", "--refresh", env=env)
+        git("read-tree", "-m", "-u", before, merged, env=env)
+    git("reset", "--mixed", "-q", tip)
+    print(f"Moved to {tip[:9]}. Edits are unstaged. Backup: {saved}. Run pair again.")
+
+
+def revision(name, ref):
+    return git("rev-parse", "--verify", "--end-of-options", f"refs/loop/{name}/pins/{ref}^{{tree}}", check=False) or git(
+        "rev-parse", "--verify", "--end-of-options", f"{ref}^{{tree}}")
+
+
+def bisect(name, root, args, extra):
+    good, bad, *scenario = args
+    commits = git("rev-list", "--first-parent", bad, "--").splitlines()
+    commits = commits[:commits.index(git("rev-parse", good)) + 1][::-1]
+    def result(index):
+        print(git("log", "-1", "--oneline", commits[index]), flush=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+            git("read-tree", commits[index], env=env)
+            git("restore", "--source=HEAD", "--staged", "--", "scripts", "packages/web", env=env)
+            tree = git("write-tree", env=env)
+        code = send(name, root, ["pair", *scenario], extra, tree)
+        if code not in (0, 10):
+            sys.exit("Scenario or worker failed. No attribution.")
+        return code
+    try:
+        low, high = 0, len(commits) - 1
+        if result(low) != 0 or result(high) != 10:
+            sys.exit("Expected GOOD to match and BAD to differ")
+        while high - low > 1:
+            mid = (low + high) // 2
+            if result(mid):
+                high = mid
+            else:
+                low = mid
+        print("First difference:", git("log", "-1", "--oneline", commits[high]))
+    finally:
+        call(name, ["close"])
+        (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
+
+
+def replay(tree, proof):
+    """The landing queue stacked another change first. Compare the exact combined tree."""
+    folder = Path(proof["pictures"]) / "scenario"
+    args = proof["arguments"]
+    if not (folder / args[0]).is_file():
+        sys.exit("The saved scenario is gone. Run pair again.")
+    name = "replay_" + uuid.uuid4().hex
+    try:
+        extra = {path.name: path for path in folder.glob("*.mjs")}
+        code = send(name, Path.cwd(), ["pair", *args], extra, tree)
+        if code == 10 and proof.get("accepted") and proof.get("differences"):
+            pictures = call(name, ["pictures", Path(args[0]).stem], stdout=subprocess.PIPE, check=True).stdout
+            with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
+                result = json.load(tar.extractfile("./pair.json"))
+            if result["tree"] == tree and result["differences"] == proof["differences"]:
+                return
+        if code:
+            sys.exit("The comparison changed after another landing. Run loop update and pair again.")
+    finally:
+        call(name, ["close"])
+        (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
 
 
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         sys.exit(__doc__)
     verb, arguments = sys.argv[1], sys.argv[2:]
+    if verb == "_replay":
+        return replay(arguments[0], json.load(sys.stdin))
     caller, root = Path.cwd(), Path(git("rev-parse", "--show-toplevel"))
     name = root.name
-    extra = {}
     if verb == "pair":
-        if not arguments:
+        os.chdir(root)
+        tree = tree_now()
+        pairs = Path.home() / ".openchamber-nsh/land/pairs"
+        pairs.mkdir(exist_ok=True)
+        receipt = pairs / f"{tree}.json"
+        receipt.unlink(missing_ok=True)
+    extra = {}
+    if verb in ("pair", "bisect"):
+        index = 2 if verb == "bisect" else 0
+        if len(arguments) <= index:
             sys.exit("Name the scenario file")
-        scenario = (caller / arguments[0]).resolve()
+        scenario = (caller / arguments[index]).resolve(strict=True)
         # Its neighbours too: scenarios share helpers.
         extra = {path.name: path for path in scenario.parent.glob("*.mjs")}
-        arguments = [scenario.name, *arguments[1:]]
+        arguments[index] = scenario.name
     if verb == "test":
         arguments = [str((caller / file).resolve().relative_to(root)) if (caller / file).exists() else file for file in arguments]
+    if verb == "pair":
+        arguments.extend(["--receipt", uuid.uuid4().hex])
     os.chdir(root)
+    if verb == "update":
+        return update(root)
+    if verb == "pin":
+        git("update-ref", f"refs/loop/{name}/pins/{arguments[0]}", tree_now())
+        return
+    if verb == "bisect":
+        return bisect("bisect_" + uuid.uuid4().hex, root, arguments, extra)
     if verb == "close":
-        (Path(git("rev-parse", "--absolute-git-dir")) / "nsh-loop.json").unlink(missing_ok=True)
+        (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json").unlink(missing_ok=True)
         sys.exit(call(name, ["close"]).returncode)
     if verb == "view":
         ports = json.loads(call(name, ["ports"], stdout=subprocess.PIPE, check=True).stdout)
         print("\n".join(f"{side}: http://127.0.0.1:{port}/" for side, port in ports.items()), flush=True)
         forwards = [part for port in ports.values() for part in ("-L", f"{port}:127.0.0.1:{port}")]
         os.execvp(WORKER[0], [*WORKER, "-N", *forwards])
-    if verb not in ("show", "test", "types", "pair", "sh"):
+    if verb not in ("show", "bundle", "test", "types", "pair", "sh"):
         sys.exit(__doc__)
-    code = send(name, root, [verb, *arguments], extra)
-    if verb == "pair" and code in (0, 1):
-        out = Path(tempfile.gettempdir()) / "nsh-loop" / name / Path(arguments[0]).stem
-        out.mkdir(parents=True, exist_ok=True)
-        pictures = call(name, ["pictures", Path(arguments[0]).stem], stdout=subprocess.PIPE).stdout
+    if verb == "pair" and "--before" in arguments:
+        index = arguments.index("--before")
+        version = revision(name, arguments[index + 1])
+        del arguments[index:index + 2]
+        if "--sides" in arguments:
+            sys.exit("--before already selects react,before,nsh")
+        arguments += ["--sides", "react,before,nsh"]
+        reference = "before_" + uuid.uuid4().hex
+        try:
+            code = send(reference, root, ["reference"], version=version)
+            if code:
+                sys.exit(code)
+            code = send(name, root, [verb, *arguments], extra, tree, reference)
+        finally:
+            call(reference, ["close"])
+            (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{reference}.json").unlink(missing_ok=True)
+    else:
+        if verb == "pair" and "--sides" in arguments and "before" in arguments[arguments.index("--sides") + 1].split(","):
+            sys.exit("Use --before NAME to compare a fixed version")
+        code = send(name, root, [verb, *arguments], extra, tree if verb == "pair" else None)
+    if verb == "pair" and code in (0, 10, 11):
+        parent = Path(tempfile.gettempdir()) / "nsh-loop" / name
+        parent.mkdir(parents=True, exist_ok=True)
+        out = Path(tempfile.mkdtemp(dir=parent, prefix=Path(arguments[0]).stem + "-")).resolve()
+        pictures = call(name, ["pictures", Path(arguments[0]).stem], stdout=subprocess.PIPE, check=True).stdout
         with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
-            tar.extractall(out)
+            for entry in tar:
+                if entry.isfile() and out in (out / entry.name).resolve().parents:
+                    tar.extract(entry, out)
         print(f"Pictures: {out}")
-    sys.exit(code)
+        if code in (0, 10) and (out / "pair.json").exists():
+            proof = json.loads((out / "pair.json").read_text())
+            if proof["tree"] != tree or proof["arguments"] != arguments:
+                sys.exit("The worker changed before the evidence arrived. Repeat the comparison.")
+            replay_args = arguments[:]
+            i = replay_args.index("--receipt")
+            del replay_args[i:i + 2]
+            if "--sides" in replay_args:
+                i = replay_args.index("--sides")
+                del replay_args[i:i + 2]
+            receipt.write_text(json.dumps({**proof, "pictures": str(out), "arguments": replay_args}))
+            print(f"Pair recorded for {tree[:10]}")
+        elif code == 11:
+            receipt.unlink(missing_ok=True)
+            print("Incomplete comparison. Fix the scenario and run it again.")
+    sys.exit(1 if verb == "pair" and code in (10, 11) else code)
 
 
 if __name__ == "__main__":

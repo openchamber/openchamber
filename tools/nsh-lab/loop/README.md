@@ -1,10 +1,11 @@
 # The edit loop
 
-`loop` shows, tests and compares the edits of a landing copy within seconds, whatever they touch. It needs no build of your own and no place in a queue. Run it in the copy (`land copy NAME`); `~/.openchamber-nsh/loop` runs the version on the branch tip.
+Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the changed files to the worker. The examples abbreviate this path to `loop`.
 
 | Command | What it answers | Measured |
 |---|---|---|
 | `loop show` | your edits are on a page of your own, with a made-up project and chats behind it | 8 s; the first time 19 s |
+| `loop bundle` | update the page files without starting a server | 30 simultaneous string edits: 2.4 s median on BB |
 | `loop test FILE...` | these test files pass | 5 s for logic, 38 s for a file that opens the whole chat |
 | `loop types` | the app type-checks | 3 s |
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
@@ -12,7 +13,11 @@
 | `loop sh 'COMMAND'` | anything else in your checkout on the worker | |
 | `loop close` | stops your pages and deletes your place | |
 
-Every command first sends what changed since the last one: `.ts`, `.tsx`, `packages/ui`, new and deleted files. A change in `ext/` or `patches/` is compiled first, only what changed; `loop` says so.
+Use `loop update` when other changes land. It moves edits to the tip in place. A conflict leaves the copy alone. `loop pin old` saves a snapshot, including untracked files. `loop pair SCENARIO --before old` compares React, that snapshot and your current version. A commit or `HEAD` works too. `loop bisect GOOD BAD SCENARIO` checks both endpoints then searches the first-parent history for the first difference from React. Use a single stable observation that changes once. A scenario exception stops the search. Historical versions run against the current fixture and React build.
+
+The worker compiles Rust, NSH engine patches and opencode-kit changes in separate overlays on the same incremental Cargo cache. `loop types` refreshes declarations. `loop show` builds the changed web runtime. To exercise a Rust unit directly, use `loop sh 'cd packages/nsh && ./scripts/nsh check && cargo test --manifest-path .nsh/rust/Cargo.toml -p openchamber-native --lib FILTER'`.
+
+`loop test` (or `loop test --affected`) selects tests from paths changed since the sealed tip, including deletions. `loop test --all` runs the full NSH suite. These options require a copy with the test runner. Name `packages/ui` test files explicitly.
 
 The gate also counts lint findings per file, and comments in code are one. Run the same rules before you land: `loop sh 'bun x oxlint -c oxlint.anti-slop.config.ts FILE...'`.
 
@@ -32,6 +37,10 @@ export const scenarios = [{ name: "rename", run: async (side, { note, shot, moti
 ```
 
 `side` has `click`, `hover`, `type`, `press`, `paste`, `wait`, `waitText`, `find`, `texts`, `controls` and `evaluate`. They find things by what a person sees, `{ text }`, `{ contains }`, `{ label }`, `{ role }` or `{ sel }`, through shadow roots, so one scenario fits both apps. `click` also takes `{ x, y }` and `{ modifiers: ["shift"] }`. `net.log()` lists the requests.
+
+Each side has a real local server and Git project under `state.project`. Use `node:fs` in the scenario for file assertions. `state.server` is the direct server port, `state[kind]` goes through the fault proxy. `setup({ net, state, sessions })` runs before navigation. `await net.unanswered()` keeps the successful idle record but withholds the assistant messages from the last turn. `net.clear()` makes the reply available on the next read. `net.cut()` closes the streams and returns `{ count }`; pass seconds to hold the connection offline. See [recovery.mjs](scenarios/recovery.mjs).
+
+`pair` stops its server when finished. It records the compared tree on this Mac. `land submit` requires that exact tree and an explanation for any difference. Make a fresh comparison after `update`.
 
 ## Motion and hover
 
@@ -60,10 +69,10 @@ About a thousand component tests import React's measured layouts, `units/*/react
 
 Your place is an overlay over the sealed tip, at the one path Cargo remembers. It starts in a second and holds only what differs. It closes itself after two idle hours; the next command opens it again. Pages, server and commands all run under the memory limit that builds share.
 
-`live_bundle` bundles TypeScript into the sealed package; its source is `bootstrap/minute-loop/live_bundle.rs`.
+`live_bundle` bundles TypeScript into the sealed package. `show` and `bundle` can reuse compiled slots for simple string properties. `pair` always runs the ordinary compiler on those edits. On BB `python3 -B kit/load.py 30` under `nsh-loop` measures from a simultaneous send to verified distinct text in each published bundle. It includes clients and workers in one memory slice and excludes browser startup and Mac network time.
 
 ## What it cannot show
 
-- A new kind of asset or a change of the packager (`scripts/web-package.mjs`): the page keeps the sealed package around your bundle. `land/build ... package` makes the real one.
+- A new kind of asset or a change of the packager (`scripts/web-package.mjs`): the page keeps the sealed package around your bundle. `land/build SRC --reason packaging --out DIR package` makes the real one.
 - macOS windows, the phone apps and the desktop shell.
 - Real models: the server answers from a script.

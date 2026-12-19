@@ -4,10 +4,10 @@
 
 ## What one round does
 
-`submit` puts a ticket in `queue/` and waits for its answer. Whoever gets the lock first starts a round as a separate process (`land lead`), so stopping an author's command never stops a round that others wait for. One round:
+`submit` requires a completed React and NSH comparison of the author's tree. It puts a ticket in `queue/` and waits for its answer. Whoever gets the lock first starts a round as a separate process (`land lead`), so stopping an author's command never stops a round that others wait for. One round:
 
 1. Fetches the branch and takes the first waiting changes, at most eight. Each is merged onto the one before it (three-way, from the commit its author started on) and becomes its own commit with its author's message. A change that conflicts with the branch is refused and the files are named. One that conflicts only with a change of this batch waits for the next round.
-2. Checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed --fast` against the tip, `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the batch touches, then `web-smoke.mjs` in Chrome against a fresh fixture server.
+2. Replays each saved scenario whose commit differs from its tested tree or whose base changed. A difference on replay requires a fresh comparison. Then checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed --fast` against the tip, `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the batch touches, then `web-smoke.mjs` in Chrome against a fresh fixture server.
 3. Writes `builds/<commit>/receipt.json` (commit, parent, tree, manifest, smoke) as the last step, so a build without a passed smoke has no receipt.
 4. Pushes the commits without force. If GitHub refuses because the branch moved, the changes stay in the queue and the next round stacks them on the new tip.
 5. Publishes the last commit: checks the receipt and every file against the manifest, then swaps the preview's `site` link in one rename.
@@ -69,7 +69,7 @@ A systemd user timer, `nsh-disk-sweep.timer`, runs it every five minutes with th
 
 ## Builds outside a landing
 
-`build` gives agents a warm build without a cache of their own. Every build gets a private overlay mount at `~/oc-workers/nsh-slots/1`: the shared cache below, read-only, and an empty folder on top. It copies its source there by content, so unchanged files stay unchanged for Cargo, and what it writes is thrown away. The one exception: the first build of some Rust keeps its folder as a layer, and later builds of the same Rust mount it too. Others with that Rust wait for the first one instead of compiling it beside it.
+The [edit loop](../loop/README.md) uses a shared incremental web profile. Landing verification still builds the release profile. The standalone `build` command requires `--reason packaging`, `--reason macos-windows`, `--reason phone-apps` or `--reason desktop-shell`. It mounts the shared cache read-only below an empty layer at `~/oc-workers/nsh-slots/1`. It copies source by content so unchanged files keep their timestamps. The first build of a Rust version saves its layer for later builds.
 
 Ten builds run at once, at most six of them compile or package. The rest wait in the order they came; a build that compiles nothing passes the ones that do. A number in `nsh-slots/places` or `nsh-slots/compile-places` changes this at once, also for those that wait. A build also waits while less than 9 GiB of memory is available, one that compiles while less than 14 GiB is. Type checks of `packages/ui` run one at a time, because one takes 6 GiB, and builds with the same `packages/ui` share the result. All builds together get at most 28 GiB (`nshbuilds.slice`); past that Linux stops a build and not the worker. Starting the same build again, after a lost connection for example, replaces the first one. A step that fails does not stop the next one. New Rust starts from the compiled Rust most like it. Layers of the twelve Rust versions used last stay, of three when under 45 GiB is free, and those of waiting builds always. `nsh-slots/builds.jsonl` has the wait, the compiled steps and the time of every step.
 

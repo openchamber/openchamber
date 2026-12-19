@@ -66,4 +66,4 @@ For staging, set `NSH_PRIVATE_LAB` to a separate, complete installation with no 
 
 ## Recovery
 
-After a failed thaw, use [the recovery procedure](../START.md#recover-a-live-draft-after-a-failed-thaw). Preserve the bound lease and original request ID. A new edit may start only after successful recovery. Check its `before` against the verified state at entry. A later interaction must survive the edit and any replay.
+After a failed thaw, use [the recovery procedure](../adapters.md#recover-a-live-draft-after-a-failed-thaw). Preserve the bound lease and original request ID. A new edit may start only after successful recovery. Check its `before` against the verified state at entry. A later interaction must survive the edit and any replay.

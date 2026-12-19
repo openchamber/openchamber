@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import literals
 
 KIT = Path(__file__).resolve().parent
 ROOT = KIT.parent
@@ -30,6 +31,7 @@ MOVED = 93
 IDLE = 2 * 3600
 TIP_TEST = "tests/chat/list-scroll-anchor.test.tsx"
 
+os.environ["NSH_LOOP_PROFILE"] = "1"
 build = SourceFileLoader("build", str(LAND / "build")).load_module()
 MOUNT = build.MOUNT
 REPO = MOUNT / "repo"
@@ -43,8 +45,13 @@ def user_env():
 
 
 def unit(name, *command):
-    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit={name}", "--slice=nshbuilds.slice", *command],
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no", f"--unit={name}", f"--slice={slice_for(name)}", *command],
                    env=user_env(), check=True)
+
+
+def slice_for(name):
+    match = re.match(r"nsh-loop-load-(\d+)-", name)
+    return f"nshbuilds-load{match[1]}.slice" if match else "nshbuilds.slice"
 
 
 def stop_unit(name):
@@ -124,7 +131,9 @@ class Place:
 
     def run(self, command, cwd=REPO, **how):
         """One command in the checkout, under the limit all agent builds share."""
-        scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=nshbuilds.slice"]
+        task = f"{self.unit}_command"
+        scope = ["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={task}", f"--slice={slice_for(self.unit)}",
+                 "-p", "TimeoutStopSec=4", "-p", "RuntimeMaxSec=90min"]
         return subprocess.run([*scope, *self.inside("bash", "-c", f"cd {cwd} && {command}")], env=user_env(), stdin=subprocess.DEVNULL, **how).returncode
 
     def quiet(self, name, command, cwd=REPO):
@@ -138,6 +147,7 @@ class Place:
         return time.time() - started
 
     def close(self):
+        stop_unit(f"{self.unit}_command")
         stop_unit(f"{self.unit}-pages")
         stop_unit(self.unit)
         wait_for(lambda: not self.holder(), "The end of the mounted checkout", 20)
@@ -154,11 +164,13 @@ def current_tip():
     return (TIPS / "current").read_text().strip()
 
 
-def open_place(name):
+def open_place(name, tip=None):
     place = Place(WORK / name, name)
+    tip = tip or current_tip()
+    if place.state.exists() and (place.read()["tip"] != tip or place.read().get("copying")):
+        place.close()
     if not place.state.exists():
         place.folder.mkdir(parents=True)
-        tip = current_tip()
         place.save(tip=tip, tree=json.loads((TIPS / tip / "tip.json").read_text())["tree"])
     place.mount()
     return place
@@ -172,8 +184,13 @@ def take(place):
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tar:
         tar.extractall(incoming, filter="tar")
     request = json.loads((incoming / "request.json").read_text())
-    if place.read()["tree"] != request["before"]:
+    if place.read()["tree"] != request["before"] or request.get("tip") != place.read()["tip"]:
         sys.exit(MOVED)
+    reference = request.get("reference")
+    if reference and not re.fullmatch(r"before_[a-f0-9]{32}", reference):
+        sys.exit("Invalid reference")
+    place.save(reference=reference)
+    build.write(place.folder / "changes.json", json.dumps(request["changes"]))
     if (incoming / "scenario").exists():
         shutil.rmtree(place.folder / "scenario", ignore_errors=True)
         (incoming / "scenario").rename(place.folder / "scenario")
@@ -182,10 +199,16 @@ def take(place):
         return
     (incoming / "gone").write_text("".join(f"{path}\0" for path in request["gone"]))
     # New times, so that Cargo and the type checker see each change.
-    copy = f"find {incoming}/files -type f -exec touch {{}} + 2>/dev/null; [ ! -d {incoming}/files ] || cp -a {incoming}/files/. .; xargs -0r rm -f < {incoming}/gone"
+    copy = f"""set -e
+xargs -0r rm -f -- < {incoming}/gone
+if [ -d {incoming}/files ]; then
+    find {incoming}/files -type f -exec touch {{}} +
+    rsync -rlpt --ignore-times --force {incoming}/files/ ./
+fi"""
+    place.save(copying=True)
     place.quiet("take", copy)
     changed = [str(path.relative_to(incoming / "files")) for path in (incoming / "files").rglob("*") if path.is_file()] + request["gone"]
-    place.save(tree=request["after"], unprepared=[*place.read().get("unprepared", []), *changed])
+    place.save(tree=request["after"], copying=False, unprepared=[*place.read().get("unprepared", []), *changed])
     prepare(place)
 
 
@@ -209,32 +232,38 @@ def prepare(place):
 
 @contextlib.contextmanager
 def compiling(place):
-    """Rust takes one of the places all builds share; everything else runs at once."""
+    """Each overlay has independent Cargo locks and shares the tip's compiled dependencies."""
     if place.read().get("rust", tip_rust(place)) == rust_of(place):
         yield False
         return
     print("Rust or engine patches changed, so this compiles what changed first", flush=True)
-    limit = lambda: build.places("compile-places", build.COMPILE_PLACES)
-    with build.take_place("compile", time.time(), limit, build.COMPILE_FREE_MEMORY_GIB, build.COMPILE_PAUSE):
-        yield True
+    if build.free_memory() < 7 or shutil.disk_usage(ROOT).free < 46 * 2**30:
+        sys.exit("Too little room for a native edit. Close unused loop places first.")
+    yield True
 
 
 def tip_rust(place):
     return json.loads((TIPS / place.read()["tip"] / "tip.json").read_text())["rust"]
 
 
-def show(place):
+def show(place, pages=True, proof=False):
     with compiling(place) as compile_first:
-        if compile_first:
+        if compile_first or (proof and rust_of(place) != tip_rust(place)):
             stage = place.folder / "stage"
             shutil.rmtree(stage, ignore_errors=True)
-            seconds = place.quiet("check", "./scripts/nsh check", NSH)
-            seconds += place.quiet("package", f"./scripts/nsh package --target web --out {stage}", NSH)
+            seconds = place.quiet("package", f"./scripts/nsh package --target web --out {stage}", NSH)
             print(f"Compiled in {seconds:.0f}s", flush=True)
-            shutil.rmtree(place.folder / "site", ignore_errors=True)
+            if (place.folder / "site").exists():
+                shutil.rmtree(place.folder / "site")
             (stage / APP).rename(place.folder / "site")
             (place.folder / "template.html").unlink(missing_ok=True)
             place.save(rust=rust_of(place))
+            build.write(place.folder / "site/swarm-build.json", json.dumps({"version": str(time.time_ns())}))
+            place.save(shown=place.read()["tree"], fast=False)
+            if pages:
+                start_pages(place)
+                print((place.folder / "ports.json").read_text(), flush=True)
+            return
     site = place.folder / "site"
     if not site.exists():
         subprocess.run(["cp", "-al", str(TIPS / place.read()["tip"] / "site"), str(site)], check=True)
@@ -243,10 +272,18 @@ def show(place):
         shutil.copy(site / "index.html", template)
     generation = f"r{time.time_ns() // 10**6:x}"
     output = site / generation
-    seconds = place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
+    start = time.monotonic()
+    changes = json.loads((place.folder / "changes.json").read_text())
+    fast = not proof and literals.preview(TIPS / place.read()["tip"] / "template", place.folder / "files/repo/packages/nsh", output, changes)
+    if not fast:
+        with build.take_place("bundle", time.time(), lambda: 6, 8):
+            place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
+    seconds = time.monotonic() - start
     publish(site, template.read_text(), generation)
-    place.save(shown=place.read()["tree"])
+    place.save(shown=place.read()["tree"], fast=fast)
     print(f"On your page after {seconds:.1f}s of bundling", flush=True)
+    if not pages:
+        return
     start_pages(place)
     for side, port in json.loads((place.folder / "ports.json").read_text()).items():
         print(f"  {side}: http://127.0.0.1:{port}/", flush=True)
@@ -292,7 +329,7 @@ def start_pages(place):
     (place.folder / "stand.json").unlink(missing_ok=True)
     ports = {}
     with contextlib.ExitStack() as held:
-        for side in ("nsh", "react", "tip"):
+        for side in ("nsh", "react", "tip", "before"):
             free = held.enter_context(socket.socket())
             free.bind(("127.0.0.1", 0))
             ports[side] = free.getsockname()[1]
@@ -302,22 +339,35 @@ def start_pages(place):
     log.unlink(missing_ok=True)
     (place.folder / "used-server").unlink(missing_ok=True)
     unit(f"{place.unit}-pages", "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
-         *place.inside("node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "sites": {"nsh": str(place.folder / "site"), "tip": str(tip_site)}, "out": str(place.folder / "stand.json")})))
+         *place.inside("node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "sites": {
+             "nsh": str(place.folder / "site"), "tip": str(tip_site), "before": str(WORK / (place.read().get("reference") or "_unused") / "site")
+         }, "out": str(place.folder / "stand.json")})))
     wait_for((place.folder / "stand.json").exists, "The pages", 120, log)
-    print(f"Server and pages started in {time.time() - started:.0f}s", flush=True)
+    print(f"Server and pages started in {time.time() - started:.0f}s", file=sys.stderr, flush=True)
+
+
+def runner(place, args, tip, native):
+    env = [f"NSH_TEST_TIP={tip}", f"NSH_TEST_NATIVE={int(native)}", f"NSH_TEST_CHANGES={place.folder}/changes.json"]
+    return place.run(shlex.join([*env, "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]))
 
 
 def test(place, files):
     if not files:
-        sys.exit("Name the test files")
+        files = ["--affected"]
     failed = 0
     with compiling(place) as compiled:
+        nsh = [file for file in files if not file.startswith("packages/ui/")]
+        if nsh and place.run("test -f tools/nsh-lab/loop/tests/run.py") == 0:
+            failed = runner(place, nsh, place.read()["tip"], rust_of(place) != tip_rust(place))
+            files = [file for file in files if file not in nsh]
         for file in files:
             started = time.time()
             if file.startswith("packages/ui/"):
-                code = place.run(f"timeout -k 5 300 bun test ./{file} 2>&1 | tail -60; exit ${{PIPESTATUS[0]}}")
+                code = place.run(f"timeout -k 5 300 bun test ./{shlex.quote(file)} 2>&1 | tail -60; exit ${{PIPESTATUS[0]}}")
             else:
-                name = file.removeprefix("packages/nsh/")
+                if file.startswith("--"):
+                    sys.exit("This checkout predates the test runner. Run loop update or name a test file.")
+                name = shlex.quote(file.removeprefix("packages/nsh/"))
                 code = place.run(f"timeout -k 5 1500 ./scripts/nsh test {name} 2>&1 | grep -vE '^warn |^check-imports|is not in shared-modules|reaches |^ +at .*bundle.js' > /tmp/nsh-test.$$; code=${{PIPESTATUS[0]}}; head -c 12000 /tmp/nsh-test.$$; grep '^✗' /tmp/nsh-test.$$; rm /tmp/nsh-test.$$; exit $code", NSH)
             print(f"{'FAILED' if code else 'ok'} {file} {time.time() - started:.1f}s", flush=True)
             failed |= bool(code)
@@ -328,7 +378,9 @@ def test(place, files):
 
 def types(place):
     started = time.time()
-    with compiling(place):
+    with compiling(place) as changed:
+        if changed:
+            place.quiet("check", "./scripts/nsh check", NSH)
         # The app reads packages/ui through its declarations. Both compilers keep their results, so a small edit takes seconds.
         code = place.run("node_modules/.bin/tsc -b packages/ui/tsconfig.build.json && node_modules/.bin/tsc -p packages/nsh/tools/web-api/tsconfig.json"
                          " && cd packages/nsh && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json")
@@ -337,10 +389,14 @@ def types(place):
 
 
 def pair(place, arguments):
-    if place.read().get("shown") != place.read()["tree"]:
-        show(place)
-    start_pages(place)
-    return place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}")
+    stop_unit(f"{place.unit}-pages")
+    try:
+        if place.read().get("shown") != place.read()["tree"] or place.read().get("fast"):
+            show(place, pages=False, proof=True)
+        start_pages(place)
+        return place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}")
+    finally:
+        stop_unit(f"{place.unit}-pages")
 
 
 def reuse(git, commit, stage):
@@ -360,13 +416,17 @@ def reuse(git, commit, stage):
 def seal(commit):
     """Makes the branch tip ready for everybody who opens a place from now on."""
     TIPS.mkdir(parents=True, exist_ok=True)
-    with build.locked(ROOT / "seal.lock"):
+    with build.locked(ROOT / "seal.lock"), contextlib.ExitStack() as cleanup:
+        if (ROOT / "desired").exists() and (ROOT / "desired").read_text().strip() != commit:
+            return
         target, stage = TIPS / commit, TIPS / f".{commit}"
         if not target.exists():
             git = ["git", "-C", str(LAND / "repo")]
             source = ROOT / f"source-{commit[:12]}"
+            cleanup.callback(shutil.rmtree, source, ignore_errors=True)
             shutil.rmtree(source, ignore_errors=True)
             place = Place(stage, "seal")
+            cleanup.callback(lambda: place.close() if stage.exists() else None)
             stop_unit(place.unit)
             if not (stage / "built").exists():
                 if stage.exists():
@@ -380,6 +440,8 @@ def seal(commit):
             place.save(below=json.loads((stage / "layers.json").read_text()))
             place.mount()
             reuse(git, commit, stage)
+            shutil.rmtree(stage / "template", ignore_errors=True)
+            place.quiet("template", f"python3 -B {KIT}/literals.py {TOOLS}/live_bundle {stage}/template", NSH)
             if (ROOT / "layouts").exists():
                 # Measured React layouts that hundreds of component tests import and Git does not hold.
                 units = stage / "files/repo/packages/nsh/units"
@@ -395,17 +457,63 @@ def seal(commit):
             for left in ("out", "work", "logs"):
                 subprocess.run(["sudo", "-n", "rm", "-rf", str(stage / left)], check=True)
             (stage / "lock").touch()
-            stage.rename(target)
-        build.write(TIPS / "current", commit)
-        used = {json.loads(state.read_text())["tip"] for state in WORK.glob("*/state.json")}
-        for old in TIPS.iterdir():
-            if old.is_dir() and old.name not in used | {commit}:
-                subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(old)], check=True)
+        publish_tip(commit, stage)
     print(f"sealed {commit}", flush=True)
+
+
+def sweep():
+    for state in WORK.glob("*/state.json"):
+        place = Place(state.parent, state.parent.name)
+        with build.locked(WORK / f".{place.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+            if not free or not state.exists():
+                continue
+            used = place.folder / "used"
+            if used.exists() and time.time() - used.stat().st_mtime > IDLE and not place.holder():
+                place.close()
+    with build.locked(ROOT / "publish.lock"):
+        if (TIPS / "current").exists():
+            prune_tips(current_tip())
+    build.clean_up()
+    desired = ROOT / "desired"
+    if desired.exists():
+        commit = desired.read_text().strip()
+        if re.fullmatch(r"[0-9a-f]{40}", commit) and (not (TIPS / "current").exists() or current_tip() != commit):
+            name = f"nsh-loop-tip_{commit}"
+            if subprocess.run(["systemctl", "--user", "is-active", "--quiet", name], env=user_env()).returncode:
+                unit(name, "-p", f"StandardOutput=append:{ROOT}/seal.log", "-p", "StandardError=inherit",
+                     sys.executable, "-B", str(KIT / "worker.py"), "seal", commit)
+
+
+def prune_tips(commit):
+    used = set()
+    for state in WORK.glob("*/state.json"):
+        with contextlib.suppress(FileNotFoundError):
+            used.add(json.loads(state.read_text())["tip"])
+    for old in TIPS.iterdir():
+        if old.is_dir() and re.fullmatch(r"[a-f0-9]{40}", old.name) and old.name not in used | {commit}:
+            subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(old)], check=True)
+
+
+def publish_tip(commit, stage):
+    WORK.mkdir(parents=True, exist_ok=True)
+    with build.locked(ROOT / "publish.lock"):
+        if stage.exists():
+            stage.rename(TIPS / commit)
+        if not (TIPS / commit / "tip.json").exists():
+            sys.exit("The sealed tip is missing")
+        previous = current_tip() if (TIPS / "current").exists() else commit
+        build.write(TIPS / "current", commit)
+        if previous != commit and (KIT / "tests/run.py").exists():
+            unit(f"nsh-record-{commit}", "-p", f"StandardOutput=truncate:{ROOT}/record-{commit}.log",
+                 "-p", "StandardError=inherit", sys.executable, "-B", str(KIT / "worker.py"), "record", commit, previous)
+        prune_tips(commit)
 
 
 def main():
     arguments = sys.argv[1:]
+    if arguments == ["sweep"]:
+        sweep()
+        return 0
     if arguments[0] == "--hold":
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         Place(Path(arguments[1]), arguments[2]).hold()
@@ -416,10 +524,25 @@ def main():
     if arguments[0] == "seal":
         seal(arguments[1])
         return 0
+    if arguments[0] == "record":
+        commit, previous = arguments[1:]
+        name = f"record-{commit}"
+        with build.locked(WORK / f".{name}.lock"):
+            place = open_place(name, commit)
+            try:
+                changes = subprocess.check_output(["git", "-C", LAND / "repo", "diff", "--no-renames", "--name-only", "-z", previous, commit])
+                build.write(place.folder / "changes.json", json.dumps(os.fsdecode(changes).split("\0")[:-1]))
+                return runner(place, ["--record", commit, "--changes", str(place.folder / "changes.json")], previous, False)
+            finally:
+                place.close()
     name, verb, rest = arguments[0], arguments[1], arguments[2:]
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,60}", name):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}|(?:before|bisect|replay)_[a-f0-9]{32}", name) or name in ("tip", "seal"):
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")
     WORK.mkdir(parents=True, exist_ok=True)
+    if verb not in ("close", "pictures") and shutil.disk_usage(ROOT).free < 45 * 2**30:
+        sweep()
+        if shutil.disk_usage(ROOT).free < 45 * 2**30:
+            sys.exit("Under 45 GiB free after sweeping. Close unused loop copies.")
     with build.locked(WORK / f".{name}.lock"):
         place = Place(WORK / name, name)
         if verb == "close":
@@ -427,9 +550,12 @@ def main():
                 place.close()
             return 0
         if verb == "pictures":
-            subprocess.run(["tar", "c", "-C", str(place.folder / "out" / rest[0]), "."], check=True)
+            subprocess.run(["tar", "c", "-C", str(place.folder / "out" / rest[0]), ".", "-C", str(place.folder), "scenario"], check=True)
             return 0
-        place = open_place(name)
+        if verb in ("pair", "reference") and place.state.exists() and place.read().get("shell"):
+            place.close()
+        with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
+            place = open_place(name)
         if verb == "start":
             print(json.dumps({"tree": place.read()["tree"], "tip": place.read()["tip"]}))
             return 0
@@ -441,7 +567,11 @@ def main():
         if verb == "show":
             show(place)
             return 0
+        if verb in ("bundle", "reference"):
+            show(place, False, proof=verb == "reference")
+            return 0
         if verb == "sh":
+            place.save(shown=None, shell=True)
             return place.run(rest[0])
         return {"test": lambda: test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest)}[verb]()
 

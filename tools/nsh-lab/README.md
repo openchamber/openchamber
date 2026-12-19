@@ -1,7 +1,7 @@
 # NSH lab
 
-Start with [START.md](START.md) for first installation, daily editing,
-recovery, shared checks and Mac handoff. This page maps the adapters and
+Start with [START.md](START.md) for editing, testing and landing changes.
+For offline installation and earlier drafts see [adapters](adapters.md). This page
 documents the lower-level composition and proof commands. `LAB` is the
 absolute installed directory. `bb` is the Linux build worker.
 
@@ -12,19 +12,19 @@ absolute installed directory. `bb` is the Linux build worker.
 | Install or replace the lab | Mac and each configured worker | [Deployment and machine map](DOCUMENTATION.md), [offline kit and helper rebuild](bootstrap/README.md) |
 | See, test and compare any edit of a landing copy, motion included | Mac client; runs on BB | [Edit loop](loop/README.md) |
 | Commit, push and publish a finished change; preview on real data | Mac client; gate and build on BB | [Land a finished change](START.md#land-a-finished-change), [how it works](land/README.md) |
-| Edit a private version or share an accepted revision | Mac client or directly on BB | [Daily workflow](START.md#edit-and-see-a-frame), [transfer](START.md#give-the-accepted-edit-to-the-integrator) |
-| See and interact with live synthetic UI | BB; commands available from Mac | [Live adapter](live/README.md), [draft recovery](START.md#recover-a-live-draft-after-a-failed-thaw) |
+| Edit a private version or share an accepted revision | Mac client or directly on BB | [Daily workflow](adapters.md#edit-and-see-a-frame), [transfer](adapters.md#give-the-accepted-edit-to-the-integrator) |
+| See and interact with live synthetic UI | BB; commands available from Mac | [Live adapter](live/README.md), [draft recovery](adapters.md#recover-a-live-draft-after-a-failed-thaw) |
 | Find or recreate visual comparisons | Gallery worker, requested from Mac | [Gallery](gallery/README.md), [investigate differences](gallery/CAUSES.md) |
 | Compare a recorded flow with the sealed baseline | Replay worker, requested from Mac | [Replay](replay/README.md) |
 | Check Core geometry or capture real GTK pixels | Native worker; Windows has a separate route | [Native](native/README.md), [native setup](native/DOCUMENTATION.md) |
 | Test writes, restarts and migrations on a disposable database | Servers worker, requested from Mac | [Private servers](servers/README.md) |
 | Record synthetic React flows | Capture worker, requested from Mac | [Capture](capture/README.md) |
-| Run a group worker or open stable and experimental views | Group worker on BB; gateway on Mac | [Group views](START.md#automatic-group-view) |
+| Run a group worker or open stable and experimental views | Group worker on BB; gateway on Mac | [Group views](adapters.md#automatic-group-view) |
 | Export a confirmed candidate | Mac client, from BB's confirmed workspace | [Handoff](handoff/README.md) |
 | Diagnose connection reuse and transfers | Client and configured workers | [Transport](transport/README.md) |
 
 Gallery imports, standalone replay, captures and live frames are diagnostics.
-Use [shared checks](START.md#give-the-accepted-edit-to-the-integrator) to
+Use [shared checks](adapters.md#give-the-accepted-edit-to-the-integrator) to
 record coverage and confirm a combined candidate.
 
 ## Private edit loop

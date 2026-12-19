@@ -180,7 +180,7 @@ verify() {
       mv "$L/$tool.new" "$L/$tool"
     fi
   done
-  if (($(free_gib) < 30)) && [[ -s $L/disk_sweep.args ]]; then
+  if (($(free_gib) < 55)) && [[ -s $L/disk_sweep.args ]]; then
     python3 "$L/disk_sweep.py" "@$L/disk_sweep.args" || true
   fi
   # A small cache frees nothing worth the minutes it takes to compile it again.
@@ -192,7 +192,7 @@ verify() {
     echo "Under 18 GiB free: dropping this worker's Cargo cache, so this run compiles for about seven minutes"
     rm -rf "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR"
   fi
-  (($(free_gib) >= 15)) || { echo "Under 15 GiB free on the worker; nothing was built"; exit 75; }
+  (($(free_gib) >= 49)) || { echo "Under 49 GiB free on the worker; nothing was built"; exit 75; }
   cd "$L/repo"
   git checkout -q -f --detach "$commit"
   git clean -fdq
@@ -266,16 +266,20 @@ verify() {
 # The edit loop opens on the branch tip. A newer landing replaces a seal that still runs.
 seal_loop() {
   local loop=${L%/*}/nsh-loop new
-  new=$(mktemp -d "$loop/.kit.XXXXXX") || return 0
+  new=$(mktemp -d "$loop/.kit.XXXXXX")
   git -C "$L/repo" archive "$commit:tools/nsh-lab/loop" | tar x -C "$new"
   git -C "$L/repo" show "$commit:tools/nsh-lab/land/build" > "$L/build.new"
   chmod 700 "$L/build.new"
   mv "$L/build.new" "$L/build"
+  git -C "$L/repo" show "$commit:tools/nsh-lab/land/disk_sweep.py" > "$L/disk_sweep.py.new"
+  mv "$L/disk_sweep.py.new" "$L/disk_sweep.py"
   rsync -a --delete "$new/" "$loop/kit/"
   rm -rf "$new"
   export XDG_RUNTIME_DIR=/run/user/$UID
-  systemctl --user stop nsh-loop-tip.service 2>/dev/null || true
-  systemd-run --user --quiet --collect --unit=nsh-loop-tip --slice=nshbuilds.slice -p "StandardOutput=truncate:$loop/seal.log" -p "StandardError=append:$loop/seal.log" \
+  echo "$commit" > "$loop/desired.new"
+  mv "$loop/desired.new" "$loop/desired"
+  if systemctl --user is-active --quiet "nsh-loop-tip_$commit.service"; then return 0; fi
+  systemd-run --user --quiet --collect --unit="nsh-loop-tip_$commit" --slice=nshbuilds.slice -p "StandardOutput=append:$loop/seal.log" -p "StandardError=append:$loop/seal.log" \
     python3 -B "$loop/kit/worker.py" seal "$commit"
 }
 
@@ -294,6 +298,7 @@ PY
   )
   [[ $tree =~ ^[0-9a-f]{40}$ && $manifest =~ ^[0-9a-f]{64}$ ]]
   check_site "$build/web-files.sha256" "$manifest" "$build/$app"
+  seal_loop
   cd "$VIEW"
   target=generations/$commit
   stage=$(mktemp -d generations/.publish.XXXXXXXX)
@@ -311,7 +316,6 @@ PY
   mv -Tf "$stage/manifest" site.web-files.sha256
   find generations -mindepth 2 -maxdepth 2 -name receipt.json -printf '%T@ %h\n' | sort -rn | tail -n +6 | cut -d' ' -f2- \
     | { grep -Fxv "$target" || true; } | xargs -r rm -rf --
-  seal_loop || echo "The edit loop stays on the older tip; see nsh-loop/seal.log"
   echo "published $commit"
 }
 

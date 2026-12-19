@@ -237,7 +237,7 @@ class Ticket:
         ticket.hold = part.open("w")
         fcntl.flock(ticket.hold, fcntl.LOCK_EX)
         json.dump({"base": base, "change": change, "merged": merged, "check": args.check, "message": args.message or "check",
-                   "source": SOURCE, "at": time.time()}, ticket.hold)
+                   "source": SOURCE, "at": time.time(), "proof": args.proof}, ticket.hold)
         ticket.hold.flush()
         part.replace(ticket.path)
         return ticket
@@ -249,7 +249,7 @@ class Ticket:
                 try:
                     fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    self.__dict__.update({"merged": None, **json.load(file)})
+                    self.__dict__.update({"merged": None, "proof": None, **json.load(file)})
                 else:
                     self.remove()
                     return False
@@ -339,7 +339,20 @@ def lead(_):
     log = QUEUE / "rounds" / f"{head}.log"
     log.parent.mkdir(exist_ok=True)
     with log.open("wb") as output:
-        code = verify(head, tip, output)
+        code = 0
+        tree = git("rev-parse", f"{head}^{{tree}}")
+        for ticket, _, _ in batch:
+            if not ticket.proof or (ticket.proof["tree"] == tree and ticket.proof["tip"] == tip):
+                continue
+            client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
+            code = subprocess.run([sys.executable, "-c", client, "_replay", tree], cwd=REPO,
+                                  input=json.dumps(ticket.proof).encode(), stdout=output, stderr=subprocess.STDOUT).returncode
+            if code:
+                break
+            with (ROOT / "paired.tsv").open("a") as log_pair:
+                log_pair.write(f"{time.time()}\t{tree}\treplayed {ticket.proof['tree']}\n")
+        if not code:
+            code = verify(head, tip, output)
     report = log.read_text(errors="replace")
     outcome = "failed"
     if code in (75, 255):
@@ -405,10 +418,26 @@ def take_turns(ticket, gave_up):
 
 
 def submit(args):
+    closed = ROOT / "closed"
+    if closed.exists() and closed.read_text().strip() != os.environ.get("OPENCODE_SESSION_ID"):
+        raise Refused("Landings are paused. Your edits and loop commands still work.")
     if not args.check and not SUBJECT.fullmatch((args.message or "").split("\n")[0]):
         raise Refused("Give -m a conventional subject, for example: fix(nsh): keep the form header on one line")
     fetch()
     base, change = read_change(args)
+    args.proof = None
+    if not args.check and git("cat-file", "-e", f"{TIP}:tools/nsh-lab/loop/loop", check=False).returncode == 0:
+        tree = git("rev-parse", f"{change}^{{tree}}")
+        proof = read_json(ROOT / "pairs" / f"{tree}.json")
+        if not proof or proof.get("tree") != tree or not proof.get("scenarios") or not {"react", "nsh"} <= set(proof.get("sides", [])):
+            raise Refused("Run ~/.openchamber-nsh/loop pair SCENARIO in this copy after your last edit. No completed React + NSH comparison for this tree.")
+        if proof.get("differs") and not (args.accept_diff or "").strip():
+            raise Refused("The pair reported differences. Fix them or explain the expected difference with --accept-diff 'reason'.")
+        if not proof.get("arguments") or not proof.get("tip"):
+            raise Refused("Run pair again with the current loop client.")
+        args.proof = {**proof, "accepted": args.accept_diff}
+        with (ROOT / "paired.tsv").open("a") as log:
+            log.write(f"{time.time()}\t{tree}\t{json.dumps(proof)}\t{json.dumps(args.accept_diff)}\n")
     merged = merged_main(args, base)
     rebase(base, change, git("rev-parse", TIP))
     ticket = Ticket.create(base, change, merged, args)
@@ -542,6 +571,7 @@ def main():
         source.add_argument("--copy", help="a checkout from `land copy` (default: the current folder)")
         source.add_argument("--delta", help="the accepted delta of `./lab work`")
         command.add_argument("-m", "--message", help="commit message")
+        command.add_argument("--accept-diff", help="why the difference from React is expected")
         command.set_defaults(run=submit, check=check)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)

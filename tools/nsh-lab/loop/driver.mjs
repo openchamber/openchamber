@@ -41,8 +41,9 @@ export class Side {
     this.page = page
     this.kind = kind
     this.errors = []
+    this.exceptions = []
     page.client.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
-      this.errors.push((exceptionDetails?.exception?.description ?? exceptionDetails?.text ?? "uncaught browser exception").slice(0, 400))
+      this.exceptions.push((exceptionDetails?.exception?.description ?? exceptionDetails?.text ?? "uncaught browser exception").slice(0, 400))
     })
     page.client.on("Runtime.consoleAPICalled", ({ type, args }) => {
       if (type === "error" || type === "assert") this.errors.push(args.map((arg) => arg.value ?? arg.description ?? arg.type).join(" ").slice(0, 400))

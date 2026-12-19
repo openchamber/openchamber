@@ -65,7 +65,16 @@ export async function fill(p,i) {
 export async function select(p) {
   await p.click(input)
   await p.wait(`document.activeElement===${textarea}`)
-  await p.eval(`(()=>{const el=${textarea};el.setSelectionRange(3,12,'backward');const probe=window.__probe={el,realm:${realm},blur:0};el.addEventListener("blur",()=>probe.blur++)})()`)
+  await p.eval(`(()=>{
+    const el=${textarea},w=${realm},t=window.__ocThaw
+    if(t&&(t.probe!==window.__probe||t.w!==w||t.doc!==w.document||t.root!==document||t.logical&&!t.logical(el)))
+      throw Error('Cannot select a different restored field')
+    el.setSelectionRange(3,12,'backward')
+    const probe=t?.probe??(window.__probe={})
+    Object.assign(probe,{el,realm:w,blur:0})
+    t?.remember(el)
+    if(!t)el.addEventListener("blur",()=>probe.blur++)
+  })()`)
   await p.eval(draw)
 }
 

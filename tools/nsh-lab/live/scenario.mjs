@@ -21,6 +21,25 @@ const snapshot=async(v,expected)=>{
   if(expected)await marker(v.p,expected)
 }
 const region=`(()=>{const r=document.querySelector('[data-testid="composer-live-form-surface"]').getBoundingClientRect();return {x:Math.ceil(r.x),y:Math.ceil(r.y),w:Math.floor(r.width)-2,h:Math.floor(r.height)-2}})()`
+// Chrome can rasterize the same rounded corners on different layers after a thaw.
+// Keep both raw frames, check the unmodified geometry, then compare identical layers pixel for pixel.
+async function comparisonFrame(p,name){
+  await p.shot(`${name}-raw`)
+  const surface=`document.querySelector('[data-testid="composer-live-form-surface"]')`
+  const chain=await p.eval(`(()=>{const out=[];for(let e=${surface};e;e=e.parentElement){
+    const c=getComputedStyle(e)
+    out.push([e.tagName,e.getBoundingClientRect().toJSON(),c.borderRadius,c.backgroundColor,c.boxShadow,c.transform,c.opacity,c.willChange])
+  }return out})()`)
+  json(name+'-geometry',chain)
+  const original=await p.eval(`(()=>{const s=${surface}.style;const old=s.willChange;s.willChange='transform';return old})()`)
+  try{
+    await p.eval('new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>ok(true))))')
+    await p.shot(name)
+  }finally{
+    await p.eval(`${surface}.style.willChange=${JSON.stringify(original)}`)
+  }
+  return chain
+}
 export function compare(a,b,box){
   const {PNG}=createRequire(import.meta.url)(`${process.env.NSH_PROOF}/inputs/seal-chat/proofs/ref-e48fb08b/node_modules/.bun/pngjs@5.0.0/node_modules/pngjs`)
   const [x,y]=[a,b].map(name=>PNG.sync.read(fs.readFileSync(`${output}/${name}.png`)))
@@ -186,7 +205,7 @@ export async function single(engine,v,count,baseline) {
     const from=current(dock)
     const to=change(from,last,'Compare')
     const live=await edit(dock,to,'matched-hot','Compare Questions')
-    await p.shot('matched-hot')
+    const geometry=await comparisonFrame(p,'matched-hot')
     await edit(dock,from,'reset',last)
     const resources=memory()
     const cpuStart=cpu(),start=now()
@@ -208,9 +227,11 @@ export async function single(engine,v,count,baseline) {
     verify(await state(p),session,v.value)
     await marker(p,'Added')
     await marker(p,'Field: Retry limit')
-    await p.shot('ordinary')
+    const ordinaryGeometry=await comparisonFrame(p,'ordinary')
+    json('raw-pixels',compare('matched-hot-raw','ordinary-raw',rendered))
     pixels=compare('matched-hot','ordinary',rendered)
     json('pixels',pixels)
+    assert.deepEqual(ordinaryGeometry,geometry)
     assert.deepEqual(await p.eval(region),rendered)
     assert.equal(pixels.regionDifferent,0)
   }

@@ -121,9 +121,12 @@ def main():
     def free():
         return shutil.disk_usage(root).free / GIB
 
+    loop = root / "nsh-loop/kit/worker.py"
+    if loop.is_file() and not args.dry_run:
+        subprocess.run([sys.executable, "-B", str(loop), "sweep"], check=True)
     caches = []
     for top in sorted(root.iterdir()):
-        if top.is_dir() and not top.is_symlink() and top.name not in args.keep:
+        if top.is_dir() and not top.is_symlink() and top.name not in args.keep and not top.name.startswith(("nsh-loop", "nsh-lab", "nsh-slots")):
             caches += [{"top": top.name, "path": path, "used": last_used(path), "size": size(path) / GIB} for path in profiles(top)]
     caches = sorted((cache for cache in caches if cache["size"] >= 0.05), key=lambda cache: cache["used"])
     freed = 0

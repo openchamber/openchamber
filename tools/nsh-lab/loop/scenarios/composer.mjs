@@ -3,9 +3,15 @@ const FIELD = { react: { sel: ".cm-content" }, nsh: { sel: "textarea, [data-test
 export const scenarios = [{ name: "recall" }, { name: "paste" }].map(({ name }) => ({ name, run: async (side, { note, wait, kind, shot }) => {
   const field = FIELD[kind === "react" ? "react" : "nsh"]
   const text = () => side.evaluate(`(()=>{const e=window.__kit.find(${JSON.stringify(field)}).at(-1);const v=e?.cmView?.view??e?.cmTile?.view;return v?v.state.doc.toString():(e?.value??e?.innerText??"").replace(/\\u200b/g,"")})()`)
-  const focus = async () => { const at = (await side.find(field)).at(-1); const p = { x: at.x + 60, y: at.y + 10 }; await side.page.mouse("mousePressed", p, { button: "left", buttons: 1, clickCount: 1 }); await side.page.mouse("mouseReleased", p, { button: "left", buttons: 0, clickCount: 1 }); await wait(300) }
+  const focus = async () => {
+    const at = (await side.find(field)).at(-1)
+    await side.click({ x: at.x + 60, y: at.y + 10 })
+    await wait(300)
+  }
   const clear = async () => { await side.press("a", ["ctrl"]); await side.press("Backspace"); await wait(200) }
-  await side.wait(field, { timeoutMs: 30_000 }); await wait(2000); await focus()
+  await side.wait(field, { timeoutMs: 30_000 })
+  await side.waitText("пауза між повторами", { timeoutMs: 30_000 })
+  await focus()
   if (name === "recall") {
     for (const [label, key] of [["up", "ArrowUp"], ["up again", "ArrowUp"], ["down", "ArrowDown"], ["down to empty", "ArrowDown"]]) { await side.press(key); await wait(300); note(label, await text()) }
     await side.type("draft text"); await side.press("ArrowUp"); await wait(300); note("up in a draft", await text()); await side.press("Home"); await side.press("ArrowUp"); await wait(300); note("up at its start", await text())

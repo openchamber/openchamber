@@ -46,7 +46,14 @@ export const serve = ({ port, server, site, reset }) => {
   const control = async (request, response) => {
     const body = await readBody(request), verb = request.url.slice("/__loop/".length)
     if (verb === "fault") rules.push({ times: Infinity, ...body })
-    else if (verb === "cut") { offlineUntil = Date.now() + (body.seconds ?? 0) * 1000; for (const stream of streams) stream.destroy() }
+    else if (verb === "cut") {
+      offlineUntil = Date.now() + (body.seconds ?? 0) * 1000
+      const count = streams.size
+      for (const stream of streams) stream.destroy()
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ count }))
+      return
+    }
     else if (verb === "reset") await reset()
     else if (verb === "clear") { rules = []; offlineUntil = 0; seen = [] }
     else if (verb !== "log") { response.writeHead(404); response.end("no such fault"); return }
@@ -65,7 +72,10 @@ export const serve = ({ port, server, site, reset }) => {
     if (headers.origin) headers.origin = `http://127.0.0.1:${server()}`
     const passed = http.request({ host: "127.0.0.1", port: server(), method: request.method, path: request.url, headers }, (answer) => {
       const type = String(answer.headers["content-type"] ?? "")
-      if (type.startsWith("text/event-stream")) { streams.add(response.socket); response.socket?.once("close", () => streams.delete(response.socket)) }
+      if (type.startsWith("text/event-stream")) {
+        const socket = response.socket
+        if (socket) { streams.add(socket); socket.once("close", () => streams.delete(socket)) }
+      }
       if (!page || !type.startsWith("text/html")) { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); return }
       const chunks = []
       answer.on("data", (chunk) => chunks.push(chunk)).on("end", () => {
@@ -85,12 +95,16 @@ export const serve = ({ port, server, site, reset }) => {
     const rule = ruleFor(request)
     if (offlineUntil > Date.now() || rule?.drop) { request.socket.destroy(); return }
     const go = () => {
+      if (response.destroyed) return
       if (!rule?.status) { pass(request, response); return }
       request.resume()
       response.writeHead(rule.status, { "content-type": "application/json" })
       response.end(JSON.stringify(rule.body ?? { error: "made to fail by the scenario" }))
     }
-    if (rule?.delay) setTimeout(go, rule.delay); else go()
+    if (rule?.delay) {
+      const timer = setTimeout(go, rule.delay)
+      response.once("close", () => clearTimeout(timer))
+    } else go()
   })
   web.on("upgrade", (request, socket, head) => {
     if (offlineUntil > Date.now()) { socket.destroy(); return }
