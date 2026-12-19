@@ -318,7 +318,7 @@ def test(place, files):
                 code = place.run(f"timeout -k 5 300 bun test ./{file} 2>&1 | tail -60; exit ${{PIPESTATUS[0]}}")
             else:
                 name = file.removeprefix("packages/nsh/")
-                code = place.run(f"timeout -k 5 1500 ./scripts/nsh test {name} 2>&1 | grep -vE '^warn |^check-imports|is not in shared-modules|reaches sync/' | tail -80; exit ${{PIPESTATUS[0]}}", NSH)
+                code = place.run(f"timeout -k 5 1500 ./scripts/nsh test {name} 2>&1 | grep -vE '^warn |^check-imports|is not in shared-modules|reaches |^ +at .*bundle.js' > /tmp/nsh-test.$$; code=${{PIPESTATUS[0]}}; head -c 12000 /tmp/nsh-test.$$; grep '^✗' /tmp/nsh-test.$$; rm /tmp/nsh-test.$$; exit $code", NSH)
             print(f"{'FAILED' if code else 'ok'} {file} {time.time() - started:.1f}s", flush=True)
             failed |= bool(code)
         if compiled and not failed:

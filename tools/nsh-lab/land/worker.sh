@@ -275,7 +275,7 @@ seal_loop() {
   rm -rf "$new"
   export XDG_RUNTIME_DIR=/run/user/$UID
   systemctl --user stop nsh-loop-tip.service 2>/dev/null || true
-  systemd-run --user --quiet --collect --unit=nsh-loop-tip --slice=nshbuilds.slice -p "StandardOutput=file:$loop/seal.log" -p "StandardError=file:$loop/seal.log" \
+  systemd-run --user --quiet --collect --unit=nsh-loop-tip --slice=nshbuilds.slice -p "StandardOutput=truncate:$loop/seal.log" -p "StandardError=append:$loop/seal.log" \
     python3 -B "$loop/kit/worker.py" seal "$commit"
 }
 
