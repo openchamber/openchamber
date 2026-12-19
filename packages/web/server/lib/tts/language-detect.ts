@@ -121,6 +121,8 @@ const pickByMarkers = (text: string, markers: Record<string, RegExp>) => {
   return null;
 };
 
+const TECHNICAL_LABELS = /(?<![A-Za-z])(?:[A-Z]{2,}|[A-Za-z]*[a-z][A-Z][A-Za-z]*)(?![A-Za-z])/g;
+
 export function detectTextLanguage(text: string): DetectedTextLanguage {
   const source = text;
   const counts = SCRIPT_RANGES.map<[Script, number]>(([script, pattern]) => [script, countMatches(source, pattern)]);
@@ -129,8 +131,9 @@ export function detectTextLanguage(text: string): DetectedTextLanguage {
 
   const kana = counts.find(([script]) => script === 'kana')?.[1] ?? 0;
   const han = counts.find(([script]) => script === 'han')?.[1] ?? 0;
-  if (kana > 0 && kana + han >= letters * 0.3) return { language: 'ja', script: 'kana' };
-  if (han > 0 && han >= letters * 0.3) return { language: 'zh', script: 'han' };
+  const prose = letters - (source.match(TECHNICAL_LABELS) ?? []).join('').length;
+  if (kana > 0 && kana + han >= prose * 0.3) return { language: 'ja', script: 'kana' };
+  if (han > 0 && han >= prose * 0.3) return { language: 'zh', script: 'han' };
 
   const [script] = counts.reduce((best, entry) => (entry[1] > best[1] ? entry : best));
 

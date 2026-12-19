@@ -260,7 +260,7 @@ The writing system decides most cases outright, and Latin-script languages are t
 
 ### Why a kana character settles Japanese
 
-Kana settles Japanese even when Han characters dominate the count; a text with no kana and at least 30% Han is Chinese.
+Kana settles Japanese even when Han characters dominate the count; a text with no kana and at least 30% Han is Chinese. Acronyms and mixed-case names such as API or OpenAI are left out of that share, because a short Chinese sentence about them has more Latin letters than Han.
 
 ### Why a characteristic letter can outrank stopword counts
 

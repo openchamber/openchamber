@@ -31,6 +31,10 @@
 
 Conversation and read-aloud share a speech-only copy. Expand numbers, dates and technical names after removing code and links so discarded content cannot influence the language choice. Keep raw provider input and the original message intact. The client needs the words before sentence splitting and echo comparison, including for browser voices that never contact the server. When a short selection contains only measurements or names, use the local voice language or the device language as a hint.
 
+### Why Chinese keeps English acronyms in Latin letters
+
+Chinese speakers say API or OpenAI in English, and Chinese voices read Latin letters that way, including Kokoro, which sends them to eSpeak as English. Spelling them with similar-sounding characters makes the voice read unrelated Mandarin words. Only names with an established Chinese word, such as 安卓, are replaced. Japanese and Korean write acronyms in their own script, so those tables stay.
+
 ### Why eligibility is checked at playback
 
 Claims, summarization, voice discovery, and synthesis can finish after the app backgrounds. Checking only when a reply arrives permits a delayed background start on native mobile. Native app lifecycle is needed because document visibility alone is not dependable in every WebView. Background eligibility is restricted only in the native mobile shell so web and desktop users can keep listening while working elsewhere.
