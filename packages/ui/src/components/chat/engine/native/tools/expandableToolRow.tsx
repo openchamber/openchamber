@@ -343,7 +343,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         syncColor(chosenIcon, isError ? ERROR_COLOR : ICON_COLOR);
         (multi ? patchIcon : icon).update(rowTool, presentation, nextContext.islands);
         syncClass(chevronContainer, `absolute inset-0 transition-opacity flex items-center justify-center ${chevronOpacity}`);
-        busy.update(isActive && !isError, cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0', shellTitle && SHELL_DESCRIBED_NAME_CLASS), 300);
+        busy.update(isActive && !isError, cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0', shellTitle && SHELL_DESCRIBED_NAME_CLASS), 300, nextContext.toolRows?.clockPaused);
         syncColor(title, isError ? ERROR_COLOR : DESCRIPTION_COLOR);
         syncAttribute(title, 'title', multi ? undefined : displayName);
         syncText(titleText, displayName);

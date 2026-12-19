@@ -151,6 +151,8 @@ export const useTranscriptList = ({
             };
             engine.setRows(rowsRef.current.rows, rowsRef.current.stickyRowIndices);
         }
+        const renderer = rendererRef.current;
+        renderer?.setSuspended(false);
         engine.connect();
         const disconnectBlur = connectCodeActionBlur(scroller);
         const connected = engine;
@@ -166,6 +168,7 @@ export const useTranscriptList = ({
             scroller.removeEventListener('pointerdown', settleAnchor, { capture: true });
             disconnectBlur();
             hub.setRowHolder(null);
+            renderer?.setSuspended(true);
             engine.disconnect();
             registerList?.(null);
         };

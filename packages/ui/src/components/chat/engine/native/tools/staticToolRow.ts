@@ -157,7 +157,7 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
         const presentation = firstPart?.type === 'tool' ? next.toolRows?.resolvePresentation(firstPart.tool) ?? null : null;
         const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
         icon.update(toolName, presentation, next.islands);
-        busy.update(activities.some(isActivityRunning), `${TOOL_ROW_TITLE_CLASS} inline-flex items-center flex-shrink-0`, 1000);
+        busy.update(activities.some(isActivityRunning), `${TOOL_ROW_TITLE_CLASS} inline-flex items-center flex-shrink-0`, 1000, next.toolRows?.clockPaused);
         syncAttribute(title, 'title', displayName);
         syncText(titleText, displayName);
         const kind = toolName.toLowerCase();

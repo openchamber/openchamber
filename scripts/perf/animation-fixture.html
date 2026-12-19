@@ -162,6 +162,33 @@
   .v-caret-css .caret { animation: steps(1) cm-blink 1.2s infinite; }
   .v-caret-timer.caret-off .caret { opacity: 0; }
 
+  /*
+    A shimmering label as the app draws it (`components/ui/shimmer.ts`): text
+    clipped to a gradient whose offset is written from the shared clock.
+    `shimmer-static` paints the same label with no timer, which separates the
+    paint from the writes. `shimmer-timer` writes at 4 Hz, the clock's regular
+    beat; a `-<hz>` suffix writes that many times a second (the app runs 20),
+    `shimmer-raf` writes on every frame and `shimmer-css` leaves the sweep to a
+    CSS animation. `spinner-timer` steps a spinner at 4 Hz and takes the same
+    suffix, capped near 10 steps a second; `glyph-timer-10` steps the row
+    progress glyph (`components/ui/progress-glyph.tsx`: a dim track path and a lit
+    path whose `d` is rewritten) at the busy mark's 10 Hz; `spinner-shimmer-timer-<hz>`
+    and `glyph-shimmer-timer-<hz>` add the label on the same clock.
+  */
+  .shimmer-label { white-space: nowrap; }
+  .has-shimmer .shimmer-label {
+    background-image: linear-gradient(100deg, #949187 37%, #ebe7dc 50%, #949187 63%);
+    background-repeat: no-repeat;
+    background-size: 300% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .inline-cells .cell { width: auto; display: flex; gap: 6px; align-items: center; }
+  svg.glyph { width: 12px; height: 12px; }
+  @keyframes shimmer-sweep { from { background-position-x: 100%; } to { background-position-x: 0%; } }
+  .v-shimmer-css .shimmer-label { animation: shimmer-sweep 2.5s linear infinite; }
+
   .v-activity-static, .v-activity-collapse { display: block; }
   .v-activity-static .cell, .v-activity-collapse .cell { width: 680px; height: auto; overflow: hidden; }
   .activity-row { height: 18px; display: flex; gap: 12px; }
@@ -172,6 +199,9 @@
 <script>
   const SPINNER = '<svg viewBox="0 0 24 24" fill="none" stroke="#8ab" stroke-width="2">'
     + '<circle cx="12" cy="12" r="9" stroke-opacity=".25"/><path d="M21 12a9 9 0 0 0-9-9"/></svg>';
+  const glyphDot = (index) => 'M' + (index % 2) * 4 + ' ' + (3 - Math.floor(index / 2)) * 3 + 'h2v2h-2z';
+  const GLYPH_LIT = Array.from({ length: 9 }, (_, count) => Array.from({ length: count }, (_, index) => glyphDot(index)).join(''));
+  const GLYPH = '<svg class="glyph" viewBox="-3 0 12 12" fill="#8ab"><path opacity=".25" d="' + GLYPH_LIT[8] + '"/><path class="glyph-lit" d=""/></svg>';
   const params = new URLSearchParams(location.search);
   // Style recalculation cost depends on how much document there is to walk, so
   // a variant that is free on a small page is not proven free in a real one.
@@ -185,6 +215,11 @@
   const usesActivity = variant === 'activity-static' || variant === 'activity-collapse';
   const usesBusyDots = variant.startsWith('busy-dots');
   const usesStatusLogo = variant.startsWith('status-logo-');
+  const usesSpinner = variant.startsWith('spinner-');
+  const usesGlyph = variant.startsWith('glyph-');
+  const usesShimmer = variant.includes('shimmer');
+  grid.classList.toggle('has-shimmer', usesShimmer);
+  grid.classList.toggle('inline-cells', usesSpinner || usesGlyph || usesShimmer);
   for (let index = 0; index < count; index += 1) {
     const cell = document.createElement('div');
     cell.className = 'cell';
@@ -212,6 +247,10 @@
       cell.innerHTML = '<span>Working\u00A0<span class="busy-dots" aria-hidden="true">'
         + [0, 200, 400].map((delay) => '<span style="animation-delay:' + delay + 'ms">.</span>').join('')
         + '</span></span>';
+    }
+    else if (usesSpinner || usesGlyph || usesShimmer) {
+      cell.innerHTML = (usesSpinner ? spinner : '') + (usesGlyph ? GLYPH : '')
+        + (usesShimmer ? '<span class="shimmer-label">Claude Haiku 4.5 is reading a file</span>' : '');
     }
     else if (variant.startsWith('caret-')) cell.innerHTML = '<div class="caret"></div>';
     else if (usesWrapper) cell.innerHTML = '<span class="wrap">' + SPINNER + '</span>';
@@ -247,6 +286,36 @@
 
   if (variant === 'blink-timer') setInterval(() => grid.classList.toggle('dim'), 1000);
   if (variant === 'caret-timer') setInterval(() => grid.classList.toggle('caret-off'), 600);
+
+  // One clock for every indicator, as in the app: the spinner and the label
+  // change on the same beat. `-<hz>` picks the clock's rate (default 4, the
+  // 250 ms beat); the label always sits where the time puts it, so the rate only
+  // changes how often it is written.
+  const SWEEP_MS = 2500;
+  const sweepOffset = () => (100 - ((performance.now() % SWEEP_MS) / SWEEP_MS) * 100) + '%';
+  const labels = grid.querySelectorAll('.shimmer-label');
+  const writeLabels = () => {
+    const offset = sweepOffset();
+    for (const label of labels) label.style.backgroundPositionX = offset;
+  };
+  if (variant === 'shimmer-raf') {
+    const frame = () => { writeLabels(); requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+  }
+  else if ((usesSpinner || usesGlyph || usesShimmer) && variant.includes('timer')) {
+    const hz = Number(/-(\d+)$/.exec(variant)?.[1] ?? 4);
+    // A spinner or glyph steps ten times a second at most, however fast the clock runs.
+    const spinEvery = Math.max(1, Math.round(hz / 10));
+    let tick = 0;
+    setInterval(() => {
+      tick += 1;
+      if (tick % spinEvery === 0) {
+        for (const spin of grid.querySelectorAll('.spin')) spin.style.transform = 'rotate(' + (tick / spinEvery % 4) * 90 + 'deg)';
+        for (const lit of grid.querySelectorAll('.glyph-lit')) lit.setAttribute('d', GLYPH_LIT[tick / spinEvery % GLYPH_LIT.length]);
+      }
+      writeLabels();
+    }, 1000 / hz);
+  }
 
   if (filler > 0) {
     const container = document.createElement('div');

@@ -3,6 +3,7 @@ import React from 'react';
 import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { ShimmerText } from '@/components/ui/shimmer-text';
 import { useI18n } from '@/lib/i18n';
 import { useAgentStatusLabel } from '@/hooks/useAgentStatusLabel';
 import { useAssistantStatus } from '@/hooks/useAssistantStatus';
@@ -10,6 +11,8 @@ import { useBackgroundSessionWork } from '@/hooks/useBackgroundSessionWork';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { BackgroundWorkButton } from './BackgroundWorkButton';
+import { WorkingPillTimer } from './WorkingPillTimer';
+import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
 import { registerFloatingPanelClearanceReader } from '@/components/chat/composer/state/composerInsetReaders';
 
 const ScrollAction: React.FC<{ onClick: () => void; children?: React.ReactNode }> = ({ onClick, children }) => {
@@ -36,6 +39,7 @@ const ScrollAction: React.FC<{ onClick: () => void; children?: React.ReactNode }
 
 const WorkingPillBody: React.FC<{ onClick: () => void }> = ({ onClick }) => {
     const { activeModel, working } = useAssistantStatus();
+    const { sessionId } = useChatSessionSelection();
     const providers = useConfigStore((state) => state.providers);
     const backgroundWork = useBackgroundSessionWork();
 
@@ -51,8 +55,11 @@ const WorkingPillBody: React.FC<{ onClick: () => void }> = ({ onClick }) => {
     return (
         <>
             <ScrollAction onClick={onClick}>
-                <span className={cn('-ms-px min-w-0 truncate text-[0.8125rem] leading-5 text-muted-foreground', working.canBackground ? 'pe-1' : 'pe-2')}>
-                    {label}
+                <span className={cn('-ms-px flex min-w-0 items-center gap-2', working.canBackground ? 'pe-1' : 'pe-2')}>
+                    <ShimmerText className="min-w-0 truncate text-[0.8125rem] leading-5 text-muted-foreground">
+                        {label}
+                    </ShimmerText>
+                    <WorkingPillTimer sessionId={sessionId} />
                 </span>
             </ScrollAction>
             {working.canBackground ? <BackgroundWorkButton onClick={backgroundWork} className="me-0.5 h-6 w-6" /> : null}

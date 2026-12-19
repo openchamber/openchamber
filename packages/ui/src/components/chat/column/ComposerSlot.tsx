@@ -29,6 +29,7 @@ import { useNodeMark } from '@/lib/locations/nodes-store';
 import { usePromptSession } from './useColumnPromptReadOnly';
 import { DictationStatusControls } from '@/components/dictation/DictationStatusControls';
 import { buttonVariants } from '@/components/ui/button-variants';
+import { PauseClock } from '@/components/ui/pause-clock';
 import { ComposerPromptReadOnlyContext, ComposerRecordingSlotContext, useSlotComposerRecording, useSlotHasComposerRecording } from '@/lib/dictation/composerRecording';
 
 const ComposerRiders: React.FC<{
@@ -60,7 +61,9 @@ const ComposerRiders: React.FC<{
                         userOwnsScroll ? 'pointer-events-none' : 'pointer-events-auto',
                     )}
                 >
-                    <StatusRowContainer />
+                    <PauseClock paused={userOwnsScroll}>
+                        <StatusRowContainer />
+                    </PauseClock>
                 </div>
             </div>
         </div>
@@ -151,6 +154,7 @@ export const ComposerSlot: React.FC<{
     spaceArchiveName: string | null;
     sessionStatusType: string;
     active: boolean;
+    onScreen: boolean;
     scrollToBottomOnSend: () => void;
 }> = ({
     attachComposerSlot,
@@ -174,6 +178,7 @@ export const ComposerSlot: React.FC<{
     spaceArchiveName,
     sessionStatusType,
     active,
+    onScreen,
     scrollToBottomOnSend,
 }) => {
     const recordingSlot = React.useId();
@@ -200,13 +205,15 @@ export const ComposerSlot: React.FC<{
             )}
         >
             {showRiders && (
-                <ComposerRiders
-                    showScrollToBottom={showScrollToBottom}
-                    sessionIsWorking={sessionIsWorking}
-                    onResumeToLatest={onResumeToLatest}
-                    userOwnsScroll={userOwnsScroll}
-                    onStatusOverlayNode={onStatusOverlayNode}
-                />
+                <PauseClock paused={!onScreen}>
+                    <ComposerRiders
+                        showScrollToBottom={showScrollToBottom}
+                        sessionIsWorking={sessionIsWorking}
+                        onResumeToLatest={onResumeToLatest}
+                        userOwnsScroll={userOwnsScroll}
+                        onStatusOverlayNode={onStatusOverlayNode}
+                    />
+                </PauseClock>
             )}
             {active && !pinned ? <ConnectionNoticeHost /> : null}
             {background?.target.sessionId && (

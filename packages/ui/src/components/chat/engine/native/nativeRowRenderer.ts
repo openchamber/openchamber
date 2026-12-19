@@ -10,15 +10,18 @@ type Built = { row: RenderRow; view: RowView };
 export class NativeRowRenderer implements RowRenderer {
     private readonly built = new Map<string, Built>();
     private unsubscribeTail: (() => void) | null = null;
+    private suspended = false;
+    private context: NativeContext;
 
-    constructor(private readonly hub: IslandHub, private env: TimelineRowContextValue, private context: NativeContext) {
+    constructor(private readonly hub: IslandHub, private env: TimelineRowContextValue, private source: NativeContext) {
+        this.context = source;
         this.subscribeTail();
     }
 
     setEnvironment(env: TimelineRowContextValue, context: NativeContext): void {
-        if (env === this.env && context === this.context) return;
+        if (env === this.env && context === this.source) return;
         const previousEnv = this.env;
-        const contextSame = context === this.context;
+        const contextSame = context === this.source;
         const tailChanged = env.liveTail !== previousEnv.liveTail;
         const onlyTailFieldsChanged = contextSame
             && !tailChanged
@@ -29,18 +32,27 @@ export class NativeRowRenderer implements RowRenderer {
             && env.onUserAnimationConsumed === previousEnv.onUserAnimationConsumed
             && env.reviewTransferDirection === previousEnv.reviewTransferDirection;
         this.env = env;
-        this.context = context;
+        this.source = context;
+        this.context = this.effectiveContext();
         if (tailChanged) this.subscribeTail();
         if (onlyTailFieldsChanged) {
             const prevTail = previousEnv.streamingTailKey;
             const nextTail = env.streamingTailKey;
             for (const { row, view } of this.built.values()) {
                 const key = row.entry.key;
-                if (key === prevTail || key === nextTail) view.update(row, env, context);
+                if (key === prevTail || key === nextTail) view.update(row, env, this.context);
             }
         } else {
-            for (const { row, view } of this.built.values()) view.update(row, env, context);
+            for (const { row, view } of this.built.values()) view.update(row, env, this.context);
         }
+        this.hub.commit();
+    }
+
+    setSuspended(suspended: boolean): void {
+        if (suspended === this.suspended) return;
+        this.suspended = suspended;
+        this.context = this.effectiveContext();
+        for (const { row, view } of this.built.values()) view.update(row, this.env, this.context);
         this.hub.commit();
     }
 
@@ -72,6 +84,11 @@ export class NativeRowRenderer implements RowRenderer {
         for (const { view } of this.built.values()) view.dispose();
         this.built.clear();
         this.hub.commit();
+    }
+
+    private effectiveContext(): NativeContext {
+        const { toolRows } = this.source;
+        return this.suspended && toolRows ? { ...this.source, toolRows: { ...toolRows, clockPaused: true } } : this.source;
     }
 
     private subscribeTail(): void {

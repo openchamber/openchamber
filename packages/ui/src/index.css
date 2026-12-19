@@ -2680,6 +2680,26 @@ diffs-container {
   }
 }
 
+/* A label that shimmers while its session works. The highlight is a static
+   gradient three label widths wide; components/ui/shimmer.ts slides it with
+   background-position-x on the shared clock, so this rule has no animation.
+   The clock plays regardless of reduced motion, as the running spinner does. */
+[data-oc-shimmer] {
+  background-image: linear-gradient(100deg, var(--tools-description) 37%, var(--tools-title) 50%, var(--tools-description) 63%);
+  background-repeat: no-repeat;
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+@media (forced-colors: active) {
+  [data-oc-shimmer] {
+    background: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
 .oc-sh-cmd { color: color-mix(in oklab, var(--syntax-function) 40%, var(--tools-title)); }
 .oc-sh-kw { color: color-mix(in oklab, var(--syntax-keyword) 40%, var(--tools-title)); }
 .oc-sh-str { color: color-mix(in oklab, var(--syntax-string) 38%, var(--tools-title)); }
