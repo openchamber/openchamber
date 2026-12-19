@@ -1018,7 +1018,7 @@ export const registerGuestRoutes = (app: Application, {
         return res.status(404).json({ error: 'not-found' });
       }
       res.setHeader('Cache-Control', 'no-store');
-      res.json(frameGrants.mint(guest.id));
+      res.json(frameGrants.mintFrame(guest.id, req.query.inline === '1'));
     } catch (error) {
       console.error('Failed to grant extension frame:', error);
       res.status(500).json({ error: 'Failed to grant extension frame' });

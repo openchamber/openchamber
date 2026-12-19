@@ -22,13 +22,19 @@ export const createGuestFrameGrants = ({ now = () => Date.now(), randomGrant = (
     }
   };
 
+  const mint = (guestId: string) => {
+    prune();
+    const grant = randomGrant();
+    const expiresAt = now() + FRAME_GRANT_IDLE_TTL_MS;
+    grants.set(grant, { guestId, expiresAt });
+    return { grant, expiresAt };
+  };
+
   return {
-    mint: (guestId: string) => {
-      prune();
-      const grant = randomGrant();
-      const expiresAt = now() + FRAME_GRANT_IDLE_TTL_MS;
-      grants.set(grant, { guestId, expiresAt });
-      return { grant, expiresAt };
+    mint,
+    mintFrame: (guestId: string, acceptsInline: boolean) => {
+      if (acceptsInline && process.env.OPENCHAMBER_GUEST_FRAME_INLINE === '1') return { inline: true as const };
+      return mint(guestId);
     },
     use: (grant: string) => {
       if (!FRAME_GRANT_PATTERN.test(grant)) return null;
