@@ -182,9 +182,9 @@ function TokenFiguresCard(props: { title: string; figures: TokenFigures | null; 
   return (
     <View testID={props.testID} class={cx("mb-5 px-4 py-3.5", CARD)}>
       <Text class={cx("mb-2.5 text-muted-foreground", MICRO)}>{props.title}</Text>
-      <View class="flex-row flex-wrap gap-y-2.5">
+      <View class="grid grid-cols-3 gap-x-4 gap-y-2.5">
         {items().map((item) => (
-          <View class="w-1/3 pe-4">
+          <View>
             <Text class={cx("text-muted-foreground", MICRO)}>{item.label}</Text>
             <Text class={cx("mt-0.5 tabular-nums text-foreground", UI_LABEL)}>
               {item.value === null ? "—" : item.percent ? `${item.value.toFixed(1)}%` : formatNumber(item.value)}
