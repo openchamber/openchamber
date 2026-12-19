@@ -146,12 +146,22 @@ class Place:
             sys.exit(1)
         return time.time() - started
 
-    def close(self):
+    def stop(self):
         stop_unit(f"{self.unit}_command")
         stop_unit(f"{self.unit}-pages")
         stop_unit(self.unit)
         wait_for(lambda: not self.holder(), "The end of the mounted checkout", 20)
+
+    def close(self):
+        self.stop()
         subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(self.folder)], check=True)
+
+    def archive(self, saved):
+        self.stop()
+        saved.mkdir(parents=True, exist_ok=True)
+        key = f"{self.read()['tip'][:10]}-{time.time_ns()}"
+        self.folder.rename(saved / key)
+        print(f"Kept the whole previous place. Read it with loop inspect {key} 'COMMAND'")
 
 
 def rust_of(place):
@@ -168,10 +178,14 @@ def open_place(name, tip=None):
     place = Place(WORK / name, name)
     tip = tip or current_tip()
     if place.state.exists() and (place.read()["tip"] != tip or place.read().get("copying")):
-        place.close()
+        why = "An interrupted transfer" if place.read().get("copying") else f"Base changed from {place.read()['tip'][:10]} to {tip[:10]}"
+        sys.exit(f"{why}. Kept {place.folder} intact. Use loop inspect 'COMMAND' to read your outputs, then loop update to archive this place and follow the new base.")
     if not place.state.exists():
-        place.folder.mkdir(parents=True)
-        place.save(tip=tip, tree=json.loads((TIPS / tip / "tip.json").read_text())["tree"])
+        tree = json.loads((TIPS / tip / "tip.json").read_text())["tree"]
+        place.folder.mkdir(parents=True, exist_ok=True)
+        if any(place.folder.iterdir()):
+            sys.exit(f"Missing checkout metadata. Kept the existing files in {place.folder}.")
+        place.save(tip=tip, tree=tree)
     place.mount()
     return place
 
@@ -184,6 +198,8 @@ def take(place):
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tar:
         tar.extractall(incoming, filter="tar")
     request = json.loads((incoming / "request.json").read_text())
+    if not (incoming / "complete").is_file() or (incoming / "complete").read_text() != request["after"]:
+        sys.exit("Incomplete transfer. The checkout has not changed. Retry with the current loop client.")
     if place.read()["tree"] != request["before"] or request.get("tip") != place.read()["tip"]:
         sys.exit(MOVED)
     reference = request.get("reference")
@@ -198,6 +214,15 @@ def take(place):
         prepare(place)
         return
     (incoming / "gone").write_text("".join(f"{path}\0" for path in request["gone"]))
+    changed = [str(path.relative_to(incoming / "files")) for path in (incoming / "files").rglob("*") if path.is_file() or path.is_symlink()] + request["gone"]
+    if place.read().get("shell"):
+        upper = place.folder / "files/repo"
+        previous = [path for path in changed if (upper / path).exists() or (upper / path).is_symlink()]
+        if previous:
+            backup = place.folder / f"before-transfer-{time.time_ns()}.tar"
+            subprocess.run(["tar", "cf", str(backup), "-C", str(upper), "--null", "-T", "-"],
+                           input=b"".join(os.fsencode(path) + b"\0" for path in previous), check=True)
+            print(f"Saved worker files before replacing them: {backup}", file=sys.stderr)
     # New times, so that Cargo and the type checker see each change.
     copy = f"""set -e
 xargs -0r rm -f -- < {incoming}/gone
@@ -207,7 +232,6 @@ if [ -d {incoming}/files ]; then
 fi"""
     place.save(copying=True)
     place.quiet("take", copy)
-    changed = [str(path.relative_to(incoming / "files")) for path in (incoming / "files").rglob("*") if path.is_file()] + request["gone"]
     place.save(tree=request["after"], copying=False, unprepared=[*place.read().get("unprepared", []), *changed])
     prepare(place)
 
@@ -336,7 +360,11 @@ def start_pages(place):
     build.write(place.folder / "ports.json", json.dumps(ports))
     tip_site = TIPS / place.read()["tip"] / "site"
     log = place.folder / "pages.log"
-    log.unlink(missing_ok=True)
+    if log.exists():
+        log.rename(place.folder / f"pages-{time.time_ns()}.log")
+    project = place.folder / "files/repo/tmp/ui-shots/project"
+    if project.is_dir():
+        place.quiet("save-project", f"tar cf {place.folder}/project-{time.time_ns()}.tar -C tmp/ui-shots project")
     (place.folder / "used-server").unlink(missing_ok=True)
     unit(f"{place.unit}-pages", "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
          *place.inside("node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "sites": {
@@ -468,8 +496,8 @@ def sweep():
             if not free or not state.exists():
                 continue
             used = place.folder / "used"
-            if used.exists() and time.time() - used.stat().st_mtime > IDLE and not place.holder():
-                place.close()
+            if used.exists() and time.time() - used.stat().st_mtime > IDLE:
+                place.stop()
     with build.locked(ROOT / "publish.lock"):
         if (TIPS / "current").exists():
             prune_tips(current_tip())
@@ -486,7 +514,7 @@ def sweep():
 
 def prune_tips(commit):
     used = set()
-    for state in WORK.glob("*/state.json"):
+    for state in [*WORK.glob("*/state.json"), *ROOT.glob("saved/*/*/state.json")]:
         with contextlib.suppress(FileNotFoundError):
             used.add(json.loads(state.read_text())["tip"])
     for old in TIPS.iterdir():
@@ -536,26 +564,58 @@ def main():
             finally:
                 place.close()
     name, verb, rest = arguments[0], arguments[1], arguments[2:]
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}|(?:before|bisect|replay)_[a-f0-9]{32}", name) or name in ("tip", "seal"):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}|(?:before|bisect|replay|pair)_[a-f0-9]{32}", name) or name in ("tip", "seal"):
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")
     WORK.mkdir(parents=True, exist_ok=True)
-    if verb not in ("close", "pictures") and shutil.disk_usage(ROOT).free < 45 * 2**30:
+    if verb not in ("close", "pictures", "inspect", "saved", "advance") and shutil.disk_usage(ROOT).free < 45 * 2**30:
         sweep()
         if shutil.disk_usage(ROOT).free < 45 * 2**30:
             sys.exit("Under 45 GiB free after sweeping. Close unused loop copies.")
     with build.locked(WORK / f".{name}.lock"):
         place = Place(WORK / name, name)
+        saved = ROOT / "saved" / name
+        if verb == "saved":
+            for state in sorted(saved.glob("*/state.json")):
+                print(state.parent.name, state.parent)
+            return 0
+        if verb == "inspect":
+            if len(rest) == 2:
+                if not re.fullmatch(r"[0-9a-f]{10}-[0-9]+", rest[0]):
+                    sys.exit("Choose an id from loop saved")
+                place = Place(saved / rest[0], f"saved_{name}")
+            if not place.state.exists():
+                sys.exit("No such place")
+            place.mount()
+            try:
+                place.save(shown=None, shell=True)
+                return place.run(rest[-1])
+            finally:
+                if len(rest) == 2:
+                    place.stop()
+        if verb == "advance":
+            with build.locked(ROOT / "publish.lock"):
+                if rest not in ([current_tip()], [current_tip(), "--archive"]):
+                    sys.exit("The new base is still being prepared. Your files are intact. Repeat loop update after sealing.")
+                if place.state.exists() and (place.read()["tip"] != current_tip() or place.read().get("copying") or "--archive" in rest):
+                    place.archive(saved)
+            return 0
+        if verb == "preserve" and name.startswith("pair_") and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}", rest[0]):
+            with build.locked(ROOT / "publish.lock"):
+                place.archive(ROOT / "saved" / rest[0])
+            return 0
         if verb == "close":
             if place.folder.exists():
                 place.close()
             return 0
         if verb == "pictures":
-            subprocess.run(["tar", "c", "-C", str(place.folder / "out" / rest[0]), ".", "-C", str(place.folder), "scenario"], check=True)
+            build.write(place.folder / "complete", place.read()["tree"])
+            subprocess.run(["tar", "c", "-C", str(place.folder / "out" / rest[0]), ".", "-C", str(place.folder), "scenario", "complete"], check=True)
             return 0
-        if verb in ("pair", "reference") and place.state.exists() and place.read().get("shell"):
-            place.close()
         with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
             place = open_place(name)
+        if verb in ("pair", "reference") and place.read().get("shell"):
+            print("Preserving shell work. Comparing in a separate place.", file=sys.stderr)
+            return 94
         if verb == "start":
             print(json.dumps({"tree": place.read()["tree"], "tip": place.read()["tip"]}))
             return 0

@@ -9,14 +9,16 @@ Use the Mac client for every change, including TypeScript, Rust and engine patch
 cd ~/.openchamber-nsh/land/copies/my-topic
 ```
 
-Choose your own short name. Run each command from the printed folder. In a new shell, `cd` there again. If you already have a copy, run `~/.openchamber-nsh/loop update` there. It keeps the edits unstaged and saves a backup. Overlapping edits stop the update before any files change.
+Choose your own short name. Run each command from the printed folder. In a new shell, `cd` there again. If you already have a copy, run `~/.openchamber-nsh/loop update` there. It keeps local edits unstaged and saves a backup. Overlapping edits stop the update before any files change.
+
+When the worker base changes, your next command stops before touching your copy. Read any worker-only results with `~/.openchamber-nsh/loop inspect 'COMMAND'`. Run `~/.openchamber-nsh/loop update` to keep that entire worker folder in an archive and resume from the new base with your local edits. Use `~/.openchamber-nsh/loop saved` and `~/.openchamber-nsh/loop inspect ID 'COMMAND'` to return to the old results.
 
 ## Reproduce, edit and prove
 
 Run the relevant test and scenario before editing. Pick the actual files for your change. This example checks prompt history:
 
 ```sh
-~/.openchamber-nsh/loop test tests/composer/prompt-history.test.ts
+~/.openchamber-nsh/loop test tests/app/prompt-history-record.test.ts
 ~/.openchamber-nsh/loop pair tools/nsh-lab/loop/scenarios/composer.mjs --only recall
 ```
 
@@ -36,4 +38,4 @@ Only when asked, after review and a completed React and NSH pair on the final fi
 
 The queue checks, builds, opens the app in Chrome and pushes to `port/nsh`. A failed check leaves your edits in place. After any edit, repeat the affected checks and the pair. Use `--accept-diff "reason"` only for a verified, expected difference. A closed queue means keep the copy and send the owner its name and evidence.
 
-Always finish with `~/.openchamber-nsh/loop close` from the copy. This keeps your local edits, pins and pictures. Drop a clean copy with `~/.openchamber-nsh/land/land drop my-topic` from outside it after landing.
+When you no longer need the current worker folder, `~/.openchamber-nsh/loop close` deletes it, including any worker-only files. Local edits, pins, pictures and archived folders survive. Use `~/.openchamber-nsh/loop update --archive` before closing to save the current folder too. Drop a clean copy with `~/.openchamber-nsh/land/land drop my-topic` from outside it after landing.

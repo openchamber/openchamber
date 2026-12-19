@@ -51,7 +51,7 @@ def edit(i):
         data = io.BytesIO()
         request = dict(before=state["tree"], after=name, gone=[], changes=[source], tip=state["tip"])
         with tarfile.open(fileobj=data, mode="w") as tar:
-            for path, value in [("request.json", json.dumps(request).encode()), ("files/" + source, content)]:
+            for path, value in [("request.json", json.dumps(request).encode()), ("files/" + source, content), ("complete", name.encode())]:
                 info = tarfile.TarInfo(path)
                 info.size = len(value)
                 tar.addfile(info, io.BytesIO(value))

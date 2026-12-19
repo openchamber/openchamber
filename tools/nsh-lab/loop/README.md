@@ -11,9 +11,14 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop pair SCENARIO` | React and NSH do the same, and move the same | 16 s for a look, 60 s for six recorded movements |
 | `loop view` | opens your pages on this Mac until Ctrl+C | |
 | `loop sh 'COMMAND'` | anything else in your checkout on the worker | |
+| `loop inspect 'COMMAND'` | run in the current worker checkout without syncing, even when its base has moved | |
+| `loop saved` | list worker folders preserved during updates | |
+| `loop inspect ID 'COMMAND'` | run inside a preserved checkout; `$LOOP_WORK` points to that folder | |
 | `loop close` | stops your pages and deletes your place | |
 
-Use `loop update` when other changes land. It moves edits to the tip in place. A conflict leaves the copy alone. `loop pin old` saves a snapshot, including untracked files. `loop pair SCENARIO --before old` compares React, that snapshot and your current version. A commit or `HEAD` works too. `loop bisect GOOD BAD SCENARIO` checks both endpoints then searches the first-parent history for the first difference from React. Use a single stable observation that changes once. A scenario exception stops the search. Historical versions run against the current fixture and React build.
+Use `loop update` when other changes land. It moves local edits to the tip in place. A conflict leaves the copy alone. The previous worker folder stays available under `loop saved`. Worker-only edits stay there. Copy them back to the Mac if they belong in the change. `loop update --archive` keeps the current worker folder even if the tip has not moved. Idle cleanup stops processes and keeps the files. After `loop sh`, `pair` uses a separate checkout to prove the exact files on your Mac.
+
+`loop pin old` saves a snapshot, including untracked files. `loop pair SCENARIO --before old` compares React, that snapshot and your current version. A commit or `HEAD` works too. `loop bisect GOOD BAD SCENARIO` checks both endpoints then searches the first-parent history for the first difference from React. Use a single stable observation that changes once. A scenario exception stops the search. Historical versions run against the current fixture and React build.
 
 The worker compiles Rust, NSH engine patches and opencode-kit changes in separate overlays on the same incremental Cargo cache. `loop types` refreshes declarations. `loop show` builds the changed web runtime. To exercise a Rust unit directly, use `loop sh 'cd packages/nsh && ./scripts/nsh check && cargo test --manifest-path .nsh/rust/Cargo.toml -p openchamber-native --lib FILTER'`.
 
