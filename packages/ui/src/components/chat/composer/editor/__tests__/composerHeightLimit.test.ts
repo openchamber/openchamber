@@ -92,10 +92,10 @@ describe('getComposerHeightLimit', () => {
 });
 
 describe('getPinnedComposerHeightLimit', () => {
-    test('keeps one line when the rows around the editor take all the room', () => {
+    test('keeps room for the whole caret and its reveal margin when the rows around the editor take all the room', () => {
         expect(getPinnedComposerHeightLimit(360, 200, 24)).toBe(200);
-        expect(getPinnedComposerHeightLimit(360, 11, 24)).toBe(24);
-        expect(getPinnedComposerHeightLimit(360, -45, 24)).toBe(24);
+        expect(getPinnedComposerHeightLimit(360, 11, 24)).toBe(33);
+        expect(getPinnedComposerHeightLimit(360, -45, 24)).toBe(33);
         expect(getPinnedComposerHeightLimit(360, 500, 24)).toBe(360);
     });
 });

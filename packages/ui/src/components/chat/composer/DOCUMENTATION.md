@@ -2755,8 +2755,10 @@ form on an Android browser, it also owns the form's height:
   the footer and the rest of the form leave, and scrolls when its content is
   taller. The footer stays outside it, so Send never scrolls away.
 - The editor gets the room the other rows leave (`setHeightBound`), never less
-  than one line. When the bounds change, `revealCaret` scrolls the caret back
-  into view, after IME composition ends.
+  than the caret needs: one line at `CARET_HEIGHT_SCALE`, the height the theme
+  draws the caret at, plus the 5 px margin CodeMirror keeps when it reveals it.
+  A window of exactly one line cuts the caret. When the bounds change,
+  `revealCaret` scrolls the caret back into view, after IME composition ends.
 - The form's bottom stays on the keyboard even when the viewport is shorter
   than the footer; then its top leaves the screen.
 

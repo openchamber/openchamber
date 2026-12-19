@@ -20,8 +20,12 @@ export function getComposerHeightLimit(options: ComposerHeightLimitOptions): num
     return limit;
 }
 
+export const CARET_HEIGHT_SCALE = 1.15;
+const CARET_REVEAL_MARGIN_PX = 5;
+
 export function getPinnedComposerHeightLimit(maxLinesHeight: number, available: number, lineHeight: number): number {
-    return Math.min(maxLinesHeight, Math.max(available, lineHeight));
+    const caretRoom = Math.ceil(lineHeight * CARET_HEIGHT_SCALE) + CARET_REVEAL_MARGIN_PX;
+    return Math.min(maxLinesHeight, Math.max(available, caretRoom));
 }
 
 interface PinnedVisibleHeightOptions {
