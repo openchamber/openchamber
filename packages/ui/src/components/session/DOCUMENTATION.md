@@ -168,3 +168,9 @@ cmdk renders every row it navigates and a project can hold thousands of sessions
 Pins ordered by creation can fill every switcher slot and hide recent conversations.
 Opening shows the cached recency list and refreshes authoritative records; Mini Chat
 reads only the newest page because it keeps no complete session list.
+
+### Why waiting marks are bare glyphs from one component
+
+`SessionPendingMarks` draws what waits on the user: a permission shield, a question mark, or both, in that order. Both are bare marks at the row-mark size, so a question reads as the peer of the permission it ranks below, as `SessionActivityIndicator` is the same kind of mark; both take the warning colour, as the permission card does. Each mark's label is its native title. Sidebar rows keep their clickable badges (`PendingRequestBadges` with `onOpen`), which colour each glyph the same way.
+
+A switcher row counts the waiting requests of its own session and of every descendant without a row of its own: `collectSwitcherChildren` keeps every child in the node, workflow agents included, and `listedChildren` decides which of them get rows. Workflow agents never get one; subagents keep theirs whatever the sidebar's subagent setting says, as the switcher listed them before. A folded switcher row and the phone's recent list (parents only) stand for their whole subtree the way a collapsed sidebar row does, and a waiting request replaces the running mark, as on the sidebar and mobile rows.

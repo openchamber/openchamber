@@ -26,6 +26,8 @@ type GlobalBlockingRequestsState = {
   bySession: ReadonlyMap<string, PendingBlockingRequests>;
 };
 
+export type BlockingRequestKinds = { hasPermission: boolean; hasForm: boolean };
+
 const EMPTY: readonly never[] = [];
 type WaitingPageEvent = Extract<SyncEvent, { type: 'openchamber.page-waiting' | 'openchamber.page-settled' | 'session.deleted' }>;
 const settledRequests = new Set<string>();
