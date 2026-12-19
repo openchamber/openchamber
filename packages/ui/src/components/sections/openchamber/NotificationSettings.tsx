@@ -89,6 +89,8 @@ export const NotificationSettings: React.FC = () => {
   const setNotifyOnPullRequests = useUIStore(state => state.setNotifyOnPullRequests);
   const notifyOnError = useUIStore(state => state.notifyOnError);
   const setNotifyOnError = useUIStore(state => state.setNotifyOnError);
+  const notifyOnSubagentErrors = useUIStore(state => state.notifyOnSubagentErrors);
+  const setNotifyOnSubagentErrors = useUIStore(state => state.setNotifyOnSubagentErrors);
   const notifyOnQuestion = useUIStore(state => state.notifyOnQuestion);
   const setNotifyOnQuestion = useUIStore(state => state.setNotifyOnQuestion);
   const notificationTemplates = useUIStore(state => state.notificationTemplates);
@@ -177,6 +179,7 @@ export const NotificationSettings: React.FC = () => {
   const pushLocalOnlyHintKey = pushDeliveryLocalOnlyHintKey(pushLocalOnly);
 
   const canShowNotifications = isDesktop || isVSCode || (isNativeApp && !localOnlyDevice) || (isBrowser && typeof Notification !== 'undefined' && Notification.permission === 'granted');
+  const popupsOn = nativeNotificationsEnabled && canShowNotifications;
 
   const updateTemplate = (
     event: NotificationTemplateEvent,
@@ -507,7 +510,7 @@ export const NotificationSettings: React.FC = () => {
               }
               ariaLabel={t('settings.notifications.page.delivery.enableAria')}
               labelAccessory={(nativeNotificationsEnabled && canShowNotifications) || localOnlyDevice ? undefined : (
-                <SettingsNewBadge items={['notifications.events', ...(isVSCode ? [] : ['notifications.pullRequests', 'notifications.workDone', 'notifications.waitingOnYou'])]} />
+                <SettingsNewBadge items={isVSCode ? ['notifications.events', 'notifications.subagentErrors'] : ['notifications.pullRequests', 'notifications.workDone', 'notifications.waitingOnYou']} />
               )}
             />
 
@@ -561,19 +564,21 @@ export const NotificationSettings: React.FC = () => {
           )}
         </SettingsSection>
 
-        {nativeNotificationsEnabled && canShowNotifications && (
+        {(popupsOn || !isVSCode) && (
           <SettingsSection
             settingsItem="notifications.events"
             title={t('settings.notifications.page.events.title')}
           >
             <div className={SETTINGS_OPTION_STACK_CLASS}>
-              <SettingsCheckboxRow
-                checked={notifyOnCompletion}
-                onChange={setNotifyOnCompletion}
-                label={t('settings.notifications.page.events.completionLabel')}
-                ariaLabel={t('settings.notifications.page.events.completionAria')}
-              />
-              {!isVSCode && (
+              {popupsOn && (
+                <SettingsCheckboxRow
+                  checked={notifyOnCompletion}
+                  onChange={setNotifyOnCompletion}
+                  label={t('settings.notifications.page.events.completionLabel')}
+                  ariaLabel={t('settings.notifications.page.events.completionAria')}
+                />
+              )}
+              {popupsOn && !isVSCode && (
                 <>
                   <SettingsCheckboxRow
                     settingsItem="notifications.workDone"
@@ -593,7 +598,7 @@ export const NotificationSettings: React.FC = () => {
                   />
                 </>
               )}
-              {!isVSCode && (
+              {popupsOn && !isVSCode && (
                 <SettingsCheckboxRow
                   settingsItem="notifications.pullRequests"
                   checked={notifyOnPullRequests}
@@ -603,12 +608,14 @@ export const NotificationSettings: React.FC = () => {
                 />
               )}
 
-              <SettingsCheckboxRow
-                checked={notifyOnSubtasks}
-                onChange={setNotifyOnSubtasks}
-                label={t('settings.notifications.page.events.subtaskLabel')}
-                ariaLabel={t('settings.notifications.page.events.subtaskAria')}
-              />
+              {popupsOn && (
+                <SettingsCheckboxRow
+                  checked={notifyOnSubtasks}
+                  onChange={setNotifyOnSubtasks}
+                  label={t('settings.notifications.page.events.subtaskLabel')}
+                  ariaLabel={t('settings.notifications.page.events.subtaskAria')}
+                />
+              )}
 
               <SettingsCheckboxRow
                 checked={notifyOnError}
@@ -618,11 +625,23 @@ export const NotificationSettings: React.FC = () => {
               />
 
               <SettingsCheckboxRow
-                checked={notifyOnQuestion}
-                onChange={setNotifyOnQuestion}
-                label={t('settings.notifications.page.events.questionLabel')}
-                ariaLabel={t('settings.notifications.page.events.questionAria')}
+                settingsItem="notifications.subagentErrors"
+                className="ps-6"
+                checked={notifyOnSubagentErrors}
+                disabled={!notifyOnError}
+                onChange={setNotifyOnSubagentErrors}
+                label={t('settings.notifications.page.events.subagentErrorsLabel')}
+                ariaLabel={t('settings.notifications.page.events.subagentErrorsAria')}
               />
+
+              {popupsOn && (
+                <SettingsCheckboxRow
+                  checked={notifyOnQuestion}
+                  onChange={setNotifyOnQuestion}
+                  label={t('settings.notifications.page.events.questionLabel')}
+                  ariaLabel={t('settings.notifications.page.events.questionAria')}
+                />
+              )}
             </div>
           </SettingsSection>
         )}

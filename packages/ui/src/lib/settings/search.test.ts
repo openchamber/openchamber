@@ -1,10 +1,12 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { I18nKey, I18nParams } from '@/lib/i18n/store';
 import { acmeTrackerDescriptor, linearLikeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import { acmeDescriptor, githubLikeDescriptor, gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { buildSettingsSearchResults, SETTINGS_ANCHOR_PAGES } from './search';
+import { findSettingsSearchAnchor } from './search-notifications';
 import type { SettingsRuntimeContext } from './metadata';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { dict as ukDict } from '@/lib/i18n/messages/uk';
@@ -38,6 +40,31 @@ describe('settings search', () => {
     ] as const) {
       const results = buildSettingsSearchResults({ query: 'desktop idle', runtimeCtx: context, t, getPageTitle: (page) => page });
       expect(results.some((result) => result.id === 'notifications.desktop-active' && result.page === 'notifications')).toBe(expected);
+    }
+  });
+
+  test('finds subagent error notifications on every Settings surface', () => {
+    for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isVSCode: true, isWeb: false }, { ...runtimeCtx, isMobile: true }]) {
+      const results = buildSettingsSearchResults({ query: 'subagent errors', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.find((result) => result.id === 'notifications.subagentErrors')?.page).toBe('notifications');
+    }
+  });
+
+  test('a subagent errors result highlights its row, or Notification delivery while the row is hidden', () => {
+    const dom = new Window();
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: dom.document });
+    try {
+      const container = document.createElement('div');
+      container.innerHTML = '<div data-settings-item="notifications.delivery"></div><div data-settings-item="notifications.subagentErrors"></div>';
+      const highlighted = () => findSettingsSearchAnchor(container, 'notifications.subagentErrors')?.dataset.settingsItem;
+      expect(highlighted()).toBe('notifications.subagentErrors');
+      container.lastElementChild?.remove();
+      expect(highlighted()).toBe('notifications.delivery');
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'document', original);
+      else Reflect.deleteProperty(globalThis, 'document');
+      dom.close();
     }
   });
 

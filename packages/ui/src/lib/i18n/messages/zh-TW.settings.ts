@@ -2174,6 +2174,8 @@ export const settingsDict = {
   'settings.notifications.page.events.subtaskLabel': 'Subagent 完成',
   'settings.notifications.page.events.errorAria': 'Agent 錯誤',
   'settings.notifications.page.events.errorLabel': 'Agent 錯誤',
+  'settings.notifications.page.events.subagentErrorsAria': 'Subagent 錯誤',
+  'settings.notifications.page.events.subagentErrorsLabel': 'Subagent 錯誤',
   'settings.notifications.page.events.questionAria': 'Agent 提問',
   'settings.notifications.page.events.questionLabel': 'Agent 提問',
   'settings.notifications.page.template.title': '通知模板',

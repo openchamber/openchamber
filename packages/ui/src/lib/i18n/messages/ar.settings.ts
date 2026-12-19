@@ -2328,6 +2328,8 @@ export const settingsDict = {
   'settings.notifications.page.events.subtaskLabel': 'اكتمال الوكيل الفرعي',
   'settings.notifications.page.events.errorAria': 'أخطاء الوكيل',
   'settings.notifications.page.events.errorLabel': 'أخطاء الوكيل',
+  'settings.notifications.page.events.subagentErrorsAria': 'أخطاء الوكلاء الفرعيين',
+  'settings.notifications.page.events.subagentErrorsLabel': 'أخطاء الوكلاء الفرعيين',
   'settings.notifications.page.events.questionAria': 'أسئلة الوكيل',
   'settings.notifications.page.events.questionLabel': 'أسئلة الوكيل',
   'settings.notifications.page.template.title': 'قوالب الإشعارات',

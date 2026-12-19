@@ -44,6 +44,8 @@
 
 `notifyOnPullRequests` is a profile preference, default on in `useUIStore` and the server defaults. The Notifications page exposes it on clients of an OpenChamber server; VS Code does not run that server follower. The server checks the preference at delivery time, including when no UI is connected.
 
+`notifyOnSubagentErrors` is an independent profile preference, default off in `useUIStore` and the server defaults, separate from `notifyOnSubtasks` and under the global `notifyOnError` switch. The Notifications page shows it as an indented sub-toggle under Agent errors; while Agent errors is off the row stays disabled and keeps its remembered value. On clients of an OpenChamber server both rows stay editable while Enable notifications is off, because that switch covers only pop-ups and pushes follow the event switches; VS Code has only pop-ups and hides them, so the search result highlights Notification delivery there. Unless the preference is on, the server and VS Code webview suppress only confirmed child session errors before cooldown and dispatch; root sessions and unconfirmed parents still notify.
+
 `notifyOnWorkDone` and `notifyOnWaitingOnYou` are server-only profile preferences, off by default. Both have empty, language-aware template defaults so a profile written before the events existed can still open the template editor. If notifications are off, their Settings search results highlight Notification delivery so the user can enable them there.
 
 1. Add one entry to `SETTINGS_REGISTRY` with `scope`, a parser from `parsers.ts`, and a `ui` binding when a store holds the live value. Use an existing setter so its side effects run.

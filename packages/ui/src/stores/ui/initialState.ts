@@ -181,6 +181,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'notifyOnWaitingOnYou'
   | 'notifyOnPullRequests'
   | 'notifyOnError'
+  | 'notifyOnSubagentErrors'
   | 'notifyOnQuestion'
   | 'notificationTemplates'
   | 'summarizeLastMessage'
@@ -430,6 +431,7 @@ export const createInitialUIState = (): Pick<UIStore,
   notifyOnWaitingOnYou: false,
   notifyOnPullRequests: true,
   notifyOnError: true,
+  notifyOnSubagentErrors: false,
   notifyOnQuestion: true,
   notificationTemplates: {
     completion: { ...EMPTY_NOTIFICATION_TEMPLATES.completion },

@@ -221,6 +221,45 @@ describe('settings registry', () => {
     }
   });
 
+  test('subagent error notifications default off, persist across reload, and stay independent of completions and agent errors', async () => {
+    const options = useUIStore.persist.getOptions();
+    const original = useUIStore.getState();
+    let saved: Parameters<NonNullable<typeof options.storage>['setItem']>[1] = { state: original, version: options.version };
+    try {
+      expect(useUIStore.getInitialState().notifyOnSubagentErrors).toBe(false);
+      expect(SETTINGS_REGISTRY.notifyOnSubagentErrors.scope).toBe('profile');
+      expect(parseSettingsDocument({ notifyOnSubagentErrors: 'false' })).toEqual({});
+      useUIStore.persist.setOptions({ storage: { getItem: () => saved, setItem: (_name, value) => { saved = value; }, removeItem: () => undefined } });
+
+      useUIStore.getState().setNotifyOnSubagentErrors(true);
+      applySettingsToStores({ notifyOnSubtasks: false });
+      expect(useUIStore.getState().notifyOnSubagentErrors).toBe(true);
+
+      const parsed = parseSettingsDocument(JSON.parse(JSON.stringify({ notifyOnSubagentErrors: false })));
+      expect(parsed).toEqual({ notifyOnSubagentErrors: false });
+      if (!parsed) throw new Error('Expected valid subagent error preference');
+      applySettingsToStores(parsed);
+      expect(useUIStore.getState().notifyOnSubagentErrors).toBe(false);
+      expect(useUIStore.getState().notifyOnError).toBe(true);
+      expect(useUIStore.getState().notifyOnSubtasks).toBe(false);
+      expect(readAutoSaveSnapshot().notifyOnSubagentErrors).toBe(false);
+
+      const persisted = saved;
+      useUIStore.persist.setOptions({ storage: { getItem: () => persisted, setItem: () => undefined, removeItem: () => undefined } });
+      useUIStore.getState().setNotifyOnSubagentErrors(true);
+      await useUIStore.persist.rehydrate();
+      expect(useUIStore.getState().notifyOnSubagentErrors).toBe(false);
+
+      useUIStore.getState().setNotifyOnError(false);
+      expect(useUIStore.getState().notifyOnSubagentErrors).toBe(false);
+      useUIStore.getState().setNotifyOnSubagentErrors(true);
+      expect(useUIStore.getState().notifyOnError).toBe(false);
+    } finally {
+      useUIStore.persist.setOptions(options);
+      useUIStore.setState(original, true);
+    }
+  });
+
   test('round-trips the small model thinking variant', () => {
     expect(parseSettingsDocument({ smallModelVariant: 'high' })).toEqual({ smallModelVariant: 'high' });
     expect(parseSettingsDocument({ smallModelVariant: '' })).toEqual({});

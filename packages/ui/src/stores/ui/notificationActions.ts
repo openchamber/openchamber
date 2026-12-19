@@ -11,6 +11,7 @@ export const createNotificationActions: UIStoreSlice<
   | 'setNotifyOnWaitingOnYou'
   | 'setNotifyOnPullRequests'
   | 'setNotifyOnError'
+  | 'setNotifyOnSubagentErrors'
   | 'setNotifyOnQuestion'
   | 'setNotificationTemplates'
   | 'setSummarizeLastMessage'
@@ -45,6 +46,8 @@ export const createNotificationActions: UIStoreSlice<
   setNotifyOnPullRequests: (value) => { set({ notifyOnPullRequests: value }); },
 
   setNotifyOnError: (value) => { set({ notifyOnError: value }); },
+
+  setNotifyOnSubagentErrors: (value) => { set({ notifyOnSubagentErrors: value }); },
 
   setNotifyOnQuestion: (value) => { set({ notifyOnQuestion: value }); },
 

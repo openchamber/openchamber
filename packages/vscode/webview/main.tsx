@@ -1768,10 +1768,8 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
     return;
   }
 
-  const sessionId = syncEventSessionID(syncEvent) ?? '';
-  if (!sessionId) {
-    return;
-  }
+  const sessionId = syncEventSessionID(syncEvent);
+  if (!sessionId) return;
   const directory = detail?.directory && detail.directory !== 'global' ? detail.directory : null;
   const turnReplyId = observeTurnReply(syncEvent);
 
@@ -1821,6 +1819,8 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
 
     if (isError) {
       if (!settings.notifyOnError) return;
+      const errorSession = settings.notifyOnSubagentErrors ? undefined : await opencodeClient.getSession(sessionId, directory).catch(() => undefined);
+      if (errorSession?.parentID) return;
       const now = Date.now();
       const lastAt = errorNotificationCooldowns.get(sessionId) ?? 0;
       if (now - lastAt < READY_NOTIFICATION_COOLDOWN_MS) return;
@@ -1834,7 +1834,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
         body: shouldApplyTemplateMessage(template.message, body, variables) ? body : notificationText('notifications.error.bodyFallback'),
         sessionId,
         requireHidden,
-      }, await resolveReplyTarget(assistantId, () => opencodeClient.getSession(sessionId, directory)));
+      }, await resolveReplyTarget(assistantId, () => settings.notifyOnSubagentErrors ? opencodeClient.getSession(sessionId, directory) : Promise.resolve(errorSession)));
       return;
     }
 
