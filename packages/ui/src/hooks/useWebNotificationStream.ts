@@ -2,6 +2,7 @@ import React from 'react';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { toast } from '@/components/ui';
 import { isDesktopShell, isWebRuntime } from '@/lib/desktop';
+import { extensionToastAction } from '@/lib/guests/extension-toast-action';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -16,11 +17,12 @@ const notificationToastId = (kind?: string, title?: string, body?: string, tag?:
   return fallback || undefined;
 };
 
-const showPluginToast = (payload: { kind?: string; title?: string; body?: string; tag?: string }) => {
+const showPluginToast = (payload: { kind?: string; title?: string; body?: string; tag?: string; guestId?: string }) => {
   if (payload.kind !== 'plugin' || !payload.title) return;
   toast.info(payload.title, {
     id: notificationToastId(payload.kind, payload.title, payload.body, payload.tag),
     description: payload.body,
+    action: extensionToastAction(payload.guestId),
   });
 };
 

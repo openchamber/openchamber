@@ -20,6 +20,8 @@ import {
   setGuestPageDirty,
   useGuestPageDirtyStore,
 } from '@/lib/guests/page-dirty';
+import { useGuestsStore } from '@/lib/guests/store';
+import type { InstalledGuest } from '@/lib/guests/types';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useRouter } from './useRouter';
 
@@ -315,3 +317,109 @@ for (const hasPosition of [true, false] as const) {
     }
   });
 }
+
+test('extension notification routes guard leaving a dirty page and open the target extension after confirmation', async () => {
+  const runtimeKey = getRuntimeKey();
+  window.history.replaceState({}, '', '/?session=previous');
+  useGuestsStore.getState().resetForRuntimeSwitch(runtimeKey);
+  useGuestsStore.getState().replaceCatalog([
+    { id: 'dirty-page', name: 'Dirty Page', icon: 'notification-3', enabled: true, pageEntry: 'page/index.html', capabilities: { requested: ['notify'], granted: ['notify'] } },
+    { id: 'codex-forecast', name: 'Codex Forecast', icon: 'notification-3', enabled: true, pageEntry: 'page/index.html', capabilities: { requested: ['notify'], granted: ['notify'] } },
+  ], runtimeKey);
+  useUIStore.setState({ openGuestPageId: 'dirty-page' });
+  const token = Symbol('dirty-ext');
+  setGuestPageDirty(token, { guestId: 'dirty-page', runtimeKey, dirty: true });
+  try {
+    await act(async () => root.render(<Harness />));
+
+    // Tapping a notification for the already-open dirty page keeps it open without prompting.
+    await act(async () => {
+      expect(navigateFromNotification('http://localhost/?extension=dirty-page')).toBe(true);
+    });
+    expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+    expect(useUIStore.getState().openGuestPageId).toBe('dirty-page');
+
+    // Tapping a notification for another extension asks first; Stay keeps the dirty page.
+    await act(async () => {
+      expect(navigateFromNotification('http://localhost/?extension=codex-forecast')).toBe(true);
+    });
+    expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+    await act(async () => cancelGuestPageLeave());
+    expect(useUIStore.getState().openGuestPageId).toBe('dirty-page');
+
+    // Confirming Leave opens the target extension page and normalizes the URL.
+    await act(async () => {
+      expect(navigateFromNotification('http://localhost/?extension=codex-forecast')).toBe(true);
+    });
+    expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+    await act(async () => { confirmGuestPageLeave(); await Promise.resolve(); });
+    expect(useUIStore.getState().openGuestPageId).toBe('codex-forecast');
+    expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+    expect(window.location.search).not.toContain('extension=');
+  } finally {
+    clearGuestPageDirty(token);
+    cancelGuestPageLeave();
+    useGuestsStore.getState().resetForRuntimeSwitch(runtimeKey);
+    useUIStore.setState({ openGuestPageId: null });
+  }
+});
+
+test('an extension link on the hosted mobile page keeps Settings, the dirty page and history on Stay or refusal, also while the catalog loads', async () => {
+  const runtimeKey = getRuntimeKey();
+  const guest = (id: string, enabled = true): InstalledGuest => ({ id, name: id, icon: 'notification-3', enabled, pageEntry: 'page/index.html', capabilities: { requested: ['notify'], granted: ['notify'] } });
+  const guests = [guest('dirty-page'), guest('codex-forecast'), guest('paused-ext', false)];
+  dom.happyDOM.setURL('http://localhost/mobile.html?extension=codex-forecast');
+  entries = [{ href: window.location.href, state: window.history.state }];
+  pushRouteEntry({}, '/mobile.html?session=previous&settings=home');
+  const catalog = useGuestsStore.getState();
+  catalog.resetForRuntimeSwitch(runtimeKey);
+  catalog.replaceCatalog(guests, runtimeKey);
+  useUIStore.setState({ openGuestPageId: 'dirty-page', isSettingsDialogOpen: true, settingsPage: 'home' });
+  const token = Symbol('dirty-mobile');
+  setGuestPageDirty(token, { guestId: 'dirty-page', runtimeKey, dirty: true });
+  const fetchSpy = spyOn(globalThis, 'fetch');
+  const expectUntouched = () => {
+    expect(useUIStore.getState().openGuestPageId).toBe('dirty-page');
+    expect(useUIStore.getState().isSettingsDialogOpen).toBe(true);
+    expect(window.location.pathname).toBe('/mobile.html');
+    expect(window.location.search).not.toContain('extension=');
+  };
+  try {
+    await act(async () => root.render(<Harness />));
+    const before = entries.map(({ href }) => href);
+
+    await act(async () => { expect(navigateFromNotification('/?extension=codex-forecast')).toBe(true); });
+    expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+    await act(async () => cancelGuestPageLeave());
+    expectUntouched();
+    expect(entries.map(({ href }) => href)).toEqual(before);
+
+    let answer = (_response: Response) => {};
+    fetchSpy.mockImplementation(Object.assign(() => new Promise<Response>((resolve) => { answer = resolve; }), { preconnect: () => {} }));
+    useGuestsStore.setState({ status: 'loading' });
+    await act(async () => { window.history.go(-1); });
+    expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+    await act(async () => { answer(Response.json({ guests })); });
+    expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+    await act(async () => cancelGuestPageLeave());
+    expectUntouched();
+    expect(entries.map(({ href }) => href)).toEqual(before);
+    expect(cursor).toBe(1);
+
+    await act(async () => { expect(navigateFromNotification('/?extension=paused-ext')).toBe(true); });
+    expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+    expectUntouched();
+
+    await act(async () => { expect(navigateFromNotification('/?extension=codex-forecast')).toBe(true); });
+    await act(async () => confirmGuestPageLeave());
+    expect(useUIStore.getState().openGuestPageId).toBe('codex-forecast');
+    expect(useUIStore.getState().isSettingsDialogOpen).toBe(false);
+    expect(window.location.pathname).toBe('/mobile.html');
+  } finally {
+    fetchSpy.mockRestore();
+    clearGuestPageDirty(token);
+    cancelGuestPageLeave();
+    useGuestsStore.getState().resetForRuntimeSwitch(runtimeKey);
+    useUIStore.setState({ openGuestPageId: null, isSettingsDialogOpen: false });
+  }
+});

@@ -103,10 +103,10 @@ test.each([true, false])('acknowledges router acceptance as %s', async (accepted
   }
 });
 
-const requestReply = async (url: string, accept: Parameters<typeof listenForNotificationNavigation>[0], canOpenWindow = true) => {
+const requestReply = async (url: string, accept: Parameters<typeof listenForNotificationNavigation>[0], canOpenWindow = true, page = 'https://app.example/') => {
   const serviceWorker = new EventTarget();
   vi.stubGlobal('navigator', { serviceWorker });
-  vi.stubGlobal('window', { location: new URL('https://app.example/') });
+  vi.stubGlobal('window', { location: new URL(page) });
   const cleanup = listenForNotificationNavigation(accept);
   const channel = new MessageChannel();
   const reply = new Promise<unknown>((resolve) => {
@@ -152,4 +152,13 @@ test('an older worker that cannot open the window gets a plain acceptance, and t
   }, false);
   expect(reply).toBe(true);
   expect(handedOff).toBe(false);
+});
+
+test('an extension notification stays in an open hosted mobile page instead of loading another document', async () => {
+  const opened: string[] = [];
+  const accept = (url: URL) => { opened.push(url.href); return true; };
+  const mobile = 'https://app.example/mobile.html?session=ses_1';
+  expect(await requestReply('https://app.example/?extension=codex-forecast', accept, true, mobile)).toBe(true);
+  expect(opened).toEqual(['https://app.example/mobile.html?extension=codex-forecast']);
+  expect(await requestReply('https://app.example/other-app?extension=codex-forecast', accept, true, mobile)).toBe(false);
 });

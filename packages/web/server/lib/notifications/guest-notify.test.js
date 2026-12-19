@@ -108,6 +108,7 @@ describe('createGuestNotificationEmitter', () => {
       title: 'Codex Forecast: Reset in 24h',
       body: '12% left',
       pushTag: guestNotificationTag('codex-forecast', 'codex-reset'),
+      webUrl: '/?extension=codex-forecast',
     });
   });
 
@@ -183,6 +184,7 @@ describe('createGuestNotificationEmitter', () => {
 
     // Extension B never dispatched anywhere.
     expect(desktopPayloads.map((p) => p.title)).toEqual(['Ext A: 48h warning', 'Ext A: 24h warning']);
+    expect(desktopPayloads.map((p) => p.guestId)).toEqual(['ext-a', 'ext-a']);
     expect(webPushes.map((p) => p.title).sort()).toEqual(['Agent notice', 'Ext A: 24h warning', 'Ext A: 48h warning']);
     expect(apnsPushes).toHaveLength(3);
 

@@ -49,7 +49,7 @@ Declare `contributes.settings` to show options in Settings → Extensions withou
 | Call | What it does |
 | --- | --- |
 | `toast({ kind, message })` | show a toast in the app. `kind` is `info`, `success`, or `error`. |
-| `notify({ title, body?, tag?, showWhenFocused? })` | send a desktop and phone notification. Needs the `notify` capability and the user's per-extension switch in Settings → Notifications. Repeated `tag` values replace the previous alert from this extension. Returns `{ delivered: true }` or `{ delivered: false, reason: "extension-disabled" }`. Check `features.notify` in `onReady` first. |
+| `notify({ title, body?, tag?, showWhenFocused? })` | send a desktop and phone notification that opens your extension page or panel when tapped. Needs the `notify` capability and the user's per-extension switch in Settings → Notifications. Repeated `tag` values replace the previous alert from this extension. Returns `{ delivered: true }` or `{ delivered: false, reason: "extension-disabled" }`. Check `features.notify` in `onReady` first. |
 | `openUrl(url)` | open a URL where the same link in a chat message opens. With a project open, an issue or pull request link from GitHub, GitLab or another forge opens in the Tracker beside the chat, or on the phone on the Issues and PRs board, while the user's "Open issues and pull requests in OpenChamber" setting is on. In the desktop app a local address opens in the browser panel beside the chat. |
 | `openSurface(surfaceId, options?)` | open a built-in panel or your own extension panel, optionally at a [destination](#panel-destinations) |
 | `writeClipboard(text)` | copy text. 1 to 32000 characters. |
@@ -387,7 +387,7 @@ To carry the agent's requests somewhere else, such as a chat app, add `answers: 
 
 `setInstructions` needs `contributes.instructions` and adds to what agents read, in one folder or, with `null`, everywhere.
 
-`host.notify({ title, body?, tag?, showWhenFocused? })` calls `notifications.send` and needs `contributes.capabilities: ["notify"]`. The host prefixes notifications with your extension's name and uses its enabled delivery channels. The extension starts muted in Settings → Notifications. The call returns `{ delivered: false, reason: "extension-disabled" }` while muted or `{ delivered: true }` once accepted. Reusing a `tag` replaces your earlier alert. Each extension can send up to 5 notifications per minute.
+`host.notify({ title, body?, tag?, showWhenFocused? })` calls `notifications.send` and needs `contributes.capabilities: ["notify"]`. The host prefixes notifications with your extension's name and uses its enabled delivery channels, and tapping opens your extension page or panel. The extension starts muted in Settings → Notifications. The call returns `{ delivered: false, reason: "extension-disabled" }` while muted or `{ delivered: true }` once accepted. Reusing a `tag` replaces your earlier alert. Each extension can send up to 5 notifications per minute.
 
 `emit` reaches your open frames through `host.onServiceEvent`, so a panel stops polling. Nothing replays, so a frame that opens later reads the current state first. `readSettings` gives the service the extension and integration settings, `secret` fields included, and `needsConfiguration` shows a message on the extension's card.
 

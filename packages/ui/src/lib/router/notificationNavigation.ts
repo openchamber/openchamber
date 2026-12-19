@@ -19,6 +19,7 @@ export interface BrowserHandoff {
 export type NotificationNavigationReply = boolean | { type: 'open-window'; url: string };
 
 const REPLY_MARGIN_MS = 1000;
+const HOSTED_MOBILE_PATH = '/mobile.html';
 
 let acceptNavigation: ((url: URL, handoff?: BrowserHandoff) => boolean) | null = null;
 
@@ -26,6 +27,9 @@ export function navigateFromNotification(url: string, handoff?: BrowserHandoff):
   if (!acceptNavigation) return false;
   try {
     const target = new URL(url, window.location.origin);
+    if (target.pathname === '/' && window.location.pathname === HOSTED_MOBILE_PATH && target.searchParams.has(ROUTE_PARAMS.EXTENSION)) {
+      target.pathname = HOSTED_MOBILE_PATH;
+    }
     return target.origin === window.location.origin
       && target.pathname === window.location.pathname
       && (handoff ? acceptNavigation(target, handoff) : acceptNavigation(target));

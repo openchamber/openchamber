@@ -1,6 +1,10 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createInterface } from 'node:readline';
+import { z } from 'zod';
+import { GUEST_EXTENSION_ID } from '../notification-host-routing.mjs';
+
+const guestExtensionIdSchema = z.string().trim().regex(GUEST_EXTENSION_ID);
 
 const notificationLink = (payload) => {
   if (payload.sessionId) {
@@ -8,8 +12,12 @@ const notificationLink = (payload) => {
     return `openchamber://session/${encodeURIComponent(payload.sessionId)}${message}`;
   }
   if (payload.clickId) return `openchamber://notification/${encodeURIComponent(payload.clickId)}`;
-  return payload.workflowRunId && payload.directory
-    ? `openchamber://workflow-run/${encodeURIComponent(payload.workflowRunId)}?dir=${encodeURIComponent(payload.directory)}&host=local`
+  if (payload.workflowRunId && payload.directory) {
+    return `openchamber://workflow-run/${encodeURIComponent(payload.workflowRunId)}?dir=${encodeURIComponent(payload.directory)}&host=local`;
+  }
+  const guestId = guestExtensionIdSchema.safeParse(payload.guestId);
+  return guestId.success
+    ? `openchamber://extension/${encodeURIComponent(guestId.data)}?host=local`
     : null;
 };
 

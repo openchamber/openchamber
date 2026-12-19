@@ -1,17 +1,19 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
+import { cancelGuestPageLeave, clearGuestPageDirty, confirmGuestPageLeave, setGuestPageDirty, useGuestPageDirtyStore } from '@/lib/guests/page-dirty';
 import { adoptRelayTunnel, getActiveRelayTunnel } from '@/lib/relay/runtime-tunnel';
 import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
 import { serveTestHttp } from '@/lib/test-http-server';
+import { useUIStore } from '@/stores/useUIStore';
 
 import { accountMachineCandidates } from './mobileAccountMachines';
 import { resumeAutoConnect } from './mobileAutoConnectGate';
 import { autoConnectLastInstance, createMobilePasswordOperationTracker, findSavedConnectionByInstanceId, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, readConnections, reprobeActiveConnection, resumeMobileConnection, secureTokenKeyOf, suppressAutoConnectUntilManualConnect, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
 import { forgetPushTokenForConnection, nativePushHasTarget, syncPushTokenToSavedConnections } from './mobilePushTokens';
-import { activeServerIsNot } from './notificationInstanceSwitch';
+import { activeServerIsNot, switchToNotifiedInstance } from './notificationInstanceSwitch';
 import { buildMobileHeaderValues } from './mobileRequestHeaders';
 
 const originalFetch = globalThis.fetch;
@@ -1901,6 +1903,71 @@ describe('push notifications across saved instances', () => {
         expect(getRuntimeKey()).toBe('server:srv-b');
       } finally {
         fetchSpy.mockRestore();
+        switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
+      }
+    } finally {
+      restoreGlobals();
+    }
+  });
+
+  test('a cross-server notification tap guards an active dirty fullscreen extension page before switching runtimes', async () => {
+    const token = Symbol('dirty-cross-server');
+    try {
+      installTestWindow();
+      await upsertMobileConnection({
+        label: 'Server A', serverId: 'srv-a',
+        candidates: [{ kind: 'direct', url: 'https://a.example' }], clientToken: 'token-a',
+      });
+      await upsertMobileConnection({
+        label: 'Server B', serverId: 'srv-b',
+        candidates: [{ kind: 'direct', url: 'https://b.example' }], clientToken: 'token-b',
+      });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://a.example', runtimeKey: 'server:srv-a', clientToken: 'token-a' });
+      useUIStore.setState({ openGuestPageId: 'dirty-page' });
+      setGuestPageDirty(token, { guestId: 'dirty-page', runtimeKey: 'server:srv-a', dirty: true, reason: 'Unsaved draft' });
+
+      const fetched: string[] = [];
+      const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        fetched.push(url);
+        if (url.startsWith('https://b.example/health')) return Response.json({ status: 'ok', serverId: 'srv-b' });
+        if (url.startsWith('https://b.example/auth/session')) return Response.json({ authenticated: true, scope: 'client' });
+        return Response.json({ ok: true });
+      });
+      try {
+        // Same-server notification does not prompt or switch.
+        expect(await switchToNotifiedInstance({ serverId: 'srv-a' })).toBe('active');
+        expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+
+        const waitForPendingLeave = () => new Promise<void>((resolve) => {
+          if (useGuestPageDirtyStore.getState().pendingLeave) { resolve(); return; }
+          const unsub = useGuestPageDirtyStore.subscribe((state) => {
+            if (state.pendingLeave) { unsub(); resolve(); }
+          });
+        });
+
+        // Cross-server notification asks first; Stay preserves current runtime, dirty page, and sends no switch request.
+        const stayed = switchToNotifiedInstance({ serverId: 'srv-b', instanceId: 'inst-b' });
+        await waitForPendingLeave();
+        expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+        cancelGuestPageLeave();
+        expect(await stayed).toBe('unavailable');
+        expect(getRuntimeKey()).toBe('server:srv-a');
+        expect(useUIStore.getState().openGuestPageId).toBe('dirty-page');
+        expect(fetched.filter((url) => url.startsWith('https://b.example'))).toEqual([]);
+
+        // Confirming Leave proceeds with switching to Server B.
+        const left = switchToNotifiedInstance({ serverId: 'srv-b' });
+        await waitForPendingLeave();
+        expect(useGuestPageDirtyStore.getState().pendingLeave?.guestId).toBe('dirty-page');
+        confirmGuestPageLeave();
+        expect(await left).toBe('switched');
+        expect(getRuntimeKey()).toBe('server:srv-b');
+      } finally {
+        fetchSpy.mockRestore();
+        clearGuestPageDirty(token);
+        cancelGuestPageLeave();
+        useUIStore.setState({ openGuestPageId: null });
         switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: '' });
       }
     } finally {

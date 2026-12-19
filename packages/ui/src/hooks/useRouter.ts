@@ -9,10 +9,13 @@ import { listenForNotificationNavigation, type BrowserHandoff } from '@/lib/rout
 import type { RouteState, AppRouteState } from '@/lib/router';
 import { resolveSettingsSlug } from '@/lib/settings/metadata';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { isContextWindow } from '@/lib/contextWindow/role';
 import { openWorkflowRunFromLink } from '@/lib/workflows/panel';
 import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
 import { useDesktopWorkflowRunClicks } from './useDesktopWorkflowRunClicks';
+import { useDesktopExtensionClicks } from './useDesktopExtensionClicks';
+import { extensionLinkLeavesDirtyPage, openExtensionFromLink } from '@/lib/guests/open-extension-from-link';
 import { requestTrackerItemOpen } from '@/lib/trackerItemRequests';
 
 function isVSCodeContext(): boolean {
@@ -26,6 +29,7 @@ function isVSCodeContext(): boolean {
 export function useRouter(): void {
   const isVSCode = React.useMemo(() => isVSCodeContext() || isContextWindow(), []);
   useDesktopWorkflowRunClicks();
+  useDesktopExtensionClicks();
 
   const initializedRef = React.useRef(false);
   const isApplyingRouteRef = React.useRef(false);
@@ -34,10 +38,19 @@ export function useRouter(): void {
   const popRevisionRef = React.useRef(0);
   const pendingRouteRef = React.useRef<{ route: RouteState; initial: boolean; normalize: boolean; handoff?: BrowserHandoff | undefined; leaveDecision?: GuestPageLeaveDecision } | null>(null);
 
-  const routeLeavesDirtyGuestPage = React.useCallback((route: RouteState): boolean => {
-    if (!hasActiveDirtyGuestPage()) return false;
-    if (route.workflowRunId && route.workflowRunDirectory) return true;
-    return false;
+  const mayLeaveDirtyGuestPage = React.useCallback((route: RouteState): boolean => (
+    hasActiveDirtyGuestPage()
+    && Boolean((route.workflowRunId && route.workflowRunDirectory) || route.extensionId)
+  ), []);
+
+  const requestRouteLeave = React.useCallback(async (route: RouteState): Promise<GuestPageLeaveDecision | undefined> => {
+    if (route.extensionId) {
+      const isCurrentRuntime = captureRuntimeInstance();
+      const leaves = await extensionLinkLeavesDirtyPage(route.extensionId, { isCurrentRuntime });
+      if (!isCurrentRuntime()) return { allowed: false };
+      if (!leaves) return undefined;
+    }
+    return requestGuestPageLeave();
   }, []);
 
   const setSettingsDialogOpen = useUIStore((state) => state.setSettingsDialogOpen);
@@ -46,7 +59,7 @@ export function useRouter(): void {
 
   const applyRouteState = React.useCallback(
     async (route: RouteState, handoff?: BrowserHandoff, initial = false, leaveDecision?: GuestPageLeaveDecision) => {
-      if (!route.settingsPath && useUIStore.getState().isSettingsDialogOpen) {
+      if (!route.settingsPath && !route.extensionId && useUIStore.getState().isSettingsDialogOpen) {
         setSettingsDialogOpen(false);
       }
 
@@ -58,6 +71,10 @@ export function useRouter(): void {
       } else if (route.workflowRunId && route.workflowRunDirectory) {
         if (leaveDecision?.allowed) runWithLeave(() => useUIStore.getState().setOpenGuestPage(null));
         runWithLeave(() => openTriggeredRunFromLink(route.workflowRunDirectory!, route.workflowRunId!));
+      }
+
+      if (route.extensionId) {
+        await openExtensionFromLink(route.extensionId, { leaveDecision });
       }
 
       if (route.trackerItem) {
@@ -170,9 +187,9 @@ export function useRouter(): void {
     return listenForNotificationNavigation((target, handoff) => {
       if (isApplyingRouteRef.current) return false;
       const route = parseRoute(target.searchParams);
-      if (routeLeavesDirtyGuestPage(route)) {
-        void requestGuestPageLeave().then((decision) => {
-          if (!decision.allowed) {
+      if (mayLeaveDirtyGuestPage(route)) {
+        void requestRouteLeave(route).then((decision) => {
+          if (decision?.allowed === false) {
             handoff?.release();
             return;
           }
@@ -191,7 +208,7 @@ export function useRouter(): void {
       });
       return true;
     });
-  }, [applyRoute, isVSCode, routeLeavesDirtyGuestPage]);
+  }, [applyRoute, isVSCode, mayLeaveDirtyGuestPage, requestRouteLeave]);
 
   React.useEffect(() => {
     if (isVSCode) {
@@ -253,12 +270,12 @@ export function useRouter(): void {
       restoringPositionRef.current = undefined;
       if (restoring !== undefined && restoring === position) return;
       const route = parseRoute();
-      if (routeLeavesDirtyGuestPage(route)) {
+      if (mayLeaveDirtyGuestPage(route)) {
         const previous = currentRouteRef.current;
         const href = window.location.href;
-        void requestGuestPageLeave().then((decision) => {
+        void requestRouteLeave(route).then((decision) => {
           if (revision !== popRevisionRef.current || position !== routeHistoryPosition() || href !== window.location.href) return;
-          if (!decision.allowed) {
+          if (decision?.allowed === false) {
             if (previous?.position !== undefined && position !== undefined && previous.position !== position) {
               restoringPositionRef.current = previous.position;
               window.history.go(previous.position - position);
@@ -282,5 +299,5 @@ export function useRouter(): void {
     return () => {
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [applyRoute, isVSCode, routeLeavesDirtyGuestPage]);
+  }, [applyRoute, isVSCode, mayLeaveDirtyGuestPage, requestRouteLeave]);
 }

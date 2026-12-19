@@ -102,9 +102,9 @@ import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
-import { findReusableHostWindowIndex, normalizeNotificationInput, notificationOpenSessionPayload, readDeepLinkQueryParam, readTrimmedString, sessionDeepLinkTarget, workflowRunDeepLink, workflowRunLinkTarget, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, hostReuseCandidate, normalizeNotificationInput, notificationOpenSessionPayload, notificationTargetDeepLink, readDeepLinkQueryParam, readTrimmedString, sessionDeepLinkTarget, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 import { createTrackerItemClicks } from './notification-tracker-item.mjs';
-import { createWorkflowRunClicks } from './notification-workflow-run.mjs';
+import { createDesktopTargetClicks } from './notification-extension.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
 import { openWindowProjectInSshEditor } from './ssh-editor-url.mjs';
 import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame, readPackagedWindowRuntimeConfig, windowCredentials } from './packaged-runtime-config.mjs';
@@ -1172,18 +1172,18 @@ const maybeShowNativeNotification = (rawInput) => {
     } else if (process.platform === 'darwin') {
       app.focus({ steal: true });
     }
-    const runLink = workflowRunDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey));
-    if (runLink) handleOpenUrl(runLink);
+    const targetLink = notificationTargetDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey));
+    if (targetLink) handleOpenUrl(targetLink);
     const sessionTarget = notificationOpenSessionPayload(payload);
     if (sessionTarget && isMainWindowReadyForDeepLink() && mainWindowSessionLinkGate.isListening()) emitToWindow(state.mainWindow, 'openchamber:open-session', sessionTarget);
-    else if (sessionTarget && !runLink) handleOpenUrl(notificationClicks.link(notificationId, onClick, { sessionId, hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) }));
-    else if (!runLink && !state.mainWindow) void revealMainWindow();
+    else if (sessionTarget && !targetLink) handleOpenUrl(notificationClicks.link(notificationId, onClick, { sessionId, hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) }));
+    else if (!targetLink && !state.mainWindow) void revealMainWindow();
     release();
   };
 
   if (helperNotifications.replacesElectron) {
     const tag = readTrimmedString(payload.tag) || null;
-    const url = workflowRunDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey))
+    const url = notificationTargetDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey))
       ?? notificationClicks.link(notificationId, onClick, { sessionId: sessionId ?? '', hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) });
     helperNotifications.show({ title, body, sessionId, tag, id: notificationId, url, sound: 'Glass' });
     return;
@@ -1749,10 +1749,7 @@ const dispatchDeepLink = (link) => {
     void openNotificationLink(link);
     return;
   }
-  if (link.type === 'workflow-run') {
-    void workflowRunClicks.open(workflowRunLinkTarget(link));
-    return;
-  }
+  if (desktopTargetClicks.dispatchLink(link)) return;
   if (INSTALL_LINK_TYPES.has(link.type)) {
     const url = installLinkUrl(link);
     if (!url) {
@@ -1798,7 +1795,7 @@ const handleDeepLinks = (urls) => {
   for (const raw of urls) {
     const parsed = parseDeepLink(raw);
     if (!parsed) continue;
-    if (parsed.type === NOTIFICATION_LINK_TYPE || parsed.type === 'workflow-run') {
+    if (parsed.type === NOTIFICATION_LINK_TYPE || desktopTargetClicks.isImmediateLink(parsed.type)) {
       dispatchDeepLink(parsed);
       continue;
     }
@@ -2495,10 +2492,7 @@ const openHostWindow = async (host, route = null, { reuseOpenWindow = false } = 
   const allWindows = reuseOpenWindow ? BrowserWindow.getAllWindows() : [];
   const reusableIndex = reuseOpenWindow
     ? findReusableHostWindowIndex(
-      allWindows.map((window) => (window.isDestroyed() ? null : {
-        runtimeKey: window.__ocRuntimeKey,
-        hostWindowId: window.__ocHostWindowId,
-      })),
+      allWindows.map((window) => hostReuseCandidate(window, route)),
       host.id,
       hostRoutingContext(),
     )
@@ -2550,7 +2544,7 @@ const clickDependencies = {
   isMainWindowReady: isMainWindowReadyForDeepLink,
 };
 const trackerItemClicks = createTrackerItemClicks(clickDependencies);
-const workflowRunClicks = createWorkflowRunClicks(clickDependencies);
+const desktopTargetClicks = createDesktopTargetClicks(clickDependencies);
 
 const createAdditionalWindow = async (url, runtimeConfig = {}) => {
   if (!state.startupResolved || !url) return null;
@@ -4340,10 +4334,10 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
     case 'desktop_open_host_tracker_item':
       return trackerItemClicks.openInHostWindow(args);
 
-    case 'desktop_open_host_workflow_run':
-      return workflowRunClicks.openInHostWindow(args);
-    case 'desktop_take_pending_workflow_run':
-      return workflowRunClicks.take(browserWindow);
+    case 'desktop_open_host_workflow_run': return desktopTargetClicks.workflowRun.openInHostWindow(args);
+    case 'desktop_take_pending_workflow_run': return desktopTargetClicks.workflowRun.take(browserWindow);
+    case 'desktop_open_host_extension': return desktopTargetClicks.extension.openInHostWindow(args);
+    case 'desktop_take_pending_extension': return desktopTargetClicks.extension.take(browserWindow);
 
     case 'desktop_focus_main_window': {
       const target = await focusMainWindowWithSession(readTrimmedString(args.sessionId), readTrimmedString(args.directory), readTrimmedString(args.mode), readTrimmedString(args.projectId));

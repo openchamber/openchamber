@@ -8,6 +8,7 @@ export interface PluginNotice {
   body?: string | undefined;
   tag?: string | undefined;
   pushTag?: string | undefined;
+  webUrl?: string | undefined;
   sessionId?: string | undefined;
 }
 
@@ -65,7 +66,7 @@ export const createPluginPush = ({
     return pushTags.claimRestoredTag(pushTag, { sessionId });
   };
 
-  return async ({ title, body = '', tag, pushTag: precomputedTag, sessionId: requestedSessionId }: PluginNotice) => {
+  return async ({ title, body = '', tag, pushTag: precomputedTag, webUrl, sessionId: requestedSessionId }: PluginNotice) => {
     const settings = await readSettings();
     if (settings.notificationMode !== 'always' && isWindowFocused()) return;
     const pushTag = precomputedTag && isPluginTag(precomputedTag) ? precomputedTag : resolvePluginPushTag(tag);
@@ -85,7 +86,7 @@ export const createPluginPush = ({
       claim,
       tag: pushTag,
       data: {
-        url: buildSessionDeepLinkUrl(verifiedSessionId),
+        url: webUrl ?? buildSessionDeepLinkUrl(verifiedSessionId),
         sessionId: verifiedSessionId,
         sessionName: session?.found ? session.name : '',
         type: 'plugin',

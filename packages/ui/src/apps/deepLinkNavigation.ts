@@ -26,8 +26,10 @@ import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { openSession, openSessionForNotice } from '@/lib/router/openSessionFromRoute';
 import { openWorkflowRunFromLink } from '@/lib/workflows/panel';
 import { isLinkIdentifier } from '@/lib/router/messageFocus';
+import { connectMobileUncover, type MobileUncover } from '@/lib/mobileWorkspaceTabs';
 import { requestTrackerItemOpen } from '@/lib/trackerItemRequests';
 import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
+import { openExtensionFromLink } from '@/lib/guests/open-extension-from-link';
 
 import { parseDeepLink, type DeepLinkIntent, type SessionsFilter, type ViewTarget } from './deepLinks';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
@@ -36,6 +38,7 @@ import { activeServerIsNot, activeServerTarget, switchToNotifiedInstance } from 
 
 
 interface DeepLinkHandlers {
+  uncover?: MobileUncover;
   showChat?: () => void;
   openSessions?: (filter?: SessionsFilter) => void;
   openView?: (target: ViewTarget) => void;
@@ -141,6 +144,11 @@ const execute = (intent: NavigationIntent): boolean => {
         handlers.showChat?.();
         openTriggeredRunFromLink(intent.directory, intent.runId);
       });
+      return true;
+
+    case 'extension':
+      if (!handlers.showChat) return false;
+      void openExtensionFromLink(intent.guestId);
       return true;
 
     case 'new-session': {
@@ -401,7 +409,7 @@ export const notificationTapIntent = (data: NotificationTapData | null | undefin
   const fromData: DeepLinkIntent | null = sessionId ? { type: 'session', sessionId } : null;
   if (fromData && messageId && isLinkIdentifier(messageId)) fromData.messageId = messageId;
   const intent: DeepLinkIntent | null = fromUrl ?? fromData;
-  if (intent?.type === 'session' || intent?.type === 'tracker-item' || intent?.type === 'workflow-run') {
+  if (intent?.type === 'session' || intent?.type === 'tracker-item' || intent?.type === 'workflow-run' || intent?.type === 'extension') {
     if (serverId) intent.serverId = serverId;
     if (instanceId) intent.instanceId = instanceId;
   }
@@ -411,9 +419,11 @@ export const notificationTapIntent = (data: NotificationTapData | null | undefin
 export const useDeepLinkHandlers = (next: DeepLinkHandlers): void => {
   React.useEffect(() => {
     handlers = next;
+    const disconnectUncover = next.uncover ? connectMobileUncover(next.uncover) : null;
     void queue.flush();
     void shareQueue.flush();
     return () => {
+      disconnectUncover?.();
       if (handlers === next) {
         handlers = {};
       }
