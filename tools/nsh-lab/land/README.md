@@ -1,23 +1,33 @@
 # Landing a change
 
-`land` takes one finished change from an agent to a commit on `origin/port/nsh` and to the web preview. It runs on the client machine, which alone can push to GitHub. The build worker only receives commits over SSH. How to use it is in [START.md](../START.md#land-a-finished-change).
+`land` takes finished changes from agents to a commit on `origin/port/nsh` and to the web preview. It runs on the client machine, which alone can push to GitHub. The build worker only receives commits over SSH. How to use it is in [START.md](../START.md#land-a-finished-change).
 
-## What one landing does
+## What one round does
 
-1. Takes the client's lock, fetches the branch and merges the change onto its tip (three-way, from the commit the author started on). A conflict ends here and names the files.
-2. On the worker, in `NSH_LAND_ROOT/repo`: installs, `check:changed --fast` against the tip, `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the change touches, then `web-smoke.mjs` in Chrome against a fresh fixture server.
+`submit` puts a ticket in `queue/` and waits for its answer. Whoever gets the lock first starts a round as a separate process (`land lead`), so stopping an author's command never stops a round that others wait for. One round:
+
+1. Fetches the branch and takes the first waiting changes, at most eight. Each is merged onto the one before it (three-way, from the commit its author started on) and becomes its own commit with its author's message. A change that conflicts with the branch is refused and the files are named. One that conflicts only with a change of this batch waits for the next round.
+2. Checks the last commit on the worker, in `NSH_LAND_ROOT/repo`: install, `check:changed --fast` against the tip, `nsh check`, `tsc` for `packages/nsh`, the web package, the test files the batch touches, then `web-smoke.mjs` in Chrome against a fresh fixture server.
 3. Writes `builds/<commit>/receipt.json` (commit, parent, tree, manifest, smoke) as the last step, so a build without a passed smoke has no receipt.
-4. Pushes without force. If GitHub refuses because the branch moved, it starts again from step 1, at most three times.
-5. Publishes: checks the receipt and every file against the manifest, then swaps the preview's `site` link in one rename.
+4. Pushes the commits without force. If GitHub refuses because the branch moved, the changes stay in the queue and the next round stacks them on the new tip.
+5. Publishes the last commit: checks the receipt and every file against the manifest, then swaps the preview's `site` link in one rename.
 
-A warm run takes about two minutes whatever the change touches (TypeScript, `packages/ui`, Rust). A changed engine patch rebuilds the engine crates and takes several minutes more.
+A failed batch lands nothing. Changes whose files the report names go behind the others and are checked alone; the rest go again together. When the report names nobody, or everybody, the batch is halved. A change is refused only after it failed alone.
+
+A warm round takes about a minute and a half whatever the batch touches (TypeScript, `packages/ui`, Rust). A changed engine patch rebuilds the engine crates and takes several minutes more.
+
+`rounds.jsonl` in the client's folder has one line per round: when each change entered the queue, when the round started and ended, and how it ended. `queue/rounds/` has the last fifty reports.
+
+`python3 -B tools/nsh-lab/land/queue_test.py` runs the queue against a local stand-in for GitHub and the worker. Run it after every change to `land.py`.
 
 The smoke and the preview run the landed page on the fixture's own OpenChamber server, a fixed older build. A change under `packages/web` is type-checked, linted and committed, but nothing here runs it: prove it in a development instance first.
 
 ## Invariants
 
 - The preview shows only a commit that passed its smoke and is on the branch. `publish` refuses a commit without a receipt.
-- One landing at a time: a lock on the client, and a second one on the worker for a client that lost its connection.
+- The commits inside a batch are proven together, as the last one. An earlier commit of a batch has no build of its own and is never published.
+- A ticket counts while its author's process holds a lock on it. A round that already took the change finishes and may land it.
+- One round at a time: a lock on the client, and a second one on the worker for a client that lost its connection.
 - The worker has its own checkout and Cargo cache. Nothing here reads or writes the lab's `native-cargo-cache`, whose sources the lab pins by hash.
 - The worker never has GitHub credentials.
 - `real` never changes the data of the server it shows.
@@ -43,7 +53,7 @@ Write `$home/config.json`: `ssh` (the command with its options, as a list), `hos
 - `LAB_STORES`: the lab's `integration` folder, for `--delta`
 - `CHROME_BINARY`: a Chrome wrapper that passes `--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2`. Without it headless Chrome reports no mouse and NSH draws its larger touch sizes.
 
-The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. Under 60 GiB free it drops its native debug cache, under 40 GiB its whole Cargo cache (the next build takes about seven minutes), and under 20 GiB it refuses to build.
+The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. It drops its native debug cache when that passes 12 GiB, its whole Cargo cache when under 25 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 20 GiB it refuses to build.
 
 ## Decisions
 
@@ -54,6 +64,10 @@ The lab's `live_bundle` swaps a TypeScript bundle into one sealed site. It is fa
 ### Why the smoke runs before the push
 
 A build that does not open would otherwise be on the branch, and every other agent would merge onto it.
+
+### Why the cache is dropped by its own size
+
+It used to be dropped whenever the disk had under 60 GiB free. Other work kept the disk below that all night, so every landing deleted 2 to 4 GiB and then spent 70 to 400 seconds compiling them again.
 
 ### Why only touched tests run
 

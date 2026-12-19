@@ -21,6 +21,8 @@ app='OpenChamber NSH Test'
 
 free_gib() { df --output=avail -BG "$L" | tail -1 | tr -dc 0-9; }
 
+size_gib() { du -scBG "$@" 2>/dev/null | tail -1 | tr -dc 0-9; }
+
 step() {
   local name=$1 start=$SECONDS rc=0
   shift
@@ -33,14 +35,22 @@ step() {
   printf 'ok %s %ss\n' "$name" "$((SECONDS - start))"
 }
 
-# Prints how many tests of an NSH file failed; a file that did not run counts as 1000.
+# Writes to $logs/tests.<when>/ how many tests of each NSH file failed; a file that did not run counts as 1000.
 nsh_failures() {
-  local out
+  local when=$1 out=$logs/tests.$1 file log failed
+  shift
+  mkdir -p "$out"
   # A short file first, without a limit: it builds the test runner when Rust changed.
   (cd packages/nsh && ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx) > /dev/null 2>&1 || true
-  out=$( (cd packages/nsh && timeout -k 10 90 ./scripts/nsh test "${1#packages/nsh/}") 2>&1) || true
-  grep -vE '^(warn|src/|tests/.*shared-modules)' <<< "$out" >&2
-  sed -nE 's/.* tests?: [0-9]+ passed, ([0-9]+) failed.*/\1/p' <<< "$out" | tail -1 | grep . || echo 1000
+  # One at a time: files that run together overwrite each other's bundles and fail at random.
+  for file in "$@"; do
+    log=$out/${file//\//_}
+    (cd packages/nsh && timeout -k 10 90 ./scripts/nsh test "${file#packages/nsh/}") > "$log.log" 2>&1 || true
+    failed=$(sed -nE 's/.* tests?: [0-9]+ passed, ([0-9]+) failed.*/\1/p' "$log.log" | tail -1)
+    echo "${failed:-1000}" > "$log.failed"
+    echo "== $file ($when)"
+    grep -vE '^(warn|src/|tests/.*shared-modules)' "$log.log" || true
+  done
 }
 
 # The whole NSH suite had not finished after 13 minutes and 23 GB, and some files never end on the
@@ -48,22 +58,29 @@ nsh_failures() {
 # Tests on the shared harness already fail on the worker, so a file may not fail more than it did
 # on the parent; a new file must pass.
 touched_tests() {
-  local file failed=0 now before
+  local file failed=0 now before nsh=() again=()
   while IFS= read -r file; do
     case $file in
-      packages/nsh/*.test.tsx | packages/nsh/*.test.ts)
-        now=$(nsh_failures "$file")
-        before=0
-        if ((now)) && git cat-file -e "$1:$file" 2>/dev/null; then
-          git checkout -q -f --detach "$1"
-          before=$(nsh_failures "$file")
-          git checkout -q -f --detach "$commit"
-        fi
-        if ((now > before)); then echo "FAILED TEST $file: $now failed, $before on the parent"; failed=1; fi
-        ;;
+      packages/nsh/*.test.tsx | packages/nsh/*.test.ts) nsh+=("$file") ;;
       packages/ui/*.test.ts | packages/ui/*.test.tsx) timeout -k 10 90 bun test "./$file" || { echo "FAILED TEST $file"; failed=1; } ;;
     esac
   done < <(git diff --name-only --diff-filter=AMR "$1" "$commit")
+  ((${#nsh[@]})) || return "$failed"
+  nsh_failures now "${nsh[@]}"
+  for file in "${nsh[@]}"; do
+    now=$(< "$logs/tests.now/${file//\//_}.failed")
+    if ((now)) && git cat-file -e "$1:$file" 2>/dev/null; then again+=("$file"); fi
+  done
+  if ((${#again[@]})); then
+    git checkout -q -f --detach "$1"
+    nsh_failures parent "${again[@]}"
+    git checkout -q -f --detach "$commit"
+  fi
+  for file in "${nsh[@]}"; do
+    now=$(< "$logs/tests.now/${file//\//_}.failed")
+    before=$(cat "$logs/tests.parent/${file//\//_}.failed" 2>/dev/null || echo 0)
+    if ((now > before)); then echo "FAILED TEST $file: $now failed, $before on the parent"; failed=1; fi
+  done
   return "$failed"
 }
 
@@ -96,6 +113,10 @@ clean_up() {
 stop_stand() {
   local pid
   for pid in ${stand_pid:-} ${proxy_pid:-}; do kill -TERM -- "-$pid" 2>/dev/null || true; done
+  for pid in ${stand_pid:-} ${proxy_pid:-}; do
+    for _ in {1..10}; do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.5; done
+    kill -KILL -- "-$pid" 2>/dev/null || true
+  done
   stand_pid=''
   proxy_pid=''
 }
@@ -135,12 +156,13 @@ verify() {
   rm -rf "$logs" "$stage" "$L/repo/packages/nsh/.nsh/test/build"
   find "$TMPDIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
   mkdir -p "$logs"
-  if (($(free_gib) < 60)); then
-    echo "Under 60 GiB free: dropping this worker's native debug cache"
+  # A small cache frees nothing worth the minutes it takes to compile it again.
+  if (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 12)); then
+    echo "Dropping this worker's native debug cache: over 12 GiB"
     rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
   fi
-  if (($(free_gib) < 40)); then
-    echo "Under 40 GiB free: dropping this worker's Cargo cache, so this run compiles for about seven minutes"
+  if (($(free_gib) < 25 && $(size_gib "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR") >= 5)); then
+    echo "Under 25 GiB free: dropping this worker's Cargo cache, so this run compiles for about seven minutes"
     rm -rf "$CARGO_TARGET_DIR" "$CARGO_BUILD_BUILD_DIR"
   fi
   (($(free_gib) >= 20)) || { echo "Under 20 GiB free on the worker; nothing was built"; exit 75; }

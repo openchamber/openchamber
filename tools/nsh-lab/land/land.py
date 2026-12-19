@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Take a finished NSH change to the shared branch and the web preview, one change at a time."""
+"""Take finished NSH changes to the shared branch and the web preview, all that wait in one batch."""
 
 import argparse
 import base64
@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = Path(os.environ.get("NSH_LAND_HOME", Path.home() / ".openchamber-nsh/land"))
@@ -24,6 +25,9 @@ BRANCH = "port/nsh"
 TIP = f"refs/remotes/origin/{BRANCH}"
 SOURCE = os.environ.get("NSH_LAND_SOURCE", TIP)
 WORKER = "tools/nsh-lab/land/worker.sh"
+QUEUE = ROOT / "queue"
+# More changes in one batch make a failure likelier and the touched tests longer.
+BATCH = 8
 SUBJECT = re.compile(r"(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9,/ -]+\))?!?: \S.*")
 
 
@@ -46,7 +50,7 @@ def config():
     return settings
 
 
-def worker(*args, capture=False):
+def worker(*args, output=None):
     settings = config()
     root = shlex.quote(settings["root"])
     script = git("rev-parse", f"{SOURCE}:{WORKER}")
@@ -55,7 +59,7 @@ def worker(*args, capture=False):
     start = (f'set -e; export NSH_LAND_ROOT="$HOME"/{root}; mkdir -p "$NSH_LAND_ROOT/bin"; f="$NSH_LAND_ROOT/bin/{script}"; '
              f'cat > "$f.$$"; mv "$f.$$" "$f"; exec timeout -k 30 45m bash "$f" {shlex.join(args)}')
     return subprocess.run([*settings["ssh"], settings["host"], start], input=body.encode() + b"\n",
-                          stdout=subprocess.PIPE if capture else None)
+                          stdout=output, stderr=None if output in (None, subprocess.PIPE, subprocess.DEVNULL) else subprocess.STDOUT)
 
 
 @contextlib.contextmanager
@@ -110,7 +114,7 @@ def tree_with(commit, files):
 def read_change(args):
     """(base commit, changed commit) of what the author hands over."""
     if args.delta:
-        result = worker("delta", args.delta, capture=True)
+        result = worker("delta", args.delta, output=subprocess.PIPE)
         if result.returncode:
             raise Refused("The lab did not return that delta; take it from `./lab work status`")
         delta = json.loads(result.stdout)
@@ -144,16 +148,10 @@ def send(commit):
         env={"GIT_SSH_COMMAND": shlex.join(settings["ssh"])})
 
 
-def verify(commit, parent):
+def verify(commit, parent, output=None):
+    """The worker's exit code; its report goes to `output` or to the terminal."""
     send(commit)
-    if worker("verify", commit, parent).returncode:
-        raise Refused("The change did not pass. Nothing was pushed or published.")
-
-
-def publish(commit):
-    if worker("publish", commit).returncode:
-        raise Refused(f"{commit[:10]} is not in the preview. Run `land publish`.")
-    print(f"Preview: {config()['preview']}")
+    return worker("verify", commit, parent, output=output).returncode
 
 
 def screenshot(commit, target):
@@ -165,42 +163,234 @@ def screenshot(commit, target):
         print(f"Screenshot: {target}")
 
 
+def write_json(path, value):
+    part = path.with_suffix(f".{os.getpid()}.part")
+    part.write_text(json.dumps(value))
+    part.replace(path)
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+
+
+class Ticket:
+    """One waiting change. Its author holds a lock on the ticket file, so a killed author leaves the queue.
+
+    <id>.ticket  what the author hands over
+    <id>.state   what the rounds learned: place in the line, largest batch it may join, commit being pushed
+    <id>.result  the answer
+    """
+
+    def __init__(self, name):
+        self.name = name
+        self.path, self.state_path, self.result_path = (QUEUE / f"{name}.{kind}" for kind in ("ticket", "state", "result"))
+        self.ref = f"refs/land/queue/{name}"
+
+    @classmethod
+    def create(cls, base, change, args):
+        QUEUE.mkdir(exist_ok=True)
+        ticket = cls(f"{time.time_ns()}-{os.getpid()}")
+        # The ref keeps git's cleanup away from a change that only the queue knows.
+        git("update-ref", ticket.ref, change)
+        part = ticket.path.with_suffix(".new")
+        ticket.hold = part.open("w")
+        fcntl.flock(ticket.hold, fcntl.LOCK_EX)
+        json.dump({"base": base, "change": change, "check": args.check, "message": args.message or "check",
+                   "source": SOURCE, "at": time.time()}, ticket.hold)
+        ticket.hold.flush()
+        part.replace(ticket.path)
+        return ticket
+
+    def load(self):
+        """False when the author is gone or the ticket is answered."""
+        try:
+            with self.path.open() as file:
+                try:
+                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    self.__dict__.update(json.load(file))
+                else:
+                    self.remove()
+                    return False
+        except FileNotFoundError:
+            return False
+        self.state = read_json(self.state_path) or {"turn": self.at, "cap": BATCH}
+        return not self.result_path.exists()
+
+    def save(self, **state):
+        self.state.update(state)
+        write_json(self.state_path, self.state)
+
+    def answer(self, ok, text, **more):
+        write_json(self.result_path, {"ok": ok, "text": text, **more})
+
+    def remove(self):
+        for path in (self.path, self.state_path, self.result_path):
+            path.unlink(missing_ok=True)
+        git("update-ref", "-d", self.ref, check=False)
+
+
+def waiting():
+    tickets = [Ticket(path.stem) for path in QUEUE.glob("*.ticket")]
+    return sorted((ticket for ticket in tickets if ticket.load()), key=lambda ticket: (ticket.state["turn"], ticket.name))
+
+
+def compose(tickets, tip):
+    """Stack the first waiting changes on the tip, one commit each: [(ticket, commit, paths)]."""
+    batch, head = [], tip
+    for ticket in tickets:
+        cap = min([ticket.state["cap"], *(member.state["cap"] for member, _, _ in batch)])
+        # A check must not pass thanks to somebody else's change, so it goes alone.
+        if len(batch) + 1 > cap or (batch and (ticket.check or batch[0][0].check)):
+            continue
+        try:
+            alone = rebase(ticket.base, ticket.change, tip)
+            if alone == git("rev-parse", f"{tip}^{{tree}}"):
+                raise Refused("The branch already has this change")
+            paths = git("diff", "--name-only", tip, alone).splitlines()
+            if any(path.startswith("changelog/") for path in paths):
+                raise Refused("changelog/ is written only on the maintainer's request")
+        except Refused as error:
+            ticket.answer(False, str(error))
+            continue
+        try:
+            tree = rebase(ticket.base, ticket.change, head)
+        except Refused:
+            continue  # It conflicts with a change of this batch, which may still fail; the next round decides.
+        if tree == git("rev-parse", f"{head}^{{tree}}"):
+            continue
+        head = commit_tree(tree, head, ticket.message)
+        batch.append((ticket, head, paths))
+    return batch
+
+
+def split(batch, report):
+    """After a failed batch: whose files the report names is checked alone, behind the others; otherwise halves."""
+    def named(paths):
+        return any(re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w-])", report)
+                   for path in paths for name in {path, re.sub(r"^packages/[^/]+/", "", path)})
+
+    suspects = [ticket for ticket, _, paths in batch if named(paths)]
+    if suspects and len(suspects) < len(batch):
+        for ticket in suspects:
+            ticket.save(cap=1, turn=time.time())
+    else:
+        for ticket, _, _ in batch:
+            ticket.save(cap=(len(batch) + 1) // 2)
+
+
+def lead(_):
+    """One round, run apart from the authors by whoever got the turn: killing an author cannot stop it."""
+    tip = fetch()
+    # Someone trying another version of this tool (NSH_LAND_SOURCE) runs it on their own changes only.
+    tickets = [ticket for ticket in waiting() if ticket.source == SOURCE]
+    for ticket in tickets:
+        # A round that died right after its push left no answers.
+        commit = ticket.state.get("commit")
+        if commit and git("merge-base", "--is-ancestor", commit, tip, check=False).returncode == 0:
+            ticket.answer(True, f"Landed {commit}\nIf the preview is behind, run `land publish`.", commit=tip)
+    batch = compose([ticket for ticket in tickets if not ticket.result_path.exists()], tip)
+    if not batch:
+        return
+    started, members, head = time.time(), [ticket for ticket, _, _ in batch], batch[-1][1]
+    for ticket, commit, _ in batch:
+        ticket.save(running=len(batch), commit=None if ticket.check else commit)
+    log = QUEUE / "rounds" / f"{head}.log"
+    log.parent.mkdir(exist_ok=True)
+    with log.open("wb") as output:
+        code = verify(head, tip, output)
+    report = log.read_text(errors="replace")
+    outcome = "failed"
+    if code in (75, 255):
+        outcome = "worker"
+        for ticket in members:
+            ticket.answer(False, report + "The build worker could not check this. Nothing was pushed; run the same command again.")
+    elif code and len(batch) > 1:
+        split(batch, report)
+    elif code:
+        members[0].answer(False, report + "The change did not pass. Nothing was pushed or published.", build=head)
+    elif members[0].check:
+        outcome = "checked"
+        for ticket in members:
+            ticket.answer(True, report + "Checked. Nothing was pushed or published.", build=head)
+    else:
+        # Never forced: GitHub refuses it when someone pushed meanwhile, and the next round stacks on their commit.
+        pushed = git("push", "-q", "origin", f"{head}:refs/heads/{BRANCH}", check=False)
+        now = fetch()
+        if pushed.returncode == 0 or git("merge-base", "--is-ancestor", head, now, check=False).returncode == 0:
+            outcome = "landed"
+            shown = worker("publish", head, output=subprocess.DEVNULL).returncode == 0
+            preview = f"Preview: {config()['preview']}" if shown else f"{head[:10]} is not in the preview. Run `land publish`."
+            for ticket, commit, _ in batch:
+                ticket.answer(True, f"{report}Landed {commit}\n{preview}", commit=head, build=head)
+        elif now == tip:
+            for ticket in members:
+                ticket.answer(False, "GitHub refused the push: " + pushed.stderr.decode(errors="replace").strip())
+        else:
+            outcome = "moved"
+    for ticket in members:
+        if not ticket.result_path.exists():
+            ticket.save(running=0, commit=None)
+    with (ROOT / "rounds.jsonl").open("a") as history:
+        history.write(json.dumps({"started": started, "ended": time.time(), "outcome": outcome, "commit": head,
+                                  "changes": [{"at": ticket.at, "message": ticket.message.split("\n")[0],
+                                               "answered": ticket.result_path.exists()} for ticket in members]}) + "\n")
+    for old in sorted(log.parent.glob("*.log"), key=lambda path: path.stat().st_mtime)[:-50]:
+        old.unlink()
+
+
+def take_turns(ticket, gave_up):
+    """Wait for the turn and start a round in its own process, until this ticket has an answer."""
+    failures = 0
+    while not ticket.result_path.exists():
+        with (ROOT / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if ticket.result_path.exists():
+                return
+            with (ROOT / "lead.log").open("wb") as log:
+                # The round inherits the lock and holds it to its end, whatever happens to this process.
+                process = subprocess.Popen([str(ROOT / "land"), "lead"], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                           pass_fds=[lock.fileno()], start_new_session=True, cwd=ROOT)
+        if process.wait():
+            failures += 1
+            if failures == 3:
+                gave_up.append((ROOT / "lead.log").read_text(errors="replace").strip())
+                return
+            time.sleep(5)
+
+
 def submit(args):
     if not args.check and not SUBJECT.fullmatch((args.message or "").split("\n")[0]):
         raise Refused("Give -m a conventional subject, for example: fix(nsh): keep the form header on one line")
     fetch()
     base, change = read_change(args)
-    with turn():
-        for _ in range(3):
-            tip = fetch()
-            tree = rebase(base, change, tip)
-            if tree == git("rev-parse", f"{tip}^{{tree}}"):
-                raise Refused("The branch already has this change")
-            paths = git("diff", "--name-only", tip, tree).splitlines()
-            if any(path.startswith("changelog/") for path in paths):
-                raise Refused("changelog/ is written only on the maintainer's request")
-            print(f"On {tip[:10]}: {len(paths)} files\n  " + "\n  ".join(paths[:40]))
-            commit = commit_tree(tree, tip, args.message or "check")
-            verify(commit, tip)
-            shot = Path(tempfile.gettempdir()) / f"nsh-land-{commit[:10]}.png"
-            screenshot(commit, shot)
-            if args.check:
-                print("Checked. Nothing was pushed or published.")
-                return
-            # Never forced: GitHub refuses it when someone pushed meanwhile, and the change is rebuilt on their commit.
-            pushed = git("push", "-q", "origin", f"{commit}:refs/heads/{BRANCH}", check=False)
-            if pushed.returncode == 0:
-                break
-            if fetch() == tip:
-                raise Refused("GitHub refused the push: " + pushed.stderr.decode(errors="replace").strip())
-            print("The branch moved meanwhile; checking again on the new tip")
-        else:
-            raise Refused("The branch moved three times in a row; run it again")
-        fetch()
-        print(f"Landed {commit}")
-        publish(commit)
-    if not args.delta:
-        refresh(Path(args.copy or ".").resolve(), change, commit)
+    rebase(base, change, git("rev-parse", TIP))
+    ticket = Ticket.create(base, change, args)
+    try:
+        gave_up, said = [], None
+        print(f"In the queue with {len(waiting()) - 1} other changes")
+        threading.Thread(target=take_turns, args=(ticket, gave_up), daemon=True).start()
+        while not ticket.result_path.exists():
+            if gave_up:
+                raise Refused(f"No round could start: {gave_up[0]}")
+            running = (read_json(ticket.state_path) or {}).get("running")
+            if running != said and running is not None:
+                print(f"Checking it in a batch of {running}" if running else "That batch did not land; this change goes into a later, smaller one")
+            said = running
+            time.sleep(0.5)
+        result = read_json(ticket.result_path)
+    finally:
+        ticket.remove()
+    if not result["ok"]:
+        raise Refused(result["text"])
+    print(result["text"])
+    if result.get("build"):
+        screenshot(result["build"], Path(tempfile.gettempdir()) / f"nsh-land-{result['build'][:10]}.png")
+    if not args.check and not args.delta:
+        refresh(Path(args.copy or ".").resolve(), change, result["commit"])
 
 
 def refresh(copy, change, commit):
@@ -234,7 +424,7 @@ def drop(args):
 
 def status(_):
     tip = fetch()
-    result = worker("status", capture=True)
+    result = worker("status", output=subprocess.PIPE)
     if result.returncode:
         raise Refused("The build worker did not answer")
     shown, disk = map(json.loads, result.stdout.decode().splitlines())
@@ -243,13 +433,18 @@ def status(_):
     print(f"Preview: {config()['preview']} shows {published[:10] if published else 'a build made before this tool'}"
           + ("" if published == tip else "; behind the branch, run `land publish`"))
     print(f"Worker:  {disk['freeGiB']} GiB free")
+    for ticket in waiting():
+        doing = "checking" if ticket.state.get("running") else "waiting"
+        print(f"Queue:   {doing} {int(time.time() - ticket.at) // 60} min  {ticket.message.splitlines()[0]}")
 
 
 def publish_tip(_):
     with turn():
         tip = fetch()
-        verify(tip, git("rev-parse", f"{tip}^"))
-        publish(tip)
+        if worker("publish", tip).returncode:
+            if verify(tip, git("rev-parse", f"{tip}^")) or worker("publish", tip).returncode:
+                raise Refused(f"{tip[:10]} is not in the preview")
+        print(f"Preview: {config()['preview']}")
 
 
 def stop_real():
@@ -306,6 +501,7 @@ def main():
         command.add_argument("-m", "--message", help="commit message")
         command.set_defaults(run=submit, check=check)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
+    commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
     live = commands.add_parser("real", help="serve the published build on this machine's own OpenChamber data, read-only")
     live.add_argument("--stop", action="store_true")
     live.set_defaults(run=real)

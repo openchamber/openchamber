@@ -1,0 +1,183 @@
+"""The landing queue against a local stand-in for GitHub and the worker: `python3 -B queue_test.py`."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+HERE = Path(__file__).resolve().parent
+# Fails on a file that holds BAD and names it; a file that holds SILENT fails without a name.
+WORKER = r'''set -eu
+echo "$1 ${2:-}" >> "$NSH_LAND_ROOT/calls"
+[ "$1" = verify ] || exit 0
+sleep "$(cat "$NSH_LAND_ROOT/delay" 2>/dev/null || echo 1)"
+cd "$NSH_LAND_ROOT/repo"
+bad=$(git grep -l BAD "$2" -- packages | sed "s/^[^:]*://") || true
+[ -z "$bad" ] || { echo "FAILED types"; echo "$bad" | sed 's|packages/nsh/||; s|$|(1,1): error|'; exit 1; }
+! git grep -q SILENT "$2" -- packages || { echo "FAILED smoke"; exit 1; }
+echo "verified $2"
+'''
+
+
+class Queue(unittest.TestCase):
+    def setUp(self):
+        self.top = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.top, ignore_errors=True)
+        self.home = self.top / "land"
+        (self.home / "copies").mkdir(parents=True)
+        self.env = {**os.environ, "NSH_LAND_HOME": str(self.home), "HOME": str(self.top), "TMPDIR": str(self.top),
+                    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        self.env.pop("NSH_LAND_SOURCE", None)
+        self.hub, seed = self.top / "hub", self.top / "seed"
+        self.git("init", "-q", "--bare", str(self.hub), cwd=self.top)
+        self.git("init", "-q", "-b", "port/nsh", str(seed), cwd=self.top)
+        files = {f"packages/nsh/src/{name}.ts": f"{name}\n" for name in "abcdefghij"}
+        files.update({"tools/nsh-lab/land/land.py": (HERE / "land.py").read_text(), "tools/nsh-lab/land/worker.sh": WORKER})
+        for name, text in files.items():
+            (seed / name).parent.mkdir(parents=True, exist_ok=True)
+            (seed / name).write_text(text)
+        self.git("add", "-A", cwd=seed)
+        self.git("commit", "-qm", "seed", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        self.git("clone", "-q", "--no-checkout", "-b", "port/nsh", str(self.hub), str(self.home / "repo"), cwd=self.top)
+        self.worker = self.top / "worker"
+        self.git("init", "-q", str(self.worker / "repo"), cwd=self.top)
+        ssh = self.top / "ssh"
+        ssh.write_text('#!/bin/sh\nwhile [ "$1" != host ]; do shift; done\nshift\ncd "$HOME"\nexec sh -c "$*"\n')
+        timeout = self.top / "bin/timeout"
+        timeout.parent.mkdir()
+        timeout.write_text('#!/bin/sh\nshift 3\nexec "$@"\n')
+        for script in (ssh, timeout):
+            script.chmod(0o755)
+        self.env["PATH"] = f"{timeout.parent}:{self.env['PATH']}"
+        shutil.copy(HERE / "land", self.home / "land")
+        (self.home / "land").chmod(0o755)
+        (self.home / "config.json").write_text(json.dumps({"ssh": [str(ssh)], "host": "host", "root": "worker", "preview": "http://preview/"}))
+
+    def git(self, *args, cwd):
+        return subprocess.run(["git", *args], cwd=cwd, env=self.env, check=True, stdout=subprocess.PIPE).stdout.decode()
+
+    def submit(self, name, text, file=None, verb="submit"):
+        land = str(self.home / "land")
+        subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        copy = self.home / "copies" / name
+        (copy / f"packages/nsh/src/{file or name}.ts").write_text(text + "\n")
+        return subprocess.Popen([land, verb, "-m", f"fix: {name}"], cwd=copy, env=self.env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def hold(self, seconds):
+        """Keep the turn while the test fills the queue."""
+        return subprocess.Popen(["python3", "-c", f"import fcntl,time; f=open({str(self.home / 'lock')!r},'a'); "
+                                 f"fcntl.flock(f,fcntl.LOCK_EX); print(1,flush=True); time.sleep({seconds})"], stdout=subprocess.PIPE)
+
+    def finish(self, processes):
+        answers = {}
+        for name, process in processes.items():
+            answers[name] = (process.communicate(timeout=90)[0], process.returncode)
+        self.assertEqual([path.name for path in (self.home / "queue").iterdir() if path.name != "rounds"], [])
+        return answers
+
+    def wait_for_the_worker(self):
+        for _ in range(200):
+            if (self.worker / "calls").exists():
+                return
+            time.sleep(0.1)
+        self.fail((self.home / "lead.log").read_text())
+
+    def landed(self):
+        return self.git("log", "--format=%s", "port/nsh", cwd=self.hub).split("\n")[:-2]
+
+    def calls(self, verb):
+        return [line.split()[1] for line in (self.worker / "calls").read_text().splitlines() if line.startswith(verb)]
+
+    def queue(self, changes):
+        holder = self.hold(6)
+        holder.stdout.readline()
+        processes = {name: self.submit(name, *([change] if isinstance(change, str) else change)) for name, change in changes.items()}
+        answers = self.finish(processes)
+        holder.communicate()
+        return answers
+
+    def test_waiting_changes_land_together_as_own_commits(self):
+        answers = self.queue({name: "new" for name in "abcd"})
+        self.assertEqual([code for _, code in answers.values()], [0] * 4, answers)
+        self.assertEqual(self.landed(), ["fix: d", "fix: c", "fix: b", "fix: a"])
+        self.assertEqual(len(self.calls("verify")), 1)
+        tip = self.git("rev-parse", "port/nsh", cwd=self.hub).strip()
+        self.assertEqual(self.calls("publish"), [tip])
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.home / "copies/a").strip(), tip)
+
+    def test_a_named_failure_is_set_aside_at_once(self):
+        answers = self.queue({"a": "new", "b": "BAD", "c": "new", "d": "new"})
+        self.assertEqual([code for _, code in answers.values()], [0, 1, 0, 0], answers)
+        self.assertIn("src/b.ts(1,1): error", answers["b"][0])
+        self.assertEqual(sorted(self.landed()), ["fix: a", "fix: c", "fix: d"])
+        self.assertEqual(len(self.calls("verify")), 3)
+
+    def test_a_failure_without_a_name_is_found_by_halves(self):
+        answers = self.queue({"a": "new", "b": "new", "c": "SILENT", "d": "new"})
+        self.assertEqual([code for _, code in answers.values()], [0, 0, 1, 0], answers)
+        self.assertEqual(sorted(self.landed()), ["fix: a", "fix: b", "fix: d"])
+        for commit in self.calls("publish"):
+            self.assertNotIn("SILENT", self.git("show", f"{commit}:packages/nsh/src/c.ts", cwd=self.hub))
+
+    def test_changes_to_the_same_line_do_not_share_a_batch(self):
+        answers = self.queue({"a": ("one", "a"), "b": ("two", "a"), "c": "new"})
+        self.assertEqual([code for _, code in answers.values()], [0, 1, 0], answers)
+        self.assertIn("changed on the branch in the same places", answers["b"][0])
+        self.assertEqual(sorted(self.landed()), ["fix: a", "fix: c"])
+
+    def test_a_check_goes_alone_and_is_never_pushed(self):
+        holder = self.hold(5)
+        holder.stdout.readline()
+        answers = self.finish({"a": self.submit("a", "new", verb="check"), "b": self.submit("b", "new"),
+                               "c": self.submit("c", "new", verb="check")})
+        holder.communicate()
+        self.assertEqual([code for _, code in answers.values()], [0, 0, 0], answers)
+        self.assertEqual(len(self.calls("verify")), 3)
+        self.assertEqual(self.landed(), ["fix: b"])
+
+    def test_killing_the_author_who_started_the_round_keeps_it_going(self):
+        (self.worker / "delay").write_text("5")
+        first = self.submit("a", "new")
+        self.wait_for_the_worker()
+        second = self.submit("b", "new")
+        time.sleep(1)
+        first.kill()
+        first.communicate()
+        answer = self.finish({"b": second})["b"]
+        self.assertEqual(answer[1], 0, answer)
+        self.assertEqual(self.landed(), ["fix: b", "fix: a"])
+
+    def test_a_killed_waiting_author_leaves_the_queue(self):
+        holder = self.hold(5)
+        holder.stdout.readline()
+        gone, stays = self.submit("a", "new"), self.submit("b", "new")
+        time.sleep(2.5)
+        gone.kill()
+        gone.communicate()
+        self.assertEqual(self.finish({"b": stays})["b"][1], 0)
+        holder.communicate()
+        self.assertEqual(self.landed(), ["fix: b"])
+
+    def test_a_push_from_elsewhere_is_built_upon(self):
+        (self.worker / "delay").write_text("4")
+        change = self.submit("a", "new")
+        self.wait_for_the_worker()
+        seed = self.top / "seed"
+        (seed / "other").write_text("x")
+        self.git("add", "-A", cwd=seed)
+        self.git("commit", "-qm", "elsewhere", cwd=seed)
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=seed)
+        answer = self.finish({"a": change})["a"]
+        self.assertEqual(answer[1], 0, answer)
+        self.assertEqual(self.landed(), ["fix: a", "elsewhere"])
+        self.assertEqual(len(self.calls("verify")), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

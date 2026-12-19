@@ -11,7 +11,7 @@ The operator's Mac already has both tools: the lab in `~/.openchamber-nsh/lab` a
 
 ## Land a finished change
 
-Run it on the Mac. It takes about two minutes plus the wait for the changes before yours, so start it as a background command and let its result wake you.
+Run it on the Mac. Everything that waits is checked and landed as one batch, each change as its own commit, so a wait is usually one round, about two minutes, plus the one already running. Start it as a background command and let its result wake you.
 
 ```sh
 land=~/.openchamber-nsh/land/land
@@ -28,10 +28,11 @@ $land submit --delta SHA256 -m "fix(nsh): what the user sees now"
 ```sh
 $land copy my-topic     # prints the folder; edit the files there
 cd ~/.openchamber-nsh/land/copies/my-topic
-$land check             # optional: gate, build and smoke, nothing is pushed
 $land submit -m "fix(nsh): what the user sees now"
 cd ~ && $land drop my-topic
 ```
+
+`submit` runs every check itself. `$land check` runs the same without pushing and takes a round of its own, so use it only for a change you do not want to land yet.
 
 `submit` takes every edit in the copy, so keep one topic per copy. After landing the copy moves to the new tip, ready for the next edit. The subject is a conventional commit; add a body after an empty line. The copy has no `node_modules`: the worker runs type-check, lint and tests.
 
@@ -40,12 +41,13 @@ What it answers:
 - `Landed <commit>` and `Preview: <address>`: the change is on `origin/port/nsh` and in the preview. Open the printed screenshot and the preview, and look at your change there.
 - `FAILED <step>` with the end of its log: nothing was pushed. Fix the edit and run the same command again. With `--delta`, update in the lab first and pass the new delta.
 - `These files changed on the branch in the same places`: make a fresh copy, redo the edit there, land the copy.
-- `Another change is landing; waiting for the turn`: leave it running.
+- `In the queue with N other changes` and `Checking it in a batch of N`: leave it running. If you stop it before its batch starts, the change leaves the queue; after that it may still land.
+- `That batch did not land`: something in the batch failed. Yours goes again in a smaller batch by itself; do nothing.
 - `<commit> is not in the preview`: the change is on the branch. Run `$land publish`.
 
 Chrome opens the page against a fixed test server, so a change to the server itself (`packages/web`) is checked only by type-check and lint here. Run it in a development instance before you land it.
 
-Never push to `port/nsh` yourself, and never edit the preview's folder on the worker. `$land status` shows the branch tip, what the preview shows and the worker's free disk. How it works is in [land/README.md](land/README.md).
+Never push to `port/nsh` yourself, and never edit the preview's folder on the worker. `$land status` shows the branch tip, what the preview shows, the worker's free disk and the queue. How it works is in [land/README.md](land/README.md).
 
 ## First installation
 
