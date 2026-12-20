@@ -28,6 +28,14 @@ describe('browser control events to clients', () => {
     expect(written.map((entry) => entry.to)).toEqual(['desktop', 'web-tab', 'desktop']);
   });
 
+  it('reports how many clients are connected', () => {
+    const { clients, events } = setup(client('desktop', true), client('web-tab', false));
+
+    expect(events.connectedClientCount()).toBe(2);
+    clients.clear();
+    expect(events.connectedClientCount()).toBe(0);
+  });
+
   it('drops a client whose stream fails and does not count it', () => {
     const broken = client('gone', true, true);
     const { clients, events } = setup(client('desktop', true), broken);

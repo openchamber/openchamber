@@ -19,7 +19,9 @@ itself; it can only ask and wait.
   (`GET /api/browser-control/uploads/:token/:index`).
 - `client-events.js` supplies `emitRequest`, which writes the request to the
   OpenChamber SSE clients `../../runtime.js` hands it and returns how many were
-  reached. The event carries
+  reached. It exposes `connectedClientCount` so the broker can tell "no client
+  is connected at all" from "only clients that cannot drive a page are
+  connected". The event carries
   the same `context` (`directory`, `sessionId`, each `null` when unknown) the
   extension provider receives, so the in-app browser knows which session asked.
 - `provider.js` sits between the control service and the broker. It reads
