@@ -102,9 +102,9 @@ final class RootRuntimeProbe {
                     if (System.nanoTime() >= deadline) {
                         process.destroy();
                         try {
-                            if (!waitForExit(process, 1_000L)) process.destroyForcibly();
+                            waitForExit(process, 1_000L);
                         } catch (InterruptedException interrupted) {
-                            process.destroyForcibly();
+                            process.destroy();
                             Thread.currentThread().interrupt();
                         }
                         joinReader(reader, 500L);
@@ -116,14 +116,14 @@ final class RootRuntimeProbe {
             joinReader(reader, 1_000L);
             return parse(true, false, exitCode, output.text());
         } catch (IOException error) {
-            if (process != null) process.destroyForcibly();
+            if (process != null) process.destroy();
             return parse(true, false, -1, "");
         } catch (InterruptedException interrupted) {
-            if (process != null) process.destroyForcibly();
+            if (process != null) process.destroy();
             Thread.currentThread().interrupt();
             return parse(true, true, -1, output.text());
         } finally {
-            if (process != null && process.isAlive()) process.destroyForcibly();
+            if (process != null && isRunning(process)) process.destroy();
             if (reader != null && reader.isAlive()) reader.interrupt();
         }
     }
@@ -135,7 +135,7 @@ final class RootRuntimeProbe {
         String uid = marker(output, "__OC_ROOT_UID__=");
         boolean rootGranted = "0".equals(uid);
         if (!rootGranted) {
-            return result(Status.ROOT_DENIED, false, null, emptySet(), emptyList(), false, exitCode);
+            if (uid == null && exitCode != 77) {\n                return result(Status.ERROR, false, null, emptySet(), emptyList(), false, exitCode);\n            }\n            return result(Status.ROOT_DENIED, false, null, emptySet(), emptyList(), false, exitCode);
         }
 
         String busyboxPath = marker(output, "__OC_BUSYBOX_PATH__=");
@@ -177,7 +177,7 @@ final class RootRuntimeProbe {
             "  [ -n \"$applets\" ] || continue",
             "  printf '__OC_BUSYBOX_PATH__=%s\\n' \"$candidate\"",
             "  printf '__OC_APPLETS_BEGIN__\\n%s\\n__OC_APPLETS_END__\\n' \"$applets\"",
-            "  if \"\"$candidate\" unshare -m --propagation private \"$candidate\" sh -c ':' >/dev/null 2>&1 || \"$candidate\" unshare -m --propagation private \"$candidate\" ash -c ':' >/dev/null 2>&1; then",
+            "  if \"$candidate\" unshare -m --propagation private \"$candidate\" sh -c ':' >/dev/null 2>&1 || \"$candidate\" unshare -m --propagation private \"$candidate\" ash -c ':' >/dev/null 2>&1; then",
             "    printf '__OC_UNSHARE_OK__=1\\n'",
             "  else",
             "    printf '__OC_UNSHARE_OK__=0\\n'",
@@ -262,10 +262,10 @@ final class RootRuntimeProbe {
                 Thread.sleep(25L);
             }
         }
-        return !process.isAlive();
+        return !isRunning(process);
     }
 
-    private static void joinReader(Thread reader, long timeoutMs) throws InterruptedException {
+    private static boolean isRunning(Process process) {\n        try {\n            process.exitValue();\n            return false;\n        } catch (IllegalThreadStateException stillRunning) {\n            return true;\n        }\n    }\n\n    private static void joinReader(Thread reader, long timeoutMs) throws InterruptedException {
         reader.join(timeoutMs);
     }
 
@@ -292,7 +292,7 @@ final class RootRuntimeProbe {
 
         String text() {
             synchronized (bytes) {
-                return bytes.toString(java.nio.charset.StandardCharsets.UTF_8);
+                return new String(bytes.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
             }
         }
     }
