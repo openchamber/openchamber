@@ -59,13 +59,13 @@ public final class LocalLinuxRuntimeService extends Service {
 
         if (ACTION_SETUP.equals(action)) {
             if (!"running".equals(readState(this))) {
-                startInForeground("Preparing Ubuntu and OpenChamber…");
+                startInForeground("Preparing Ubuntu and OpenChamber…", false);
                 setState(this, "preparing", null);
             }
             return START_NOT_STICKY;
         }
 
-        startInForeground("Starting the local OpenChamber server…");
+        startInForeground("Starting the local OpenChamber server…", true);
         if (!STARTING.compareAndSet(false, true)) {
             return START_NOT_STICKY;
         }
@@ -78,8 +78,8 @@ public final class LocalLinuxRuntimeService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void startInForeground(String text) {
-        Notification notification = buildNotification(text, true);
+    private void startInForeground(String text, boolean canStop) {
+        Notification notification = buildNotification(text, true, canStop);
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(
                 NOTIFICATION_ID,
@@ -250,10 +250,10 @@ public final class LocalLinuxRuntimeService extends Service {
 
     private void updateNotification(String text) {
         NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager != null) manager.notify(NOTIFICATION_ID, buildNotification(text, true));
+        if (manager != null) manager.notify(NOTIFICATION_ID, buildNotification(text, true, "OpenChamber local server is running on this device".equals(text)));
     }
 
-    private Notification buildNotification(String text, boolean ongoing) {
+    private Notification buildNotification(String text, boolean ongoing, boolean canStop) {
         Intent stopIntent = new Intent(this, LocalLinuxRuntimeService.class);
         stopIntent.setAction(ACTION_STOP);
         PendingIntent stopPendingIntent = PendingIntent.getService(
@@ -262,15 +262,17 @@ public final class LocalLinuxRuntimeService extends Service {
             stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_notify)
             .setContentTitle("OpenChamber local runtime")
             .setContentText(text)
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .addAction(android.R.drawable.ic_media_pause, "Stop", stopPendingIntent)
-            .build();
+            .setCategory(NotificationCompat.CATEGORY_SERVICE);
+        if (canStop) {
+            builder.addAction(android.R.drawable.ic_media_pause, "Stop", stopPendingIntent);
+        }
+        return builder.build();
     }
 
     private void createNotificationChannel() {
