@@ -168,7 +168,7 @@ final class UbuntuRootfsInstaller {
         String temporary = shellQuote(new File(parent, "rootfs.installing").getAbsolutePath());
         String backup = shellQuote(new File(parent, "rootfs.previous").getAbsolutePath());
 
-        String inner = String.join("\n",
+        String inner = ShellStrings.joinLines(
             "set -eu",
             "BB=" + bb,
             "ARCHIVE=" + archive,
