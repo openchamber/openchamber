@@ -126,7 +126,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
   test('starts the foreground setup service before any Root probe', async () => {
     const { calls, deps } = createDependencies();
     await prepareAndStartLocalUbuntuServer(deps);
-    expect(calls[0]).toBe('beginSetup');
+    expect(calls).toEqual(['inspectServer', 'beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'installRootfs', 'verifyChroot', 'provisionRuntime', 'startServer']);
     expect(calls[calls.length - 1]).toBe('startServer');
     expect(calls).not.toContain('stopSetup');
   });
@@ -137,7 +137,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('failed');
     expect(result.error).toBe('setup_foreground_service_unavailable');
-    expect(calls).toEqual(['beginSetup']);
+    expect(calls).toEqual(['inspectServer', 'beginSetup']);
   });
   test('does not request Root when su is not available', async () => {
     const { calls, deps } = createDependencies();
