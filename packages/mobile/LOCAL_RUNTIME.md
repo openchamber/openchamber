@@ -9,7 +9,12 @@ The Android app will support two local Linux execution backends over one runtime
 - **Root Chroot**: on a device where the user explicitly grants Root and the kernel/SELinux policy permits the required operations, launch a Linux userland through a private mount namespace and the kernel `chroot(2)` syscall. This is the preferred performance path.
 - **PRoot**: on devices without Root, run the same supported userland through PRoot. It is a compatibility path, not a kernel-isolated container.
 
-The first supported root filesystem is Ubuntu 24.04 LTS on `arm64-v8a`. Ubuntu 26.04 LTS is a later compatibility target, not a floating `latest` dependency.
+The first supported root filesystem is Ubuntu 24.04 LTS on `arm64-v8a`. The bootstrap archive is pinned to Ubuntu Base 24.04.5:
+- URL: `https://cdimages.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz`
+- SHA-256: `a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2`
+- Installed at `filesDir/local-linux/ubuntu-24.04.5/chroot/rootfs`
+
+Ubuntu 26.04 LTS is a later compatibility target, not a floating `latest` dependency.
 
 The OpenChamber web server, OpenCode engine, Node/Bun runtime, Agent shell tools, Git, ripgrep, and PTY processes must run inside the same Linux userland. Starting the HTTP server alone is not a successful runtime milestone: an Agent tool call must execute a real command and return its output.
 
@@ -67,7 +72,15 @@ The second slice adds an Android Root capability probe:
 - Result states distinguish missing `su`, Root denial, timeout, missing/incomplete BusyBox, unavailable mount namespaces, and bind-mount failure.
 - A Capacitor plugin exposes these operations to the UI, with TypeScript schema validation at the boundary.
 
-Both slices have focused Java and Bun tests in the branch. The probe API is registered in Android, but no user-facing settings action has been added yet. Neither slice is wired to the rootfs downloader, foreground service, PTY supervisor, or OpenChamber/OpenCode server launcher. The existing APK is not yet a self-contained local-server build.
+The third slice adds the pinned Ubuntu Base installer:
+- Downloads the official ARM64 archive over HTTPS to a temporary cache file and enforces a 64 MiB cap.
+- Verifies the pinned SHA-256 before invoking Root; an unverified archive is never extracted.
+- Uses BusyBox `unshare -m --propagation private` and `tar -xzpf` to extract into `rootfs.installing`.
+- Checks that `/bin/sh` exists, prepares mountpoints for `/proc`, `/dev`, `/sys`, `/storage/emulated/0`, `/sdcard`, and `/workspace`, then writes the readiness marker.
+- Swaps the new rootfs into place only after extraction/validation; an existing rootfs is restored if the rename fails.
+- Returns distinct ABI, free-space, download, checksum, Root, BusyBox, timeout, and extraction states.
+
+Focused Java and Bun tests cover the command contract and TypeScript result parsing. The Root probe and installer APIs are registered in Android and exposed to the UI layer, but no user-facing settings action has been added yet. The installer is not yet wired to a foreground service, PTY supervisor, PRoot rootfs path, or OpenChamber/OpenCode server launcher. The existing APK is not yet a self-contained local-server build.
 
 ## Reference and licensing
 
