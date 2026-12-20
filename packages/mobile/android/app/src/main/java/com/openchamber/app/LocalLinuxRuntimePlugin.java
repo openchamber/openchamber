@@ -120,22 +120,30 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             );
             try {
                 activity.startActivity(intent);
-                call.resolve(new JSObject().put("status", "settings_opened"));
+                JSObject result = new JSObject();
+                result.put("status", "settings_opened");
+                call.resolve(result);
             } catch (android.content.ActivityNotFoundException missingAppSettings) {
                 try {
                     activity.startActivity(new android.content.Intent(
                         android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
                     ));
-                    call.resolve(new JSObject().put("status", "settings_opened"));
+                    JSObject result = new JSObject();
+                    result.put("status", "settings_opened");
+                    call.resolve(result);
                 } catch (android.content.ActivityNotFoundException missingSettings) {
-                    call.resolve(new JSObject().put("status", "settings_unavailable"));
+                    JSObject result = new JSObject();
+                    result.put("status", "settings_unavailable");
+                    call.resolve(result);
                 }
             }
             return;
         }
         if (sdk <= 28) {
             if (UbuntuRuntimeProvisioner.hasPhoneStorageAccess(activity)) {
-                call.resolve(new JSObject().put("status", "granted"));
+                JSObject result = new JSObject();
+                result.put("status", "granted");
+                call.resolve(result);
                 return;
             }
             activity.requestPermissions(
@@ -145,10 +153,14 @@ public class LocalLinuxRuntimePlugin extends Plugin {
                 },
                 STORAGE_PERMISSION_REQUEST
             );
-            call.resolve(new JSObject().put("status", "permission_prompted"));
+            JSObject result = new JSObject();
+            result.put("status", "permission_prompted");
+            call.resolve(result);
             return;
         }
-        call.resolve(new JSObject().put("status", "scoped_storage_limited"));
+        JSObject result = new JSObject();
+        result.put("status", "scoped_storage_limited");
+        call.resolve(result);
     }
 
     /** Installs the fixed Ubuntu Base image after Root was granted and BusyBox was probed. */
@@ -255,22 +267,22 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         );
         java.io.File rootfs = new java.io.File(rootfsPath);
         if (busyboxPath == null || busyboxPath.isEmpty()) {
-            resolveLocalServer(call, "root_capability_not_verified", null, null);
+            resolveLocalServer(call, "root_capability_not_verified", null);
             return;
         }
         if (!UbuntuRuntimeProvisioner.isReady(rootfs)) {
-            resolveLocalServer(call, "runtime_not_ready", null, null);
+            resolveLocalServer(call, "runtime_not_ready", null);
             return;
         }
         if (!UbuntuRuntimeProvisioner.hasPhoneStorageAccess(appContext)) {
-            resolveLocalServer(call, "phone_storage_permission_required", null, null);
+            resolveLocalServer(call, "phone_storage_permission_required", null);
             return;
         }
         if (!LocalServerCredentialStore.passwordFile(appContext).isFile()) {
             try {
                 LocalServerCredentialStore.getOrCreate(appContext);
             } catch (java.io.IOException failure) {
-                resolveLocalServer(call, "local_password_unavailable", null, null);
+                resolveLocalServer(call, "local_password_unavailable", null);
                 return;
             }
         }
@@ -281,7 +293,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
                 password = LocalServerCredentialStore.getOrCreate(appContext);
                 LocalLinuxRuntimeService.requestStart(appContext);
             } catch (RuntimeException | java.io.IOException failure) {
-                resolveLocalServer(call, "service_start_failed", null, null);
+                resolveLocalServer(call, "service_start_failed", null);
                 return;
             }
 
@@ -298,18 +310,18 @@ public class LocalLinuxRuntimePlugin extends Plugin {
                     return;
                 }
                 if ("failed".equals(state)) {
-                    resolveLocalServer(call, "failed", LocalLinuxRuntimeService.readError(appContext), null);
+                    resolveLocalServer(call, "failed", LocalLinuxRuntimeService.readError(appContext));
                     return;
                 }
                 try {
                     Thread.sleep(250L);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
-                    resolveLocalServer(call, "cancelled", null, null);
+                    resolveLocalServer(call, "cancelled", null);
                     return;
                 }
             }
-            resolveLocalServer(call, "start_timeout", LocalLinuxRuntimeService.readError(appContext), null);
+            resolveLocalServer(call, "start_timeout", LocalLinuxRuntimeService.readError(appContext));
         });
     }
 
@@ -338,7 +350,9 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         }
         try {
             LocalLinuxRuntimeService.requestStop(appContext);
-            call.resolve(new JSObject().put("status", "stopping"));
+            JSObject result = new JSObject();
+            result.put("status", "stopping");
+            call.resolve(result);
         } catch (RuntimeException failure) {
             call.reject("Could not stop the local server");
         }
@@ -348,7 +362,6 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         PluginCall call,
         String status,
         String error,
-        String ignored
     ) {
         JSObject result = new JSObject();
         result.put("status", status);
