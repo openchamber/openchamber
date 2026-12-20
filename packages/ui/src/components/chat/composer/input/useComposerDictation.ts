@@ -10,6 +10,7 @@ import { toast } from '@/components/ui';
 import { appendInlineText } from '../../composer/text';
 import { useDictationOrigin } from '../../composer/state/useDictationOrigin';
 import { useOwnSlotHasComposerRecording } from '@/lib/dictation/composerRecording';
+import { useConversationDraft } from '@/hooks/useConversation';
 
 type Dependencies = {
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'setMessage' | 'composerText'>;
@@ -33,6 +34,7 @@ export function useComposerDictation({
     const { chatDraftIdentity, currentSessionId, isBtwActive, newSessionDraft, newSessionDraftOpen } = sessionScope;
 
     const recordingActive = useOwnSlotHasComposerRecording();
+    useConversationDraft(chatDraftIdentity, currentSessionId, isBtwActive, restoreDraft);
     const { markDictationStart, markDictationSendConfirmed, keepTranscriptForOrigin, hasSendTargetMoved } = useDictationOrigin({
         originRef: dictationOriginRef,
         newSessionDraftId: newSessionDraftOpen && !currentSessionId && !isBtwActive ? newSessionDraft.draftId : null,

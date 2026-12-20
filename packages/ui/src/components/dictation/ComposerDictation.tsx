@@ -154,7 +154,8 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
         acceptPartialTranscript,
         discardFailedDictation,
     } = dictation;
-    const status = voice.phase ? 'recording' : dictationStatus;
+    const status = voice.phase === 'finishing' ? 'uploading' : voice.phase === 'draftFailed' ? 'failed'
+        : voice.phase ? 'recording' : dictationStatus;
     const duration = voice.phase ? voice.duration : dictationDuration;
     const subscribeLevel = voice.instance?.subscribeLevel ?? dictationLevel;
     const conversation = voice.instance;
@@ -191,7 +192,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     }, [onSendStart]);
 
     const confirmWith = React.useCallback((action: 'insert' | 'send') => {
-        if (conversation) return conversation.end();
+        if (conversation) return conversation.finish();
         void confirmDictation(() => {
             pendingActionRef.current = action;
             if (action === 'send') {
@@ -324,14 +325,17 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
             cleanupScroll();
         };
     }, [hasSalvageText, partialTranscript]);
+    const retry = () => {
+        if (conversation) return conversation.retryDraft();
+        pendingActionRef.current = 'insert';
+        void retryFailedDictation();
+    };
+    const discard = conversation?.end ?? discardFailedDictation;
     useComposerRecordingPublication({ status, duration, error, errorReason, partialTranscript }, {
         finish: () => confirmWith('insert'),
         cancel: () => { void cancelDictation(); },
-        retry: () => {
-            pendingActionRef.current = 'insert';
-            void retryFailedDictation();
-        },
-        discard: discardFailedDictation,
+        retry,
+        discard,
         acceptPartial: () => {
             pendingActionRef.current = 'insert';
             acceptPartialTranscript();
@@ -360,11 +364,6 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     }
 
     const isActive = status !== 'idle';
-
-    const retry = () => {
-        pendingActionRef.current = 'insert';
-        void retryFailedDictation();
-    };
 
     const placeholderText = (() => {
         if (status === 'failed') {
@@ -509,7 +508,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                             <Icon name="loader-4" className="ms-1 h-4 w-4 animate-spin" style={{ color: currentTheme.colors.surface.mutedForeground }} />
                         ) : null}
                         <div className={cn('ms-auto flex flex-shrink-0 items-center', isMobile ? 'gap-x-1' : 'gap-x-1.5 md:gap-x-3')}>
-                            {conversation ? (
+                            {conversation && status === 'recording' ? (
                                 <>
                                     <button type="button" {...keepKeyboardFocusProps} disabled={!voice.running && (voice.detached ? !conversation.canResume() : !voice.allowed)}
                                         aria-label={voice.running ? t('voice.chat.mute') : t('voice.chat.resume')}
@@ -521,7 +520,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                     <button type="button" {...keepKeyboardFocusProps}
                                         aria-label={t('voice.chat.end')} title={t('voice.chat.end')}
                                         className={cn(footerIconButtonClass, 'text-[var(--status-error-text)]', isMobile && 'size-9')}
-                                        onClick={conversation.end}>
+                                        onClick={conversation.finish}>
                                         <Icon name="phone-hang-up" className={iconSizeClass} />
                                     </button>
                                 </>
@@ -579,7 +578,7 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                         type="button"
                                         {...keepKeyboardFocusProps}
                                         className={cn(footerIconButtonClass, 'text-muted-foreground hover:text-foreground')}
-                                        onClick={discardFailedDictation}
+                                        onClick={discard}
                                         title={t('chat.dictation.discard')}
                                         aria-label={t('chat.dictation.discard')}
                                     >
