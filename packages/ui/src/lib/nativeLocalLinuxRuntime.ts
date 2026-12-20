@@ -35,6 +35,7 @@ const ROOTFS_INSTALL_STATUSES = [
   'already_ready',
   'unsupported_abi',
   'insufficient_storage',
+  'workspace_unavailable',
   'su_unavailable',
   'root_denied',
   'busybox_missing',
