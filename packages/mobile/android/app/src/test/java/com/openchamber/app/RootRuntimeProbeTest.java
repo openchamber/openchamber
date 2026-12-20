@@ -1,0 +1,89 @@
+package com.openchamber.app;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class RootRuntimeProbeTest {
+    private static final String COMPLETE_APPLETS =
+        "ash\nsh\nunshare\nmount\nchroot\nmkdir\ntar\nsha256sum\n";
+
+    @Test
+    public void recognizesAWorkingRootAndCompleteBusyBox() {
+        RootRuntimeProbe.Result result = RootRuntimeProbe.parse(
+            true, false, 0,
+            "__OC_ROOT_UID__=0\n" +
+            "__OC_BUSYBOX_PATH__=/data/adb/ksu/bin/busybox\n" +
+            "__OC_APPLETS_BEGIN__\n" + COMPLETE_APPLETS +
+            "__OC_APPLETS_END__\n__OC_UNSHARE_OK__=1\n"
+        );
+
+        assertEquals(RootRuntimeProbe.Status.READY, result.status);
+        assertTrue(result.rootGranted);
+        assertEquals("/data/adb/ksu/bin/busybox", result.busyboxPath);
+        assertTrue(result.hasApplet("chroot"));
+        assertTrue(result.hasApplet("mount"));
+        assertTrue(result.mountNamespaceSupported);
+        assertTrue(result.missingApplets.isEmpty());
+    }
+
+    @Test
+    public void distinguishesRootDeniedFromMissingBusyBox() {
+        RootRuntimeProbe.Result denied = RootRuntimeProbe.parse(
+            true, false, 77, "__OC_ROOT_UID__=2000\n"
+        );
+        RootRuntimeProbe.Result missing = RootRuntimeProbe.parse(
+            true, false, 78, "__OC_ROOT_UID__=0\n"
+        );
+
+        assertEquals(RootRuntimeProbe.Status.ROOT_DENIED, denied.status);
+        assertFalse(denied.rootGranted);
+        assertEquals(RootRuntimeProbe.Status.BUSYBOX_MISSING, missing.status);
+        assertTrue(missing.rootGranted);
+    }
+
+    @Test
+    public void reportsMissingRequiredAppletsInsteadOfAssumingBusyBoxIsEnough() {
+        RootRuntimeProbe.Result result = RootRuntimeProbe.parse(
+            true, false, 0,
+            "__OC_ROOT_UID__=0\n" +
+            "__OC_BUSYBOX_PATH__=/system/xbin/busybox\n" +
+            "__OC_APPLETS_BEGIN__\nsh\nmount\nchroot\n" +
+            "__OC_APPLETS_END__\n__OC_UNSHARE_OK__=1\n"
+        );
+
+        assertEquals(RootRuntimeProbe.Status.BUSYBOX_INCOMPLETE, result.status);
+        assertTrue(result.missingApplets.contains("unshare"));
+        assertTrue(result.missingApplets.contains("tar"));
+        assertTrue(result.missingApplets.contains("sha256sum"));
+    }
+
+    @Test
+    public void requiresWorkingMountNamespaceNotOnlyAnUnshareApplet() {
+        RootRuntimeProbe.Result result = RootRuntimeProbe.parse(
+            true, false, 0,
+            "__OC_ROOT_UID__=0\n" +
+            "__OC_BUSYBOX_PATH__=/data/adb/magisk/busybox\n" +
+            "__OC_APPLETS_BEGIN__\n" + COMPLETE_APPLETS +
+            "__OC_APPLETS_END__\n__OC_UNSHARE_OK__=0\n"
+        );
+
+        assertEquals(RootRuntimeProbe.Status.MOUNT_NAMESPACE_UNAVAILABLE, result.status);
+        assertFalse(result.mountNamespaceSupported);
+    }
+
+    @Test
+    public void distinguishesMissingSuAndTimedOutAuthorization() {
+        RootRuntimeProbe.Result missingSu = RootRuntimeProbe.parse(
+            false, false, -1, ""
+        );
+        RootRuntimeProbe.Result timeout = RootRuntimeProbe.parse(
+            true, true, -1, ""
+        );
+
+        assertEquals(RootRuntimeProbe.Status.SU_UNAVAILABLE, missingSu.status);
+        assertEquals(RootRuntimeProbe.Status.TIMEOUT, timeout.status);
+    }
+}
