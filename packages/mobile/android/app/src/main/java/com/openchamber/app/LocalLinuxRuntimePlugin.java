@@ -86,6 +86,8 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             case UNSUPPORTED_ABI: return "unsupported_abi";
             case INSUFFICIENT_STORAGE: return "insufficient_storage";
             case SU_UNAVAILABLE: return "su_unavailable";
+            case ROOT_DENIED: return "root_denied";
+            case BUSYBOX_MISSING: return "busybox_missing";
             case DOWNLOAD_FAILED: return "download_failed";
             case CHECKSUM_FAILED: return "checksum_failed";
             case TIMEOUT: return "timeout";
