@@ -361,7 +361,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
     private static void resolveLocalServer(
         PluginCall call,
         String status,
-        String error,
+        String error
     ) {
         JSObject result = new JSObject();
         result.put("status", status);
