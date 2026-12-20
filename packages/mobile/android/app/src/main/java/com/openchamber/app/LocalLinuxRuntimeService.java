@@ -355,6 +355,7 @@ public final class LocalLinuxRuntimeService extends Service {
 
     @Override
     public void onDestroy() {
+        boolean wasStopping = stopping;
         stopping = true;
         Process process = activeProcess;
         if (process != null && isRunning(process)) process.destroy();
@@ -363,7 +364,7 @@ public final class LocalLinuxRuntimeService extends Service {
         if (launcher != null && launcher != Thread.currentThread()) launcher.interrupt();
         // launchAndMonitor releases STARTING in its finally block after it has observed shutdown.
         String state = readState(this);
-        if (stopping || "preparing".equals(state)) {
+        if (wasStopping || "preparing".equals(state) || "stopped".equals(state)) {
             setState(this, "stopped", null);
         } else if (!"failed".equals(state)) {
             setState(this, "failed", "service_destroyed_unexpectedly");
