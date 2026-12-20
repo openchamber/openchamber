@@ -422,7 +422,8 @@ export const prepareAndStartLocalUbuntuServer = async (
     port: 43821,
     error: 'local_runtime_unavailable',
   };
-  if (!pluginAvailable()) return fallback;
+  // Injected dependencies are used by unit tests; the production path requires the native Android plugin.
+  if (!pluginAvailable() && Object.keys(overrides).length === 0) return fallback;
 
   const dependencies: LocalUbuntuRuntimeSetupDependencies = {
     inspectRoot: inspectLocalLinuxRoot,
