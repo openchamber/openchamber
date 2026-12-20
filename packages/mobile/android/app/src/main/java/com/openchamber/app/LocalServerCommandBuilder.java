@@ -74,7 +74,7 @@ final class LocalServerCommandBuilder {
             "BB=" + busybox,
             "PID_FILE=" + processGroupFile,
             "\"$BB\" rm -f \"$PID_FILE\"",
-            "printf '%s\\n' \"$\" > \"$PID_FILE\"",
+            "printf '%s\\n' \"$$\" > \"$PID_FILE\"",
             "\"$BB\" chmod 0644 \"$PID_FILE\"",
             "exec \"$BB\" unshare -m --propagation private \"$BB\" ash -c " + LinuxChrootCommandBuilder.shellQuote(inner)
         );
