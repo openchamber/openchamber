@@ -1717,7 +1717,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
     return <GitRepositoryUnreadableState directory={unreadable.directory} message={unreadable.message} />;
   }
 
-  if (isGitRepo === null || (isGitRepo === true && !status)) {
+  if (activeScope !== 'turn' && (isGitRepo === null || (isGitRepo === true && !status))) {
     return (
       <div className="flex h-full items-center justify-center">
         <div className="flex items-center gap-2 text-muted-foreground">
@@ -1728,7 +1728,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
     );
   }
 
-  if (isGitRepo === false) {
+  if (activeScope !== 'turn' && isGitRepo === false) {
     return picksByHand && repositoryListing ? <RepositoryPickList listing={repositoryListing} /> : (
       <NestedRepoResolutionStates
         root={currentDirectory}
@@ -1895,7 +1895,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
           onCommitConflict={handleCommitConflict}
           onCommitActionSuccess={handleCommitActionSuccess}
           branchDivider={historyBranchDivider}
-          rootIsGitRepo={rootIsGitRepo}
+          rootIsGitRepo={rootIsGitRepo} repositoriesPending={repositoriesOwner.rootRead.kind === 'pending' || repositoriesOwner.discovery.kind === 'pending'}
           nestedRepos={nestedRepos}
         />
       )}

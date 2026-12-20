@@ -77,6 +77,7 @@ interface UnifiedReviewScopeViewProps {
     direction: 'up' | 'down';
   } | null;
   rootIsGitRepo: boolean | null;
+  repositoriesPending: boolean;
   nestedRepos: NestedRepoDiscovery | undefined;
 }
 
@@ -103,6 +104,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   onCommitActionSuccess,
   branchDivider = null,
   rootIsGitRepo,
+  repositoriesPending,
   nestedRepos,
 }) => {
   const { t } = useI18n();
@@ -216,8 +218,8 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     },
   });
 
-  const [prevScopeContext, setPrevScopeContext] = React.useState(`${activeDiffScope}:${effectiveDirectory ?? ''}`);
-  const scopeContext = `${activeDiffScope}:${effectiveDirectory ?? ''}`;
+  const scopeContext = `${activeDiffScope}:${(activeDiffScope === 'turn' ? rootDirectory : effectiveDirectory) ?? ''}`;
+  const [prevScopeContext, setPrevScopeContext] = React.useState(scopeContext);
   if (prevScopeContext !== scopeContext) {
     setPrevScopeContext(scopeContext);
     setDrilledCommit(null);
@@ -298,6 +300,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     rootDirectory,
     effectiveDirectory,
     rootIsGitRepo,
+    repositoriesPending,
     nestedRepos,
     repositoryOptions,
     files,
