@@ -165,7 +165,7 @@ final class UbuntuRuntimeProvisioner {
     }
 
     static boolean isReady(File rootfs) {
-        File marker = new File(rootfs, READY_MARKER);
+        File marker = new File(rootfs, "opt/openchamber/" + READY_MARKER);
         if (!marker.isFile()) return false;
         try (InputStream input = new FileInputStream(marker)) {
             byte[] bytes = new byte[512];
@@ -211,7 +211,7 @@ final class UbuntuRuntimeProvisioner {
 
         StringBuilder resolv = new StringBuilder();
         for (String dns : dnsServers) {
-            resolv.append("nameserver ").append(dns).append("\\n");
+            resolv.append("nameserver ").append(dns).append("\n");
         }
 
         String guestSetup = String.join("\n",
@@ -232,8 +232,8 @@ final class UbuntuRuntimeProvisioner {
             "[ \"$(bun --version)\" = \"" + BUN_VERSION + "\" ] || { echo OPENCHAMBER_BUN_VERIFY_FAILED >&2; exit 93; }",
             "APP_UID=" + appUid,
             "APP_GID=" + appGid,
-            "printf 'openchamber:x:%s:%s:OpenChamber:/home/openchamber:/bin/bash\\n' \"$APP_UID\" \"$APP_GID\" >> /etc/passwd",
-            "printf 'openchamber:x:%s:\\n' \"$APP_GID\" >> /etc/group",
+            "grep -q '^openchamber:' /etc/passwd || printf 'openchamber:x:%s:%s:OpenChamber:/home/openchamber:/bin/bash\\n' \"$APP_UID\" \"$APP_GID\" >> /etc/passwd",
+            "grep -q '^openchamber:' /etc/group || printf 'openchamber:x:%s:\\n' \"$APP_GID\" >> /etc/group",
             "chown -R \"$APP_UID:$APP_GID\" /opt/openchamber /home/openchamber",
             "printf '%s\\n' '{\"private\":true,\"type\":\"module\"}' > /opt/openchamber/package.json",
             "chown \"$APP_UID:$APP_GID\" /opt/openchamber/package.json"
@@ -280,7 +280,8 @@ final class UbuntuRuntimeProvisioner {
             "[ -d \"$WORKSPACE\" ] || { echo OPENCHAMBER_WORKSPACE_UNAVAILABLE >&2; exit 81; }",
             "[ -f \"$NODE_ARCHIVE\" ] && [ -f \"$BUN_ARCHIVE\" ] || { echo OPENCHAMBER_RUNTIME_ARCHIVE_MISSING >&2; exit 82; }",
             "\"$BB\" mkdir -p \"$ROOTFS/proc\" \"$ROOTFS/dev\" \"$ROOTFS/sys\" \"$ROOTFS/tmp\" \"$ROOTFS/storage/emulated/0\" \"$ROOTFS/sdcard\" \"$ROOTFS/workspace\"",
-            "\"$BB\" mkdir -p \"$ROOTFS/tmp/" + NODE_ARCHIVE + "\" \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\"",
+            ": > \"$ROOTFS/tmp/" + NODE_ARCHIVE + "\"",
+            ": > \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\"",
             "\"$BB\" mount -t proc proc \"$ROOTFS/proc\" || { echo OPENCHAMBER_MOUNT_PROC_FAILED >&2; exit 83; }",
             "\"$BB\" mount -o rbind /dev \"$ROOTFS/dev\" || { echo OPENCHAMBER_MOUNT_DEV_FAILED >&2; exit 84; }",
             "\"$BB\" mount -o rbind /sys \"$ROOTFS/sys\" 2>/dev/null || true",
@@ -289,7 +290,8 @@ final class UbuntuRuntimeProvisioner {
             "\"$BB\" mount -o bind \"$WORKSPACE\" \"$ROOTFS/workspace\" || { echo OPENCHAMBER_MOUNT_WORKSPACE_FAILED >&2; exit 87; }",
             "\"$BB\" mount -o bind \"$NODE_ARCHIVE\" \"$ROOTFS/tmp/" + NODE_ARCHIVE + "\" || { echo OPENCHAMBER_NODE_ARCHIVE_MOUNT_FAILED >&2; exit 88; }",
             "\"$BB\" mount -o bind \"$BUN_ARCHIVE\" \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\" || { echo OPENCHAMBER_BUN_ARCHIVE_MOUNT_FAILED >&2; exit 89; }",
-            "printf '%s\\n' " + shellQuote(resolv.toString()) + " > \"$ROOTFS/etc/resolv.conf\"",
+            "\"$BB\" rm -f \"$ROOTFS/etc/resolv.conf\"",
+            "printf '%s' " + shellQuote(resolv.toString()) + " > \"$ROOTFS/etc/resolv.conf\"",
             "\"$BB\" chroot \"$ROOTFS\" /bin/sh -c " + shellQuote(guestSetup),
             "\"$BB\" chroot \"$ROOTFS\" /bin/sh -c " + shellQuote(guestNpm) + " || { echo OPENCHAMBER_NPM_INSTALL_FAILED >&2; exit 94; }",
             "\"$BB\" chroot \"$ROOTFS\" /bin/sh -c " + shellQuote(guestVerify),
