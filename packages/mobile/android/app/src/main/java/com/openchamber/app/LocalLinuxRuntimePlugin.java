@@ -15,6 +15,7 @@ import java.util.concurrent.Executors;
 public class LocalLinuxRuntimePlugin extends Plugin {
     private static final String PREFS = "openchamber_local_linux_runtime";
     private static final String KEY_VERIFIED_BUSYBOX = "verified_busybox_path";
+    private static final String KEY_ROOTFS_PATH = "ubuntu_rootfs_path";
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "openchamber-local-linux-runtime");
@@ -92,8 +93,102 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             result.put("version", UbuntuRootfsInstaller.VERSION);
             result.put("rootfsPath", install.rootfsPath);
             result.put("downloadedBytes", install.downloadedBytes);
+            if ((install.status == UbuntuRootfsInstaller.Status.READY
+                || install.status == UbuntuRootfsInstaller.Status.ALREADY_READY)
+                && install.rootfsPath != null) {
+                appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_ROOTFS_PATH, install.rootfsPath).apply();
+            }
             call.resolve(result);
         });
+    }
+
+
+    /** Verifies a real chroot launch and all three expected workspace/storage paths. */
+    @PluginMethod
+    public void verifyUbuntuRootfs(PluginCall call) {
+        Context appContext = getActivity() == null ? null : getActivity().getApplicationContext();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
+        SharedPreferences preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String busyboxPath = preferences.getString(KEY_VERIFIED_BUSYBOX, null);
+        String rootfsPath = preferences.getString(
+            KEY_ROOTFS_PATH,
+            UbuntuRootfsInstaller.rootfsDirectory(appContext).getAbsolutePath()
+        );
+        if (busyboxPath == null || busyboxPath.isEmpty()) {
+            call.reject("Run the Root capability check successfully before verifying Ubuntu");
+            return;
+        }
+
+        java.io.File rootfs = new java.io.File(rootfsPath);
+        if (!UbuntuRootfsInstaller.isReady(rootfs)) {
+            resolveVerification(call, RootChrootCommandRunner.Status.ROOTFS_NOT_READY, -1, "");
+            return;
+        }
+
+        java.io.File workspace = new java.io.File(appContext.getFilesDir(), "local-linux/workspace");
+        if (!workspace.isDirectory() && !workspace.mkdirs()) {
+            resolveVerification(call, RootChrootCommandRunner.Status.WORKSPACE_UNAVAILABLE, -1, "");
+            return;
+        }
+
+        worker.execute(() -> {
+            String suPath = RootRuntimeProbe.findSuExecutable();
+            if (suPath == null) {
+                resolveVerification(call, RootChrootCommandRunner.Status.ROOT_DENIED, -1, "");
+                return;
+            }
+            String smokeCommand = "set -eu; "
+                + "[ -d /storage/emulated/0 ]; "
+                + "[ -d /sdcard ]; "
+                + "[ -d /workspace ]; "
+                + "printf 'OPENCHAMBER_CHROOT_OK\\n'; "
+                + "uname -m; id -u; pwd";
+            String launch = LinuxChrootCommandBuilder.buildSuCommand(
+                busyboxPath,
+                rootfsPath,
+                workspace.getAbsolutePath(),
+                smokeCommand
+            );
+            RootChrootCommandRunner.Result result = RootChrootCommandRunner.run(
+                suPath, launch, 30_000L
+            );
+            resolveVerification(call, result.status, result.exitCode, result.output);
+        });
+    }
+
+    private static void resolveVerification(
+        PluginCall call,
+        RootChrootCommandRunner.Status status,
+        int exitCode,
+        String output
+    ) {
+        JSObject result = new JSObject();
+        result.put("status", verificationStatusName(status));
+        result.put("exitCode", exitCode);
+        result.put("output", output == null ? "" : output);
+        call.resolve(result);
+    }
+
+    private static String verificationStatusName(RootChrootCommandRunner.Status status) {
+        switch (status) {
+            case READY: return "ready";
+            case ROOT_DENIED: return "root_denied";
+            case BUSYBOX_MISSING: return "busybox_missing";
+            case ROOTFS_NOT_READY: return "rootfs_not_ready";
+            case SHARED_STORAGE_UNAVAILABLE: return "shared_storage_unavailable";
+            case WORKSPACE_UNAVAILABLE: return "workspace_unavailable";
+            case PROC_MOUNT_FAILED: return "proc_mount_failed";
+            case DEV_MOUNT_FAILED: return "dev_mount_failed";
+            case STORAGE_MOUNT_FAILED: return "storage_mount_failed";
+            case SDCARD_MOUNT_FAILED: return "sdcard_mount_failed";
+            case WORKSPACE_MOUNT_FAILED: return "workspace_mount_failed";
+            case TIMEOUT: return "timeout";
+            default: return "failed";
+        }
     }
 
     private static String installStatusName(UbuntuRootfsInstaller.Status status) {
