@@ -26,6 +26,7 @@ import { sanitizeSessionWorkSettings, sessionWorkResponseFields } from './settin
 import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings, type SessionGoalLimitSettings } from './settings-session-limits.js';
 import { mergePersistedProjects, withProjectMembership, type SettingsMergeOptions } from './settings-projects.js';
 import { removeMigratedAttachmentSettings, sanitizeAttachmentSaveMode, type AttachmentSettings } from './attachment-save-mode.js';
+import { sanitizeTypographySettings } from './settings-typography.js';
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
@@ -151,7 +152,7 @@ type ClearableStringSettingsKey =
 type NumberSettingsKey =
   | 'inputHistoryLimit' | 'sidebarSessionBatchSize' | 'liveBrowserTabLimit' | 'sessionGoalMaxAutoTurns'
   | 'sessionGoalDefaultBudget' | 'sessionCostWarnThreshold' | 'sessionCostCriticalThreshold' | 'sessionWorkAutoDoneDays' | 'summaryThreshold' | 'summaryLength' | 'maxLastMessageLength' | 'autoDeleteAfterDays' | 'nodeAgentSlots'
-  | 'tunnelSessionTtlMs' | 'tunnelHttpsPort' | 'fontSize' | 'chatFontSize' | 'terminalFontSize' | 'editorFontSize'
+  | 'tunnelSessionTtlMs' | 'tunnelHttpsPort' | 'fontSize' | 'chatFontSize' | 'chatLineHeight' | 'terminalFontSize' | 'editorFontSize'
   | 'padding' | 'cornerRadius' | 'inputBarOffset';
 
 type StringArraySettingsKey =
@@ -1020,18 +1021,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.showSplitAssistantMessageActions)) {
       result.showSplitAssistantMessageActions = candidate.showSplitAssistantMessageActions;
     }
-    if (isNumber(candidate.fontSize) && Number.isFinite(candidate.fontSize)) {
-      result.fontSize = Math.max(50, Math.min(200, Math.round(candidate.fontSize)));
-    }
-    if (isFiniteNumber(candidate.chatFontSize)) {
-      result.chatFontSize = Math.max(50, Math.min(200, Math.round(candidate.chatFontSize)));
-    }
-    if (isNumber(candidate.terminalFontSize) && Number.isFinite(candidate.terminalFontSize)) {
-      result.terminalFontSize = Math.max(9, Math.min(52, Math.round(candidate.terminalFontSize)));
-    }
-    if (isNumber(candidate.editorFontSize) && Number.isFinite(candidate.editorFontSize)) {
-      result.editorFontSize = Math.max(9, Math.min(32, Math.round(candidate.editorFontSize)));
-    }
+    Object.assign(result, sanitizeTypographySettings(candidate));
     if (isString(candidate.terminalShell)) {
       const shell = candidate.terminalShell.trim().toLowerCase();
       if (TERMINAL_SHELL_VALUES.has(shell)) result.terminalShell = shell;

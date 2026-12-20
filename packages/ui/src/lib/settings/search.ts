@@ -28,6 +28,7 @@ import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
 import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
 import { NOTIFICATION_SEARCH_ITEMS } from './search-notifications';
 import { PANEL_SIDES_SEARCH_ITEMS } from './search-panel-sides';
+import { APPEARANCE_SPACING_SEARCH_ITEMS } from './search-appearance';
 
 type SettingsSearchTitle =
   | { titleKey: I18nKey; titleParams?: I18nParams; literalTitle?: never }
@@ -221,12 +222,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.visual.field.editorFontSize',
     keywords: ['editor', 'font', 'text size', 'code'],
   },
-  {
-    id: 'appearance.spacing-density',
-    page: 'appearance',
-    titleKey: 'settings.openchamber.visual.field.spacingDensity',
-    keywords: ['density', 'compact', 'comfortable', 'spacing'],
-  },
+  ...APPEARANCE_SPACING_SEARCH_ITEMS,
   {
     id: 'appearance.input-bar-offset',
     page: 'appearance',

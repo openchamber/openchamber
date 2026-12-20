@@ -252,6 +252,17 @@ clicking the chip on a row of the model picker. People missed the direct pick:
 a click on the level now opens a menu of levels, while the chip in the picker
 still cycles. Settings' `ModelSelector` draws the same pair of triggers.
 
+### Why chat line height is its own rule set and not a variable in the default ones
+
+Chat line height (Settings → Appearance) puts `data-chat-line-height` and
+`--chat-line-height-scale` on the chat column only while it is not 100%. The
+default rules stay literal: a `var()` inside them turns invalid at computed time
+in an engine without `round()` (VS Code 1.85), which drops the line height to the
+inherited one even at 100%. Each text scales from its own default, so a plain
+prompt starts from `--markdown-body-line-height` and replies from 1.625em.
+Markdown outside the chat column never matches. The check is
+`scripts/perf/chat-line-height.browser.test.mjs`.
+
 ### Why composer highlighting uses positional emphasis and not every delimiter
 
 Emphasis requires word boundaries so ordinary arithmetic and identifiers stay
