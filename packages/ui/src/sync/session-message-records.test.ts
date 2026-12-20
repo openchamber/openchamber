@@ -1,32 +1,52 @@
 import { describe, expect, test } from 'bun:test';
-import type { Message, Part } from '@opencode-ai/sdk/v2/client';
+import { createStore } from 'zustand/vanilla';
+import type { Message, Part, Session, ToolPart } from '@/lib/opencode/model';
+import { projectSubagentHistory } from '@/lib/opencode/subagent-run';
 
-import { buildSessionMessageRecordsSnapshot } from './sync-context';
+import type { DirectoryStore } from './child-store';
+import { buildSessionMessageRecordsSnapshot, readSessionMessageRecordsSnapshot } from './sync-context';
 import { INITIAL_STATE, type State } from './types';
 
-const message = (id: string, role: 'user' | 'assistant', parentID?: string, created = 1): Message => ({
-  id,
-  role,
-  sessionID: 'ses_1',
-  ...(parentID ? { parentID } : {}),
-  time: { created },
-} as Message);
+// v2 messages carry no `parentID`; the argument is kept only so the fixtures
+// still read as "this reply belongs to that prompt".
+const message = (id: string, role: 'user' | 'assistant', _parentID?: string, created = 1): Message =>
+  role === 'user'
+    ? { id, role, sessionID: 'ses_1', time: { created } }
+    : { id, role, sessionID: 'ses_1', time: { created }, agent: 'build', providerID: 'provider', modelID: 'model' };
 
 const textPart = (id: string, text: string): Part => ({
   id,
+  sessionID: 'ses_1',
+  messageID: 'msg_1',
   type: 'text',
   text,
-} as Part);
+});
 
 const taskPart = (id: string, sessionId?: string): Part => ({
   id,
+  sessionID: 'ses_1',
+  messageID: 'msg_1',
   type: 'tool',
+  callID: id,
   tool: 'task',
   state: {
     status: 'running',
+    input: {},
+    time: { start: 1 },
     metadata: sessionId ? { sessionId } : {},
   },
-} as unknown as Part);
+});
+
+const session = (overrides: Partial<Session> = {}): Session => ({
+  id: 'ses_1',
+  projectID: 'proj_1',
+  directory: '/repo',
+  title: 'Session',
+  cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  time: { created: 1, updated: 1 },
+  ...overrides,
+});
 
 const state = (partial: Partial<State>): State => ({
   ...INITIAL_STATE,
@@ -41,7 +61,7 @@ describe('buildSessionMessageRecordsSnapshot', () => {
 
     const snapshot = buildSessionMessageRecordsSnapshot(
       state({
-        session: [{ id: 'ses_1', revert: { messageID: marker.id } } as State['session'][number]],
+        session: [session({ revert: { messageID: marker.id } })],
         message: { ses_1: [before, marker, after] },
       }),
       'ses_1',
@@ -113,5 +133,48 @@ describe('buildSessionMessageRecordsSnapshot', () => {
     );
 
     expect(next.byId.get(assistant.id)?.parts).toBe(identifiedParts);
+  });
+
+  test('a report arriving during another tool in the follow-up step cannot replace the launch result', () => {
+    const launch: ToolPart = {
+      type: 'tool', tool: 'subagent', id: 'first', callID: 'first', sessionID: 'ses_1', messageID: 'a',
+      state: { status: 'completed', input: {}, metadata: { sessionID: 'child', status: 'running' }, output: '', time: { start: 1, end: 2 } },
+    };
+    const report = (id: string, created: number): Message => ({
+      role: 'synthetic', id, sessionID: 'ses_1', time: { created }, text: id,
+      metadata: { source: 'subagent', childID: 'child', state: 'completed' },
+    });
+    const messages = [message('a', 'assistant'), report('original', 3), message('b', 'assistant')];
+    const pending: ToolPart = { ...launch, messageID: 'b', id: 'next', callID: 'next', state: { status: 'pending', input: {}, raw: '' } };
+    const slow: ToolPart = { ...pending, id: 'slow', callID: 'slow', tool: 'shell', state: { status: 'running', input: {}, time: { start: 4 } } };
+    const before = buildSessionMessageRecordsSnapshot(state({ message: { ses_1: messages }, part: { a: [launch], b: [slow, pending] } }), 'ses_1', undefined, true, 'b');
+    const followUp: ToolPart = { ...pending, state: { status: 'running', input: { sessionID: 'child' }, time: { start: 5 } } };
+    const current = buildSessionMessageRecordsSnapshot(state({
+      message: { ses_1: [...messages, report('later', 6)] }, part: { a: [launch], b: [slow, followUp] },
+    }), 'ses_1', before, true, 'b');
+    expect(projectSubagentHistory(current.list).reports.get('child')).toMatchObject({ output: 'original', reportedAt: 3 });
+  });
+});
+
+describe('readSessionMessageRecordsSnapshot', () => {
+  test('suspends a message again from its latest parts, not from a snapshot cached before the wait', () => {
+    const assistant = message('assistant_1', 'assistant');
+    const messages = [assistant];
+    const store = createStore<DirectoryStore>(() => ({
+      ...state({ message: { ses_1: messages }, part: { assistant_1: [textPart('before', 'before the page')] } }),
+      patch: () => undefined,
+      replace: () => undefined,
+    }));
+    const empty = buildSessionMessageRecordsSnapshot(state({}), 'ses_1');
+
+    const streaming = readSessionMessageRecordsSnapshot(store, 'ses_1', empty, true, assistant.id);
+    const pageParts = [textPart('before', 'before the page'), textPart('page', 'the page')];
+    store.setState({ part: { assistant_1: pageParts } });
+
+    const waiting = readSessionMessageRecordsSnapshot(store, 'ses_1', streaming, false);
+    expect(waiting.byId.get(assistant.id)?.parts).toBe(pageParts);
+
+    const answered = readSessionMessageRecordsSnapshot(store, 'ses_1', waiting, true, assistant.id);
+    expect(answered.byId.get(assistant.id)?.parts).toBe(pageParts);
   });
 });

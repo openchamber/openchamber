@@ -9,27 +9,51 @@ Bir geliştirme sunucusu başlattığınızda, OpenChamber onu ayrı bir tarayı
 
 ## Bir geliştirme sunucusu açın
 
-Tarayıcı panelini uygulama başlığındaki küre düğmesinden açın. Bir geliştirme sunucusu zaten çalışıyorsa listede görünür ve tek tıklamayla açılır. OpenChamber bunu makinenizde gerçekten hangi adreslerin dinlediğine bakarak bulur, bu yüzden nasıl başlattığınız önemli değildir.
+Tarayıcı panelini uygulama başlığındaki küre düğmesinden açın. Bir geliştirme sunucusu zaten çalışıyorsa listede görünür ve tek tıklamayla açılır. OpenChamber onu makinenizde gerçekte neyin dinlediğine bakarak bulur, bu yüzden nasıl başlattığınız önemli değildir.
 
 Geliştirme sunucusu şu durumlarda da otomatik açılır:
 
-- terminalde yerel bir adreste **Open preview** düğmesine bastığınızda
-- otomatik açma açık olan bir [project action](/project-actions/) bunu başlattığında
-- bir sohbet mesajındaki yerel bağlantıyı takip ettiğinizde
+- terminalde yerel bir adreste **Önizleme** düğmesine bastığınızda
+- otomatik açma açık olan bir [proje eylemi](/tr/project-actions/) onu başlattığında
+- bir sohbet mesajındaki yerel bir bağlantıyı izlediğinizde
 
-Adresi her zaman kendiniz de yazabilirsiniz. Sadece `localhost:5173` yazarsanız `http://` olarak kabul edilir. Bu yüzden şemayı yazmanız gerekmez.
+Adresi her zaman kendiniz de yazabilirsiniz. Yalnızca `localhost:5173` yazarsanız `http://` olarak kabul edilir, bu yüzden şemayı yazmanız gerekmez.
 
 ## Uzak bir OpenChamber ile çalışma
 
-OpenChamber başka bir makinede çalışıyorsa, geliştirme sunucusu o makinededir. Dizüstü bilgisayarınızdaki `localhost` bambaşka bir yeri anlatır. Masaüstü uygulaması bunu sizin için halleder. Uzak geliştirme sunucusuna bağlantıyı taşıyan yerel bir port açar. Böylece sayfa normal şekilde yüklenir, hot reload ve geliştirici araçları çalışır. Siz beklediğiniz adresi yazmaya devam edersiniz, ayrıntılar araya girmez.
+OpenChamber başka bir makinede çalışıyorsa, geliştirme sunucusu da *o* makinededir; dizüstü bilgisayarınızdaki `localhost` bambaşka bir yerdir. Masaüstü uygulaması bunu sizin için halleder: bağlantıyı uzak geliştirme sunucusuna taşıyan yerel bir port açar, böylece sayfa normal şekilde yüklenir, hot reload ve geliştirici araçları çalışır. Beklediğiniz adresi yazmaya devam edersiniz; altyapı ayrıntıları yolunuza çıkmaz.
 
-Bu, masaüstü uygulamasını gerektirir. Web tarayıcı sekmesinde yalnızca kendi makinenizdeki geliştirme sunucuları açılabilir.
+iOS ve Android için OpenChamber uygulaması da aynısını yapar: çalışma alanı çekmecesinde **Tarayıcı** sekmesini açın, çalışan bir geliştirme sunucusu seçin; sayfa telefonda hot reload ile, Relay bağlantısı üzerinden de yüklenir. Geri önce sayfanın kendi geçmişinde ilerler, sonra sunucu listesine döner. Telefonda sayfa yalnızca görüntülemek içindir: öğelere işaret etmek ve sayfaya çizmek masaüstünde kalır.
+
+## Bağlı bir makinedeki oturumu önizleme
+
+Oturumu [kenar çubuğundaki makine grubundan](/tr/sidebar/#başka-makinelerdeki-oturumlar) açın, **Tarayıcı** panelini açın ve çalışan geliştirme sunucusunu seçin. Masaüstü ve yerel telefon uygulamaları önizlemeyi makineye olan bağlantı üzerinden gösterebilir.
+
+Merkez (hub) bilgisayardaki bir tarayıcı, hub'a `http://localhost:3000` gibi yerel adresinden bağlıyken önizlemeyi açabilir. Önizlemeyi başka bir bilgisayardaki veya telefondaki tarayıcıda açmak için hub'da bir önizleme alan adı yapılandırın. Masaüstü ve yerel telefon uygulamaları önizleme alan adı olmadan çalışır.
+
+### Önizleme alan adı yapılandırma
+
+1. Önizlemeler için ayrı bir HTTPS alan adı seçin. Örneğin `app.example.com` adresindeki bir hub için `preview.example.net` kullanın. Uygulamanın ve oturum açma proxy'sinin önizleme sayfalarıyla asla çerez paylaşmaması için ayrı kayıtlı bir alan adı kullanın.
+2. `*.preview.example.net` için joker DNS kaydını hub'ın ters proxy'sine yönlendirin. Bu proxy'ye `*.preview.example.net` için geçerli bir sertifika kurun. Her makine ve port sabit bir ana bilgisayar adı alır, böylece Yeniden yükle geliştirme uygulamasının tarayıcı depolamasını korur.
+3. Joker ana bilgisayarı, özgün `Host` başlığını, URL yollarını ve WebSocket yükseltmelerini koruyarak hub'daki `127.0.0.1:49642` adresine iletin. Bu port yalnızca önizleme trafiğini kabul eder. Joker kaydı uygulamaya iletmeyin ve önizleme ana bilgisayarını başka hizmetler için kullanmayın. Başlatma URL'sini ve onun tek kullanımlık biletini proxy erişim günlüklerinin dışında tutun.
+4. **Ayarlar → Makineler → Bu bilgisayar** bölümünde **Önizleme alan adı** değerini `https://preview.example.net` olarak ayarlayın. Joker karakteri yazmayın. Bir makine oturumu açın ve **Tarayıcı** içinde geliştirme sunucusunu seçin.
+
+Örneğin joker sertifika zaten kuruluysa, hub'daki bir Caddy yapılandırması şöyledir:
+
+```caddyfile
+*.preview.example.net {
+    tls /etc/caddy/certs/preview.pem /etc/caddy/certs/preview.key
+    reverse_proxy 127.0.0.1:49642
+}
+```
+
+Hub, uzak bir tarayıcı önizleme istediğinde loopback dinleyicisini açar. Her başlatma bağlantısı bir dakika içinde bir kez kullanılabilir. Önizleme güvenli, yalnızca ana bilgisayara özgü, bölümlenmiş bir çerez kullanır; ne bu çerez ne de bir uygulama kimlik bilgisi makinenin geliştirme sunucusuna gönderilir. Geliştirme uygulamasının oturum çerezleri kendi önizleme ana bilgisayar adında kalır ve tarayıcı tarafından bölümlenir. Ayarı temizlemek o alan adına yeni istekleri durdurur.
 
 ## Sayfayı işaretleyin
 
-Öğelere işaret etmek, sayfanın üzerine çizmek ve bunların hepsini sohbete göndermek için [Browser Panel](/desktop-browser/) sayfasına bakın.
+Öğelere işaret etmek, sayfanın üzerine çizmek ve bunların hepsini sohbete göndermek için [Tarayıcı Paneli](/tr/desktop-browser/) sayfasına bakın.
 
 ## İlgili
 
-- [Project Actions](/project-actions/) — başlattığınızda bir sunucuyu otomatik açın
-- [Browser Panel](/desktop-browser/) — sayfaları işaretleyin ve aracıya kontrol ettirin
+- [Proje Eylemleri](/tr/project-actions/): başlattığınızda bir sunucuyu otomatik açın
+- [Tarayıcı Paneli](/tr/desktop-browser/): sayfaları işaretleyin ve ajanın kontrolü almasına izin verin

@@ -6,6 +6,7 @@ import { opencodeClient } from './opencode/client';
 import { runtimeFetch } from './runtime-fetch';
 import { getRecentSendFailures } from '@/sync/send-failure-log';
 import { getRecentSessionErrors } from '@/sync/session-error-log';
+import { buildDiagnosticLog } from './diagnostics/export';
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -241,8 +242,6 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
 
   const buildProbeUrl = (pathname: string, includeDirectory = true): string | null => {
     if (!apiBase) return null;
-    // A web runtime resolves its API base relative to the page; a relative
-    // base is not a valid URL base on its own.
     const absoluteBase = /^[a-z][a-z0-9+.-]*:/i.test(apiBase) || !origin ? apiBase : new URL(apiBase, origin).toString();
     const url = new URL(pathname.replace(/^\/+/, ''), absoluteBase);
     if (includeDirectory && directory) {
@@ -251,34 +250,21 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
     return url.toString();
   };
 
-  // OpenCode's own view of its directories; `home` anchors the log path below.
-  const pathInfo: { home?: unknown } | null = await (async () => {
-    const url = buildProbeUrl('/path', true);
-    if (!url) return null;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    try {
-      const resp = await runtimeFetch(url, { signal: controller.signal, cache: 'no-store' });
-      if (!resp.ok) return null;
-      const json = (await resp.json().catch(() => null)) as unknown;
-      return isRecord(json) ? json : null;
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timeout);
-    }
-  })();
+  const opencodeHome = await opencodeClient
+    .getSystemInfo()
+    .then((info) => (info.homeDirectory && info.homeDirectory !== '/' ? info.homeDirectory : ''))
+    .catch(() => '');
 
   const probeTargets: Array<{ label: string; path: string; includeDirectory?: boolean; timeoutMs?: number }> = [
-    { label: 'health', path: '/global/health', includeDirectory: false },
+    { label: 'info', path: '/info', includeDirectory: false },
     { label: 'config', path: '/config', includeDirectory: true },
-    { label: 'providers', path: '/config/providers', includeDirectory: true },
+    { label: 'providers', path: '/provider', includeDirectory: true },
+    { label: 'models', path: '/model', includeDirectory: true },
     { label: 'agents', path: '/agent', includeDirectory: true, timeoutMs: 12000 },
     { label: 'commands', path: '/command', includeDirectory: true, timeoutMs: 10000 },
-    { label: 'project', path: '/project/current', includeDirectory: true },
-    { label: 'path', path: '/path', includeDirectory: true },
+    { label: 'location', path: '/location', includeDirectory: true },
     { label: 'sessions', path: '/session', includeDirectory: true, timeoutMs: 12000 },
-    { label: 'sessionStatus', path: '/session/status', includeDirectory: true },
+    { label: 'sessionStatus', path: '/session/active', includeDirectory: true },
   ];
 
   const probes = apiBase
@@ -313,9 +299,6 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
     lines.push(`OpenCode auth source: ${openChamberHealth.openCodeAuthSource}`);
   }
 
-  // What the managed OpenCode process last said for itself. A turn that stops
-  // with nothing on screen usually left its reason here or in the session
-  // errors below, not in the UI.
   const lastOpenCodeError = formatUnknown(openChamberHealth?.lastOpenCodeError, '');
   const managedProcess = isRecord(openChamberHealth?.lastManagedOpenCodeProcess)
     ? openChamberHealth.lastManagedOpenCodeProcess
@@ -352,11 +335,6 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
     lines.push(`- ${formatIso(record.at)} session=${record.sessionId.slice(0, 16)} status=${record.status ?? 'transport'}${record.ambiguous ? ' ambiguous' : ''} ${record.reason}`);
   }
 
-  // Where to look next. OpenCode keeps its own log under the XDG data
-  // directory (the same default on every platform, which is why Windows users
-  // do not find it under AppData); the desktop app writes the server console,
-  // including OpenCode lifecycle lines, through electron-log.
-  const opencodeHome = typeof pathInfo?.home === 'string' ? pathInfo.home : '';
   const isWindows = /Windows NT/.test(platform);
   const isDesktop = origin.startsWith('openchamber-ui://');
   lines.push('');
@@ -494,7 +472,7 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
 };
 
 export const showOpenCodeStatus = async (): Promise<void> => {
-  const text = await buildOpenCodeStatusReport();
+  const text = await buildDiagnosticLog();
   const ui = useUIStore.getState();
   ui.setOpenCodeStatusText(text);
   ui.setOpenCodeStatusDialogOpen(true);

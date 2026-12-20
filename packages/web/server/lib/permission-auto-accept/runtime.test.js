@@ -1,146 +1,208 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createPermissionAutoAcceptRuntime } from './runtime.js';
 
-const createRuntime = ({ stored, fetchImpl, retryDelaysMs = [0] } = {}) => {
-  let settings = stored ?? { permissionAutoAccept: { sessions: {} } };
-  let eventHandler;
-  let statusHandler;
-  const runtime = createPermissionAutoAcceptRuntime({
-    globalEventHub: {
-      subscribeEvent(handler) { eventHandler = handler; return () => {}; },
-      subscribeStatus(handler) { statusHandler = handler; return () => {}; },
-    },
-    buildOpenCodeUrl: (path) => `http://opencode.test${path}`,
-    getOpenCodeAuthHeaders: () => ({}),
-    readSettingsFromDiskMigrated: async () => settings,
-    persistSettings: async (changes) => { settings = { ...settings, ...changes }; },
-    fetchImpl: fetchImpl ?? vi.fn(async () => new Response('[]')),
-    retryDelaysMs,
-  });
-  runtime.start();
+import { createPermissionAutoAcceptRuntime, sessionModeOf, withStoredSessionMode } from './runtime.js';
+import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
+
+const notFound = (id) => Object.assign(new Error(`Session not found: ${id}`), { _tag: 'SessionNotFoundError' });
+
+/** OpenCode's sessions as the runtime sees them: records with a parent and metadata, written through merge patches. */
+const createSessions = (initial = {}) => {
+  const records = new Map(Object.entries(initial).map(([id, record]) => [id, { parentID: null, metadata: {}, ...record }]));
+  const failing = new Set();
   return {
-    runtime,
-    getSettings: () => settings,
-    emit: (payload, directory = '/project') => eventHandler({ payload, directory }),
-    connect: () => statusHandler({ type: 'connect' }),
+    records,
+    failing,
+    modeOf: (id) => sessionModeOf(records.get(id)?.metadata),
+    readSession: async (id) => {
+      const record = records.get(id);
+      if (!record) throw notFound(id);
+      return { parentID: record.parentID, metadata: record.metadata };
+    },
+    updateMetadata: vi.fn(async (id, decide) => {
+      if (failing.has(id)) throw new Error('OpenCode is not reachable');
+      const record = records.get(id);
+      if (!record) throw notFound(id);
+      const patch = decide(record.metadata);
+      if (patch) record.metadata = mergeMetadataPatch(record.metadata, patch);
+    }),
   };
 };
 
-const flush = async () => {
-  for (let index = 0; index < 20; index += 1) await Promise.resolve();
+const createRuntime = ({ sessions = createSessions(), settings = {}, defaultMode, legacySafety = false } = {}) => {
+  const readDefaultMode = vi.fn(async () => defaultMode);
+  let eventHandler;
+  const state = { settings };
+  const persistSettings = vi.fn(async (changes) => { state.settings = { ...state.settings, ...changes }; });
+  const runtime = createPermissionAutoAcceptRuntime({
+    globalEventHub: {
+      subscribeEvent(handler) { eventHandler = handler; return () => {}; },
+    },
+    buildOpenCodeUrl: () => 'http://opencode.test/',
+    getOpenCodeAuthHeaders: () => ({}),
+    readSettingsFromDiskMigrated: async () => state.settings,
+    persistSettings,
+    readSession: sessions.readSession,
+    updateMetadata: sessions.updateMetadata,
+    resolveLegacyEnabledMode: async () => (legacySafety ? 'safety' : 'auto'),
+    readDefaultMode,
+  });
+  runtime.start();
+  const emit = (payload, directory = '/repo') => eventHandler({ payload, directory, translated: () => [payload] });
+  const created = (info) => emit({ type: 'session.created', properties: { info } });
+  const forked = (sessionID, parentID) => emit({ type: 'session.forked', properties: { sessionID, parentID } });
+  const prompted = (sessionID) => emit({ type: 'message.updated', properties: { sessionID, info: { id: 'msg', sessionID, role: 'user' } } });
+  const busy = (sessionID) => emit({ type: 'session.status', properties: { sessionID, status: { type: 'busy' } } });
+  // A handler ran to its end once the default was read and every write it started settled.
+  const settled = async () => {
+    await vi.waitFor(() => expect(readDefaultMode).toHaveBeenCalled());
+    await Promise.all(sessions.updateMetadata.mock.results.map((result) => result.value));
+  };
+  return { runtime, sessions, state, persistSettings, emit, created, forked, prompted, busy, settled };
 };
 
-describe('permission auto-accept runtime', () => {
-  it('persists explicit session policies across runtime restarts', async () => {
-    const first = createRuntime();
-    await first.runtime.setSessionPolicy('root', true);
+describe('session permission modes', () => {
+  it('writes the default mode onto a new top-level session, and nothing for ask', async () => {
+    const sessions = createSessions({ root: {}, other: {} });
+    const { created } = createRuntime({ sessions, defaultMode: 'safety' });
+    created({ id: 'root' });
+    await vi.waitFor(() => expect(sessions.modeOf('root')).toBe('safety'));
 
-    const second = createRuntime({ stored: first.getSettings() });
-    await expect(second.runtime.load()).resolves.toEqual({
-      sessions: { root: true },
-      revision: 1,
-    });
+    const quiet = createRuntime({ sessions, defaultMode: 'ask' });
+    quiet.created({ id: 'other' });
+    await quiet.settled();
+    expect(sessions.modeOf('other')).toBeNull();
   });
 
-  it('increments the authoritative policy revision', async () => {
-    const { runtime, getSettings } = createRuntime();
-
-    await expect(runtime.setSessionPolicy('root', true)).resolves.toMatchObject({ revision: 1 });
-    await expect(runtime.setSessionPolicy('child', false)).resolves.toMatchObject({ revision: 2 });
-    expect(getSettings().permissionAutoAccept.revision).toBe(2);
+  it('keeps a mode the creating flow already wrote over the default', async () => {
+    const sessions = createSessions({ picked: { metadata: { permissions: { mode: 'ask' } } } });
+    const { created, settled } = createRuntime({ sessions, defaultMode: 'auto' });
+    created({ id: 'picked', metadata: { permissions: { mode: 'ask' } } });
+    await settled();
+    expect(sessions.modeOf('picked')).toBe('ask');
   });
 
-  it('uses nearest explicit ancestor policy for subagents', async () => {
-    const { runtime, emit } = createRuntime({
-      stored: { permissionAutoAccept: { sessions: { root: true, child: false } } },
+  it('lets a subagent follow its parent by dropping the mode OpenCode copied, and keeps one of its own', async () => {
+    const sessions = createSessions({
+      parent: { metadata: { permissions: { mode: 'safety' } } },
+      child: { parentID: 'parent', metadata: { permissions: { mode: 'safety' }, openchamber: { kind: 'x' } } },
+      own: { parentID: 'parent', metadata: { permissions: { mode: 'ask' } } },
     });
-    emit({ type: 'session.created', properties: { info: { id: 'child', parentID: 'root' } } });
-    emit({ type: 'session.created', properties: { info: { id: 'grandchild', parentID: 'child' } } });
-    await expect(runtime.isSessionAutoAccepting('grandchild', '/project')).resolves.toBe(false);
-    await runtime.setSessionPolicy('child', true);
-    await expect(runtime.isSessionAutoAccepting('grandchild', '/project')).resolves.toBe(true);
+    const { created } = createRuntime({ sessions, defaultMode: 'auto' });
+    created({ id: 'child', parentID: 'parent', metadata: { permissions: { mode: 'safety' } } });
+    created({ id: 'own', parentID: 'parent', metadata: { permissions: { mode: 'ask' } } });
+    await vi.waitFor(() => expect(sessions.records.get('child').metadata).toEqual({ openchamber: { kind: 'x' } }));
+    expect(sessions.modeOf('own')).toBe('ask');
   });
 
-  it('fetches missing subagent lineage before replying', async () => {
-    const fetchImpl = vi.fn(async (url, init = {}) => {
-      const path = new URL(url).pathname;
-      if (path === '/permission') return new Response('[]');
-      if (path === '/session/child') return Response.json({ id: 'child', parentID: 'root', directory: '/project' });
-      if (init.method === 'POST') return Response.json({});
-      return new Response('', { status: 404 });
+  it('gives a fork the mode its source runs in when OpenCode copied none, and keeps a copied one', async () => {
+    const sessions = createSessions({
+      parent: { metadata: { permissions: { mode: 'auto' } } },
+      sub: { parentID: 'parent' },
+      fork: {},
+      copied: { metadata: { permissions: { mode: 'safety' } } },
     });
-    const { runtime } = createRuntime({
-      stored: { permissionAutoAccept: { sessions: { root: true } } },
-      fetchImpl,
-    });
-    await expect(runtime.processPermission({ id: 'perm', sessionID: 'child' }, '/project')).resolves.toBe(true);
-    expect(fetchImpl.mock.calls.some(([url, init]) => new URL(url).pathname === '/permission/perm/reply' && init.method === 'POST')).toBe(true);
+    const { forked } = createRuntime({ sessions, defaultMode: 'ask' });
+    forked('fork', 'sub');
+    forked('copied', 'parent');
+    await vi.waitFor(() => expect(sessions.modeOf('fork')).toBe('auto'));
+    expect(sessions.modeOf('copied')).toBe('safety');
   });
 
-  it('retries a transient reply failure and deduplicates concurrent events', async () => {
-    let replyAttempts = 0;
-    const fetchImpl = vi.fn(async (url, init = {}) => {
-      const path = new URL(url).pathname;
-      if (path === '/permission') return new Response('[]');
-      if (path === '/permission/perm/reply' && init.method === 'POST') {
-        replyAttempts += 1;
-        return replyAttempts === 1 ? new Response('', { status: 503 }) : Response.json({});
-      }
-      return Response.json({ id: 'root' });
-    });
-    const { runtime } = createRuntime({
-      stored: { permissionAutoAccept: { sessions: { root: true } } },
-      fetchImpl,
-      retryDelaysMs: [0, 0],
-    });
-    const permission = { id: 'perm', sessionID: 'root' };
-    const first = runtime.processPermission(permission, '/project');
-    const second = runtime.processPermission(permission, '/project');
-    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
-    expect(replyAttempts).toBe(2);
+  it('sets a mode for a caller such as a scheduled task, a boolean meaning auto or ask', async () => {
+    const sessions = createSessions({ task: {} });
+    const { runtime } = createRuntime({ sessions });
+    await expect(runtime.setSessionMode('task', true, '/repo')).resolves.toBe('auto');
+    expect(sessions.modeOf('task')).toBe('auto');
+    await runtime.setSessionMode('task', 'safety');
+    expect(sessions.modeOf('task')).toBe('safety');
+    await expect(runtime.setSessionMode('task', 'always')).rejects.toThrow(TypeError);
+    await expect(runtime.setSessionMode('', 'ask')).rejects.toThrow(TypeError);
+  });
+});
+
+describe('the modes stored in settings before they lived in session metadata', () => {
+  const stored = (sessions, revision = 4) => ({ permissionAutoAccept: { sessions, revision } });
+
+  it('writes to no session on start and moves a mode when its session starts a turn', async () => {
+    const sessions = createSessions({ a: {}, b: {} });
+    const { runtime, state, prompted, busy } = createRuntime({ sessions, settings: stored({ a: 'safety', b: 'auto' }) });
+    await expect(runtime.storedModes()).resolves.toEqual(new Map([['a', 'safety'], ['b', 'auto']]));
+    expect(sessions.updateMetadata).not.toHaveBeenCalled();
+    expect(state.settings).toEqual(stored({ a: 'safety', b: 'auto' }));
+
+    prompted('a');
+    busy('a');
+    await vi.waitFor(() => expect(state.settings.permissionAutoAccept).toEqual({ sessions: { b: 'auto' }, revision: 5 }));
+    expect([sessions.modeOf('a'), sessions.modeOf('b')]).toEqual(['safety', null]);
   });
 
-  it('reconciles pending permissions after reconnect', async () => {
-    const fetchImpl = vi.fn(async (url, init = {}) => {
-      const path = new URL(url).pathname;
-      if (path === '/permission') return Response.json([{ id: 'pending', sessionID: 'root' }]);
-      if (path === '/permission/pending/reply' && init.method === 'POST') return Response.json({});
-      return Response.json({ id: 'root' });
-    });
-    const { connect } = createRuntime({
-      stored: { permissionAutoAccept: { sessions: { root: true } } },
-      fetchImpl,
-    });
-    connect();
-    await flush();
-    expect(fetchImpl.mock.calls.some(([url]) => new URL(url).pathname === '/permission/pending/reply')).toBe(true);
+  it('ignores a turn of a session without a stored mode and the end of a turn', async () => {
+    const sessions = createSessions({ a: {}, other: {} });
+    const { runtime, emit, prompted } = createRuntime({ sessions, settings: stored({ a: 'auto' }) });
+    await runtime.storedModes();
+    prompted('other');
+    emit({ type: 'session.status', properties: { sessionID: 'a', status: { type: 'idle' } } });
+    emit({ type: 'message.updated', properties: { sessionID: 'a', info: { id: 'msg', sessionID: 'a', role: 'assistant' } } });
+    await runtime.storedModes();
+    expect(sessions.updateMetadata).not.toHaveBeenCalled();
   });
 
-  it('accepts existing pending permissions when a session policy is enabled', async () => {
-    const fetchImpl = vi.fn(async (url, init = {}) => {
-      const parsed = new URL(url);
-      const path = parsed.pathname;
-      if (path === '/permission') {
-        return parsed.searchParams.get('directory') === '/project'
-          ? Response.json([
-            { id: 'root-pending', sessionID: 'root' },
-            { id: 'other-pending', sessionID: 'other' },
-          ])
-          : Response.json([]);
-      }
-      if (path === '/permission/root-pending/reply' && init.method === 'POST') return Response.json({});
-      if (path === '/session/other') return Response.json({ id: 'other' });
-      return new Response('', { status: 404 });
-    });
-    const { runtime } = createRuntime({ fetchImpl });
+  it('turns pre-modes on/off entries into modes once, safety when the old safety net was on', async () => {
+    const { runtime, state } = createRuntime({ settings: stored({ on: true, off: false }), legacySafety: true });
+    await expect(runtime.storedModes()).resolves.toEqual(new Map([['on', 'safety'], ['off', 'ask']]));
+    expect(state.settings.permissionAutoAccept).toEqual({ sessions: { on: 'safety', off: 'ask' }, revision: 5 });
+  });
 
-    await runtime.setSessionPolicy('root', true, '/project');
+  it('keeps the mode a session got meanwhile and forgets a session that is gone', async () => {
+    const sessions = createSessions({ newer: { metadata: { permissions: { mode: 'ask' } } } });
+    const { state, prompted } = createRuntime({ sessions, settings: stored({ newer: 'auto', gone: 'safety' }) });
+    prompted('newer');
+    prompted('gone');
+    await vi.waitFor(() => expect(state.settings.permissionAutoAccept.sessions).toEqual({}));
+    expect(sessions.modeOf('newer')).toBe('ask');
+  });
 
-    const replyPaths = fetchImpl.mock.calls
-      .filter(([, init]) => init?.method === 'POST')
-      .map(([url]) => new URL(url).pathname);
-    expect(replyPaths).toEqual(['/permission/root-pending/reply']);
-    expect(fetchImpl.mock.calls.some(([url]) => new URL(url).searchParams.get('directory') === '/project')).toBe(true);
-    expect(await runtime.load()).toEqual({ sessions: { root: true }, revision: 1 });
+  it('keeps a mode OpenCode could not take for the next turn', async () => {
+    const sessions = createSessions({ a: {} });
+    sessions.failing.add('a');
+    const { state, persistSettings, prompted } = createRuntime({ sessions, settings: stored({ a: 'auto' }) });
+    prompted('a');
+    await vi.waitFor(() => expect(sessions.updateMetadata).toHaveBeenCalledTimes(1));
+    await sessions.updateMetadata.mock.results[0].value.catch(() => undefined);
+    expect(persistSettings).not.toHaveBeenCalled();
+    sessions.failing.delete('a');
+    prompted('a');
+    await vi.waitFor(() => expect(state.settings.permissionAutoAccept.sessions).toEqual({}));
+    expect(sessions.modeOf('a')).toBe('auto');
+  });
+
+  it('moves the mode of the nearest parent when a turn starts in a session that follows it', async () => {
+    const sessions = createSessions({ old: {}, child: { parentID: 'old' }, own: { parentID: 'old', metadata: { permissions: { mode: 'ask' } } } });
+    const { state, prompted } = createRuntime({ sessions, settings: stored({ old: 'auto', other: 'safety' }) });
+    prompted('own');
+    await vi.waitFor(() => expect(sessions.updateMetadata).not.toHaveBeenCalled());
+    prompted('child');
+    await vi.waitFor(() => expect(state.settings.permissionAutoAccept.sessions).toEqual({ other: 'safety' }));
+    expect([sessions.modeOf('old'), sessions.modeOf('child')]).toEqual(['auto', null]);
+  });
+
+  it('counts as the mode of a session that has none: for its subagents and for a fork', async () => {
+    const sessions = createSessions({ old: {}, child: { parentID: 'old' }, fork: {} });
+    const { runtime, forked } = createRuntime({ sessions, settings: stored({ old: 'auto' }) });
+    await expect(runtime.effectiveMode('child', '/repo')).resolves.toBe('auto');
+    forked('fork', 'child');
+    await vi.waitFor(() => expect(sessions.modeOf('fork')).toBe('auto'));
+    expect(sessions.modeOf('old')).toBeNull();
+  });
+
+  it('shows on the session record a client reads, unless the session has its own mode', () => {
+    const modes = new Map([['old', 'auto'], ['newer', 'auto']]);
+    expect(withStoredSessionMode({ id: 'old', title: 'Old', metadata: { openchamber: { work: {} } } }, modes))
+      .toEqual({ id: 'old', title: 'Old', metadata: { openchamber: { work: {} }, permissions: { mode: 'auto' } } });
+    expect(withStoredSessionMode({ id: 'old' }, modes).metadata).toEqual({ permissions: { mode: 'auto' } });
+    const newer = { id: 'newer', metadata: { permissions: { mode: 'ask' } } };
+    expect(withStoredSessionMode(newer, modes)).toBe(newer);
+    const other = { id: 'other', metadata: {} };
+    expect(withStoredSessionMode(other, modes)).toBe(other);
   });
 });

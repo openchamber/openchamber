@@ -1,17 +1,20 @@
 import React from 'react';
 
 import type { Extension } from '@codemirror/state';
-import { Compartment, EditorState, RangeSetBuilder, StateField } from '@codemirror/state';
-import { Decoration, type DecorationSet, EditorView, type KeyBinding, ViewPlugin, WidgetType, gutters, keymap, lineNumbers } from '@codemirror/view';
+import { Compartment, EditorState, RangeSetBuilder, StateField, type StateEffect } from '@codemirror/state';
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, gutters, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, indentWithTab, history, historyKeymap } from '@codemirror/commands';
 import { forceParsing, indentUnit } from '@codemirror/language';
-import { search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, getSearchQuery } from '@codemirror/search';
+import { search, openSearchPanel, closeSearchPanel, searchPanelOpen, getSearchQuery } from '@codemirror/search';
 import { createPortal } from 'react-dom';
 
+import { AttachedOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
+import { guardEditorLanguage } from '@/lib/codemirror/safeSyntaxParsing';
+import { searchPanelSpace } from '@/lib/codemirror/searchPanelSpace';
 import { createVimModeExtensions } from '@/lib/codemirror/vimModeExtension';
 import { cn } from '@/lib/utils';
+import { searchKeymapWithFindShortcut } from '@/lib/codemirror/findShortcut';
 
-/** Patches `title` attributes onto CodeMirror search-panel controls for icon-only tooltips. */
 const buttonTooltips: Record<string, string> = {
   next: 'Next match',
   prev: 'Previous match',
@@ -143,25 +146,27 @@ type CodeMirrorEditorProps = {
   searchOpen?: boolean;
   onSearchOpenChange?: (open: boolean) => void;
   vimMode?: boolean;
+  detached?: boolean;
 };
 
+const gutterWidthMeasureKey = {};
 const lineNumbersCompartment = new Compartment();
 const editableCompartment = new Compartment();
+const readOnlyExtensions = (readOnly: boolean | undefined) => [
+  EditorView.editable.of(!readOnly),
+  EditorState.readOnly.of(Boolean(readOnly)),
+];
 const externalExtensionsCompartment = new Compartment();
 const highlightLinesCompartment = new Compartment();
 const blockWidgetsCompartment = new Compartment();
 const searchCompartment = new Compartment();
 const vimCompartment = new Compartment();
 
-const toViewKeyBindings = (bindings: readonly unknown[]): readonly KeyBinding[] => {
-  return bindings as readonly KeyBinding[];
-};
+const createSearchExtensions = () => [search({ top: true }), searchPanelSpace(), searchKeymapWithFindShortcut()];
 
-const forceParsingCompat = forceParsing as unknown as (view: EditorView, upto?: number, timeout?: number) => boolean;
 const openSearchPanelCompat = openSearchPanel as unknown as (view: EditorView) => void;
 const closeSearchPanelCompat = closeSearchPanel as unknown as (view: EditorView) => void;
 
-// BlockWidget class definition moved inside helper or adapted to take map
 class BlockWidget extends WidgetType {
   constructor(readonly id: string, readonly containerMap: Map<string, HTMLElement>) {
     super();
@@ -195,7 +200,6 @@ const createBlockWidgetsExtension = (widgets: BlockWidgetDef[] | undefined, cont
   return StateField.define<DecorationSet>({
     create(state) {
       const builder = new RangeSetBuilder<Decoration>();
-      // Sort widgets by line number to add them in order
       const sorted = [...widgets].sort((a, b) => a.afterLine - b.afterLine);
       
       for (const w of sorted) {
@@ -203,7 +207,6 @@ const createBlockWidgetsExtension = (widgets: BlockWidgetDef[] | undefined, cont
         if (w.afterLine > lineCount) continue;
         
         const line = state.doc.line(w.afterLine);
-        // Add widget decoration
         builder.add(line.to, line.to, Decoration.widget({
           widget: new BlockWidget(w.id, containerMap),
           block: true,
@@ -213,8 +216,6 @@ const createBlockWidgetsExtension = (widgets: BlockWidgetDef[] | undefined, cont
       return builder.finish();
     },
     update(deco, tr) {
-      // If the doc changed, map the decorations.
-      // If the widgets prop changed, the compartment reconfigure will handle it (create() will run).
       return deco.map(tr.changes);
     },
     provide: f => EditorView.decorations.from(f)
@@ -269,9 +270,12 @@ export function CodeMirrorEditor({
   searchOpen,
   onSearchOpenChange,
   vimMode,
+  detached = false,
 }: CodeMirrorEditorProps) {
   const hostRef = React.useRef<HTMLDivElement | null>(null);
   const viewRef = React.useRef<EditorView | null>(null);
+  const detachedRef = React.useRef(detached);
+  const scrollSnapshotRef = React.useRef<ReturnType<EditorView['scrollSnapshot']> | null>(null);
   const valueRef = React.useRef(value);
   const onChangeRef = React.useRef(onChange);
   const onViewReadyRef = React.useRef(onViewReady);
@@ -280,7 +284,6 @@ export function CodeMirrorEditor({
   const blockWidgetsRef = React.useRef(blockWidgets);
   const vimModeRef = React.useRef(vimMode);
   
-  // Scoped map for widget containers to avoid global collisions and memory leaks
   const widgetContainersRef = React.useRef(new Map<string, HTMLElement>());
   const [portalWidgets, setPortalWidgets] = React.useState<Array<{ id: string; content: React.ReactNode; container: HTMLElement }>>([]);
 
@@ -317,16 +320,65 @@ export function CodeMirrorEditor({
     });
   }, []);
 
+  const widgetFieldRef = React.useRef<HTMLTextAreaElement | null>(null);
+  React.useEffect(() => {
+    const track = (event: Event) => {
+      const target = event.target;
+      widgetFieldRef.current = target instanceof HTMLTextAreaElement
+        && hostRef.current?.contains(target)
+        && target.closest('.oc-block-widget') ? target : null;
+    };
+    document.addEventListener('focusin', track, true);
+    document.addEventListener('pointerdown', track, true);
+    return () => {
+      document.removeEventListener('focusin', track, true);
+      document.removeEventListener('pointerdown', track, true);
+    };
+  }, []);
+
+  const gutterWidthRef = React.useRef<string | null>(null);
+  const editorWidthRef = React.useRef<string | null>(null);
+  const bottomPanelsHeightRef = React.useRef<string | null>(null);
+  const scrollbarFrameRef = React.useRef<HTMLDivElement | null>(null);
+  const [scroller, setScroller] = React.useState<HTMLElement | null>(null);
   const syncEditorCssVars = React.useCallback((view?: EditorView | null) => {
-    const host = hostRef.current;
     const resolvedView = view ?? viewRef.current;
-    if (!host || !resolvedView) {
+    if (!hostRef.current || !resolvedView) {
       return;
     }
 
-    const gutters = resolvedView.dom.querySelector('.cm-gutters');
-    const gutterWidth = gutters instanceof HTMLElement ? gutters.getBoundingClientRect().width : 0;
-    host.style.setProperty('--oc-editor-gutter-width', `${gutterWidth}px`);
+    resolvedView.requestMeasure({
+      key: gutterWidthMeasureKey,
+      read: (measuredView) => {
+        if (!measuredView.dom.isConnected || measuredView.dom.offsetParent === null) return null;
+        const gutters = measuredView.dom.querySelector('.cm-gutters');
+        const bottomPanels = measuredView.dom.querySelector('.cm-panels-bottom');
+        return {
+          gutterWidth: gutters instanceof HTMLElement ? gutters.getBoundingClientRect().width : 0,
+          editorWidth: measuredView.scrollDOM.clientWidth,
+          bottomPanelsHeight: bottomPanels instanceof HTMLElement ? bottomPanels.getBoundingClientRect().height : 0,
+        };
+      },
+      write: (sizes) => {
+        const host = hostRef.current;
+        if (!host || sizes === null) return;
+        const nextGutterWidth = `${sizes.gutterWidth}px`;
+        if (gutterWidthRef.current !== nextGutterWidth) {
+          gutterWidthRef.current = nextGutterWidth;
+          host.style.setProperty('--oc-editor-gutter-width', nextGutterWidth);
+        }
+        const nextEditorWidth = `${sizes.editorWidth}px`;
+        if (editorWidthRef.current !== nextEditorWidth) {
+          editorWidthRef.current = nextEditorWidth;
+          host.style.setProperty('--oc-editor-width', nextEditorWidth);
+        }
+        const nextBottomPanelsHeight = `${sizes.bottomPanelsHeight}px`;
+        if (bottomPanelsHeightRef.current !== nextBottomPanelsHeight) {
+          bottomPanelsHeightRef.current = nextBottomPanelsHeight;
+          scrollbarFrameRef.current?.style.setProperty('bottom', nextBottomPanelsHeight);
+        }
+      },
+    });
   }, []);
 
   React.useEffect(() => {
@@ -375,11 +427,19 @@ export function CodeMirrorEditor({
         vimCompartment.of(createVimModeExtensions(vimMode)),
         keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
         EditorView.updateListener.of((update) => {
-          syncEditorCssVars(update.view);
+          const widgetField = widgetFieldRef.current;
+          if (widgetField?.isConnected && document.activeElement === document.body) {
+            widgetField.focus({ preventScroll: true });
+          }
+          if (update.docChanged && scrollSnapshotRef.current) {
+            scrollSnapshotRef.current = scrollSnapshotRef.current.map(update.changes) ?? null;
+          }
+          if (update.docChanged || update.geometryChanged || update.viewportChanged || update.transactions.some((tr) => tr.reconfigured)) {
+            syncEditorCssVars(update.view);
+          }
           if (update.viewportChanged || update.geometryChanged) {
             syncPortalWidgets(blockWidgetsRef.current);
           }
-          // Detect search panel open/close and sync back to React state
           const wasOpen = searchPanelOpen(update.startState);
           const isOpen = searchPanelOpen(update.state);
           if (wasOpen !== isOpen) {
@@ -397,11 +457,11 @@ export function CodeMirrorEditor({
           onChangeRef.current(next);
           syncPortalWidgets(blockWidgetsRef.current);
         }),
-        editableCompartment.of(EditorView.editable.of(!readOnly)),
-        externalExtensionsCompartment.of(extensions ?? []),
+        editableCompartment.of(readOnlyExtensions(readOnly)),
+        externalExtensionsCompartment.of(guardEditorLanguage(extensions ?? [])),
         highlightLinesCompartment.of(createHighlightLinesExtension(highlightLines)),
         blockWidgetsCompartment.of(createBlockWidgetsExtension(blockWidgets, widgetContainersRef.current)),
-        searchCompartment.of(enableSearch ? [search({ top: true }), keymap.of(toViewKeyBindings(searchKeymap))] : []),
+        searchCompartment.of(enableSearch ? createSearchExtensions() : []),
       ],
     });
 
@@ -409,8 +469,17 @@ export function CodeMirrorEditor({
       state,
       parent: hostRef.current,
     });
+    if (detachedRef.current) {
+      viewRef.current.dom.remove();
+    }
+    const scrolledView = viewRef.current;
+    const recordScroll = () => {
+      scrollSnapshotRef.current = scrolledView.scrollSnapshot();
+    };
+    scrolledView.scrollDOM.addEventListener('scroll', recordScroll, { passive: true });
+    setScroller(scrolledView.scrollDOM);
 
-    forceParsingCompat(viewRef.current, viewRef.current.state.doc.length, 200);
+    forceParsing(viewRef.current, viewRef.current.state.doc.length, 200);
     viewRef.current.requestMeasure();
     requestAnimationFrame(() => {
       syncEditorCssVars(viewRef.current);
@@ -422,38 +491,77 @@ export function CodeMirrorEditor({
     }
 
     return () => {
+      scrolledView.scrollDOM.removeEventListener('scroll', recordScroll);
       onViewDestroyRef.current?.();
       viewRef.current?.destroy();
       viewRef.current = null;
+      setScroller(null);
       setPortalWidgets([]);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [blockWidgetsRef, syncEditorCssVars, syncPortalWidgets]);
 
+  const appliedConfigRef = React.useRef({ lineNumbersConfig, readOnly, extensions, highlightLines, blockWidgets, enableSearch });
   React.useEffect(() => {
     const view = viewRef.current;
     if (!view) {
       return;
     }
+    const applied = appliedConfigRef.current;
+    appliedConfigRef.current = { lineNumbersConfig, readOnly, extensions, highlightLines, blockWidgets, enableSearch };
+    const effects: StateEffect<unknown>[] = [];
+    if (applied.lineNumbersConfig !== lineNumbersConfig) {
+      effects.push(lineNumbersCompartment.reconfigure(lineNumbers(lineNumbersConfig)));
+    }
+    if (applied.readOnly !== readOnly) {
+      effects.push(editableCompartment.reconfigure(readOnlyExtensions(readOnly)));
+    }
+    if (applied.extensions !== extensions) {
+      effects.push(externalExtensionsCompartment.reconfigure(guardEditorLanguage(extensions ?? [])));
+    }
+    if (applied.highlightLines?.start !== highlightLines?.start || applied.highlightLines?.end !== highlightLines?.end) {
+      effects.push(highlightLinesCompartment.reconfigure(createHighlightLinesExtension(highlightLines)));
+    }
+    if (applied.blockWidgets !== blockWidgets) {
+      effects.push(blockWidgetsCompartment.reconfigure(createBlockWidgetsExtension(blockWidgets, widgetContainersRef.current)));
+    }
+    if (applied.enableSearch !== enableSearch) {
+      effects.push(searchCompartment.reconfigure(enableSearch ? createSearchExtensions() : []));
+    }
+    if (effects.length === 0) {
+      return;
+    }
 
-    view.dispatch({
-      effects: [
-        lineNumbersCompartment.reconfigure(lineNumbers(lineNumbersConfig)),
-        editableCompartment.reconfigure(EditorView.editable.of(!readOnly)),
-        externalExtensionsCompartment.reconfigure(extensions ?? []),
-        highlightLinesCompartment.reconfigure(createHighlightLinesExtension(highlightLines)),
-        blockWidgetsCompartment.reconfigure(createBlockWidgetsExtension(blockWidgets, widgetContainersRef.current)),
-        searchCompartment.reconfigure(enableSearch ? [search({ top: true }), keymap.of(toViewKeyBindings(searchKeymap))] : []),
-      ],
-    });
+    view.dispatch({ effects });
 
-    forceParsingCompat(view, view.state.doc.length, 200);
+    forceParsing(view, view.state.doc.length, 200);
     view.requestMeasure();
     requestAnimationFrame(() => {
       syncEditorCssVars(view);
       syncPortalWidgets(blockWidgetsRef.current);
     });
   }, [extensions, highlightLines, lineNumbersConfig, readOnly, blockWidgets, enableSearch, syncEditorCssVars, syncPortalWidgets]);
+
+  React.useLayoutEffect(() => {
+    detachedRef.current = detached;
+    const host = hostRef.current;
+    const view = viewRef.current;
+    if (!host || !view) {
+      return;
+    }
+    if (detached) {
+      if (view.dom.parentNode === host) view.dom.remove();
+      return;
+    }
+    if (view.dom.parentNode === host) return;
+    host.appendChild(view.dom);
+    const scroll = scrollSnapshotRef.current;
+    if (scroll) {
+      view.dispatch({ effects: scroll });
+    } else {
+      view.requestMeasure();
+    }
+  }, [detached]);
 
   React.useEffect(() => {
     const view = viewRef.current;
@@ -479,7 +587,6 @@ export function CodeMirrorEditor({
     }
     if (searchOpen) {
       openSearchPanelCompat(view);
-      // Patch tooltips after panel DOM is mounted
       requestAnimationFrame(() => {
         patchSearchTooltips(view.dom);
         syncSearchPanelStatus(view.dom, view, true);
@@ -500,27 +607,30 @@ export function CodeMirrorEditor({
       view.dispatch({
         changes: { from: 0, to: current.length, insert: value },
       });
-      forceParsingCompat(view, view.state.doc.length, 300);
+      forceParsing(view, view.state.doc.length, 300);
       view.requestMeasure();
       requestAnimationFrame(() => syncEditorCssVars(view));
     }
   }, [value, syncEditorCssVars]);
 
   return (
-    <>
+    <div className="relative h-full w-full">
       <div
         ref={hostRef}
+        dir="ltr"
         className={cn(
-          'h-full w-full',
+          'oc-surface-code h-full w-full',
           '[&_.cm-editor]:h-full [&_.cm-editor]:w-full',
           '[&_.cm-scroller]:font-mono [&_.cm-scroller]:text-[var(--text-code)] [&_.cm-scroller]:leading-6',
-          '[&_.cm-lineNumbers]:text-[var(--tools-edit-line-number)]',
           className,
         )}
       />
+      <div ref={scrollbarFrameRef} className="pointer-events-none absolute inset-0">
+        <AttachedOverlayScrollbar scroller={detached ? null : scroller} />
+      </div>
       {portalWidgets.map((widget) => {
         return createPortal(widget.content, widget.container, widget.id);
       })}
-    </>
+    </div>
   );
 }

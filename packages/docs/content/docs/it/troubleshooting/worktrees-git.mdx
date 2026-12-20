@@ -1,0 +1,35 @@
+---
+title: Worktree e Git
+description: Risolvi i problemi più comuni con worktree e git.
+---
+
+# Worktree e Git
+
+Problemi che si presentano con le [sessioni in worktree](/it/worktrees/) e la [vista git](/it/git/), e come risolverli.
+
+## Un worktree richiede attenzione
+
+OpenChamber segnala un worktree quando qualcosa non va:
+
+- **cartella mancante** — la cartella del worktree è stata eliminata o spostata fuori da OpenChamber; rimuovi la sessione e crea un nuovo worktree
+- **branch detached o non ancora nato** — il worktree non è su un branch normale; fai il checkout su uno
+- **merge, rebase o cherry-pick in corso** — un'operazione è rimasta a metà; completala o annullala dalla vista git
+
+## Non riesco a creare un worktree
+
+- **il branch esiste già** — scegli un altro nome per il branch, oppure usa l'opzione per un branch esistente
+- **nome già in uso** — scegli un altro nome per il worktree
+
+## La generazione del commit o della PR non riesce
+
+La generazione di un messaggio di commit o della descrizione di una PR avviene nella sessione attiva, quindi ti serve una sessione aperta con un modello funzionante selezionato. Apri o scegli una sessione e riprova.
+
+## Problemi con SSH o con i percorsi su Windows
+
+- assicurati che la chiave SSH usata dal repository sia quella impostata nella tua [identità git](/it/git-identities/)
+- su Windows git usa percorsi in stile Unix (come `/c/Users/...`): OpenChamber lo gestisce, ma i percorsi personalizzati delle chiavi SSH devono seguire la stessa forma
+
+## Correlati
+
+- [Sessioni in worktree](/it/worktrees/) — come vengono creati e rimossi i worktree
+- [Identità Git](/it/git-identities/) — imposta la chiave e l'identità giuste per ogni repository

@@ -1,0 +1,43 @@
+---
+title: Túneles de escritorio
+description: Crea túneles de Cloudflare, Ngrok ou Tailscale dende a app de escritorio.
+---
+
+# Túneles de escritorio
+
+Crea un túnel externo dende **Axustes → Túnel externo** para chegar á túa app de escritorio dende outro dispositivo. Para engadir outro equipo para sesións e traballo de axentes, consulta [Máquinas](/gl/remote-instances/).
+
+## Instala un provedor
+
+OpenChamber inicia a CLI do provedor no teu equipo. Instala primeiro o provedor que queiras usar:
+
+```bash
+brew install cloudflared
+brew install ngrok
+```
+
+Cloudflare usa `cloudflared`. Ngrok require unha conta de ngrok e un authtoken do panel de ngrok:
+
+```bash
+ngrok config add-authtoken <your-ngrok-token>
+```
+
+Para Tailscale, instala a [app de Tailscale](https://tailscale.com/download) e inicia sesión.
+
+## Comeza dende a app
+
+1. Abre **Axustes → Túnel externo**.
+2. Escolle **Cloudflare**, **Ngrok** ou **Tailscale**.
+3. Escolle o tipo de túnel e selecciona **Iniciar túnel**.
+4. Escanea co teléfono o código QR xerado.
+
+Polo de agora, Ngrok admite túneles rápidos. Cloudflare admite túneles rápidos e os modos xestionados de Cloudflare. Tailscale ofrece **Serve**, que só poden abrir os dispositivos da túa tailnet, e **Funnel**, que pode abrir calquera persoa en internet. Se Tailscale necesita primeiro que actives HTTPS ou Funnel na túa tailnet, aparece un botón **Abrir a páxina de aprobación** xunto ao erro; aproba alí e iníciao de novo.
+
+## Protección do acceso
+
+Aínda que o URL do provedor sexa público, OpenChamber segue protexendo o acceso co seu propio token de conexión. A ligazón de conexión xerada contén un token dun só uso, ten un TTL, e as ligazóns antigas sen usar revócanse cando xeras unha nova ou detés ou reinicias o túnel.
+
+## Relacionado
+
+- [Túneles](/gl/tunnels/) — uso de túneles dende a CLI e modos xestionados de Cloudflare
+- [PWA e móbil](/gl/mobile/) — chega a OpenChamber dende o teléfono

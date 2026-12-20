@@ -1,20 +1,23 @@
-import type { Provider } from '@opencode-ai/sdk/v2';
+// external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/client Model variants are id/settings arrays; Object.keys yields indices instead of variant IDs.
+export type ModelVariantSource =
+  | ReadonlyArray<{ readonly id: string }>
+  | Readonly<Record<string, { readonly id?: string } | null>>
+  | null
+  | undefined;
 
-type ProviderModel = Provider['models'][string];
-
-/**
- * Names of the thinking levels a model exposes, empty when it has none.
- *
- * The SDK's model type does not describe `variants`, so the shape is asserted
- * here once instead of at every call site that offers the levels.
- */
-export const modelVariantNames = (model: ProviderModel | undefined): string[] => {
-  if (!model) {
-    return [];
+export const listModelVariantIds = (variants: ModelVariantSource): string[] => {
+  if (!variants) return [];
+  if (Array.isArray(variants)) {
+    return variants.map((variant) => variant.id).filter((id) => id.length > 0);
   }
-  // SAFETY: the payload types `variants` as an optional object whose keys are
-  // the variant names. Only the key set is read, and it is returned as strings,
-  // so no caller depends on the value shape.
-  const variants = (model as { variants?: object }).variants;
-  return variants ? Object.keys(variants) : [];
+  return Object.keys(variants);
 };
+
+export const nextThinkingVariant = (variants: readonly string[], current: string | null | undefined): string | null => {
+  if (current === null || current === undefined) return variants[0] ?? null;
+  const index = variants.indexOf(current);
+  return index >= 0 ? variants[index + 1] ?? null : null;
+};
+
+export const modelVariantNames = (model: { readonly variants?: ModelVariantSource } | undefined): string[] =>
+  listModelVariantIds(model?.variants);

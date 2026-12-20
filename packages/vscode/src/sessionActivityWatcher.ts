@@ -1,15 +1,21 @@
-import { createOpencodeClient } from '@opencode-ai/sdk/v2';
+import { OpenCode, type OpenCodeClient, type OpenCodeEvent } from '@opencode/client';
 import type { OpenCodeManager } from './opencode';
+import { openCodeTrust } from './opencodeTrust';
 
-// Session activity tracking (mirrors web server and desktop behavior)
 type ActivityPhase = 'idle' | 'busy' | 'cooldown';
 
 interface SessionActivity {
   sessionId: string;
   phase: ActivityPhase;
+  startedAt?: number;
 }
 
-const sessionActivityPhases = new Map<string, { phase: ActivityPhase; updatedAt: number }>();
+type SessionActivitySnapshotEntry = {
+  type: ActivityPhase;
+  startedAgoMs?: number;
+};
+
+const sessionActivityPhases = new Map<string, { phase: ActivityPhase; updatedAt: number; startedAt?: number }>();
 const sessionActivityCooldowns = new Map<string, NodeJS.Timeout>();
 const SESSION_COOLDOWN_DURATION_MS = 2000;
 
@@ -26,52 +32,27 @@ const clearGlobalEventWatcherRetry = (): void => {
   globalEventWatcherRetryTimer = null;
 };
 
-const unwrapGlobalEventPayload = (eventData: unknown): Record<string, unknown> | null => {
-  if (!eventData || typeof eventData !== 'object') {
-    return null;
+const createActivityClient = (manager: OpenCodeManager, baseUrl: string): OpenCodeClient => OpenCode.make({
+  baseUrl: baseUrl.replace(/\/+$/, ''),
+  headers: manager.getOpenCodeAuthHeaders(),
+});
+
+const reconcileSessionActivityFromStatus = async (client: OpenCodeClient): Promise<void> => {
+  const active = await client.session.active({ signal: AbortSignal.timeout(8_000) });
+  const activeSessionIds = new Set(Object.keys(active || {}));
+
+  for (const sessionId of activeSessionIds) {
+    setSessionActivityPhase(sessionId, 'busy');
   }
 
-  const record = eventData as { payload?: unknown };
-  if (record.payload && typeof record.payload === 'object') {
-    return record.payload as Record<string, unknown>;
-  }
-
-  return eventData as Record<string, unknown>;
-};
-
-const reconcileSessionActivityFromStatus = async (manager: OpenCodeManager): Promise<void> => {
-  const baseUrl = manager.getApiUrl();
-  if (!baseUrl) {
-    return;
-  }
-
-  const url = new URL('/session/status', baseUrl);
-  const response = await fetch(url.toString(), {
-    headers: manager.getOpenCodeAuthHeaders(),
-  });
-
-  if (!response.ok) {
-    throw new Error(`session status fetch failed (${response.status})`);
-  }
-
-  const statuses = await response.json() as Record<string, { type?: string }>;
-  const knownSessionIds = new Set(Object.keys(statuses || {}));
-
-  for (const [sessionId, data] of Object.entries(statuses || {})) {
-    const type = typeof data?.type === 'string' ? data.type : 'idle';
-    const phase: ActivityPhase = type === 'busy' || type === 'retry' ? 'busy' : 'idle';
-    setSessionActivityPhase(sessionId, phase);
-  }
-
-  // Drop stale in-memory activity entries not present in authoritative status.
   for (const sessionId of Array.from(sessionActivityPhases.keys())) {
-    if (!knownSessionIds.has(sessionId)) {
+    if (!activeSessionIds.has(sessionId)) {
       setSessionActivityPhase(sessionId, 'idle');
     }
   }
 };
 
-const setSessionActivityPhase = (sessionId: string, phase: ActivityPhase): void => {
+const setSessionActivityPhase = (sessionId: string, phase: ActivityPhase, startedAt?: number): void => {
   if (!sessionId) return;
 
   const existingTimer = sessionActivityCooldowns.get(sessionId);
@@ -81,9 +62,18 @@ const setSessionActivityPhase = (sessionId: string, phase: ActivityPhase): void 
   }
 
   const current = sessionActivityPhases.get(sessionId);
-  if (current?.phase === phase) return;
+  if (current?.phase === phase) {
+    if (phase === 'busy' && startedAt !== undefined && startedAt !== current.startedAt) {
+      sessionActivityPhases.set(sessionId, { ...current, updatedAt: Date.now(), startedAt });
+    }
+    return;
+  }
 
-  sessionActivityPhases.set(sessionId, { phase, updatedAt: Date.now() });
+  sessionActivityPhases.set(sessionId, {
+    phase,
+    updatedAt: Date.now(),
+    startedAt: phase === 'busy' ? startedAt : undefined,
+  });
 
   chatViewProvider?.postMessage({
     type: 'openchamber:session-activity',
@@ -112,52 +102,40 @@ const setSessionActivityPhase = (sessionId: string, phase: ActivityPhase): void 
   }
 };
 
-export const getSessionActivitySnapshot = (): Record<string, { type: ActivityPhase }> => {
-  const snapshot: Record<string, { type: ActivityPhase }> = {};
+export const getSessionActivitySnapshot = (): Record<string, SessionActivitySnapshotEntry> => {
+  const now = Date.now();
+  const snapshot: Record<string, SessionActivitySnapshotEntry> = {};
   for (const [sessionId, data] of sessionActivityPhases.entries()) {
-    snapshot[sessionId] = { type: data.phase };
+    const entry: SessionActivitySnapshotEntry = { type: data.phase };
+    if (data.phase === 'busy' && data.startedAt !== undefined) {
+      entry.startedAgoMs = Math.max(0, now - data.startedAt);
+    }
+    snapshot[sessionId] = entry;
   }
   return snapshot;
 };
 
-const deriveSessionActivity = (payload: Record<string, unknown>): SessionActivity | null => {
-  if (!payload || typeof payload !== 'object') {
-    return null;
-  }
-
-  const type = payload.type as string;
-  const properties = (payload.properties ?? payload) as Record<string, unknown>;
-
-  if (type === 'session.status') {
-    const status = properties?.status as Record<string, unknown> | undefined;
-    const info = properties?.info as Record<string, unknown> | undefined;
-    const sessionId = (properties?.sessionID ?? properties?.sessionId) as string;
-    const statusType = (status?.type ?? info?.type) as string;
-
-    if (typeof sessionId === 'string' && sessionId.length > 0 && typeof statusType === 'string') {
-      const phase = statusType === 'busy' || statusType === 'retry' ? 'busy' : 'idle';
-      return { sessionId, phase };
+const deriveSessionActivity = (event: OpenCodeEvent): SessionActivity | null => {
+  switch (event.type) {
+    case 'session.status': {
+      const statusType = event.data.status.type;
+      return {
+        sessionId: event.data.sessionID,
+        phase: statusType === 'busy' || statusType === 'retry' ? 'busy' : 'idle',
+      };
     }
+    case 'session.execution.started':
+      return { sessionId: event.data.sessionID, phase: 'busy', startedAt: Date.now() };
+    case 'session.execution.succeeded':
+      return { sessionId: event.data.sessionID, phase: 'cooldown' };
+    case 'session.execution.failed':
+    case 'session.execution.interrupted':
+      return { sessionId: event.data.sessionID, phase: 'idle' };
+    case 'session.idle':
+      return { sessionId: event.data.sessionID, phase: 'idle' };
+    default:
+      return null;
   }
-
-  if (type === 'message.updated' || type === 'message.part.updated' || type === 'message.part.delta') {
-    const info = properties?.info as Record<string, unknown> | undefined;
-    const sessionId = (info?.sessionID ?? info?.sessionId ?? properties?.sessionID ?? properties?.sessionId) as string;
-    const role = info?.role as string;
-    const finish = info?.finish as string;
-    if (typeof sessionId === 'string' && sessionId.length > 0 && role === 'assistant' && finish === 'stop') {
-      return { sessionId, phase: 'cooldown' };
-    }
-  }
-
-  if (type === 'session.idle') {
-    const sessionId = (properties?.sessionID ?? properties?.sessionId) as string;
-    if (typeof sessionId === 'string' && sessionId.length > 0) {
-      return { sessionId, phase: 'idle' };
-    }
-  }
-
-  return null;
 };
 
 const waitForOpenCodePort = async (manager: OpenCodeManager, timeoutMs = 30000): Promise<number | null> => {
@@ -221,32 +199,33 @@ export const startGlobalEventWatcher = async (
           throw new Error('OpenCode API URL not available');
         }
 
-        const client = createOpencodeClient({
-          baseUrl,
-          headers: manager.getOpenCodeAuthHeaders(),
-        });
+        const client = createActivityClient(manager, baseUrl);
         try {
-          await reconcileSessionActivityFromStatus(manager);
+          await reconcileSessionActivityFromStatus(client);
         } catch (error) {
           console.warn(
-            '[VSCode:Activity] session status reconcile failed',
+            '[VSCode:Activity] active session reconcile failed',
             error instanceof Error ? error.message : error,
           );
         }
-        const result = await client.global.event({
-          signal,
-          sseMaxRetryAttempts: 0,
-        });
 
-        console.log('[VSCode:Activity] connected');
+        let connected = false;
 
-        for await (const event of result.stream) {
-          const payload = unwrapGlobalEventPayload((event as { payload?: unknown }).payload ?? event);
-          if (payload) {
-            const activity = deriveSessionActivity(payload);
-            if (activity) {
-              setSessionActivityPhase(activity.sessionId, activity.phase);
-            }
+        for await (const event of client.event.subscribe({ signal })) {
+          if (!connected) {
+            connected = true;
+            attempt = 0;
+            console.log('[VSCode:Activity] connected');
+            openCodeTrust.followLocations(true);
+          }
+
+          if (event.type === 'location.shutdown' && event.location?.directory) {
+            void openCodeTrust.forget(event.location.directory);
+          }
+
+          const activity = deriveSessionActivity(event);
+          if (activity) {
+            setSessionActivityPhase(activity.sessionId, activity.phase, activity.startedAt);
           }
 
           if (signal.aborted) {
@@ -259,6 +238,7 @@ export const startGlobalEventWatcher = async (
         }
         console.warn('[VSCode:Activity] disconnected', error instanceof Error ? error.message : error);
       }
+      openCodeTrust.followLocations(false);
 
       const backoffMs = Math.min(1000 * Math.pow(2, Math.min(attempt, 5)), 30000);
       await new Promise(r => setTimeout(r, backoffMs));
@@ -271,6 +251,7 @@ export const startGlobalEventWatcher = async (
 export const stopGlobalEventWatcher = (): void => {
   globalEventWatcherStartToken += 1;
   clearGlobalEventWatcherRetry();
+  openCodeTrust.followLocations(false);
 
   if (globalEventWatcherAbortController) {
     try {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { fileReferenceExists } from './fileReferenceStat';
+import { fileReferenceExists, isLookupableFilePath } from './fileReferenceStat';
 
 const originalFetch = globalThis.fetch;
 
@@ -23,6 +23,16 @@ afterEach(() => {
 });
 
 describe('fileReferenceExists directory scoping (issue 3019)', () => {
+  test('keeps edge spaces in stat requests and cache keys', async () => {
+    stubFetchWith(() => Response.json({ exists: true }));
+    for (const path of ['/spaces-test/report.md', '/spaces-test/  report.md', '/spaces-test/report.md  ']) {
+      expect(await fileReferenceExists(path, '/spaces-test')).toBe(true);
+    }
+    expect(calls.map(({ url }) => new URL(url, 'http://localhost').searchParams.get('path'))).toEqual([
+      '/spaces-test/report.md', '/spaces-test/  report.md', '/spaces-test/report.md  ',
+    ]);
+  });
+
   test('sends the session directory on the stat probe', async () => {
     stubFetchWith(() => new Response(JSON.stringify({ path: '/repo-b/src/index.ts', isFile: true, size: 12 }), { status: 200 }));
 
@@ -55,6 +65,14 @@ describe('fileReferenceExists directory scoping (issue 3019)', () => {
     expect(calls).toHaveLength(2);
   });
 
+  test('asks again after the server could not answer', async () => {
+    stubFetchWith(() => (calls.length === 1
+      ? Response.json({ code: 'DIRECTORY_UNREACHABLE' }, { status: 503 })
+      : Response.json({ exists: true })));
+    expect(await fileReferenceExists('/nas/lib.ts', '/nas')).toBe(false);
+    expect(await fileReferenceExists('/nas/lib.ts', '/nas')).toBe(true);
+  });
+
   test('serves a repeated probe under the same directory from the cache', async () => {
     stubFetchWith(() => new Response(JSON.stringify({ path: '/repo-c/lib.ts', isFile: true, size: 4 }), { status: 200 }));
 
@@ -63,5 +81,31 @@ describe('fileReferenceExists directory scoping (issue 3019)', () => {
 
     expect(warm).toBe(true);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('isLookupableFilePath', () => {
+  test('sends the short forms agents write to the name index', () => {
+    expect(isLookupableFilePath('intro.md')).toBe(true);
+    expect(isLookupableFilePath('scripts/intro.md')).toBe(true);
+    expect(isLookupableFilePath('packages/ui/src/main.tsx')).toBe(true);
+  });
+
+  test('leaves absolute paths out, since the index only holds workspace files', () => {
+    expect(isLookupableFilePath('/etc/intro.md')).toBe(false);
+    expect(isLookupableFilePath('~/notes/intro.md')).toBe(false);
+    expect(isLookupableFilePath('C:/work/intro.md')).toBe(false);
+    expect(isLookupableFilePath('C:\\work\\intro.md')).toBe(false);
+    expect(isLookupableFilePath('\\\\server\\share\\intro.md')).toBe(false);
+  });
+
+  test('leaves out values the name index refuses, so the miss stays a plain miss', () => {
+    expect(isLookupableFilePath('docs\\intro.md')).toBe(false);
+    expect(isLookupableFilePath('C:intro.md')).toBe(false);
+    expect(isLookupableFilePath('scripts/a:b.md')).toBe(false);
+    expect(isLookupableFilePath('app/[id]/page.tsx')).toBe(false);
+    expect(isLookupableFilePath('scripts/../intro.md')).toBe(false);
+    expect(isLookupableFilePath('scripts//intro.md')).toBe(false);
+    expect(isLookupableFilePath(`${'a'.repeat(256)}.md`)).toBe(false);
   });
 });

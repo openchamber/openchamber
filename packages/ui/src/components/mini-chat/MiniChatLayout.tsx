@@ -1,26 +1,30 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { ChatContainer } from '@/components/chat/ChatContainer';
+import { GuestHosts } from '@/components/layout/GuestHosts';
 import { ChatSurfaceProvider } from '@/components/chat/ChatSurfaceContext';
 import { ContextUsageDisplay } from '@/components/ui/ContextUsageDisplay';
+import { toContextUsageReading } from '@/components/ui/contextUsageReading';
 import { WindowsWindowControls } from '@/components/desktop/WindowsWindowControls';
 import { SessionSwitcherDropdown } from '@/components/session/SessionSwitcherDropdown';
 import { cn } from '@/lib/utils';
-import { useI18n } from '@/lib/i18n';
+import { normalizePath } from '@/lib/pathNormalization';
+import { getInlineStartSide, useI18n } from '@/lib/i18n';
 import { invokeDesktop, isElectronShell } from '@/lib/desktop';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
+import { useTrafficLightHeaderHeight } from '@/hooks/useTrafficLightHeaderHeight';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessionWorktreeStore } from '@/sync/session-worktree-store';
 import { useSessionMessages, useSessions } from '@/sync/sync-context';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
-import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useGitBranchLabel, useGitStore } from '@/stores/useGitStore';
-import { useConfigStore } from '@/stores/useConfigStore';
 import { Icon } from "@/components/icon/Icon";
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import { contextTokensFromBreakdown } from '@/stores/utils/tokenUtils';
+import { useContextWindowLimits } from '@/hooks/useContextWindowLimits';
+import { buildSessionContextUsage, isSameContextUsage } from '@/stores/utils/tokenUtils';
 import type { SessionContextUsage } from '@/stores/types/sessionTypes';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
+import { followZonePlacementOfOtherWindows } from '@/components/layout/zoneSync';
+import { HeaderPlaceMark } from '@/components/session/spaces/HeaderPlaceMark';
+import { useSessionPlace } from '@/components/session/useSessionPlace';
+import { ThemeBackdrop } from '@/components/layout/ThemeBackdrop';
 
 type MiniChatMode = 'session' | 'draft';
 
@@ -30,53 +34,33 @@ type MiniChatLayoutProps = {
   unavailable?: boolean;
 };
 
-const compactPath = (value: string | null | undefined): string => {
-  const path = typeof value === 'string' ? value.trim() : '';
-  if (!path) return '';
-  const home = typeof window !== 'undefined' ? window.__OPENCHAMBER_HOME__ : '';
-  if (home && path === home) return '~';
-  if (home && path.startsWith(`${home}/`)) return `~/${path.slice(home.length + 1)}`;
-  const segments = path.split('/').filter(Boolean);
-  if (segments.length <= 3) return path;
-  return `.../${segments.slice(-3).join('/')}`;
-};
-
-const normalizePath = (value: string | null | undefined): string => {
-  const raw = typeof value === 'string' ? value.trim() : '';
-  if (!raw) return '';
-  const normalized = raw.replace(/\\/g, '/');
-  return normalized === '/' ? '/' : normalized.replace(/\/+$/, '');
-};
-
 const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
-  const { t } = useI18n();
+  const { t, direction } = useI18n();
+  const headerRef = React.useRef<HTMLElement | null>(null);
+  useTrafficLightHeaderHeight(headerRef);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const draftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
   const draftTarget = useSessionUIStore((state) => state.newSessionDraft.target);
   const draftProjectId = useSessionUIStore((state) => state.newSessionDraft?.selectedProjectId ?? null);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
-  const projects = useProjectsStore((state) => state.projects);
-  const activeProject = useProjectsStore((state) => state.getActiveProject());
-  const getCurrentModel = useConfigStore((state) => state.getCurrentModel);
-  const providers = useConfigStore((state) => state.providers);
   const sessions = useSessions();
   const currentSessionMessages = useSessionMessages(currentSessionId ?? '');
-  const runtimeApis = useRuntimeAPIs();
-  const ensureGitStatus = useGitStore((state) => state.ensureStatus);
-  const worktreePath = useSessionUIStore((state) => currentSessionId ? state.worktreeMetadata.get(currentSessionId)?.path ?? '' : '');
-  const worktreeMetadataBranch = useSessionUIStore((state) => currentSessionId ? state.worktreeMetadata.get(currentSessionId)?.branch?.trim() ?? null : null);
-  const worktreeAttachment = useSessionWorktreeStore((state) => currentSessionId ? state.getAttachment(currentSessionId) : undefined);
   const draftDirectory = useSessionUIStore((state) => {
     if (!state.newSessionDraft?.open) return '';
     return normalizePath(state.newSessionDraft.bootstrapPendingDirectory ?? state.newSessionDraft.directoryOverride ?? '');
   });
-  const [pinned, setPinned] = React.useState(false);
+  // New mini chat windows open pinned; the shell's answer below confirms it.
+  const [pinned, setPinned] = React.useState(true);
   const macosMajor = typeof window !== 'undefined' ? window.__OPENCHAMBER_MACOS_MAJOR__ ?? 0 : 0;
   const hasMacTrafficLights = Number.isFinite(macosMajor) && macosMajor > 0;
   const { usesFramelessChrome, side: windowControlsSide } = useDesktopWindowControlsLayout();
+  // Frameless in-window controls render on their physical side: first in the
+  // header when that side is where the line starts, last otherwise.
+  const controlsAtStart = usesFramelessChrome && windowControlsSide === getInlineStartSide(direction);
+  const controlsAtEnd = usesFramelessChrome && !controlsAtStart;
   const macosHeaderSizeClass = hasMacTrafficLights
     ? macosMajor >= 26
-      ? 'h-12'
+      ? 'h-10 min-h-[40px]'
       : macosMajor <= 15
         ? 'h-14'
         : ''
@@ -86,7 +70,6 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
     () => currentSessionId ? sessions.find((entry) => entry.id === currentSessionId) ?? null : null,
     [currentSessionId, sessions],
   );
-  const sessionWorktreeMetadata = (session as { worktreeMetadata?: { path?: string | null; branch?: string | null; projectDirectory?: string | null } } | null)?.worktreeMetadata ?? null;
 
   React.useEffect(() => {
     if (!isElectronShell()) return;
@@ -98,106 +81,17 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
   const title = session?.title?.trim()
     || (draftOpen || mode === 'draft' ? t('miniChat.header.newSession') : t('miniChat.header.session'));
   const sessionDirectory = normalizePath((session as { directory?: string | null } | null)?.directory ?? null);
-  const worktreeDirectory = normalizePath(worktreePath || sessionWorktreeMetadata?.path || worktreeAttachment?.cwd || worktreeAttachment?.worktreeRoot || '');
-  const currentDirectoryNormalized = normalizePath(currentDirectory);
-  const openDirectory = worktreeDirectory || sessionDirectory || draftDirectory || currentDirectoryNormalized;
   const isChatContext = draftOpen ? draftTarget === 'chat' : isChatDirectoryPath(sessionDirectory);
-  const directoryLabel = compactPath(openDirectory);
-  const catalogWorktreeBranch = useSessionUIStore((state) => {
-    const candidateDirectory = normalizePath(worktreeDirectory || sessionDirectory || '');
-    if (!candidateDirectory) return null;
-    for (const worktrees of state.availableWorktreesByProject.values()) {
-      const match = worktrees.find((worktree) => normalizePath(worktree.path) === candidateDirectory);
-      const branch = match?.branch?.trim();
-      if (branch) return branch;
-    }
-    return null;
+  const { openDirectory, projectLabel, branchLabel } = useSessionPlace({
+    sessionId: currentSessionId,
+    session,
+    fallbackDirectory: draftDirectory || currentDirectory || '',
+    chatContext: isChatContext,
   });
-  React.useEffect(() => {
-    if (!openDirectory || isChatContext) return;
-    void ensureGitStatus(openDirectory, runtimeApis.git).catch(() => {});
-  }, [ensureGitStatus, isChatContext, openDirectory, runtimeApis.git]);
-
-  const pathMatchedProject = React.useMemo(() => {
-    const projectDirectory = normalizePath(sessionWorktreeMetadata?.projectDirectory ?? worktreeAttachment?.worktreeRoot ?? null);
-    const candidateDirectory = projectDirectory || openDirectory;
-    if (!candidateDirectory) return null;
-    return projects
-      .map((entry) => ({ ...entry, normalizedPath: normalizePath(entry.path) }))
-      .filter((entry) => entry.normalizedPath && (entry.normalizedPath === candidateDirectory || candidateDirectory.startsWith(`${entry.normalizedPath}/`)))
-      .sort((left, right) => right.path.length - left.path.length)[0] ?? null;
-  }, [openDirectory, projects, sessionWorktreeMetadata?.projectDirectory, worktreeAttachment?.worktreeRoot]);
-  const projectLabel = React.useMemo(() => {
-    if (isChatContext) return null;
-    const project = pathMatchedProject ?? activeProject;
-    if (!project) return directoryLabel || 'OpenChamber';
-    const label = project.label?.trim();
-    if (label) return label;
-    const segments = project.path.split(/[\\/]/).filter(Boolean);
-    return segments.at(-1) ?? project.path;
-  }, [activeProject, directoryLabel, isChatContext, pathMatchedProject]);
-  const gitBranchForDirectory = useGitBranchLabel(openDirectory || null);
-  const rawBranchLabel = gitBranchForDirectory || worktreeMetadataBranch || sessionWorktreeMetadata?.branch?.trim() || worktreeAttachment?.branch?.trim() || catalogWorktreeBranch;
-  const branchLabel = rawBranchLabel && rawBranchLabel !== 'HEAD' ? rawBranchLabel : null;
-  const currentModel = getCurrentModel();
-  const latestAssistantModel = React.useMemo(() => {
-    for (let i = currentSessionMessages.length - 1; i >= 0; i -= 1) {
-      const message = currentSessionMessages[i] as { role?: unknown; providerID?: unknown; modelID?: unknown };
-      if (message.role !== 'assistant') continue;
-      if (typeof message.providerID !== 'string' || typeof message.modelID !== 'string') continue;
-      const provider = providers.find((entry) => entry.id === message.providerID);
-      const model = provider?.models.find((entry) => entry.id === message.modelID);
-      if (model) return model;
-    }
-    return undefined;
-  }, [currentSessionMessages, providers]);
-  const modelForLimits = currentModel?.limit ? currentModel : latestAssistantModel;
-  const limit = modelForLimits && typeof modelForLimits.limit === 'object' && modelForLimits.limit !== null
-    ? (modelForLimits.limit as Record<string, unknown>)
-    : null;
-  const contextLimit = limit && typeof limit.context === 'number' ? limit.context : 0;
-  const outputLimit = limit && typeof limit.output === 'number' ? limit.output : 0;
-  const contextUsage = React.useMemo<SessionContextUsage | null>(() => {
-    if (!currentSessionId || currentSessionMessages.length === 0) {
-      return null;
-    }
-
-    type AssistantTokens = { total?: number; input: number; output: number; reasoning: number; cache: { read: number; write: number } };
-    let lastTokens: AssistantTokens | undefined;
-    let lastMessageId: string | undefined;
-
-    for (let i = currentSessionMessages.length - 1; i >= 0; i -= 1) {
-      const message = currentSessionMessages[i];
-      if (message.role !== 'assistant') continue;
-      const tokens = (message as { tokens?: AssistantTokens }).tokens;
-      if (!tokens) continue;
-      const total = contextTokensFromBreakdown(tokens);
-      if (total > 0) {
-        lastTokens = tokens;
-        lastMessageId = message.id;
-        break;
-      }
-    }
-
-    if (!lastTokens) {
-      return null;
-    }
-
-    const totalTokens = contextTokensFromBreakdown(lastTokens);
-    const thresholdLimit = contextLimit > 0 ? contextLimit : 200000;
-    const percentage = contextLimit > 0 ? Math.round((totalTokens / contextLimit) * 100) : 0;
-    const normalizedOutput = outputLimit > 0 ? Math.round((lastTokens.output / outputLimit) * 100) : undefined;
-
-    return {
-      totalTokens,
-      percentage,
-      contextLimit: contextLimit || 0,
-      outputLimit: outputLimit || undefined,
-      normalizedOutput,
-      thresholdLimit,
-      lastMessageId,
-    };
-  }, [contextLimit, currentSessionId, currentSessionMessages, outputLimit]);
+  const { context: contextLimit, output: outputLimit } = useContextWindowLimits(currentSessionId ?? null);
+  const contextUsage = React.useMemo<SessionContextUsage | null>(() => (
+    currentSessionId ? buildSessionContextUsage(currentSessionMessages, contextLimit, outputLimit) : null
+  ), [contextLimit, currentSessionId, currentSessionMessages, outputLimit]);
   const [stableContextUsage, setStableContextUsage] = React.useState<SessionContextUsage | null>(null);
   const dragRegionStyle = { WebkitAppRegion: 'drag' } as React.CSSProperties;
   const noDragRegionStyle = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
@@ -208,31 +102,14 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
       return;
     }
 
-    if (contextUsage && contextUsage.totalTokens > 0) {
-      setStableContextUsage((prev) => {
-        if (
-          prev
-          && prev.totalTokens === contextUsage.totalTokens
-          && prev.percentage === contextUsage.percentage
-          && prev.contextLimit === contextUsage.contextLimit
-          && (prev.outputLimit ?? 0) === (contextUsage.outputLimit ?? 0)
-          && (prev.normalizedOutput ?? 0) === (contextUsage.normalizedOutput ?? 0)
-          && prev.thresholdLimit === contextUsage.thresholdLimit
-          && prev.lastMessageId === contextUsage.lastMessageId
-        ) {
-          return prev;
-        }
-        return contextUsage;
-      });
+    if (contextUsage) {
+      setStableContextUsage((prev) => (isSameContextUsage(prev, contextUsage) ? prev : contextUsage));
       return;
     }
 
     setStableContextUsage((prev) => (prev === null ? prev : null));
   }, [contextUsage, currentSessionId]);
 
-  const displayContextPercentage = stableContextUsage && stableContextUsage.contextLimit > 0
-    ? Math.min(999, (stableContextUsage.totalTokens / stableContextUsage.contextLimit) * 100)
-    : 0;
 
   const handleTogglePinned = React.useCallback(() => {
     const nextPinned = !pinned;
@@ -261,47 +138,47 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
 
   return (
     <header
+      ref={headerRef}
+      data-theme-part="header"
       className={cn(
-        'flex items-center gap-3 bg-background',
-        usesFramelessChrome && windowControlsSide === 'right' ? 'pr-0' : 'pr-3',
-        hasMacTrafficLights ? 'pl-[5.5rem]' : 'pl-3',
+        'relative flex items-center gap-3',
+        // Native traffic lights are fixed-size OS chrome on the left in every
+        // language, not scaled UI. The other edges: content padding at the
+        // start, flush at the end when the in-window controls own that corner.
+        // oxlint-disable-next-line openchamber/no-physical-sides -- window chrome is physical
+        hasMacTrafficLights ? 'pl-[88px]' : direction === 'rtl' && controlsAtEnd ? 'pl-0' : 'pl-3',
+        // oxlint-disable-next-line openchamber/no-physical-sides -- window chrome is physical
+        direction === 'ltr' && controlsAtEnd ? 'pr-0' : 'pr-3',
         usesFramelessChrome ? 'h-12' : macosHeaderSizeClass || 'min-h-14',
       )}
       style={dragRegionStyle}
     >
-      {usesFramelessChrome && windowControlsSide === 'left' ? (
-        <WindowsWindowControls visible position="left" />
+      {controlsAtStart ? (
+        <WindowsWindowControls visible position={windowControlsSide} />
       ) : null}
-      <SessionSwitcherDropdown>
+      <SessionSwitcherDropdown recentOnly>
         <button
           type="button"
           aria-label={t('sessions.switcher.openAria')}
           style={noDragRegionStyle}
-          className="flex min-w-0 max-w-full flex-col items-start rounded-md px-1 py-0.5 text-left transition-colors hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:bg-interactive-hover/60"
+          className="flex min-w-0 max-w-full flex-col items-start rounded-md px-1 py-0.5 text-start transition-colors hover:bg-interactive-hover/60 focus-visible:outline-none focus-visible:bg-interactive-hover/60"
         >
-          <span className="truncate typography-ui-label text-[14px] font-normal leading-tight text-foreground max-w-full">
+          <span dir="auto" className="oc-ui-start-align oc-truncate typography-ui-label text-[0.875rem] font-normal leading-tight text-foreground max-w-full">
             {title}
           </span>
-          {!isChatContext ? <span className="flex min-w-0 max-w-full items-center gap-1.5 truncate typography-micro text-[10.5px] font-normal leading-tight text-muted-foreground/75">
-            <span className="truncate">{projectLabel}</span>
-            {branchLabel ? (
-              <span className="inline-flex min-w-0 items-center gap-0.5">
-                <Icon name="git-branch" className="h-3 w-3 flex-shrink-0 text-muted-foreground/70" />
-                <span className="truncate">{branchLabel}</span>
-              </span>
-            ) : null}
+          {!isChatContext ? <span className="flex min-w-0 max-w-full items-center gap-1.5 oc-truncate typography-micro text-[0.65625rem] font-normal leading-tight text-muted-foreground">
+            <span className="oc-truncate">{projectLabel}</span>
+            <HeaderPlaceMark directory={openDirectory || null} branch={branchLabel} draft={false} />
           </span> : null}
         </button>
       </SessionSwitcherDropdown>
       <div className="min-w-0 flex-1" />
-      {stableContextUsage && stableContextUsage.totalTokens > 0 ? (
+      {stableContextUsage ? (
         <ContextUsageDisplay
-          totalTokens={stableContextUsage.totalTokens}
-          percentage={displayContextPercentage}
-          colorPercentage={stableContextUsage.percentage}
+          reading={toContextUsageReading(stableContextUsage)}
           contextLimit={stableContextUsage.contextLimit}
           outputLimit={stableContextUsage.outputLimit ?? 0}
-          className="h-9 shrink-0 pl-1 pr-1 typography-ui-label"
+          className="h-9 shrink-0 ps-1 pe-1 typography-ui-label"
           valueClassName="font-semibold leading-none"
           hideIcon
           showPercentIcon
@@ -330,18 +207,23 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
       >
         <Icon name="external-link" className="h-4 w-4" />
       </Button>
-      <WindowsWindowControls visible={usesFramelessChrome && windowControlsSide === 'right'} position="right" />
+      <WindowsWindowControls visible={controlsAtEnd} position={windowControlsSide} />
     </header>
   );
 };
 
 export const MiniChatLayout: React.FC<MiniChatLayoutProps> = ({ mode, autoOpenDraft = false, unavailable = false }) => {
   const { t } = useI18n();
+  // This window persists the same ui-store as the main window. Without
+  // adopting a surface move made there, its next save would write the old
+  // placement back and the main window would follow it.
+  React.useEffect(() => followZonePlacementOfOtherWindows(), []);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-foreground">
       <MiniChatHeader mode={mode} />
-      <main className="min-h-0 flex-1">
+      <main className="relative min-h-0 flex-1 overflow-clip">
+        {!unavailable && <ThemeBackdrop />}
         {unavailable ? (
           <div className="flex h-full items-center justify-center px-6 text-center typography-ui-label text-muted-foreground">
             <div className="max-w-sm rounded-lg border border-[var(--interactive-border)] bg-[var(--surface-elevated)] px-4 py-3">
@@ -355,6 +237,7 @@ export const MiniChatLayout: React.FC<MiniChatLayoutProps> = ({ mode, autoOpenDr
           </ChatSurfaceProvider>
         )}
       </main>
+      <GuestHosts />
     </div>
   );
 };

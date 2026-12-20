@@ -1,0 +1,38 @@
+---
+title: Identidades de Git
+description: Fai commit e push como a persoa correcta en cada repositorio.
+---
+
+# Identidades de Git
+
+Unha identidade de git é o nome e o correo que levan os teus commits, e a forma en que un repositorio inicia sesión no seu remoto. Se traballas con repositorios persoais e de traballo, podes gardar identidades e aplicar a correcta en cada repositorio. Xestiónaas en **Axustes → Git**.
+
+## Engade unha identidade
+
+1. Abre **Axustes → Git** e escolle **Nova**.
+2. Introduce o **Nome de usuario** e o **Enderezo de correo electrónico** cos que facer commit.
+3. Escolle unha **Autenticación**, como fai push e pull:
+   - **Este equipo**: o que xa use Git neste equipo, como chaves SSH, un xestor de credenciais ou a CLI `gh`
+   - **Conta**: a **Conta de control de código** que escollas, calquera conta conectada nunha tarxeta de host en [Integracións](/gl/integrations/), como GitHub, GitLab, Gitea, Forgejo ou Gerrit; os push van por HTTPS co token desa conta
+   - **SSH**: unha chave que OpenChamber garda para esta identidade
+   - **Anónimo**: le repositorios públicos por HTTPS sen iniciar sesión e non pode facer push
+4. Se queres, dálle unha cor e unha icona para recoñecela facilmente.
+
+Tamén se amosa a identidade global do teu sistema, só de lectura.
+
+En Gerrit, unha identidade de conta inicia sesión en Git co teu nome de usuario de Gerrit e o contrasinal HTTP que conectaches. Unha conta de GitHub Enterprise serve para issues e pull requests, pero alí a clonación e os push fanse con **Este equipo** ou **SSH**.
+
+## Aplica unha identidade a un repositorio
+
+Escolle o botón de identidade na parte superior do [panel de Git](/gl/git/) e selecciona unha. As pantallas de engadir e de clonar ofrecen a mesma escolla. Unha identidade que non pode chegar ao repositorio segue na lista, desactivada, co motivo: unha conta noutro host, unha conta ou **Anónimo** nun remoto SSH, ou unha chave SSH nun remoto HTTPS.
+
+Aplicar unha identidade escríbea na configuración git **local** dese repositorio, así que só afecta a ese repositorio e o teu axuste global queda como está. Git no terminal e a shell do axente tamén a usan. **Identidade do sistema** quita o que escribiu OpenChamber, para que volva responder a túa propia configuración de Git.
+
+## Frases de contrasinal das chaves SSH
+
+Para unha chave SSH cifrada, introduce a súa frase de contrasinal opcional antes de **Buscar chaves en ~/.ssh**, despois confirma a pegada e engade a chave. OpenChamber garda a chave cifrada e garda a frase de contrasinal no almacén de credenciais de OpenCode. As frases de contrasinal gardadas só funcionan para as accións de Git dentro da app. Os comandos de Git do terminal e os que executa o axente non as recuperan, así que unha chave xestionada cifrada non pode autenticarse por esa vía.
+
+## Relacionado
+
+- [Fluxos de traballo con Git](/gl/git/): fai commits coa identidade que definiches
+- [Hosts de Git](/gl/github/): conecta unha conta en GitHub, GitLab, Gitea, Forgejo ou Gerrit

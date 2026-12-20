@@ -17,6 +17,8 @@ type BootstrapMessages = {
   startingDevServer: (hostLabel: string) => string;
   waitingDevServer: (hostLabel: string, attempt: number) => string;
   loadingData: (providersText: string, agentsText: string) => string;
+  startupLoadFailed: string;
+  reload: string;
 };
 
 const EN_MESSAGES: BootstrapMessages = {
@@ -36,6 +38,8 @@ const EN_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `Starting webview dev server (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `Waiting for webview dev server (${hostLabel})... attempt ${attempt}`,
   loadingData: (providersText, agentsText) => `Loading data (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber didn't load",
+  reload: "Reload",
 };
 
 const FR_MESSAGES: BootstrapMessages = {
@@ -55,6 +59,29 @@ const FR_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `Démarrage du serveur de développement de la webview (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `En attente du serveur de développement de la webview (${hostLabel})... tentative ${attempt}`,
   loadingData: (providersText, agentsText) => `Chargement des données (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber ne s'est pas chargé",
+  reload: "Recharger",
+};
+
+const NL_MESSAGES: BootstrapMessages = {
+  startingApi: 'OpenCode API wordt gestart…',
+  initializing: 'Initialiseren…',
+  connecting: 'Verbinden…',
+  connected: 'Verbonden!',
+  connectionError: 'Verbindingsfout',
+  disconnected: 'Verbinding verbroken',
+  reconnecting: 'Opnieuw verbinden…',
+  initialDataLoadFailed: 'OpenCode is verbonden, maar het laden van de begingegevens is mislukt.',
+  cliNotFound: 'OpenCode CLI niet gevonden. Installeer die eerst.',
+  providersReady: '✓ Providers',
+  providersLoading: '… Providers',
+  agentsReady: '✓ Agents',
+  agentsLoading: '… Agents',
+  startingDevServer: (hostLabel) => `Dev-server voor de webview wordt gestart (${hostLabel})...`,
+  waitingDevServer: (hostLabel, attempt) => `Wachten op de dev-server voor de webview (${hostLabel})... poging ${attempt}`,
+  loadingData: (providersText, agentsText) => `Gegevens laden (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber is niet geladen",
+  reload: "Herladen",
 };
 
 const ZH_CN_MESSAGES: BootstrapMessages = {
@@ -74,6 +101,8 @@ const ZH_CN_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `正在启动 webview 开发服务器 (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `正在等待 webview 开发服务器 (${hostLabel})... 第 ${attempt} 次尝试`,
   loadingData: (providersText, agentsText) => `正在加载数据 (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber 未能加载",
+  reload: "重新加载",
 };
 
 const ZH_TW_MESSAGES: BootstrapMessages = {
@@ -93,6 +122,8 @@ const ZH_TW_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `正在啟動 webview 開發伺服器 (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `正在等待 webview 開發伺服器 (${hostLabel})... 第 ${attempt} 次嘗試`,
   loadingData: (providersText, agentsText) => `正在載入資料 (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber 未能載入",
+  reload: "重新載入",
 };
 
 const UK_MESSAGES: BootstrapMessages = {
@@ -112,6 +143,8 @@ const UK_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `Запуск dev-сервера webview (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `Очікування dev-сервера webview (${hostLabel})... спроба ${attempt}`,
   loadingData: (providersText, agentsText) => `Завантаження даних (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber не завантажився",
+  reload: "Перезавантажити",
 };
 
 const ES_MESSAGES: BootstrapMessages = {
@@ -131,6 +164,8 @@ const ES_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `Iniciando el servidor de desarrollo de webview (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `Esperando el servidor de desarrollo de webview (${hostLabel})... intento ${attempt}`,
   loadingData: (providersText, agentsText) => `Cargando datos (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber no se cargó",
+  reload: "Recargar",
 };
 
 const PT_BR_MESSAGES: BootstrapMessages = {
@@ -150,6 +185,8 @@ const PT_BR_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `Iniciando o servidor de desenvolvimento da webview (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `Aguardando o servidor de desenvolvimento da webview (${hostLabel})... tentativa ${attempt}`,
   loadingData: (providersText, agentsText) => `Carregando dados (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "O OpenChamber não carregou",
+  reload: "Recarregar",
 };
 
 const KO_MESSAGES: BootstrapMessages = {
@@ -169,6 +206,8 @@ const KO_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `webview 개발 서버 시작 중 (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `webview 개발 서버 대기 중 (${hostLabel})... ${attempt}번째 시도`,
   loadingData: (providersText, agentsText) => `데이터 로드 중 (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber를 불러오지 못했습니다",
+  reload: "새로고침",
 };
 
 const PL_MESSAGES: BootstrapMessages = {
@@ -188,6 +227,8 @@ const PL_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `Uruchamianie serwera deweloperskiego webview (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `Oczekiwanie na serwer deweloperski webview (${hostLabel})... próba ${attempt}`,
   loadingData: (providersText, agentsText) => `Ładowanie danych (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber się nie wczytał",
+  reload: "Odśwież",
 };
 
 const JA_MESSAGES: BootstrapMessages = {
@@ -207,6 +248,8 @@ const JA_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `Webview 開発サーバーを起動中 (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `Webview 開発サーバーを待機中 (${hostLabel})... 試行 ${attempt}`,
   loadingData: (providersText, agentsText) => `データを読み込み中 (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber を読み込めませんでした",
+  reload: "再読み込み",
 };
 
 const DE_MESSAGES: BootstrapMessages = {
@@ -226,6 +269,8 @@ const DE_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `Webview-Entwicklungsserver wird gestartet (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `Warten auf den Webview-Entwicklungsserver (${hostLabel})... Versuch ${attempt}`,
   loadingData: (providersText, agentsText) => `Daten werden geladen (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber wurde nicht geladen",
+  reload: "Neu laden",
 };
 
 const TR_MESSAGES: BootstrapMessages = {
@@ -245,6 +290,92 @@ const TR_MESSAGES: BootstrapMessages = {
   startingDevServer: (hostLabel) => `Webview dev sunucusu başlatılıyor (${hostLabel})...`,
   waitingDevServer: (hostLabel, attempt) => `Webview dev sunucusu bekleniyor (${hostLabel})... deneme ${attempt}`,
   loadingData: (providersText, agentsText) => `Veriler yükleniyor (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber yüklenemedi",
+  reload: "Yeniden yükle",
+};
+
+const AR_MESSAGES: BootstrapMessages = {
+  startingApi: 'جارٍ تشغيل OpenCode API…',
+  initializing: 'جارٍ التهيئة…',
+  connecting: 'جارٍ الاتصال…',
+  connected: 'تم الاتصال!',
+  connectionError: 'خطأ في الاتصال',
+  disconnected: 'انقطع الاتصال',
+  reconnecting: 'جارٍ إعادة الاتصال…',
+  initialDataLoadFailed: 'تم الاتصال بـ OpenCode، لكن تعذّر تحميل البيانات الأولية.',
+  cliNotFound: 'لم يتم العثور على OpenCode CLI. ثبّته أولًا.',
+  providersReady: '✓ الموفرون',
+  providersLoading: '… الموفرون',
+  agentsReady: '✓ الوكلاء',
+  agentsLoading: '… الوكلاء',
+  startingDevServer: (hostLabel) => `جارٍ تشغيل خادم تطوير webview (${hostLabel})...`,
+  waitingDevServer: (hostLabel, attempt) => `بانتظار خادم تطوير webview (${hostLabel})... المحاولة ${attempt}`,
+  loadingData: (providersText, agentsText) => `جارٍ تحميل البيانات (${providersText}، ${agentsText})…`,
+  startupLoadFailed: "تعذّر تحميل OpenChamber",
+  reload: "إعادة التحميل",
+};
+
+const HE_MESSAGES: BootstrapMessages = {
+  startingApi: 'מפעיל את OpenCode API…',
+  initializing: 'מאתחל…',
+  connecting: 'מתחבר…',
+  connected: 'מחובר!',
+  connectionError: 'שגיאת חיבור',
+  disconnected: 'החיבור נותק',
+  reconnecting: 'מתחבר מחדש…',
+  initialDataLoadFailed: 'OpenCode מחובר, אבל טעינת הנתונים הראשונית נכשלה.',
+  cliNotFound: 'OpenCode CLI לא נמצא. יש להתקין אותו קודם.',
+  providersReady: '✓ ספקים',
+  providersLoading: '… ספקים',
+  agentsReady: '✓ סוכנים',
+  agentsLoading: '… סוכנים',
+  startingDevServer: (hostLabel) => `מפעיל את שרת הפיתוח של ה-webview (${hostLabel})...`,
+  waitingDevServer: (hostLabel, attempt) => `ממתין לשרת הפיתוח של ה-webview (${hostLabel})... ניסיון ${attempt}`,
+  loadingData: (providersText, agentsText) => `טוען נתונים (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "OpenChamber לא נטען",
+  reload: "טען מחדש",
+};
+
+const IT_MESSAGES: BootstrapMessages = {
+  startingApi: 'Avvio dell’API di OpenCode…',
+  initializing: 'Inizializzazione…',
+  connecting: 'Connessione…',
+  connected: 'Connesso!',
+  connectionError: 'Errore di connessione',
+  disconnected: 'Disconnesso',
+  reconnecting: 'Riconnessione…',
+  initialDataLoadFailed: 'OpenCode è connesso, ma il caricamento iniziale dei dati non è riuscito.',
+  cliNotFound: 'OpenCode CLI non trovato. Installalo prima.',
+  providersReady: '✓ Provider',
+  providersLoading: '… Provider',
+  agentsReady: '✓ Agenti',
+  agentsLoading: '… Agenti',
+  startingDevServer: (hostLabel) => `Avvio del server di sviluppo della webview (${hostLabel})...`,
+  waitingDevServer: (hostLabel, attempt) => `In attesa del server di sviluppo della webview (${hostLabel})... tentativo ${attempt}`,
+  loadingData: (providersText, agentsText) => `Caricamento dei dati (${providersText}, ${agentsText})…`,
+  startupLoadFailed: "Impossibile caricare OpenChamber",
+  reload: "Ricarica",
+};
+
+const GL_MESSAGES: BootstrapMessages = {
+  startingApi: 'Iniciando a API de OpenCode…',
+  initializing: 'Inicializando…',
+  connecting: 'Conectando…',
+  connected: 'Conectado!',
+  connectionError: 'Erro de conexión',
+  disconnected: 'Desconectado',
+  reconnecting: 'Reconectando…',
+  initialDataLoadFailed: 'OpenCode conectouse, pero fallou a carga inicial de datos.',
+  cliNotFound: 'Non se atopou a CLI de OpenCode. Instálaa primeiro.',
+  providersReady: '✓ Provedores',
+  providersLoading: '… Provedores',
+  agentsReady: '✓ Axentes',
+  agentsLoading: '… Axentes',
+  startingDevServer: (hostLabel) => `Iniciando o servidor de desenvolvemento da webview (${hostLabel})...`,
+  waitingDevServer: (hostLabel, attempt) => `Agardando polo servidor de desenvolvemento da webview (${hostLabel})... intento ${attempt}`,
+  loadingData: (providersText, agentsText) => `Cargando datos (${providersText}, ${agentsText})…`,
+  startupLoadFailed: 'OpenChamber non se cargou',
+  reload: 'Recargar',
 };
 
 export const getBootstrapMessages = (locale: Locale): BootstrapMessages => {
@@ -255,6 +386,7 @@ const BOOTSTRAP_MESSAGES: Record<Locale, BootstrapMessages> = {
   en: EN_MESSAGES,
   de: DE_MESSAGES,
   fr: FR_MESSAGES,
+  nl: NL_MESSAGES,
   'zh-CN': ZH_CN_MESSAGES,
   'zh-TW': ZH_TW_MESSAGES,
   uk: UK_MESSAGES,
@@ -264,6 +396,10 @@ const BOOTSTRAP_MESSAGES: Record<Locale, BootstrapMessages> = {
   pl: PL_MESSAGES,
   ja: JA_MESSAGES,
   tr: TR_MESSAGES,
+  ar: AR_MESSAGES,
+  he: HE_MESSAGES,
+  it: IT_MESSAGES,
+  gl: GL_MESSAGES,
 };
 
 export const readStoredLocaleForBootstrap = (): Locale => {

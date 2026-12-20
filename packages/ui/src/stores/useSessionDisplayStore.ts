@@ -1,11 +1,24 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { getSettingsSurface } from '@/lib/settings/surface';
+import { getRuntimeKey, isTransientRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { isCapacitorApp } from '@/lib/platform';
+import type { SettingsSurface } from '@/lib/settings/registry';
+import {
+  clampSessionBatchSize,
+  DEFAULT_SIDEBAR_SECTIONS,
+  hiddenSidebarSectionsSchema,
+  sidebarPageIdsSchema,
+  sidebarPinListsSchema,
+  sidebarSectionsSchema,
+  type SidebarPinList,
+  type SidebarSectionEntry,
+} from '@/lib/sidebarSections';
 
 type ProjectSortOrder = 'manual' | 'a-z' | 'z-a' | 'date-added' | 'recent';
 
-// 'by-worktree' keeps per-worktree sub-headers inside each project zone
-// (parallel-work overview); 'flat' merges everything into one recency list.
-type SessionGroupingMode = 'by-worktree' | 'flat';
+type SidebarViewMode = 'projects' | 'timeline';
+type ListSessionGrouping = 'project' | 'time';
 type ProjectDisplayMode = 'all' | 'single';
 
 type SessionDisplayStore = {
@@ -13,20 +26,55 @@ type SessionDisplayStore = {
   singleProjectId: string | null;
   setProjectDisplayMode: (mode: ProjectDisplayMode) => void;
   setSingleProjectId: (projectId: string) => void;
-  sessionGroupingMode: SessionGroupingMode;
-  setSessionGroupingMode: (mode: SessionGroupingMode) => void;
-  /** Project/recent zone headers stick to the top while their zone scrolls. */
-  stickyZoneHeaders: boolean;
-  toggleStickyZoneHeaders: () => void;
-  showRecentSection: boolean;
-  // VS Code only: the compact webview keeps archived buckets inline because it
-  // has no room for the full Archive page. Web/desktop ignore this flag and
-  // always route archived sessions to the Archive page instead.
+  sidebarViewMode: SidebarViewMode;
+  setSidebarViewMode: (mode: SidebarViewMode) => void;
+  listSessionGrouping: ListSessionGrouping;
+  setListSessionGrouping: (grouping: ListSessionGrouping) => void;
+  sidebarGrouping: ListSessionGrouping | null;
+  setSidebarGrouping: (grouping: ListSessionGrouping) => void;
+  keepWorkInPlace: boolean;
+  setKeepWorkInPlace: (keep: boolean) => void;
+  keepPinnedInPlace: boolean;
+  setKeepPinnedInPlace: (keep: boolean) => void;
+  pinnedInWork: boolean;
+  splitByComputer: boolean;
+  setSplitByComputer: (split: boolean) => void;
+  sessionBatchSize: number | null;
+  setSessionBatchSize: (size: number) => void;
+  animatedActivityIndicators: boolean;
+  setAnimatedActivityIndicators: (enabled: boolean) => void;
+  showChatsSection: boolean;
+  chatsSectionFollowsChats: string | null;
+  showWorkSection: boolean;
+  showPinnedSection: boolean;
+  detailedZoneRows: boolean;
+  showSubagentSessions: boolean;
+  showOtherMachines: boolean;
+  showOtherMachinesOwner: string | null;
+  setShowOtherMachines: (show: boolean) => void;
+  worktreeNameByBranch: boolean;
+  groupWorktreeSessions: boolean;
+  sections: SidebarSectionEntry[];
+  pinLists: SidebarPinList[];
+  hiddenSections: string[];
+  pageOrder: string[];
+  hiddenPages: string[];
+  sectionsOwner: string | null;
+  setSections: (sections: SidebarSectionEntry[]) => void;
+  setPinLists: (lists: SidebarPinList[]) => void;
+  setHiddenSections: (ids: string[]) => void;
+  setPageOrder: (ids: string[]) => void;
+  setHiddenPages: (ids: string[]) => void;
   showArchivedSessions: boolean;
   projectSortOrder: ProjectSortOrder;
-  setShowRecentSection: (show: boolean) => void;
+  setShowChatsSection: (show: boolean) => void;
+  setShowWorkSection: (show: boolean) => void;
+  setShowPinnedSection: (show: boolean) => void;
+  setDetailedZoneRows: (detailed: boolean) => void;
+  setShowSubagentSessions: (show: boolean) => void;
+  setWorktreeNameByBranch: (byBranch: boolean) => void;
+  setGroupWorktreeSessions: (group: boolean) => void;
   setShowArchivedSessions: (show: boolean) => void;
-  toggleRecentSection: () => void;
   toggleArchivedSessions: () => void;
   setProjectSortOrder: (order: ProjectSortOrder) => void;
 };
@@ -34,9 +82,14 @@ type SessionDisplayStore = {
 export const migrateSessionDisplayState = (
   persisted: unknown,
   version: number,
+  surface: SettingsSurface = getSettingsSurface(),
 ): Partial<SessionDisplayStore> => {
   const state = (persisted ?? {}) as Partial<SessionDisplayStore> & {
     displayMode?: string;
+    sessionGroupingMode?: string;
+    stickyZoneHeaders?: boolean;
+    showRecentSection?: boolean;
+    worktreeSortOrder?: string;
   };
   if (version < 2) {
     state.projectSortOrder = 'manual';
@@ -45,46 +98,124 @@ export const migrateSessionDisplayState = (
     state.projectSortOrder = 'manual';
   }
   if (version < 4) {
-    // v4 removes the default/minimal display mode: the sidebar now has a
-    // single row layout. Drop the stale key from persisted state.
     delete state.displayMode;
+  }
+  if (version < 6) {
+    delete state.sessionGroupingMode;
+  }
+  if (version < 7) {
+    delete state.stickyZoneHeaders;
+  }
+  if (version < 10) {
+    delete state.showRecentSection;
+  }
+  if (version < 11) {
+    delete state.worktreeSortOrder;
+  }
+  if (version < 12 && surface === 'mobile' && state.sidebarViewMode !== 'projects') {
+    state.detailedZoneRows = true;
   }
   return state;
 };
 
+export const resolveSidebarGrouping = (
+  state: Pick<SessionDisplayStore, 'sidebarGrouping' | 'sidebarViewMode' | 'listSessionGrouping'>,
+): ListSessionGrouping => state.sidebarGrouping
+  ?? (state.sidebarViewMode === 'timeline' && state.listSessionGrouping === 'time' ? 'time' : 'project');
+
+export const isSplitByComputer = (
+  state: Pick<SessionDisplayStore, 'splitByComputer' | 'projectDisplayMode' | 'sidebarGrouping' | 'sidebarViewMode' | 'listSessionGrouping'>,
+): boolean => state.splitByComputer && (state.projectDisplayMode === 'all' || isCapacitorApp()) && resolveSidebarGrouping(state) === 'project';
+
 export const useSessionDisplayStore = create<SessionDisplayStore>()(
   persist(
     (set) => ({
+      animatedActivityIndicators: false,
+      setAnimatedActivityIndicators: (enabled) => set({ animatedActivityIndicators: enabled }),
       projectDisplayMode: 'all',
       singleProjectId: null,
       setProjectDisplayMode: (mode) => set({ projectDisplayMode: mode }),
       setSingleProjectId: (projectId) => set({ singleProjectId: projectId }),
-      sessionGroupingMode: 'by-worktree',
-      setSessionGroupingMode: (mode) => set({ sessionGroupingMode: mode }),
-      stickyZoneHeaders: true,
-      toggleStickyZoneHeaders: () => set((state) => ({ stickyZoneHeaders: !state.stickyZoneHeaders })),
-      showRecentSection: true,
-      // Default to HIDDEN so the pre-hydration state matches the quiet/safe
-      // option: archived sessions must never flash visible on startup and then
-      // disappear once the persisted preference rehydrates.
+      sidebarViewMode: 'timeline',
+      setSidebarViewMode: (mode) => set({ sidebarViewMode: mode }),
+      listSessionGrouping: 'project',
+      setListSessionGrouping: (grouping) => set({ listSessionGrouping: grouping }),
+      sidebarGrouping: null,
+      setSidebarGrouping: (grouping) => set({ sidebarGrouping: grouping }),
+      keepWorkInPlace: false,
+      setKeepWorkInPlace: (keep) => set({ keepWorkInPlace: keep }),
+      keepPinnedInPlace: true,
+      setKeepPinnedInPlace: (keep) => set({ keepPinnedInPlace: keep }),
+      pinnedInWork: false,
+      splitByComputer: false,
+      setSplitByComputer: (split) => set({ splitByComputer: split }),
+      sessionBatchSize: null,
+      setSessionBatchSize: (size) => set({ sessionBatchSize: clampSessionBatchSize(size) }),
+      showChatsSection: true,
+      chatsSectionFollowsChats: null,
+      showWorkSection: true,
+      showPinnedSection: true,
+      detailedZoneRows: getSettingsSurface() === 'mobile',
+      showSubagentSessions: true,
+      showOtherMachines: true,
+      showOtherMachinesOwner: null,
+      setShowOtherMachines: (showOtherMachines) => set({
+        showOtherMachines,
+        showOtherMachinesOwner: showOtherMachines ? null : getRuntimeKey(),
+      }),
+      worktreeNameByBranch: false,
+      groupWorktreeSessions: true,
+      sections: [...DEFAULT_SIDEBAR_SECTIONS],
+      pinLists: [],
+      hiddenSections: [],
+      pageOrder: [],
+      hiddenPages: [],
+      sectionsOwner: null,
+      setSections: (sections) => set({ sections: sidebarSectionsSchema.parse(sections), sectionsOwner: getRuntimeKey() }),
+      setPinLists: (lists) => set({ pinLists: sidebarPinListsSchema.parse(lists), sectionsOwner: getRuntimeKey() }),
+      setHiddenSections: (ids) => set({ hiddenSections: hiddenSidebarSectionsSchema.parse(ids), sectionsOwner: getRuntimeKey() }),
+      setPageOrder: (ids) => set({ pageOrder: sidebarPageIdsSchema.parse(ids), sectionsOwner: getRuntimeKey() }),
+      setHiddenPages: (ids) => set({ hiddenPages: sidebarPageIdsSchema.parse(ids), sectionsOwner: getRuntimeKey() }),
       showArchivedSessions: false,
       projectSortOrder: 'manual',
-      setShowRecentSection: (show) => set({ showRecentSection: show }),
+      setShowChatsSection: (show) => set({ showChatsSection: show, chatsSectionFollowsChats: null }),
+      setShowWorkSection: (show) => set({ showWorkSection: show }),
+      setShowPinnedSection: (show) => set({ showPinnedSection: show }),
+      setDetailedZoneRows: (detailed) => set({ detailedZoneRows: detailed }),
+      setShowSubagentSessions: (show) => set({ showSubagentSessions: show }),
+      setWorktreeNameByBranch: (byBranch) => set({ worktreeNameByBranch: byBranch }),
+      setGroupWorktreeSessions: (group) => set({ groupWorktreeSessions: group }),
       setShowArchivedSessions: (show) => set({ showArchivedSessions: show }),
-      toggleRecentSection: () => set((state) => ({ showRecentSection: !state.showRecentSection })),
       toggleArchivedSessions: () => set((state) => ({ showArchivedSessions: !state.showArchivedSessions })),
       setProjectSortOrder: (order) => set({ projectSortOrder: order }),
     }),
     {
       name: 'session-display-mode',
-      version: 5,
-      // v1→v2 adds projectSortOrder using the canonical manual ordering.
-      // v2→v3 replaces the previously shipped recent default with manual.
-      // v3→v4 removes displayMode (single sidebar row layout).
-      // v4→v5 adds the independent all-projects/single-project view mode.
+      version: 12,
       migrate: migrateSessionDisplayState,
+      merge: (persisted, current) => {
+        // SAFETY: `migrate` has already brought the stored state to this version's shape.
+        const state = (persisted ?? {}) as Partial<SessionDisplayStore>;
+        const sections = sidebarSectionsSchema.safeParse(state.sections ?? current.sections);
+        return { ...current, ...state, sections: sections.success ? sections.data : [...DEFAULT_SIDEBAR_SECTIONS] };
+      },
     },
   ),
 );
 
-export type { ProjectDisplayMode, ProjectSortOrder };
+export type {
+  ProjectSortOrder
+};
+
+export const useSidebarRowDisplay = (): Pick<SessionDisplayStore, 'showChatsSection' | 'showSubagentSessions'> => ({
+  showChatsSection: useSessionDisplayStore((state) => state.showChatsSection),
+  showSubagentSessions: useSessionDisplayStore((state) => state.showSubagentSessions),
+});
+
+export const dropSectionsOfOtherInstance = (runtimeKey: string): void => {
+  const state = useSessionDisplayStore.getState();
+  if (state.sectionsOwner === null || state.sectionsOwner === runtimeKey || isTransientRuntimeKey(runtimeKey)) return;
+  useSessionDisplayStore.setState({ sections: [...DEFAULT_SIDEBAR_SECTIONS], pinLists: [], hiddenSections: [], pageOrder: [], hiddenPages: [], sectionsOwner: null });
+};
+subscribeRuntimeEndpointWillChange(({ runtimeKey }) => dropSectionsOfOtherInstance(runtimeKey));
+queueMicrotask(() => dropSectionsOfOtherInstance(getRuntimeKey()));

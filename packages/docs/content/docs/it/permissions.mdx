@@ -1,0 +1,87 @@
+---
+title: Permessi e rete di sicurezza
+description: Scegli, sessione per sessione, quanto può fare l'agente senza chiedere.
+---
+
+# Permessi e rete di sicurezza
+
+Ogni azione dell'agente (eseguire un comando, modificare un file, chiamare uno strumento MCP, scaricare una pagina) passa prima dalle regole dei permessi dell'agente. Le modalità dei permessi di OpenChamber decidono cosa succede quando una regola dice "ask".
+
+## Allow, ask e deny
+
+Le regole dei permessi vivono in OpenCode. Ogni regola assegna a un'azione uno di tre effetti:
+
+- **allow:** l'agente procede
+- **deny:** l'azione viene bloccata
+- **ask:** l'agente si ferma e aspetta una risposta
+
+Di base quasi tutte le azioni sono consentite. OpenCode chiede solo prima che l'agente tocchi cartelle fuori dal progetto o legga file `.env`. Aggiungi regole tue per farti chiedere, per esempio, prima di qualsiasi comando shell. Il formato delle regole è descritto in [Permessi nella documentazione di OpenCode](https://opencode.ai/v2/docs/permissions/); in OpenChamber vedi i permessi di un agente in **Impostazioni → Agenti**.
+
+Le modalità dei permessi cambiano solo chi risponde all'"ask". Non sbloccano mai un "deny", e un "allow" non chiede mai nulla.
+
+## Le tre modalità
+
+| Modalità | Chi risponde all'"ask" |
+| --- | --- |
+| **Chiedi ogni volta** | Tu. Ogni richiesta aspetta la tua risposta. |
+| **Rete di sicurezza** | Jev lascia passare le azioni di routine e tiene per te quelle rischiose. |
+| **Accetta tutto** | OpenChamber, sempre sì. Ogni richiesta viene consentita subito, senza controlli. |
+
+**Accetta tutto** non richiede nulla di più: tratta semplicemente ogni "ask" come consentito. Usala quando ti fidi del compito e non vuoi interruzioni.
+
+## Cambiare modalità
+
+- **Per una sessione:** premi il pulsante a forma di scudo nel compositore. Ogni pressione passa alla modalità successiva, e il cambio vale dalla prossima azione dell'agente, anche a metà turno.
+- **Per le nuove sessioni:** scegli il valore predefinito in **Impostazioni → Sessioni → Permessi**. Le sessioni esistenti mantengono la loro modalità.
+
+I subagenti seguono la sessione che li ha avviati, anche se cambi modalità mentre lavorano. Un fork mantiene la modalità della sessione da cui proviene.
+
+## La rete di sicurezza
+
+In questa modalità OpenChamber chiede a [Jev](/it/classification-providers/), per ogni richiesta su cui le tue regole dicono "ask": è routine, o devi decidere tu? Le azioni che le tue regole consentono girano senza controllo, comprese quelle che hai consentito con "Consenti sempre" su una scheda. Jev vede l'intero comando così come l'ha scritto l'agente.
+
+Jev cerca il passo più rischioso dell'azione e ne nomina il tipo. Il lavoro di routine passa: lettura, ricerca, build, esecuzione dei test, modifica dei file del progetto, commit e push ordinari del branch dell'agente, apertura o modifica della pull request dell'agente per il suo branch e lavoro in cartelle temporanee.
+
+Questo aspetta te:
+
+- scaricare un programma ed eseguirlo
+- fermare processi per nome o per pattern
+- scartare modifiche non committate
+- riscrivere la cronologia git o cancellare branch: un push forzato senza `--force-with-lease`, un rebase su main, il merge di main in un branch
+- aggiungere, togliere o cambiare una dipendenza del progetto
+- installare o riconfigurare software sul tuo computer
+- modificare la configurazione globale di un agente
+- leggere o cambiare file di accesso, token e chiavi
+- inviare all'esterno file locali o dati privati
+- modificare il sistema di un'altra macchina via ssh
+- cancellare dati che tieni fuori dal controllo di versione
+- scrivere su GitHub, GitLab o Linear oltre la pull request dell'agente: commenti, approvazioni, merge, chiusure, apertura di issue, release, riavvii della CI, pull request nel repository di qualcun altro
+- modificare qualcosa in un altro servizio esterno: risorse cloud, deploy, database remoti, messaggi, pagamenti
+
+Anche una risposta che non nomina nessuno di questi tipi aspetta te.
+
+Una richiesta trattenuta mostra la solita scheda dei permessi con una riga in più, **La rete di sicurezza ha trattenuto questa azione per fartela decidere**, e per la maggior parte dei tipi il tipo di azione. Una modifica alle dipendenze o un'azione su credenziali e segreti mostra solo quella riga. Se Jev non risponde entro quattro secondi, anche l'azione aspetta te. La rete di sicurezza non consente mai qualcosa perché il controllo è fallito.
+
+Il merge di una pull request o merge request aspetta sempre te quando le tue regole lo prevedono, qualunque cosa direbbe Jev.
+
+Di base quasi tutte le azioni sono consentite, quindi la rete di sicurezza ha poco da controllare. Per farle esaminare ogni comando shell, aggiungi una regola che chiede prima dei comandi shell.
+
+La rete di sicurezza ha bisogno di un [provider di classificazione](/it/classification-providers/). Senza, il pulsante a forma di scudo la salta e in Impostazioni è disattivata.
+
+## Funziona anche quando non ci sei
+
+La modalità è salvata sulla sessione in OpenCode e applicata lì, prima che venga sollevata una richiesta, quindi continua a funzionare dopo che chiudi la scheda o blocchi il telefono, e sopravvive ai riavvii. La rete di sicurezza vera e propria gira nel server di OpenChamber: se il server non è raggiungibile, l'azione aspetta te.
+
+## Un OpenCode avviato da te
+
+Quando OpenChamber si collega a un OpenCode che esegui per conto tuo, Rete di sicurezza e Accetta tutto richiedono il plugin di OpenChamber in quell'OpenCode: aggiungilo in **Impostazioni → Generali → Server OpenCode**. Senza il plugin lo scudo resta su Chiedi ogni volta e il suo tooltip lo spiega. Con un OpenCode su un altro computer lo scudo resta su Chiedi ogni volta.
+
+> VS Code non ha la rete di sicurezza. L'estensione offre Chiedi ogni volta e Accetta tutto, e risponde alle richieste solo mentre un pannello di OpenChamber è aperto.
+
+> In uno spazio isolato non c'è nessun provider di classificazione: lì una sessione impostata su Rete di sicurezza chiede come fa Chiedi ogni volta.
+
+## Correlati
+
+- [Permessi nella documentazione di OpenCode](https://opencode.ai/v2/docs/permissions/): scrivi le tue regole allow, ask e deny
+- [Provider di classificazione (Jev)](/it/classification-providers/): configura il modello dietro la rete di sicurezza
+- [Notifiche](/it/notifications/): fatti avvisare di una richiesta che ti aspetta

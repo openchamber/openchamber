@@ -1,23 +1,21 @@
-/**
- * useLocalTTS Hook
- *
- * React hook for local (Kokoro via sherpa-onnx) text-to-speech playback.
- * Synthesis runs on the OpenChamber server in the dictation worker.
- *
- * Long texts are pipelined by sentence chunks: the first chunk starts playing
- * as soon as it is synthesized while the next chunk synthesizes in the
- * background, so time-to-first-audio stays ~1 chunk regardless of message
- * length.
- */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { languageVoiceRequest } from '@/lib/voice/languageVoices';
+import type { ReadingPlayback } from '@/lib/voice/readingAudioFocus';
+
+export function localSpeechControls(config: { speechRate: number; speechPitch: number; speechVolume: number }) {
+    return { speed: config.speechRate, pitch: config.speechPitch, volume: config.speechVolume };
+}
 
 export interface LocalTTSSpeakOptions {
-    /** Kokoro speaker id (0-10) */
+    beforePlayback?: (playback: ReadingPlayback) => Promise<void>;
+    model?: string;
     speakerId?: number;
-    /** Playback speed multiplier (1.0 = normal) */
     speed?: number;
+    pitch?: number;
+    volume?: number;
+    language?: 'auto';
     onStart?: () => void;
     onEnd?: () => void;
     onError?: (error: string) => void;
@@ -28,19 +26,13 @@ export interface UseLocalTTSReturn {
     error: string | null;
     speak: (text: string, options?: LocalTTSSpeakOptions) => Promise<void>;
     stop: () => void;
-    /** Unlock audio for mobile Safari - call this on user gesture */
     unlockAudio: () => Promise<void>;
 }
 
-/** Target chunk size: big enough to amortize requests, small enough for low latency. */
 const MIN_CHUNK_CHARS = 60;
 const MAX_CHUNK_CHARS = 400;
+const LANGUAGE_SAMPLE_CHARS = 2000;
 
-/**
- * Split text into sentence-aligned chunks for pipelined synthesis.
- * Sentences are merged until MIN_CHUNK_CHARS and hard-split at
- * MAX_CHUNK_CHARS so a single run-on sentence cannot stall the pipeline.
- */
 function splitTextForSynthesis(text: string): string[] {
     const normalized = text.replace(/\s+/g, ' ').trim();
     if (!normalized) {
@@ -69,11 +61,6 @@ function splitTextForSynthesis(text: string): string[] {
         chunks.push(current.trim());
     }
 
-    // Latency trim for the FIRST chunk only: if the opening sentence is long,
-    // split it at a clause boundary (comma/semicolon/colon) so the first
-    // audio starts sooner. Only the first chunk gets this treatment — comma
-    // splits inside every sentence would chop the prosody, and after playback
-    // starts the pipeline hides synthesis time anyway.
     if (chunks.length > 0 && chunks[0].length > 120) {
         const first = chunks[0];
         const clauseBreak = /[,;:]\s/g;
@@ -170,6 +157,7 @@ export function useLocalTTS(): UseLocalTTSReturn {
 
         const session: PlaybackSession = { cancelled: false, abort: new AbortController() };
         sessionRef.current = session;
+        const languageSample = options?.language === 'auto' ? text.slice(0, LANGUAGE_SAMPLE_CHARS) : undefined;
 
         const fetchChunk = async (chunk: string): Promise<ArrayBuffer> => {
             const response = await runtimeFetch('/api/dictation/tts/speak', {
@@ -177,8 +165,13 @@ export function useLocalTTS(): UseLocalTTSReturn {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     text: chunk,
+                    model: options?.model,
                     ...(typeof options?.speakerId === 'number' ? { speakerId: options.speakerId } : {}),
-                    ...(typeof options?.speed === 'number' ? { speed: options.speed } : {}),
+                    speed: options?.speed,
+                    pitch: options?.pitch,
+                    language: options?.language,
+                    languageSample,
+                    ...languageVoiceRequest('local', options?.language),
                 }),
                 signal: session.abort.signal,
             });
@@ -198,10 +191,15 @@ export function useLocalTTS(): UseLocalTTSReturn {
             if (session.cancelled) {
                 return;
             }
+            await options?.beforePlayback?.({ pause: () => ctx.suspend(), resume: () => ctx.resume() });
+            if (session.cancelled) return;
             await new Promise<void>((resolve) => {
                 const source = ctx.createBufferSource();
                 source.buffer = audioBuffer;
-                source.connect(ctx.destination);
+                const gain = ctx.createGain();
+                gain.gain.value = options?.volume ?? 1;
+                source.connect(gain);
+                gain.connect(ctx.destination);
                 audioSourceRef.current = source;
                 source.onended = () => {
                     if (audioSourceRef.current === source) {
@@ -217,7 +215,6 @@ export function useLocalTTS(): UseLocalTTSReturn {
             setIsPlaying(true);
             options?.onStart?.();
 
-            // Pipelined: synthesize chunk N+1 while chunk N is playing.
             let nextFetch: Promise<ArrayBuffer> = fetchChunk(chunks[0]);
             for (let i = 0; i < chunks.length; i += 1) {
                 const buffer = await nextFetch;
@@ -226,6 +223,7 @@ export function useLocalTTS(): UseLocalTTSReturn {
                 }
                 if (i + 1 < chunks.length) {
                     nextFetch = fetchChunk(chunks[i + 1]);
+                    void nextFetch.catch(() => {});
                 }
                 await playBuffer(buffer);
                 if (session.cancelled) {

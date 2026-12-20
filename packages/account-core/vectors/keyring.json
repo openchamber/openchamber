@@ -1,0 +1,75 @@
+{
+  "keyspace": "acct:user_01JVECTORS0000000000000000",
+  "incarnation": "1HTa0s2MYM9Z9Bgox4BnfA",
+  "generation": 3,
+  "idKey": "B-f759Oe44yj_peoV-NvEeeOYesbORqVhxlDcGcZFM4",
+  "keys": {
+    "1": "LbghMJWM5XxnL4g41RcU7ejiC9LF23EsAfUwiiUanuk",
+    "2": "Y155JgxPyIA0kLu6aIyge7rQBvyroXA8cSG_8G-yOaI",
+    "3": "kG0joT9fTPuDa8o6W4WW5DBr4vxtqYl4XjXcpg9dOuA"
+  },
+  "nonce": "qvDo5kbeqCI7NiAz",
+  "bytes": "AQAAAAOq8OjmRt6oIjs2IDP_j_FE6tyv1lDxg4TCEC70b_8ACuuuo5pTRUP1RljI2gIXeS9P3aeRAHdUaAUefZBcDgusN5G90mIpjys0Fr3Efo610_49zD5sW6sFE3ttiX6Um-p9IqsXeofDn3x6Qj1XFvB_-X2qfomRVunVp9lSfEvXOMXz6FulnN7YWRf8fWm8IhGSet0vHIG7h5HLE-paj1ygUnmU3vx7KzbFxVm9gUy-FMspZxeKcXc1tSNIJj40VTAiC_nvewquNnuIenXuJ37L3QnM64iwwnml523ErWTx_UGR9KGloIW0Fz-73bz4bozRoa2oayf-6n9Tc0US_I6Hl1xt1nnbZeK_DRU3Ag9lQfUj5-tC_jk4bbf3fmt6ChZZ_FX-owhOO5bmFNM1bWdPAKVwi9tV3KozBIjGwBeb8XXbbxI6mHF1rpkqCHb6VBeC8fegc15x8W_EgS-y2HI8",
+  "digest": "SeCHBd2_3qKZQ-_0QAziEYwxd1zfFE6n1kpQth1pvUE",
+  "org": {
+    "keyspace": "org:org_01JVECTORS:admin",
+    "orgJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "PHbCzEOez8lWG8_5BAXiP_GWwV4LGQqAQ9uvYBv5tRU",
+      "y": "dSK_n5pafVM8oUmOfzdYSRBfpBay1vOvG81m1yItYmw",
+      "d": "Y59YPE7arU0D8eFGQqsYxpBkbGbPKbZ_26d6Cxy9vdI"
+    },
+    "bytes": "AQAAAAGq8OjmRt6oIjs2IDPu5XOZcV_-eFHxukr9MU4LCik-yiYK_FctrFH8jmRiB1WK1R2pskysv-9QNIlG2B0tVmMkzwAvbVRduFZiGmihBX-A1HC05UgZSOe6U0osB1CFw3dWIDgLXh0B-0dPuEpd3RhEF5d2jBmfwjYJKmHQoiWRVNMr60H4TrE0hdQT6w8yDxRs0gvq45CA44Ug02IQ_E1CYl8jw5Gqah2Eqfnu-04tJmjS1pieOuQljWJMyYExnk4pt6gSmzvNUd-fwZfk9xq1awhV-hwaQKAIIk6kwhFOpg_j00R8YiroGc7zGlAQ6siob1FUNj58QIFaXQaRtgzlToAkr5uoxoSguh_tz0bCnz4grsycWJy80V35bliYRO22uVLmHN4qioqp-gi30V-6uyTXsF-ctm2tsJLoosTRLM3kodSY7X6kH3sSbFOKvyjzICQlg7pQFPDNQDhznIIyLaBJuePsN1dsR8IckgvKvUcm0DsV4JbrL7M13WNJb1gPAgmmMBNisa0C9vqsj7CDpKEdHwqZPoZGeSKY4v4iC0YPZJO1ioaHd0xZyOl8jkcC",
+    "digest": "GaxcKlXAef5pACYguzZLnsKR-FjxACFq_Pc7hHF7irE"
+  },
+  "rejections": [
+    {
+      "name": "other generation key",
+      "bytes": "AQAAAAOq8OjmRt6oIjs2IDP_j_FE6tyv1lDxg4TCEC70b_8ACuuuo5pTRUP1RljI2gIXeS9P3aeRAHdUaAUefZBcDgusN5G90mIpjys0Fr3Efo610_49zD5sW6sFE3ttiX6Um-p9IqsXeofDn3x6Qj1XFvB_-X2qfomRVunVp9lSfEvXOMXz6FulnN7YWRf8fWm8IhGSet0vHIG7h5HLE-paj1ygUnmU3vx7KzbFxVm9gUy-FMspZxeKcXc1tSNIJj40VTAiC_nvewquNnuIenXuJ37L3QnM64iwwnml523ErWTx_UGR9KGloIW0Fz-73bz4bozRoa2oayf-6n9Tc0US_I6Hl1xt1nnbZeK_DRU3Ag9lQfUj5-tC_jk4bbf3fmt6ChZZ_FX-owhOO5bmFNM1bWdPAKVwi9tV3KozBIjGwBeb8XXbbxI6mHF1rpkqCHb6VBeC8fegc15x8W_EgS-y2HI8",
+      "currentKey": "Y155JgxPyIA0kLu6aIyge7rQBvyroXA8cSG_8G-yOaI",
+      "generation": 3,
+      "expect": "bad-ciphertext"
+    },
+    {
+      "name": "generation byte changed",
+      "bytes": "AQAAAAKq8OjmRt6oIjs2IDP_j_FE6tyv1lDxg4TCEC70b_8ACuuuo5pTRUP1RljI2gIXeS9P3aeRAHdUaAUefZBcDgusN5G90mIpjys0Fr3Efo610_49zD5sW6sFE3ttiX6Um-p9IqsXeofDn3x6Qj1XFvB_-X2qfomRVunVp9lSfEvXOMXz6FulnN7YWRf8fWm8IhGSet0vHIG7h5HLE-paj1ygUnmU3vx7KzbFxVm9gUy-FMspZxeKcXc1tSNIJj40VTAiC_nvewquNnuIenXuJ37L3QnM64iwwnml523ErWTx_UGR9KGloIW0Fz-73bz4bozRoa2oayf-6n9Tc0US_I6Hl1xt1nnbZeK_DRU3Ag9lQfUj5-tC_jk4bbf3fmt6ChZZ_FX-owhOO5bmFNM1bWdPAKVwi9tV3KozBIjGwBeb8XXbbxI6mHF1rpkqCHb6VBeC8fegc15x8W_EgS-y2HI8",
+      "currentKey": "kG0joT9fTPuDa8o6W4WW5DBr4vxtqYl4XjXcpg9dOuA",
+      "generation": 2,
+      "expect": "bad-ciphertext",
+      "digest": "DHYL0ZtuM_aVQgZEvIXuz4DSlHVSH8KrHgwPqxMKkiQ"
+    },
+    {
+      "name": "ciphertext changed",
+      "bytes": "AQAAAAOq8OjmRt6oIjs2IDP_j_FE6tyv1lDxg4TCES70b_8ACuuuo5pTRUP1RljI2gIXeS9P3aeRAHdUaAUefZBcDgusN5G90mIpjys0Fr3Efo610_49zD5sW6sFE3ttiX6Um-p9IqsXeofDn3x6Qj1XFvB_-X2qfomRVunVp9lSfEvXOMXz6FulnN7YWRf8fWm8IhGSet0vHIG7h5HLE-paj1ygUnmU3vx7KzbFxVm9gUy-FMspZxeKcXc1tSNIJj40VTAiC_nvewquNnuIenXuJ37L3QnM64iwwnml523ErWTx_UGR9KGloIW0Fz-73bz4bozRoa2oayf-6n9Tc0US_I6Hl1xt1nnbZeK_DRU3Ag9lQfUj5-tC_jk4bbf3fmt6ChZZ_FX-owhOO5bmFNM1bWdPAKVwi9tV3KozBIjGwBeb8XXbbxI6mHF1rpkqCHb6VBeC8fegc15x8W_EgS-y2HI8",
+      "currentKey": "kG0joT9fTPuDa8o6W4WW5DBr4vxtqYl4XjXcpg9dOuA",
+      "generation": 3,
+      "expect": "bad-ciphertext",
+      "digest": "k63K7Fm-K0dmAjzJgjgkwkVJ4hG956GJ_9dYVJPdegM"
+    },
+    {
+      "name": "not the committed keyring",
+      "bytes": "AQAAAAOq8OjmRt6oIjs2IDP_j_FE6tyv1lDxg4TCEC70b_8ACuuuo5pTRUP1RljI2gIXeS9P3aeRAHdUaAUefZBcDgusN5G90mIpjys0Fr3Efo610_49zD5sW6sFE3ttiX6Um-p9IqsXeofDn3x6Qj1XFvB_-X2qfomRVunVp9lSfEvXOMXz6FulnN7YWRf8fWm8IhGSet0vHIG7h5HLE-paj1ygUnmU3vx7KzbFxVm9gUy-FMspZxeKcXc1tSNIJj40VTAiC_nvewquNnuIenXuJ37L3QnM64iwwnml523ErWTx_UGR9KGloIW0Fz-73bz4bozRoa2oayf-6n9Tc0US_I6Hl1xt1nnbZeK_DRU3Ag9lQfUj5-tC_jk4bbf3fmt6ChZZ_FX-owhOO5bmFNM1bWdPAKVwi9tV3KozBIjGwBeb8XXbbxI6mHF1rpkqCHb6VBeC8fegc15x8W_EgS-y2HI8",
+      "currentKey": "kG0joT9fTPuDa8o6W4WW5DBr4vxtqYl4XjXcpg9dOuA",
+      "generation": 3,
+      "expect": "payload-mismatch",
+      "digest": "u1L2gpT6a6FRKwafoxYEEK0JW050FmtojXyecyI9jvI"
+    },
+    {
+      "name": "other keyspace",
+      "bytes": "AQAAAAOq8OjmRt6oIjs2IDP_j_FE6tyv1lDxg4TCEC70b_8ACuuuo5pTRUP1RljI2gIXeS9P3aeRAHdUaAUefZBcDgusN5G90mIpjys0Fr3Efo610_49zD5sW6sFE3ttiX6Um-p9IqsXeofDn3x6Qj1XFvB_-X2qfomRVunVp9lSfEvXOMXz6FulnN7YWRf8fWm8IhGSet0vHIG7h5HLE-paj1ygUnmU3vx7KzbFxVm9gUy-FMspZxeKcXc1tSNIJj40VTAiC_nvewquNnuIenXuJ37L3QnM64iwwnml523ErWTx_UGR9KGloIW0Fz-73bz4bozRoa2oayf-6n9Tc0US_I6Hl1xt1nnbZeK_DRU3Ag9lQfUj5-tC_jk4bbf3fmt6ChZZ_FX-owhOO5bmFNM1bWdPAKVwi9tV3KozBIjGwBeb8XXbbxI6mHF1rpkqCHb6VBeC8fegc15x8W_EgS-y2HI8",
+      "currentKey": "kG0joT9fTPuDa8o6W4WW5DBr4vxtqYl4XjXcpg9dOuA",
+      "generation": 3,
+      "keyspace": "acct:other",
+      "expect": "bad-ciphertext"
+    },
+    {
+      "name": "other incarnation",
+      "bytes": "AQAAAAOq8OjmRt6oIjs2IDP_j_FE6tyv1lDxg4TCEC70b_8ACuuuo5pTRUP1RljI2gIXeS9P3aeRAHdUaAUefZBcDgusN5G90mIpjys0Fr3Efo610_49zD5sW6sFE3ttiX6Um-p9IqsXeofDn3x6Qj1XFvB_-X2qfomRVunVp9lSfEvXOMXz6FulnN7YWRf8fWm8IhGSet0vHIG7h5HLE-paj1ygUnmU3vx7KzbFxVm9gUy-FMspZxeKcXc1tSNIJj40VTAiC_nvewquNnuIenXuJ37L3QnM64iwwnml523ErWTx_UGR9KGloIW0Fz-73bz4bozRoa2oayf-6n9Tc0US_I6Hl1xt1nnbZeK_DRU3Ag9lQfUj5-tC_jk4bbf3fmt6ChZZ_FX-owhOO5bmFNM1bWdPAKVwi9tV3KozBIjGwBeb8XXbbxI6mHF1rpkqCHb6VBeC8fegc15x8W_EgS-y2HI8",
+      "currentKey": "kG0joT9fTPuDa8o6W4WW5DBr4vxtqYl4XjXcpg9dOuA",
+      "generation": 3,
+      "incarnation": "MNXSXVDiPYyUIn_ut4oHrA",
+      "expect": "bad-ciphertext"
+    }
+  ]
+}

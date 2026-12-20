@@ -14,9 +14,9 @@ Gdy nie możesz dotrzeć do OpenChamber z telefonu lub innej maszyny, rozwiązan
 
 ## Sparowane urządzenie nie chce się połączyć
 
-- kod QR / link parowania jest **jednorazowy** — jeśli został już zeskanowany (lub wygasł), utwórz nowy przez **Dodaj urządzenie**
+- kod QR / link parowania jest **jednorazowy** — jeśli został już zeskanowany (lub wygasł), utwórz nowy przez **Używaj tego komputera z telefonu lub innego komputera**
 - jeśli urządzenie sparowano z opcją **Tylko sieć domowa**, nie połączy się spoza tej sieci — sparuj je ponownie z opcją **Wszędzie**
-- przy parowaniu **Wszędzie** sprawdź **Settings → Remote Instances → OpenChamber Relay** na serwerze: status powinien brzmieć **Połączono**; jeśli nie, wyłącz i włącz relay ponownie
+- jeśli nie możesz wybrać **Wszędzie**, poszukaj komunikatu o relay w **Ustawienia → Maszyny → Kto może korzystać z tego komputera**
 - jeśli urządzenie zostało **unieważnione**, jego token przepadł bezpowrotnie — sparuj je ponownie nowym kodem QR
 
 Zobacz [Połącz urządzenie](/pl/connect-devices/) i [Private Relay](/pl/private-relay/), aby dowiedzieć się, jak działają te połączenia.
@@ -29,9 +29,9 @@ Zobacz [Połącz urządzenie](/pl/connect-devices/) i [Private Relay](/pl/privat
 
 Zobacz [Tunele](/pl/tunnels/), aby poznać pełną konfigurację.
 
-## Zdalna instancja nie chce się połączyć (komputer)
+## Maszyna nie chce się połączyć
 
-Gdy [zdalna instancja](/pl/remote-instances/) się zatnie, OpenChamber wskazuje krok, który zawiódł:
+Spróbuj ponownie w **Ustawienia → Maszyny**. Jeśli odebrano dostęp, sparuj maszynę ponownie. W przypadku [połączenia SSH](/pl/ssh-hosts-proxying/) w aplikacji desktopowej OpenChamber wskazuje krok, który zawiódł:
 
 - **auth** — Twoje hasło SSH lub UI zostało odrzucone; wpisz je ponownie
 - **install / start** — OpenChamber nie mógł skonfigurować lub uruchomić serwera na zdalnej maszynie; sprawdź wymagania tej maszyny
@@ -43,5 +43,5 @@ Jeśli umieściłeś OpenChamber za reverse proxy i ładuje się dziwnie lub nie
 
 ## Powiązane
 
-- [Połącz urządzenie](/pl/connect-devices/) · [Private Relay](/pl/private-relay/) · [Tunele](/pl/tunnels/) · [Zdalne instancje](/pl/remote-instances/) · [Reverse Proxy](/pl/reverse-proxy/)
+- [Połącz urządzenie](/pl/connect-devices/) · [Private Relay](/pl/private-relay/) · [Tunele](/pl/tunnels/) · [Maszyny](/pl/remote-instances/) · [Reverse Proxy](/pl/reverse-proxy/)
 - [Bezpieczeństwo](/pl/security/) — zabezpiecz UI przed udostępnieniem

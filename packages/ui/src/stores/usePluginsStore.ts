@@ -4,12 +4,21 @@ import { createDeferredSafeJSONStorage } from './utils/safeStorage';
 import { startConfigUpdate } from '@/lib/configUpdate';
 import { refreshAfterOpenCodeRestart } from '@/stores/useAgentsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { opencodeClient } from '@/lib/opencode/client';
+import { OpencodeApiError, opencodeClient } from '@/lib/opencode/client';
+import {
+  checkPluginUpdates,
+  listPluginRuntime,
+  updatePluginPackage,
+  type PluginRuntimeInfo,
+} from '@/lib/opencode/plugins';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { noteDeferredRestartFromPayload } from '@/lib/opencode/deferredRestart';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
 export type PluginScope = 'user' | 'project';
-type PluginParsedKind = 'npm' | 'path';
+export type PluginParsedKind = 'control' | 'npm' | 'path' | 'git';
+
+export type PluginSwitchState = 'on' | 'off' | 'unavailable' | 'unreadable' | 'overridden';
 
 export interface PluginEntry {
   id: string;
@@ -18,13 +27,24 @@ export interface PluginEntry {
   scope: PluginScope;
   kind: 'config';
   parsedKind: PluginParsedKind;
+  sourcePath?: string;
+  policyResource?: string;
+  switchState?: PluginSwitchState;
+  resolvedPath?: string;
 }
+
+export const getPluginRegistryKey = (entry: Pick<PluginEntry, 'parsedKind' | 'spec' | 'resolvedPath'>): string =>
+  entry.parsedKind === 'path' && entry.resolvedPath ? entry.resolvedPath : entry.spec;
 
 export interface PluginFile {
   id: string;
   fileName: string;
   scope: PluginScope;
-  kind: 'file';
+  kind: 'file' | 'package';
+  absolutePath?: string;
+  policyResource?: string;
+  switchState?: PluginSwitchState;
+  resolvedPath?: string;
 }
 
 export interface PluginDraft {
@@ -36,13 +56,14 @@ export interface PluginDraft {
   content: string;
 }
 
-export type PluginMutationResult = {
+type PluginMutationResult = {
   ok: boolean;
   reloadFailed?: boolean;
   message?: string;
   warning?: string;
   requiresManualRestart?: boolean;
-  restartDeferred?: boolean;
+  invalidSpec?: boolean;
+  switchOverridden?: boolean;
 };
 
 export type RegistryResult =
@@ -53,24 +74,46 @@ export type RegistryResult =
   | { kind: 'npm-network'; spec: string; error: string }
   | { kind: 'path-ok'; spec: string; absolutePath: string }
   | { kind: 'path-missing'; spec: string; absolutePath: string }
-  | { kind: 'path-unreadable'; spec: string; absolutePath: string };
+  | { kind: 'path-unreadable'; spec: string; absolutePath: string }
+  | { kind: 'git-ok'; spec: string };
 
-export interface PluginsStore {
+type PluginRuntimeSnapshot =
+  | { kind: 'idle' }
+  | { kind: 'ready'; scope: string; plugins: PluginRuntimeInfo[] }
+  | { kind: 'failed'; scope: string };
+
+export type PluginPackageUpdate =
+  | { kind: 'running' }
+  | { kind: 'failed'; error: string };
+
+interface PluginsStore {
   entries: PluginEntry[];
+  loadedDirectory: string | null | undefined;
+  loadedRuntimeKey: string | undefined;
   files: PluginFile[];
   selectedId: string | null;
   isLoading: boolean;
   registryInfo: Record<string, RegistryResult>;
   isLoadingRegistry: boolean;
   draft: PluginDraft | null;
+  runtime: PluginRuntimeSnapshot;
+  isCheckingUpdates: boolean;
+  packageUpdates: Record<string, PluginPackageUpdate>;
+  policyRevision: number;
 
   setSelected: (id: string | null) => void;
   setDraft: (draft: PluginDraft | null) => void;
   loadPlugins: (options?: { force?: boolean }) => Promise<boolean>;
   loadRegistryInfo: (opts?: { specs?: string[]; force?: boolean }) => Promise<boolean>;
   updateToLatest: (id: string) => Promise<PluginMutationResult>;
+  loadRuntime: () => Promise<boolean>;
+  checkUpdates: () => Promise<boolean>;
+  updatePackage: (target: string) => Promise<boolean>;
   createEntry: (input: { spec: string; options?: Record<string, unknown>; scope: PluginScope }) => Promise<PluginMutationResult>;
   updateEntry: (id: string, input: { spec?: string; options?: Record<string, unknown> }) => Promise<PluginMutationResult>;
+  setEntryEnabled: (id: string, enabled: boolean) => Promise<PluginMutationResult>;
+  setFileEnabled: (id: string, enabled: boolean) => Promise<PluginMutationResult>;
+  bumpPolicyRevision: () => void;
   deleteEntry: (id: string) => Promise<PluginMutationResult>;
   readFile: (id: string) => Promise<{ fileName: string; scope: PluginScope; content: string } | null>;
   createFile: (input: { fileName: string; content: string; scope: PluginScope }) => Promise<PluginMutationResult>;
@@ -91,14 +134,13 @@ type RegistryInfoResponse = {
 type PluginMutationPayload = {
   success?: boolean;
   requiresReload?: boolean;
-  requiresRestart?: boolean;
-  restartDeferred?: boolean;
   requiresManualRestart?: boolean;
   message?: string;
   reloadDelayMs?: number;
   reloadFailed?: boolean;
   warning?: string;
   error?: string;
+  code?: string;
 };
 
 type PluginFileContent = {
@@ -107,7 +149,7 @@ type PluginFileContent = {
   content: string;
 };
 
-const getConfigDirectory = (): string | null => {
+export const getPluginsConfigDirectory = (): string | null => {
   try {
     const projectsStore = useProjectsStore.getState();
     const activeProject = projectsStore.getActiveProject?.();
@@ -128,40 +170,52 @@ const getConfigDirectory = (): string | null => {
 const CLIENT_RELOAD_DELAY_MS = 800;
 const PLUGINS_LOAD_CACHE_TTL_MS = 5000;
 const DEFAULT_PLUGINS_CACHE_KEY = '__default__';
-const pluginsLastLoadedAt = new Map<string, number>();
-const pluginsLoadInFlight = new Map<string, Promise<boolean>>();
 const REGISTRY_SPECS_CHUNK_LIMIT = 1500;
 
 const getPluginCacheKey = (directory: string | null): string => {
-  return directory?.trim() || DEFAULT_PLUGINS_CACHE_KEY;
+  return JSON.stringify([getRuntimeKey(), directory?.trim() || DEFAULT_PLUGINS_CACHE_KEY]);
 };
 
-const invalidatePluginCache = (directory: string | null) => {
-  pluginsLastLoadedAt.delete(getPluginCacheKey(directory));
-};
+export const getPluginsScopeKey = getPluginCacheKey;
 
-export const usePluginsStore = create<PluginsStore>()(
+export const getPluginUpdateKey = (scope: string, target: string): string => JSON.stringify([scope, target]);
+
+export function createPluginsStore(getPluginsConfigDirectory: () => string | null, scoped = false) {
+  const pluginsLastLoadedAt = new Map<string, number>();
+  const pluginsLoadInFlight = new Map<string, Promise<boolean>>();
+  let runtimeReadGeneration = 0;
+  const runPluginMutation = (message: string, request: (directory: string | null) => Promise<Response>, get: () => PluginsStore) =>
+    applyPluginMutation(message, request, get, getPluginsConfigDirectory, pluginsLastLoadedAt);
+  return create<PluginsStore>()(
   devtools(
     persist(
       (set, get) => ({
         entries: [],
+        loadedDirectory: undefined,
+        loadedRuntimeKey: undefined,
         files: [],
         selectedId: null,
         isLoading: false,
         registryInfo: {},
         isLoadingRegistry: false,
         draft: null,
+        runtime: { kind: 'idle' },
+        isCheckingUpdates: false,
+        packageUpdates: {},
+        policyRevision: 0,
 
         setSelected: (id) => set({ selectedId: id }),
 
         setDraft: (draft) => set({ draft }),
 
         loadPlugins: async (options) => {
-          const configDirectory = getConfigDirectory();
+          const configDirectory = getPluginsConfigDirectory();
+          const runtimeKey = getRuntimeKey();
           const cacheKey = getPluginCacheKey(configDirectory);
           const now = Date.now();
           const loadedAt = pluginsLastLoadedAt.get(cacheKey) ?? 0;
-          const hasCachedPlugins = get().entries.length > 0 || get().files.length > 0;
+          const hasCachedPlugins = get().loadedRuntimeKey === runtimeKey && get().loadedDirectory === configDirectory
+            && (get().entries.length > 0 || get().files.length > 0);
 
           if (!options?.force && hasCachedPlugins && now - loadedAt < PLUGINS_LOAD_CACHE_TTL_MS) {
             return true;
@@ -171,6 +225,8 @@ export const usePluginsStore = create<PluginsStore>()(
           if (!options?.force && inFlight) {
             return inFlight;
           }
+
+          void get().loadRuntime();
 
           const request = (async () => {
             set({ isLoading: true });
@@ -182,13 +238,15 @@ export const usePluginsStore = create<PluginsStore>()(
                 throw new Error('Failed to load plugins');
               }
               const data = await readJson<PluginsListResponse>(response);
-              set({ entries: data.entries ?? [], files: data.files ?? [], isLoading: false });
+              if (getPluginCacheKey(getPluginsConfigDirectory()) !== cacheKey) return false;
+              set({ entries: data.entries ?? [], files: data.files ?? [], loadedDirectory: configDirectory, loadedRuntimeKey: runtimeKey, isLoading: false });
               pluginsLastLoadedAt.set(cacheKey, Date.now());
               if (!options?.force) {
                 void get().loadRegistryInfo();
               }
               return true;
             } catch (error) {
+              if (getPluginCacheKey(getPluginsConfigDirectory()) !== cacheKey) return false;
               console.error('[PluginsStore] Failed to load plugins:', error);
               set({ isLoading: false });
               return false;
@@ -199,12 +257,12 @@ export const usePluginsStore = create<PluginsStore>()(
           try {
             return await request;
           } finally {
-            pluginsLoadInFlight.delete(cacheKey);
+            if (pluginsLoadInFlight.get(cacheKey) === request) pluginsLoadInFlight.delete(cacheKey);
           }
         },
 
         loadRegistryInfo: async (opts) => {
-          const specs = dedupeSpecs(opts?.specs ?? get().entries.map((entry) => entry.spec));
+          const specs = dedupeSpecs(opts?.specs ?? get().entries.map(getPluginRegistryKey));
           if (specs.length === 0) {
             set({ isLoadingRegistry: false });
             return true;
@@ -212,7 +270,7 @@ export const usePluginsStore = create<PluginsStore>()(
 
           set({ isLoadingRegistry: true });
           try {
-            const configDirectory = getConfigDirectory();
+            const configDirectory = getPluginsConfigDirectory();
             const nextRegistryInfo: Record<string, RegistryResult> = { ...get().registryInfo };
             for (const chunk of chunkSpecs(specs)) {
               const response = await runtimeFetch(buildRegistryUrl(chunk, opts?.force === true, configDirectory), {
@@ -235,10 +293,65 @@ export const usePluginsStore = create<PluginsStore>()(
           }
         },
 
+        loadRuntime: async () => {
+          const configDirectory = getPluginsConfigDirectory();
+          const scope = getPluginsScopeKey(configDirectory);
+          const generation = ++runtimeReadGeneration;
+          try {
+            const plugins = await listPluginRuntime(configDirectory);
+            if (generation !== runtimeReadGeneration || getPluginsScopeKey(getPluginsConfigDirectory()) !== scope) return false;
+            set({ runtime: { kind: 'ready', scope, plugins } });
+            return true;
+          } catch (error) {
+            if (generation !== runtimeReadGeneration || getPluginsScopeKey(getPluginsConfigDirectory()) !== scope) return false;
+            console.error('[PluginsStore] Failed to read plugin status from OpenCode:', error);
+            set({ runtime: { kind: 'failed', scope } });
+            return false;
+          }
+        },
+
+        checkUpdates: async () => {
+          const configDirectory = getPluginsConfigDirectory();
+          const scope = getPluginsScopeKey(configDirectory);
+          set({ isCheckingUpdates: true });
+          try {
+            const plugins = await checkPluginUpdates(configDirectory);
+            runtimeReadGeneration += 1;
+            if (getPluginsScopeKey(getPluginsConfigDirectory()) === scope) {
+              set({ runtime: { kind: 'ready', scope, plugins } });
+            }
+            return true;
+          } catch (error) {
+            console.error('[PluginsStore] Failed to check plugin updates:', error);
+            return false;
+          } finally {
+            set({ isCheckingUpdates: false });
+          }
+        },
+
+        updatePackage: async (target) => {
+          const configDirectory = getPluginsConfigDirectory();
+          const key = getPluginUpdateKey(getPluginsScopeKey(configDirectory), target);
+          if (get().packageUpdates[key]?.kind === 'running') return false;
+          set({ packageUpdates: { ...get().packageUpdates, [key]: { kind: 'running' } } });
+          try {
+            await updatePluginPackage(configDirectory, target);
+            await get().loadRuntime();
+            const next = { ...get().packageUpdates };
+            delete next[key];
+            set({ packageUpdates: next });
+            return true;
+          } catch (error) {
+            const message = error instanceof OpencodeApiError ? error.detail : error instanceof Error ? error.message : String(error);
+            set({ packageUpdates: { ...get().packageUpdates, [key]: { kind: 'failed', error: message } } });
+            return false;
+          }
+        },
+
         updateToLatest: async (id) => {
           const entry = get().entries.find((plugin) => plugin.id === id);
           if (!entry) return { ok: false };
-          const info = get().registryInfo[entry.spec];
+          const info = get().registryInfo[getPluginRegistryKey(entry)];
           if (!info || info.kind !== 'npm-ok' || !info.hasUpdate || !info.latestVersion) {
             return { ok: false };
           }
@@ -253,16 +366,17 @@ export const usePluginsStore = create<PluginsStore>()(
               body: JSON.stringify(buildEntryBody(input)),
             });
             return response;
-          }, get, { restartId: input.spec });
+          }, get);
           if (result.ok) {
-            void get().loadRegistryInfo({ specs: [input.spec], force: true });
+            const entry = get().entries.find((plugin) => plugin.spec === input.spec && plugin.scope === input.scope);
+            void get().loadRegistryInfo({ specs: [entry ? getPluginRegistryKey(entry) : input.spec], force: true });
           }
           return result;
         },
 
         updateEntry: async (id, input) => {
-          const existingSpec = get().entries.find((plugin) => plugin.id === id)?.spec;
-          const nextSpec = input.spec ?? existingSpec;
+          const existing = get().entries.find((plugin) => plugin.id === id);
+          const nextSpec = input.spec ?? existing?.spec;
           const result = await runPluginMutation('Updating plugin entry…', async (configDirectory) => {
             const response = await runtimeFetch(buildPluginsUrl(`/api/config/plugins/entry/${encodeURIComponent(id)}`, configDirectory), {
               method: 'PATCH',
@@ -270,12 +384,45 @@ export const usePluginsStore = create<PluginsStore>()(
               body: JSON.stringify(buildEntryBody(input)),
             });
             return response;
-          }, get, { restartId: id });
+          }, get);
           if (result.ok && nextSpec) {
-            void get().loadRegistryInfo({ specs: [nextSpec], force: true });
+            const entry = get().entries.find((plugin) => plugin.spec === nextSpec && plugin.scope === existing?.scope);
+            void get().loadRegistryInfo({ specs: [entry ? getPluginRegistryKey(entry) : nextSpec], force: true });
           }
           return result;
         },
+
+        setEntryEnabled: async (id, enabled) => {
+          return runPluginMutation(
+            enabled ? 'Enabling plugin…' : 'Disabling plugin…',
+            async (configDirectory) => runtimeFetch(
+              buildPluginsUrl(`/api/config/plugins/entry/${encodeURIComponent(id)}/enabled`, configDirectory),
+              {
+                method: 'PUT',
+                headers: buildJsonHeaders(configDirectory),
+                body: JSON.stringify({ enabled }),
+              },
+            ),
+            get,
+          );
+        },
+
+        setFileEnabled: async (id, enabled) => {
+          return runPluginMutation(
+            enabled ? 'Enabling plugin…' : 'Disabling plugin…',
+            async (configDirectory) => runtimeFetch(
+              buildPluginsUrl(`/api/config/plugins/file/${encodeURIComponent(id)}/enabled`, configDirectory),
+              {
+                method: 'PUT',
+                headers: buildJsonHeaders(configDirectory),
+                body: JSON.stringify({ enabled }),
+              },
+            ),
+            get,
+          );
+        },
+
+        bumpPolicyRevision: () => set((state) => ({ policyRevision: state.policyRevision + 1 })),
 
         deleteEntry: async (id) => {
           const entryToDelete = get().entries.find((plugin) => plugin.id === id);
@@ -285,14 +432,19 @@ export const usePluginsStore = create<PluginsStore>()(
               headers: buildDirectoryHeaders(configDirectory),
             });
             return response;
-          }, get, { restartId: id });
+          }, get);
 
           if (result.ok && get().selectedId === id) {
             set({ selectedId: null });
           }
           if (result.ok && entryToDelete) {
             const nextRegistryInfo = { ...get().registryInfo };
-            delete nextRegistryInfo[entryToDelete.spec];
+            const remainingEntries = get().entries;
+            for (const key of new Set([entryToDelete.spec, getPluginRegistryKey(entryToDelete)])) {
+              if (!remainingEntries.some((entry) => getPluginRegistryKey(entry) === key)) {
+                delete nextRegistryInfo[key];
+              }
+            }
             set({ registryInfo: nextRegistryInfo });
           }
           return result;
@@ -300,7 +452,7 @@ export const usePluginsStore = create<PluginsStore>()(
 
         readFile: async (id) => {
           try {
-            const configDirectory = getConfigDirectory();
+            const configDirectory = getPluginsConfigDirectory();
             const response = await runtimeFetch(buildPluginsUrl(`/api/config/plugins/file/${encodeURIComponent(id)}`, configDirectory), {
               headers: buildDirectoryHeaders(configDirectory),
             });
@@ -322,7 +474,7 @@ export const usePluginsStore = create<PluginsStore>()(
               body: JSON.stringify(input),
             });
             return response;
-          }, get, { restartId: input.fileName });
+          }, get);
         },
 
         updateFile: async (id, input) => {
@@ -333,7 +485,7 @@ export const usePluginsStore = create<PluginsStore>()(
               body: JSON.stringify(input),
             });
             return response;
-          }, get, { restartId: id });
+          }, get);
         },
 
         deleteFile: async (id) => {
@@ -343,7 +495,7 @@ export const usePluginsStore = create<PluginsStore>()(
               headers: buildDirectoryHeaders(configDirectory),
             });
             return response;
-          }, get, { restartId: id });
+          }, get);
 
           if (result.ok && get().selectedId === id) {
             set({ selectedId: null });
@@ -357,13 +509,16 @@ export const usePluginsStore = create<PluginsStore>()(
       }),
       {
         name: 'plugins-store',
-        storage: createDeferredSafeJSONStorage(),
+        storage: scoped ? { getItem: () => null, setItem: () => {}, removeItem: () => {} } : createDeferredSafeJSONStorage(),
         partialize: (state) => ({ selectedId: state.selectedId }),
       },
     ),
     { name: 'plugins-store' },
   ),
 );
+}
+
+export const usePluginsStore = createPluginsStore(getPluginsConfigDirectory);
 
 function buildPluginsUrl(path: string, directory: string | null): string {
   const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
@@ -372,15 +527,14 @@ function buildPluginsUrl(path: string, directory: string | null): string {
 
 function buildRegistryUrl(specs: string[], force: boolean, directory: string | null): string {
   const params = new URLSearchParams();
+  for (const spec of specs) params.append('spec', spec);
   if (force) params.set('refresh', 'true');
   if (directory) params.set('directory', directory);
-  const suffix = params.toString();
-  const specsParam = `specs=${specs.map(encodeURIComponent).join(',')}`;
-  return `/api/config/plugins/registry?${specsParam}${suffix ? `&${suffix}` : ''}`;
+  return `/api/config/plugins/registry?${params.toString()}`;
 }
 
 function dedupeSpecs(specs: string[]): string[] {
-  return Array.from(new Set(specs.map((spec) => spec.trim()).filter(Boolean)));
+  return Array.from(new Set(specs.filter((spec) => spec.trim().length > 0)));
 }
 
 function chunkSpecs(specs: string[]): string[][] {
@@ -426,22 +580,25 @@ function buildEntryBody(input: { spec?: string; options?: Record<string, unknown
   return body;
 }
 
-async function runPluginMutation(
+async function applyPluginMutation(
   progressMessage: string,
   request: (configDirectory: string | null) => Promise<Response>,
   get: () => PluginsStore,
-  options?: { restartId?: string },
+  getPluginsConfigDirectory: () => string | null,
+  loadedAt: Map<string, number>,
 ): Promise<PluginMutationResult> {
   try {
-    const configDirectory = getConfigDirectory();
+    const configDirectory = getPluginsConfigDirectory();
     const response = await request(configDirectory);
     const payload = await readJson<PluginMutationPayload | null>(response).catch(() => null);
 
     if (!response.ok) {
+      if (payload?.code === 'UNLOADABLE_SPEC') return { ok: false, invalidSpec: true };
+      if (payload?.code === 'SWITCH_OVERRIDDEN') return { ok: false, switchOverridden: true };
       throw new Error(payload?.error || 'Failed to update plugin configuration');
     }
 
-    invalidatePluginCache(configDirectory);
+    loadedAt.delete(getPluginCacheKey(configDirectory));
 
     if (payload?.requiresManualRestart) {
       await get().loadPlugins({ force: true });
@@ -454,18 +611,7 @@ async function runPluginMutation(
       };
     }
 
-    if (noteDeferredRestartFromPayload(payload, 'plugins', { id: options?.restartId })) {
-      await get().loadPlugins({ force: true });
-      return {
-        ok: true,
-        restartDeferred: true,
-        reloadFailed: payload?.reloadFailed === true,
-        message: payload?.message,
-        warning: payload?.warning,
-      };
-    }
-
-    if (payload?.requiresReload) {
+    if (payload?.requiresReload && !nodeIdOfLocation(configDirectory)) {
       startConfigUpdate(progressMessage);
       await refreshAfterOpenCodeRestart({
         message: payload.message,

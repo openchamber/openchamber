@@ -1,7 +1,11 @@
 import React from 'react';
-import type { Session } from '@opencode-ai/sdk/v2';
+import type { Session } from '@/lib/opencode/model';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { cleanupPersistedSessionState } from '@/sync/session-deletion-cleanup';
+import { reconcileExternallyDeletedSession } from '@/sync/session-actions';
+import { getIndexedParentId } from '@/sync/session-children-window';
+import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
+import { isDirectoryListIncomplete } from '@/lib/locations/liveness';
+import { traitsOf } from '@/lib/locations/traits';
 import {
   buildAuthoritativeSessionIdentityMap,
   findRemovedAuthoritativeSessions,
@@ -28,7 +32,9 @@ export const useAuthoritativeSessionCleanup = (args: {
       : null;
 
     for (const identity of findRemovedAuthoritativeSessions(previous, current)) {
-      cleanupPersistedSessionState({ runtimeKey, ...identity });
+      if (isDirectoryListIncomplete(identity.directory)) continue;
+      if (areChildSessionsWindowed() && traitsOf(identity.directory).windowedChildren && getIndexedParentId(identity.sessionId) !== null) continue;
+      reconcileExternallyDeletedSession({ runtimeKey, ...identity });
     }
     baselineRef.current = { runtimeKey, identities: current };
   }, [enabled, hasAuthoritativeGlobalSessions, sessions]);

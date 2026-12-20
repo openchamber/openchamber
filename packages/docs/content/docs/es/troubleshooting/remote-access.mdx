@@ -14,9 +14,9 @@ Cuando no puedes alcanzar OpenChamber desde tu teléfono u otra máquina, la sol
 
 ## Un dispositivo vinculado no se conecta
 
-- el código QR / enlace de vinculación es **de un solo uso**; si ya se escaneó (o caducó), crea uno nuevo desde **Añadir un dispositivo**
+- el código QR / enlace de vinculación es **de un solo uso**; si ya se escaneó (o caducó), crea uno nuevo desde **Usar este equipo desde un teléfono u otro equipo**
 - si el dispositivo se vinculó con **Solo red doméstica**, no puede conectarse desde fuera de esa red; vuelve a vincularlo con **En cualquier lugar**
-- para la vinculación **En cualquier lugar**, comprueba **Settings → Remote Instances → OpenChamber Relay** en el servidor: debería decir **Conectado**; si no, desactívalo y vuelve a activarlo
+- si **En cualquier lugar** no está disponible, busca un aviso sobre el relay en **Ajustes → Máquinas → Quién puede usar este equipo**
 - si un dispositivo fue **revocado**, su token desaparece para siempre; vincúlalo de nuevo con un código QR nuevo
 
 Consulta [Conectar un dispositivo](/es/connect-devices/) y [Private Relay](/es/private-relay/) para saber cómo funcionan estas conexiones.
@@ -29,9 +29,9 @@ Consulta [Conectar un dispositivo](/es/connect-devices/) y [Private Relay](/es/p
 
 Consulta [Túneles](/es/tunnels/) para la configuración completa.
 
-## La instancia remota no se conecta (escritorio)
+## Una máquina no se conecta
 
-Cuando una [instancia remota](/es/remote-instances/) se atasca, OpenChamber nombra el paso que falló:
+Reintenta la conexión en **Ajustes → Máquinas** o vuelve a vincular la máquina si se revocó el acceso. Para una [conexión SSH](/es/ssh-hosts-proxying/) en la app de escritorio, OpenChamber indica el paso que falló:
 
 - **auth** — tu contraseña de SSH o de UI fue rechazada; vuelve a introducirla
 - **install / start** — OpenChamber no pudo configurar o iniciar el servidor en la máquina remota; comprueba los requisitos de esa máquina
@@ -43,5 +43,5 @@ Si pones OpenChamber detrás de un proxy inverso y carga de forma extraña o no 
 
 ## Relacionado
 
-- [Conectar un dispositivo](/es/connect-devices/) · [Private Relay](/es/private-relay/) · [Túneles](/es/tunnels/) · [Instancias remotas](/es/remote-instances/) · [Proxy inverso](/es/reverse-proxy/)
+- [Conectar un dispositivo](/es/connect-devices/) · [Private Relay](/es/private-relay/) · [Túneles](/es/tunnels/) · [Máquinas](/es/remote-instances/) · [Proxy inverso](/es/reverse-proxy/)
 - [Seguridad](/es/security/) — protege la UI antes de exponerla

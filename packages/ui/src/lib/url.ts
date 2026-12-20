@@ -1,4 +1,6 @@
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { isAppLinkScheme, type AppLinkSchemeContext } from '@/lib/appLinkSchemes';
+import { getVSCodeBootstrapConfig } from '@/lib/vscodeBootstrap';
 
 type DesktopBridgeGlobal = {
   openExternal?: (url: string) => Promise<unknown>;
@@ -20,7 +22,37 @@ export const isExternalHttpUrl = (url: string): boolean => {
   return parsed.protocol === 'http:' || parsed.protocol === 'https:';
 };
 
-/** Lowercased URL scheme without the trailing colon, or null when unparseable. */
+const ALLOWED_MAILTO_QUERY_KEYS = new Set(['to', 'cc', 'bcc', 'subject', 'body', 'in-reply-to', 'references']);
+const ENCODED_CONTROL_BYTE_RE = /%([01][0-9a-f]|7f)/i;
+
+const hasControlCharacters = (value: string, allowLineBreaks = false): boolean => {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (allowLineBreaks && (code === 0x09 || code === 0x0a || code === 0x0d)) continue;
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+  }
+  return false;
+};
+
+const hasUnsafeRawCharacters = (value: string): boolean => /\s/.test(value) || value.includes('\\') || value.includes('"');
+
+export const isMailtoUrl = (url: string): boolean => {
+  if (hasControlCharacters(url)) return false;
+  const trimmed = url.trim();
+  if (!trimmed || /^mailto:\/\//i.test(trimmed) || hasUnsafeRawCharacters(trimmed)) return false;
+  const parsed = parseUrlSafely(trimmed);
+  if (!parsed || parsed.protocol !== 'mailto:') return false;
+  if (!parsed.pathname.trim() && parsed.searchParams.size === 0) return false;
+  if (ENCODED_CONTROL_BYTE_RE.test(parsed.pathname) || ENCODED_CONTROL_BYTE_RE.test(parsed.hash)) return false;
+  for (const [key, value] of parsed.searchParams.entries()) {
+    const normalizedKey = key.toLowerCase();
+    if (!ALLOWED_MAILTO_QUERY_KEYS.has(normalizedKey)) return false;
+    if (hasControlCharacters(value, normalizedKey === 'body')) return false;
+  }
+  const serialized = parsed.toString();
+  return !hasControlCharacters(serialized) && !hasUnsafeRawCharacters(serialized);
+};
+
 export const getUrlScheme = (url: string): string | null => {
   const parsed = parseUrlSafely(url.trim());
   if (!parsed) {
@@ -29,50 +61,20 @@ export const getUrlScheme = (url: string): string | null => {
   return parsed.protocol.replace(/:$/, '').toLowerCase();
 };
 
-/**
- * Schemes the browser or OS communication apps already handle natively
- * (mailto:, tel:, sms:, ...). They are not application deep links.
- */
-const BROWSER_HANDLED_SCHEMES = new Set(['http', 'https', 'mailto', 'tel', 'sms', 'callto', 'cid', 'xmpp', 'irc', 'news', 'nntp', 'feed', 'webcal']);
+const appLinkSchemeContext = (): AppLinkSchemeContext => {
+  const config = getVSCodeBootstrapConfig();
+  if (config) {
+    return { editorUriScheme: config.uriScheme ?? '' };
+  }
+  return getRegisteredRuntimeAPIs()?.runtime?.isVSCode ? { editorUriScheme: '' } : {};
+};
 
-/**
- * Schemes that must never be preserved or opened from rendered chat content.
- */
-const BLOCKED_APP_LINK_SCHEMES = new Set([
-  // Scriptable or web-content schemes
-  'javascript', 'data', 'vbscript', 'blob', 'filesystem', 'about',
-  // WebView/Electron internal schemes
-  'chrome', 'chrome-extension', 'devtools', 'moz-extension', 'ms-browser-extension',
-  // Local files flow through the dedicated file-link handling
-  'file',
-  // Network protocols that are not application links
-  'ws', 'wss', 'ftp', 'ftps',
-  // Android intent URIs can launch arbitrary components with extras
-  'intent',
-  // Historically abused Windows handlers can invoke diagnostic, shell, or
-  // file-search flows that must not be offered from untrusted chat content.
-  'ms-msdt', 'search-ms', 'shell',
-  // OpenChamber's own schemes must not be re-launched from chat content
-  'openchamber', 'openchamber-ui', 'capacitor',
-]);
-
-const APP_LINK_SCHEME_RE = /^[a-z][a-z0-9+.-]{1,31}$/;
-
-/**
- * True for custom application deep links such as `obsidian://`, `linear://`,
- * or `vscode://`. Browser-handled and dangerous/internal schemes are excluded,
- * so a true result means the link may be offered to the user behind a
- * confirmation the first time its scheme appears.
- */
 export const isAppLinkUrl = (url: string): boolean => {
   const scheme = getUrlScheme(url);
   if (!scheme) {
     return false;
   }
-  if (BROWSER_HANDLED_SCHEMES.has(scheme) || BLOCKED_APP_LINK_SCHEMES.has(scheme)) {
-    return false;
-  }
-  return APP_LINK_SCHEME_RE.test(scheme);
+  return isAppLinkScheme(scheme, appLinkSchemeContext());
 };
 
 export const getExternalFaviconUrl = (url: string): string | null => {
@@ -86,11 +88,6 @@ export const getExternalFaviconUrl = (url: string): string | null => {
 
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1']);
 
-/**
- * Returns true when the URL is an http(s) URL pointing at a loopback host
- * (localhost, 127.0.0.1, 0.0.0.0, ::1). Used to decide whether to offer an in-app
- * preview pane instead of opening the system browser.
- */
 export const isLoopbackHttpUrl = (url: string): boolean => {
   const parsed = parseUrlSafely(url.trim());
   if (!parsed) {
@@ -99,18 +96,14 @@ export const isLoopbackHttpUrl = (url: string): boolean => {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return false;
   }
-  return LOOPBACK_HOSTNAMES.has(parsed.hostname.toLowerCase());
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[(.*)\]$/, '$1');
+  return LOOPBACK_HOSTNAMES.has(hostname);
 };
 
 const LOOPBACK_URL_PATTERN
-  // eslint-disable-next-line no-control-regex
+  // oxlint-disable-next-line no-control-regex
   = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{2,5})?(?:\/[^\s<>"'`\u0000-\u001f]*)?/gi;
 
-/**
- * Extracts loopback http(s) URLs from a free-text string. Returns unique URLs
- * in order of first appearance. Trailing punctuation that is unlikely to be
- * part of a real URL is stripped.
- */
 export const extractLoopbackUrls = (text: string): string[] => {
   if (!text) {
     return [];
@@ -135,15 +128,7 @@ export const extractLoopbackUrls = (text: string): string[] => {
   return out;
 };
 
-/**
- * Opens an external URL in the system browser.
- * In desktop runtime, uses the native shell for proper handling.
- * Falls back to window.open() for web runtime.
- *
- * @param url - The URL to open
- * @returns Promise<boolean> - true if the URL was opened successfully
- */
-const openValidatedExternalUrl = async (url: string): Promise<boolean> => {
+const openValidatedExternalUrl = async (url: string, browserFallback = true): Promise<boolean> => {
   if (typeof window === 'undefined') {
     return false;
   }
@@ -176,8 +161,15 @@ const openValidatedExternalUrl = async (url: string): Promise<boolean> => {
       await desktop.openExternal(normalizedTarget);
       return true;
     } catch {
-      // Fall through to window.open
+      if (!browserFallback || isAppLinkUrl(normalizedTarget)) return false;
     }
+  }
+  if (desktop && isAppLinkUrl(normalizedTarget)) {
+    return false;
+  }
+
+  if (!browserFallback) {
+    return false;
   }
 
   try {
@@ -191,6 +183,8 @@ const openValidatedExternalUrl = async (url: string): Promise<boolean> => {
 export const openExternalUrl = (url: string): Promise<boolean> =>
   isExternalHttpUrl(url) ? openValidatedExternalUrl(url) : Promise.resolve(false);
 
-/** Opens a classified app link after the caller has completed confirmation. */
 export const openConfirmedAppLinkUrl = (url: string): Promise<boolean> =>
   isAppLinkUrl(url) ? openValidatedExternalUrl(url) : Promise.resolve(false);
+
+export const openMailtoUrl = (url: string): Promise<boolean> =>
+  isMailtoUrl(url) ? openValidatedExternalUrl(url, false) : Promise.resolve(false);

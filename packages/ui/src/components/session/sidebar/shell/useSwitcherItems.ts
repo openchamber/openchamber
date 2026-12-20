@@ -1,5 +1,5 @@
 import React from 'react';
-import type { Session } from '@opencode-ai/sdk/v2';
+import type { Session } from '@/lib/opencode/model';
 
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { isBtwSession } from '@/lib/sessionBtwMetadata';
@@ -7,11 +7,17 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { useGitAllBranches } from '@/stores/useGitStore';
 import type { SessionNode } from '../types';
-import { isPathWithinProject } from '../utils';
+import { listedChildren } from '../listedChildren';
+import { isPathWithinProject, normalizePath } from '../utils';
+import { buildWorktreeByPathIndex, findPrefixWorktreeEntry } from '../worktreeIndex';
 import { compareSessionsByLifecycleOrder, useSessionOrderingStore } from '@/sync/session-ordering';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
+import { useChatsRoot } from '@/hooks/useChatsRoot';
+import { spaceProjectDirectoryIn, useSpacesStore } from '@/lib/spaces/spaces-store';
+import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 
 export type SwitcherItem = {
   node: SessionNode;
@@ -28,16 +34,11 @@ const MAX_PARENT_SESSIONS = 7;
 type SwitcherItemsOptions = {
   scopeProjectId?: string | null;
   currentSessionId?: string | null;
-  /** How many parent sessions to return (default 7 — the desktop dropdown). */
   maxParents?: number;
+  ignorePins?: boolean;
 };
 
-const normalize = (value: string | null | undefined): string | null => {
-  if (!value) return null;
-  const replaced = value.replace(/\\/g, '/');
-  if (replaced === '/') return '/';
-  return replaced.length > 1 ? replaced.replace(/\/+$/, '') : replaced;
-};
+const NO_PINS = new Set<string>();
 
 const formatProjectLabel = (project: { label?: string | null; path: string } | null): string | null => {
   if (!project) return null;
@@ -50,7 +51,7 @@ const formatProjectLabel = (project: { label?: string | null; path: string } | n
 export const findSwitcherItemAncestorIds = (items: SwitcherItem[], sessionId: string): string[] | null => {
   const visit = (node: SessionNode, ancestors: string[]): string[] | null => {
     if (node.session.id === sessionId) return ancestors;
-    for (const child of node.children) {
+    for (const child of listedChildren(node)) {
       const result = visit(child, [...ancestors, node.session.id]);
       if (result) return result;
     }
@@ -108,8 +109,41 @@ export const selectSwitcherParents = (
   return parents.slice(0, maxParents);
 };
 
+export const collectSwitcherChildren = (
+  sessions: readonly Session[],
+  compare: (a: Session, b: Session) => number,
+): Map<string, Session[]> => {
+  const childrenByParent = new Map<string, Session[]>();
+  for (const session of sessions) {
+    // SAFETY: the SDK Session type omits parentID, but the server includes it on child sessions.
+    const parentId = (session as Session & { parentID?: string | null }).parentID;
+    if (!parentId || session.time?.archived) continue;
+    const bucket = childrenByParent.get(parentId);
+    if (bucket) {
+      bucket.push(session);
+    } else {
+      childrenByParent.set(parentId, [session]);
+    }
+  }
+  childrenByParent.forEach((list) => list.sort(compare));
+  return childrenByParent;
+};
+
+export const buildSwitcherNode = (
+  session: Session,
+  childrenByParent: ReadonlyMap<string, Session[]>,
+  isAdmitted: (session: Session) => boolean,
+): SessionNode => ({
+  session,
+  children: (childrenByParent.get(session.id) ?? []).map((child) => {
+    const node = buildSwitcherNode(child, childrenByParent, isAdmitted);
+    return isAdmitted(child) ? node : { ...node, unlisted: true };
+  }),
+  worktree: null,
+});
+
 export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions = {}): SwitcherItem[] => {
-  const { scopeProjectId = null, currentSessionId = null, maxParents = MAX_PARENT_SESSIONS } = options;
+  const { scopeProjectId = null, currentSessionId = null, maxParents = MAX_PARENT_SESSIONS, ignorePins = false } = options;
   const activeSessions = useGlobalSessionsStore((state) => state.activeSessions);
   const projects = useProjectsStore((state) => state.projects);
   const pinnedSessionIds = useSessionPinnedStore((state) => state.ids);
@@ -117,99 +151,70 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
   const branchesByDirectory = useGitAllBranches();
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
-
-  // Worktree sessions live OUTSIDE their project's path, so prefix matching
-  // can't resolve their project — and their branch is known from worktree
-  // discovery long before any git status is fetched for that directory.
-  const worktreeInfoByPath = React.useMemo(() => {
-    const map = new Map<string, { projectPath: string; branch: string | null }>();
-    for (const [projectPath, worktrees] of availableWorktreesByProject) {
-      const normalizedProjectPath = normalize(projectPath);
-      if (!normalizedProjectPath) continue;
-      for (const worktree of worktrees) {
-        const worktreePath = normalize(worktree.path);
-        if (!worktreePath) continue;
-        map.set(worktreePath, { projectPath: normalizedProjectPath, branch: worktree.branch?.trim() || null });
-      }
-    }
-    return map;
-  }, [availableWorktreesByProject]);
+  const chatsRoot = useChatsRoot();
 
   const normalizedProjects = React.useMemo(
     () => projects
-      .map((project) => ({ ...project, normalizedPath: normalize(project.path) }))
+      .map((project) => ({ ...project, normalizedPath: normalizePath(project.path) }))
       .filter((project) => project.normalizedPath),
     [projects],
   );
 
+  const worktreeByPath = React.useMemo(
+    () => buildWorktreeByPathIndex(availableWorktreesByProject, normalizedProjects),
+    [availableWorktreesByProject, normalizedProjects],
+  );
+
+  const spaceMarks = useSpacesStore((state) => state.spaces);
+  const spacesJourney = useSpacesStore((state) => state.journey);
   const findProjectForDirectory = React.useCallback(
-    (directory: string | null) => {
-      if (!directory) return null;
-      // Known worktree → its project, regardless of where the worktree lives.
-      const worktreeInfo = worktreeInfoByPath.get(normalize(directory) ?? directory);
-      if (worktreeInfo) {
-        const byPath = normalizedProjects.find((project) => project.normalizedPath === worktreeInfo.projectPath);
-        if (byPath) return byPath;
-      }
+    (sessionDirectory: string | null) => {
+      const directory = spaceProjectDirectoryIn({ spaces: spaceMarks, journey: spacesJourney }, sessionDirectory) ?? sessionDirectory;
+      if (!directory || (chatsRoot && isChatDirectoryPath(directory))) return null;
+      const worktreeHit = findPrefixWorktreeEntry(normalizePath(directory) ?? directory, worktreeByPath);
+      if (worktreeHit) return worktreeHit.project;
       const matches = normalizedProjects
         .filter((project) => isPathWithinProject(directory, project.normalizedPath))
         .sort((a, b) => (b.normalizedPath?.length ?? 0) - (a.normalizedPath?.length ?? 0));
       return matches[0] ?? null;
     },
-    [normalizedProjects, worktreeInfoByPath],
+    [chatsRoot, normalizedProjects, spaceMarks, spacesJourney, worktreeByPath],
   );
 
   const items = React.useMemo<SwitcherItem[]>(() => {
     if (!enabled) return [];
 
-    const childrenByParent = new Map<string, Session[]>();
-    for (const session of activeSessions) {
-      const parentId = (session as Session & { parentID?: string | null }).parentID;
-      if (!parentId) continue;
-      if (session.time?.archived) continue;
-      const bucket = childrenByParent.get(parentId);
-      if (bucket) {
-        bucket.push(session);
-      } else {
-        childrenByParent.set(parentId, [session]);
-      }
-    }
-    childrenByParent.forEach((list) => {
-      list.sort((a, b) => compareSessionsByLifecycleOrder(a, b, pinnedSessionIds, sessionOrderRanks));
-    });
+    const isAdmitted = (session: Session): boolean => isSessionDirectoryAdmitted(
+      resolveGlobalSessionDirectory(session),
+      projects,
+      availableWorktreesByProject,
+    );
+    const childrenByParent = collectSwitcherChildren(
+      activeSessions,
+      (a, b) => compareSessionsByLifecycleOrder(a, b, pinnedSessionIds, sessionOrderRanks),
+    );
 
     const parents = selectSwitcherParents(
       activeSessions,
-      pinnedSessionIds,
+      ignorePins ? NO_PINS : pinnedSessionIds,
       sessionOrderRanks,
       scopeProjectId,
       currentSessionId,
       (session) => findProjectForDirectory(resolveGlobalSessionDirectory(session))?.id ?? null,
       maxParents,
-      // btw forks stay hidden until promoted to a full session
-      (session) => isBtwSession(session) || (isVSCode && isChatDirectoryPath(resolveGlobalSessionDirectory(session))),
+      (session) => isBtwSession(session) || (isVSCode && !isVSCodeWithoutWorkspace() && isChatDirectoryPath(resolveGlobalSessionDirectory(session)))
+        || !isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(session), projects, availableWorktreesByProject),
     );
-
-    const buildNode = (session: Session): SessionNode => {
-      const childSessions = childrenByParent.get(session.id) ?? [];
-      return {
-        session,
-        children: childSessions.map((child) => buildNode(child)),
-        worktree: null,
-      };
-    };
 
     return parents.map((session) => {
       const directory = resolveGlobalSessionDirectory(session);
       const matchedProject = findProjectForDirectory(directory);
       const projectLabel = formatProjectLabel(matchedProject);
-      // Live git branch when available; the discovered worktree branch fills
-      // in for directories whose git status hasn't been fetched yet.
-      const worktreeInfo = directory ? worktreeInfoByPath.get(normalize(directory) ?? directory) : null;
+      const worktreeHit = directory ? findPrefixWorktreeEntry(normalizePath(directory) ?? directory, worktreeByPath) : null;
       const liveBranch = directory ? branchesByDirectory.get(directory) : undefined;
-      const branchLabel = liveBranch ?? worktreeInfo?.branch ?? null;
+      const branchLabel = liveBranch ?? worktreeHit?.meta.branch?.trim() ?? null;
       return {
-        node: buildNode(session),
+        node: buildSwitcherNode(session, childrenByParent, isAdmitted),
         projectId: matchedProject?.id ?? null,
         groupDirectory: directory,
         secondaryMeta: {
@@ -218,7 +223,7 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
         },
       };
     });
-  }, [activeSessions, branchesByDirectory, currentSessionId, enabled, findProjectForDirectory, isVSCode, maxParents, pinnedSessionIds, scopeProjectId, sessionOrderRanks, worktreeInfoByPath]);
+  }, [activeSessions, availableWorktreesByProject, branchesByDirectory, currentSessionId, enabled, findProjectForDirectory, ignorePins, isVSCode, maxParents, pinnedSessionIds, projects, scopeProjectId, sessionOrderRanks, worktreeByPath]);
 
   return items;
 };

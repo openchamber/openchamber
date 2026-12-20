@@ -2,20 +2,46 @@ import React from 'react';
 
 import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { ShimmerText } from '@/components/ui/shimmer-text';
 import { useI18n } from '@/lib/i18n';
+import { useAgentStatusLabel } from '@/hooks/useAgentStatusLabel';
 import { useAssistantStatus } from '@/hooks/useAssistantStatus';
+import { useBackgroundSessionWork } from '@/hooks/useBackgroundSessionWork';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
+import { BackgroundWorkButton } from './BackgroundWorkButton';
+import { WorkingPillTimer } from './WorkingPillTimer';
+import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
+import { registerFloatingPanelClearanceReader } from '@/components/chat/composer/state/composerInsetReaders';
 
-/**
- * Compact one-line mirror of the status row for the pill: same label, none of
- * the status row's animation machinery (which does not survive being squeezed
- * into a 32px chip).
- */
-const PillWorkingStatus: React.FC = () => {
+const ScrollAction: React.FC<{ onClick: () => void; children?: React.ReactNode }> = ({ onClick, children }) => {
     const { t } = useI18n();
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <button
+                    type="button"
+                    onClick={onClick}
+                    aria-label={t('chat.scrollToBottom.aria')}
+                    className="inline-flex h-[calc(1.75rem-2px)] min-w-0 max-w-full flex-1 items-center rounded-full [corner-shape:round] text-start"
+                >
+                    <span className="flex h-full w-7 flex-1 shrink-0 basis-7 items-center justify-center text-muted-foreground">
+                        <Icon name="arrow-down" className="h-4 w-4" />
+                    </span>
+                    {children}
+                </button>
+            </TooltipTrigger>
+            <TooltipContent side="top" sideOffset={6}>{t('chat.scrollToBottom.aria')}</TooltipContent>
+        </Tooltip>
+    );
+};
+
+const WorkingPillBody: React.FC<{ onClick: () => void }> = ({ onClick }) => {
     const { activeModel, working } = useAssistantStatus();
+    const { sessionId } = useChatSessionSelection();
     const providers = useConfigStore((state) => state.providers);
+    const backgroundWork = useBackgroundSessionWork();
 
     const modelName = React.useMemo(() => {
         if (!activeModel) return null;
@@ -23,61 +49,51 @@ const PillWorkingStatus: React.FC = () => {
         return getProviderModelDisplayName(provider, activeModel.modelId) || null;
     }, [activeModel, providers]);
 
-    if (!working.isWorking || !working.statusText) return null;
-    const status = working.statusText;
-    const label = modelName && modelName.trim().length > 0
-        ? t('chat.statusRow.modelStatus', { model: modelName.trim(), status })
-        : status.charAt(0).toUpperCase() + status.slice(1);
+    const label = useAgentStatusLabel(working.isWorking ? working.status : null, modelName);
+    if (!label) return <ScrollAction onClick={onClick} />;
 
     return (
-        <span className="min-w-0 truncate pr-3 text-sm text-muted-foreground">
-            {label}
-            <span className="animate-pulse"> …</span>
-        </span>
+        <>
+            <ScrollAction onClick={onClick}>
+                <span className={cn('-ms-px flex min-w-0 items-center gap-2', working.canBackground ? 'pe-1' : 'pe-2')}>
+                    <ShimmerText className="min-w-0 truncate text-[0.8125rem] leading-5 text-muted-foreground">
+                        {label}
+                    </ShimmerText>
+                    <WorkingPillTimer sessionId={sessionId} />
+                </span>
+            </ScrollAction>
+            {working.canBackground ? <BackgroundWorkButton onClick={backgroundWork} className="me-0.5 h-6 w-6" /> : null}
+        </>
     );
 };
 
 interface ScrollToBottomButtonProps {
     visible: boolean;
-    /** The session is still streaming: the pill carries the status label
-        while the floating status row is hidden away from the live edge. */
     working?: boolean;
     onClick: () => void;
 }
 
 const ScrollToBottomButton: React.FC<ScrollToBottomButtonProps> = ({ visible, working = false, onClick }) => {
-    const { t } = useI18n();
     return (
         <div
+            ref={registerFloatingPanelClearanceReader}
             className={cn(
                 'pointer-events-none absolute bottom-full inset-x-0 mb-2 transition-opacity duration-100',
                 visible ? 'opacity-100' : 'opacity-0',
             )}
+            style={{ transform: 'translateY(calc(-1 * var(--chat-floating-panel-clearance, 0px)))' }}
         >
-            {/* The same column that centres the composer, so the pill's left
-                edge lines up exactly with the input frame. */}
             <div className="chat-input-column">
-                {/* The soft shadow lives on this wrapper, away from the glass
-                    button's backdrop-filter: sharing one element made the
-                    shadow intermittently drop after hide/show cycles. */}
                 <div className="inline-flex max-w-full rounded-full shadow-[0_2px_6px_-2px_rgb(0_0_0_/_0.10)] dark:shadow-[0_2px_6px_-2px_rgb(0_0_0_/_0.35)]">
-                <button
-                    type="button"
-                    onClick={onClick}
-                    aria-label={t('chat.scrollToBottom.aria')}
+                <div
                     className={cn(
-                        // Glass material with a hairline real border — much
-                        // lighter than the oc-glass-floating stack.
-                        'oc-glass-popover inline-flex h-8 max-w-full items-center rounded-full [corner-shape:round] text-left',
+                        'oc-surface-floating inline-flex min-h-7 max-w-full items-center rounded-full [corner-shape:round]',
                         'border border-black/[0.06] dark:border-white/[0.08]',
                         visible ? 'pointer-events-auto' : 'pointer-events-none',
                     )}
                 >
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center text-muted-foreground">
-                        <Icon name="arrow-down" className="h-4 w-4" />
-                    </span>
-                    {working && visible ? <PillWorkingStatus /> : null}
-                </button>
+                    {working && visible ? <WorkingPillBody onClick={onClick} /> : <ScrollAction onClick={onClick} />}
+                </div>
                 </div>
             </div>
         </div>

@@ -1,7 +1,10 @@
 import { create } from 'zustand';
+import { z } from 'zod';
 import type { UpdateInfo, UpdateProgress } from '@/lib/desktop';
+import type { IdleDesktopUpdate } from '@/lib/idle-desktop-update';
 import { getDeviceInfo } from '@/lib/device';
 import { useUIStore } from './useUIStore';
+import { useEnterprisePolicyStore } from './useEnterprisePolicyStore';
 import {
   checkForDesktopUpdates,
   downloadDesktopUpdate,
@@ -11,8 +14,10 @@ import {
   isVSCodeRuntime,
   isWebRuntime,
 } from '@/lib/desktop';
+import { cancelIdleDesktopUpdate, queueIdleDesktopUpdate } from '@/lib/idle-desktop-update';
 import { formatMessage, useI18nStore } from '@/lib/i18n/store';
 import { getUpdateInstallErrorMessage } from '@/lib/updateInstallError';
+import { getUpdateCheckErrorMessage } from '@/lib/updateCheckError';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getClientPlatform, isCapacitorApp } from '@/lib/platform';
 
@@ -23,6 +28,10 @@ type UpdateState = {
   available: boolean;
   downloading: boolean;
   downloaded: boolean;
+  installing: boolean;
+  idlePhase: IdleDesktopUpdate['phase'];
+  idleReason: string | null;
+  idleRemainingMs: number;
   info: UpdateInfo | null;
   progress: UpdateProgress | null;
   error: string | null;
@@ -35,6 +44,10 @@ interface UpdateStore extends UpdateState {
   checkForUpdates: () => Promise<number | null>;
   downloadUpdate: () => Promise<void>;
   restartToUpdate: () => Promise<void>;
+  queueIdleInstall: () => Promise<boolean>;
+  cancelIdleInstall: () => Promise<void>;
+  applyIdleUpdate: (status: IdleDesktopUpdate) => void;
+  markDownloaded: (version: string) => void;
   dismiss: () => void;
   reset: () => void;
 }
@@ -104,9 +117,9 @@ function detectPlatform(): 'macos' | 'windows' | 'linux' | 'web' | 'android' | '
 }
 
 function mapRuntimeParams(runtime: ClientRuntime): URLSearchParams {
-  // Check if user has opted out of usage reporting (default: true/enabled from UI store)
-  const shouldReportUsage = useUIStore.getState().reportUsage;
-  
+  const policy = useEnterprisePolicyStore.getState();
+  const shouldReportUsage = useUIStore.getState().reportUsage && !policy.enterpriseMode && !policy.doNotTrack;
+
   const params = new URLSearchParams({ reportUsage: shouldReportUsage ? 'true' : 'false' });
   params.set('deviceClass', detectDeviceClass());
   params.set('arch', detectArch());
@@ -138,6 +151,45 @@ function mapRuntimeParams(runtime: ClientRuntime): URLSearchParams {
   return params;
 }
 
+export function parseUpdateCheckResponse(data: {
+  available?: boolean;
+  version?: string;
+  currentVersion?: string;
+  body?: string;
+  releaseUrl?: string;
+  downloadUrl?: string;
+  nextSuggestedCheckInSec?: number;
+  packageManager?: string;
+  updateCommand?: string;
+  installBlocked?: string;
+  requiredOpenCodeVersion?: string;
+  openCodeVersion?: string;
+}): UpdateInfo {
+  const openCodeTooOld = data.installBlocked === 'opencode-version'
+    && Boolean(data.requiredOpenCodeVersion && data.openCodeVersion);
+  return {
+    available: data.available ?? false,
+    version: data.version,
+    currentVersion: data.currentVersion ?? 'unknown',
+    body: data.body,
+    releaseUrl: data.releaseUrl,
+    downloadUrl: data.downloadUrl,
+    nextSuggestedCheckInSec:
+      typeof data.nextSuggestedCheckInSec === 'number' && Number.isFinite(data.nextSuggestedCheckInSec)
+        ? data.nextSuggestedCheckInSec
+        : undefined,
+    packageManager: data.packageManager,
+    updateCommand: data.updateCommand,
+    installBlocked: openCodeTooOld ? 'opencode-version' : data.installBlocked === 'service-manager'
+      || data.installBlocked === 'manual-install'
+      || data.installBlocked === 'desktop-host'
+      ? data.installBlocked
+      : undefined,
+    requiredOpenCodeVersion: openCodeTooOld ? data.requiredOpenCodeVersion : undefined,
+    openCodeVersion: openCodeTooOld ? data.openCodeVersion : undefined,
+  };
+}
+
 async function checkForWebUpdates(runtime: ClientRuntime, currentVersion?: string): Promise<UpdateInfo | null> {
   try {
     const params = mapRuntimeParams(runtime);
@@ -149,7 +201,6 @@ async function checkForWebUpdates(runtime: ClientRuntime, currentVersion?: strin
     const response = await runtimeFetch(`/api/openchamber/update-check?${params.toString()}`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
-      // Background check — keep sockets free for interactive traffic at startup.
       priority: 'low',
     });
 
@@ -157,25 +208,28 @@ async function checkForWebUpdates(runtime: ClientRuntime, currentVersion?: strin
       throw new Error(`Server responded with ${response.status}`);
     }
 
-    const data = await response.json();
-    return {
-      available: data.available ?? false,
-      version: data.version,
-      currentVersion: data.currentVersion ?? 'unknown',
-      body: data.body,
-      releaseUrl: data.releaseUrl,
-      downloadUrl: data.downloadUrl,
-      nextSuggestedCheckInSec:
-        typeof data.nextSuggestedCheckInSec === 'number' && Number.isFinite(data.nextSuggestedCheckInSec)
-          ? data.nextSuggestedCheckInSec
-          : undefined,
-      packageManager: data.packageManager,
-      updateCommand: data.updateCommand,
-    };
+    return parseUpdateCheckResponse(await response.json());
   } catch (error) {
     console.warn('Failed to check for updates:', error);
     return null;
   }
+}
+
+const updateCheckFailure = z.object({ error: z.string().trim().min(1) });
+
+export async function checkConnectedServerForUpdates(): Promise<UpdateInfo> {
+  const params = mapRuntimeParams('web');
+  params.set('reportUsage', 'false');
+  const response = await runtimeFetch(`/api/openchamber/update-check?${params.toString()}`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const failure = updateCheckFailure.safeParse(payload);
+    throw new Error(failure.success ? failure.data.error : `Server responded with ${response.status}`);
+  }
+  return parseUpdateCheckResponse(payload ?? {});
 }
 
 function detectRuntimeType(): 'desktop' | 'web' | 'vscode' | 'mobile' | null {
@@ -190,11 +244,23 @@ function detectRuntimeType(): 'desktop' | 'web' | 'vscode' | 'mobile' | null {
   return null;
 }
 
+export function getUpdateCheckInstallId(): string | null {
+  const runtime = detectRuntimeType();
+  if (runtime === 'mobile' || (runtime === 'desktop' && isDesktopLocalOriginActive())) return getClientInstallId() ?? null;
+  return null;
+}
+
+let lastDownloadedDesktopVersion: string | null = null;
+
 const initialState: UpdateState = {
   checking: false,
   available: false,
   downloading: false,
   downloaded: false,
+  installing: false,
+  idlePhase: 'idle',
+  idleReason: null,
+  idleRemainingMs: 0,
   info: null,
   progress: null,
   error: null,
@@ -223,15 +289,37 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
           checkForWebUpdates('desktop', appVersion),
         ]);
         const desktopInfo = desktopResult.status === 'fulfilled' ? desktopResult.value : null;
+        if (desktopResult.status === 'rejected') throw desktopResult.reason;
+        if (!desktopInfo) {
+          throw new Error(formatMessage(useI18nStore.getState().dictionary, 'updateDialog.error.restartUnavailable'));
+        }
         suggestedSec = apiResult.status === 'fulfilled'
           ? (apiResult.value?.nextSuggestedCheckInSec ?? null)
           : null;
+        const previousVersion = get().info?.version ?? null;
+        const offeredVersion = desktopInfo.version ?? null;
+        const versionChanged =
+          previousVersion !== null &&
+          offeredVersion !== null &&
+          previousVersion !== offeredVersion;
+        if (!desktopInfo.available || (offeredVersion && lastDownloadedDesktopVersion && lastDownloadedDesktopVersion !== offeredVersion)) {
+          lastDownloadedDesktopVersion = null;
+        }
+        const isDownloaded = desktopInfo.available && (
+          desktopInfo.downloaded === true
+          || (offeredVersion !== null && lastDownloadedDesktopVersion === offeredVersion)
+          || (!versionChanged && get().downloaded)
+        );
         set({
           checking: false,
-          available: desktopInfo?.available ?? false,
+          available: desktopInfo.available,
           info: desktopInfo,
           lastChecked: Date.now(),
           nextCheckInSec: suggestedSec,
+          downloaded: isDownloaded,
+          ...(!desktopInfo.available || versionChanged
+            ? { progress: null }
+            : {}),
         });
 
         return suggestedSec;
@@ -258,17 +346,16 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
     } catch (error) {
       set({
         checking: false,
-        error: error instanceof Error ? error.message : 'Failed to check for updates',
+        error: error instanceof Error ? getUpdateCheckErrorMessage(error) : 'Failed to check for updates',
       });
       return null;
     }
   },
 
   downloadUpdate: async () => {
-    const { available, runtimeType } = get();
+    const { available, runtimeType, downloading } = get();
 
-    // For web runtime, there's no download - user uses in-app update or CLI
-    if (runtimeType !== 'desktop' || !available) {
+    if (runtimeType !== 'desktop' || !available || downloading) {
       return;
     }
 
@@ -285,9 +372,6 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
           ? {
             ...state.info,
             ...desktopInfo,
-            // Keep the richer sidecar-sourced changelog; desktopInfo.body is
-            // often the bare "See release notes at..." fallback from the
-            // updater and would otherwise clobber the nice changelog.
             body: state.info.body || desktopInfo.body,
             available: state.info.available,
           }
@@ -295,12 +379,13 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
       }));
 
       const ok = await downloadDesktopUpdate((progress) => {
-        set({ progress });
+        if (get().info?.version === desktopInfo.version && get().available) set({ progress });
       });
       if (!ok) {
         throw new Error('Desktop update only works on Local instance');
       }
-      set({ downloading: false, downloaded: true });
+      const stillOffered = get().available && get().info?.version === desktopInfo.version;
+      set({ downloading: false, downloaded: stillOffered, ...(stillOffered ? {} : { progress: null }) });
     } catch (error) {
       set({
         downloading: false,
@@ -310,32 +395,87 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
   },
 
   restartToUpdate: async () => {
-    const { downloaded, runtimeType } = get();
+    const { downloaded, installing, runtimeType } = get();
 
-    if (runtimeType !== 'desktop' || !downloaded) {
+    if (runtimeType !== 'desktop' || !downloaded || installing) {
       return;
     }
 
-    set({ error: null });
+    set({ error: null, installing: true });
 
     try {
       const ok = await restartToApplyUpdate();
       if (!ok) {
-        // No desktop bridge at all — the update was never installable here.
         throw new Error(formatMessage(useI18nStore.getState().dictionary, 'updateDialog.error.restartUnavailable'));
       }
     } catch (error) {
-      // Keep the real installer failure; the dialog shows it and the button
-      // stays clickable for another attempt.
+      set({ installing: false, error: getUpdateInstallErrorMessage(error instanceof Error ? error : new Error(String(error))) });
+    }
+  },
+
+  applyIdleUpdate: (status) => {
+    const current = get();
+    let installing = current.installing;
+    let error = current.error;
+    if (status.phase === 'installing') {
+      installing = true;
+      error = null;
+    }
+    if (status.reason === 'install-failed') installing = false;
+    set({
+      runtimeType: 'desktop',
+      idlePhase: status.phase,
+      idleReason: status.reason,
+      idleRemainingMs: status.remainingMs,
+      installing,
+      error,
+    });
+  },
+
+  queueIdleInstall: async () => {
+    const { downloaded, installing, runtimeType, idlePhase } = get();
+    if (runtimeType !== 'desktop' || !downloaded || installing) return false;
+    if (idlePhase === 'waiting' || idlePhase === 'counting' || idlePhase === 'installing') return false;
+    set({ error: null });
+    try {
+      const status = await queueIdleDesktopUpdate();
+      if (!status) {
+        throw new Error(formatMessage(useI18nStore.getState().dictionary, 'updateDialog.error.restartUnavailable'));
+      }
+      get().applyIdleUpdate(status);
+      return status.phase === 'waiting' || status.phase === 'counting';
+    } catch (error) {
+      set({ error: getUpdateInstallErrorMessage(error instanceof Error ? error : new Error(String(error))) });
+      return false;
+    }
+  },
+
+  cancelIdleInstall: async () => {
+    if (get().runtimeType !== 'desktop' || get().idlePhase === 'installing') return;
+    try {
+      const status = await cancelIdleDesktopUpdate();
+      if (status) get().applyIdleUpdate(status);
+    } catch (error) {
       set({ error: getUpdateInstallErrorMessage(error instanceof Error ? error : new Error(String(error))) });
     }
   },
 
+  markDownloaded: (version) => {
+    lastDownloadedDesktopVersion = version;
+    set((state) => (
+      state.runtimeType === 'desktop' && state.available && state.info?.version === version
+        ? { downloaded: true, downloading: false, progress: null }
+        : {}
+    ));
+  },
+
   dismiss: () => {
-    set({ available: false, downloaded: false, info: null });
+    lastDownloadedDesktopVersion = null;
+    set({ available: false, downloaded: false, installing: false, idlePhase: 'idle', idleReason: null, idleRemainingMs: 0, info: null });
   },
 
   reset: () => {
+    lastDownloadedDesktopVersion = null;
     set(initialState);
   },
 }));

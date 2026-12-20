@@ -4,11 +4,12 @@ import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { isIMECompositionEvent } from '@/lib/ime';
+import { useMobileChatInsets } from '@/lib/mobileChatInsets';
+import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from '@/components/ui/mobileHeader';
 
 const SURFACE_ROOT_ID = 'mobile-surface-root';
 const ENTER_DELAY_MS = 16;
-// Enter-slide duration. Heavy content is revealed when this transition actually
-// ends (transitionend); this also feeds the fallback timer.
 const ENTER_DURATION_MS = 200;
 
 const ensureSurfaceRoot = (): HTMLElement | null => {
@@ -22,37 +23,21 @@ const ensureSurfaceRoot = (): HTMLElement | null => {
   return root;
 };
 
-export type MobileFullscreenSurfaceProps = {
+type MobileFullscreenSurfaceProps = {
   open: boolean;
   onClose: () => void;
   title?: React.ReactNode;
   subtitle?: React.ReactNode;
   trailing?: React.ReactNode;
-  /** If true, leave Escape available to nested content instead of dismissing the surface. */
   disableEscapeDismiss?: boolean;
-  /** If true, render no header and let the child render its own (with its own back button). */
   headerless?: boolean;
-  /** Drop the header's bottom divider (quiet single-page surfaces). */
   noHeaderBorder?: boolean;
   ariaLabel?: string;
-  /**
-   * `dialog` packs the same surface into a centered card over a scrim instead
-   * of covering the app. Tablets use it: a settings or instances page stretched
-   * across a 13" screen is mostly empty space, and losing the chat entirely for
-   * an app-level page is a heavier context switch than the content deserves.
-   */
   variant?: 'fullscreen' | 'dialog';
-  /**
-   * What the dialog centers on. App-level pages (settings, instances) belong to
-   * the whole window; content that came out of the chat column stays with it.
-   */
   dialogAlign?: 'chat' | 'app';
   children: React.ReactNode;
 };
 
-/** Fullscreen overlay surface for the phone layout: covers the whole app
-    (including the header), slides in from the right like a navigation push,
-    and closes via the header back arrow, Escape, or the Android back button. */
 export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = ({
   open,
   onClose,
@@ -67,17 +52,13 @@ export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = (
   dialogAlign = 'chat',
   children,
 }) => {
-  const { t } = useI18n();
+  const { t, direction } = useI18n();
+  const chatInsets = useMobileChatInsets();
   const rootRef = React.useRef<HTMLElement | null>(null);
   const [entered, setEntered] = React.useState(false);
   const [contentReady, setContentReady] = React.useState(false);
   const surfaceRef = React.useRef<HTMLElement | null>(null);
   const previousFocusRef = React.useRef<HTMLElement | null>(null);
-  // Keep onClose in a ref so the focus/keydown effect below depends only on `open`.
-  // The parent passes a fresh inline onClose on every render; if the effect depended
-  // on it, each parent re-render (e.g. an SSE store update) would re-run it and
-  // refocus the first element — stealing focus from whatever input the user is in
-  // and collapsing the keyboard mid-edit.
   const onCloseRef = React.useRef(onClose);
   React.useEffect(() => {
     onCloseRef.current = onClose;
@@ -96,10 +77,6 @@ export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = (
     return () => window.clearTimeout(id);
   }, [open]);
 
-  // Defer mounting heavy children until the enter slide finishes, so the
-  // animation stays smooth instead of competing with a large content render.
-  // Primary trigger is the slide's transitionend (below); this is just a
-  // fallback in case it never fires (reduced motion / interrupted transition).
   React.useEffect(() => {
     if (!open) {
       setContentReady(false);
@@ -125,6 +102,7 @@ export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = (
     const focusTimer = window.setTimeout(focusFirstElement, ENTER_DELAY_MS);
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !disableEscapeDismiss) {
+        if (isIMECompositionEvent(event) || event.defaultPrevented) return;
         onCloseRef.current();
         return;
       }
@@ -174,26 +152,19 @@ export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = (
       className={cn(
         'flex flex-col bg-background text-foreground',
         isDialog
-          ? 'h-[min(88dvh,860px)] w-full max-w-[720px] overflow-hidden rounded-2xl border border-border/70 shadow-[0_24px_64px_rgb(0_0_0_/_0.32)]'
-          : 'oc-keyboard-inset-surface fixed inset-0 z-50',
+          ? 'h-[min(88dvh,860px)] w-full max-w-[720px] overflow-hidden rounded-2xl border border-edge shadow-[0_24px_64px_rgb(0_0_0_/_0.32)]'
+          : 'oc-keyboard-inset-surface oc-bottom-safe-surface oc-side-safe-area oc-window-top fixed inset-0 z-50',
       )}
       style={isDialog ? {
-        // Scale/fade instead of the push slide: the card is not a navigation
-        // step, and a settled `transform: none` keeps it off its own
-        // compositing layer (iOS clips those to the safe-area viewport).
         opacity: entered ? 1 : 0,
         transform: entered ? 'none' : 'scale(0.97)',
         transition: `opacity ${ENTER_DURATION_MS}ms ease-out, transform ${ENTER_DURATION_MS}ms cubic-bezier(0.32, 0.72, 0, 1)`,
       } : {
         paddingTop: 'var(--oc-safe-area-top, 0px)',
-        // Push-style enter: slide in from the right edge; settled state drops
-        // the transform entirely so the surface isn't kept on a compositing
-        // layer (iOS clips those to the safe-area viewport).
-        transform: entered ? 'none' : 'translateX(100%)',
+        transform: entered ? 'none' : direction === 'rtl' ? 'translateX(-100%)' : 'translateX(100%)',
         transition: `transform ${ENTER_DURATION_MS}ms cubic-bezier(0.32, 0.72, 0, 1)`,
       }}
       onTransitionEnd={(event) => {
-        // Reveal content exactly when the enter transition ends — not on a fixed timer.
         if (entered && event.target === event.currentTarget && event.propertyName === 'transform') {
           setContentReady(true);
         }
@@ -202,13 +173,13 @@ export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = (
       {!headerless ? (
         <header
           className={cn(
-            'flex h-[var(--oc-header-height,56px)] shrink-0 items-center gap-2 px-3',
-            !noHeaderBorder && 'border-b border-border/70',
+            MOBILE_HEADER_CLASS,
+            !noHeaderBorder && 'border-b border-edge',
           )}
         >
           <button
             type="button"
-            className="-ml-1 flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className={MOBILE_HEADER_BUTTON_CLASS}
             aria-label={t('mobile.surface.closeAria')}
             onClick={onClose}
             style={{ touchAction: 'manipulation' }}
@@ -218,7 +189,7 @@ export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = (
           <div className="min-w-0 flex-1 px-1">
             {title ? (
               typeof title === 'string' ? (
-                <h2 className="truncate typography-ui-label text-foreground">{title}</h2>
+                <h2 className={cn('truncate', MOBILE_HEADER_TITLE_CLASS)}>{title}</h2>
               ) : (
                 title
               )
@@ -234,7 +205,7 @@ export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = (
           {trailing ? <div className="flex shrink-0 items-center gap-1.5">{trailing}</div> : null}
         </header>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div className={cn('min-h-0 flex-1 overflow-hidden', !headerless && 'oc-below-window-top')}>
         {contentReady ? (
           <div className="h-full" style={{ animation: 'oc-surface-content-in 200ms ease-out' }}>
             {children}
@@ -249,19 +220,17 @@ export const MobileFullscreenSurface: React.FC<MobileFullscreenSurfaceProps> = (
 
   return createPortal(
     <div
-      className="oc-keyboard-inset-surface fixed inset-0 z-50 flex items-center justify-center p-4 transition-opacity duration-200 ease-out"
+      className="oc-keyboard-inset-surface oc-bottom-safe-surface fixed inset-0 z-50 flex items-center justify-center p-4 transition-opacity duration-200 ease-out"
       style={{
         background: 'rgb(0 0 0 / 0.45)',
         opacity: entered ? 1 : 0,
-        // 'chat' matches every other mobile overlay (the sessions sidebar keeps
-        // its width); 'app' ignores the panels and centers on the window.
-        paddingLeft: dialogAlign === 'chat' ? 'max(1rem, var(--oc-chat-inset-left, 0px))' : '1rem',
-        paddingRight: dialogAlign === 'chat' ? 'max(1rem, var(--oc-chat-inset-right, 0px))' : '1rem',
+        paddingLeft: `calc(${dialogAlign === 'chat' ? `max(1rem, ${chatInsets.left}px)` : '1rem'} + var(--oc-safe-area-left, 0px))`,
+        paddingRight: `calc(${dialogAlign === 'chat' ? `max(1rem, ${chatInsets.right}px)` : '1rem'} + var(--oc-safe-area-right, 0px))`,
         paddingTop: 'max(1rem, var(--oc-safe-area-top, 0px))',
       }}
       onClick={onClose}
     >
-      <div className="flex w-full max-w-[720px] justify-center" onClick={(event) => event.stopPropagation()}>
+      <div data-keyboard-rider="0.5" className="flex w-full max-w-[720px] justify-center" onClick={(event) => event.stopPropagation()}>
         {surface}
       </div>
     </div>,

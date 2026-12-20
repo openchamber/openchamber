@@ -1,10 +1,145 @@
 import { describe, expect, test } from 'bun:test';
-import { createOpencodeClient } from '@opencode-ai/sdk/v2';
-import { addRuntimeProxyHeaders, buildRuntimeFetchUrl, isLatin1Safe, runtimeFetch, sanitizeHeadersForBrowser } from './runtime-fetch';
-import { clearRuntimeAuthCredentialProvider, setRuntimeBearerToken } from './runtime-auth';
+import { changeConversationRevert } from '@/lib/opencode/conversation-revert';
+import { createRuntimeOpencodeClient } from '@/lib/opencode/client';
+import { addRuntimeProxyHeaders, buildRuntimeFetchUrl, installRuntimeFetchBridge, isLatin1Safe, runtimeFetch, sanitizeHeadersForBrowser } from './runtime-fetch';
+import { clearRuntimeAuthCredentialProvider, setRuntimeAuthCredentialProvider, setRuntimeBearerToken, setRuntimeExtraHeaders } from './runtime-auth';
+import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from './runtime-switch';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from './runtime-url';
+import { serveTestHttp } from './test-http-server';
 
 const originalFetch = globalThis.fetch;
+
+for (const change of ['another server', 'away and back', 'same server address'] as const) {
+  test(`a Git request preparing credentials across a change to ${change} keeps its visit`, async () => {
+    const original = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
+    const resolver = getRuntimeUrlResolver();
+    const sent: string[] = [];
+    let release = () => {};
+    const credentials = new Promise<null>((resolve) => { release = () => resolve(null); });
+    globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+      sent.push(String(input));
+      return Response.json({});
+    }, originalFetch);
+    const first = { apiBaseUrl: 'https://git-a.example', runtimeKey: 'git-a' };
+    try {
+      switchRuntimeEndpoint(first);
+      setRuntimeAuthCredentialProvider(() => credentials);
+      const route = '/api/git/network-operations/test/execute';
+      const execution = runtimeFetch(route, { method: 'POST', isCurrentVisit: captureRuntimeInstance() });
+      if (change === 'same server address') {
+        switchRuntimeEndpoint({ ...first, apiBaseUrl: 'https://git-a-new.example' });
+        release();
+        expect((await execution).ok).toBe(true);
+        expect(sent.filter((url) => url.endsWith(route))).toEqual([`https://git-a-new.example${route}`]);
+      } else {
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://git-b.example', runtimeKey: 'git-b' });
+        if (change === 'away and back') switchRuntimeEndpoint(first);
+        release();
+        await expect(execution).rejects.toThrow('The server changed before the request was sent.');
+        expect(sent.filter((url) => url.endsWith(route))).toEqual([]);
+      }
+    } finally {
+      release();
+      switchRuntimeEndpoint(original);
+      clearRuntimeAuthCredentialProvider();
+      setRuntimeUrlResolver(resolver);
+      globalThis.fetch = originalFetch;
+    }
+  });
+}
+
+test('absolute runtime asset reads carry auth while external asset reads stay anonymous', async () => {
+  const previous = getRuntimeUrlResolver();
+  const runtime = await serveTestHttp((request, response) => {
+    response.end(JSON.stringify({ path: request.url, authorization: request.headers.authorization ?? null }));
+  });
+  const external = await serveTestHttp((request, response) => {
+    response.end(JSON.stringify({ path: request.url, authorization: request.headers.authorization ?? null }));
+  });
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: new URL('/instance', runtime.url).toString() });
+    setRuntimeBearerToken('synthetic-runtime-token');
+    const path = '/instance/api/fs/raw?path=diagram.mmd';
+    const owned = await runtimeFetch(new URL(path, runtime.url));
+    expect(await owned.json()).toEqual({ path, authorization: 'Bearer synthetic-runtime-token' });
+    const unowned = await runtimeFetch(new URL(path, external.url));
+    expect(await unowned.json()).toEqual({ path, authorization: null });
+  } finally {
+    clearRuntimeAuthCredentialProvider();
+    setRuntimeUrlResolver(previous);
+    runtime.close();
+    external.close();
+  }
+});
+
+for (const [status, body, message] of [
+  [404, null, 'This OpenCode server cannot guarantee a conversation-only rewind'],
+  [409, { code: 'openchamber:staged-file-revert' }, 'A file rewind is already staged'],
+  [409, { code: 'other-conflict' }, 'Conversation rewind failed (409)'],
+  [500, { code: 'openchamber:staged-file-revert' }, 'Conversation rewind failed (500)'],
+] as const) test(`conversation-only rewind handles ${status}: ${message}`, async () => {
+  const previous = getRuntimeUrlResolver();
+  const calls: { path: string; directory: string | undefined; body: string }[] = [];
+  const server = await serveTestHttp(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    calls.push({ path: request.url ?? '', directory: request.headers['x-opencode-directory']?.toString(), body: Buffer.concat(chunks).toString() });
+    response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+  });
+  try {
+    configureRuntimeUrlResolver({ apiBaseUrl: server.url.toString() });
+    await expect(changeConversationRevert('ses_1', { messageID: 'msg_1' }, '/project')).rejects.toThrow(message);
+    expect(calls).toEqual([{ path: '/api/session/ses_1/revert/conversation-only', directory: '%2Fproject', body: '{"messageID":"msg_1"}' }]);
+  } finally {
+    setRuntimeUrlResolver(previous);
+    server.close();
+  }
+});
+
+test('mobile and desktop runtime credentials cannot follow HTTP redirects through fetch or the bridge', async () => {
+  const previous = getRuntimeUrlResolver();
+  const originalWindow = globalThis.window;
+  let targetRequests = 0;
+  const target = await serveTestHttp((_request, response) => {
+    targetRequests += 1;
+    response.end('ok');
+  });
+  const source = await serveTestHttp((_request, response) => {
+    response.writeHead(302, { Location: target.url.toString() });
+    response.end();
+  });
+  try {
+    const testWindow = { location: {}, fetch: originalFetch };
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: testWindow });
+    configureRuntimeUrlResolver({ apiBaseUrl: source.url.toString() });
+    setRuntimeExtraHeaders({ 'X-Proxy-Secret': 'synthetic-only' });
+    const url = new URL('/health', source.url);
+    for (const location of [
+      { protocol: 'capacitor:', origin: 'capacitor://localhost', href: 'capacitor://localhost' },
+      { protocol: 'http:', origin: 'http://127.0.0.1:1', href: 'http://127.0.0.1:1/' },
+    ]) {
+      testWindow.location = location;
+      for (const input of [url.toString(), url, new Request(url)]) {
+        await expect(runtimeFetch(input, { redirect: 'follow' })).rejects.toThrow();
+      }
+      installRuntimeFetchBridge();
+      for (const input of [url.toString(), url, new Request(url)]) {
+        await expect(window.fetch(input, { redirect: 'follow' })).rejects.toThrow();
+      }
+    }
+    expect(targetRequests).toBe(0);
+    // Requests without proxy credentials retain normal redirect behavior.
+    setRuntimeExtraHeaders({});
+    expect((await runtimeFetch(url)).ok).toBe(true);
+    expect(targetRequests).toBe(1);
+  } finally {
+    setRuntimeExtraHeaders({});
+    setRuntimeUrlResolver(previous);
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    source.close();
+    target.close();
+  }
+});
 
 describe('buildRuntimeFetchUrl', () => {
   test('preserves same-origin paths by default', () => {
@@ -101,64 +236,48 @@ describe('runtimeFetch transport contract', () => {
           body: await request.clone().text(),
           headers: request.headers,
         });
-        return new Response(JSON.stringify({ ok: true, id: 'ses_1', time: { created: 1 } }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        });
+        // The generated client checks each route's declared success status:
+        // staging a revert answers 200 with a body, the other mutations 204.
+        if (request.url.endsWith('/revert/stage')) {
+          return new Response(JSON.stringify({ ok: true, id: 'ses_1', time: { created: 1 } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(null, { status: 204 });
       }) as typeof fetch;
 
-      const client = createOpencodeClient({
-        baseUrl: 'https://app.example/api',
-        fetch: runtimeFetch,
-      });
+      const client = createRuntimeOpencodeClient({ baseUrl: 'https://app.example/api', directory: '/repo' });
 
-      await client.session.revert({ sessionID: 'ses_1', directory: '/repo', messageID: 'msg_1' });
-      await client.session.shell({
-        sessionID: 'ses_1',
-        directory: '/repo',
-        messageID: 'msg_2',
-        agent: 'build',
-        model: { providerID: 'anthropic', modelID: 'claude-sonnet' },
-        command: 'ls',
-      });
-      await client.session.update({ sessionID: 'ses_1', directory: '/repo', time: { archived: 123 } });
-      await client.permission.reply({ requestID: 'perm_1', directory: '/repo', reply: 'once' });
-      await client.question.reply({ requestID: 'q_1', directory: '/repo', answers: [['yes']] });
-      await client.auth.set({ providerID: 'anthropic', auth: { type: 'api', key: 'secret' } });
-      await client.provider.oauth.callback({ providerID: 'github-copilot', method: 0, code: 'oauth-code' });
+      await client.session.revert.stage({ sessionID: 'ses_1', messageID: 'msg_1' });
+      await client.session.shell({ sessionID: 'ses_1', command: 'ls' });
+      await client.session.update({ sessionID: 'ses_1', title: 'Renamed' });
+      await client.permission.reply({ sessionID: 'ses_1', requestID: 'perm_1', decision: 'once' });
+      await client.session.form.reply({ sessionID: 'ses_1', formID: 'form_1', answer: { confirm: true } });
 
       expect(calls.map((call) => call.url)).toEqual([
-        'https://app.example/api/session/ses_1/revert?directory=%2Frepo',
-        'https://app.example/api/session/ses_1/shell?directory=%2Frepo',
-        'https://app.example/api/session/ses_1?directory=%2Frepo',
-        'https://app.example/api/permission/perm_1/reply?directory=%2Frepo',
-        'https://app.example/api/question/q_1/reply?directory=%2Frepo',
-        'https://app.example/api/auth/anthropic',
-        'https://app.example/api/provider/github-copilot/oauth/callback',
+        'https://app.example/api/session/ses_1/revert/stage',
+        'https://app.example/api/session/ses_1/shell',
+        'https://app.example/api/session/ses_1',
+        'https://app.example/api/session/ses_1/permission/perm_1/reply',
+        'https://app.example/api/session/ses_1/form/form_1/reply',
       ]);
-      expect(calls.map((call) => call.method)).toEqual(['POST', 'POST', 'PATCH', 'POST', 'POST', 'PUT', 'POST']);
+      expect(calls.map((call) => call.method)).toEqual(['POST', 'POST', 'PATCH', 'POST', 'POST']);
       expect(calls.map((call) => call.headers.get('content-type'))).toEqual([
         'application/json',
         'application/json',
         'application/json',
         'application/json',
         'application/json',
-        'application/json',
-        'application/json',
       ]);
+      // Every request carries the directory as a header, not a query parameter.
+      expect(new Set(calls.map((call) => call.headers.get('x-opencode-directory')))).toEqual(new Set(['%2Frepo']));
       expect(calls.map((call) => JSON.parse(call.body))).toEqual([
         { messageID: 'msg_1' },
-        {
-          messageID: 'msg_2',
-          agent: 'build',
-          model: { providerID: 'anthropic', modelID: 'claude-sonnet' },
-          command: 'ls',
-        },
-        { time: { archived: 123 } },
-        { reply: 'once' },
-        { answers: [['yes']] },
-        { type: 'api', key: 'secret' },
-        { method: 0, code: 'oauth-code' },
+        { command: 'ls' },
+        { title: 'Renamed' },
+        { decision: 'once' },
+        { answer: { confirm: true } },
       ]);
     } finally {
       setRuntimeUrlResolver(previous);
@@ -202,7 +321,7 @@ describe('runtimeFetch transport contract', () => {
 
       expect(calls).toHaveLength(1);
       const captured = calls[0].input;
-      expect(captured.url).toBe('https://runtime.example/api/session/abc/prompt_async?directory=%2Frepo&workspace=main');
+      expect(captured.url).toBe('https://runtime.example/base/api/session/abc/prompt_async?directory=%2Frepo&workspace=main');
       expect(captured.method).toBe('POST');
       expect(captured.signal).toBe(controller.signal);
       expect(captured.headers.get('content-type')).toBe('application/json');
@@ -210,6 +329,36 @@ describe('runtimeFetch transport contract', () => {
       expect(captured.headers.get('x-init-header')).toBe('merged');
       expect(captured.headers.get('authorization')).toBe('Bearer runtime-token');
       expect(calls[0].body).toBe(JSON.stringify({ parts: [{ type: 'text', text: 'hello' }] }));
+    } finally {
+      setRuntimeUrlResolver(previous);
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    }
+  });
+
+  test('attaches runtime auth to a request already addressed under a sub-path host', async () => {
+    const previous = getRuntimeUrlResolver();
+    const originalWindow = globalThis.window;
+    const calls: Request[] = [];
+
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: 'https://runtime.example/base' });
+      setRuntimeBearerToken('runtime-token');
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { location: { origin: 'https://app.example', href: 'https://app.example/app' } },
+      });
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        calls.push(input instanceof Request ? input : new Request(input));
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch;
+
+      await runtimeFetch(new Request('https://runtime.example/base/api/config/settings'));
+      await runtimeFetch(new Request('https://runtime.example/other/api/config/settings'));
+
+      expect(calls[0].url).toBe('https://runtime.example/base/api/config/settings');
+      expect(calls[0].headers.get('authorization')).toBe('Bearer runtime-token');
+      expect(calls[1].headers.get('authorization')).toBeNull();
     } finally {
       setRuntimeUrlResolver(previous);
       Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
@@ -352,6 +501,33 @@ describe('runtimeFetch read coalescing', () => {
     }
   });
 
+  test('keeps reads for different directories apart', async () => {
+    const previous = getRuntimeUrlResolver();
+    const seen: string[] = [];
+    try {
+      configureRuntimeUrlResolver({ apiBaseUrl: 'https://api.example' });
+      globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+        const directory = new Headers(init?.headers).get('x-opencode-directory') ?? '';
+        seen.push(directory);
+        await new Promise((r) => setTimeout(r, 20));
+        return new Response(JSON.stringify({ directory }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch;
+
+      const [a, b] = await Promise.all([
+        runtimeFetch('/api/config', { headers: { 'x-opencode-directory': encodeURIComponent('/repo/a') } }),
+        runtimeFetch('/api/config', { headers: { 'x-opencode-directory': encodeURIComponent('/repo/b') } }),
+      ]);
+
+      expect(seen).toHaveLength(2);
+      expect(await a.json()).toEqual({ directory: encodeURIComponent('/repo/a') });
+      expect(await b.json()).toEqual({ directory: encodeURIComponent('/repo/b') });
+    } finally {
+      setRuntimeUrlResolver(previous);
+      globalThis.fetch = originalFetch;
+      clearRuntimeAuthCredentialProvider();
+    }
+  });
+
   test('does not coalesce non-GET, non-allowlisted, or signal-bearing requests', async () => {
     const previous = getRuntimeUrlResolver();
     let calls = 0;
@@ -375,6 +551,15 @@ describe('runtimeFetch read coalescing', () => {
       await Promise.all([
         runtimeFetch('/api/session'),
         runtimeFetch('/api/session'),
+      ]);
+      expect(calls).toBe(2);
+
+      calls = 0;
+      calls = 0;
+      // Settings reads → not coalesced: a reread after a file change must not join the older GET.
+      await Promise.all([
+        runtimeFetch('/api/config/settings?surface=web'),
+        runtimeFetch('/api/config/settings?surface=web'),
       ]);
       expect(calls).toBe(2);
 
@@ -492,5 +677,74 @@ describe('runtimeFetch header sanitization', () => {
       globalThis.fetch = originalFetch;
       clearRuntimeAuthCredentialProvider();
     }
+  });
+});
+
+describe('runtimeFetch addresses isolated spaces', () => {
+  const SPACE = 'a1b2c3d4e5f6';
+  const REPO = `/spaces/${SPACE}/repo`;
+  type Seen = { url: string; directory: string | null; encoding: string | null };
+  let lastHeaders = new Headers();
+  const capture = async (input: string | URL | Request, init?: Parameters<typeof runtimeFetch>[1]): Promise<Seen> => {
+    let seen: Seen = { url: '', directory: null, encoding: null };
+    globalThis.fetch = (async (target: string | URL | Request, requestInit?: RequestInit) => {
+      const request = new Request(target instanceof Request ? target : new URL(target.toString(), 'http://localhost:3000'), requestInit);
+      lastHeaders = request.headers;
+      seen = {
+        url: target instanceof Request ? target.url : target.toString(),
+        directory: request.headers.get('x-opencode-directory'),
+        encoding: request.headers.get('x-opencode-directory-encoding'),
+      };
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+    try {
+      await runtimeFetch(input, init);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    return seen;
+  };
+
+  test('leaves the path of a request that names a space directory as it is: the server reads the directory', async () => {
+    const query = `/api/git/status?directory=${encodeURIComponent(REPO)}`;
+    expect(await capture(query)).toEqual({ url: query, directory: null, encoding: null });
+    expect((await capture('/api/fs/list', { headers: { 'x-opencode-directory': REPO } })).url).toBe('/api/fs/list');
+    expect((await capture('/api/fs/raw', { query: { path: '/x', directory: REPO } })).url)
+      .toBe(`/api/fs/raw?path=%2Fx&directory=${encodeURIComponent(REPO)}`);
+  });
+
+  test('sends the caller directory option of a space as the directory header, and nothing for a host directory', async () => {
+    expect(await capture('/api/terminal/create', { method: 'POST', body: '{}', directory: REPO }))
+      .toEqual({ url: '/api/terminal/create', directory: encodeURIComponent(REPO), encoding: 'uri' });
+    expect(await capture('/api/terminal/create', { method: 'POST', body: '{}', directory: '/home/me/repo' }))
+      .toEqual({ url: '/api/terminal/create', directory: null, encoding: null });
+    // A caller's own headers stay beside it, in any shape.
+    await capture('/api/terminal/create', { method: 'POST', headers: [['Content-Type', 'application/json']], body: '{}', directory: REPO });
+    expect(lastHeaders.get('content-type')).toBe('application/json');
+    expect(lastHeaders.get('x-opencode-directory')).toBe(encodeURIComponent(REPO));
+  });
+
+  test('leaves a directory header the caller set itself, so a request naming two directories reaches the server as it is', async () => {
+    expect(await capture('/api/fs/list', { headers: { 'x-opencode-directory': '/home/me/repo' }, directory: REPO }))
+      .toEqual({ url: '/api/fs/list', directory: '/home/me/repo', encoding: null });
+    const originalWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { location: { origin: 'http://localhost:3000', href: 'http://localhost:3000/index.html' } },
+    });
+    try {
+      // The SDK builds a Request on the page's own origin, with its header URI-encoded.
+      const sdk = new Request('http://localhost:3000/api/session', { headers: { 'x-opencode-directory': encodeURIComponent(REPO) } });
+      expect(await capture(sdk, { directory: `/spaces/${SPACE}/other` }))
+        .toEqual({ url: 'http://localhost:3000/api/session', directory: encodeURIComponent(REPO), encoding: null });
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: originalWindow });
+    }
+  });
+
+  test('never rewrites a path, the older prefixed form included', async () => {
+    const prefixed = `/api/spaces/${SPACE}/session?directory=${encodeURIComponent(REPO)}`;
+    expect((await capture(prefixed)).url).toBe(prefixed);
+    expect((await capture('/health', { directory: REPO })).url).toBe('/health');
   });
 });

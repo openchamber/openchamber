@@ -1,11 +1,13 @@
 import { EditorView } from '@codemirror/view';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
+import { sendToOwnerComposer } from '@/lib/contextWindow/ownerComposer';
 import {
   formatCodeSelectionMarkdown,
   rangeToMarkdown,
   trimSelectionValue,
   wrapMarkdownSelectionForChat,
 } from '@/components/chat/message/selectionMarkdown';
+import { resolveShadowSelectionRange } from '@/components/chat/message/shadowSelection';
 import { useInputStore } from '@/sync/input-store';
 import { useUIStore } from '@/stores/useUIStore';
 import { shortcutRegistry } from '@/lib/shortcuts';
@@ -68,6 +70,23 @@ export const dismissActiveSelectionToolbar = (): boolean => {
   return true;
 };
 
+type TerminalSelectionForChat = (target: EventTarget | null) => (() => void) | null;
+
+const terminalSelectionsForChat = new Set<TerminalSelectionForChat>();
+
+export const registerTerminalSelectionForChat = (readAttachment: TerminalSelectionForChat): (() => void) => {
+  terminalSelectionsForChat.add(readAttachment);
+  return () => { terminalSelectionsForChat.delete(readAttachment); };
+};
+
+export const readTerminalSelectionAttachment: TerminalSelectionForChat = (target) => {
+  for (const readAttachment of terminalSelectionsForChat) {
+    const attach = readAttachment(target);
+    if (attach) return attach;
+  }
+  return null;
+};
+
 const isInsideChatComposer = (node: Node | null): boolean => {
   if (!node) {
     return false;
@@ -93,7 +112,6 @@ const readTextControlSelection = (element: Element): string | null => {
     if (!text) {
       return null;
     }
-    // Collapse so a duplicate menu delivery cannot append the same range twice.
     control.selectionStart = end;
     control.selectionEnd = end;
     return text;
@@ -171,7 +189,7 @@ const captureDomSelection = (): string | null => {
   }
 
   const selection = window.getSelection();
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+  if (!selection || selection.rangeCount === 0) {
     return null;
   }
 
@@ -180,37 +198,31 @@ const captureDomSelection = (): string | null => {
     return null;
   }
 
-  const plainText = trimSelectionValue(selection.toString());
+  const selectionText = selection.toString();
+  const plainText = trimSelectionValue(selectionText);
   if (!plainText) {
     return null;
   }
 
-  const markdown = rangeToMarkdown(range, plainText);
+  const selectionRange = resolveShadowSelectionRange(range, plainText) ?? range;
+  const markdown = rangeToMarkdown(range, selectionText, selectionRange);
   selection.removeAllRanges();
   return wrapMarkdownSelectionForChat(markdown);
 };
 
-/**
- * Capture the current non-composer selection as chat-ready markdown.
- * Returns null when nothing usable is selected.
- */
 export const captureSelectionMarkdownForChat = (): string | null => {
   return captureCodeMirrorSelection()
     ?? captureActiveElementSelection()
     ?? captureDomSelection();
 };
 
-/**
- * Append the current selection to the chat composer.
- * When nothing is selected, focuses the chat input (Cursor-style Ctrl/Cmd+L).
- * Returns true when selected text was appended.
- */
-export const addSelectionToChat = (): boolean => {
+export const addSelectionToChat = (options?: { focusWhenEmpty?: boolean }): boolean => {
   const markdown = captureSelectionMarkdownForChat();
+  if (!markdown && options?.focusWhenEmpty === false) return false;
 
   useUIStore.getState().setSessionSwitcherOpen(false);
 
-  if (markdown) {
+  if (markdown && !sendToOwnerComposer({ kind: 'text', text: markdown })) {
     useInputStore.getState().setPendingInputText(markdown, 'append');
   }
 

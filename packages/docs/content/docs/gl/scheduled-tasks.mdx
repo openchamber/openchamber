@@ -1,0 +1,102 @@
+---
+title: Tarefas programadas
+description: Executa un prompt automaticamente segundo un calendario.
+---
+
+# Tarefas programadas
+
+Unha tarefa programada executa un prompt por ti segundo un calendario: por exemplo, un "resume os cambios de onte" diario ou unha limpeza semanal. Cando se executa, OpenChamber inicia unha sesión nova e envía o prompt pola súa conta. Abre o programador co botón da parte superior da barra lateral de sesións.
+
+## Crear unha tarefa
+
+1. Abre o diálogo de tarefas programadas dende a barra lateral de sesións.
+2. Engade unha tarefa e ponlle un nome.
+3. Escolle cando se executa:
+   - **Diario**: a unha ou máis horas cada día
+   - **Semanal**: nos días da semana e horas que escollas
+   - **Unha vez**: nunha única data e hora
+   - **Cron**: cunha expresión cron calquera
+4. Define o que fai: o prompt que se envía e o provedor, o modelo e o axente que se usan. O prompt pode ser unha orde con barra, como `/review`.
+5. Garda e asegúrate de que a tarefa está activada.
+
+Podes executar calquera tarefa ao momento con **Executar agora** para comprobar que fai o que esperas.
+
+Marca **Executar como obxectivo** para que a execución persiga o seu prompt ata completalo en lugar de parar despois dunha resposta; consulta [Obxectivos de sesión](/gl/session-goals/).
+
+## Executar só cando hai algo que facer
+
+Pon unha orde de shell en **Executar só se** e a tarefa execútaa antes de cada execución. Así, unha tarefa que só ten traballo algúns días non inicia ningunha sesión nos días tranquilos.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+Esta orde imprime unha liña por cada issue aberta coa etiqueta `bug`, e nada cando non hai ningunha. Con ela, a tarefa só se executa mentres existan esas issues, e o seu prompt recibe a lista.
+
+| Resultado da orde | Que pasa |
+|---|---|
+| Código de saída 0 con saída | A tarefa execútase. A saída engádese ao final do prompt. |
+| Sen saída, ou código de saída 1 | A execución omítese. Non se inicia ningunha sesión e a tarefa amosa **Omitido** co motivo. |
+| Calquera outro código de saída, máis de 60 segundos ou unha orde que non pode arrancar | A execución falla e a tarefa amosa o erro. |
+
+`grep` e `jq -e` saen co código 1 cando non atopan nada, así que funcionan como condicións tal como son. Unha orde que non imprime nada cando ten éxito precisa un `echo`, por exemplo `test -f release-notes.md && echo ready`. Unha orde mal escrita ou unha sesión caducada sae con outro código, así que aparece como unha execución fallida.
+
+- A orde execútase no cartafol do proxecto. Nunha tarefa que envía o seu prompt a unha sesión existente, execútase no cartafol desa sesión.
+- Ve o mesmo contorno ca as outras ordes da aplicación: o `PATH` do teu shell de inicio de sesión, as variables de **Axustes → Xeral → Variables de contorno** (consulta [Variables de contorno](/gl/environment/)) e o [contorno do proxecto](/gl/projects/#contorno-do-proxecto).
+- **Executar agora** tamén fai a comprobación, así que amosa o que faría a seguinte execución programada.
+- Cando o prompt é unha orde con barra, a orde de shell só decide se a tarefa se executa. A súa saída non se engade.
+
+## Loops: tarefas programadas como ficheiros markdown
+
+Un **loop** é unha tarefa programada definida como un ficheiro markdown portable que podes engadir ao teu repositorio. Deixa un ficheiro en `.agents/loops/` e abre a lista de Tarefas programadas para sincronizalo, sen reiniciar o servidor:
+
+```markdown
+---
+name: daily-digest
+schedule: "0 9 * * *"
+enabled: true
+model: anthropic/claude-sonnet-4-5
+agent: plan
+timezone: Europe/Kyiv
+---
+Summarize repository changes since yesterday and post the digest.
+```
+
+### Onde viven os ficheiros
+
+- **Ámbito do proxecto**: `.agents/loops/*.md` no directorio do proxecto ou en calquera directorio superior ata a raíz do worktree de git.
+- **Ámbito do usuario**: `~/.agents/loops/*.md` aplícase a cada proxecto que abras.
+
+Se un loop do proxecto e un loop do usuario teñen o mesmo nome, gaña o do proxecto.
+
+### Campos
+
+| Campo | Significado |
+|---|---|
+| `name` | Nome da tarefa (obrigatorio, máximo 80 caracteres). |
+| `schedule` | Expresión cron (obrigatoria): os ficheiros de loop só admiten cron. |
+| `enabled` | Pon `true` para que se execute. Os loops están **desactivados por defecto**, así que facer commit dun ficheiro nunca pon en marcha unha tarefa por si só. Un loop que chegou cun repositorio tamén agarda ata que o actives en Tarefas programadas na túa máquina, e de novo despois dun cambio no seu calendario, modelo ou prompt. Os loops de `~/.agents/loops` execútanse só con `true`. |
+| `model` | `provider/model` (obrigatorio), p. ex. `anthropic/claude-sonnet-4-5`. |
+| `agent` | Axente que se usa (opcional). |
+| `timezone` | Fuso horario IANA (opcional; por defecto, o fuso do servidor). |
+| `check` | Orde de shell para **Executar só se** (opcional). Un loop que chegou cun repositorio só a executa despois de que actives o loop na túa máquina, e un cambio na orde volve precisar a túa aprobación. |
+| corpo | O prompt que se executa (obrigatorio). Pode ser unha orde con barra, como `/review src/`. |
+
+### Como se comportan os loops
+
+- O **ficheiro manda** mentres existe. **Editar** ábreo no editor de ficheiros integrado, o interruptor de activación actualiza o seu frontmatter e eliminar a tarefa elimina o ficheiro markdown tras confirmalo. **Executar agora** segue dispoñible.
+- O estado de execución (última execución, seguinte execución, estado) vive na configuración do proxecto e nunca se escribe no ficheiro markdown.
+- Cambiar o campo `name` renomea a tarefa no sitio. Se un ficheiro de loop non se pode analizar temporalmente (a medio editar, un conflito de merge), a tarefa consérvase coa última definición boa ata que se arranxe o ficheiro.
+- Os calendarios `daily`/`weekly`/`once` e os axustes de obxectivo seguen sendo só da interface; os ficheiros de loop sempre son cron.
+
+## Como se ve o éxito
+
+Despois dunha execución, a tarefa amosa cando se executou por última vez, se tivo éxito e unha ligazón á sesión que creou. Se unha execución falla, o erro tamén aparece alí. Unha execución que **Executar só se** omitiu amosa **Omitido** e o motivo.
+
+## Ten en conta
+
+As tarefas só se disparan mentres o servidor de OpenChamber está en marcha. Se o pechas, as execucións programadas quedan en pausa ata que volva estar activo.
+
+## Relacionado
+
+- [Entrada do chat](/gl/chat-input/): reutiliza unha orde con barra como prompt

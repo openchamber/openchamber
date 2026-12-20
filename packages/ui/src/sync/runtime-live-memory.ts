@@ -1,4 +1,4 @@
-import type { SessionStatus } from "@opencode-ai/sdk/v2/client"
+import type { SessionStatus } from "@/lib/opencode/model"
 
 export const LIVE_STATUS_TTL_MS = 15_000
 
@@ -23,8 +23,6 @@ export function rememberRuntimeLiveStatus(params: {
   if (!params.runtimeKey || !params.directory || !params.sessionId || !params.status) return
   if (params.status.type === "idle") return
 
-  // Evict expired entries on write so keys that are never read again don't
-  // accumulate (reads are lazy and only prune their own key).
   const now = Date.now()
   for (const [key, entry] of liveStatusByRuntime) {
     if (entry.expiresAt <= now) liveStatusByRuntime.delete(key)

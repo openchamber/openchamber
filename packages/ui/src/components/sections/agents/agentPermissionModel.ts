@@ -1,97 +1,175 @@
-import type { PermissionConfig } from '@opencode-ai/sdk/v2';
+import type { PermissionEffect, PermissionRule } from '@/stores/useAgentsStore';
 
-/**
- * Editor model for an agent's OWN `permission` map (the source config), with
- * lossless parse/serialize between the persisted shape and the model.
- * "null" action = key/pattern not set → inherited from global config/defaults.
- */
-export type Action = 'allow' | 'ask' | 'deny';
 
-export const ACTIONS: Action[] = ['allow', 'ask', 'deny'];
+export const EFFECTS: PermissionEffect[] = ['allow', 'ask', 'deny'];
+
+export const BUILTIN_ACTIONS = [
+  'shell',
+  'edit',
+  'read',
+  'glob',
+  'grep',
+  'patch',
+  'webfetch',
+  'websearch',
+  'skill',
+  'subagent',
+  'question',
+  'external_directory',
+] as const;
+
+export const OPENCHAMBER_ACTIONS = ['openchamber', 'openchamber_schedule', 'openchamber_web', 'openchamber_memory', 'openchamber_knowledge', 'openchamber_notify', 'openchamber_usage', 'openchamber_actions', 'openchamber_render', 'openchamber_image', 'openchamber_secret'] as const;
+
+const LEGACY_ACTIONS: ReadonlySet<string> = new Set([
+  'bash',
+  'task',
+  'write',
+  'list',
+  'lsp',
+  'todowrite',
+  'todoread',
+  'multiedit',
+  'doom_loop',
+  'plan_enter',
+  'plan_exit',
+]);
+
+const isLegacyAction = (action: string): boolean => LEGACY_ACTIONS.has(action);
+
+const OPENCODE_DEFAULT_RULES: readonly PermissionRule[] = [
+  { action: '*', resource: '*', effect: 'allow' },
+  { action: 'read', resource: '*.env', effect: 'ask' },
+  { action: 'read', resource: '*.env.*', effect: 'ask' },
+  { action: 'read', resource: '*.env.example', effect: 'allow' },
+];
+
+export interface PatternRule {
+  pattern: string;
+  effect: PermissionEffect;
+}
 
 export interface KeyState {
-  /** Explicit action for the key's `*` pattern; null = not set (inherit). */
-  action: Action | null;
-  /** Non-wildcard pattern rules, in stable order. */
-  patterns: Array<{ pattern: string; action: Action }>;
+  effect: PermissionEffect | null;
+  patterns: PatternRule[];
 }
 
 export interface PermissionModel {
-  /** Explicit agent-level default (the `*` key); null = inherit. */
-  global: Action | null;
+  global: PermissionEffect | null;
   keys: Record<string, KeyState>;
+  source: readonly PermissionRule[];
 }
 
-/** Effective (resolved) rule as returned by /agent. */
-export interface EffectiveRule {
-  permission: string;
-  pattern: string;
-  action: Action;
-}
+export const emptyModel = (): PermissionModel => ({ global: null, keys: {}, source: [] });
 
-export const isAction = (value: unknown): value is Action =>
-  value === 'allow' || value === 'ask' || value === 'deny';
+export const cloneModel = (model: PermissionModel): PermissionModel => ({
+  global: model.global,
+  source: model.source,
+  keys: Object.fromEntries(
+    Object.entries(model.keys).map(([key, state]) => [
+      key,
+      { effect: state.effect, patterns: state.patterns.map((entry) => ({ ...entry })) },
+    ]),
+  ),
+});
 
-export const emptyModel = (): PermissionModel => ({ global: null, keys: {} });
-
-/** Parse the persisted PermissionConfig into the editor model, verbatim. */
-export const parsePermissionConfig = (config: unknown): PermissionModel => {
-  const model = emptyModel();
-  if (config == null) return model;
-  if (typeof config === 'string') {
-    if (isAction(config)) model.global = config;
-    return model;
-  }
-  if (typeof config !== 'object' || Array.isArray(config)) return model;
-
-  for (const [key, value] of Object.entries(config as Record<string, unknown>)) {
-    if (key === '*') {
-      if (isAction(value)) model.global = value;
+export const parseRules = (rules: readonly PermissionRule[]): PermissionModel => {
+  const model: PermissionModel = { global: null, keys: {}, source: rules.map((rule) => ({ ...rule })) };
+  for (const rule of rules) {
+    if (isLegacyAction(rule.action)) continue;
+    if (rule.action === '*') {
+      if (rule.resource === '*') model.global = rule.effect;
       continue;
     }
-    const state: KeyState = { action: null, patterns: [] };
-    if (isAction(value)) {
-      state.action = value;
-    } else if (value && typeof value === 'object' && !Array.isArray(value)) {
-      for (const [pattern, action] of Object.entries(value as Record<string, unknown>)) {
-        if (!isAction(action)) continue;
-        if (pattern === '*') {
-          state.action = action;
-        } else {
-          state.patterns.push({ pattern, action });
-        }
-      }
+    const state = model.keys[rule.action] ?? { effect: null, patterns: [] };
+    if (rule.resource === '*') {
+      state.effect = rule.effect;
     } else {
-      continue;
+      const existing = state.patterns.findIndex((entry) => entry.pattern === rule.resource);
+      if (existing >= 0) state.patterns[existing] = { pattern: rule.resource, effect: rule.effect };
+      else state.patterns.push({ pattern: rule.resource, effect: rule.effect });
     }
-    model.keys[key] = state;
+    model.keys[rule.action] = state;
   }
   return model;
 };
 
-/** Serialize the editor model back to the persisted shape (canonical form). */
-export const serializePermissionModel = (model: PermissionModel): PermissionConfig | null => {
-  const result: Record<string, Action | Record<string, Action>> = {};
-  if (model.global !== null) {
-    result['*'] = model.global;
-  }
-  for (const [key, state] of Object.entries(model.keys)) {
-    const patterns = state.patterns.filter((rule) => rule.pattern.trim().length > 0);
-    if (state.action !== null && patterns.length === 0) {
-      result[key] = state.action;
-    } else if (patterns.length > 0) {
-      const nested: Record<string, Action> = {};
-      if (state.action !== null) nested['*'] = state.action;
-      for (const rule of patterns) nested[rule.pattern] = rule.action;
-      result[key] = nested;
+const isViewRule = (rule: PermissionRule): boolean => rule.action !== '*' || rule.resource === '*';
+
+const ruleKey = (action: string, resource: string): string => `${action}\u0000${resource}`;
+
+const wantedEffects = (model: PermissionModel): Map<string, PermissionEffect> => {
+  const wanted = new Map<string, PermissionEffect>();
+  if (model.global !== null) wanted.set(ruleKey('*', '*'), model.global);
+  for (const [action, state] of Object.entries(model.keys)) {
+    if (state.effect !== null) wanted.set(ruleKey(action, '*'), state.effect);
+    for (const entry of state.patterns) {
+      const pattern = entry.pattern.trim();
+      if (pattern.length === 0) continue;
+      wanted.set(ruleKey(action, pattern), entry.effect);
     }
-    // action === null && no patterns → key omitted entirely (inherit)
   }
-  return Object.keys(result).length > 0 ? (result as PermissionConfig) : null;
+  return wanted;
+};
+
+export const serializeRules = (model: PermissionModel): PermissionRule[] => {
+  const wanted = wantedEffects(model);
+  const emitted = new Set<string>();
+  const rules: PermissionRule[] = [];
+  for (const rule of model.source) {
+    if (isLegacyAction(rule.action)) continue;
+    if (!isViewRule(rule)) {
+      rules.push({ ...rule });
+      continue;
+    }
+    const key = ruleKey(rule.action, rule.resource);
+    const effect = wanted.get(key);
+    if (effect === undefined) continue;
+    rules.push({ action: rule.action, resource: rule.resource, effect });
+    emitted.add(key);
+  }
+
+  const globalKey = ruleKey('*', '*');
+  if (model.global !== null && !emitted.has(globalKey)) {
+    rules.unshift({ action: '*', resource: '*', effect: model.global });
+  }
+
+  for (const [action, state] of Object.entries(model.keys)) {
+    const wildcardKey = ruleKey(action, '*');
+    if (state.effect !== null && !emitted.has(wildcardKey)) {
+      const firstOfTool = rules.findIndex((rule) => rule.action === action);
+      const wildcard = { action, resource: '*', effect: state.effect };
+      if (firstOfTool >= 0) rules.splice(firstOfTool, 0, wildcard);
+      else rules.push(wildcard);
+    }
+    for (const entry of state.patterns) {
+      const pattern = entry.pattern.trim();
+      if (pattern.length === 0) continue;
+      const key = ruleKey(action, pattern);
+      const effect = wanted.get(key);
+      if (effect === undefined || emitted.has(key)) continue;
+      emitted.add(key);
+      rules.push({ action, resource: pattern, effect });
+    }
+  }
+  return rules;
 };
 
 export const modelsEqual = (a: PermissionModel, b: PermissionModel): boolean =>
-  JSON.stringify(serializePermissionModel(a)) === JSON.stringify(serializePermissionModel(b));
+  JSON.stringify(serializeRules(a)) === JSON.stringify(serializeRules(b));
 
-export const cloneModel = (model: PermissionModel): PermissionModel =>
-  JSON.parse(JSON.stringify(model)) as PermissionModel;
+export const effectiveEffect = (
+  action: string,
+  layers: { global: readonly PermissionRule[]; agentGlobal: PermissionEffect | null },
+): PermissionEffect => {
+  const combined: PermissionRule[] = [
+    ...OPENCODE_DEFAULT_RULES,
+    ...layers.global,
+    ...(layers.agentGlobal ? [{ action: '*', resource: '*', effect: layers.agentGlobal }] : []),
+  ];
+  let effect: PermissionEffect = 'ask';
+  for (const rule of combined) {
+    if (rule.resource !== '*') continue;
+    if (rule.action === '*' || rule.action === action) effect = rule.effect;
+  }
+  return effect;
+};

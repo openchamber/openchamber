@@ -164,7 +164,6 @@ describe('notification store', () => {
       time: now,
     });
     const latest = latestSessionErrorFromList(useNotificationStore.getState().list, 's1');
-    expect(latest?.type).toBe('error');
     expect(latest?.error).toEqual({ name: 'ProviderAuthError', message: 'Invalid API key' });
   });
 

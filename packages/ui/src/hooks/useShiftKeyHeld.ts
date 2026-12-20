@@ -1,14 +1,5 @@
 import { useSyncExternalStore } from 'react';
 
-/**
- * Tracks whether the Shift key is currently held, shared across all consumers
- * via a single set of window listeners.
- *
- * Using one module-level listener set (instead of per-component listeners)
- * keeps this cheap even when many rows subscribe, and `useSyncExternalStore`
- * lets unrelated subtrees stay isolated — only components that actually call
- * this hook re-render when the Shift state flips.
- */
 let shiftHeld = false;
 const listeners = new Set<() => void>();
 let initialized = false;
@@ -27,21 +18,10 @@ function setShiftHeld(next: boolean): void {
   emit();
 }
 
-function handleKeyDown(event: KeyboardEvent): void {
-  if (event.key === 'Shift') {
-    setShiftHeld(true);
-  }
+function handleModifierEvent(event: KeyboardEvent | PointerEvent): void {
+  setShiftHeld(event.shiftKey);
 }
 
-function handleKeyUp(event: KeyboardEvent): void {
-  if (event.key === 'Shift') {
-    setShiftHeld(false);
-  }
-}
-
-// The window can lose focus while Shift is held (e.g. alt-tab), and the
-// matching keyup never arrives — reset so the UI doesn't get stuck in the
-// "delete" affordance.
 function handleReset(): void {
   setShiftHeld(false);
 }
@@ -51,8 +31,11 @@ function ensureListeners(): void {
     return;
   }
   initialized = true;
-  window.addEventListener('keydown', handleKeyDown);
-  window.addEventListener('keyup', handleKeyUp);
+  const capture = { capture: true, passive: true };
+  window.addEventListener('keydown', handleModifierEvent, capture);
+  window.addEventListener('keyup', handleModifierEvent, capture);
+  window.addEventListener('pointermove', handleModifierEvent, capture);
+  window.addEventListener('pointerdown', handleModifierEvent, capture);
   window.addEventListener('blur', handleReset);
 }
 

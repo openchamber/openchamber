@@ -1,48 +1,50 @@
 ---
-title: Zdalne instancje
-description: Połącz aplikację na komputerze z OpenChamber na innej maszynie przez SSH.
+title: Maszyny
+description: Połącz komputery i telefony z OpenChamber oraz zarządzaj dostępem i liczbą agentów.
 ---
 
-# Zdalne instancje
+# Maszyny
 
-Aplikacja na komputerze może połączyć się z OpenChamber działającym na innej maszynie przez SSH — serwer służbowy, maszyna w chmurze, homelab — i przenieść jego UI na Twój ekran, jakby był lokalny. Skonfiguruj to w **Settings → Remote Instances**.
+W **Ustawienia → Maszyny** połączysz inny komputer, na którym działa OpenChamber. Gdy pojawi się na liście, możesz [otwierać jego sesje](/pl/sidebar/#sesje-na-innych-maszynach) w bieżącym oknie albo używać OpenChamber na tej maszynie w osobnym oknie.
 
-> Zdalne instancje to funkcja **tylko na komputerze**. W wersji webowej lub w VS Code połącz się ze zdalnym serwerem za pomocą zmiennych środowiskowych z [OpenCode Server](/pl/opencode-server/).
+## Dodawanie przez link do parowania
 
-## Dodaj zdalną instancję
+1. Na komputerze, który chcesz dodać, otwórz **Ustawienia → Maszyny → Kto może korzystać z tego komputera** i wybierz **Używaj tego komputera z telefonu lub innego komputera → Inny komputer**.
+2. Wpisz nazwę komputera, z którego będziesz się łączyć, wybierz **Utwórz link**, a potem **Kopiuj link**.
+3. Na komputerze, z którego się łączysz, otwórz **Ustawienia → Maszyny → Używaj innej maszyny z tego miejsca → Link do parowania**, wklej link i dodaj maszynę.
 
-1. Otwórz **Settings → Remote Instances** i dodaj jedną.
-2. Podaj polecenie SSH, którego normalnie używasz, by dotrzeć do maszyny, oraz przydomek.
-3. Wybierz, jak OpenChamber tam działa:
-   - **managed** — OpenChamber instaluje i uruchamia się sam na zdalnej maszynie
-   - **external** — połącz się z tym, który już działa
-4. Połącz.
+Maszyna pojawi się w sekcji **Maszyny**. Link działa raz i wygasa, jeśli go nie użyjesz. Aby dać dostęp telefonowi, wybierz **Telefon (kod QR)** i [zeskanuj kod QR](/pl/connect-devices/).
 
-OpenChamber przeprowadza przez kolejne kroki — sprawdzenie połączenia, skonfigurowanie zdalnej maszyny, uruchomienie serwera i przekazanie portu — i pokazuje, na jakim etapie się znajduje. Gdy osiągnie stan **ready**, zdalne UI ładuje się lokalnie.
+## Dodawanie przez adres lub SSH
 
-## Poświadczenia
+Otwórz **Ustawienia → Maszyny → Używaj innej maszyny z tego miejsca** i wybierz sposób połączenia:
 
-Sam decydujesz, czy zapisać hasła SSH i UI, czy wpisywać je za każdym razem. Jeśli połączenie zostanie zerwane, OpenChamber zgłasza, który krok zawiódł, byś mógł to naprawić — zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/).
+- **Adres**. Wpisz adres, do którego dociera twój serwer OpenChamber. W przeglądarce wpisz hasło interfejsu maszyny, jeśli je ma. Formularz adresu w aplikacji desktopowej przyjmuje token połączenia i dodatkowe nagłówki żądań. Do komputera po drugiej stronie internetu użyj linku do parowania.
+- **SSH**. W przeglądarce wpisz cel SSH, np. `user@host`, oraz port OpenChamber na tej maszynie. Serwer użyje swoich kluczy lub agenta SSH. Jeśli OpenChamber jeszcze tam nie działa, zaznacz **W razie potrzeby zainstaluj tam OpenChamber**. W aplikacji desktopowej wybierz zapisany host SSH albo wpisz polecenie SSH, którego zwykle używasz. Zobacz [Hosty SSH i proxy](/pl/ssh-hosts-proxying/).
 
-## Linki połączenia
+Jeśli maszyna się nie łączy, zobacz [Dostęp zdalny](/pl/troubleshooting/remote-access/).
 
-Jeśli zdalna maszyna już uruchamia OpenChamber, najprostszym sposobem połączenia aplikacji desktopowej jest link parowania. W UI zdalnego serwera otwórz **Settings → Remote Instances → Połącz z tym serwerem → Dodaj urządzenie**, utwórz link i zaimportuj go na swoim komputerze w **Settings → Remote Instances → Inne serwery OpenChamber → Importuj link**. Pełny opis znajdziesz w [Połącz urządzenie](/pl/connect-devices/).
+## Stan maszyny i działania
 
-Link utworzony z opcją **Wszędzie** zawiera zarówno adres bezpośredni, jak i trasę przez [Private Relay](/pl/private-relay/): aplikacja desktopowa łączy się bezpośrednio, gdy może dotrzeć do serwera (ta sama sieć), a poza domem przełącza się na szyfrowany end-to-end relay. Status obok każdego zapisanego serwera pokazuje, która trasa jest używana.
+Wiersz maszyny pokazuje jej nazwę, stan połączenia, sposób połączenia i wersję OpenChamber. Dla maszyn uwzględnianych w automatycznym wyborze maszyny wiersz pokazuje też wolne miejsca dla agentów. Rozwiń wiersz, żeby zobaczyć jej projekty i [projekty, które aktualizuje na bieżąco](/pl/projects-on-machines/).
 
-Link możesz też utworzyć z terminala na zdalnej maszynie:
+Menu wiersza pozwala otworzyć lub dodać projekt, zmienić nazwę maszyny, włączyć **Agenci mogą używać tej maszyny** albo **Wysyłaj tu pracę, gdy jest miejsce**, zmienić **Agenci jednocześnie**, gdy ta opcja jest włączona, albo ponowić połączenie z maszyną offline. Dostępne działania zależą od połączenia:
 
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
+- **Desktop**. Wybierz **Przełącz to okno na nią**, żeby zmienić całe okno, albo **Otwórz w osobnym oknie**, żeby mieć otwarte oba. **Otwieraj przy starcie** ustawia ją jako połączenie startowe. **Edytuj połączenie** zmienia jego ustawienia. Połączenia SSH mają też **Połącz** lub **Rozłącz**.
+- **Przeglądarka**. Wybierz **Otwórz w nowej karcie**, gdy przeglądarka może bezpośrednio otworzyć adres maszyny.
 
-`connect-url` najpierw uruchamia serwer, jeśli nic nie działa na tym porcie. Dodaj `--api-only` dla serwera headless, `--lan` aby nasłuchiwać w LAN przy starcie, `--ui-password` aby chronić dostęp z przeglądarki oraz `--name` aby nazwać zapisane połączenie. Dodaj `--relay`, aby link działał także poza siecią lokalną: urządzenie preferuje połączenie bezpośrednie, gdy serwer jest osiągalny, a w przeciwnym razie przełącza się na [Private Relay](/pl/private-relay/) — instancja sama uruchomi relay.
+**Agenci mogą używać tej maszyny** jest wyłączona dla maszyny, którą dodajesz. Dopóki jest wyłączona, agenci na tym komputerze nie mogą tam rozpoczynać sesji ani uruchamiać agentów przepływów pracy i nie wiedzą, że maszyna istnieje. Sam nadal możesz ją otwierać i używać, a twój własny wybór **Najmniej zajęta maszyna** wciąż może ją wybrać. Maszyny dodane, zanim ta opcja powstała, mają ją włączoną.
 
-Wygenerowany link zawiera jednorazowy sekret parowania. Po zaimportowaniu urządzenie ma własny token klienta — osobny od hasła UI w przeglądarce — który przetrwa restarty serwera, dopóki nie unieważnisz go na serwerze, który go wydał.
+**Usuń** zdejmuje maszynę z listy, a jej sesje i pliki zostają na niej. Jeśli nie udało się odebrać dostępu, bo maszyna była offline, postępuj zgodnie z komunikatem w wierszu albo odbierz dostęp na drugiej maszynie.
 
-## Powiązane
+## Ten komputer
 
-- [Połącz urządzenie](/pl/connect-devices/) — linki parowania, kody QR i zarządzanie urządzeniami
-- [Private Relay](/pl/private-relay/) — jak działają połączenia „Wszędzie"
-- [OpenCode Server](/pl/opencode-server/) — połącz się ze zdalnym serwerem w wersji webowej lub VS Code
-- [Dostęp zdalny](/pl/troubleshooting/remote-access/) — gdy połączenie nie chce się nawiązać
+- **Wysyłaj tu pracę, gdy jest miejsce** pozwala [automatycznemu wyborowi maszyny](/pl/agent-control-tool/#rozpoczynanie-sesji-na-innej-maszynie) wybierać ten komputer.
+- **Agenci jednocześnie** pojawia się, gdy ta opcja jest włączona. Automatyczny wybór maszyny i agenci przepływów pracy przestają wysyłać tu pracę, gdy działa tyle sesji.
+- **Gdzie inne maszyny klonują projekty** ustawia, dokąd ten komputer klonuje projekty z innych maszyn.
+
+## Kto może korzystać z tego komputera
+
+**Kto może korzystać z tego komputera** pokazuje połączenia, którym ten komputer dał dostęp, jak każde go uzyskało i kiedy. **Unieważnij** przy wpisie kończy jego dostęp. Aby połączyć się ponownie po unieważnieniu, utwórz na tym komputerze nowy link do parowania.
+
+Komputer, który używa tego jako maszyny, ma też **Zezwalaj na narzędzia agentów i workflowy z …**. Wyłącz tę opcję, aby narzędzia agentów i workflowy OpenChamber na tamtym komputerze nie używały tego. Osoba, która z niego korzysta, nadal może otwierać tu sesje i z nich korzystać. Sesje i zaplanowane zadania, które agenci już uruchomili, działają, dopóki ich nie zatrzymasz. Programy na tamtym komputerze nadal mogą działać w imieniu tej osoby; aby odciąć wszystko, unieważnij dostęp.

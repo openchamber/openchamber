@@ -106,6 +106,18 @@ const recordToast = (
   return recorded?.id ?? null
 }
 
+const DEFAULT_TOAST_DURATION_MS = 4000
+
+const withCountdown = (data: ExternalToast): ExternalToast => {
+  const duration = data?.duration ?? DEFAULT_TOAST_DURATION_MS
+  if (!Number.isFinite(duration)) return { ...data }
+  return {
+    ...data,
+    className: [data?.className, "oc-toast-timed"].filter(Boolean).join(" "),
+    style: Object.assign({}, data?.style, { "--oc-toast-duration": `${duration}ms` }),
+  }
+}
+
 const showRecordedToast = (
   severity: NotificationSeverity,
   show: (message: string | ReactNode, data?: ExternalToast) => string | number,
@@ -130,10 +142,20 @@ const showRecordedToast = (
     },
   }
   if (notificationId) toastData.id = notificationId
-  return show(message, toastData)
+  return show(message, withCountdown(toastData))
 }
 
-export const toast = {
+type ToastWithAction = (message: string | ReactNode, data?: OpenChamberToastOptions) => string | number
+
+type AppToast = Omit<typeof sonnerToast, 'success' | 'info' | 'error' | 'warning' | 'message'> & {
+  success: ToastWithAction
+  info: ToastWithAction
+  error: ToastWithAction
+  warning: ToastWithAction
+  message: ToastWithAction
+}
+
+export const toast: AppToast = {
   ...sonnerToast,
   success: (message: string | ReactNode, data?: OpenChamberToastOptions) => showRecordedToast(
     'success',

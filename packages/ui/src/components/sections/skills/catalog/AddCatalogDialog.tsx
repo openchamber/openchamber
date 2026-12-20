@@ -1,6 +1,5 @@
 import React from 'react';
 import { toast } from '@/components/ui';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 
 import {
   Dialog,
@@ -21,13 +20,19 @@ import {
 import { Icon } from "@/components/icon/Icon";
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 
-import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { updateDesktopSettings } from '@/lib/persistence';
-import type { DesktopSettings, SkillCatalogConfig } from '@/lib/desktop';
-import { useSkillsCatalogStore } from '@/stores/useSkillsCatalogStore';
+import { readCatalogSettings, readRemoteCatalogIdentities, writeCatalogSettings } from './catalogSettings';
+import { SettingsDirectoryContext } from '@/hooks/useSettingsDirectory';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import type { SkillCatalogConfig } from '@/lib/desktop';
+import { useCatalogStore as useSkillsCatalogStore } from './settingsCatalogStore';
 import { useGitIdentitiesStore } from '@/stores/useGitIdentitiesStore';
+import { useUIStore } from '@/stores/useUIStore';
 import { useI18n } from '@/lib/i18n';
+import { identityTransport, type GitIdentityProfile } from '@/lib/api/git-identity';
+import { GLOBAL_IDENTITY_ID } from '@/lib/source-control/identity';
+import { useSourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
+import { ProviderIcon } from '@/components/sourceControl/ProviderIcon';
 
 const generateCatalogId = () => `custom:${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
@@ -52,99 +57,113 @@ const guessLabelFromSource = (value: string) => {
   return trimmed;
 };
 
-type IdentityOption = { id: string; name: string };
-
-const loadSettings = async (): Promise<DesktopSettings | null> => {
-  try {
-    const runtimeSettings = getRegisteredRuntimeAPIs()?.settings;
-    if (runtimeSettings) {
-      const result = await runtimeSettings.load();
-      return (result?.settings || {}) as DesktopSettings;
-    }
-
-    const response = await runtimeFetch('/api/config/settings', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    return (await response.json().catch(() => null)) as DesktopSettings | null;
-  } catch {
-    return null;
-  }
-};
+const signsInOnItsOwn = (profile: GitIdentityProfile): boolean => (
+  (profile.transport === 'account' && Boolean(profile.account))
+  || (profile.transport === 'ssh' && Boolean(profile.sshCredentialId))
+);
 
 interface AddCatalogDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  catalogId?: string | null;
 }
 
-export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpenChange }) => {
+export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpenChange, catalogId = null }) => {
   const { t } = useI18n();
+  const descriptorOf = useSourceControlDescriptorOf();
+  const directory = React.useContext(SettingsDirectoryContext);
+  const remote = nodeIdOfLocation(directory);
   const scanRepo = useSkillsCatalogStore((s) => s.scanRepo);
   const loadCatalog = useSkillsCatalogStore((s) => s.loadCatalog);
   const loadSource = useSkillsCatalogStore((s) => s.loadSource);
   const setSelectedSource = useSkillsCatalogStore((s) => s.setSelectedSource);
   const isScanning = useSkillsCatalogStore((s) => s.isScanning);
-  const defaultGitIdentityId = useGitIdentitiesStore((s) => s.defaultGitIdentityId);
-  const loadDefaultGitIdentityId = useGitIdentitiesStore((s) => s.loadDefaultGitIdentityId);
+  const gitIdentityProfiles = useGitIdentitiesStore((s) => s.profiles);
+  const [remoteIdentities, setRemoteIdentities] = React.useState<Awaited<ReturnType<typeof readRemoteCatalogIdentities>>>([]);
+  const loadGitIdentityProfiles = useGitIdentitiesStore((s) => s.loadProfiles);
 
   const [label, setLabel] = React.useState('');
   const [source, setSource] = React.useState('');
   const [subpath, setSubpath] = React.useState('');
 
-  const [existingCatalogs, setExistingCatalogs] = React.useState<SkillCatalogConfig[]>([]);
+  const [existingCatalogs, setExistingCatalogs] = React.useState<SkillCatalogConfig[] | null>(null);
 
   const [scanCount, setScanCount] = React.useState<number | null>(null);
   const [scanOk, setScanOk] = React.useState(false);
 
-  const [identityOptions, setIdentityOptions] = React.useState<IdentityOption[]>([]);
   const [gitIdentityId, setGitIdentityId] = React.useState<string | null>(null);
   const scanRequestIdRef = React.useRef(0);
+  const identityLoadRequestIdRef = React.useRef(0);
 
-  const invalidateScan = React.useCallback((options?: { clearIdentity?: boolean }) => {
+  const invalidateScan = React.useCallback(() => {
     scanRequestIdRef.current += 1;
     setScanOk(false);
     setScanCount(null);
-    if (options?.clearIdentity) {
-      setIdentityOptions([]);
-      setGitIdentityId(null);
-    }
   }, []);
 
   React.useEffect(() => {
     if (!open) return;
 
+    const identityLoadRequestId = ++identityLoadRequestIdRef.current;
     scanRequestIdRef.current += 1;
     setLabel('');
     setSource('');
     setSubpath('');
     setScanCount(null);
     setScanOk(false);
-    setIdentityOptions([]);
     setGitIdentityId(null);
-    void loadDefaultGitIdentityId();
+    if (!remote) void loadGitIdentityProfiles();
+    else if (directory) {
+      setRemoteIdentities([]);
+      void readRemoteCatalogIdentities(directory).then((identities) => {
+        if (identityLoadRequestIdRef.current === identityLoadRequestId) setRemoteIdentities(identities);
+      }).catch(() => {
+        if (identityLoadRequestIdRef.current === identityLoadRequestId) toast.error(t('common.unavailable'));
+      });
+    }
 
+    setExistingCatalogs(null);
     void (async () => {
-      const settings = await loadSettings();
-      const catalogs = Array.isArray(settings?.skillCatalogs) ? settings?.skillCatalogs : [];
-      setExistingCatalogs(catalogs || []);
+      const settings = await readCatalogSettings(directory);
+      if (identityLoadRequestIdRef.current !== identityLoadRequestId) return;
+      const catalogs = settings ? settings.skillCatalogs ?? [] : null;
+      setExistingCatalogs(catalogs);
+      if (!catalogs || !catalogId) return;
+
+      const catalog = catalogs.find((entry) => entry.id === catalogId);
+      if (!catalog) return;
+      setLabel(catalog.label);
+      setSource(catalog.source);
+      setSubpath(catalog.subpath ?? '');
+      setGitIdentityId(catalog.gitIdentityId ?? null);
+      setScanOk(false);
     })();
-  }, [open, loadDefaultGitIdentityId]);
+    return () => {
+      identityLoadRequestIdRef.current += 1;
+      scanRequestIdRef.current += 1;
+    };
+  }, [open, catalogId, loadGitIdentityProfiles, directory, remote, t]);
+
+  const availableIdentities = React.useMemo(
+    () => remote ? remoteIdentities : gitIdentityProfiles.filter(signsInOnItsOwn),
+    [gitIdentityProfiles, remote, remoteIdentities],
+  );
+  const selectedIdentityValue = !gitIdentityId
+    || gitIdentityId === GLOBAL_IDENTITY_ID
+    || (!remote && gitIdentityProfiles.some((profile) => profile.id === gitIdentityId && identityTransport(profile) === 'system'))
+    ? 'none'
+    : gitIdentityId;
+  const selectedIdentity = (remote ? remoteIdentities : gitIdentityProfiles).find((identity) => identity.id === selectedIdentityValue);
+  const showIdentityPicker = (availableIdentities.length > 0 || selectedIdentityValue !== 'none') && !isVSCodeRuntime();
 
   const isDuplicate = React.useMemo(() => {
     const normalizedSource = source.trim();
-    const normalizedSubpath = subpath.trim();
 
-    return existingCatalogs.some((c) => {
-      const s = (c.source || '').trim();
-      const sp = (c.subpath || '').trim();
-      return s === normalizedSource && sp === normalizedSubpath;
+    return (existingCatalogs ?? []).some((c) => {
+      if (c.id === catalogId) return false;
+      return c.source.trim() === normalizedSource && (c.subpath ?? '') === subpath;
     });
-  }, [existingCatalogs, source, subpath]);
+  }, [catalogId, existingCatalogs, source, subpath]);
 
   const handleScan = async () => {
     const trimmedSource = source.trim();
@@ -164,7 +183,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
 
     const result = await scanRepo({
       source: trimmedSource,
-      subpath: subpath.trim() || undefined,
+      subpath: subpath || undefined,
       gitIdentityId: gitIdentityId || undefined,
     });
 
@@ -179,16 +198,17 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
           return;
         }
 
-        const ids = (result.error.identities || []) as IdentityOption[];
-        setIdentityOptions(ids);
-        if (!gitIdentityId && ids.length > 0) {
-          const preferred =
-            defaultGitIdentityId &&
-            defaultGitIdentityId !== 'global' &&
-            ids.some((i) => i.id === defaultGitIdentityId)
-              ? defaultGitIdentityId
-              : ids[0].id;
-          setGitIdentityId(preferred);
+        if (!showIdentityPicker) {
+          toast.error(t('settings.skills.catalog.add.toast.privateRepoNoIdentity'), {
+            action: remote ? undefined : {
+              label: t('settings.skills.catalog.add.toast.setUpIdentity'),
+              onClick: () => {
+                onOpenChange(false);
+                useUIStore.getState().openSettingsAt('git', 'git.identities');
+              },
+            },
+          });
+          return;
         }
         toast.error(t('settings.skills.catalog.add.toast.authenticationRequiredScan'));
         return;
@@ -206,7 +226,6 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
       return;
     }
 
-    setIdentityOptions([]);
     setScanOk(true);
     toast.success(t('settings.skills.catalog.shared.toast.foundSkills', { count }));
   };
@@ -214,7 +233,6 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
   const handleAdd = async () => {
     const trimmedLabel = label.trim();
     const trimmedSource = source.trim();
-    const trimmedSubpath = subpath.trim();
 
     if (!trimmedLabel) {
       toast.error(t('settings.skills.catalog.add.toast.catalogNameRequired'));
@@ -226,7 +244,10 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
       return;
     }
 
-    if (!scanOk) {
+    const original = existingCatalogs?.find((catalog) => catalog.id === catalogId);
+    const sourceChanged = !catalogId || !original || original.source !== trimmedSource
+      || (original.subpath ?? '') !== subpath || (original.gitIdentityId ?? null) !== gitIdentityId;
+    if (sourceChanged && !scanOk) {
       toast.error(t('settings.skills.catalog.add.toast.scanBeforeAdd'));
       return;
     }
@@ -237,21 +258,32 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
     }
 
     const next: SkillCatalogConfig = {
-      id: generateCatalogId(),
+      id: catalogId ?? generateCatalogId(),
       label: trimmedLabel,
       source: trimmedSource,
-      ...(trimmedSubpath ? { subpath: trimmedSubpath } : {}),
-      ...(gitIdentityId ? { gitIdentityId } : {}),
     };
+    if (subpath) next.subpath = subpath;
+    if (gitIdentityId) next.gitIdentityId = gitIdentityId;
 
-    const updated = [...existingCatalogs, next];
+    if (existingCatalogs === null) {
+      toast.error(t('settings.skills.catalog.add.toast.saveFailed'));
+      return;
+    }
+    if (catalogId && !original) {
+      toast.error(t('settings.skills.catalog.add.toast.saveFailed'));
+      return;
+    }
+    const updated = catalogId
+      ? existingCatalogs.map((catalog) => catalog.id === catalogId ? next : catalog)
+      : [...existingCatalogs, next];
 
     try {
-      await updateDesktopSettings({ skillCatalogs: updated });
+      const saved = await writeCatalogSettings(updated, directory);
+      if (!saved.ok) {
+        throw new Error(t('settings.skills.catalog.add.toast.saveFailed'));
+      }
       setExistingCatalogs(updated);
-      toast.success(t('settings.skills.catalog.add.toast.catalogAdded'));
-      await loadCatalog({ refresh: true });
-      await loadSource(next.id, { refresh: true });
+      if (await loadCatalog({ refresh: true })) await loadSource(next.id, { refresh: true });
       setSelectedSource(next.id);
       onOpenChange(false);
     } catch (error) {
@@ -263,7 +295,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>{t('settings.skills.catalog.add.title')}</DialogTitle>
+          <DialogTitle>{catalogId ? t('settings.skills.catalog.edit.title') : t('settings.skills.catalog.add.title')}</DialogTitle>
           <DialogDescription>
             {t('settings.skills.catalog.add.descriptionPrefix')}
             {' '}
@@ -287,7 +319,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
               value={source}
               onChange={(e) => {
                 setSource(e.target.value);
-                invalidateScan({ clearIdentity: true });
+                invalidateScan();
               }}
               placeholder={t('settings.skills.catalog.shared.field.repositoryPlaceholder')}
             />
@@ -299,33 +331,56 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
               value={subpath}
               onChange={(e) => {
                 setSubpath(e.target.value);
-                invalidateScan({ clearIdentity: true });
+                invalidateScan();
               }}
               placeholder={t('settings.skills.catalog.shared.field.subpathPlaceholder')}
             />
           </div>
 
-          {identityOptions.length > 0 && !isVSCodeRuntime() ? (
+          {showIdentityPicker ? (
             <div className="space-y-2">
-              <div className="flex items-center">
-                <span className="typography-ui-label text-[var(--status-warning)]">{t('settings.skills.catalog.shared.auth.title')}</span>
-                <span className="typography-meta text-muted-foreground ml-2">{t('settings.skills.catalog.shared.auth.description')}</span>
-                <SettingsInfoHint className="ml-1">{t('settings.skills.catalog.shared.auth.footerHint')}</SettingsInfoHint>
+              <div className="flex items-center gap-1">
+                <span className="typography-ui-label text-foreground">{t('settings.skills.catalog.shared.auth.description')}</span>
+                <SettingsInfoHint>{t('settings.skills.catalog.shared.auth.identitiesHint')}</SettingsInfoHint>
               </div>
               <Select
-                value={gitIdentityId || ''}
+                value={selectedIdentityValue}
                 onValueChange={(v) => {
-                  setGitIdentityId(v);
+                  setGitIdentityId(v === 'none' ? null : v);
                   invalidateScan();
                 }}
               >
-                <SelectTrigger className="w-fit">
-                  <span>{identityOptions.find((i) => i.id === gitIdentityId)?.name || t('settings.skills.catalog.shared.auth.chooseIdentity')}</span>
+                <SelectTrigger className="w-fit" aria-label={t('settings.skills.catalog.shared.auth.description')}>
+                  <span>
+                    {selectedIdentityValue === 'none'
+                      ? t('settings.skills.catalog.shared.auth.default')
+                      : selectedIdentity?.name ?? selectedIdentityValue}
+                  </span>
                 </SelectTrigger>
-                <SelectContent align="start">
-                  {identityOptions.map((id) => (
-                    <SelectItem key={id.id} value={id.id}>
-                      {id.name}
+                <SelectContent align="start" className="max-w-80" portalToBody>
+                  <SelectItem value="none">
+                    <Icon name="terminal-box" className="size-4" />
+                    <span className="flex min-w-0 flex-col">
+                      <span className="typography-ui-label text-foreground">{t('settings.skills.catalog.shared.auth.default')}</span>
+                      <span className="typography-meta text-muted-foreground whitespace-normal">{t('settings.skills.catalog.shared.auth.defaultHint')}</span>
+                    </span>
+                  </SelectItem>
+                  {selectedIdentityValue !== 'none' && !availableIdentities.some((identity) => identity.id === selectedIdentityValue) && (
+                    <SelectItem value={selectedIdentityValue} disabled>{selectedIdentity?.name ?? selectedIdentityValue}</SelectItem>
+                  )}
+                  {availableIdentities.map((identity) => (
+                    <SelectItem key={identity.id} value={identity.id}>
+                      {identity.transport === 'ssh'
+                        ? <Icon name="key" className="size-4" />
+                        : <ProviderIcon descriptor={descriptorOf('account' in identity ? identity.account?.provider : undefined)} className="size-4" />}
+                      <span className="flex min-w-0 flex-col">
+                        <span className="typography-ui-label text-foreground">{identity.name}</span>
+                        <span className="typography-meta text-muted-foreground">
+                          {identity.transport === 'ssh'
+                            ? t('settings.skills.catalog.shared.auth.sshHint')
+                            : t('settings.skills.catalog.shared.auth.accountHint')}
+                        </span>
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -363,9 +418,14 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
           <Button
             size="sm"
             onClick={() => void handleAdd()}
-            disabled={!scanOk || isDuplicate || !label.trim() || !source.trim()}
+            disabled={isDuplicate || existingCatalogs === null || !label.trim() || !source.trim() || (
+              (!catalogId || !existingCatalogs.some((catalog) => catalog.id === catalogId
+                && catalog.source === source.trim()
+                && (catalog.subpath ?? '') === subpath
+                && (catalog.gitIdentityId ?? null) === gitIdentityId)) && !scanOk
+            )}
           >
-            {t('settings.skills.catalog.add.actions.addCatalog')}
+            {catalogId ? t('settings.skills.catalog.edit.actions.save') : t('settings.skills.catalog.add.actions.addCatalog')}
           </Button>
         </DialogFooter>
       </DialogContent>

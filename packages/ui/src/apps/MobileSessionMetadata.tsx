@@ -4,16 +4,20 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { preloadProviderLogos } from '@/hooks/useProviderLogo';
 import { useTabletLayout } from '@/lib/device';
+import { GuestMachine } from '@/lib/guests/GuestMachine';
 import { useI18n } from '@/lib/i18n';
-import { clampPercent, resolveUsageTone } from '@/lib/quota';
+import { clampPercent, isExtensionQuotaProviderId, resolveUsageTone } from '@/lib/quota';
 import { UsageProviderCards } from '@/components/usage/UsageProviderCards';
 import { useUsageProviderGroups, type UsageProviderGroup } from '@/components/usage/usageGroups';
 import { cn } from '@/lib/utils';
+import { findLatestContextFill } from '@/stores/utils/tokenUtils';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useQuotaAutoRefresh, useQuotaStore } from '@/stores/useQuotaStore';
+import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaScope, useQuotaStore } from '@/stores/useQuotaStore';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useUIStore, type TimeFormatPreference } from '@/stores/useUIStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionMessages } from '@/sync/sync-context';
+import { MOBILE_HEADER_BUTTON_CLASS } from '@/components/ui/mobileHeader';
 
 const TABLET_METADATA_POPOVER_WIDTH = 380;
 
@@ -23,25 +27,23 @@ const getNumericLimit = (limit: unknown, key: 'context' | 'output'): number | un
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 };
 
-const getTokenCount = (value: unknown): number => (
-  typeof value === 'number' && Number.isFinite(value) ? value : 0
-);
-
 const formatTokens = (value: number): string => {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
   return String(value);
 };
 
-type ContextDisplay = {
-  percentage: number;
-  tokens: string;
-  colorClass: string;
-} | null;
+type ContextDisplay =
+  | { state: 'measured'; percentage: number; tokens: string; colorClass: string }
+  | { state: 'compacted'; tokens: string }
+  | { state: 'pending' }
+  | null;
 
-const ContextProgressIcon: React.FC<{ percentage: number }> = ({ percentage }) => {
-  const progressPct = clampPercent(percentage) ?? 0;
-  const tone = resolveUsageTone(percentage);
+const UNKNOWN_VALUE = '\u2014';
+
+const ContextProgressIcon: React.FC<{ percentage: number | null }> = ({ percentage }) => {
+  const progressPct = clampPercent(percentage ?? 0) ?? 0;
+  const tone = resolveUsageTone(percentage ?? 0);
   const progressColor = tone === 'critical'
     ? 'var(--status-error)'
     : tone === 'warn'
@@ -57,7 +59,7 @@ const ContextProgressIcon: React.FC<{ percentage: number }> = ({ percentage }) =
       viewBox={`0 0 ${size} ${size}`}
       className="size-[18px] -rotate-90"
       role="progressbar"
-      aria-valuenow={Math.round(progressPct)}
+      aria-valuenow={percentage === null ? undefined : Math.round(progressPct)}
       aria-valuemin={0}
       aria-valuemax={100}
     >
@@ -69,18 +71,20 @@ const ContextProgressIcon: React.FC<{ percentage: number }> = ({ percentage }) =
         stroke="var(--interactive-border)"
         strokeWidth={stroke}
       />
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={radius}
-        fill="none"
-        stroke={progressColor}
-        strokeWidth={stroke}
-        strokeLinecap="round"
-        strokeDasharray={circumference}
-        strokeDashoffset={circumference * (1 - progressPct / 100)}
-        className="transition-[stroke-dashoffset,stroke] duration-300"
-      />
+      {percentage === null ? null : (
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          stroke={progressColor}
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - progressPct / 100)}
+          className="transition-[stroke-dashoffset,stroke] duration-300"
+        />
+      )}
     </svg>
   );
 };
@@ -96,7 +100,7 @@ const MetadataRow: React.FC<{
       {iconNode ?? (icon ? <Icon name={icon} className="size-[18px]" /> : null)}
     </span>
     <span className="shrink-0 typography-ui-label text-muted-foreground">{label}</span>
-    <span className="min-w-0 flex-1 truncate text-right typography-ui-label font-medium text-foreground">
+    <span className="min-w-0 flex-1 truncate text-end typography-ui-label font-medium text-foreground">
       {children}
     </span>
   </div>
@@ -110,22 +114,17 @@ const SessionMetadataOverlay: React.FC<{
   usageGroups: UsageProviderGroup[];
   usageDisplayMode: 'usage' | 'remaining';
   isUsageLoading: boolean;
+  isUsageStale: boolean;
   timeFormatPreference: TimeFormatPreference;
-}> = ({ open, onClose, anchorRef, contextDisplay, usageGroups, usageDisplayMode, isUsageLoading, timeFormatPreference }) => {
+}> = ({ open, onClose, anchorRef, contextDisplay, usageGroups, usageDisplayMode, isUsageLoading, isUsageStale, timeFormatPreference }) => {
   const { t } = useI18n();
   const panelRef = React.useRef<HTMLDivElement>(null);
   const [shouldRender, setShouldRender] = React.useState(open);
   const [isExiting, setIsExiting] = React.useState(false);
-  // Tablet: a phone-width sheet stretched across the whole chat column looks
-  // broken — render a popover anchored to the metadata button instead.
   const { enabled: isTabletLayout } = useTabletLayout();
   const wrapperRef = React.useRef<HTMLDivElement>(null);
   const [anchorLeft, setIpadAnchorLeft] = React.useState<number | null>(null);
 
-  // The shell has transformed ancestors, so the fixed wrapper's containing
-  // block is the chat column, NOT the viewport. Anchor the popover in the
-  // wrapper's own coordinate space — viewport-based lefts would double-count
-  // the sidebar offset.
   React.useLayoutEffect(() => {
     if (!open || !isTabletLayout || !shouldRender) return;
     const compute = () => {
@@ -143,8 +142,6 @@ const SessionMetadataOverlay: React.FC<{
       setIpadAnchorLeft(left);
     };
     compute();
-    // Re-anchor if the chat column shifts while the popover is open (sidebar
-    // toggle/resize, orientation change) — the header buttons move with it.
     const wrapper = wrapperRef.current;
     if (typeof ResizeObserver === 'undefined' || !wrapper) return;
     const observer = new ResizeObserver(compute);
@@ -209,7 +206,7 @@ const SessionMetadataOverlay: React.FC<{
         role="dialog"
         aria-label={t('mobile.header.openMetadataAria')}
         className={cn(
-          'overflow-y-auto overscroll-contain rounded-[20px] border border-border/70 bg-[var(--surface-elevated)] p-2 shadow-[0_12px_32px_rgb(0_0_0_/_0.2)] will-change-transform',
+          'oc-surface-elevated overflow-y-auto overscroll-contain rounded-[calc(20px*var(--oc-corners,1))] border border-edge bg-surface-elevated p-2 shadow-[0_4px_12px_rgb(0_0_0_/_0.08)] will-change-transform',
           isPopover ? 'absolute origin-top-left' : 'mx-3 mt-2',
           isExiting ? 'pointer-events-none' : 'pointer-events-auto',
         )}
@@ -228,19 +225,30 @@ const SessionMetadataOverlay: React.FC<{
         <div className="space-y-1">
           {contextDisplay ? (
             <MetadataRow
-              iconNode={<ContextProgressIcon percentage={contextDisplay.percentage} />}
+              iconNode={<ContextProgressIcon percentage={contextDisplay.state === 'measured' ? contextDisplay.percentage : null} />}
               label={t('mobile.header.metadata.context')}
             >
-              <span className="inline-flex items-baseline gap-1.5 tabular-nums">
-                <span className={cn('font-semibold', contextDisplay.colorClass)}>{contextDisplay.percentage.toFixed(1)}%</span>
-                <span className="text-muted-foreground">{contextDisplay.tokens}</span>
-              </span>
+              {contextDisplay.state === 'pending' ? null : (
+                <span className="inline-flex items-baseline gap-1.5 tabular-nums">
+                  {contextDisplay.state === 'measured'
+                    ? <span className={cn('font-semibold', contextDisplay.colorClass)}>{contextDisplay.percentage.toFixed(1)}%</span>
+                    : null}
+                  <span className="text-muted-foreground">{contextDisplay.tokens}</span>
+                </span>
+              )}
             </MetadataRow>
+          ) : null}
+          {contextDisplay?.state === 'compacted' ? (
+            <p className="px-2.5 pb-1 typography-meta text-muted-foreground">{t('contextUsage.compacted.description')}</p>
+          ) : null}
+          {contextDisplay?.state === 'pending' ? (
+            <p className="px-2.5 pb-1 typography-meta text-muted-foreground">{t('mobile.header.metadata.contextPending')}</p>
           ) : null}
           <MobileUsageLimits
             groups={usageGroups}
             displayMode={usageDisplayMode}
             isLoading={isUsageLoading}
+            stale={isUsageStale}
             timeFormatPreference={timeFormatPreference}
           />
         </div>
@@ -263,13 +271,12 @@ const MobileUsageLimits: React.FC<{
   groups: UsageProviderGroup[];
   displayMode: 'usage' | 'remaining';
   isLoading: boolean;
+  stale: boolean;
   timeFormatPreference: TimeFormatPreference;
-}> = ({ groups, displayMode, isLoading, timeFormatPreference }) => {
+}> = ({ groups, displayMode, isLoading, stale, timeFormatPreference }) => {
   const { t } = useI18n();
   const modeLabel = displayMode === 'remaining' ? t('header.services.remaining') : t('header.services.used');
 
-  // First open often races the quota fetch (~2s) — show an explicit loading
-  // row instead of collapsing to an empty overlay.
   if (groups.length === 0) {
     if (!isLoading) return null;
     return (
@@ -291,7 +298,7 @@ const MobileUsageLimits: React.FC<{
         </span>
         <span className="inline-flex min-w-0 flex-1 items-center justify-end gap-1.5 typography-ui-label text-muted-foreground">
           {isLoading ? <Icon name="refresh" className="size-3.5 animate-spin" /> : null}
-          <span className="truncate">{modeLabel}</span>
+          <span className="truncate">{stale ? t('header.services.lastKnown') : modeLabel}</span>
         </span>
       </div>
 
@@ -331,45 +338,27 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
       [currentSessionId],
     ),
   );
-  const quotaResults = useQuotaStore((state) => state.results);
-  const loadQuotaSettings = useQuotaStore((state) => state.loadSettings);
-  const fetchAllQuotas = useQuotaStore((state) => state.fetchAllQuotas);
-  const isQuotaLoading = useQuotaStore((state) => state.isLoading);
+  const quotaMachine = nodeIdOfLocation(effectiveDirectory);
+  const isQuotaLoading = useQuotaScope(quotaMachine, (scope) => scope.isLoading);
+  const isQuotaStale = useQuotaScope(quotaMachine, (scope) => scope.unavailable !== null);
   const quotaDisplayMode = useQuotaStore((state) => state.displayMode);
-  const dropdownProviderIds = useQuotaStore((state) => state.dropdownProviderIds);
+  const dropdownProviderIds = useQuotaDropdownProviderIds(quotaMachine);
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
 
-  useQuotaAutoRefresh();
+  useQuotaAutoRefresh(open, false, quotaMachine);
+
 
   React.useEffect(() => {
-    void loadQuotaSettings();
-  }, [loadQuotaSettings]);
-
-  React.useEffect(() => {
-    preloadProviderLogos(dropdownProviderIds);
+    preloadProviderLogos(dropdownProviderIds.filter((id) => !isExtensionQuotaProviderId(id)));
   }, [dropdownProviderIds]);
 
-  React.useEffect(() => {
-    if (!open || isQuotaLoading) return;
-    const missingEnabledProvider = dropdownProviderIds.some((providerId) => (
-      !quotaResults.some((result) => result.providerId === providerId)
-    ));
-    if (!missingEnabledProvider) return;
-    void fetchAllQuotas();
-  }, [dropdownProviderIds, fetchAllQuotas, isQuotaLoading, open, quotaResults]);
 
   const latestMessageModel = React.useMemo(() => {
     for (let i = activeSessionMessages.length - 1; i >= 0; i -= 1) {
-      const message = activeSessionMessages[i] as typeof activeSessionMessages[number] & {
-        model?: { providerID?: string; modelID?: string };
-      };
-      if (message.role !== 'user') continue;
-      const providerID = typeof message.model?.providerID === 'string' && message.model.providerID.trim().length > 0
-        ? message.model.providerID
-        : undefined;
-      const modelID = typeof message.model?.modelID === 'string' && message.model.modelID.trim().length > 0
-        ? message.model.modelID
-        : undefined;
+      const message = activeSessionMessages[i];
+      if (message.role !== 'assistant') continue;
+      const providerID = message.providerID.trim();
+      const modelID = message.modelID.trim();
       if (providerID && modelID) return { providerID, modelID };
     }
     return null;
@@ -384,57 +373,34 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
   const contextLimit = getNumericLimit((liveModel as { limit?: unknown } | undefined)?.limit, 'context')
     ?? metadata?.limit?.context
     ?? 0;
-  const totalTokens = React.useMemo(() => {
-    for (let i = activeSessionMessages.length - 1; i >= 0; i -= 1) {
-      const message = activeSessionMessages[i] as typeof activeSessionMessages[number] & {
-        tokens?: {
-          total?: unknown;
-          input?: unknown;
-          output?: unknown;
-          reasoning?: unknown;
-          cache?: { read?: unknown; write?: unknown };
-        };
-      };
-      if (message.role !== 'assistant' || !message.tokens) continue;
-      // Multi-step turns accumulate the fields across API round-trips, so
-      // summing them overstates the window. The server-reported total is the
-      // final round-trip's window; sum only when the server did not send it.
-      const reportedTotal = getTokenCount(message.tokens.total);
-      if (reportedTotal > 0) return reportedTotal;
-      const total = getTokenCount(message.tokens.input)
-        + getTokenCount(message.tokens.output)
-        + getTokenCount(message.tokens.reasoning)
-        + getTokenCount(message.tokens.cache?.read)
-        + getTokenCount(message.tokens.cache?.write);
-      if (total > 0) return total;
+  const contextFill = React.useMemo(() => findLatestContextFill(activeSessionMessages), [activeSessionMessages]);
+
+  const contextDisplay = React.useMemo<ContextDisplay>(() => {
+    if (contextLimit <= 0) return null;
+    if (isNewSessionDraftOpen || !contextFill) return { state: 'pending' };
+    if (contextFill.state === 'compacted') {
+      return { state: 'compacted', tokens: `${UNKNOWN_VALUE}/${formatTokens(contextLimit)}` };
     }
-    return 0;
-  }, [activeSessionMessages]);
 
-  const contextPercentage =
-    !isNewSessionDraftOpen && totalTokens > 0 && contextLimit > 0
-      ? Math.min((totalTokens / contextLimit) * 100, 999)
-      : null;
-  const contextTokens = contextPercentage !== null
-    ? `${formatTokens(totalTokens)}/${formatTokens(contextLimit)}`
-    : null;
-  const contextColorClass =
-    contextPercentage === null
-      ? ''
-      : contextPercentage >= 90
-        ? 'text-[var(--status-error)]'
-        : contextPercentage >= 75
-          ? 'text-[var(--status-warning)]'
-          : 'text-[var(--status-success)]';
-  const contextDisplay: ContextDisplay = contextPercentage !== null && contextTokens
-    ? { percentage: contextPercentage, tokens: contextTokens, colorClass: contextColorClass }
-    : null;
+    const percentage = Math.min((contextFill.totalTokens / contextLimit) * 100, 999);
+    const colorClass = percentage >= 90
+      ? 'text-[var(--status-error)]'
+      : percentage >= 75
+        ? 'text-[var(--status-warning)]'
+        : 'text-[var(--status-success)]';
+    return {
+      state: 'measured',
+      percentage,
+      tokens: `${formatTokens(contextFill.totalTokens)}/${formatTokens(contextLimit)}`,
+      colorClass,
+    };
+  }, [contextFill, contextLimit, isNewSessionDraftOpen]);
 
-  const usageGroups = useUsageProviderGroups();
+  const usageGroups = useUsageProviderGroups(quotaMachine);
 
   React.useEffect(() => {
     if (!open || usageGroups.length === 0) return;
-    preloadProviderLogos(usageGroups.map((group) => group.providerId));
+    preloadProviderLogos(usageGroups.map((group) => group.providerId).filter((id) => !isExtensionQuotaProviderId(id)));
   }, [open, usageGroups]);
 
   return (
@@ -442,26 +408,31 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
       <button
         ref={metadataTriggerRef}
         type="button"
-        className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        className={MOBILE_HEADER_BUTTON_CLASS}
         aria-label={t('mobile.header.openMetadataAria')}
         aria-expanded={open}
         onClick={() => onOpenChange((currentOpen) => !currentOpen)}
         style={{ touchAction: 'manipulation' }}
       >
-        {/* Live context gauge doubles as the metadata trigger: filled by the
-            session's context usage, an empty ring on a fresh draft. */}
-        <ContextProgressIcon percentage={contextDisplay?.percentage ?? 0} />
+        <ContextProgressIcon
+          percentage={contextDisplay?.state === 'measured'
+            ? contextDisplay.percentage
+            : contextDisplay?.state === 'compacted' ? null : 0}
+        />
       </button>
-      <SessionMetadataOverlay
-        open={open}
-        onClose={() => onOpenChange(false)}
-        anchorRef={metadataTriggerRef}
-        contextDisplay={contextDisplay}
-        usageGroups={usageGroups}
-        usageDisplayMode={quotaDisplayMode}
-        isUsageLoading={isQuotaLoading}
-        timeFormatPreference={timeFormatPreference}
-      />
+      <GuestMachine nodeId={quotaMachine}>
+        <SessionMetadataOverlay
+          open={open}
+          onClose={() => onOpenChange(false)}
+          anchorRef={metadataTriggerRef}
+          contextDisplay={contextDisplay}
+          usageGroups={usageGroups}
+          usageDisplayMode={quotaDisplayMode}
+          isUsageLoading={isQuotaLoading}
+          isUsageStale={isQuotaStale}
+          timeFormatPreference={timeFormatPreference}
+        />
+      </GuestMachine>
     </>
   );
 });

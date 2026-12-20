@@ -18,10 +18,18 @@ export type ErrorNotification = {
   directory?: string;
   session?: string;
   time: number;
-  viewed: boolean;
-  type: 'error';
-  error?: { name: string | null; message: string | null };
+  error?: { name: string | null; message: string | null; responseBody?: string | null };
 };
+
+const MAX_ERROR_NOTIFICATIONS = 500;
+const ERROR_NOTIFICATION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+
+function pruneErrorNotifications(list: ErrorNotification[]): ErrorNotification[] {
+  const cutoff = Date.now() - ERROR_NOTIFICATION_TTL_MS;
+  const pruned = list.filter((n) => n.time >= cutoff);
+  if (pruned.length <= MAX_ERROR_NOTIFICATIONS) return pruned;
+  return pruned.slice(pruned.length - MAX_ERROR_NOTIFICATIONS);
+}
 
 type NotificationIndex = {
   session: {
@@ -68,8 +76,10 @@ interface NotificationStore {
   list: NotificationRecord[];
   listsByRuntime: NotificationListsByRuntime;
   index: NotificationIndex;
+  errors: ErrorNotification[];
 
   append: (notification: NotificationAppendInput) => NotificationRecord | null;
+  appendError: (notification: ErrorNotification) => void;
   markRead: (id: string) => void;
   markAllRead: (ids: readonly string[]) => void;
   remove: (id: string) => void;
@@ -107,6 +117,11 @@ export const useNotificationStore = create<NotificationStore>()(
       list: [],
       listsByRuntime: {},
       index: emptyNotificationIndex(),
+      errors: [],
+
+      appendError: (notification) => {
+        set({ errors: pruneErrorNotifications([...get().errors, notification]) });
+      },
 
       append: (input) => {
         const runtimeKey = getRuntimeKey();
@@ -271,6 +286,10 @@ export function markNotificationRead(id: string): void {
   useNotificationStore.getState().markRead(id);
 }
 
+export function appendErrorNotification(notification: ErrorNotification): void {
+  useNotificationStore.getState().appendError(notification);
+}
+
 export function markSessionViewed(sessionId: string): void {
   useNotificationStore.getState().markSessionViewed(sessionId);
 }
@@ -297,8 +316,6 @@ export const latestSessionErrorFromList = (
       session: notification.session,
       directory: notification.directory,
       time: notification.time,
-      viewed: notification.read,
-      type: 'error',
       error: notification.error ?? { name: null, message: notification.body || null },
     };
   }
@@ -306,5 +323,12 @@ export const latestSessionErrorFromList = (
 };
 
 export function useLatestSessionError(sessionId: string): ErrorNotification | null {
-  return useNotificationStore((state) => latestSessionErrorFromList(state.list, sessionId));
+  return useNotificationStore((state) => {
+    if (!sessionId) return null;
+    for (let index = state.errors.length - 1; index >= 0; index -= 1) {
+      const notification = state.errors[index];
+      if (notification.session === sessionId) return notification;
+    }
+    return null;
+  });
 }

@@ -11,33 +11,30 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { isDesktopShell, restartDesktopApp } from '@/lib/desktop';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog';
+import { parsePairingConnectionPayload } from '@/lib/connectionPayload';
+import { confirmConnectLinkHeaders, invalidConnectLinkKey } from '@/lib/connectLinkHeadersConfirm';
 
 type ConnectionState = 'idle' | 'testing' | 'success' | 'error';
 
 export interface RemoteConnectionFormProps {
   onBack: () => void;
-  /** Optional: show the back button (default: true) */
   showBackButton?: boolean;
-  /** Optional: initial URL to pre-populate */
   initialUrl?: string;
-  /** Optional: initial label to pre-populate */
   initialLabel?: string;
-  /** Optional: show recovery mode styling/behavior */
   isRecoveryMode?: boolean;
-  /** Optional: callback when successfully connected */
   onConnect?: () => void;
-  /** Optional: callback when user wants to switch to local setup */
   onSwitchToLocal?: () => void;
   showInstancePicker?: boolean;
 }
 
 type ProbeStatus = HostProbeResult['status'] | null;
 
-function getProbeStatusMessageKey(status: ProbeStatus): string | null {
+function getProbeStatusMessageKey(status: ProbeStatus): I18nKey | null {
   switch (status) {
     case 'ok':
-      return null; // Success is shown separately
+      return null;
     case 'auth':
       return 'onboarding.remoteConnection.probe.authMessage';
     case 'update-recommended':
@@ -68,6 +65,7 @@ export function RemoteConnectionForm({
   showInstancePicker = false,
 }: RemoteConnectionFormProps) {
   const { t } = useI18n();
+  const headersConfirm = useConfirmDialog();
   const [url, setUrl] = useState(initialUrl);
   const [label, setLabel] = useState(initialLabel);
   const [state, setState] = useState<ConnectionState>('idle');
@@ -127,7 +125,6 @@ export function RemoteConnectionForm({
       const probe = await desktopHostProbe(targetUrl);
       setProbeResult(probe);
 
-      // Block connection on wrong-service or unreachable
       if (isBlockingStatus(probe.status)) {
         setState('error');
         return;
@@ -153,7 +150,6 @@ export function RemoteConnectionForm({
         ? config.hosts.map((h) => (h.id === hostId ? newHost : h))
         : [...config.hosts, newHost];
 
-      // Set as default and mark initial choice completed
       await desktopHostsSet({
         hosts: updatedHosts,
         defaultHostId: hostId,
@@ -187,8 +183,15 @@ export function RemoteConnectionForm({
   }, []);
 
   const handleImport = useCallback(async () => {
-    setState('testing');
     setError('');
+    const payload = parsePairingConnectionPayload(connectLink);
+    if (!payload) {
+      setError(t(invalidConnectLinkKey(connectLink)));
+      setState('error');
+      return;
+    }
+    if (!await confirmConnectLinkHeaders(payload, headersConfirm.confirm, t)) return;
+    setState('testing');
     try {
       const config = await desktopHostsGet();
       const imported = await importDesktopHostPairing(connectLink, config.hosts);
@@ -206,7 +209,7 @@ export function RemoteConnectionForm({
       );
       setState('error');
     }
-  }, [connectLink, t]);
+  }, [connectLink, headersConfirm.confirm, t]);
 
   const isTesting = state === 'testing';
   const canTest = normalizedUrl !== null && !isTesting;
@@ -282,6 +285,7 @@ export function RemoteConnectionForm({
           <Button onClick={() => void handleImport()} disabled={isTesting || !connectLink.trim()}>
             {t('settings.remoteInstances.direct.import.action')}
           </Button>
+          {headersConfirm.dialog}
         </div>
       </div>
     );
@@ -339,7 +343,6 @@ export function RemoteConnectionForm({
           </div>
         </div>
 
-        {/* Success message */}
         {probeResult && isSuccess && (
           <div
             className="rounded-lg border p-3 text-sm"
@@ -352,7 +355,6 @@ export function RemoteConnectionForm({
           </div>
         )}
 
-        {/* Auth warning (non-blocking) */}
         {probeResult && isAuth && (
           <div
             className="rounded-lg border p-3 text-sm"
@@ -373,11 +375,10 @@ export function RemoteConnectionForm({
               color: 'var(--status-warning)',
             }}
           >
-            {probeMessageKey ? t(probeMessageKey as Parameters<typeof t>[0]) : null}
+            {probeMessageKey ? t(probeMessageKey) : null}
           </div>
         )}
 
-        {/* Blocking errors */}
         {probeResult && isBlocking && (
           <div
             className="rounded-lg border p-3 text-sm space-y-3"
@@ -388,7 +389,7 @@ export function RemoteConnectionForm({
           >
             <div>
               <div className="font-semibold mb-1">{t('onboarding.remoteConnection.status.connectionFailed')}</div>
-              <div className="opacity-90">{probeMessageKey ? t(probeMessageKey as Parameters<typeof t>[0]) : null}</div>
+              <div className="opacity-90">{probeMessageKey ? t(probeMessageKey) : null}</div>
             </div>
             <div className="text-xs opacity-80">
               {probeResult.status === 'unreachable'
@@ -398,7 +399,6 @@ export function RemoteConnectionForm({
           </div>
         )}
 
-        {/* Generic error */}
         {error && (
           <div
             className="rounded-lg border p-3 text-sm"
@@ -427,7 +427,6 @@ export function RemoteConnectionForm({
           </Button>
         </div>
 
-        {/* Suggested actions when connection is blocked */}
         {isBlocking && (
           <div className="flex flex-col gap-2 pt-2 border-t border-border">
             <div className="text-xs text-muted-foreground text-center">{t('onboarding.remoteConnection.actions.whatToDo')}</div>

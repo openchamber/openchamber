@@ -1,0 +1,59 @@
+---
+title: Anteprima e server di sviluppo
+description: Apri un server di sviluppo in esecuzione dentro OpenChamber.
+---
+
+# Anteprima e server di sviluppo
+
+Quando avvii un server di sviluppo, OpenChamber può aprirlo direttamente nell'app invece che in una scheda del browser separata, così vedi il sito accanto alla chat e puoi indicarne gli elementi per fare domande.
+
+## Aprire un server di sviluppo
+
+Apri il pannello browser con il pulsante a forma di globo nell'intestazione dell'app. Se un server di sviluppo è già in esecuzione, compare lì e si apre con un clic. OpenChamber lo trova guardando cosa è davvero in ascolto sulla tua macchina, quindi funziona comunque tu l'abbia avviato.
+
+Un server di sviluppo si apre anche automaticamente quando:
+
+- premi **Anteprima** su un indirizzo locale nel terminale
+- un'[azione del progetto](/it/project-actions/) con l'apertura automatica attiva ne avvia uno
+- segui un link locale in un messaggio della chat
+
+Puoi sempre scrivere tu un indirizzo. Un semplice `localhost:5173` viene trattato come `http://`, quindi non serve scrivere lo schema.
+
+## Lavorare con un OpenChamber remoto
+
+Quando OpenChamber gira su un'altra macchina, il suo server di sviluppo sta su *quella* macchina: il `localhost` del tuo portatile è tutt'altra cosa. L'app desktop se ne occupa per te: apre una porta locale che porta la connessione fino al server di sviluppo remoto, così la pagina si carica normalmente, con hot reload e strumenti per sviluppatori funzionanti. Continui a scrivere l'indirizzo che ti aspetti; il resto non ti intralcia.
+
+L'app OpenChamber per iOS e Android fa lo stesso: apri la scheda **Browser** nel cassetto dello spazio di lavoro, scegli un server di sviluppo in esecuzione e la pagina si carica sul telefono con hot reload, anche tramite una connessione Relay. Indietro scorre prima la cronologia della pagina, poi torna all'elenco dei server. Sul telefono la pagina è solo da guardare: indicare elementi e disegnarci sopra restano sul desktop.
+
+## Anteprima di una sessione su una macchina collegata
+
+Apri la sessione dal [gruppo della sua macchina nella sidebar](/it/sidebar/#sessioni-su-altre-macchine), apri il pannello **Browser** e scegli il server di sviluppo in esecuzione. L'app desktop e l'app nativa per telefono possono mostrare l'anteprima attraverso la connessione alla macchina.
+
+Un browser sul computer hub può aprire l'anteprima se è collegato all'hub tramite il suo indirizzo locale, per esempio `http://localhost:3000`. Per aprirla in un browser su un altro computer o su un telefono, configura un dominio di anteprima sull'hub. L'app desktop e l'app nativa per telefono funzionano senza dominio di anteprima.
+
+### Configurare un dominio di anteprima
+
+1. Scegli un dominio HTTPS separato per le anteprime. Per esempio, usa `preview.example.net` per un hub su `app.example.com`. Usa un dominio registrato separato, così l'app e il suo proxy di accesso non condividono mai i cookie con le pagine di anteprima.
+2. Punta un DNS wildcard per `*.preview.example.net` al reverse proxy dell'hub. Installa su quel proxy un certificato valido per `*.preview.example.net`. Ogni macchina e porta riceve un hostname stabile, quindi Ricarica conserva lo storage del browser dell'app di sviluppo.
+3. Inoltra l'host wildcard a `127.0.0.1:49642` sull'hub, mantenendo l'`Host` originale, i percorsi degli URL e gli upgrade WebSocket. Questa porta accetta solo traffico di anteprima. Non inoltrare il wildcard all'app e non usare l'host di anteprima per altri servizi. Tieni l'URL di avvio e il suo ticket monouso fuori dai log di accesso del proxy.
+4. In **Impostazioni → Macchine → Questo computer**, imposta **Dominio di anteprima** su `https://preview.example.net`. Non includere il wildcard. Apri una sessione su una macchina e scegli il suo server di sviluppo in **Browser**.
+
+Per esempio, con un certificato wildcard già installato, una configurazione Caddy sull'hub è:
+
+```caddyfile
+*.preview.example.net {
+    tls /etc/caddy/certs/preview.pem /etc/caddy/certs/preview.key
+    reverse_proxy 127.0.0.1:49642
+}
+```
+
+L'hub apre il listener di loopback quando un browser remoto chiede un'anteprima. Ogni link di avvio si può usare una volta sola, entro un minuto. L'anteprima usa un cookie sicuro, partizionato e limitato all'host; né quel cookie né una credenziale dell'app vengono inviati al server di sviluppo della macchina. I cookie di sessione dell'app di sviluppo restano sul suo hostname di anteprima e il browser li partiziona. Svuotare l'impostazione blocca le nuove richieste a quel dominio.
+
+## Annotare la pagina
+
+Vedi [Pannello browser](/it/desktop-browser/) per indicare elementi, disegnare sulla pagina e inviare tutto alla chat.
+
+## Correlati
+
+- [Azioni del progetto](/it/project-actions/) — apri automaticamente un server quando lo avvii
+- [Pannello browser](/it/desktop-browser/) — annota le pagine e lascia che l'agente le piloti

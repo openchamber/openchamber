@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { beforeEach, describe, expect, jest, mock, test } from 'bun:test';
 import type { GitWorktreeBootstrapStatus } from '@/lib/api/types';
 
 const bootstrapStatusCalls: string[] = [];
@@ -46,11 +46,13 @@ mock.module('@/lib/gitApiHttp', () => ({
 }));
 
 const {
+  adoptFailedWorktreeBootstrap,
   clearWorktreeBootstrapState,
   getWorktreeBootstrapState,
   markWorktreeBootstrapPending,
   setWorktreeBootstrapState,
   startWorktreeBootstrapWatcher,
+  subscribeWorktreeBootstrapState,
   waitForWorktreeBootstrap,
   waitForWorktreeGitReady,
 } = await import('./worktreeBootstrap');
@@ -150,24 +152,30 @@ describe('worktreeBootstrap.waitForWorktreeBootstrap', () => {
   });
 
   test('does not regress a newer phase when concurrent polls resolve out of order', async () => {
-    const statusResolvers: Array<(status: GitWorktreeBootstrapStatus) => void> = [];
-    getBootstrapStatus = () => new Promise((resolve) => {
-      statusResolvers.push(resolve);
-    });
-    markWorktreeBootstrapPending('/repo-wt');
+    jest.useFakeTimers();
+    try {
+      const statusResolvers: Array<(status: GitWorktreeBootstrapStatus) => void> = [];
+      getBootstrapStatus = () => new Promise((resolve) => {
+        statusResolvers.push(resolve);
+      });
+      markWorktreeBootstrapPending('/repo-wt');
 
-    startWorktreeBootstrapWatcher('/repo-wt', { pollIntervalMs: 1000 });
-    await waitFor(() => statusResolvers.length === 1);
-    const gitReadyWaiter = waitForWorktreeGitReady('/repo-wt');
-    await waitFor(() => statusResolvers.length === 2);
+      startWorktreeBootstrapWatcher('/repo-wt', { pollIntervalMs: 1000 });
+      expect(statusResolvers).toHaveLength(1);
+      const gitReadyWaiter = waitForWorktreeGitReady('/repo-wt');
+      expect(statusResolvers).toHaveLength(2);
 
-    statusResolvers[1]({ status: 'pending', phase: 'git-ready', error: null, updatedAt: 3 });
-    await gitReadyWaiter;
-    statusResolvers[0]({ status: 'pending', phase: 'directory-created', error: null, updatedAt: 2 });
-    await Promise.resolve();
+      statusResolvers[1]({ status: 'pending', phase: 'git-ready', error: null, updatedAt: 3 });
+      await gitReadyWaiter;
+      statusResolvers[0]({ status: 'pending', phase: 'directory-created', error: null, updatedAt: 2 });
+      // Drain the status wrapper and the background poll before reading state.
+      for (let step = 0; step < 10; step += 1) await Promise.resolve();
 
-    expect(getWorktreeBootstrapState('/repo-wt')?.phase).toBe('git-ready');
-    clearWorktreeBootstrapState('/repo-wt');
+      expect(getWorktreeBootstrapState('/repo-wt')?.phase).toBe('git-ready');
+    } finally {
+      clearWorktreeBootstrapState('/repo-wt');
+      jest.useRealTimers();
+    }
   });
 
   test('full bootstrap wait continues through git-ready until setup-ready', async () => {
@@ -214,13 +222,80 @@ describe('worktreeBootstrap.waitForWorktreeBootstrap', () => {
     expect(toastErrors).toEqual([{ title: 'worktree.bootstrap.toast.failed', description: 'setup failed' }]);
   });
 
-  test('background watcher marks failed and toasts when bootstrap times out', async () => {
+  // The server rolled back the checkout before the first poll and still reports
+  // that attempt's failure: the watcher and the waiter end failed, never ready.
+  test('a creation that failed before the first poll fails the watcher and the waiter', async () => {
+    const rolledBack: GitWorktreeBootstrapStatus = {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree creation failed. Inspect the checkout and repair it before use.',
+      errorCode: 'UNKNOWN',
+      updatedAt: 2,
+    };
+    bootstrapStatusResult = rolledBack;
+    markWorktreeBootstrapPending('/repo-wt');
+    const failedStatuses: GitWorktreeBootstrapStatus[] = [];
+    const readyStatuses: GitWorktreeBootstrapStatus[] = [];
+
+    const waiter = waitForWorktreeBootstrap('/repo-wt');
+    startWorktreeBootstrapWatcher('/repo-wt', {
+      pollIntervalMs: 0,
+      onFailed: (status) => failedStatuses.push(status),
+      onReady: (status) => readyStatuses.push(status),
+    });
+
+    await expect(waiter).rejects.toThrow(rolledBack.error ?? '');
+    await waitFor(() => failedStatuses.length === 1);
+    expect(failedStatuses).toEqual([rolledBack]);
+    expect(readyStatuses).toEqual([]);
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(rolledBack);
+    expect(toastErrors).toEqual([{ title: 'worktree.bootstrap.toast.failed', description: rolledBack.error ?? '' }]);
+    await expect(waitForWorktreeGitReady('/repo-wt')).rejects.toThrow(rolledBack.error ?? '');
+  });
+
+  for (const [code, status, description] of [
+    ['GIT_LFS_CLIENT_MISSING', 'client-missing', 'worktree.bootstrap.toast.lfsClientMissing'],
+    ['CHECKOUT_TOO_LARGE', 'invalid', 'worktree.bootstrap.toast.repositoryTooManyFiles'],
+  ] as const) test(`background watcher uses actionable copy for a structured ${code} hydration failure`, async () => {
+    bootstrapStatusResult = {
+      status: 'failed', error: 'generic server text', errorCode: code, updatedAt: 2,
+      hydration: {
+        status, submodules: [],
+        lfs: [{ path: '.', status, error: { code, message: 'generic server text' } }],
+      },
+    };
+    markWorktreeBootstrapPending('/repo-wt');
+
+    startWorktreeBootstrapWatcher('/repo-wt', { pollIntervalMs: 0 });
+
+    await waitFor(() => toastErrors.length === 1);
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(bootstrapStatusResult);
+    expect(toastErrors).toEqual([{ title: 'worktree.bootstrap.toast.failed', description }]);
+  });
+
+  test('background watcher names a branch name conflict in the UI language, not the server sentence', async () => {
+    bootstrapStatusResult = {
+      status: 'failed', phase: 'directory-created', error: 'server sentence',
+      errorCode: 'BRANCH_NAME_CONFLICT', updatedAt: 2,
+    };
+    markWorktreeBootstrapPending('/repo-wt');
+
+    startWorktreeBootstrapWatcher('/repo-wt', { pollIntervalMs: 0 });
+
+    await waitFor(() => toastErrors.length === 1);
+    expect(toastErrors).toEqual([{
+      title: 'worktree.bootstrap.toast.failed',
+      description: 'worktree.bootstrap.toast.branchNameConflict',
+    }]);
+  });
+
+  test('background watcher marks failed and toasts when the checkout times out', async () => {
     bootstrapStatusResult = { status: 'pending', error: null, updatedAt: 2 };
     markWorktreeBootstrapPending('/repo-wt');
     const failedStatuses: Array<{ status: 'pending' | 'ready' | 'failed'; error: string | null; updatedAt: number }> = [];
 
     startWorktreeBootstrapWatcher('/repo-wt', {
-      timeoutMs: 0,
+      checkoutTimeoutMs: 0,
       pollIntervalMs: 0,
       onFailed: (status) => failedStatuses.push(status),
     });
@@ -234,6 +309,29 @@ describe('worktreeBootstrap.waitForWorktreeBootstrap', () => {
     }]);
   });
 
+  test('background watcher keeps waiting for setup commands past the checkout deadline', async () => {
+    const setupRunning: GitWorktreeBootstrapStatus = { status: 'pending', phase: 'git-ready', error: null, updatedAt: 2 };
+    const responses: GitWorktreeBootstrapStatus[] = [
+      setupRunning,
+      setupRunning,
+      { status: 'ready', phase: 'setup-ready', error: null, updatedAt: 3 },
+    ];
+    getBootstrapStatus = () => Promise.resolve(responses.shift() ?? setupRunning);
+    setWorktreeBootstrapState('/repo-wt', setupRunning);
+    const readyStatuses: GitWorktreeBootstrapStatus[] = [];
+
+    startWorktreeBootstrapWatcher('/repo-wt', {
+      checkoutTimeoutMs: 0,
+      pollIntervalMs: 0,
+      onReady: (status) => readyStatuses.push(status),
+    });
+
+    await waitFor(() => readyStatuses.length === 1);
+    expect(bootstrapStatusCalls).toEqual(['/repo-wt', '/repo-wt', '/repo-wt']);
+    expect(getWorktreeBootstrapState('/repo-wt')?.status).toBe('ready');
+    expect(toastErrors).toEqual([]);
+  });
+
   test('background watcher is deduped per directory', async () => {
     bootstrapStatusResult = { status: 'pending', error: null, updatedAt: 2 };
     markWorktreeBootstrapPending('/repo-wt');
@@ -244,5 +342,154 @@ describe('worktreeBootstrap.waitForWorktreeBootstrap', () => {
     await waitFor(() => bootstrapStatusCalls.length === 1);
     expect(bootstrapStatusCalls).toEqual(['/repo-wt']);
     clearWorktreeBootstrapState('/repo-wt');
+  });
+
+  test('re-checks fresh server status when a cached failure has recovered on the server', async () => {
+    setWorktreeBootstrapState('/repo-wt', {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree files could not be downloaded from the partial-clone source',
+      errorCode: 'TRANSPORT_FAILED',
+      updatedAt: 1,
+    });
+    bootstrapStatusResult = {
+      status: 'ready',
+      phase: 'setup-ready',
+      error: null,
+      updatedAt: 2,
+    };
+
+    await waitForWorktreeBootstrap('/repo-wt');
+
+    expect(bootstrapStatusCalls).toEqual(['/repo-wt']);
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(bootstrapStatusResult);
+  });
+
+  test('adoptFailedWorktreeBootstrap re-checks a cached failure and clears it once the server reports ready', async () => {
+    setWorktreeBootstrapState('/repo-wt', {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree files could not be downloaded from the partial-clone source',
+      errorCode: 'TRANSPORT_FAILED',
+      updatedAt: 1,
+    });
+    bootstrapStatusResult = {
+      status: 'ready',
+      phase: 'setup-ready',
+      error: null,
+      updatedAt: 2,
+    };
+
+    const stillFailed = await adoptFailedWorktreeBootstrap('/repo-wt', () => true);
+
+    expect(stillFailed).toBe(false);
+    expect(bootstrapStatusCalls).toEqual(['/repo-wt']);
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(bootstrapStatusResult);
+    expect(toastErrors).toEqual([]);
+  });
+
+  test('adoptFailedWorktreeBootstrap keeps a cached failure without duplicating toasts when the server still reports failed', async () => {
+    const failed: GitWorktreeBootstrapStatus = {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree files could not be downloaded from the partial-clone source',
+      errorCode: 'TRANSPORT_FAILED',
+      updatedAt: 1,
+    };
+    setWorktreeBootstrapState('/repo-wt', failed);
+    bootstrapStatusResult = failed;
+
+    const stillFailed = await adoptFailedWorktreeBootstrap('/repo-wt', () => true);
+
+    expect(stillFailed).toBe(true);
+    expect(bootstrapStatusCalls).toEqual(['/repo-wt']);
+    expect(toastErrors).toEqual([]);
+  });
+
+  test('first-time adoption after reload tracks lifecycle version so subsequent server recovery clears failure and resolves waits', async () => {
+    const failed: GitWorktreeBootstrapStatus = {
+      status: 'failed',
+      phase: 'directory-created',
+      error: 'Worktree files could not be downloaded from the partial-clone source',
+      errorCode: 'TRANSPORT_FAILED',
+      updatedAt: 1,
+    };
+    const ready: GitWorktreeBootstrapStatus = {
+      status: 'ready',
+      phase: 'setup-ready',
+      error: null,
+      updatedAt: 2,
+    };
+
+    // Simulate reload: no prior state or lifecycle version in memory.
+    bootstrapStatusResult = failed;
+    expect(await adoptFailedWorktreeBootstrap('/repo-wt', () => true)).toBe(true);
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(failed);
+
+    // Server recovers the worktree; waitForWorktreeBootstrap must resolve (not throw cancelled)
+    // and adoptFailedWorktreeBootstrap must clear the cached failure.
+    bootstrapStatusResult = ready;
+    await waitForWorktreeBootstrap('/repo-wt');
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(ready);
+
+    // Also test direct second adoptFailedWorktreeBootstrap after reload adoption -> server ready.
+    clearWorktreeBootstrapState('/repo-wt');
+    bootstrapStatusResult = failed;
+    expect(await adoptFailedWorktreeBootstrap('/repo-wt', () => true)).toBe(true);
+    bootstrapStatusResult = ready;
+    expect(await adoptFailedWorktreeBootstrap('/repo-wt', () => true)).toBe(false);
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(ready);
+  });
+
+  test('a slow failed answer cannot replace the ready state a faster request already stored', async () => {
+    const failed: GitWorktreeBootstrapStatus = { status: 'failed', phase: 'directory-created', error: 'Download failed', updatedAt: 1 };
+    const ready: GitWorktreeBootstrapStatus = { status: 'ready', phase: 'setup-ready', error: null, updatedAt: 2 };
+    setWorktreeBootstrapState('/repo-wt', failed);
+    let answerSlowly: (status: GitWorktreeBootstrapStatus) => void = () => {};
+    getBootstrapStatus = () => new Promise((resolve) => { answerSlowly = resolve; });
+    const slow = waitForWorktreeBootstrap('/repo-wt');
+    getBootstrapStatus = () => Promise.resolve(ready);
+    await waitForWorktreeBootstrap('/repo-wt');
+
+    answerSlowly(failed);
+    await slow;
+
+    expect(getWorktreeBootstrapState('/repo-wt')).toEqual(ready);
+  });
+});
+
+describe('worktreeBootstrap subscription', () => {
+  beforeEach(() => {
+    clearWorktreeBootstrapState('/repo-wt');
+  });
+
+  test('notifies subscribers as a directory enters and leaves bootstrap', () => {
+    const pendingSnapshots: boolean[] = [];
+    const unsubscribe = subscribeWorktreeBootstrapState(() => {
+      pendingSnapshots.push(getWorktreeBootstrapState('/repo-wt')?.status === 'pending');
+    });
+
+    try {
+      markWorktreeBootstrapPending('/repo-wt');
+      setWorktreeBootstrapState('/repo-wt', { status: 'ready', error: null, updatedAt: 2 });
+      clearWorktreeBootstrapState('/repo-wt');
+    } finally {
+      unsubscribe();
+    }
+
+    expect(pendingSnapshots).toEqual([true, false, false]);
+  });
+
+  test('stops notifying after unsubscribe', () => {
+    let notifications = 0;
+    const unsubscribe = subscribeWorktreeBootstrapState(() => {
+      notifications += 1;
+    });
+
+    markWorktreeBootstrapPending('/repo-wt');
+    unsubscribe();
+    clearWorktreeBootstrapState('/repo-wt');
+
+    expect(notifications).toBe(1);
   });
 });

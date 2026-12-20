@@ -1,35 +1,38 @@
-/**
- * Attachment and settings controls in the composer footer.
- *
- * Rendered twice on mobile — once in the collapsed pill, once in the expanded
- * footer — so it stays a memoized component with an explicit comparator: a
- * re-render of the whole composer must not tear down the dropdown while it is
- * open.
- */
 
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { ProviderIcon } from '@/components/sourceControl/ProviderIcon';
+import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
+import { GuestIcon } from '@/components/layout/GuestRailIcon';
+import type { IconName } from '@/components/icon/icons';
 import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import type { GuestAttachItem } from '@/hooks/useGuestSurfaces';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+
+export type ComposerTrackerPicker = { provider: string; icon: IconName; label: string; open: () => void };
 
 type ComposerAttachmentControlsProps = {
     isVSCode: boolean;
     footerIconButtonClass: string;
     iconSizeClass: string;
     handlePickLocalFiles: () => void;
-    openIssuePicker: () => void;
-    openPrPicker: () => void;
+    openGitHubPicker: () => void;
+    repositoryProvider?: string | null;
+    trackerPickers?: readonly ComposerTrackerPicker[];
     onOpenSettings?: () => void;
     onMenuOpenChange?: (open: boolean) => void;
-    /** Mobile: open the attachment bottom sheet instead of the dropdown menu. */
     onOpenMobileSheet?: () => void;
+    attachGuests?: readonly GuestAttachItem[];
+    onOpenGuestAttach?: (guestId: string) => void;
+    filesOnly?: boolean;
 };
 
 export const ComposerAttachmentControls = React.memo(function ComposerAttachmentControls(props: ComposerAttachmentControlsProps) {
@@ -39,23 +42,24 @@ export const ComposerAttachmentControls = React.memo(function ComposerAttachment
         footerIconButtonClass,
         iconSizeClass,
         handlePickLocalFiles,
-        openIssuePicker,
-        openPrPicker,
+        openGitHubPicker,
+        repositoryProvider = null,
+        trackerPickers,
         onOpenSettings,
+        attachGuests,
+        onOpenGuestAttach,
+        filesOnly = false,
     } = props;
+    const repositoryDescriptor = useSourceControlProvider(repositoryProvider);
 
     return (
         <div className="flex items-center gap-x-1.5">
             <div className="relative inline-flex">
-                {props.onOpenMobileSheet ? (
+                {props.onOpenMobileSheet && !filesOnly ? (
                     <button
                         type="button"
                         className={footerIconButtonClass}
                         onClick={props.onOpenMobileSheet}
-                        // Same guard as PermissionAutoAcceptButton: keep the tap
-                        // from dismissing the keyboard. On Android's
-                        // resizes-content viewport the keyboard-close relayout
-                        // moves this button mid-tap and the click never lands.
                         onMouseDown={(event) => event.preventDefault()}
                         onPointerDownCapture={(event) => {
                             if (event.pointerType === 'touch') {
@@ -67,28 +71,38 @@ export const ComposerAttachmentControls = React.memo(function ComposerAttachment
                     >
                         <Icon name="add-circle" className={cn(iconSizeClass, 'text-current')} />
                     </button>
-                ) : isVSCode ? (
-                    <button
-                        type="button"
-                        className={footerIconButtonClass}
-                        onClick={handlePickLocalFiles}
-                        title={t('chat.chatInput.actions.attachFiles')}
-                        aria-label={t('chat.chatInput.actions.attachFiles')}
-                    >
-                        <Icon name="attachment-2" className={cn(iconSizeClass, 'text-current')} />
-                    </button>
-                ) : (
-                    <DropdownMenu onOpenChange={props.onMenuOpenChange}>
-                        <DropdownMenuTrigger asChild>
+                ) : isVSCode || filesOnly ? (
+                    <Tooltip>
+                        <TooltipTrigger asChild>
                             <button
                                 type="button"
                                 className={footerIconButtonClass}
-                                title={t('chat.chatInput.actions.addAttachment')}
-                                aria-label={t('chat.chatInput.actions.addAttachment')}
+                                onClick={handlePickLocalFiles}
+                                aria-label={t('chat.chatInput.actions.attachFiles')}
                             >
-                                <Icon name="add-circle" className={cn(iconSizeClass, 'text-current')} />
+                                <Icon name="attachment-2" className={cn(iconSizeClass, 'text-current')} />
                             </button>
-                        </DropdownMenuTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent side="top" sideOffset={8}>{t('chat.chatInput.actions.attachFiles')}</TooltipContent>
+                    </Tooltip>
+                ) : (
+                    <DropdownMenu onOpenChange={props.onMenuOpenChange}>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span className="inline-flex">
+                                    <DropdownMenuTrigger asChild>
+                                        <button
+                                            type="button"
+                                            className={footerIconButtonClass}
+                                            aria-label={t('chat.chatInput.actions.addAttachment')}
+                                        >
+                                            <Icon name="add-circle" className={cn(iconSizeClass, 'text-current')} />
+                                        </button>
+                                    </DropdownMenuTrigger>
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent side="top" sideOffset={8}>{t('chat.chatInput.actions.addAttachment')}</TooltipContent>
+                        </Tooltip>
                         <DropdownMenuContent side="top" align="start">
                             <DropdownMenuItem
                                 onSelect={() => {
@@ -100,35 +114,53 @@ export const ComposerAttachmentControls = React.memo(function ComposerAttachment
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 onSelect={() => {
-                                    requestAnimationFrame(openIssuePicker);
+                                    requestAnimationFrame(openGitHubPicker);
                                 }}
                             >
-                                <Icon name="github"/>
-                                {t('chat.chatInput.actions.linkGithubIssue')}
+                                <ProviderIcon descriptor={repositoryDescriptor}/>
+                                {t(`chat.chatInput.actions.linkRepositoryItem.${repositoryDescriptor.terminology.changeRequest}`, { provider: repositoryDescriptor.label })}
                             </DropdownMenuItem>
-                            <DropdownMenuItem
-                                onSelect={() => {
-                                    requestAnimationFrame(openPrPicker);
-                                }}
-                            >
-                                <Icon name="git-pull-request"/>
-                                {t('chat.chatInput.actions.linkGithubPr')}
-                            </DropdownMenuItem>
+                            {trackerPickers?.map((picker) => (
+                                <DropdownMenuItem
+                                    key={picker.provider}
+                                    onSelect={() => {
+                                        requestAnimationFrame(picker.open);
+                                    }}
+                                >
+                                    <Icon name={picker.icon}/>
+                                    {picker.label}
+                                </DropdownMenuItem>
+                            ))}
+                            {attachGuests?.map((guest) => (
+                                <DropdownMenuItem
+                                    key={guest.id}
+                                    onSelect={() => {
+                                        requestAnimationFrame(() => onOpenGuestAttach?.(guest.id));
+                                    }}
+                                >
+                                    <GuestIcon icon={guest.icon} iconSrc={guest.iconSrc} className="size-4" />
+                                    {guest.name}
+                                </DropdownMenuItem>
+                            ))}
                         </DropdownMenuContent>
                     </DropdownMenu>
                 )}
             </div>
 
             {onOpenSettings ? (
-                <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className={footerIconButtonClass}
-                    title={t('chat.chatInput.actions.modelAgentSettings')}
-                    aria-label={t('chat.chatInput.actions.modelAgentSettings')}
-                >
-                    <Icon name="ai-agent" className={cn(iconSizeClass, 'text-current')} />
-                </button>
+                <Tooltip>
+                    <TooltipTrigger asChild>
+                        <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className={footerIconButtonClass}
+                            aria-label={t('chat.chatInput.actions.modelAgentSettings')}
+                        >
+                            <Icon name="ai-agent" className={cn(iconSizeClass, 'text-current')} />
+                        </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" sideOffset={8}>{t('chat.chatInput.actions.modelAgentSettings')}</TooltipContent>
+                </Tooltip>
             ) : null}
         </div>
     );
@@ -136,7 +168,13 @@ export const ComposerAttachmentControls = React.memo(function ComposerAttachment
     prev.isVSCode === next.isVSCode
     && prev.footerIconButtonClass === next.footerIconButtonClass
     && prev.iconSizeClass === next.iconSizeClass
+    && prev.trackerPickers === next.trackerPickers
     && prev.onOpenSettings === next.onOpenSettings
     && prev.onMenuOpenChange === next.onMenuOpenChange
     && prev.onOpenMobileSheet === next.onOpenMobileSheet
+    && prev.onOpenGuestAttach === next.onOpenGuestAttach
+    && prev.filesOnly === next.filesOnly
+    && prev.repositoryProvider === next.repositoryProvider
+    && (prev.attachGuests ?? []).map((guest) => `${guest.id}:${guest.name}:${guest.mode}`).join()
+        === (next.attachGuests ?? []).map((guest) => `${guest.id}:${guest.name}:${guest.mode}`).join()
 ));

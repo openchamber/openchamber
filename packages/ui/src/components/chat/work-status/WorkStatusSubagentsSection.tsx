@@ -1,15 +1,18 @@
 import React from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
-import { useAllLiveSessions, useAllSessionStatuses, useDirectorySync } from '@/sync/sync-context';
 import { useUIStore } from '@/stores/useUIStore';
-import { useSessionUIStore } from '@/sync/session-ui-store';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { isEmbeddedSessionChat } from '@/components/layout/contextPanelEmbeddedChat';
-import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from './WorkStatusPrimitives';
+import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { openSubagentsPanel } from '@/components/chat/subagents/panel';
+import { WorkStatusCollapsibleSection } from './WorkStatusPrimitives';
+import { SubagentStatusRow } from './SubagentStatusRow';
 import { useReportWorkStatusPresence } from './presenceContext';
-import { formatCost } from './subagentCost';
-import { useSubagentCostRollup } from './useSubagentCostRollup';
-import type { State } from '@/sync/types';
+import { useOpenChildSession } from './useOpenChildSession';
+import { useSubagentRows, type SubagentRow } from './useSubagentRows';
 
 type Props = {
   sessionId: string | null;
@@ -17,69 +20,62 @@ type Props = {
 };
 
 const SECTION_ID = 'subagents';
+const VIRTUALIZE_THRESHOLD = 20;
+const ESTIMATED_ROW_HEIGHT = 44;
+const ESTIMATED_TOUCH_ROW_HEIGHT = 64;
 
-/**
- * Running subagents and, more importantly, their blockers: a permission request
- * raised by a child session has no representation in the transcript, so this
- * panel is the only place it becomes visible.
- */
+const WorkStatusSubagentItem: React.FC<{
+  row: SubagentRow;
+  directory: string | null;
+  openChildSession: (sessionId: string, label: string, childDirectory: string | undefined) => void;
+}> = React.memo(({ row, directory, openChildSession }) => {
+  const { t } = useI18n();
+  const label = row.child.title?.trim() || t('chat.workStatus.subagent.untitled');
+  const handleClick = React.useCallback(() => {
+    openChildSession(row.child.id, label, row.child.directory);
+  }, [label, openChildSession, row.child.directory, row.child.id]);
+  return (
+    <SubagentStatusRow
+      row={row}
+      directory={directory}
+      onClick={directory ? handleClick : undefined}
+      ariaLabel={t('chat.workStatus.action.openSubagent', { name: label })}
+    />
+  );
+});
+
 export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directory }) => {
   const { t } = useI18n();
-  const isMobile = useUIStore((state) => state.isMobile);
-
-  const liveSessions = useAllLiveSessions();
-  const statuses = useAllSessionStatuses();
-  const children = React.useMemo(
-    () => (sessionId ? liveSessions.filter((candidate) => candidate.parentID === sessionId) : []),
-    [liveSessions, sessionId],
-  );
-
-  // Each child's own subtree total (its cost plus every descendant of its
-  // own), so nested subagent-of-subagent cost rolls up under the immediate
-  // child row shown here rather than disappearing.
-  const { perChildCost } = useSubagentCostRollup(sessionId);
-
-  // One subscription covers every child: per-session hooks would multiply
-  // store subscriptions by the number of subagents.
-  const permissions = useDirectorySync(React.useCallback((state: State) => state.permission, []));
-  const questions = useDirectorySync(React.useCallback((state: State) => state.question, []));
-
-  const openContextPanelTab = useUIStore((state) => state.openContextPanelTab);
-  const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
+  const rows = useSubagentRows(sessionId, directory);
   const setSectionExpanded = useUIStore((state) => state.setWorkStatusSectionExpanded);
+  const isMobile = useUIStore((state) => state.isMobile);
+  const panelAvailable = !isMobile && !isVSCodeRuntime();
+  const [scrollElement, setScrollElement] = React.useState<HTMLElement | null>(null);
 
-  // Subagents appearing where there were none is the one moment this section
-  // has something urgent to say, so it opens itself. Only on the empty→present
-  // edge: re-expanding on every count change would fight a user who just
-  // collapsed it.
-  const hadChildren = React.useRef(children.length > 0);
+  const hadChildren = React.useRef(rows.length > 0);
   React.useEffect(() => {
-    const present = children.length > 0;
+    const present = rows.length > 0;
     if (present && !hadChildren.current) setSectionExpanded(SECTION_ID, true);
     hadChildren.current = present;
-  }, [children.length, setSectionExpanded]);
+  }, [rows.length, setSectionExpanded]);
 
-  // Same branch the transcript's Task tool takes: surfaces that cannot host an
-  // embedded panel navigate to the child session instead of opening a tab.
-  const openChildSession = React.useCallback((childId: string, label: string) => {
-    if (!directory) return;
-    if (isEmbeddedSessionChat() || isMobile || isVSCodeRuntime()) {
-      setCurrentSession(childId, directory);
-      return;
-    }
-    openContextPanelTab(directory, {
-      mode: 'chat',
-      dedupeKey: `session:${childId}`,
-      label,
-      readOnly: true,
-    });
-  }, [directory, isMobile, openContextPanelTab, setCurrentSession]);
+  const openChildSession = useOpenChildSession(directory);
 
-  useReportWorkStatusPresence('subagents', children.length > 0);
+  useReportWorkStatusPresence('subagents', rows.length > 0);
 
-  if (children.length === 0) return null;
+  const virtualize = rows.length > VIRTUALIZE_THRESHOLD;
+  const virtualizer = useVirtualizer({
+    count: virtualize ? rows.length : 0,
+    getScrollElement: () => scrollElement,
+    estimateSize: () => (isMobile ? ESTIMATED_TOUCH_ROW_HEIGHT : ESTIMATED_ROW_HEIGHT),
+    overscan: 4,
+    enabled: virtualize && scrollElement !== null,
+    initialRect: { width: 300, height: 336 },
+  });
 
-  const busyChildren = children.filter((child) => statuses[child.id]?.type === 'busy').length;
+  if (rows.length === 0) return null;
+
+  const busyChildren = rows.filter((row) => row.busy).length;
 
   return (
     <WorkStatusCollapsibleSection
@@ -87,39 +83,61 @@ export const WorkStatusSubagentsSection: React.FC<Props> = ({ sessionId, directo
       title={t('chat.workStatus.section.subagents')}
       icon="ai-agent"
       defaultExpanded
-      summary={busyChildren > 0 ? `${busyChildren}/${children.length}` : children.length}
+      summary={busyChildren > 0 ? `${busyChildren}/${rows.length}` : rows.length}
+      titleAction={panelAvailable && directory ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="inline-flex shrink-0">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-6 shrink-0 text-muted-foreground"
+                onClick={() => openSubagentsPanel(directory)}
+                aria-label={t('chat.workStatus.subagent.openPanel')}
+              >
+                <Icon name="external-link" className="size-[0.8125rem]" />
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={6}>{t('chat.workStatus.subagent.openPanel')}</TooltipContent>
+        </Tooltip>
+      ) : undefined}
     >
-      <div className="max-h-56 overflow-y-auto">
-        {children.map((child) => {
-          const blocked = (permissions[child.id]?.length ?? 0) > 0;
-          const asked = (questions[child.id]?.length ?? 0) > 0;
-          const busy = statuses[child.id]?.type === 'busy';
-          const label = child.title?.trim() || t('chat.workStatus.subagent.untitled');
-          const childCost = perChildCost.get(child.id) ?? 0;
-          return (
-            <WorkStatusRow
-              key={child.id}
-              onClick={directory ? () => openChildSession(child.id, label) : undefined}
-              ariaLabel={t('chat.workStatus.action.openSubagent', { name: label })}
-              label={label}
-              value={(
-                <>
-                  {blocked ? (
-                    <WorkStatusValue tone="warning">{t('chat.workStatus.subagent.needsPermission')}</WorkStatusValue>
-                  ) : asked ? (
-                    <WorkStatusValue tone="warning">{t('chat.workStatus.subagent.askedQuestion')}</WorkStatusValue>
-                  ) : busy ? (
-                    <WorkStatusValue tone="info">{t('chat.workStatus.subagent.working')}</WorkStatusValue>
-                  ) : (
-                    <WorkStatusValue tone="muted">{t('chat.workStatus.subagent.done')}</WorkStatusValue>
-                  )}
-                  {childCost > 0 ? <WorkStatusValue tone="muted">{formatCost(childCost)}</WorkStatusValue> : null}
-                </>
-              )}
-            />
-          );
-        })}
-      </div>
+      <ScrollableOverlay
+        ref={setScrollElement}
+        outerClassName="max-h-[21rem]"
+        className={virtualize ? '[overflow-anchor:none]' : undefined}
+        disableHorizontal
+      >
+        {virtualize ? (
+          <div style={{ height: virtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
+            {virtualizer.getVirtualItems().map((item) => {
+              const row = rows[item.index];
+              if (!row) return null;
+              return (
+                <div
+                  key={row.child.id}
+                  data-index={item.index}
+                  ref={isMobile ? virtualizer.measureElement : undefined}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '100%',
+                    transform: `translateY(${item.start}px)`,
+                  }}
+                >
+                  <WorkStatusSubagentItem row={row} directory={directory} openChildSession={openChildSession} />
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          rows.map((row) => (
+            <WorkStatusSubagentItem key={row.child.id} row={row} directory={directory} openChildSession={openChildSession} />
+          ))
+        )}
+      </ScrollableOverlay>
     </WorkStatusCollapsibleSection>
   );
 };

@@ -14,22 +14,46 @@ Ouvrez le panneau navigateur depuis le bouton globe de l'en-tête. Si un serveur
 Un serveur s'ouvre également tout seul quand :
 
 - vous appuyez sur **Ouvrir l'aperçu** sur une adresse locale dans le terminal
-- une [action de projet](/project-actions/) avec ouverture automatique en démarre un
+- une [action de projet](/fr/project-actions/) avec ouverture automatique en démarre un
 - vous suivez un lien local dans un message de la discussion
 
 Vous pouvez toujours saisir l'adresse vous-même. Un simple `localhost:5173` est compris comme `http://`, inutile donc d'écrire le schéma.
 
 ## Travailler avec un OpenChamber distant
 
-Quand OpenChamber tourne sur une autre machine, son serveur de développement s'y trouve aussi — `localhost` sur votre portable désigne tout autre chose. L'application de bureau s'en charge : elle ouvre un port local qui achemine la connexion jusqu'au serveur distant, si bien que la page se charge normalement, avec rechargement à chaud et outils de développement fonctionnels. Vous continuez à saisir l'adresse attendue ; la tuyauterie reste hors de votre chemin.
+Quand OpenChamber tourne sur une autre machine, son serveur de développement se trouve sur *cette* machine — `localhost` sur votre portable désigne tout autre chose. L'application de bureau s'en charge : elle ouvre un port local qui achemine la connexion jusqu'au serveur distant, si bien que la page se charge normalement, avec rechargement à chaud et outils de développement fonctionnels. Vous continuez à saisir l'adresse attendue ; la tuyauterie reste hors de votre chemin.
 
-Cela nécessite l'application de bureau. Dans un onglet de navigateur, seuls les serveurs de votre propre machine peuvent être ouverts.
+L'application OpenChamber pour iOS et Android fait de même : ouvrez l'onglet **Navigateur** dans le tiroir de l'espace de travail, choisissez un serveur de développement en cours d'exécution, et la page se charge sur le téléphone avec rechargement à chaud, y compris via une connexion Relay. Retour remonte d'abord l'historique de la page elle-même, puis revient à la liste des serveurs. Sur le téléphone, la page sert à la consultation : désigner des éléments et dessiner dessus restent réservés au bureau.
+
+## Prévisualiser une session sur une machine connectée
+
+Ouvrez la session depuis le [groupe de sa machine dans la barre latérale](/fr/sidebar/#sessions-sur-dautres-machines), ouvrez le panneau **Navigateur** et choisissez le serveur de développement en cours d'exécution. Les applications de bureau et mobile native peuvent afficher l'aperçu à travers la connexion à la machine.
+
+Un navigateur sur l'ordinateur hub peut ouvrir l'aperçu lorsqu'il est connecté au hub par son adresse locale, comme `http://localhost:3000`. Pour l'ouvrir dans un navigateur sur un autre ordinateur ou un téléphone, configurez un domaine d'aperçu sur le hub. Les applications de bureau et mobile native fonctionnent sans domaine d'aperçu.
+
+### Configurer un domaine d'aperçu
+
+1. Choisissez un domaine HTTPS distinct pour les aperçus. Par exemple, utilisez `preview.example.net` pour un hub à `app.example.com`. Utilisez un domaine enregistré distinct, afin que l'application et son proxy de connexion ne partagent jamais de cookies avec les pages d'aperçu.
+2. Faites pointer un DNS wildcard `*.preview.example.net` vers le reverse proxy du hub. Installez sur ce proxy un certificat valide pour `*.preview.example.net`. Chaque machine et chaque port obtiennent un nom d'hôte stable, si bien que Recharger conserve le stockage du navigateur de l'application de développement.
+3. Transférez l'hôte wildcard vers `127.0.0.1:49642` sur le hub, en préservant le `Host` d'origine, les chemins d'URL et les upgrades WebSocket. Ce port n'accepte que le trafic d'aperçu. Ne transférez pas le wildcard vers l'application et n'utilisez pas l'hôte d'aperçu pour d'autres services. Gardez l'URL de lancement et son ticket à usage unique hors des journaux d'accès du proxy.
+4. Dans **Paramètres → Machines → Cet ordinateur**, réglez **Domaine des aperçus** sur `https://preview.example.net`. N'indiquez pas le wildcard. Ouvrez une session de la machine et choisissez son serveur de développement dans **Navigateur**.
+
+Par exemple, avec un certificat wildcard déjà installé, une configuration Caddy sur le hub ressemble à ceci :
+
+```caddyfile
+*.preview.example.net {
+    tls /etc/caddy/certs/preview.pem /etc/caddy/certs/preview.key
+    reverse_proxy 127.0.0.1:49642
+}
+```
+
+Le hub ouvre l'écoute sur loopback lorsqu'un navigateur distant demande un aperçu. Chaque lien de lancement ne peut servir qu'une fois, dans la minute. L'aperçu utilise un cookie sécurisé, limité à l'hôte et partitionné ; ni ce cookie ni aucun identifiant de l'application n'est envoyé au serveur de développement de la machine. Les cookies de session de l'application de développement restent sur son nom d'hôte d'aperçu et sont partitionnés par le navigateur. Vider le réglage arrête les nouvelles requêtes vers ce domaine.
 
 ## Annoter la page
 
-Voyez [Panneau navigateur](/desktop-browser/) pour désigner des éléments, dessiner sur la page et envoyer le tout dans la discussion.
+Voyez [Panneau navigateur](/fr/desktop-browser/) pour désigner des éléments, dessiner sur la page et envoyer le tout dans la discussion.
 
 ## Voir aussi
 
-- [Actions de projet](/project-actions/) — ouvrir automatiquement un serveur à son démarrage
-- [Panneau navigateur](/desktop-browser/) — annoter les pages et laisser l'agent les piloter
+- [Actions de projet](/fr/project-actions/) — ouvrir automatiquement un serveur à son démarrage
+- [Panneau navigateur](/fr/desktop-browser/) — annoter les pages et laisser l'agent les piloter

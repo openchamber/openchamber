@@ -22,6 +22,7 @@ export type SyncPerformanceCounters = {
   timingPublications: number
   liveSessionAggregateRuns: number
   sidebarStructureBuilds: number
+  sidebarStructureReuses: number
   sidebarOrderBuilds: number
   sidebarOrderMetadataEntries: number
   recentCandidatesVisited: number
@@ -33,7 +34,7 @@ export type SyncPerformanceCounters = {
   streamingHeartbeatAttempts: number
   streamingHeartbeatCommits: number
   permissionChangeCallbacks: number
-  questionChangeCallbacks: number
+  formChangeCallbacks: number
   sessionMessageChangeCallbacks: number
   sessionRenderableNotificationSkips: number
   userMessageHistoryNotificationSkips: number
@@ -65,6 +66,7 @@ const createCounters = (): SyncPerformanceCounters => ({
   timingPublications: 0,
   liveSessionAggregateRuns: 0,
   sidebarStructureBuilds: 0,
+  sidebarStructureReuses: 0,
   sidebarOrderBuilds: 0,
   sidebarOrderMetadataEntries: 0,
   recentCandidatesVisited: 0,
@@ -76,7 +78,7 @@ const createCounters = (): SyncPerformanceCounters => ({
   streamingHeartbeatAttempts: 0,
   streamingHeartbeatCommits: 0,
   permissionChangeCallbacks: 0,
-  questionChangeCallbacks: 0,
+  formChangeCallbacks: 0,
   sessionMessageChangeCallbacks: 0,
   sessionRenderableNotificationSkips: 0,
   userMessageHistoryNotificationSkips: 0,

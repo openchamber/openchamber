@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test"
-import {
+import { directoryEnvironment } from './test-support/directoryEnvironment'
+
+directoryEnvironment({ vscode: true })
+
+const {
   createMessageQueueTarget,
   getMessageQueueKey,
   migrateMessageQueueState,
   parseMessageQueueKey,
   useMessageQueueStore,
-} from "./messageQueueStore"
+} = await import("./messageQueueStore")
 
 beforeEach(() => {
   useMessageQueueStore.setState({ queuedMessages: {}, quarantinedLegacyMessages: {}, sendingIds: {} })
@@ -38,6 +42,37 @@ describe("message queue runtime ownership", () => {
     expect(migrated.quarantinedLegacyMessages?.["session-1"]?.[0]?.content).toBe("legacy")
   })
 
+  test("keeps what was captured at queue time on the local message", () => {
+    const target = createMessageQueueTarget("session-1", "/repo", "runtime-a")!
+    const context = [{ kind: "synthetic" as const, text: "conflict payload" }]
+    useMessageQueueStore.getState().addToQueue(target, {
+      content: "@Builder do it",
+      text: "do it",
+      agentMention: "Builder",
+      context,
+    })
+    useMessageQueueStore.getState().addToQueue(target, { content: "plain" })
+
+    const [captured, plain] = useMessageQueueStore.getState().getQueueForTarget(target)
+    expect(captured?.content).toBe("@Builder do it")
+    expect(captured?.text).toBe("do it")
+    expect(captured?.agentMention).toBe("Builder")
+    expect(captured?.context).toEqual(context)
+    expect(plain?.text).toBe("plain")
+    expect(plain?.agentMention).toBe(undefined)
+    expect(plain?.context).toBe(undefined)
+  })
+
+  test("messages persisted before delivery text existed deliver their content", () => {
+    const migrated = migrateMessageQueueState({
+      queuedMessages: {
+        "runtime-a\n/repo\nsession-1": [{ id: "queued-1", content: "@Builder old", createdAt: 1 }],
+      },
+    }, 2)
+
+    expect(migrated.queuedMessages?.["runtime-a\n/repo\nsession-1"]?.[0]?.text).toBe("@Builder old")
+  })
+
   test("bounds each queue to the newest 20 messages", () => {
     const target = createMessageQueueTarget("session-1", "/repo", "runtime-a")!
     for (let index = 0; index < 25; index += 1) {
@@ -51,6 +86,22 @@ describe("message queue runtime ownership", () => {
 })
 
 describe("in-flight queued sends", () => {
+  test("manual take sends ordinary messages and leaves typed actions queued in order", async () => {
+    const target = createMessageQueueTarget("session-1", "/repo", "runtime-a")!
+    const store = useMessageQueueStore.getState()
+    await store.addToQueue(target, { content: "first" })
+    await store.addToQueue(target, { action: 'compact', content: '/compact', text: '' })
+    await store.addToQueue(target, { content: "second" })
+    const compact = store.getQueueForTarget(target)[1]
+
+    const taken = await store.takeForSend(target)
+
+    expect(taken.map((message) => message.content)).toEqual(["first", "second"])
+    expect(store.getQueueForTarget(target).map((message) => message.content)).toEqual(['/compact'])
+    expect(await store.takeForSend(target, compact.id)).toEqual([])
+    expect(store.getQueueForTarget(target).map((message) => message.content)).toEqual(['/compact'])
+  })
+
   test("hides a dispatched message from the sendable queue but keeps it visible", () => {
     const target = createMessageQueueTarget("session-1", "/repo", "runtime-a")!
     const store = useMessageQueueStore.getState()
@@ -92,5 +143,126 @@ describe("in-flight queued sends", () => {
     useMessageQueueStore.getState().clearQueue(target)
 
     expect(useMessageQueueStore.getState().getQueueForTarget(target)).toHaveLength(0)
+  })
+})
+
+describe("a session that moves", () => {
+  const source = createMessageQueueTarget("session-1", "/repo", "runtime-a")!
+  const destination = createMessageQueueTarget("session-1", "/repo/moved", "runtime-a")!
+
+  test("a queue waiting on a busy session moves whole, and the old key has nothing to dispatch", () => {
+    useMessageQueueStore.getState().addToQueue(source, { content: "queued while busy" })
+
+    useMessageQueueStore.getState().followSessionMove(destination)
+
+    const state = useMessageQueueStore.getState()
+    expect(Object.keys(state.queuedMessages)).toEqual([getMessageQueueKey(destination)])
+    expect(state.getSendableQueue(destination).map((message) => message.content)).toEqual(["queued while busy"])
+    expect(state.getSendableQueue(source)).toEqual([])
+  })
+
+  test("a send in flight during the move is delivered once and settles at the destination", () => {
+    const store = useMessageQueueStore.getState()
+    store.addToQueue(source, { content: "in flight" })
+    store.addToQueue(source, { content: "next" })
+    const [inFlight] = useMessageQueueStore.getState().getQueueForTarget(source)
+    useMessageQueueStore.getState().markSending(source, inFlight.id)
+
+    useMessageQueueStore.getState().followSessionMove(destination)
+    // The destination must not offer the message that is still being sent.
+    expect(useMessageQueueStore.getState().getSendableQueue(destination).map((message) => message.content)).toEqual(["next"])
+
+    // What the auto-send hook does when the send resolves.
+    const located = useMessageQueueStore.getState().locateQueuedMessage(source, inFlight.id)
+    expect(located).toEqual(destination)
+    useMessageQueueStore.getState().removeFromQueue(located, inFlight.id)
+    useMessageQueueStore.getState().clearSending(useMessageQueueStore.getState().locateQueuedMessage(source, inFlight.id), inFlight.id)
+
+    const state = useMessageQueueStore.getState()
+    expect(state.getQueueForTarget(destination).map((message) => message.content)).toEqual(["next"])
+    expect(state.sendingIds).toEqual({})
+    expect(Object.keys(state.queuedMessages)).toEqual([getMessageQueueKey(destination)])
+  })
+
+  test("a move to the directory the queue is already under changes nothing", () => {
+    useMessageQueueStore.getState().addToQueue(source, { content: "queued" })
+    const before = useMessageQueueStore.getState().queuedMessages
+
+    useMessageQueueStore.getState().followSessionMove(source)
+
+    expect(useMessageQueueStore.getState().queuedMessages).toBe(before)
+  })
+})
+
+describe("VS Code panels sharing one storage", () => {
+  const STORAGE_KEY = "message-queue-store"
+  const storedContents = async () => {
+    const { flushDeferredStorage, getSafeStorage } = await import("./utils/safeStorage")
+    flushDeferredStorage()
+    const raw = getSafeStorage().getItem(STORAGE_KEY)
+    const queues = migrateMessageQueueState(raw === null ? {} : JSON.parse(raw).state, 3).queuedMessages ?? {}
+    return Object.values(queues).flat().map((message) => message.content).sort()
+  }
+
+  test("a panel's save keeps the queues another panel saved, and its own removals still land", async () => {
+    const { getSafeStorage } = await import("./utils/safeStorage")
+    const here = createMessageQueueTarget("session-1", "/repo", "local")!
+    const other = createMessageQueueTarget("session-2", "/repo", "local")!
+    const store = useMessageQueueStore.getState()
+    store.addToQueue(here, { content: "queued here" })
+    await storedContents()
+
+    const theirs = JSON.parse(getSafeStorage().getItem(STORAGE_KEY)!)
+    theirs.state.queuedMessages[getMessageQueueKey(other)] = [{ id: "queued-other", content: "queued in the other panel", text: "queued in the other panel", createdAt: 2 }]
+    getSafeStorage().setItem(STORAGE_KEY, JSON.stringify(theirs))
+
+    store.addToQueue(here, { content: "queued here later" })
+    expect(await storedContents()).toEqual(["queued here", "queued here later", "queued in the other panel"])
+
+    store.clearQueue(here)
+    expect(await storedContents()).toEqual(["queued in the other panel"])
+
+    store.clearQueue(other)
+    expect(await storedContents()).toEqual([])
+  })
+
+  test("a queue another panel stored broken does not stop this panel's saves", async () => {
+    const { getSafeStorage } = await import("./utils/safeStorage")
+    const here = createMessageQueueTarget("session-1", "/repo", "local")!
+    getSafeStorage().setItem(STORAGE_KEY, JSON.stringify({ state: { queuedMessages: { broken: null } }, version: 3 }))
+
+    useMessageQueueStore.getState().addToQueue(here, { content: "queued here" })
+
+    expect(await storedContents()).toEqual(["queued here"])
+  })
+
+  test("a save after another panel's failed save left no stored queue keeps every queue of this panel", async () => {
+    const { getSafeStorage } = await import("./utils/safeStorage")
+    const here = createMessageQueueTarget("session-1", "/repo", "local")!
+    const elsewhere = createMessageQueueTarget("session-2", "/repo", "local")!
+    const store = useMessageQueueStore.getState()
+    store.addToQueue(here, { content: "queued first" })
+    store.addToQueue(elsewhere, { content: "queued in another session" })
+    await storedContents()
+    getSafeStorage().removeItem(STORAGE_KEY)
+
+    store.addToQueue(here, { content: "queued later" })
+
+    expect(await storedContents()).toEqual(["queued first", "queued in another session", "queued later"])
+  })
+
+  test("a save to a queue another panel also changed keeps that panel's additions and removals", async () => {
+    const { getSafeStorage } = await import("./utils/safeStorage")
+    const here = createMessageQueueTarget("session-1", "/repo", "local")!
+    const store = useMessageQueueStore.getState()
+    store.addToQueue(here, { content: "sent by the other panel" })
+    await storedContents()
+
+    const theirs = JSON.parse(getSafeStorage().getItem(STORAGE_KEY)!)
+    theirs.state.queuedMessages[getMessageQueueKey(here)] = [{ id: "queued-other", content: "queued in the other panel", text: "queued in the other panel", createdAt: 2 }]
+    getSafeStorage().setItem(STORAGE_KEY, JSON.stringify(theirs))
+
+    store.addToQueue(here, { content: "queued here later" })
+    expect(await storedContents()).toEqual(["queued here later", "queued in the other panel"])
   })
 })

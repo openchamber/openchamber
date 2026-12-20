@@ -159,6 +159,12 @@ describe('toProjectRelativeMentionPath', () => {
         expect(toProjectRelativeMentionPath('/repo/src/a.ts', '/repo/')).toBe('src/a.ts');
     });
 
+    test('a Windows drive letter matches the root in either case', () => {
+        expect(toProjectRelativeMentionPath('c:\\repo\\src\\a.ts', 'C:/repo')).toBe('src/a.ts');
+        expect(toProjectRelativeMentionPath('C:/repo/src/a.ts', 'c:/repo')).toBe('src/a.ts');
+        expect(toProjectRelativeMentionPath('c:/other/a.ts', 'C:/repo')).toBe('C:/other/a.ts');
+    });
+
     test('a path outside the root stays absolute', () => {
         expect(toProjectRelativeMentionPath('/other/a.ts', '/repo')).toBe('/other/a.ts');
     });

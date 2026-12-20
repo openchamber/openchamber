@@ -14,7 +14,7 @@ Abre el panel del navegador con el botón del globo de la cabecera. Si ya hay un
 Un servidor de desarrollo también se abre solo cuando:
 
 - pulsas **Abrir vista previa** sobre una dirección local en la terminal
-- una [acción de proyecto](/project-actions/) con apertura automática arranca uno
+- una [acción de proyecto](/es/project-actions/) con apertura automática arranca uno
 - sigues un enlace local en un mensaje del chat
 
 Siempre puedes escribir la dirección a mano. Un simple `localhost:5173` se entiende como `http://`, así que no hace falta escribir el esquema.
@@ -23,13 +23,37 @@ Siempre puedes escribir la dirección a mano. Un simple `localhost:5173` se enti
 
 Cuando OpenChamber corre en otra máquina, su servidor de desarrollo está en *esa* máquina — `localhost` en tu portátil apunta a otro sitio completamente distinto. La aplicación de escritorio se encarga: abre un puerto local que lleva la conexión hasta el servidor remoto, de modo que la página carga con normalidad, con recarga en caliente y herramientas de desarrollo funcionando. Tú sigues escribiendo la dirección que esperas; la fontanería no te estorba.
 
-Esto requiere la aplicación de escritorio. En una pestaña del navegador solo se pueden abrir servidores de tu propia máquina.
+La app de OpenChamber para iOS y Android hace lo mismo: abre la pestaña **Navegador** en el cajón del espacio de trabajo, elige un servidor de desarrollo en marcha y la página carga en el teléfono con recarga en caliente, también a través de una conexión por Relay. Atrás recorre primero el historial de la propia página y luego vuelve a la lista de servidores. En el teléfono la página es para verla: señalar elementos y dibujar sobre ella siguen siendo cosa del escritorio.
+
+## Vista previa de una sesión en una máquina conectada
+
+Abre la sesión desde el [grupo de su máquina en la barra lateral](/es/sidebar/#sesiones-de-otras-máquinas), abre el panel **Navegador** y elige el servidor de desarrollo en marcha. La app de escritorio y las apps nativas para teléfono pueden mostrar la vista previa a través de la conexión con la máquina.
+
+Un navegador en el equipo central puede abrir la vista previa cuando se conecta al equipo central por su dirección local, como `http://localhost:3000`. Para abrirla en un navegador de otro equipo o de un teléfono, configura un dominio de vista previa en el equipo central. La app de escritorio y las apps nativas para teléfono funcionan sin dominio de vista previa.
+
+### Configurar un dominio de vista previa
+
+1. Elige un dominio HTTPS aparte para las vistas previas. Por ejemplo, usa `preview.example.net` para un equipo central en `app.example.com`. Usa un dominio registrado distinto para que la app y su proxy de inicio de sesión nunca compartan cookies con las páginas de vista previa.
+2. Apunta un DNS comodín para `*.preview.example.net` al proxy inverso del equipo central. Instala en ese proxy un certificado válido para `*.preview.example.net`. Cada máquina y puerto recibe un nombre de host estable, así que Recargar conserva el almacenamiento del navegador de la app en desarrollo.
+3. Reenvía el host comodín a `127.0.0.1:49642` en el equipo central, conservando el `Host` original, las rutas de las URL y las actualizaciones a WebSocket. Este puerto solo acepta tráfico de vista previa. No reenvíes el comodín a la app ni uses el host de vista previa para otros servicios. Mantén la URL de apertura y su ticket de un solo uso fuera de los registros de acceso del proxy.
+4. En **Ajustes → Máquinas → Este equipo**, pon `https://preview.example.net` en **Dominio de vista previa**. No incluyas el comodín. Abre una sesión de la máquina y elige su servidor de desarrollo en **Navegador**.
+
+Por ejemplo, con un certificado comodín ya instalado, una configuración de Caddy en el equipo central es:
+
+```caddyfile
+*.preview.example.net {
+    tls /etc/caddy/certs/preview.pem /etc/caddy/certs/preview.key
+    reverse_proxy 127.0.0.1:49642
+}
+```
+
+El equipo central abre el puerto de escucha en loopback cuando un navegador remoto pide una vista previa. Cada enlace de apertura se puede usar una vez durante un minuto. La vista previa usa una cookie segura, particionada y solo para su host; ni esa cookie ni ninguna credencial de la app se envían al servidor de desarrollo de la máquina. Las cookies de sesión de la app en desarrollo se quedan en su nombre de host de vista previa y el navegador las particiona. Al borrar el ajuste dejan de enviarse solicitudes nuevas a ese dominio.
 
 ## Anotar la página
 
-Consulta [Panel del navegador](/desktop-browser/) para señalar elementos, dibujar sobre la página y enviarlo todo al chat.
+Consulta [Panel del navegador](/es/desktop-browser/) para señalar elementos, dibujar sobre la página y enviarlo todo al chat.
 
 ## Relacionado
 
-- [Acciones de proyecto](/project-actions/) — abrir un servidor automáticamente al arrancarlo
-- [Panel del navegador](/desktop-browser/) — anotar páginas y dejar que el agente las maneje
+- [Acciones de proyecto](/es/project-actions/) — abrir un servidor automáticamente al arrancarlo
+- [Panel del navegador](/es/desktop-browser/) — anotar páginas y dejar que el agente las maneje

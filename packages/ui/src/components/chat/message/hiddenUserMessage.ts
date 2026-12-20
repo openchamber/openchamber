@@ -1,34 +1,30 @@
-import type { Message, Part } from '@opencode-ai/sdk/v2';
+import type { Message, Part } from '@/lib/opencode/model';
+import { readPromptOrigin } from '@/lib/opencode/prompt-origin';
 
 import { deriveMessageRole } from './messageRole';
-import { filterVisibleParts, normalizeParts } from './partUtils';
+import { isEmptyTextPart, normalizeParts } from './partUtils';
 import { normalizeUserDisplayParts } from './normalizeUserDisplayParts';
+import { readSourceControlProvider } from '@/lib/source-control/providers/registry';
 
-/**
- * A user message is hidden when none of its parts survive display
- * normalization (e.g. synthetic subagent-completion nudges). Turns separated
- * only by such messages should render as one continuous flow.
- */
-// Streaming recomputes turn projections often; cache by parts reference so
-// unchanged messages resolve without re-running display normalization.
-const hiddenByPartsPlanMode = new WeakMap<Part[], boolean>();
-const hiddenByPartsNoPlanMode = new WeakMap<Part[], boolean>();
+type UserMessageEntry = { info: Message; parts: Part[] };
+const hiddenByEntry = new WeakMap<UserMessageEntry, boolean>();
+
+export const hasVisibleUserMessageContent = (parts: Part[], hasPromptOrigin: boolean): boolean =>
+    hasPromptOrigin || parts.some((part) => !isEmptyTextPart(part));
 
 export const isHiddenUserMessage = (
-    entry: { info: Message; parts: Part[] } | null | undefined,
-    options: { planModeEnabled: boolean }
+    entry: UserMessageEntry | null | undefined,
 ): boolean => {
     if (!entry) return false;
     if (!deriveMessageRole(entry.info).isUser) return false;
 
-    const cache = options.planModeEnabled ? hiddenByPartsPlanMode : hiddenByPartsNoPlanMode;
-    const cached = cache.get(entry.parts);
+    const cached = hiddenByEntry.get(entry);
     if (cached !== undefined) {
         return cached;
     }
 
-    const parts = normalizeUserDisplayParts(normalizeParts(entry.parts), { planModeEnabled: options.planModeEnabled });
-    const hidden = filterVisibleParts(parts, { includeReasoning: true }).length === 0;
-    cache.set(entry.parts, hidden);
+    const parts = normalizeUserDisplayParts(normalizeParts(entry.parts), readSourceControlProvider);
+    const hidden = !hasVisibleUserMessageContent(parts, Boolean(readPromptOrigin(entry.info)));
+    hiddenByEntry.set(entry, hidden);
     return hidden;
 };

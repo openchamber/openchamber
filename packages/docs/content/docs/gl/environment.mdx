@@ -1,0 +1,199 @@
+---
+title: Variables de contorno
+description: Configura OpenChamber e a súa integración con OpenCode mediante variables de contorno.
+---
+
+# Variables de contorno
+
+OpenChamber le estas variables de contorno ao arrancar. Para os servizos de arranque, `openchamber startup enable` garda de forma predeterminada unha instantánea do contorno actual, así que volve executalo despois de cambiar variables que queiras que use o servizo. As variables que o propio OpenChamber definiu no shell desde o que o executas, como o terminal da app de escritorio ou o shell dun axente, quedan fóra do servizo; as túas propias exportacións tamén pasan desde alí, a non ser que volvas exportar un nome que OpenChamber xa definira nese shell, cousa que nun terminal normal non pasa.
+
+## Variables para OpenCode, Git e o terminal
+
+Para darlles a OpenCode, a Git, ao terminal e ás [accións de proxecto](/gl/project-actions/) variables túas, como un token de API ou o enderezo dunha base de datos, engádeas en **Axustes → Xeral → Variables de contorno** en lugar de exportalas antes de que arranque OpenChamber. Os valores quedan na máquina que executa OpenChamber, en `environment.json` no directorio de datos, e só os pode ler o teu usuario. Axustes nunca volve amosar un valor: podes substituílo ou eliminalo, pero non lelo de novo.
+
+- OpenCode recíbeas cando arranca, así que reinícao despois dun cambio. Axustes ofrece o botón.
+- As variables que defines con `opencode service set env` tamén chegan a OpenCode. As de Axustes teñen prioridade.
+- Git, o terminal e as accións de proxecto recíbenas na seguinte execución.
+- As variables que OpenChamber define para o propio OpenCode, como o seu contrasinal e a súa configuración, teñen prioridade sobre as túas.
+
+Un proxecto pode engadir as súas propias variables, ou un comando como `direnv export json` que as imprima, en **Axustes → Proxectos**. Consulta [Proxectos](/gl/projects/#contorno-do-proxecto).
+
+Estas variables non chegan a un servidor de OpenCode que iniciaches ti, e a extensión de VS Code non ten este axuste. Todo o que segue leo o propio OpenChamber ao arrancar.
+
+## Servidor de OpenChamber
+
+### `OPENCHAMBER_HOST`
+
+Enderezo de escoita do servidor web de OpenChamber. Usa `0.0.0.0` para permitir o acceso desde outras máquinas.
+
+### `OPENCHAMBER_LAN_URL`
+
+O enderezo que usan outros dispositivos da túa rede para chegar a OpenChamber, como `http://192.168.1.20:3000`. As ligazóns de emparellamento e os códigos QR ofrecen este en lugar do enderezo que detecta o propio OpenChamber. Defíneo cando esa detección falla, por exemplo en Docker, onde OpenChamber só ve o enderezo interno do contedor.
+
+### `OPENCHAMBER_UI_PASSWORD`
+
+Contrasinal para a interface do navegador. Úsao cando escoites fóra de localhost, uses túneles ou o executes detrás dun proxy inverso.
+
+### `OPENCHAMBER_UI_SESSION_TTL_HOURS`
+
+Canto dura un inicio de sesión no navegador, en horas, cando "Confiar neste dispositivo" está desactivado. O valor predeterminado é `12`.
+
+### `OPENCHAMBER_UI_TRUSTED_SESSION_TTL_DAYS`
+
+Canto dura un inicio de sesión, en días, nun dispositivo no que decidiches confiar. O valor predeterminado é `7`.
+
+### `OPENCHAMBER_API_ONLY`
+
+Inicia OpenChamber en modo sen interface cando vale `true` ou `1`. As rutas da API seguen dispoñibles para os clientes de escritorio e móbiles, pero non se serve a interface do navegador.
+
+### `OPENCHAMBER_FRAME_ANCESTORS`
+
+Orixes que poden amosar OpenChamber dentro dun frame na súa propia páxina, separadas por espazos, por exemplo `https://dash.example.com`. `*` permite calquera sitio. De forma predeterminada só o propio OpenChamber e as súas apps de escritorio e móbiles poden incrustalo, o que impide que outros sitios superpoñan cousas aos seus botóns.
+
+### `OPENCHAMBER_TRUSTED_PROXIES`
+
+Enderezos de proxies inversos que se executan noutra máquina ou noutro contedor, separados por comas, como `192.168.1.10` ou `172.18.0.0/16`. OpenChamber limita os intentos fallidos de inicio de sesión por cliente e le o enderezo do cliente de `X-Forwarded-For` só cando a solicitude vén desta máquina ou dun enderezo listado aquí. Un proxy que non estea listado conta como un único cliente, así que os intentos fallidos dunha persoa poden impedir durante un tempo que inicie sesión calquera que estea detrás del.
+
+### `OPENCHAMBER_DATA_DIR`
+
+Substitúe o directorio de datos de OpenChamber. O valor predeterminado é `~/.config/openchamber`.
+
+Todo o que garda OpenChamber vive neste directorio: axustes, autenticación, configuracións de proxectos, temas, plans e modelos de voz. Unha instancia que xa usaba un directorio personalizado antes da versión 1.23 recibe no primeiro arranque unha copia dos seus cartafoles `projects`, `themes` e `speech-models` desde `~/.config/openchamber`; os orixinais quedan no seu sitio e non se mestura nada.
+
+### `OPENCHAMBER_CHATS_DIR`
+
+Move os directorios xestionados que crea OpenChamber para os chats sen proxecto. O valor predeterminado é `~/.config/openchamber/chats`. Defíneo cun directorio que poida ler o servidor de OpenCode cando OpenChamber e OpenCode se executan con usuarios distintos. Os chats existentes non se moven.
+
+### `OPENCHAMBER_COMPRESS_API`
+
+Controla a compresión das respostas da API. Usa `true` ou `1` para forzala e `false` ou `0` para desactivala.
+
+### `OPENCHAMBER_SKIP_API_COMPRESSION`
+
+Desactiva a compresión das respostas da API cando vale `true` ou `1`. Ten prioridade sobre `OPENCHAMBER_COMPRESS_API`.
+
+### `OPENCHAMBER_VERBOSE_REQUEST_LOGS`
+
+Activa rexistros detallados das solicitudes HTTP cando vale `true` ou `1`.
+
+### `OPENCHAMBER_UPDATE_API_URL`
+
+Substitúe o endpoint da API de comprobación de actualizacións. A maioría dos usuarios deberían deixala sen definir.
+
+### `OPENCHAMBER_PACKAGE_MANAGER`
+
+Forza o xestor de paquetes que usan as operacións de actualización cando a detección automática se equivoca.
+
+## Informes de uso
+
+### `DO_NOT_TRACK`
+
+Desactiva o informe anónimo de uso cando ten calquera valor agás `0` ou `false`, como `DO_NOT_TRACK=1`. As comprobacións de actualizacións seguen funcionando para que che sigan chegando as correccións de seguranza, pero xa non envían o ID anónimo da instalación. **Enviar informes anónimos de uso** aparece desactivado en Axustes, xunto co motivo.
+
+## Proxy
+
+### `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`
+
+Envía a través dun proxy as solicitudes saíntes propias de OpenChamber, como os límites de uso e os catálogos de skills. Os nomes en minúsculas tamén funcionan. Os hosts de `NO_PROXY` conéctanse directamente, e `localhost`, `127.0.0.1` e `::1` fano sempre, para que os retornos do inicio de sesión e o servidor local de OpenCode sigan funcionando.
+
+**Axustes > Xeral > Proxy de saída** aplícase ás consultas de cota e uso de OpenChamber, aos metadatos de models.dev, aos catálogos de skills (incluído Git coa identidade do sistema) e ás comprobacións de actualizacións do servidor. Introduce un URL de proxy HTTP ou HTTPS sen credenciais nin ruta. As novas solicitudes úsano de inmediato e fallan se o proxy non está dispoñible. Baleira o campo e garda para volver ao contorno de arranque. O control está oculto na app móbil, na interface móbil aloxada e en VS Code.
+
+## Servidor de OpenCode
+
+### `OPENCODE_HOST`
+
+Conecta OpenChamber a un servidor de OpenCode existente. O valor ten que ser unha orixe `http` ou `https` cun porto explícito e sen ruta, consulta nin hash. `OPENCODE_HOST` ten prioridade sobre `OPENCODE_PORT`.
+
+### `OPENCODE_PORT`
+
+Define o porto do servidor de OpenCode. Co OpenCode xestionado, solicita ese porto para o servidor xestionado; con `OPENCODE_SKIP_START=true` conéctase a un servidor externo nese porto.
+
+### `OPENCODE_SKIP_START`
+
+Impide que OpenChamber inicie o seu propio servidor de OpenCode cando vale `true`.
+
+### `OPENCHAMBER_OPENCODE_HOSTNAME`
+
+Nome de host de escoita do servidor de OpenCode que xestiona OpenChamber. O valor predeterminado é `127.0.0.1`.
+
+### `OPENCHAMBER_OPENCODE_HEALTH_TIMEOUT_MS`
+
+Tempo límite dunha comprobación de estado de OpenCode, en milisegundos. O valor predeterminado é `5000`.
+
+### `OPENCHAMBER_OPENCODE_HEALTH_CONSECUTIVE_FAILURES`
+
+Fallos contabilizados consecutivos da comprobación de estado antes de que OpenChamber reinicie un proceso de OpenCode xestionado que segue en execución. O valor predeterminado é `20`. As sesións ocupadas poden atrasar o reinicio.
+
+### `OPENCHAMBER_OPENCODE_HEALTH_INTERVAL_MS`
+
+Substitúe o intervalo da comprobación de estado do OpenCode xestionado, en milisegundos. Tamén define o tempo mínimo entre fallos contabilizados. O valor predeterminado é `0`, que mantén o intervalo de `15000` milisegundos do servidor.
+
+### `OPENCHAMBER_OPENCODE_HEALTH_CACHE_MS`
+
+Canto tempo reutiliza OpenChamber o resultado dunha comprobación de estado do OpenCode xestionado, incluído un fallo, en milisegundos. O valor predeterminado é `750`.
+
+### `OPENCODE_BINARY`
+
+Ruta ao executable `opencode` que debe executar OpenChamber.
+
+### `OPENCODE_CONFIG`
+
+Ruta a un ficheiro de configuración concreto de OpenCode.
+
+### `OPENCODE_CONFIG_DIR`
+
+Ruta a un directorio de configuración concreto de OpenCode para axentes, skills, fragmentos e a detección da configuración.
+
+### `OPENCODE_DATA_DIR`
+
+Directorio de datos personalizado para o servidor de OpenCode xestionado.
+
+### `OPENCODE_JWT_SECRET`
+
+Segredo co que se asinan os tokens de autenticación da interface. Usa un valor aleatorio longo nas instalacións de servizo persistentes.
+
+## Terminal e Git
+
+### `OPENCHAMBER_TERMINAL_SHELL`
+
+Executable de shell que se usa nas sesións de terminal de OpenChamber.
+
+### `OPENCHAMBER_GIT_BINARY`
+
+Executable de Git que usan as funcións de Git de OpenChamber.
+
+### `GIT_BINARY`
+
+Alternativa para substituír o executable de Git. Para a configuración específica de OpenChamber, mellor `OPENCHAMBER_GIT_BINARY`.
+
+### `OPENCHAMBER_GIT_READ_CACHE_TTL_MS`
+
+Tempo de vida, en milisegundos, das lecturas de ficheiros respaldadas por Git que se gardan en caché. Define `0` para desactivar esta caché mentres depuras.
+
+## Voz e túneles
+
+### `OPENAI_API_KEY`
+
+Chave de API que usan as funcións de voz de OpenChamber cando chaman directamente a OpenAI. Nunca se envía a un servidor personalizado compatible con OpenAI: dálle a ese servidor a súa propia chave en Axustes.
+
+### `OPENCHAMBER_ALLOW_REMOTE_OPENAI_COMPAT_URLS`
+
+Permite URL base remotos compatibles con OpenAI para as funcións de voz cando vale `true` ou `1`.
+
+### `NGROK_AUTHTOKEN`
+
+Token de autenticación de ngrok que usan os comandos de túnel de OpenChamber. Tamén podes configurar ngrok con `ngrok config add-authtoken <token>`.
+
+## Axudas de execución
+
+### `BUN_BINARY`
+
+Executable de Bun que debe usar OpenChamber ao lanzar procesos daemon.
+
+### `BUN_INSTALL`
+
+Raíz da instalación de Bun. OpenChamber úsaa para atopar `bin/bun` ao arrancar o daemon e nas actualizacións.
+
+### `VITE_OPENCODE_URL`
+
+URL base da API en tempo de compilación para a app web construída con Vite. A maioría dos usuarios non deberían definila para un uso normal da CLI ou da app de escritorio.

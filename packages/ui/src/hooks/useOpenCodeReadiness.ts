@@ -1,21 +1,28 @@
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectCatalogLoadedForDirectory, useConfigStore } from '@/stores/useConfigStore';
+import { fromDirectoryKey, toConfigDirectoryKey } from '@/stores/config/directories';
+import { useWorktreeBootstrapFailed } from '@/hooks/useWorktreeBootstrapPending';
 
-export function useOpenCodeReadiness() {
-  const isInitialized = useConfigStore((s) => s.isInitialized);
+type ReadinessState = ReturnType<typeof useConfigStore.getState>;
+
+const holdsCatalog = (state: ReadinessState, resource: 'models' | 'agents', directory: string | null | undefined): boolean => {
+  const key = directory === undefined ? state.activeDirectoryKey : toConfigDirectoryKey(directory);
+  const scoped = key === state.activeDirectoryKey ? state : state.directoryScoped[key];
+  return ((resource === 'models' ? scoped?.providers : scoped?.agents)?.length ?? 0) > 0;
+};
+
+export function useOpenCodeReadiness(resource: 'models' | 'agents' = 'models', directory?: string | null, confirmedOnly = false) {
   const connectionPhase = useConfigStore((s) => s.connectionPhase);
   const lastDisconnectReason = useConfigStore((s) => s.lastDisconnectReason);
-  // Stale-while-revalidate: when provider data was hydrated from the persisted
-  // cache, treat the pickers as ready immediately so they paint last-known
-  // models/agents while initializeApp() refreshes in the background. Without
-  // this, the cache is invisible — the pickers stay on "Loading…" until the
-  // full init round-trip completes even though the data is already in the store.
-  const hasCachedProviders = useConfigStore((s) => s.providers.length > 0);
-  const isReady = isInitialized || hasCachedProviders;
-  // Only surface "unavailable" when we have nothing to show AND init failed.
-  const isUnavailable = !isReady && lastDisconnectReason === 'init_error';
+  const isLoaded = useConfigStore((s) => selectCatalogLoadedForDirectory(s, resource, directory));
+  const holdsList = useConfigStore((s) => !(confirmedOnly && directory !== undefined) && holdsCatalog(s, resource, directory));
+  const activeDirectory = useConfigStore((s) => fromDirectoryKey(s.activeDirectoryKey));
+  const worktreeSetupFailed = useWorktreeBootstrapFailed(directory ?? activeDirectory);
+  const isReady = isLoaded || holdsList;
+  const isUnavailable = !isReady && (lastDisconnectReason === 'init_error' || worktreeSetupFailed);
 
   return {
     isReady,
+    isLoaded,
     isLoading: !isReady && !isUnavailable,
     isUnavailable,
     connectionPhase,

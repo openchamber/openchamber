@@ -1,0 +1,5 @@
+/* The home-screen quick actions. Info.plist holds these keys, and iOS swaps in the phone's language. */
+"SHORTCUT_NEW_SESSION_TITLE" = "Nova sessão";
+"SHORTCUT_WAITING_TITLE" = "Esperando por mim";
+"SHORTCUT_DICTATE_TITLE" = "Ditado";
+"NSMicrophoneUsageDescription" = "O OpenChamber usa o microfone para ditado e conversas por voz. As conversas continuam quando você bloqueia a tela.";

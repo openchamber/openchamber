@@ -1,5 +1,5 @@
 import { Children, isValidElement, type ReactNode } from 'react';
-import { redactSensitiveUrl } from '@/lib/desktopHosts';
+import { redactSensitiveUrl } from '@/lib/hostUrl';
 import type { NotificationInboxKind } from '@/lib/notificationInboxFilter';
 import { isSessionIdentityLabel } from './notification-session-context';
 

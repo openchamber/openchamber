@@ -2,126 +2,85 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Radio } from '@/components/ui/radio';
-import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useI18n } from '@/lib/i18n';
+import { isNewSetting } from '@/lib/settings/newSettings';
+import { isSettingsAnchorAvailable, type SettingsSearchAvailabilityContext } from '@/lib/settings/search';
 import { cn } from '@/lib/utils';
 import { SettingsInfoHint } from './SettingsInfoHint';
+import { settingsChipClassName } from './settingsChip.styles';
 
-/**
- * Width cap shared by every settings value picker.
- *
- * `applyTypography` scales the `--typography-*` vars but never the root rem,
- * so a rem-based cap (`max-w-48`) stays 192px while the label inside it grows,
- * and the value clips at 150–200% interface font size. `ch` is measured
- * against the trigger's own `typography-ui-label` font, so the cap grows with
- * the setting. Below `@xl` the field row stacks and the control is plain
- * `w-full`, so this cap only binds on wide panes.
- */
-const SETTINGS_TRIGGER_WIDTH_CLASS = 'w-full min-w-[22ch] max-w-[40ch]';
+const SETTINGS_TRIGGER_WIDTH_CLASS = 'w-fit max-w-[28ch]';
 
-/** Settings select trigger: full column width in stacked cells; capped in field rows via parent. */
 export const SETTINGS_SELECT_TRIGGER_CLASS = SETTINGS_TRIGGER_WIDTH_CLASS;
-export const SETTINGS_SELECT_SIZE = 'settings' as const;
 
-/** Fixed-width select used inside full-width SettingsFieldRow control columns. */
 export const SETTINGS_SELECT_ROW_TRIGGER_CLASS = SETTINGS_TRIGGER_WIDTH_CLASS;
 
-/**
- * Width for every settings NumberInput stepper. Font-relative for the same
- * reason as the trigger cap above: a rem-fixed `w-16`/`w-20`/`w-24`/`w-32`
- * clips its own digits once the interface font is scaled up. The explicit
- * `typography-ui-label` pins `ch` to the same scaled font the inner numeric
- * field renders in, since the wrapper would otherwise inherit an unscaled one.
- */
-export const SETTINGS_NUMBER_INPUT_CLASS = 'typography-ui-label w-[16ch]';
+export const SETTINGS_NUMBER_INPUT_CLASS = 'typography-ui-label w-[calc(5.75rem+5ch)]';
 
-/** Compact reset / icon action next to a settings control (matches h-8 controls). */
 export const SETTINGS_ICON_BUTTON_CLASS =
   'h-8 w-8 px-0 text-muted-foreground hover:text-foreground';
 
-/** Custom dropdown triggers (ModelSelector / AgentSelector) in settings field rows. */
-// eslint-disable-next-line react-refresh/only-export-components
-export const SETTINGS_CUSTOM_TRIGGER_CLASS = cn(
-  dropdownTriggerVariants(),
-  SETTINGS_TRIGGER_WIDTH_CLASS,
-);
-
-/** Shared width for stacked control clusters (select/input + reset). */
 export const SETTINGS_CONTROL_CLUSTER_CLASS = 'w-full max-w-[24rem]';
 
-/** Fill a control cluster the same way as a full-width select. */
-export const SETTINGS_CLUSTER_CONTROL_CLASS = 'min-w-0 flex-1';
-
-/**
- * Row wrapping a NumberInput + unit label + reset.
- * Keep the stepper intrinsic — never flex-grow it or +/- buttons stretch unevenly.
- */
 export const SETTINGS_NUMBER_STEPPER_ROW_CLASS = 'flex w-full min-w-0 items-center gap-2';
 
-/** Unit suffix next to a settings number stepper (%, px, …). */
 export const SETTINGS_NUMBER_UNIT_CLASS =
   'typography-meta shrink-0 text-muted-foreground tabular-nums';
 
-/** Vertical stack spacing for fields inside a column. */
 export const SETTINGS_FIELDS_STACK_CLASS = 'space-y-4';
 
-/** Compact checkbox / radio list stack. */
 export const SETTINGS_OPTION_STACK_CLASS = 'space-y-1.5';
 
-/**
- * Settings heading classes by context (size + default color).
- * Prefer these over ad-hoc typography-* + color combinations.
- */
-/** L1 — page / detail-pane title (larger, quieter than section titles). */
 export const SETTINGS_PAGE_TITLE_CLASS =
   'typography-settings-page-title text-muted-foreground';
-/** L2 — section title inside a settings page. */
 export const SETTINGS_SECTION_TITLE_CLASS =
   'typography-settings-section-title text-foreground';
-/** Split-pane sidebar panel title — same level as section titles. */
-export const SETTINGS_PANEL_TITLE_CLASS = SETTINGS_SECTION_TITLE_CLASS;
-/** L3 — control-group heading inside a section. */
 const SETTINGS_GROUP_TITLE_CLASS =
   'typography-settings-group-title text-foreground';
-/** L4 — field / control labels. */
 export const SETTINGS_FIELD_LABEL_CLASS =
   'typography-settings-field-label text-foreground';
-/** Supporting copy under page or section titles. */
 export const SETTINGS_DESCRIPTION_CLASS =
   'typography-settings-description text-muted-foreground';
-/** Supporting copy under group titles and fields. */
 export const SETTINGS_HELPER_CLASS = 'typography-meta text-muted-foreground';
-/** Callout / alert headline inside a section (not a control-group title). */
 export const SETTINGS_CALLOUT_TITLE_CLASS = 'typography-meta font-medium text-foreground';
-/** Brand / product name under a logo — quieter than L1 page title. */
 export const SETTINGS_BRAND_TITLE_CLASS =
   'typography-settings-section-title text-foreground';
 
+export const SettingsBadge: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <span className="shrink-0 typography-micro px-1 rounded leading-none pb-px text-[var(--status-warning)] bg-[var(--status-warning)]/10">
+    {children}
+  </span>
+);
+
+const SettingsAvailabilityContext = React.createContext<SettingsSearchAvailabilityContext | null>(null);
+export const SettingsAvailabilityProvider = SettingsAvailabilityContext.Provider;
+
+export const SettingsAnchorGate: React.FC<{ id: string; children: React.ReactNode }> = ({ id, children }) => {
+  const ctx = React.useContext(SettingsAvailabilityContext);
+  return ctx && isSettingsAnchorAvailable(id, ctx) ? children : null;
+};
+
+export const SettingsNewBadge: React.FC<{ items: readonly (string | undefined)[] }> = ({ items }) => {
+  const { t } = useI18n();
+  const ctx = React.useContext(SettingsAvailabilityContext);
+  if (!ctx || !items.some((item) => item != null && isNewSetting(item) && isSettingsAnchorAvailable(item, ctx))) return null;
+  return <SettingsBadge>{t('settings.view.badge.new')}</SettingsBadge>;
+};
+
 interface SettingsSectionProps {
-  /** Section title. Strings render as the shared h2 style. */
   title?: React.ReactNode;
-  /** Optional supporting text under the title. */
   description?: React.ReactNode;
-  /** Optional icon/badge next to the title. */
   titleAccessory?: React.ReactNode;
-  /** Helper text hidden behind an info icon next to the title. */
   info?: React.ReactNode;
-  /** Optional action aligned to the right of the header. */
   headerAction?: React.ReactNode;
   children: React.ReactNode;
-  /**
-   * Show a top border divider.
-   * Use `false` for the first section under the page header.
-   * @default true
-   */
   divider?: boolean;
   className?: string;
   contentClassName?: string;
   settingsItem?: string;
 }
 
-/**
- * Shared settings section chrome: single-style header + optional divider.
- */
 export const SettingsSection: React.FC<SettingsSectionProps> = ({
   title,
   description,
@@ -129,7 +88,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
   info,
   headerAction,
   children,
-  divider = true,
+  divider = false,
   className,
   contentClassName,
   settingsItem,
@@ -140,8 +99,8 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
     <section
       data-settings-item={settingsItem}
       className={cn(
-        'space-y-5',
-        divider ? 'border-t border-border/60 py-8' : 'pb-8',
+        'space-y-5 pt-10 first:pt-0',
+        divider && 'border-t border-edge',
         className,
       )}
     >
@@ -149,12 +108,13 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             {title != null ? (
-              <div className="flex items-center gap-2">
+              <div className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere *:max-w-full', headerAction != null && 'min-h-7')}>
                 {typeof title === 'string' || typeof title === 'number' ? (
                   <h2 className={SETTINGS_SECTION_TITLE_CLASS}>{title}</h2>
                 ) : (
                   title
                 )}
+                <SettingsNewBadge items={[settingsItem]} />
                 {titleAccessory}
                 {info != null ? <SettingsInfoHint>{info}</SettingsInfoHint> : null}
               </div>
@@ -176,7 +136,6 @@ interface SettingsTwoColumnProps {
   className?: string;
 }
 
-/** Responsive two-column settings grid used when space allows. */
 export const SettingsTwoColumn: React.FC<SettingsTwoColumnProps> = ({
   children,
   className,
@@ -194,7 +153,6 @@ interface SettingsGroupTitleProps {
   as?: 'h2' | 'h3' | 'div';
 }
 
-/** In-section control-group heading (quieter than SettingsSection title). */
 export const SettingsGroupTitle: React.FC<SettingsGroupTitleProps> = ({
   children,
   className,
@@ -210,7 +168,6 @@ export const SettingsGroupTitle: React.FC<SettingsGroupTitleProps> = ({
 interface SettingsControlGroupProps {
   title?: React.ReactNode;
   description?: React.ReactNode;
-  /** Helper text hidden behind an info icon next to the group title. */
   info?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
@@ -218,7 +175,6 @@ interface SettingsControlGroupProps {
   settingsItem?: string;
 }
 
-/** Labeled control cluster inside a section (radios, chips, stacked fields). */
 export const SettingsControlGroup: React.FC<SettingsControlGroupProps> = ({
   title,
   description,
@@ -235,6 +191,7 @@ export const SettingsControlGroup: React.FC<SettingsControlGroupProps> = ({
           {title != null ? (
             <div className="flex items-center gap-1.5">
               <SettingsGroupTitle>{title}</SettingsGroupTitle>
+              <SettingsNewBadge items={[settingsItem]} />
               {info != null ? <SettingsInfoHint>{info}</SettingsInfoHint> : null}
             </div>
           ) : null}
@@ -251,9 +208,7 @@ export const SettingsControlGroup: React.FC<SettingsControlGroupProps> = ({
 interface SettingsStackedFieldProps {
   label: React.ReactNode;
   description?: React.ReactNode;
-  /** Helper text hidden behind an info icon next to the label. */
   info?: React.ReactNode;
-  /** Where helper text sits relative to the control. @default 'before' */
   descriptionPlacement?: 'before' | 'after';
   children: React.ReactNode;
   settingsItem?: string;
@@ -261,10 +216,6 @@ interface SettingsStackedFieldProps {
   controlClassName?: string;
 }
 
-/**
- * Label (+ optional description) above a control — for two-column cells.
- * Prefer this over SettingsFieldRow inside SettingsTwoColumn (FieldRow overflows half-width columns).
- */
 export const SettingsStackedField: React.FC<SettingsStackedFieldProps> = ({
   label,
   description,
@@ -285,6 +236,7 @@ export const SettingsStackedField: React.FC<SettingsStackedFieldProps> = ({
       <div className="space-y-0.5">
         <div className="flex items-center gap-1.5">
           <div className={SETTINGS_FIELD_LABEL_CLASS}>{label}</div>
+          <SettingsNewBadge items={[settingsItem]} />
           {info != null ? <SettingsInfoHint>{info}</SettingsInfoHint> : null}
         </div>
         {descriptionPlacement === 'before' ? descriptionNode : null}
@@ -298,20 +250,15 @@ export const SettingsStackedField: React.FC<SettingsStackedFieldProps> = ({
 interface SettingsFieldRowProps {
   label: React.ReactNode;
   description?: React.ReactNode;
-  /** Helper text hidden behind an info icon next to the label. */
   info?: React.ReactNode;
   children: React.ReactNode;
   settingsItem?: string;
   className?: string;
   controlClassName?: string;
-  /** Align control to the trailing edge on desktop. @default true */
+  labelAccessory?: React.ReactNode;
   alignEnd?: boolean;
 }
 
-/**
- * Side-by-side form row: fixed label column + control cluster.
- * Use inside full-width sections or single columns.
- */
 export const SettingsFieldRow: React.FC<SettingsFieldRowProps> = ({
   label,
   description,
@@ -320,19 +267,22 @@ export const SettingsFieldRow: React.FC<SettingsFieldRowProps> = ({
   settingsItem,
   className,
   controlClassName,
+  labelAccessory,
   alignEnd = true,
 }) => {
   return (
     <div
       data-settings-item={settingsItem}
       className={cn(
-        'flex flex-col gap-2 py-0.5 @xl:flex-row @xl:items-center @xl:gap-8',
+        'flex flex-col gap-2 py-1 @xl:flex-row @xl:items-center @xl:gap-8',
         className,
       )}
     >
       <div className="min-w-0 @xl:w-56 @xl:shrink-0">
         <div className="flex min-w-0 items-center gap-1.5">
-          <div className={cn('min-w-0 truncate', SETTINGS_FIELD_LABEL_CLASS)}>{label}</div>
+          <div className={cn('min-w-0 oc-truncate', SETTINGS_FIELD_LABEL_CLASS)}>{label}</div>
+          <SettingsNewBadge items={[settingsItem]} />
+          {labelAccessory}
           {info != null ? <SettingsInfoHint>{info}</SettingsInfoHint> : null}
         </div>
         {description != null ? (
@@ -358,7 +308,6 @@ interface SettingsInsetProps {
   settingsItem?: string;
 }
 
-/** Optional inset block under a section (spacing only; section dividers own borders). */
 export const SettingsInset: React.FC<SettingsInsetProps> = ({
   children,
   className,
@@ -384,11 +333,10 @@ interface SettingsCheckboxRowProps {
   settingsItem?: string;
   className?: string;
   labelAccessory?: React.ReactNode;
-  /** Helper text hidden behind an info icon next to the label. */
   info?: React.ReactNode;
+  footer?: React.ReactNode;
 }
 
-/** Shared checkbox setting row with keyboard support. */
 export const SettingsCheckboxRow: React.FC<SettingsCheckboxRowProps> = ({
   checked,
   onChange,
@@ -400,6 +348,7 @@ export const SettingsCheckboxRow: React.FC<SettingsCheckboxRowProps> = ({
   className,
   labelAccessory,
   info,
+  footer,
 }) => {
   const toggle = () => {
     if (!disabled) onChange(!checked);
@@ -407,13 +356,13 @@ export const SettingsCheckboxRow: React.FC<SettingsCheckboxRowProps> = ({
 
   const hasDescription = description != null;
 
-  return (
+  const row = (
     <div
-      data-settings-item={settingsItem}
+      data-settings-item={footer != null ? undefined : settingsItem}
       className={cn(
         'group flex cursor-pointer gap-2 py-0.5',
         hasDescription ? 'items-start' : 'items-center',
-        disabled && 'cursor-not-allowed opacity-60',
+        disabled && 'cursor-not-allowed',
         className,
       )}
       role="button"
@@ -422,6 +371,7 @@ export const SettingsCheckboxRow: React.FC<SettingsCheckboxRowProps> = ({
       aria-disabled={disabled || undefined}
       onClick={toggle}
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key === ' ' || event.key === 'Enter') {
           event.preventDefault();
           toggle();
@@ -433,10 +383,12 @@ export const SettingsCheckboxRow: React.FC<SettingsCheckboxRowProps> = ({
         onChange={onChange}
         disabled={disabled}
         ariaLabel={ariaLabel}
+        className={hasDescription ? 'mt-0.5 self-start' : undefined}
       />
       <div className="flex min-w-0 flex-col">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className={SETTINGS_FIELD_LABEL_CLASS}>{label}</span>
+          <span className={cn(SETTINGS_FIELD_LABEL_CLASS, disabled && 'opacity-60')}>{label}</span>
+          <SettingsNewBadge items={[settingsItem]} />
           {labelAccessory}
           {info != null ? <SettingsInfoHint>{info}</SettingsInfoHint> : null}
         </div>
@@ -444,6 +396,14 @@ export const SettingsCheckboxRow: React.FC<SettingsCheckboxRowProps> = ({
           <span className={SETTINGS_HELPER_CLASS}>{description}</span>
         ) : null}
       </div>
+    </div>
+  );
+
+  if (footer == null) return row;
+  return (
+    <div data-settings-item={settingsItem}>
+      {row}
+      <div className="ps-6">{footer}</div>
     </div>
   );
 };
@@ -458,7 +418,6 @@ interface SettingsRadioOptionProps {
   className?: string;
 }
 
-/** Single radio option row used inside SettingsRadioGroup. */
 export const SettingsRadioOption: React.FC<SettingsRadioOptionProps> = ({
   selected,
   onSelect,
@@ -499,10 +458,7 @@ export const SettingsRadioOption: React.FC<SettingsRadioOptionProps> = ({
       />
       <div className="flex min-w-0 flex-col">
         <span
-          className={cn(
-            'typography-settings-field-label font-normal',
-            selected ? 'text-foreground' : 'text-foreground/50',
-          )}
+          className="typography-settings-field-label font-normal text-foreground"
         >
           {label}
         </span>
@@ -520,7 +476,6 @@ interface SettingsRadioGroupProps {
   className?: string;
 }
 
-/** Accessible radio group wrapper with compact vertical spacing. */
 export const SettingsRadioGroup: React.FC<SettingsRadioGroupProps> = ({
   'aria-label': ariaLabel,
   children,
@@ -537,6 +492,8 @@ interface SettingsChipOption<T extends string> {
   value: T;
   label: React.ReactNode;
   disabled?: boolean;
+  selectedClassName?: string;
+  tooltip?: React.ReactNode;
 }
 
 interface SettingsChipGroupProps<T extends string> {
@@ -545,36 +502,100 @@ interface SettingsChipGroupProps<T extends string> {
   onChange: (value: T) => void;
   className?: string;
   'aria-label'?: string;
+  children?: React.ReactNode;
 }
 
-/** Compact chip / segmented enum picker. */
+const ChipTooltip: React.FC<{
+  disabled?: boolean;
+  content: React.ReactNode;
+  children: React.ReactElement;
+}> = ({ disabled, content, children }) => {
+  const [open, setOpen] = React.useState(false);
+  const triggerRef = React.useRef<HTMLSpanElement | null>(null);
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    if (!open || !disabled) return;
+    const closeOnOutsidePress = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (triggerRef.current?.contains(event.target) || popupRef.current?.contains(event.target)) return;
+      setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsidePress, true);
+    return () => document.removeEventListener('pointerdown', closeOnOutsidePress, true);
+  }, [disabled, open]);
+
+  const popup = (
+    <TooltipContent side="top" sideOffset={6} className="max-w-xs">
+      <div ref={popupRef}>{content}</div>
+    </TooltipContent>
+  );
+  if (!disabled) {
+    return (
+      <Tooltip delayDuration={0}>
+        <TooltipTrigger asChild>{children}</TooltipTrigger>
+        {popup}
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip delayDuration={0} open={open} onOpenChange={setOpen}>
+      <TooltipTrigger
+        asChild
+        onPointerDown={(event) => event.preventBaseUIHandler()}
+        onClick={(event) => {
+          event.preventBaseUIHandler();
+          setOpen(true);
+        }}
+      >
+        <span ref={triggerRef} className="inline-flex" tabIndex={0}>{children}</span>
+      </TooltipTrigger>
+      {popup}
+    </Tooltip>
+  );
+};
+
 export function SettingsChipGroup<T extends string>({
   value,
   options,
   onChange,
   className,
   'aria-label': ariaLabel,
+  children,
 }: SettingsChipGroupProps<T>) {
   return (
     <div
       role="group"
       aria-label={ariaLabel}
-      className={cn('flex flex-wrap items-center gap-1', className)}
+      className={cn(
+        'oc-recessed inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-0.5',
+        className,
+      )}
     >
-      {options.map((option) => (
-        <Button
-          key={option.value}
-          type="button"
-          variant="chip"
-          size="xs"
-          disabled={option.disabled}
-          aria-pressed={value === option.value}
-          className="!font-normal"
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </Button>
-      ))}
+      {options.map((option) => {
+        const selected = value === option.value;
+        const chip = (
+          <Button
+            key={option.value}
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={option.disabled}
+            aria-pressed={selected}
+            className={settingsChipClassName(selected, option.selectedClassName)}
+            onClick={() => onChange(option.value)}
+          >
+            {option.label}
+          </Button>
+        );
+        if (!option.tooltip) return chip;
+        return (
+          <ChipTooltip key={option.value} disabled={option.disabled} content={option.tooltip}>
+            {chip}
+          </ChipTooltip>
+        );
+      })}
+      {children}
     </div>
   );
 }

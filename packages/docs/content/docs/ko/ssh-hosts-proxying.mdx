@@ -5,7 +5,7 @@ description: 데스크톱 앱에서 저장된 SSH 호스트를 가져오고 추�
 
 # SSH 호스트 및 프록시
 
-데스크톱 앱의 **Settings → Remote Instances**에서 저장된 SSH 호스트를 가져오고, 원격 컴퓨터에 연결하고, 같은 SSH 연결을 통해 추가 포트를 사용할 수 있습니다.
+데스크톱 앱의 **설정 → 머신**에서 저장된 SSH 호스트를 가져오고 포트 포워딩을 설정할 수 있습니다.
 
 > SSH 호스트와 SSH 프록시는 **데스크톱 전용** 기능입니다. 사용자의 컴퓨터에 있는 SSH 클라이언트를 사용합니다.
 
@@ -13,16 +13,16 @@ description: 데스크톱 앱에서 저장된 SSH 호스트를 가져오고 추�
 
 OpenChamber는 로컬 SSH config의 호스트를 읽을 수 있습니다. `ssh work-server` 같은 명령이 사용하는 같은 위치입니다.
 
-1. **Settings → Remote Instances**를 엽니다.
+1. **설정 → 머신 → 머신 추가 → SSH**를 엽니다.
 2. **Saved SSH hosts**에서 호스트를 선택합니다.
 3. 호스트가 패턴이면 `deploy@app.example.com` 같은 실제 대상을 입력합니다.
 4. 저장하고 연결합니다.
 
-OpenChamber는 이 SSH 명령으로 remote instance를 만듭니다. 상태가 **ready**가 되면 원격 OpenChamber UI가 데스크톱 앱에서 열립니다.
+머신이 온라인이 되면 행 메뉴에서 현재 창을 전환하거나 별도 창에서 엽니다.
 
 ## 추가 포트 포워딩 추가
 
-각 remote instance에는 **Port Forwards** 섹션이 있습니다. SSH 연결의 한쪽에서 다른 쪽의 포트에 접근해야 할 때 사용하세요.
+행 메뉴의 **연결 편집 → 고급 설정 → 포트 포워딩**에서 포워딩을 추가합니다.
 
 OpenChamber는 세 가지 포워딩 유형을 지원합니다:
 
@@ -44,5 +44,5 @@ OpenChamber는 세 가지 포워딩 유형을 지원합니다:
 
 ## 관련 문서
 
-- [원격 인스턴스](/ko/remote-instances/) — 데스크톱 앱을 다른 컴퓨터의 OpenChamber에 연결하세요
+- [머신](/ko/remote-instances/): SSH, 주소 또는 링크로 연결
 - [원격 접속](/ko/troubleshooting/remote-access/) — SSH 또는 원격 접속이 연결되지 않을 때

@@ -1,11 +1,10 @@
-import type { SessionStatus } from '@opencode-ai/sdk/v2/client'
-import type { Session } from '@opencode-ai/sdk/v2'
+import type { Session, SessionStatus } from '@/lib/opencode/model'
 import type { State } from './types'
 import { countSyncPerformance } from './performance-diagnostics'
 
 type LiveStateSlice = Pick<State, 'session' | 'session_status'>
 
-const getSessionUpdatedAt = (session: Session): number => {
+export const getSessionUpdatedAt = (session: Session): number => {
   const updatedAt = session.time?.updated
   if (typeof updatedAt === 'number' && Number.isFinite(updatedAt)) {
     return updatedAt
@@ -15,19 +14,24 @@ const getSessionUpdatedAt = (session: Session): number => {
   return typeof createdAt === 'number' && Number.isFinite(createdAt) ? createdAt : 0
 }
 
-const getSessionSignature = (session: Session): string => {
-  const directory = (session as Session & { directory?: string | null }).directory ?? ''
-  const parentID = (session as Session & { parentID?: string | null }).parentID ?? ''
-  return [
-    session.id,
-    session.title ?? '',
-    session.time?.created ?? 0,
-    session.time?.updated ?? 0,
-    session.time?.archived ?? 0,
-    directory,
-    parentID,
-    session.share?.url ?? '',
-  ].join('|')
+const areSessionsEquivalent = (left: Session, right: Session): boolean => {
+  if (left === right) return true
+  return left.id === right.id
+    && (left.title ?? '') === (right.title ?? '')
+    && (left.time?.created ?? 0) === (right.time?.created ?? 0)
+    && (left.time?.updated ?? 0) === (right.time?.updated ?? 0)
+    && (left.time?.archived ?? 0) === (right.time?.archived ?? 0)
+    && (left.directory ?? '') === (right.directory ?? '')
+    && (left.parentID ?? '') === (right.parentID ?? '')
+    && left.model?.id === right.model?.id
+    && left.model?.providerID === right.model?.providerID
+    && left.cost === right.cost
+    && left.tokens?.input === right.tokens?.input
+    && left.tokens?.output === right.tokens?.output
+    && left.tokens?.reasoning === right.tokens?.reasoning
+    && left.tokens?.cache?.read === right.tokens?.cache?.read
+    && left.tokens?.cache?.write === right.tokens?.cache?.write
+    && left.metadata === right.metadata
 }
 
 const getStatusPriority = (status: SessionStatus | undefined): number => {
@@ -43,21 +47,10 @@ const getStatusPriority = (status: SessionStatus | undefined): number => {
   }
 }
 
-const getStatusMessage = (status: SessionStatus | undefined): string | null => {
-  const message = (status as { message?: unknown } | undefined)?.message
-  return typeof message === 'string' ? message : null
-}
-
-const getStatusNumberField = (status: SessionStatus | undefined, field: 'attempt' | 'next'): number | null => {
-  const value = (status as Record<string, unknown> | undefined)?.[field]
-  return typeof value === 'number' ? value : null
-}
-
 const areStatusesEquivalent = (left: SessionStatus | undefined, right: SessionStatus | undefined): boolean => {
-  return left?.type === right?.type
-    && getStatusMessage(left) === getStatusMessage(right)
-    && getStatusNumberField(left, 'attempt') === getStatusNumberField(right, 'attempt')
-    && getStatusNumberField(left, 'next') === getStatusNumberField(right, 'next')
+  if (left?.type !== right?.type) return false
+  if (left?.type !== 'retry' || right?.type !== 'retry') return true
+  return left.attempt === right.attempt && left.message === right.message && left.next === right.next
 }
 
 type StatusCandidate = {
@@ -99,7 +92,7 @@ export const areSessionListsEquivalent = (left: Session[], right: Session[]): bo
   }
 
   for (let index = 0; index < left.length; index += 1) {
-    if (getSessionSignature(left[index]) !== getSessionSignature(right[index])) {
+    if (!areSessionsEquivalent(left[index], right[index])) {
       return false
     }
   }
@@ -135,24 +128,120 @@ export const areStatusMapsEquivalent = (
   return true
 }
 
-export function aggregateLiveSessions(states: Iterable<LiveStateSlice>): Session[] {
-  const sessionsById = new Map<string, Session>()
+type SessionSources = ReadonlyArray<LiveStateSlice["session"]>
 
-  for (const state of states) {
-    for (const session of state.session) {
+type LiveAggregate = {
+  sources: SessionSources
+  result: Session[]
+  winners: Map<string, Session>
+  rank: Map<string, number>
+  duplicates: Set<string>
+}
+
+let lastAggregate: LiveAggregate = {
+  sources: [],
+  result: [],
+  winners: new Map(),
+  rank: new Map(),
+  duplicates: new Set(),
+}
+
+const MAX_INCREMENTAL_CHANGES = 64
+
+export function aggregateLiveSessions(states: Iterable<LiveStateSlice>): Session[] {
+  const sources = Array.from(states, (state) => state.session)
+  const previous = lastAggregate
+  if (sources.length === previous.sources.length && sources.every((source, index) => source === previous.sources[index])) {
+    return previous.result
+  }
+  lastAggregate = updateAggregate(previous, sources) ?? buildAggregate(sources)
+  return lastAggregate.result
+}
+
+function buildAggregate(sources: SessionSources): LiveAggregate {
+  const winners = new Map<string, Session>()
+  const duplicates = new Set<string>()
+
+  for (const list of sources) {
+    for (const session of list) {
       if (!session?.id) {
         continue
       }
-      const current = sessionsById.get(session.id)
+      const current = winners.get(session.id)
+      if (current) duplicates.add(session.id)
       if (!current || getSessionUpdatedAt(session) >= getSessionUpdatedAt(current)) {
-        sessionsById.set(session.id, session)
+        winners.set(session.id, session)
       }
     }
   }
 
-  return Array.from(sessionsById.values()).sort((left, right) => {
+  const rank = new Map<string, number>()
+  for (const id of winners.keys()) rank.set(id, rank.size)
+  const result = Array.from(winners.values()).sort((left, right) => {
     return getSessionUpdatedAt(right) - getSessionUpdatedAt(left)
   })
+  return { sources, result, winners, rank, duplicates }
+}
+
+function updateAggregate(previous: LiveAggregate, sources: SessionSources): LiveAggregate | null {
+  if (sources.length !== previous.sources.length) return null
+  const replaced = new Map<string, Session>()
+  for (let index = 0; index < sources.length; index += 1) {
+    const before = previous.sources[index]
+    const after = sources[index]
+    if (before === after) continue
+    if (before.length !== after.length) return null
+    for (let position = 0; position < after.length; position += 1) {
+      const old = before[position]
+      const next = after[position]
+      if (old === next) continue
+      if (old?.id !== next?.id) return null
+      if (!next?.id) continue
+      replaced.set(next.id, next)
+      if (replaced.size > MAX_INCREMENTAL_CHANGES) return null
+    }
+  }
+
+  const { winners, rank, duplicates } = previous
+  const compare = (left: Session, right: Session): number => (
+    getSessionUpdatedAt(right) - getSessionUpdatedAt(left)
+    || (rank.get(left.id) ?? 0) - (rank.get(right.id) ?? 0)
+  )
+  let result = previous.result
+  for (const [id, record] of replaced) {
+    const next = duplicates.has(id) ? findFreshestRecord(sources, id) : record
+    const current = winners.get(id)
+    if (!next || !current || next === current) continue
+    if (result === previous.result) result = result.slice()
+    const from = lowerBound(result, current, compare)
+    if (result[from] !== current) return null
+    result.splice(from, 1)
+    result.splice(lowerBound(result, next, compare), 0, next)
+    winners.set(id, next)
+  }
+  return { sources, result, winners, rank, duplicates }
+}
+
+function findFreshestRecord(sources: SessionSources, id: string): Session | undefined {
+  let match: Session | undefined
+  for (const list of sources) {
+    for (const session of list) {
+      if (session?.id !== id) continue
+      if (!match || getSessionUpdatedAt(session) >= getSessionUpdatedAt(match)) match = session
+    }
+  }
+  return match
+}
+
+function lowerBound(sessions: readonly Session[], target: Session, compare: (left: Session, right: Session) => number): number {
+  let low = 0
+  let high = sessions.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (compare(sessions[middle], target) < 0) low = middle + 1
+    else high = middle
+  }
+  return low
 }
 
 export function aggregateLiveSessionStatuses(states: Iterable<LiveStateSlice>): Record<string, SessionStatus> {
@@ -186,6 +275,21 @@ export function aggregateLiveSessionStatuses(states: Iterable<LiveStateSlice>): 
   return statuses
 }
 
+const indexes = new WeakMap<State['session'], Map<string, Session>>()
+
+export function indexedSession(sessions: State['session'], id: string) {
+  let index = indexes.get(sessions)
+  if (!index) {
+    index = new Map()
+    for (const session of sessions) {
+      const key = session.id
+      if (!index.has(key)) index.set(key, session)
+    }
+    indexes.set(sessions, index)
+  }
+  return index.get(id)
+}
+
 export function findLiveSession(states: Iterable<LiveStateSlice>, sessionID?: string | null): Session | undefined {
   if (!sessionID) {
     return undefined
@@ -193,7 +297,7 @@ export function findLiveSession(states: Iterable<LiveStateSlice>, sessionID?: st
 
   let match: Session | undefined
   for (const state of states) {
-    const session = state.session.find((candidate) => candidate.id === sessionID)
+    const session = indexedSession(state.session, sessionID)
     if (!session) {
       continue
     }

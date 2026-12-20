@@ -1,24 +1,30 @@
-import { abortCurrentOperation, patchSessionMetadata } from '@/sync/session-actions';
+import { abortCurrentOperation, patchSessionMetadata, type MetadataWriteCondition } from '@/sync/session-actions';
+import type { Metadata } from '@/lib/opencode/model';
 import { distillGoalObjective } from '@/lib/smallModel';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
 import { toast } from '@/components/ui';
-import { runtimeFetch } from '@/lib/runtime-fetch';
+import { deleteGoalObjectiveFile, writeEditedGoalObjectiveFile, writeGoalObjectiveFile } from '@/lib/goalObjectiveFiles';
+import { wrapSystemReminder } from '@/lib/systemReminder';
 import {
   SESSION_GOAL_OBJECTIVE_CHAR_LIMIT,
   type SessionGoalPayload,
   type SessionGoalStatus,
 } from '@/lib/sessionGoalMetadata';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: unknown): value is Metadata =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 const createGoalId = (): string =>
   `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
+const goalChanged = () => new Error('Goal changed before the edit was saved');
+
 const writeGoal = (
   sessionId: string,
   directory: string | undefined,
-  update: (currentGoal: Record<string, unknown> | null) => Record<string, unknown> | null,
+  update: (currentGoal: Metadata | null) => Metadata | null,
+  expectedRuntimeKey?: string,
+  condition?: MetadataWriteCondition,
 ) =>
   patchSessionMetadata(sessionId, directory, (metadata) => {
     const namespace = isRecord(metadata.openchamber) ? metadata.openchamber : {};
@@ -31,58 +37,38 @@ const writeGoal = (
       delete nextNamespace.goal;
     }
     return { ...metadata, openchamber: nextNamespace };
-  });
-
-// File-backed objectives: the text lives in a server-side file keyed by the
-// session id (one goal per session — a new goal overwrites the old file);
-// the metadata only carries an `objectiveFile: true` flag so it stays light
-// for session.updated fanout. If the file write fails (offline blip, VS
-// Code without the route), the objective falls back to inline metadata.
-const writeObjectiveFile = async (sessionId: string, content: string): Promise<boolean> => {
-  try {
-    const response = await runtimeFetch(`/api/goals/objective/${encodeURIComponent(sessionId)}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content }),
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
-};
-
-const deleteObjectiveFile = (sessionId: string): void => {
-  void runtimeFetch(`/api/goals/objective/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
-    .catch(() => undefined);
-};
-
-/** Fetch the file-backed objective text for display; null when unavailable. */
-export async function fetchGoalObjectiveContent(sessionId: string): Promise<string | null> {
-  try {
-    const response = await runtimeFetch(`/api/goals/objective/${encodeURIComponent(sessionId)}`);
-    if (!response.ok) return null;
-    const parsed = await response.json().catch(() => null) as { content?: unknown } | null;
-    return typeof parsed?.content === 'string' ? parsed.content : null;
-  } catch {
-    return null;
-  }
-}
+  }, expectedRuntimeKey, condition);
 
 export interface SetSessionGoalInput {
   objective: string;
   tokenBudget: number | null;
 }
 
-/**
- * Create a new goal (fresh id resets accounting) or edit the existing one
- * (id and usage counters preserved).
- */
-// Any goal source can exceed the objective limit (huge plans, pasted specs,
-// long composer prompts). The working agent received the full text in chat;
-// only the AUDITOR is bound by the limit — so oversized objectives are
-// distilled into completion criteria by the small model, and on a transient
-// distillation failure a head+tail excerpt keeps the intent (top) and the
-// acceptance criteria (bottom), sacrificing the middle.
+export const sessionGoalIntro = (tokenBudget: number | null): string => {
+  const budgetLine = tokenBudget
+    ? ` A token budget of ${tokenBudget} tokens applies to this goal.`
+    : '';
+  return wrapSystemReminder(
+    'Goal mode is active for this session. The user message above defines the goal objective.'
+    + budgetLine
+    + '\n\nWork autonomously through the entire objective in this one run. The user is away and is not reading progress updates.\n'
+    + '- When a step is finished, start the next one in the same run.\n'
+    + '- Decide open questions yourself with the most sensible default, note the choice, and go on.\n'
+    + '- When something fails, find the cause and try another route.\n'
+    + '- When one part needs the user, finish every other part first.\n'
+    + '- Check each part by running it, and fix what the check finds.\n'
+    + '- Autonomy covers the objective\'s own work. Leave out irreversible or outward-facing actions it does not ask for.\n'
+    + '\nYour final message is read by an independent check, and it ends the run. Send it only when the whole objective is done and verified, or when only the user can unblock you. Stopping with work you could still do yourself is an early stop.\n'
+    + '\nBefore that message, stop every background command you started that does not finish on its own, such as a dev server or a watcher.\n'
+    + '\nEnd that message with a short status block, in the language of your reply, with exactly these four lines:\n'
+    + '- Done: what is finished.\n'
+    + '- Verified: how you checked it (the command, test or file), or "not verified".\n'
+    + '- Remaining: the parts of the objective you still have to do yourself, or "nothing".\n'
+    + '- Needs from the user: what only the user can provide before you can go on (credentials, access, a choice you cannot safely default), or "nothing".\n'
+    + 'Unless the objective asks for them, testing in the app, review and committing are the user\'s steps after the work, not remaining work and not blockers. When it asks for them, such as a commit or a pull request, they are part of the work. Report what is true: unfinished work goes in Remaining.',
+  );
+};
+
 const TRIM_MARKER = '\n\n[… objective trimmed for the auditor — the full text was delivered in the chat message …]\n\n';
 
 const fitObjective = async (raw: string): Promise<string> => {
@@ -104,6 +90,7 @@ export async function setSessionGoal(
   directory: string | undefined,
   input: SetSessionGoalInput,
   existing: SessionGoalPayload | null,
+  expectedRuntimeKey?: string,
 ): Promise<void> {
   const rawObjective = input.objective.trim();
   if (!rawObjective) {
@@ -113,11 +100,13 @@ export async function setSessionGoal(
   const tokenBudget = typeof input.tokenBudget === 'number' && Number.isFinite(input.tokenBudget) && input.tokenBudget > 0
     ? Math.floor(input.tokenBudget)
     : null;
-  const objectiveFile = await writeObjectiveFile(sessionId, objective);
+  const editWrite = existing ? await writeEditedGoalObjectiveFile(sessionId, objective, existing.id) : null;
+  if (editWrite === 'refused') throw goalChanged();
+  const objectiveFile = editWrite ? editWrite !== 'failed' : await writeGoalObjectiveFile(sessionId, objective);
   const now = Date.now();
-  await writeGoal(sessionId, directory, (currentGoal) => {
-    if (existing && currentGoal && currentGoal.id === existing.id && existing.status !== 'complete') {
-      // Edit in place: keep accounting, reactivate, clear stale audit state.
+  await writeGoal(sessionId, directory, (currentGoal): Metadata => {
+    if (existing) {
+      if (currentGoal?.id !== existing.id || currentGoal.status === 'complete') throw goalChanged();
       return {
         ...currentGoal,
         objective: objectiveFile ? '' : objective,
@@ -144,7 +133,7 @@ export async function setSessionGoal(
       createdAt: now,
       updatedAt: now,
     };
-  });
+  }, expectedRuntimeKey, editWrite === 'checked' ? 'required' : undefined);
 }
 
 export async function setSessionGoalStatus(
@@ -152,9 +141,6 @@ export async function setSessionGoalStatus(
   directory: string | undefined,
   status: Extract<SessionGoalStatus, 'active' | 'paused' | 'complete'>,
 ): Promise<void> {
-  // Pausing a goal also stops the agent's current turn — same mental model
-  // as the stop button, expressed through goal control. A no-op when the
-  // session is already idle.
   if (status === 'paused') {
     void abortCurrentOperation(sessionId);
   }
@@ -163,12 +149,8 @@ export async function setSessionGoalStatus(
     return {
       ...currentGoal,
       status,
-      // 'resumed' is the server's kickoff signal for an already-idle session.
       statusReason: status === 'active' ? 'resumed' : (status === 'complete' ? 'marked by user' : ''),
       blockedStreak: 0,
-      // An explicit resume grants a fresh auto-continuation allowance —
-      // otherwise a goal blocked on the turn cap would re-block on the very
-      // next tick and Resume would be a dead end.
       ...(status === 'active' ? { turnsUsed: 0 } : {}),
       updatedAt: Date.now(),
     };
@@ -181,9 +163,7 @@ export async function clearSessionGoal(sessionId: string, directory: string | un
     wasActive = currentGoal?.status === 'active';
     return null;
   });
-  deleteObjectiveFile(sessionId);
-  // Removing a running goal is a "stop" too — abort the current turn like
-  // pause does. A no-op when the session is idle.
+  deleteGoalObjectiveFile(sessionId);
   if (wasActive) {
     void abortCurrentOperation(sessionId);
   }

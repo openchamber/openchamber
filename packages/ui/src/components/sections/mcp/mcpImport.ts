@@ -1,4 +1,5 @@
-import type { McpDraft } from '@/stores/useMcpConfigStore';
+import { MCP_PROTOCOLS, poolChoiceOf, type McpCodemodeChoice, type McpDraft, type McpPoolChoice, type McpProtocol } from '@/stores/useMcpConfigStore';
+import { normalizeImportedMcpServerName } from './mcpDraft';
 
 export interface ImportedMcpResult {
   readonly ok: true;
@@ -13,8 +14,16 @@ export interface ImportedMcpResult {
   readonly oauthClientSecret: string;
   readonly oauthScope: string;
   readonly oauthRedirectUri: string;
-  readonly timeout: string;
-  readonly enabled: boolean;
+  readonly oauthCallbackPort: string;
+  readonly oauthAuthServerMetadataUrl: string;
+  readonly timeoutStartup: string;
+  readonly timeoutCatalog: string;
+  readonly timeoutExecution: string;
+  readonly codemode: McpCodemodeChoice;
+  readonly pool: McpPoolChoice;
+  readonly cwd: string;
+  readonly disabled: boolean;
+  readonly protocol: McpProtocol;
 }
 
 type ImportedMcpError =
@@ -48,23 +57,20 @@ function buildResult(
   const environment = buildEnv(raw, 'env', 'environment');
   const headers = buildEnv(raw, 'headers');
 
-  const oauthEnabled = buildOAuthEnabled(raw);
-  const oauthClientId = typeof raw.oauth === 'object' && raw.oauth !== null
-    ? String((raw.oauth as Record<string, unknown>).clientId ?? '').trim()
-    : '';
-  const oauthClientSecret = typeof raw.oauth === 'object' && raw.oauth !== null
-    ? String((raw.oauth as Record<string, unknown>).clientSecret ?? '').trim()
-    : '';
-  const oauthScope = typeof raw.oauth === 'object' && raw.oauth !== null
-    ? String((raw.oauth as Record<string, unknown>).scope ?? '').trim()
-    : '';
-  const oauthRedirectUri = typeof raw.oauth === 'object' && raw.oauth !== null
-    ? String((raw.oauth as Record<string, unknown>).redirectUri ?? '').trim()
-    : '';
+  const oauth = isObject(raw.oauth) ? raw.oauth : null;
+  const oauthClientId = readString(oauth, 'client_id', 'clientId');
+  const oauthClientSecret = readString(oauth, 'client_secret', 'clientSecret');
+  const oauthScope = readString(oauth, 'scope');
+  const oauthRedirectUri = readString(oauth, 'redirect_uri', 'redirectUri');
+  const oauthCallbackPort = readNumeric(oauth, 'callback_port', 'callbackPort');
+  const oauthAuthServerMetadataUrl = readString(oauth, 'auth_server_metadata_url', 'authServerMetadataUrl');
+  const oauthEnabled = raw.oauth === false || raw.oauth === null || raw.oauth === undefined
+    ? false
+    : Boolean(oauth) && Boolean(
+      oauthClientId || oauthClientSecret || oauthScope || oauthRedirectUri || oauthCallbackPort || oauthAuthServerMetadataUrl,
+    );
 
-  const timeout = buildTimeout(raw);
-
-  const enabled = buildEnabled(raw);
+  const timeouts = buildTimeouts(raw);
 
   return {
     ok: true,
@@ -79,9 +85,46 @@ function buildResult(
     oauthClientSecret,
     oauthScope,
     oauthRedirectUri,
-    timeout,
-    enabled,
+    oauthCallbackPort,
+    oauthAuthServerMetadataUrl,
+    timeoutStartup: timeouts.startup,
+    timeoutCatalog: timeouts.catalog,
+    timeoutExecution: timeouts.execution,
+    codemode: raw.codemode === true ? 'on' : raw.codemode === false ? 'off' : 'default',
+    pool: poolChoiceOf(typeof raw.pool === 'boolean' ? raw.pool : undefined),
+    cwd: type === 'local' ? readString(raw, 'cwd') : '',
+    disabled: buildDisabled(raw),
+    protocol: MCP_PROTOCOLS.find((candidate) => candidate === raw.protocol) ?? 'auto',
   };
+}
+
+function readString(source: Record<string, unknown> | null, ...keys: string[]): string {
+  if (!source) return '';
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+function readNumeric(source: Record<string, unknown> | null, ...keys: string[]): string {
+  if (!source) return '';
+  for (const key of keys) {
+    const parsed = positiveInteger(source[key]);
+    if (parsed) return parsed;
+  }
+  return '';
+}
+
+function positiveInteger(value: unknown): string {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return String(Math.floor(value));
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0) return String(Math.floor(parsed));
+  }
+  return '';
 }
 
 function buildCommand(raw: Record<string, unknown>): string[] {
@@ -126,50 +169,24 @@ function buildEnv(
   return [];
 }
 
-function buildOAuthEnabled(raw: Record<string, unknown>): boolean {
-  if (raw.oauth === false || raw.oauth === null || raw.oauth === undefined) {
-    return false;
+function buildTimeouts(raw: Record<string, unknown>): { startup: string; catalog: string; execution: string } {
+  if (isObject(raw.timeout)) {
+    return {
+      startup: positiveInteger(raw.timeout.startup),
+      catalog: positiveInteger(raw.timeout.catalog),
+      execution: positiveInteger(raw.timeout.execution),
+    };
   }
-  if (!isObject(raw.oauth)) {
-    return false;
-  }
-  const oauth = raw.oauth as Record<string, unknown>;
-  return !!(
-    (typeof oauth.clientId === 'string' && oauth.clientId.trim()) ||
-    (typeof oauth.clientSecret === 'string' && oauth.clientSecret.trim()) ||
-    (typeof oauth.scope === 'string' && oauth.scope.trim()) ||
-    (typeof oauth.redirectUri === 'string' && oauth.redirectUri.trim())
-  );
+  return { startup: '', catalog: '', execution: positiveInteger(raw.timeout) };
 }
 
-function buildTimeout(raw: Record<string, unknown>): string {
-  const t = raw.timeout;
-  if (typeof t === 'number' && Number.isFinite(t) && t > 0) {
-    return String(Math.floor(t));
-  }
-  if (typeof t === 'string' && t.trim()) {
-    const n = Number(t);
-    if (Number.isFinite(n) && n > 0) {
-      return String(Math.floor(n));
-    }
-  }
-  return '';
+function buildDisabled(raw: Record<string, unknown>): boolean {
+  if (raw.disabled === true) return true;
+  if (raw.disabled === false) return false;
+  if ('enabled' in raw) return !raw.enabled;
+  return false;
 }
 
-function buildEnabled(raw: Record<string, unknown>): boolean {
-  if ('disabled' in raw && raw.disabled === true) {
-    return false;
-  }
-  if ('enabled' in raw) {
-    return Boolean(raw.enabled);
-  }
-  return true;
-}
-
-/**
- * Extract a single named server entry from a parsed JSON object.
- * Returns null if the shape does not contain exactly one identifiable server.
- */
 function extractSingleServer(
   obj: Record<string, unknown>,
 ): { name: string; entry: Record<string, unknown> } | null {
@@ -214,17 +231,6 @@ function isServerConfig(val: Record<string, unknown>): boolean {
   );
 }
 
-/**
- * Parse a raw JSON string as an MCP server snippet and return normalized result
- * or a structured error.  Does not mutate the current draft — caller applies
- * the result to form state.
- *
- * Supported shapes:
- *   { "mcpServers": { "name": { ... } } }
- *   { "mcp": { "name": { ... } } }
- *   { "name": { ... } }
- *   { ...serverConfig }
- */
 export function parseImportedMcpSnippet(
   raw: string,
   options?: { fallbackName?: string },
@@ -248,7 +254,6 @@ export function parseImportedMcpSnippet(
 
   const obj = parsed as Record<string, unknown>;
 
-  // Detect single named entry inside { "mcpServers": { "name": { ... } } }
   const mcpServers = obj.mcpServers;
   if (isObject(mcpServers)) {
     const keys = Object.keys(mcpServers);
@@ -271,8 +276,10 @@ export function parseImportedMcpSnippet(
     return buildResult(serverName, inferType(entry as Record<string, unknown>), entry as Record<string, unknown>);
   }
 
-  // Detect OpenCode config shape { "mcp": { "name": { ... } } }
-  const mcp = obj.mcp;
+  const mcpSection = obj.mcp;
+  const mcp = isObject(mcpSection) && isObject(mcpSection.servers)
+    ? mcpSection.servers
+    : mcpSection;
   if (isObject(mcp)) {
     const keys = Object.keys(mcp);
     if (keys.length === 0) {
@@ -294,7 +301,6 @@ export function parseImportedMcpSnippet(
     return buildResult(serverName, inferType(entry as Record<string, unknown>), entry as Record<string, unknown>);
   }
 
-  // Detect single named entry { "serverName": { ... } }
   const single = extractSingleServer(obj);
   if (single) {
     return buildResult(
@@ -304,7 +310,6 @@ export function parseImportedMcpSnippet(
     );
   }
 
-  // Treat top-level as a bare server config
   if (isServerConfig(obj)) {
     const type = inferType(obj);
     const name = typeof obj.name === 'string' && obj.name.trim()
@@ -328,18 +333,13 @@ function inferType(entry: Record<string, unknown>): 'local' | 'remote' {
   return 'local';
 }
 
-/**
- * Apply an imported result to a new or existing McpDraft.
- * All fields from the result override the draft, but fields only
- * relevant to the opposite transport type are cleared.
- */
 export function applyImportedMcpToDraft(
   result: ImportedMcpResult,
   currentDraft: Partial<McpDraft> & { name?: string },
   options?: { isNewServer?: boolean },
 ): Partial<McpDraft> & { name: string } {
   const isNew = options?.isNewServer ?? false;
-  const importedName = result.name;
+  const importedName = result.name ? normalizeImportedMcpServerName(result.name) : undefined;
   const name = isNew && importedName ? importedName : currentDraft.name ?? '';
 
   const draft: Partial<McpDraft> & { name: string } = {
@@ -355,8 +355,16 @@ export function applyImportedMcpToDraft(
     oauthClientSecret: result.type === 'remote' ? result.oauthClientSecret : '',
     oauthScope: result.type === 'remote' ? result.oauthScope : '',
     oauthRedirectUri: result.type === 'remote' ? result.oauthRedirectUri : '',
-    timeout: result.type === 'remote' ? result.timeout : '',
-    enabled: result.enabled,
+    oauthCallbackPort: result.type === 'remote' ? result.oauthCallbackPort : '',
+    oauthAuthServerMetadataUrl: result.type === 'remote' ? result.oauthAuthServerMetadataUrl : '',
+    timeoutStartup: result.type === 'local' ? result.timeoutStartup : '',
+    timeoutCatalog: result.timeoutCatalog,
+    timeoutExecution: result.timeoutExecution,
+    codemode: result.codemode,
+    pool: result.pool,
+    cwd: result.cwd,
+    disabled: result.disabled,
+    protocol: result.protocol,
   };
 
   return draft;

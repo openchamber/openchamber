@@ -6,16 +6,17 @@ import { streamPerfMeasure } from '@/stores/utils/streamDebug';
 
 interface UseTurnRecordsOptions {
     sessionKey?: string;
-    showTextJustificationActivity: boolean;
     showTurnChangedFiles: boolean;
-    planModeEnabled: boolean;
 }
 
-export interface TurnRecordsResult {
+interface TurnRecordsResult {
     projection: TurnProjectionResult;
     staticTurns: TurnProjectionResult['turns'];
     streamingTurn: TurnProjectionResult['turns'][number] | undefined;
+    waitingTurns: TurnProjectionResult['turns'];
 }
+
+const NO_TURNS: TurnRecord[] = [];
 
 export const useTurnRecords = (
     messages: ChatMessageEntry[],
@@ -24,41 +25,36 @@ export const useTurnRecords = (
     const previousProjectionRef = React.useRef<TurnProjectionResult | null>(null);
     const staticTurnsRef = React.useRef<TurnRecord[]>([]);
     const streamingTurnRef = React.useRef<TurnRecord | undefined>(undefined);
+    const waitingTurnsRef = React.useRef<TurnRecord[]>(NO_TURNS);
     const previousSessionKeyRef = React.useRef<string | undefined>(options.sessionKey);
-    const previousShowTextJustificationActivityRef = React.useRef(options.showTextJustificationActivity);
     const previousShowTurnChangedFilesRef = React.useRef(options.showTurnChangedFiles);
-    const previousPlanModeEnabledRef = React.useRef(options.planModeEnabled);
 
     if (
         previousSessionKeyRef.current !== options.sessionKey
-        || previousShowTextJustificationActivityRef.current !== options.showTextJustificationActivity
         || previousShowTurnChangedFilesRef.current !== options.showTurnChangedFiles
-        || previousPlanModeEnabledRef.current !== options.planModeEnabled
     ) {
         previousSessionKeyRef.current = options.sessionKey;
-        previousShowTextJustificationActivityRef.current = options.showTextJustificationActivity;
         previousShowTurnChangedFilesRef.current = options.showTurnChangedFiles;
-        previousPlanModeEnabledRef.current = options.planModeEnabled;
         previousProjectionRef.current = null;
         staticTurnsRef.current = [];
         streamingTurnRef.current = undefined;
+        waitingTurnsRef.current = NO_TURNS;
     }
 
     React.useEffect(() => {
         previousProjectionRef.current = null;
         staticTurnsRef.current = [];
         streamingTurnRef.current = undefined;
-    }, [options.sessionKey, options.showTextJustificationActivity, options.showTurnChangedFiles, options.planModeEnabled]);
+        waitingTurnsRef.current = NO_TURNS;
+    }, [options.sessionKey, options.showTurnChangedFiles]);
 
     const projection = React.useMemo(() => {
         const sessionKey = options.sessionKey ?? '';
-        const mergeKey = options.planModeEnabled ? 'merge:plan' : 'merge';
         const cacheKey = buildProjectionCacheKey(
             sessionKey,
             messages,
-            options.showTextJustificationActivity,
             options.showTurnChangedFiles,
-            mergeKey,
+            'merge',
         );
         const cached = getCachedProjection(cacheKey);
         if (cached) {
@@ -69,9 +65,8 @@ export const useTurnRecords = (
         return streamPerfMeasure('ui.turns.projection_ms', () => {
             const nextProjection = projectTurnRecords(messages, {
                 previousProjection: previousProjectionRef.current,
-                showTextJustificationActivity: options.showTextJustificationActivity,
                 showTurnChangedFiles: options.showTurnChangedFiles,
-                mergeHiddenUserTurns: { planModeEnabled: options.planModeEnabled },
+                mergeHiddenUserTurns: true,
             });
             previousProjectionRef.current = nextProjection;
 
@@ -79,12 +74,16 @@ export const useTurnRecords = (
 
             return nextProjection;
         });
-    }, [messages, options.showTextJustificationActivity, options.showTurnChangedFiles, options.sessionKey, options.planModeEnabled]);
+    }, [messages, options.showTurnChangedFiles, options.sessionKey]);
+
+    const lastMessageId = messages[messages.length - 1]?.info.id;
+    const tailIsTurn = !lastMessageId || !projection.ungroupedMessageIds.has(lastMessageId);
 
     const staticTurns = React.useMemo(() => {
-        const nextStatic = projection.turns.length <= 1
-            ? []
-            : projection.turns.slice(0, -1);
+        const liveIndex = projection.turns.findIndex((turn) => turn.turnId === projection.lastTurnId);
+        const nextStatic = tailIsTurn && liveIndex >= 0
+            ? projection.turns.slice(0, liveIndex)
+            : projection.turns;
         const previousStatic = staticTurnsRef.current;
 
         if (previousStatic.length === nextStatic.length) {
@@ -102,22 +101,32 @@ export const useTurnRecords = (
 
         staticTurnsRef.current = nextStatic;
         return nextStatic;
-    }, [projection.turns]);
+    }, [projection.lastTurnId, projection.turns, tailIsTurn]);
 
     const streamingTurn = React.useMemo(() => {
-        const nextStreamingTurn = projection.turns.length === 0
+        const nextStreamingTurn = projection.turns.length === 0 || !tailIsTurn
             ? undefined
-            : projection.turns[projection.turns.length - 1];
+            : projection.turns.find((turn) => turn.turnId === projection.lastTurnId);
         if (streamingTurnRef.current === nextStreamingTurn) {
             return streamingTurnRef.current;
         }
         streamingTurnRef.current = nextStreamingTurn;
         return nextStreamingTurn;
-    }, [projection.turns]);
+    }, [projection.lastTurnId, projection.turns, tailIsTurn]);
+
+    const waitingTurns = React.useMemo(() => {
+        const liveIndex = projection.turns.findIndex((turn) => turn.turnId === projection.lastTurnId);
+        const next = tailIsTurn && liveIndex >= 0 ? projection.turns.slice(liveIndex + 1) : NO_TURNS;
+        const previous = waitingTurnsRef.current;
+        if (previous.length === next.length && previous.every((turn, index) => turn === next[index])) return previous;
+        waitingTurnsRef.current = next;
+        return next;
+    }, [projection.lastTurnId, projection.turns, tailIsTurn]);
 
     return {
         projection,
         staticTurns,
         streamingTurn,
+        waitingTurns,
     };
 };

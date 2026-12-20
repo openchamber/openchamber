@@ -1,0 +1,21 @@
+{
+  "secret": "hIxnHaX23kuGnVrjN-j7Ty8EtrRptX_DwDC5vQUHzuE",
+  "commit": "FZQw__SfkzaWSggxG_vBMWHn8eQ_gCw6MTsDvTiCtWc",
+  "nonce": "DZR9led4rGYCi0N0M6NDBxeA_D2V-82qhIva4ifWLXQ",
+  "enrolmentId": "enrol_vectors_0000001",
+  "encPub": "BFiCPujQ3w3mIObMMi4VPtuQ0v-Aqa46rw_M3LBqVdsu1m_j52Eb69dEl7tA5-l3K0GsFL5VrsDl-KsMhkd0UHc",
+  "signPub": "BEo4B2cIAHSXWwmrhkiXoh6BIH5PS8rjWPC6IWAgy6KkoN9xrtj5h6g4PDoc-8_o91UufBHTF_VXd_uN2ZESVps",
+  "approverSignPub": "BA1f7FJLBXdOsWa-RrNdIvNq9uOY78FD3G_42cWdOonWQghpr7QMi6_zn0aesgh-lQwLp8IsXmJdla66HgI4b24",
+  "code": "452671",
+  "codeWithOtherApprover": "467232",
+  "otherEncPub": "BHA4DBP6QVHyQtsZ2DrZosn1-CaA6ZjVI8CXA2Suwm4dXabOjYTo7TMEHBiV9hO4Mi9hQvLED3gjl8RayAlRmBA",
+  "codeWithOtherEnc": "336405",
+  "otherSignPub": "BJ620q4hg6tHAFzAPkMDn8ru_pzc_M0EjCHF_xM7hR14HlCRhoqX2ASM755ZUeSAfIG3inUdilcr74iIZShHG_U",
+  "codeWithOtherSign": "097350",
+  "seed": "bcCcczQz6rIgJJeObcKfjA",
+  "choices": [
+    "904293",
+    "452671",
+    "937871"
+  ]
+}

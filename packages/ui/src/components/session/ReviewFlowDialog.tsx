@@ -15,8 +15,12 @@ import {
 } from '@/components/ui/dialog';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { useI18n } from '@/lib/i18n';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { useRemoteCatalogDirectory } from '@/lib/locations/useRemoteCatalogDirectory';
+import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
+import { isAutoReviewAvailable } from '@/stores/useAutoReviewStore';
+import { modelForSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
+import { listModelVariantIds, type ModelVariantSource } from '@/lib/modelVariants';
 
 export type ReviewFlowExecution = {
   providerID: string;
@@ -49,7 +53,7 @@ const getInitialExecution = (params: {
   autoReview: false,
 });
 
-export function ReviewFlowDialog({
+function ReviewFlowDialogView({
   open,
   onOpenChange,
   projectDirectory,
@@ -60,7 +64,8 @@ export function ReviewFlowDialog({
   const loadProviders = useConfigStore((state) => state.loadProviders);
   const loadConfigAgents = useConfigStore((state) => state.loadAgents);
   const loadAgentsStoreAgents = useAgentsStore((state) => state.loadAgents);
-  const providers = useConfigStore((state) => state.providers);
+  const spaceCatalog = useRemoteCatalogDirectory(projectDirectory);
+  const providers = useConfigStore((state) => selectProvidersForDirectory(state, spaceCatalog));
   const currentProviderID = useConfigStore((state) => state.currentProviderId);
   const currentModelID = useConfigStore((state) => state.currentModelId);
   const currentVariant = useConfigStore((state) => state.currentVariant || '');
@@ -72,6 +77,9 @@ export function ReviewFlowDialog({
     variant: currentVariant,
     agent: currentAgentName,
   }));
+
+  const spaceTarget = React.useMemo(() => ({ requestId: null, directory: projectDirectory }), [projectDirectory]);
+  const offer = useSpaceModelOffer(spaceTarget);
 
   React.useEffect(() => {
     if (!open) return;
@@ -92,6 +100,13 @@ export function ReviewFlowDialog({
 
   React.useEffect(() => {
     if (!open || providers.length === 0) return;
+    if (offer?.held && !spaceOfferAllows(offer, execution.providerID)) {
+      const usable = modelForSpaceOffer(offer, providers);
+      if (!usable && !execution.providerID) return;
+      setExecution((prev) => ({ ...prev, providerID: usable?.providerId ?? '', modelID: usable?.modelId ?? '', variant: '' }));
+      return;
+    }
+    if (execution.providerID && execution.modelID) return;
 
     const provider = providers.find((item) => item.id === execution.providerID) ?? providers[0];
     const models = Array.isArray(provider?.models) ? provider.models : [];
@@ -106,14 +121,14 @@ export function ReviewFlowDialog({
       modelID: hasModel ? prev.modelID : fallbackModelID,
       variant: '',
     }));
-  }, [open, providers, execution.providerID, execution.modelID]);
+  }, [offer, open, providers, execution.providerID, execution.modelID]);
 
   const agentFilter = React.useCallback((agent: { mode?: string }) => isPrimaryMode(agent.mode), []);
 
   const variantOptions = React.useMemo(() => {
     const provider = providers.find((item) => item.id === execution.providerID);
-    const model = provider?.models?.find((item) => item.id === execution.modelID) as { variants?: Record<string, unknown> } | undefined;
-    return model?.variants ? Object.keys(model.variants) : [];
+    const model = provider?.models?.find((item) => item.id === execution.modelID) as { variants?: ModelVariantSource } | undefined;
+    return listModelVariantIds(model?.variants);
   }, [providers, execution.providerID, execution.modelID]);
 
   const hasVariantOptions = variantOptions.length > 0;
@@ -167,15 +182,17 @@ export function ReviewFlowDialog({
             <span>{t('diffView.reviewDialog.generateHandoff')}</span>
           </label>
 
-          <label className="flex items-center gap-2 typography-ui-label text-foreground">
-            <Checkbox
-              checked={execution.autoReview}
-              onChange={(autoReview) => setExecution((prev) => ({ ...prev, autoReview }))}
-              disabled={submitting}
-              ariaLabel={t('diffView.reviewDialog.autoReview')}
-            />
-            <span>{t('diffView.reviewDialog.autoReview')}</span>
-          </label>
+          {isAutoReviewAvailable() ? (
+            <label className="flex items-center gap-2 typography-ui-label text-foreground">
+              <Checkbox
+                checked={execution.autoReview}
+                onChange={(autoReview) => setExecution((prev) => ({ ...prev, autoReview }))}
+                disabled={submitting}
+                ariaLabel={t('diffView.reviewDialog.autoReview')}
+              />
+              <span>{t('diffView.reviewDialog.autoReview')}</span>
+            </label>
+          ) : null}
 
           <div className="flex min-w-0 flex-col gap-1.5">
             <span className="typography-meta font-medium text-muted-foreground">{t('chat.modelControls.model')}</span>
@@ -184,6 +201,7 @@ export function ReviewFlowDialog({
               modelId={execution.modelID}
               className="max-w-[320px] justify-between"
               dropdownPortalToBody
+              spaceDirectory={projectDirectory}
               onChange={(providerID, modelID) => {
                 setExecution((prev) => ({ ...prev, providerID, modelID, variant: '' }));
               }}
@@ -223,3 +241,5 @@ export function ReviewFlowDialog({
     </Dialog>
   );
 }
+
+export const ReviewFlowDialog = React.memo(ReviewFlowDialogView);

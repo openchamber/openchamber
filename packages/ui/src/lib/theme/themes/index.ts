@@ -1,15 +1,20 @@
 import type { Theme } from '@/types/theme';
 import { presetThemes } from './presets';
 import { withPrColors } from './prColors';
+import { requireTheme } from '../definition';
 import flexokiLightRaw from './flexoki-light.json';
 import flexokiDarkRaw from './flexoki-dark.json';
 import openchamberLightRaw from './openchamber-light.json';
 import openchamberDarkRaw from './openchamber-dark.json';
+import openchamberLowContrastLightRaw from './openchamber-low-contrast-light.json';
+import openchamberLowContrastDarkRaw from './openchamber-low-contrast-dark.json';
 
-const flexokiLightTheme = withPrColors(flexokiLightRaw as Theme);
-const flexokiDarkTheme = withPrColors(flexokiDarkRaw as Theme);
-const openchamberLightTheme = withPrColors(openchamberLightRaw as Theme);
-const openchamberDarkTheme = withPrColors(openchamberDarkRaw as Theme);
+const flexokiLightTheme = withPrColors(requireTheme(flexokiLightRaw));
+const flexokiDarkTheme = withPrColors(requireTheme(flexokiDarkRaw));
+const openchamberLightTheme = withPrColors(requireTheme(openchamberLightRaw));
+const openchamberDarkTheme = withPrColors(requireTheme(openchamberDarkRaw));
+const openchamberLowContrastLightTheme = withPrColors(requireTheme(openchamberLowContrastLightRaw));
+const openchamberLowContrastDarkTheme = withPrColors(requireTheme(openchamberLowContrastDarkRaw));
 
 export const DEFAULT_LIGHT_THEME_ID = 'openchamber-light' as const;
 export const DEFAULT_DARK_THEME_ID = 'openchamber-dark' as const;
@@ -17,6 +22,8 @@ export const DEFAULT_DARK_THEME_ID = 'openchamber-dark' as const;
 export const themes: Theme[] = [
   openchamberLightTheme,
   openchamberDarkTheme,
+  openchamberLowContrastLightTheme,
+  openchamberLowContrastDarkTheme,
   flexokiLightTheme,
   flexokiDarkTheme,
   ...presetThemes.filter(
@@ -25,7 +32,6 @@ export const themes: Theme[] = [
 ];
 
 export function getThemeById(id: string): Theme | undefined {
-  // Back-compat for a short-lived rename.
   const resolvedId =
     id === 'app-light' ? 'flexoki-light' :
     id === 'app-dark' ? 'flexoki-dark' :

@@ -1,0 +1,113 @@
+{
+  "metadata": {
+    "id": "openchamber-low-contrast-light",
+    "name": "OpenChamber Low Contrast",
+    "variant": "light",
+    "description": "The OpenChamber signature - Vitesse syntax on warm paper with Flexoki accents, harmonized in OKLCH, softened for low contrast (light variant)",
+    "version": "1.0.0",
+    "author": "OpenChamber",
+    "tags": [
+      "light",
+      "brand",
+      "hybrid",
+      "warm",
+      "paper",
+      "low-contrast"
+    ]
+  },
+  "colors": {
+    "primary": {
+      "base": "#9a522e",
+      "hover": "#a66444",
+      "active": "#965b40",
+      "muted": "#b96e4a80"
+    },
+    "surface": {
+      "background": "#eeedeb",
+      "foreground": "#494843",
+      "muted": "#e9e8e6",
+      "mutedForeground": "#66665d",
+      "elevated": "#e6e5e3",
+      "overlay": "#58585320"
+    },
+    "interactive": {
+      "border": "#dcd8d5bf",
+      "selection": "#49484320",
+      "borderHover": "#c9c5c0",
+      "focusRing": "#b96e4a55",
+      "cursor": "#585953",
+      "hover": "#0000000a",
+      "active": "#00000014"
+    },
+    "status": {
+      "error": "#9e4d45",
+      "warning": "#79622c",
+      "success": "#516d3d",
+      "successForeground": "#efefef",
+      "info": "#3867a1"
+    },
+    "syntax": {
+      "base": {
+        "background": "#ebeae8",
+        "comment": "#5c6c5c",
+        "keyword": "#377455",
+        "string": "#9c5446",
+        "number": "#32707f",
+        "function": "#477329",
+        "variable": "#8e5e29",
+        "type": "#2c717e",
+        "operator": "#a05151"
+      },
+      "tokens": {
+        "stringEscape": "#585950",
+        "variableProperty": "#78681c",
+        "className": "#56659f",
+        "punctuation": "#69695f",
+        "url": "#366c9e"
+      },
+      "highlights": {
+        "diffAdded": "#31763b",
+        "diffRemoved": "#a94a43",
+        "diffModified": "#3a707b",
+        "diffModifiedBackground": "#588e9920"
+      }
+    },
+    "pr": {
+      "blocked": "#9a522e",
+      "merged": "#6d5aa0"
+    },
+    "chat": {
+      "userMessageBackground": "#e8ded8",
+      "divider": "#d3d0cb",
+      "background": "#eeedeb"
+    },
+    "markdown": {
+      "link": "#376d78",
+      "linkHover": "#3b6892",
+      "inlineCode": "#4c6d51",
+      "inlineCodeBackground": "#e1e0dc",
+      "blockquote": "#66665d",
+      "blockquoteBorder": "#d3d0cb",
+      "listMarker": "#4f886a99",
+      "italic": "#494843"
+    },
+    "tools": {
+      "border": "#d3d0cb73",
+      "icon": "#66665d",
+      "title": "#494843",
+      "description": "#66665d",
+      "edit": {
+        "addedBackground": "#53985b25",
+        "removedBackground": "#c8665d25",
+        "lineNumber": "#66665d"
+      }
+    }
+  },
+  "config": {
+    "transitions": {
+      "fast": "150ms ease",
+      "normal": "250ms ease",
+      "slow": "350ms ease"
+    }
+  }
+}

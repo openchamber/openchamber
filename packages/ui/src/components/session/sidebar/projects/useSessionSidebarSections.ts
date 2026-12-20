@@ -1,11 +1,10 @@
-import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import React from 'react';
-import type { Session } from '@opencode-ai/sdk/v2';
-import type { SessionGroup, SessionNode, GroupSearchData } from '../types';
+import type { Session } from '@/lib/opencode/model';
+import type { SessionGroup } from '../types';
 import { dedupeSessionsById, normalizePath } from '../utils';
 import type { WorktreeMetadata } from '@/types/worktree';
-import type { SessionFoldersMap } from '@/stores/useSessionFoldersStore';
 import { streamPerfCount } from '@/stores/utils/streamDebug';
+import { getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
 
 type ProjectItem = {
   id: string;
@@ -27,10 +26,11 @@ type ProjectSectionCacheEntry = {
   project: ProjectItem;
   activeSessions: Session[];
   archivedSessions: Session[];
+  groupingSessions: Session[];
   availableWorktrees: WorktreeMetadata[];
   rootBranch: string | null;
-  /** Current branch of every worktree directory the section renders. */
   worktreeBranchesKey: string;
+  worktreeRanksKey: string;
   isRepo: boolean;
   buildGroupedSessions: Args['buildGroupedSessions'];
   section: ProjectSection;
@@ -46,6 +46,14 @@ const worktreeBranchesKeyFor = (
   })
   .join('\n');
 
+const worktreeRanksKeyFor = (
+  sessions: Session[],
+  worktrees: WorktreeMetadata[],
+  sessionOrderRanks: ReadonlyMap<string, number>,
+): string => worktrees.length === 0
+  ? ''
+  : sessions.map((session) => sessionOrderRanks.get(session.id) ?? '').join(',');
+
 const EMPTY_WORKTREES: WorktreeMetadata[] = [];
 
 type Args = {
@@ -56,6 +64,7 @@ type Args = {
   projectRepoStatus: Map<string, boolean | null>;
   projectRootBranches: Map<string, string | null>;
   gitBranches: ReadonlyMap<string, string | null>;
+  sessionOrderRanks: ReadonlyMap<string, number>;
   lastRepoStatus: boolean;
   buildGroupedSessions: (
     sessions: Session[],
@@ -64,18 +73,7 @@ type Args = {
     rootBranch: string | null,
     isRepo: boolean,
   ) => SessionGroup[];
-  hasSessionSearchQuery: boolean;
-  normalizedSessionSearchQuery: string;
-  filterSessionNodesForSearch: (nodes: SessionNode[], query: string) => SessionNode[];
-  buildGroupSearchText: (group: SessionGroup) => string;
-  foldersMap: SessionFoldersMap;
-  /**
-   * Groups the sidebar renders outside any project section — today the managed
-   * chats. They search like every other group: a group with no search data
-   * renders its filtered nodes as an empty list, so leaving them out made every
-   * chat vanish the moment a query was typed.
-   */
-  standaloneGroups: SessionGroup[];
+  getGroupingSessions: (sessions: readonly Session[]) => Session[];
 };
 
 export const useSessionSidebarSections = (args: Args) => {
@@ -87,14 +85,10 @@ export const useSessionSidebarSections = (args: Args) => {
     projectRepoStatus,
     projectRootBranches,
     gitBranches,
+    sessionOrderRanks,
     lastRepoStatus,
     buildGroupedSessions,
-    hasSessionSearchQuery,
-    normalizedSessionSearchQuery,
-    filterSessionNodesForSearch,
-    buildGroupSearchText,
-    foldersMap,
-    standaloneGroups,
+    getGroupingSessions,
   } = args;
   const projectSectionCacheRef = React.useRef<Map<string, ProjectSectionCacheEntry>>(new Map());
 
@@ -110,21 +104,26 @@ export const useSessionSidebarSections = (args: Args) => {
     const sections = normalizedProjects.map((project) => {
       const activeSessions = getSessionsForProject(project.id);
       const archivedSessions = getArchivedSessionsForProject(project.id);
+      const projectSessions = dedupeSessionsById([...activeSessions, ...archivedSessions]);
+      const groupingSessions = getGroupingSessions(projectSessions);
       const worktreesForProject = availableWorktreesByProject.get(project.normalizedPath) ?? EMPTY_WORKTREES;
       const isRepo = projectRepoStatus.has(project.id)
         ? Boolean(projectRepoStatus.get(project.id))
         : lastRepoStatus;
       const rootBranch = projectRootBranches.get(project.id) ?? null;
       const worktreeBranchesKey = worktreeBranchesKeyFor(worktreesForProject, gitBranches);
+      const worktreeRanksKey = worktreeRanksKeyFor(activeSessions, worktreesForProject, sessionOrderRanks);
       const cached = previousCache.get(project.id);
       if (
         cached
         && cached.project === project
         && sameSessions(cached.activeSessions, activeSessions)
         && sameSessions(cached.archivedSessions, archivedSessions)
+        && sameSessions(cached.groupingSessions, groupingSessions)
         && cached.availableWorktrees === worktreesForProject
         && cached.rootBranch === rootBranch
         && cached.worktreeBranchesKey === worktreeBranchesKey
+        && cached.worktreeRanksKey === worktreeRanksKey
         && cached.isRepo === isRepo
         && cached.buildGroupedSessions === buildGroupedSessions
       ) {
@@ -135,19 +134,18 @@ export const useSessionSidebarSections = (args: Args) => {
 
       rebuiltSections += 1;
       if (cached) {
-        // Diagnostic: name what invalidated the cached section so a sidebar
-        // that rebuilds on every session switch can be traced to its input.
         const reason = cached.project !== project ? 'project'
           : !sameSessions(cached.activeSessions, activeSessions) ? 'sessions'
           : !sameSessions(cached.archivedSessions, archivedSessions) ? 'archived'
+          : !sameSessions(cached.groupingSessions, groupingSessions) ? 'lineage'
           : cached.availableWorktrees !== worktreesForProject ? 'worktrees'
           : cached.rootBranch !== rootBranch ? 'branch'
           : cached.worktreeBranchesKey !== worktreeBranchesKey ? 'worktreeBranches'
+          : cached.worktreeRanksKey !== worktreeRanksKey ? 'worktreeRanks'
           : cached.isRepo !== isRepo ? 'repo'
           : 'builder';
         streamPerfCount(`ui.sidebar.project_section.rebuilt_reason.${reason}`);
       }
-      const projectSessions = dedupeSessionsById([...activeSessions, ...archivedSessions]);
       const groups = buildGroupedSessions(
         projectSessions,
         project.normalizedPath,
@@ -160,9 +158,11 @@ export const useSessionSidebarSections = (args: Args) => {
         project,
         activeSessions,
         archivedSessions,
+        groupingSessions,
         availableWorktrees: worktreesForProject,
         rootBranch,
         worktreeBranchesKey,
+        worktreeRanksKey,
         isRepo,
         buildGroupedSessions,
         section,
@@ -181,96 +181,23 @@ export const useSessionSidebarSections = (args: Args) => {
     projectRepoStatus,
     lastRepoStatus,
     buildGroupedSessions,
+    getGroupingSessions,
     projectRootBranches,
     gitBranches,
+    sessionOrderRanks,
   ]);
 
-  const visibleProjectSections = React.useMemo(() => {
-    return projectSections;
-  }, [projectSections]);
-
-  const groupSearchDataByGroup = React.useMemo(() => {
-    const result = new WeakMap<SessionGroup, GroupSearchData>();
-    if (!hasSessionSearchQuery) {
-      return result;
-    }
-
-    const countNodes = (nodes: SessionNode[]): number => nodes.reduce((total, node) => total + 1 + countNodes(node.children), 0);
-
-    const addSearchData = (group: SessionGroup) => {
-      const filteredNodes = filterSessionNodesForSearch(group.sessions, normalizedSessionSearchQuery);
-      const matchedSessionCount = countNodes(filteredNodes);
-      const groupMatches = matchesRankQuery([buildGroupSearchText(group)], normalizedSessionSearchQuery);
-      const scopeKey = normalizePath(group.directory ?? null);
-      const scopeFolders = scopeKey ? (foldersMap[scopeKey] ?? []) : [];
-      const folderNameMatchCount = scopeFolders.filter((folder) => matchesRankQuery([folder.name], normalizedSessionSearchQuery)).length;
-
-      result.set(group, {
-        filteredNodes,
-        matchedSessionCount,
-        folderNameMatchCount,
-        groupMatches,
-        hasMatch: groupMatches || matchedSessionCount > 0 || folderNameMatchCount > 0,
-      });
-    };
-
-    visibleProjectSections.forEach((section) => {
-      section.groups.forEach(addSearchData);
-    });
-    standaloneGroups.forEach(addSearchData);
-
-    return result;
-  }, [
-    hasSessionSearchQuery,
-    visibleProjectSections,
-    standaloneGroups,
-    filterSessionNodesForSearch,
-    normalizedSessionSearchQuery,
-    buildGroupSearchText,
-    foldersMap,
-  ]);
-
-  const searchableProjectSections = React.useMemo(() => {
-    if (!hasSessionSearchQuery) {
-      return visibleProjectSections;
-    }
-
-    return visibleProjectSections
-      .map((section) => ({
-        ...section,
-        groups: section.groups.filter((group) => groupSearchDataByGroup.get(group)?.hasMatch === true),
-      }))
-      .filter((section) => section.groups.length > 0);
-  }, [hasSessionSearchQuery, visibleProjectSections, groupSearchDataByGroup]);
-
-  const sectionsForRender = hasSessionSearchQuery ? searchableProjectSections : visibleProjectSections;
-
-  // Flat display sections: one merged group per project containing every
-  // non-archived session from the project root and all of its worktrees.
-  // Worktree grouping stays available in `projectSections` for data consumers
-  // (bootstrap demand planning, ownership); rendering is flat.
-  // The per-section cache keeps merged group references stable so the
-  // memoized SessionGroupSection subtree skips unrelated update waves.
-  const flatSectionCacheRef = React.useRef<WeakMap<ProjectSection, { query: string; section: ProjectSection }>>(new WeakMap());
+  const flatSectionCacheRef = React.useRef<WeakMap<ProjectSection, ProjectSection>>(new WeakMap());
   const flatSectionsForRender = React.useMemo<ProjectSection[]>(() => {
     const cache = flatSectionCacheRef.current;
-    return sectionsForRender.map((section) => {
+    return projectSections.map((section) => {
       const cached = cache.get(section);
-      if (cached && cached.query === normalizedSessionSearchQuery) {
-        return cached.section;
-      }
+      if (cached) return cached;
 
       const nonArchivedGroups = section.groups.filter((group) => !group.isArchivedBucket);
       const archivedGroups = section.groups.filter((group) => group.isArchivedBucket);
-      const sessions = nonArchivedGroups.flatMap((group) => hasSessionSearchQuery
-        ? (groupSearchDataByGroup.get(group)?.filteredNodes ?? [])
-        : group.sessions);
-      const folderScopes = nonArchivedGroups
-        .map((group) => ({
-          scopeKey: group.folderScopeKey ?? normalizePath(group.directory ?? null),
-          directory: group.directory ?? null,
-        }))
-        .filter((scope): scope is { scopeKey: string; directory: string | null } => Boolean(scope.scopeKey));
+      const sessions = nonArchivedGroups.flatMap((group) => group.sessions);
+      const folderScopes = nonArchivedGroups.flatMap((group) => getSessionFolderScopes(group));
       const rootGroup = nonArchivedGroups.find((group) => group.isMain) ?? null;
 
       const flatGroup: SessionGroup = {
@@ -287,58 +214,14 @@ export const useSessionSidebarSections = (args: Args) => {
         sessions,
       };
 
-      if (hasSessionSearchQuery) {
-        const merged = nonArchivedGroups
-          .map((group) => groupSearchDataByGroup.get(group))
-          .filter((data): data is GroupSearchData => Boolean(data));
-        groupSearchDataByGroup.set(flatGroup, {
-          filteredNodes: sessions,
-          matchedSessionCount: merged.reduce((total, data) => total + data.matchedSessionCount, 0),
-          folderNameMatchCount: merged.reduce((total, data) => total + data.folderNameMatchCount, 0),
-          groupMatches: merged.some((data) => data.groupMatches),
-          hasMatch: merged.some((data) => data.hasMatch),
-        });
-      }
-
       const flatSection: ProjectSection = {
         project: section.project,
         groups: [flatGroup, ...archivedGroups],
       };
-      cache.set(section, { query: normalizedSessionSearchQuery, section: flatSection });
+      cache.set(section, flatSection);
       return flatSection;
     });
-  }, [groupSearchDataByGroup, hasSessionSearchQuery, normalizedSessionSearchQuery, sectionsForRender]);
+  }, [projectSections]);
 
-  const searchMatchCount = React.useMemo(() => {
-    if (!hasSessionSearchQuery) {
-      return 0;
-    }
-
-    const countGroup = (total: number, group: SessionGroup): number => {
-      const data = groupSearchDataByGroup.get(group);
-      if (!data) {
-        return total;
-      }
-      const metadataMatches = data.folderNameMatchCount + (data.groupMatches ? 1 : 0);
-      return total + data.matchedSessionCount + metadataMatches;
-    };
-
-    const projectMatches = sectionsForRender.reduce(
-      (total, section) => section.groups.reduce(countGroup, total),
-      0,
-    );
-    // Chats the user can see in the list count as matches too, or the header
-    // reports zero while their results sit right underneath it.
-    return standaloneGroups.reduce(countGroup, projectMatches);
-  }, [hasSessionSearchQuery, sectionsForRender, standaloneGroups, groupSearchDataByGroup]);
-
-  return {
-    projectSections,
-    visibleProjectSections,
-    groupSearchDataByGroup,
-    searchableProjectSections,
-    sectionsForRender,
-    flatSectionsForRender,
-    searchMatchCount,
-  };
+  return { projectSections, flatSectionsForRender };
 };

@@ -1,18 +1,18 @@
 import type { Theme } from '@/types/theme';
 import type { ThemeMode } from '@/types/theme';
-import { getDefaultTheme } from '@/lib/theme/themes';
+import { getDefaultTheme } from '../themes';
+import { contrastRatio, mixColor, onColor, readableText, withOpacity } from '../color';
+import { adaptVSCodeRoles } from './adapt';
 
 export type VSCodeThemeKind = 'light' | 'dark' | 'high-contrast';
 
 type VSCodeThemeColorToken =
-  // Editor core
   | 'editor.background'
   | 'editor.foreground'
   | 'editor.selectionBackground'
   | 'editor.selectionForeground'
   | 'editor.lineHighlightBackground'
   | 'editorCursor.foreground'
-  // Chat
   | 'interactive-session.foreground'
   | 'chat.list.background'
   | 'chat.requestBorder'
@@ -43,11 +43,9 @@ type VSCodeThemeColorToken =
   | 'notificationsWarningIcon.foreground'
   | 'problemsWarningIcon.foreground'
   | 'problemsInfoIcon.foreground'
-  // UI borders and focus
   | 'focusBorder'
   | 'contrastBorder'
   | 'widget.border'
-  // Diff editor
   | 'diffEditor.insertedTextBackground'
   | 'diffEditor.insertedTextBorder'
   | 'diffEditor.insertedLineBackground'
@@ -56,73 +54,62 @@ type VSCodeThemeColorToken =
   | 'gitDecoration.addedResourceForeground'
   | 'gitDecoration.deletedResourceForeground'
   | 'gitDecoration.modifiedResourceForeground'
-  // Sidebar
   | 'sideBar.background'
   | 'sideBar.foreground'
   | 'sideBar.border'
-  // Panel (bottom area)
   | 'panel.background'
   | 'panel.foreground'
   | 'panel.border'
-  // Inputs
   | 'input.background'
   | 'input.foreground'
   | 'input.border'
   | 'input.placeholderForeground'
-  // Buttons
   | 'button.background'
   | 'button.foreground'
   | 'button.hoverBackground'
   | 'button.secondaryBackground'
   | 'button.secondaryForeground'
-  // Text
   | 'textLink.foreground'
   | 'textLink.activeForeground'
   | 'descriptionForeground'
   | 'foreground'
-  // Terminal colors (for syntax)
   | 'terminal.ansiRed'
   | 'terminal.ansiGreen'
   | 'terminal.ansiBlue'
   | 'terminal.ansiYellow'
   | 'terminal.ansiCyan'
   | 'terminal.ansiMagenta'
-  // Editor diagnostics
   | 'editorError.foreground'
   | 'editorError.background'
   | 'editorWarning.foreground'
   | 'editorWarning.background'
   | 'editorInfo.foreground'
   | 'editorInfo.background'
-  // Testing
   | 'testing.iconPassed'
   | 'testing.iconFailed'
-  // Badge
   | 'badge.background'
   | 'badge.foreground'
-  // Status bar
+  | 'activityBarBadge.background'
+  | 'list.highlightForeground'
   | 'statusBar.background'
   | 'statusBar.foreground'
-  // Lists
   | 'list.hoverBackground'
   | 'list.activeSelectionBackground'
   | 'list.activeSelectionForeground'
   | 'list.inactiveSelectionBackground'
-  // Preformatted text (code)
+  | 'menu.selectionBackground'
+  | 'menu.selectionForeground'
   | 'textPreformat.foreground'
   | 'textPreformat.background'
   | 'textPreformat.border'
-  // Editor widgets
   | 'editorWidget.background'
   | 'editorWidget.foreground'
   | 'editorWidget.border'
-  // Dropdown
   | 'dropdown.background'
+  | 'dropdown.foreground'
   | 'dropdown.border'
-  // Editor gutter
   | 'editorLineNumber.foreground'
   | 'editorLineNumber.activeForeground'
-  // Scrollbar
   | 'scrollbarSlider.background'
   | 'scrollbarSlider.hoverBackground';
 
@@ -130,6 +117,7 @@ export type VSCodeThemePalette = {
   kind: VSCodeThemeKind;
   colors: Partial<Record<VSCodeThemeColorToken, string>>;
   mode?: ThemeMode;
+  highContrast?: boolean;
 };
 
 export type VSCodeThemePayload = {
@@ -138,14 +126,12 @@ export type VSCodeThemePayload = {
 };
 
 const VARIABLE_MAP: Record<VSCodeThemeColorToken, string> = {
-  // Editor core
   'editor.background': '--vscode-editor-background',
   'editor.foreground': '--vscode-editor-foreground',
   'editor.selectionBackground': '--vscode-editor-selectionBackground',
   'editor.selectionForeground': '--vscode-editor-selectionForeground',
   'editor.lineHighlightBackground': '--vscode-editor-lineHighlightBackground',
   'editorCursor.foreground': '--vscode-editorCursor-foreground',
-  // Chat
   'interactive-session.foreground': '--vscode-interactive-session-foreground',
   'chat.list.background': '--vscode-chat-list-background',
   'chat.requestBorder': '--vscode-chat-requestBorder',
@@ -176,11 +162,9 @@ const VARIABLE_MAP: Record<VSCodeThemeColorToken, string> = {
   'notificationsWarningIcon.foreground': '--vscode-notificationsWarningIcon-foreground',
   'problemsWarningIcon.foreground': '--vscode-problemsWarningIcon-foreground',
   'problemsInfoIcon.foreground': '--vscode-problemsInfoIcon-foreground',
-  // UI borders and focus
   focusBorder: '--vscode-focusBorder',
   contrastBorder: '--vscode-contrastBorder',
   'widget.border': '--vscode-widget-border',
-  // Diff editor
   'diffEditor.insertedTextBackground': '--vscode-diffEditor-insertedTextBackground',
   'diffEditor.insertedTextBorder': '--vscode-diffEditor-insertedTextBorder',
   'diffEditor.insertedLineBackground': '--vscode-diffEditor-insertedLineBackground',
@@ -189,73 +173,62 @@ const VARIABLE_MAP: Record<VSCodeThemeColorToken, string> = {
   'gitDecoration.addedResourceForeground': '--vscode-gitDecoration-addedResourceForeground',
   'gitDecoration.deletedResourceForeground': '--vscode-gitDecoration-deletedResourceForeground',
   'gitDecoration.modifiedResourceForeground': '--vscode-gitDecoration-modifiedResourceForeground',
-  // Sidebar
   'sideBar.background': '--vscode-sideBar-background',
   'sideBar.foreground': '--vscode-sideBar-foreground',
   'sideBar.border': '--vscode-sideBar-border',
-  // Panel
   'panel.background': '--vscode-panel-background',
   'panel.foreground': '--vscode-panel-foreground',
   'panel.border': '--vscode-panel-border',
-  // Inputs
   'input.background': '--vscode-input-background',
   'input.foreground': '--vscode-input-foreground',
   'input.border': '--vscode-input-border',
   'input.placeholderForeground': '--vscode-input-placeholderForeground',
-  // Buttons
   'button.background': '--vscode-button-background',
   'button.foreground': '--vscode-button-foreground',
   'button.hoverBackground': '--vscode-button-hoverBackground',
   'button.secondaryBackground': '--vscode-button-secondaryBackground',
   'button.secondaryForeground': '--vscode-button-secondaryForeground',
-  // Text
   'textLink.foreground': '--vscode-textLink-foreground',
   'textLink.activeForeground': '--vscode-textLink-activeForeground',
   descriptionForeground: '--vscode-descriptionForeground',
   foreground: '--vscode-foreground',
-  // Terminal
   'terminal.ansiRed': '--vscode-terminal-ansiRed',
   'terminal.ansiGreen': '--vscode-terminal-ansiGreen',
   'terminal.ansiBlue': '--vscode-terminal-ansiBlue',
   'terminal.ansiYellow': '--vscode-terminal-ansiYellow',
   'terminal.ansiCyan': '--vscode-terminal-ansiCyan',
   'terminal.ansiMagenta': '--vscode-terminal-ansiMagenta',
-  // Diagnostics
   'editorError.foreground': '--vscode-editorError-foreground',
   'editorError.background': '--vscode-editorError-background',
   'editorWarning.foreground': '--vscode-editorWarning-foreground',
   'editorWarning.background': '--vscode-editorWarning-background',
   'editorInfo.foreground': '--vscode-editorInfo-foreground',
   'editorInfo.background': '--vscode-editorInfo-background',
-  // Testing
   'testing.iconPassed': '--vscode-testing-iconPassed',
   'testing.iconFailed': '--vscode-testing-iconFailed',
-  // Badge
   'badge.background': '--vscode-badge-background',
   'badge.foreground': '--vscode-badge-foreground',
-  // Status bar
+  'activityBarBadge.background': '--vscode-activityBarBadge-background',
+  'list.highlightForeground': '--vscode-list-highlightForeground',
   'statusBar.background': '--vscode-statusBar-background',
   'statusBar.foreground': '--vscode-statusBar-foreground',
-  // Lists
   'list.hoverBackground': '--vscode-list-hoverBackground',
   'list.activeSelectionBackground': '--vscode-list-activeSelectionBackground',
   'list.activeSelectionForeground': '--vscode-list-activeSelectionForeground',
   'list.inactiveSelectionBackground': '--vscode-list-inactiveSelectionBackground',
-  // Preformat
+  'menu.selectionBackground': '--vscode-menu-selectionBackground',
+  'menu.selectionForeground': '--vscode-menu-selectionForeground',
   'textPreformat.foreground': '--vscode-textPreformat-foreground',
   'textPreformat.background': '--vscode-textPreformat-background',
   'textPreformat.border': '--vscode-textPreformat-border',
-  // Editor widgets
   'editorWidget.background': '--vscode-editorWidget-background',
   'editorWidget.foreground': '--vscode-editorWidget-foreground',
   'editorWidget.border': '--vscode-editorWidget-border',
-  // Dropdown
   'dropdown.background': '--vscode-dropdown-background',
+  'dropdown.foreground': '--vscode-dropdown-foreground',
   'dropdown.border': '--vscode-dropdown-border',
-  // Editor gutter
   'editorLineNumber.foreground': '--vscode-editorLineNumber-foreground',
   'editorLineNumber.activeForeground': '--vscode-editorLineNumber-activeForeground',
-  // Scrollbar
   'scrollbarSlider.background': '--vscode-scrollbarSlider-background',
   'scrollbarSlider.hoverBackground': '--vscode-scrollbarSlider-hoverBackground',
 };
@@ -267,40 +240,7 @@ const normalizeColor = (value?: string | null): string | undefined => {
   return trimmed;
 };
 
-const applyAlpha = (color: string, opacity: number): string => {
-  const normalized = color.trim();
-  if (!normalized) return color;
-
-  // rgba()/rgb()
-  const rgbMatch = normalized.match(
-    /^rgba?\(\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})(?:\s*,\s*([0-9.]+))?\s*\)$/i,
-  );
-  if (rgbMatch) {
-    const r = Math.min(255, Math.max(0, Number(rgbMatch[1])));
-    const g = Math.min(255, Math.max(0, Number(rgbMatch[2])));
-    const b = Math.min(255, Math.max(0, Number(rgbMatch[3])));
-    return `rgba(${r}, ${g}, ${b}, ${opacity})`;
-  }
-
-  // #RGB / #RRGGBB / #RRGGBBAA
-  const hex = normalized.replace(/^#/, '');
-  if (hex.length === 3 || hex.length === 6 || hex.length === 8) {
-    const expanded = hex.length === 3
-      ? hex.split('').map((c) => `${c}${c}`).join('')
-      : hex.length === 8
-        ? hex.slice(0, 6)
-        : hex;
-
-    const r = parseInt(expanded.slice(0, 2), 16);
-    const g = parseInt(expanded.slice(2, 4), 16);
-    const b = parseInt(expanded.slice(4, 6), 16);
-    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
-      return `rgba(${r}, ${g}, ${b}, ${opacity})`;
-    }
-  }
-
-  return color;
-};
+const applyAlpha = withOpacity;
 
 const readKind = (preferred?: VSCodeThemeKind): VSCodeThemeKind => {
   if (preferred === 'light' || preferred === 'dark' || preferred === 'high-contrast') {
@@ -338,104 +278,125 @@ export const readVSCodeThemePalette = (
   });
 
   return {
-    kind: readKind(preferredKind),
+    kind: document.body?.classList.contains('vscode-high-contrast-light') ? 'light' : readKind(preferredKind),
+    highContrast: document.body?.classList.contains('vscode-high-contrast-light') || document.body?.classList.contains('vscode-high-contrast'),
     colors,
     mode: preferredMode,
   };
 };
 
-export const buildVSCodeThemeFromPalette = (palette: VSCodeThemePalette): Theme => {
-  const base = getDefaultTheme(palette.kind === 'dark');
+export const buildVSCodeThemeFromPalette = (source: VSCodeThemePalette): Theme => {
+  const palette = { ...source, colors: { ...source.colors } };
   const isDark = palette.kind === 'dark' || palette.kind === 'high-contrast';
+  const base = getDefaultTheme(isDark);
+  const colors = palette.colors;
+  const canvas = colors['chat.list.background'] ?? colors['editor.background'] ?? base.colors.surface.background;
+  const text = colors['interactive-session.foreground'] ?? colors.foreground ?? colors['editor.foreground'] ?? onColor(canvas, canvas);
+  colors.foreground ??= text;
+  colors['sideBar.background'] ??= colors['panel.background'] ?? mixColor(text, canvas, 0.03, canvas);
+  if (!colors['editorWidget.background'] && !colors['dropdown.background'] && !colors['input.background']) {
+    colors['editorWidget.background'] = mixColor(text, canvas, 0.04, canvas);
+    colors['editorWidget.foreground'] = readableText(text, colors['editorWidget.background'], canvas);
+  }
+  colors.descriptionForeground ??= readableText(mixColor(text, canvas, 0.6, canvas), canvas);
+  colors['widget.border'] ??= colors['input.border'] ?? colors['panel.border'] ?? mixColor(text, canvas, 0.15, canvas);
+  colors['toolbar.hoverBackground'] ??= colors['list.hoverBackground'] ?? mixColor(text, canvas, 0.08, canvas);
+  colors['toolbar.activeBackground'] ??= mixColor(text, canvas, 0.12, canvas);
+  if (!colors['list.activeSelectionBackground'] && !colors['menu.selectionBackground'] && !colors['editor.selectionBackground']) {
+    colors['list.activeSelectionBackground'] = mixColor(text, canvas, 0.16, canvas);
+    colors['list.activeSelectionForeground'] = readableText(text, colors['list.activeSelectionBackground'], canvas);
+  }
+  if (!colors['button.background']) {
+    colors['button.background'] = colors['textLink.foreground'] ?? colors.focusBorder ?? text;
+    colors['button.foreground'] = onColor(colors['button.background'], canvas);
+  }
+  colors.focusBorder ??= colors['button.background'];
+  colors['editorCursor.foreground'] ??= colors['editor.foreground'] ?? text;
   
   const read = (token: VSCodeThemeColorToken, fallback: string): string =>
     palette.colors[token] ?? fallback;
+  const hasPaint = (value: string) => value !== 'transparent'
+    && (contrastRatio(value, '#000000') !== 1 || contrastRatio(value, '#ffffff') !== 1);
+  const readPaint = (token: VSCodeThemeColorToken, fallback: string) => {
+    const value = read(token, fallback);
+    return hasPaint(value) ? value : fallback;
+  };
 
-  // ===========================================
-  // SURFACE COLORS - Layered backgrounds
-  // ===========================================
   
-  // Main chat background: match VS Code's chat list first, then fall back to shell surfaces.
-  const background = read('chat.list.background', read('sideBar.background', base.colors.surface.background));
+  const background = read('chat.list.background', read('editor.background', base.colors.surface.background));
   
-  // Main foreground text color
   const foreground = read('interactive-session.foreground', read('foreground', read('editor.foreground', base.colors.surface.foreground)));
   
-  // Elevated surfaces: panels, cards, dialogs - use editorWidget or panel
-  const elevated = read('editorWidget.background', read('panel.background', read('editor.background', base.colors.surface.elevated)));
-  const elevatedForeground = read('editorWidget.foreground', read('panel.foreground', foreground));
+  const elevatedSources = [
+    ['editorWidget.background', 'editorWidget.foreground'],
+    ['dropdown.background', 'dropdown.foreground'],
+    ['input.background', 'input.foreground'],
+  ] as const;
+  const elevatedSource = elevatedSources.find(([key]) => palette.colors[key]);
+  const elevated = elevatedSource ? read(elevatedSource[0], base.colors.surface.elevated) : base.colors.surface.elevated;
+  const elevatedTextFallback = readableText(foreground, elevated, background);
+  const elevatedForeground = elevatedSource ? read(elevatedSource[1], elevatedTextFallback) : elevatedTextFallback;
   
-  // Muted background: used for inactive/deemphasized areas - use list inactive selection
-  const muted = read('chat.requestBackground', read('list.inactiveSelectionBackground', read('editor.lineHighlightBackground', base.colors.surface.muted)));
+  const muted = read('sideBar.background', read('panel.background', base.colors.surface.muted));
   
-  // Muted foreground: secondary text - description foreground is perfect semantic match
   const mutedForeground = read('descriptionForeground', read('input.placeholderForeground', base.colors.surface.mutedForeground));
   
-  // Subtle: used for input backgrounds, user message bubbles - input.background is the semantic match
-  const subtle = read('input.background', read('dropdown.background', elevated));
+  const subtle = read('textBlockQuote.background', muted);
   
-  // Overlay: modal backdrops, status bar
-  const overlay = read('statusBar.background', base.colors.surface.overlay);
+  const overlay = base.colors.surface.overlay;
 
-  // ===========================================
-  // PRIMARY / ACCENT COLORS
-  // ===========================================
   
   const accent = read('button.background', read('textLink.foreground', base.colors.primary.base));
   const accentHover = read('button.hoverBackground', accent);
-  const accentForeground = read('button.foreground', base.colors.primary.foreground || background);
-  const accentMuted = read('textLink.foreground', accent);
+  const accentForeground = palette.colors['button.background']
+    ? read('button.foreground', onColor(accent, background))
+    : onColor(accent, background);
+  const accentMuted = applyAlpha(accent, 0.5);
 
-  // ===========================================
-  // INTERACTIVE COLORS
-  // ===========================================
   
-  // Border: Use widget.border (most generic), then input.border, panel.border
-  // DO NOT reduce opacity - these are already properly set by VS Code themes
-  const border = read('chat.requestBorder', '') ||
-    read('widget.border', '') ||
-    read('input.border', '') ||
-    read('panel.border', '') ||
-    read('sideBar.border', '') ||
-    read('contrastBorder', base.colors.interactive.border);
+  const border = [
+    palette.kind === 'high-contrast' || palette.highContrast ? read('contrastBorder', '') : '',
+    read('widget.border', ''), read('input.border', ''),
+    read('panel.border', ''), read('sideBar.border', ''),
+    read('editorWidget.border', ''), read('contrastBorder', ''),
+  ].find((value) => value && hasPaint(value));
   
-  // For high-contrast or missing borders, derive from foreground
   const effectiveBorder = border || applyAlpha(foreground, isDark ? 0.25 : 0.2);
   
-  // Hover/active backgrounds
-  const hoverBg = read('toolbar.hoverBackground', read('chat.requestBubbleHoverBackground', read('list.hoverBackground', base.colors.interactive.hover)));
-  const activeBg = read('toolbar.activeBackground', read('inputOption.activeBackground', read('list.activeSelectionBackground', hoverBg)));
+  const hoverBg = read('toolbar.hoverBackground', read('list.hoverBackground', base.colors.interactive.hover));
+  const activeBg = read('toolbar.activeBackground', hoverBg);
   
-  // Selection
-  const selection = read('editor.selectionBackground', base.colors.interactive.selection);
-  const selectionForeground = read('editor.selectionForeground', read('list.activeSelectionForeground', foreground));
+  const selectionSources = [
+    ['list.activeSelectionBackground', 'list.activeSelectionForeground'],
+    ['menu.selectionBackground', 'menu.selectionForeground'],
+    ['editor.selectionBackground', 'editor.selectionForeground'],
+  ] as const;
+  const candidates = selectionSources.filter(([token]) => palette.colors[token]);
+  const selectionSource = candidates.find(([token]) => [background, muted, elevated].every((surface) => {
+    const contrast = contrastRatio(read(token, ''), surface, background);
+    return contrast === null || contrast > 1.01;
+  })) ?? candidates[0];
+  const selection = selectionSource ? read(selectionSource[0], base.colors.interactive.selection) : base.colors.interactive.selection;
+  const selectionForeground = selectionSource ? read(selectionSource[1], foreground) : foreground;
   
-  // Focus
   const focus = read('focusBorder', read('inputOption.activeBorder', accent));
-  const focusRing = applyAlpha(focus, isDark ? 0.45 : 0.35);
+  const focusRing = focus;
   
-  // Cursor
   const cursor = read('editorCursor.foreground', base.colors.interactive.cursor);
 
-  // ===========================================
-  // STATUS COLORS
-  // ===========================================
   
   const errorColor = read('editorError.foreground', read('testing.iconFailed', base.colors.status.error));
-  const errorBg = read('editorError.background', applyAlpha(errorColor, isDark ? 0.16 : 0.12));
+  const errorBg = readPaint('editorError.background', applyAlpha(errorColor, isDark ? 0.16 : 0.12));
   
   const warningColor = read('problemsWarningIcon.foreground', read('notificationsWarningIcon.foreground', read('editorWarning.foreground', base.colors.status.warning)));
-  const warningBg = read('editorWarning.background', applyAlpha(warningColor, isDark ? 0.16 : 0.12));
+  const warningBg = readPaint('editorWarning.background', applyAlpha(warningColor, isDark ? 0.16 : 0.12));
   
   const successColor = read('testing.iconPassed', read('gitDecoration.addedResourceForeground', base.colors.status.success));
   const successBg = applyAlpha(successColor, isDark ? 0.16 : 0.12);
   
   const infoColor = read('problemsInfoIcon.foreground', read('editorInfo.foreground', base.colors.status.info));
-  const infoBg = read('editorInfo.background', applyAlpha(infoColor, isDark ? 0.16 : 0.12));
+  const infoBg = readPaint('editorInfo.background', applyAlpha(infoColor, isDark ? 0.16 : 0.12));
 
-  // ===========================================
-  // SYNTAX / CODE COLORS
-  // ===========================================
   
   const syntaxComment = read('editorLineNumber.foreground', mutedForeground);
   const syntaxString = read('textPreformat.foreground', read('terminal.ansiGreen', base.colors.syntax.base.string));
@@ -445,37 +406,19 @@ export const buildVSCodeThemeFromPalette = (palette: VSCodeThemePalette): Theme 
   const syntaxVariable = read('terminal.ansiMagenta', foreground);
   const syntaxType = read('terminal.ansiYellow', base.colors.syntax.base.type);
 
-  // ===========================================
-  // TOOLS SECTION - For tool cards, diffs, etc.
-  // ===========================================
   
-  // Tools border should be visible! Use border directly without extra opacity reduction
   const toolsBorder = read('chat.requestBorder', effectiveBorder);
-  const toolsBackground = read('editor.background', applyAlpha(muted, 0.5));
-  const toolsHeaderHover = read('toolbar.hoverBackground', applyAlpha(hoverBg, 0.5));
   
-  // Diff colors from VS Code diff editor
   const diffAddedBg = read('diffEditor.insertedLineBackground', read('diffEditor.insertedTextBackground', successBg));
   const diffRemovedBg = read('diffEditor.removedLineBackground', read('diffEditor.removedTextBackground', errorBg));
   const diffAddedColor = read('chat.linesAddedForeground', read('gitDecoration.addedResourceForeground', successColor));
   const diffRemovedColor = read('chat.linesRemovedForeground', read('gitDecoration.deletedResourceForeground', errorColor));
   const diffModifiedColor = read('gitDecoration.modifiedResourceForeground', infoColor);
 
-  // ===========================================
-  // BADGES
-  // ===========================================
   
-  const badgeBg = read('badge.background', accent);
-  const badgeFg = read('badge.foreground', accentForeground);
-
-  // ===========================================
-  // CHAT COLORS
-  // ===========================================
+  const userMessageBg = read('chat.requestBubbleBackground', read('chat.requestBackground', elevated));
   
-  // User messages: same as chat input (subtle surface)
-  const userMessageBg = read('chat.requestBubbleBackground', read('chat.requestBackground', subtle));
-  
-  return {
+  const theme: Theme = {
     ...base,
     metadata: {
       ...base.metadata,
@@ -495,7 +438,6 @@ export const buildVSCodeThemeFromPalette = (palette: VSCodeThemePalette): Theme 
         active: accentHover,
         foreground: accentForeground,
         muted: accentMuted,
-        emphasis: accent,
       },
       surface: {
         background,
@@ -512,7 +454,7 @@ export const buildVSCodeThemeFromPalette = (palette: VSCodeThemePalette): Theme 
         borderHover: read('toolbar.hoverOutline', effectiveBorder),
         borderFocus: focus,
         selection,
-        selectionForeground: read('inputOption.activeForeground', selectionForeground),
+        selectionForeground,
         focus,
         focusRing,
         cursor,
@@ -521,27 +463,40 @@ export const buildVSCodeThemeFromPalette = (palette: VSCodeThemePalette): Theme 
       },
       status: {
         error: errorColor,
-        errorForeground: errorColor,
+        errorForeground: onColor(errorColor, background),
         errorBackground: errorBg,
         errorBorder: applyAlpha(errorColor, isDark ? 0.45 : 0.35),
         warning: warningColor,
-        warningForeground: warningColor,
+        warningForeground: onColor(warningColor, background),
         warningBackground: warningBg,
         warningBorder: applyAlpha(warningColor, isDark ? 0.45 : 0.35),
         success: successColor,
-        successForeground: successColor,
+        successForeground: onColor(successColor, background),
         successBackground: successBg,
         successBorder: applyAlpha(successColor, isDark ? 0.45 : 0.35),
         info: infoColor,
-        infoForeground: infoColor,
+        infoForeground: onColor(infoColor, background),
         infoBackground: infoBg,
         infoBorder: applyAlpha(infoColor, isDark ? 0.45 : 0.35),
       },
+      pr: base.colors.pr ? {
+        ...base.colors.pr, open: successColor, closed: errorColor, draft: mutedForeground,
+      } : undefined,
       syntax: {
-        ...base.colors.syntax,
+        tokens: {},
+        highlights: {
+          diffAdded: diffAddedColor,
+          diffAddedBackground: diffAddedBg,
+          diffRemoved: diffRemovedColor,
+          diffRemovedBackground: diffRemovedBg,
+          diffModified: diffModifiedColor,
+          diffModifiedBackground: applyAlpha(diffModifiedColor, isDark ? 0.16 : 0.12),
+          lineNumber: read('editorLineNumber.foreground', mutedForeground),
+          lineNumberActive: read('editorLineNumber.activeForeground', foreground),
+        },
         base: {
-          background: elevated,
-          foreground,
+          background: read('editor.background', background),
+          foreground: read('editor.foreground', foreground),
           comment: syntaxComment,
           keyword: syntaxKeyword,
           string: syntaxString,
@@ -552,11 +507,8 @@ export const buildVSCodeThemeFromPalette = (palette: VSCodeThemePalette): Theme 
           operator: accent,
         },
       },
-      // Explicit tools section - cssGenerator will use these values directly
       tools: {
-        background: toolsBackground,
         border: toolsBorder,
-        headerHover: toolsHeaderHover,
         icon: read('icon.foreground', mutedForeground),
         title: foreground,
         description: applyAlpha(mutedForeground, 0.8),
@@ -570,7 +522,6 @@ export const buildVSCodeThemeFromPalette = (palette: VSCodeThemePalette): Theme 
           lineNumber: syntaxComment,
         },
       },
-      // Explicit chat section
       chat: {
         background,
         userMessage: foreground,
@@ -588,37 +539,18 @@ export const buildVSCodeThemeFromPalette = (palette: VSCodeThemePalette): Theme 
         inputWorkingBorderColor2: read('chat.inputWorkingBorderColor2', accentHover),
         inputWorkingBorderColor3: read('chat.inputWorkingBorderColor3', accentMuted),
       },
-      // Badges
-      badges: {
-        ...(base.colors.badges || {}),
-        default: {
-          bg: badgeBg,
-          fg: badgeFg,
-          border: effectiveBorder,
-        },
-      },
-      // Markdown colors
       markdown: {
-        heading1: foreground,
-        heading2: foreground,
-        heading3: foreground,
-        heading4: foreground,
-        link: accentMuted,
+        link: read('textLink.foreground', accent),
         linkHover: read('textLink.activeForeground', accentHover),
         inlineCode: read('textPreformat.foreground', syntaxString),
-        inlineCodeBackground: subtle,
-        inlineCodeBorder: read('textPreformat.border', read('chat.requestCodeBorder', effectiveBorder)),
+        inlineCodeBackground: read('textPreformat.background', read('editor.background', background)),
         blockquote: foreground,
         blockquoteBackground: read('textBlockQuote.background', 'transparent'),
         blockquoteBorder: read('textBlockQuote.border', effectiveBorder),
         listMarker: applyAlpha(accent, 0.6),
       },
-      // Scrollbar
-      scrollbar: {
-        track: 'transparent',
-        thumb: read('scrollbarSlider.background', applyAlpha(foreground, isDark ? 0.2 : 0.15)),
-        thumbHover: read('scrollbarSlider.hoverBackground', applyAlpha(foreground, isDark ? 0.35 : 0.25)),
-      },
     },
   };
+  adaptVSCodeRoles(theme, source.colors, palette.kind === 'high-contrast' || palette.highContrast === true);
+  return theme;
 };

@@ -1,7 +1,10 @@
-import type { Message, Part } from "@opencode-ai/sdk/v2/client"
-import { mergeMessages } from "./optimistic"
+import type { Message, Part } from "@/lib/opencode/model"
+import { confirmedOptimisticIDs, isPendingInboxMessage, mergeMessages, type OptimisticItem } from "./optimistic"
 import type { SessionMaterializationReason } from "./event-reducer"
-import { sortMessagesChronologically } from "./message-ordering"
+import { findSettledCompactionTwin } from "./message-ordering"
+import { toolContentShellChars } from "@/lib/opencode/toolContentShells"
+import { withoutCachedTranscript } from "./transcript-cache"
+import { adoptBackgroundShellTitlesFromParts } from "./background-shells"
 
 const STREAMING_PART_FIELDS = ["text", "output"] as const
 const ACTIVE_TOOL_STATUSES = new Set(["pending", "running"])
@@ -20,6 +23,7 @@ export type MaterializedState = {
 export type MaterializeSessionSnapshotsOptions = {
   skipPartTypes?: ReadonlySet<string>
   mode?: "merge" | "prepend"
+  placement?: "tail" | "head"
 }
 
 export type MaterializeSessionSnapshotsResult = {
@@ -28,6 +32,42 @@ export type MaterializeSessionSnapshotsResult = {
   messages: Message[]
   messagesChanged: boolean
   partsChanged: boolean
+}
+
+export function materializeFetchedSessionPage(
+  held: MaterializedState,
+  sessionID: string,
+  page: { session: Message[]; partsByMessageID: ReadonlyMap<string, Part[]> },
+  optimistic: Map<string, OptimisticItem>,
+  mode: "merge" | "prepend" | "replace" | "initial",
+): MaterializeSessionSnapshotsResult {
+  const state = mode === "prepend" ? held : withoutCachedTranscript(held, sessionID, page)
+  for (const messageID of confirmedOptimisticIDs(page, optimistic.values())) optimistic.delete(messageID)
+  const pageIDs = new Set(page.session.map((message) => message.id))
+  const outstanding = mode === "initial" || mode === "replace"
+    ? (state.message[sessionID] ?? []).filter((message) => !pageIDs.has(message.id) && optimistic.get(message.id)?.message === message)
+    : []
+  const base = outstanding.length === 0 ? state : {
+    ...state,
+    message: { ...state.message, [sessionID]: state.message[sessionID].filter((message) => !outstanding.includes(message)) },
+  }
+  let materialized = materializeSessionSnapshots(
+    base,
+    sessionID,
+    page.session.map((info) => ({ info, parts: page.partsByMessageID.get(info.id) ?? [] })),
+    mode === "prepend" ? { mode: "prepend" } : { placement: mode === "merge" ? "tail" : "head" },
+  )
+  const visibleIDs = new Set(materialized.messages.map((message) => message.id))
+  const missingOptimistic = [...new Set([...outstanding.map((message) => message.id), ...optimistic.keys()])]
+    .flatMap((messageID) => visibleIDs.has(messageID) ? [] : [optimistic.get(messageID)!])
+  if (missingOptimistic.length > 0) {
+    materialized = materializeSessionSnapshots(materialized, sessionID, missingOptimistic.map((item) => ({
+      info: item.message,
+      parts: item.parts,
+    })))
+  }
+  adoptBackgroundShellTitlesFromParts(page.partsByMessageID.values())
+  return materialized
 }
 
 export type SessionMaterializationStatus = {
@@ -98,10 +138,32 @@ function filterMaterializedParts(parts: Part[], skipPartTypes: ReadonlySet<strin
     .filter((part) => !!part?.id && !skipPartTypes.has(part.type))
 }
 
+function finalizeActiveToolsInCompletedMessage(message: Message, parts: Part[]): Part[] {
+  if (message.role !== "assistant" || message.time.completed === undefined) return parts
+
+  const completedAt = message.time.completed
+  let reconciledParts = parts
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]
+    if (part.type !== "tool" || !ACTIVE_TOOL_STATUSES.has(part.state.status)) continue
+
+    const start = getPartStateTime(part)?.start ?? completedAt
+    if (reconciledParts === parts) reconciledParts = [...parts]
+    reconciledParts[index] = {
+      ...part,
+      state: {
+        ...part.state,
+        status: "error" as const,
+        error: "Interrupted",
+        time: { start, end: completedAt },
+      },
+    }
+  }
+
+  return reconciledParts
+}
+
 function haveEquivalentPartSnapshots(left: Part[] | undefined, right: Part[]): boolean {
-  // `undefined` means "parts never fetched", which is NOT equivalent to a
-  // fetched-empty snapshot — the empty array must be committed so
-  // getSessionMaterializationStatus can tell the two apart.
   if (!left) return false
   if (left.length !== right.length) return false
 
@@ -160,6 +222,13 @@ function mergeMaterializedPart(existing: Part | undefined, next: Part): Part {
   if (!existing) return next
 
   if (existing.type === "tool" && next.type === "tool") {
+    if (
+      existing.state.status === next.state.status
+      && toolContentShellChars(next) !== null
+      && toolContentShellChars(existing) === null
+    ) {
+      return existing
+    }
     const existingStatus = (existing as { state?: { status?: unknown } }).state?.status
     const nextStatus = (next as { state?: { status?: unknown } }).state?.status
     if (
@@ -169,6 +238,17 @@ function mergeMaterializedPart(existing: Part | undefined, next: Part): Part {
       && ACTIVE_TOOL_STATUSES.has(nextStatus)
     ) {
       return existing
+    }
+    if (existing.state.status === "running" && next.state.status === "pending") {
+      return existing
+    }
+    if (
+      existing.state.status === "running"
+      && next.state.status === "running"
+      && existing.state.metadata !== undefined
+      && next.state.metadata === undefined
+    ) {
+      next = { ...next, state: { ...next.state, metadata: existing.state.metadata } }
     }
   }
 
@@ -254,6 +334,12 @@ function mergeMaterializedParts(
   return [...mergedParts, ...missingLiveParts]
 }
 
+function settledCompactionTwin(existing: Message, incoming: readonly Message[], current: readonly Message[], olderPage: boolean): Message | undefined {
+  if (olderPage && existing.role === "compaction" && existing.status === "failed") return undefined
+  const twin = findSettledCompactionTwin(existing, incoming, current)
+  return twin && !current.some((message) => message.id === twin.id) ? twin : undefined
+}
+
 export function materializeSessionSnapshots(
   state: MaterializedState,
   sessionID: string,
@@ -266,25 +352,32 @@ export function materializeSessionSnapshots(
       .filter((record) => !!record?.info?.id)
       .map((record) => [record.info.id, record] as const),
   )
-  const nextMessages = sortMessagesChronologically([...recordsByMessageID.values()].map((record) => record.info))
+  const nextMessages = [...recordsByMessageID.values()].map((record) => record.info)
   const snapshots = nextMessages.map((message) => recordsByMessageID.get(message.id)!)
   const existingMessages = state.message[sessionID]
   const currentMessages = existingMessages ?? []
   const incomingByID = new Map(nextMessages.map((message) => [message.id, message] as const))
   let reconciledCurrentMessages = currentMessages
+  const deliveredWhileAway = new Set<string>()
+  const movedIDs = new Set<string>()
   for (let index = 0; index < currentMessages.length; index += 1) {
     const existing = currentMessages[index]
-    const incoming = incomingByID.get(existing.id)
-    if (
-      existing.role !== "assistant"
-      || existing.error?.name !== "MessageAbortedError"
-      || incoming?.role !== "assistant"
-      || incoming.time.completed === undefined
-    ) continue
+    const incoming = incomingByID.get(existing.id) ?? settledCompactionTwin(existing, nextMessages, currentMessages, options.mode === "prepend")
+    const delivered = incoming?.role === existing.role && isPendingInboxMessage(existing) && !isPendingInboxMessage(incoming)
+    const completed = existing.role === "assistant"
+      && incoming?.role === "assistant"
+      && incoming.time.completed !== undefined
+      && (existing.time.completed === undefined || existing.closedLocally === true)
+    const compacted = existing.role === "compaction" && incoming?.role === "compaction"
+      && (incoming.id !== existing.id || (existing.status === "running" && incoming.status !== "running"))
+    if (!incoming || (!delivered && !completed && !compacted)) continue
+    if (delivered && existing.role === "synthetic") deliveredWhileAway.add(existing.id)
+    if (delivered) movedIDs.add(existing.id)
     if (reconciledCurrentMessages === currentMessages) reconciledCurrentMessages = [...currentMessages]
     reconciledCurrentMessages[index] = incoming
   }
-  const messages = mergeMessages(reconciledCurrentMessages, nextMessages)
+  if (deliveredWhileAway.size > 0) reconciledCurrentMessages = reconciledCurrentMessages.filter((message) => !deliveredWhileAway.has(message.id))
+  const messages = mergeMessages(reconciledCurrentMessages, nextMessages, options.mode === "prepend" ? "older" : options.placement, movedIDs)
   const messagesChanged = messages !== currentMessages || (existingMessages === undefined && snapshots.length === 0)
 
   let partsChanged = false
@@ -297,15 +390,13 @@ export function materializeSessionSnapshots(
 
     const isAssistant = record.info.role === "assistant"
     const existing = nextPartState[messageID]
-    const nextParts = mergeMaterializedParts(
+    const mergedParts = mergeMaterializedParts(
       existing,
       filterMaterializedParts(record.parts ?? [], skipPartTypes),
       skipPartTypes,
       isAssistant,
     )
-    // For non-assistant messages an empty snapshot keeps the old "absent"
-    // representation; only assistant messages need the explicit [] marker
-    // (getSessionMaterializationStatus checks only assistant messages).
+    const nextParts = finalizeActiveToolsInCompletedMessage(record.info, mergedParts)
     const equivalent = existing
       ? haveEquivalentPartSnapshots(existing, nextParts)
       : nextParts.length === 0 && !isAssistant
@@ -316,10 +407,6 @@ export function materializeSessionSnapshots(
     if (nextParts.length === 0 && !isAssistant) {
       delete nextPartState[messageID]
     } else {
-      // Store fetched-empty as an explicit [] (not absence): an assistant
-      // message the server returned with zero parts (e.g. aborted before any
-      // output) is authoritatively empty and must count as renderable, or
-      // the ensure-renderable effects retry syncSession forever.
       nextPartState[messageID] = nextParts
     }
     partsChanged = true
@@ -334,9 +421,14 @@ export function materializeSessionSnapshots(
   }
 }
 
+export type SessionMaterializationStatusOptions = {
+  historyCovered?: boolean
+}
+
 export function getSessionMaterializationStatus(
   state: MaterializedState,
   sessionID: string,
+  options: SessionMaterializationStatusOptions = {},
 ): SessionMaterializationStatus {
   const messages = state.message[sessionID]
   if (!messages) {
@@ -346,19 +438,15 @@ export function getSessionMaterializationStatus(
   const missingPartMessageIDs: string[] = []
   for (const message of messages) {
     if (message.role !== "assistant") continue
-    // `undefined` = parts never fetched (not renderable yet). An explicit []
-    // is a fetched-empty snapshot (e.g. aborted assistant turn) and counts
-    // as renderable — otherwise sessions containing such a message can never
-    // reach renderable state and ensure-renderable callers loop forever.
     const parts = state.part[message.id]
-    if (!parts) {
-      missingPartMessageIDs.push(message.id)
-    }
+    if (parts) continue
+    if (options.historyCovered && message.time.completed === undefined) continue
+    missingPartMessageIDs.push(message.id)
   }
 
   return {
     hasMessages: true,
-    renderable: missingPartMessageIDs.length === 0,
+    renderable: options.historyCovered !== false && missingPartMessageIDs.length === 0,
     missingPartMessageIDs,
   }
 }

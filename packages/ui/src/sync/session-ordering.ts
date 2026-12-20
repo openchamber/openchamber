@@ -1,12 +1,13 @@
 import { create } from 'zustand';
-import type { Session } from '@opencode-ai/sdk/v2';
-import { isSessionPinned } from '@/stores/useSessionPinnedStore';
+import type { Session } from '@/lib/opencode/model';
+import { isSessionPinned } from '@/lib/sessionPins';
 import { countSyncPerformance } from './performance-diagnostics';
 
 export type SessionActivityPhase = 'active' | 'settled';
 
 export type SessionOrderingMutation =
   | { type: 'observe'; sessionId: string; phase: SessionActivityPhase }
+  | { type: 'promote'; sessionId: string }
   | { type: 'remove'; sessionId: string };
 
 type SessionOrderingState = {
@@ -43,6 +44,19 @@ const promoteSessions = (sessionIds: Iterable<string>, useSharedRank = false): v
   });
 };
 
+export const promoteRestoredSessionOrdering = (sessionId: string): void => {
+  if (!sessionId) return;
+  promoteSessions([sessionId]);
+};
+
+export const promoteSessionAttentionOrdering = (sessionIds: Iterable<string>): void => {
+  const mutations: SessionOrderingMutation[] = [];
+  for (const sessionId of sessionIds) {
+    if (sessionId) mutations.push({ type: 'promote', sessionId });
+  }
+  applySessionOrderingMutations(mutations);
+};
+
 export const observeSessionActivityEvent = (
   sessionId: string,
   phase: SessionActivityPhase,
@@ -65,6 +79,12 @@ export const applySessionOrderingMutations = (
         rankById ??= new Map(currentRanks);
         rankById.delete(mutation.sessionId);
       }
+      continue;
+    }
+
+    if (mutation.type === 'promote') {
+      rankById ??= new Map(currentRanks);
+      rankById.set(mutation.sessionId, nextRank());
       continue;
     }
 
@@ -94,8 +114,6 @@ export const reconcileSessionActivitySnapshot = (
     if (previous !== undefined && previous !== phase) promoted.push(sessionId);
   }
 
-  // A snapshot cannot recover the order of missed transitions. Give the batch
-  // one rank and let authoritative timestamps break ties deterministically.
   promoteSessions(promoted, true);
 };
 
@@ -114,8 +132,8 @@ const finiteTime = (value: unknown): number => (
   typeof value === 'number' && Number.isFinite(value) ? value : 0
 );
 
-const updatedAt = (session: Session): number => (
-  finiteTime(session.time?.updated) || finiteTime(session.time?.created)
+export const getSessionActivityTime = (session: Session): number => (
+  finiteTime(session.time?.idle) || finiteTime(session.time?.updated) || finiteTime(session.time?.created)
 );
 
 const createdAt = (session: Session): number => finiteTime(session.time?.created);
@@ -137,33 +155,20 @@ const baselineRank = (session: Session, pinned: boolean): number => {
   const key = pinned ? 'created' : 'updated';
   const existingRank = existing?.[key];
   if (existingRank !== undefined) return existingRank;
-  const rank = pinned ? createdAt(session) : updatedAt(session);
+  const rank = pinned ? createdAt(session) : getSessionActivityTime(session);
   baselineRankById.set(session.id, { ...existing, [key]: rank });
   return rank;
 };
 
-/**
- * Raise cached baselines to the sessions' current authoritative timestamps.
- *
- * The frozen baseline keeps live metadata churn from reordering an open list,
- * but a client that slept through a session's whole active→settled cycle never
- * saw the transition that would have promoted its live rank — so its stale
- * baseline pins it in place forever. Call this when an authoritative session
- * SNAPSHOT arrives (global refresh); monotonic, so it can never demote.
- */
 export const raiseSessionOrderingBaselines = (sessions: Iterable<Session>): void => {
   const currentRanks = useSessionOrderingStore.getState().rankById;
   let nextRanks: Map<string, number> | null = null;
   let baselinesChanged = false;
 
   for (const session of sessions) {
-    const fresh = updatedAt(session);
+    const fresh = getSessionActivityTime(session);
     const liveRank = currentRanks.get(session.id);
     if (liveRank !== undefined) {
-      // A live rank frozen BEFORE this newer authoritative stamp is stale —
-      // the session was active again while this client wasn't watching (its
-      // transition events never arrived, e.g. another device + sleep). Ranks
-      // share the epoch-ms scale with `updated`, so raising is well-ordered.
       if (fresh > liveRank) {
         nextRanks = nextRanks ?? new Map(currentRanks);
         nextRanks.set(session.id, fresh);
@@ -179,7 +184,6 @@ export const raiseSessionOrderingBaselines = (sessions: Iterable<Session>): void
   if (nextRanks) {
     useSessionOrderingStore.setState({ rankById: nextRanks });
   } else if (baselinesChanged) {
-    // Baselines live outside the store; nudge subscribers so open lists re-sort.
     useSessionOrderingStore.setState((state) => ({ rankById: new Map(state.rankById) }));
   }
 };
@@ -195,6 +199,7 @@ export const compareSessionsByLifecycleOrder = (
   right: Session,
   pinnedSessionIds: Set<string>,
   rankById: ReadonlyMap<string, number>,
+  sameParent = parentIdOf(left) === parentIdOf(right),
 ): number => {
   const leftPinned = isSessionPinned(pinnedSessionIds, sessionDirectory(left), left.id);
   const rightPinned = isSessionPinned(pinnedSessionIds, sessionDirectory(right), right.id);
@@ -202,7 +207,7 @@ export const compareSessionsByLifecycleOrder = (
 
   const leftFallback = baselineRank(left, leftPinned);
   const rightFallback = baselineRank(right, rightPinned);
-  if (parentIdOf(left) === parentIdOf(right)) {
+  if (sameParent) {
     const rankDelta = getSessionLifecycleOrderValue(right, rankById, rightPinned)
       - getSessionLifecycleOrderValue(left, rankById, leftPinned);
     if (rankDelta !== 0) return rankDelta;

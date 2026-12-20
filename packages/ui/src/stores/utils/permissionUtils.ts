@@ -1,16 +1,16 @@
 import type { EditPermissionMode } from "../types/sessionTypes";
 
-type PermissionAction = 'allow' | 'deny' | 'ask';
+type PermissionEffect = 'allow' | 'deny' | 'ask';
 
 type PermissionRule = {
-    permission: string;
-    pattern: string;
-    action: PermissionAction;
+    action: string;
+    resource: string;
+    effect: PermissionEffect;
 };
 
 type ConfigStoreAgent = {
     name: string;
-    permission?: PermissionRule[];
+    permissions?: PermissionRule[];
 };
 
 type ConfigStoreState = {
@@ -23,6 +23,8 @@ const resolveConfigStore = (): ConfigStoreRef | undefined => {
     if (typeof window === 'undefined') {
         return undefined;
     }
+    // SAFETY: `useConfigStore` publishes itself on `window` under this name at
+    // module load; the optional property covers the window before it does.
     return (window as { __zustand_config_store__?: ConfigStoreRef }).__zustand_config_store__;
 };
 
@@ -44,24 +46,22 @@ const getAgentDefinition = (agentName?: string): ConfigStoreAgent | undefined =>
     return undefined;
 };
 
-const resolvePermissionAction = (ruleset: PermissionRule[] | undefined, permission: string): PermissionAction => {
+const resolvePermissionEffect = (ruleset: PermissionRule[] | undefined, action: string): PermissionEffect => {
     if (!ruleset || ruleset.length === 0) {
         return 'ask';
     }
 
-    // Prefer explicit rule for the tool at wildcard pattern.
     for (let index = ruleset.length - 1; index >= 0; index -= 1) {
         const rule = ruleset[index];
-        if (rule.permission === permission && rule.pattern === '*') {
-            return rule.action;
+        if (rule.action === action && rule.resource === '*') {
+            return rule.effect;
         }
     }
 
-    // Fall back to global wildcard.
     for (let index = ruleset.length - 1; index >= 0; index -= 1) {
         const rule = ruleset[index];
-        if (rule.permission === '*' && rule.pattern === '*') {
-            return rule.action;
+        if (rule.action === '*' && rule.resource === '*') {
+            return rule.effect;
         }
     }
 
@@ -74,6 +74,5 @@ export const getAgentDefaultEditPermission = (agentName?: string): EditPermissio
         return 'ask';
     }
 
-    const action = resolvePermissionAction(agent.permission, 'edit');
-    return action;
+    return resolvePermissionEffect(agent.permissions, 'edit');
 };

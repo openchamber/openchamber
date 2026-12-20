@@ -1,10 +1,13 @@
-import type { Message, Part } from '@opencode-ai/sdk/v2';
+import type { Message, Part } from '@/lib/opencode/model';
+import { hasParts } from '@/lib/opencode/model';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { getCurrentIntlLocale } from '@/lib/i18n';
 import { isVSCodeRuntime, openDesktopPath, revealDesktopPath, saveDesktopMarkdownFile } from '@/lib/desktop';
 import { getRevealLabelKey } from '@/lib/utils';
+import { readContextPart } from '@/lib/messages/contextParts';
+import { formatContextMessage, formatMessageText } from '@/lib/messages/messageMarkdown';
 
-type SessionMessageRecord = { info: Message; parts: Part[] };
+export type SessionMessageRecord = { info: Message; parts: Part[] };
 
 export type ChildSessionExport = {
   title: string;
@@ -33,22 +36,24 @@ function formatTimestamp(timestamp: number | undefined): string {
 }
 
 function formatAssistantModel(record: SessionMessageRecord): string {
-  if (record.info.role === 'user') {
+  if (record.info.role !== 'assistant') {
     return '';
   }
 
-  const providerID = typeof record.info.providerID === 'string' ? record.info.providerID.trim() : '';
-  const modelID = typeof record.info.modelID === 'string' ? record.info.modelID.trim() : '';
+  const providerID = record.info.providerID.trim();
+  const modelID = record.info.modelID.trim();
+  const model = providerID && modelID ? `${providerID}/${modelID}` : (modelID || providerID);
 
-  if (providerID && modelID) {
-    return `${providerID}/${modelID}`;
+  const variant = record.info.variant?.trim();
+  if (!model || !variant || ['default', 'none'].includes(variant.toLowerCase())) {
+    return model;
   }
 
-  return modelID || providerID;
+  return `${model}, thinking: ${variant}`;
 }
 
 function formatMessageHeader(record: SessionMessageRecord): string {
-  const label = record.info.role === 'user' ? 'User' : 'Assistant';
+  const label = record.info.role === 'user' ? 'User' : record.info.role === 'synthetic' ? 'Context' : 'Assistant';
   const timestamp = formatTimestamp(record.info.time?.created);
   const assistantModel = formatAssistantModel(record);
   const details = timestamp && assistantModel
@@ -58,16 +63,20 @@ function formatMessageHeader(record: SessionMessageRecord): string {
   return details ? `**${label}**\n\n*${details}*` : `**${label}**`;
 }
 
-function extractTextFromParts(parts: Part[]): string {
-  return parts
-    .filter((p): p is Part & { type: 'text'; text: string } => p.type === 'text' && typeof p.text === 'string')
-    .map((p) => p.text)
-    .join('');
+export function formatMessageRecordText(record: SessionMessageRecord): string {
+  return formatMessageText(record.parts, { user: record.info.role === 'user' });
 }
 
 function formatMessageAsMarkdown(record: SessionMessageRecord): string {
+  if (record.info.role === 'synthetic') {
+    if (!readContextPart(record.info)) return '';
+    const context = formatContextMessage(record.info).trim();
+    return context ? `${formatMessageHeader(record)}\n\n${context}` : '';
+  }
+  if (!hasParts(record.info)) return '';
+
   const role = formatMessageHeader(record);
-  const text = extractTextFromParts(record.parts).trim();
+  const text = formatMessageRecordText(record);
 
   if (!text) return '';
   return `${role}\n\n${text}`;

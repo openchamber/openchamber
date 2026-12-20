@@ -1,18 +1,49 @@
 import { describe, expect, test } from 'bun:test';
-import type { Session } from '@opencode-ai/sdk/v2';
+import type { Session } from '@/lib/opencode/model';
 import { navigateSessionHistory } from './sessionNavigationHistory';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useProjectsStore } from '@/stores/useProjectsStore';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { clearGuestPageDirty, setGuestPageDirty, useGuestPageDirtyStore } from '@/lib/guests/page-dirty';
+import { useUIStore } from '@/stores/useUIStore';
+import { useSessionTabsStore } from '@/stores/useSessionTabsStore';
+import { closeSessionTabAndActivateNeighbour } from './sessionTabs';
 
-// SAFETY: the history module only reads a session's id and directory metadata.
+useProjectsStore.setState({ projects: [{ id: 'p1', path: '/repo' }] });
+
 const session = (id: string): Session => ({
   id,
   title: id,
   directory: '/repo',
   projectID: 'p1',
-  version: '1',
+  cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   time: { created: 1, updated: 1 },
-} as Session);
+});
+
+test('closing the active tab selects its neighbour without prompting when the dirty page stays open', () => {
+  const tabs = useSessionTabsStore.getState();
+  const first = 'dirty-tab-first';
+  const neighbour = 'dirty-tab-neighbour';
+  useSessionTabsStore.setState({ tabIds: [first, neighbour], previewTabId: null });
+  useGlobalSessionsStore.setState({ activeSessions: [session(first), session(neighbour)] });
+  useSessionUIStore.getState().setCurrentSession(first, '/repo');
+  useUIStore.getState().setOpenGuestPage('tab-page');
+  const token = Symbol('tab-page');
+  setGuestPageDirty(token, { guestId: 'tab-page', runtimeKey: getRuntimeKey(), dirty: true });
+  try {
+    closeSessionTabAndActivateNeighbour(first);
+    expect(useSessionTabsStore.getState().tabIds).toEqual([neighbour]);
+    expect(useSessionUIStore.getState().currentSessionId).toBe(neighbour);
+    expect(useUIStore.getState().openGuestPageId).toBe('tab-page');
+    expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+  } finally {
+    clearGuestPageDirty(token);
+    useUIStore.getState().setOpenGuestPage(null);
+    useSessionTabsStore.setState(tabs);
+  }
+});
 
 describe('sessionNavigationHistory', () => {
   test('steps back and forward through the visit order', () => {
@@ -46,5 +77,23 @@ describe('sessionNavigationHistory', () => {
     // History behind s3 contains s2 (dead) then s1 (alive).
     expect(navigateSessionHistory(-1)).toBe(true);
     expect(useSessionUIStore.getState().currentSessionId).toBe('s1');
+  });
+
+  test('moves through history without prompting when the dirty page stays open', () => {
+    useGlobalSessionsStore.setState({ activeSessions: [session('s1'), session('s3')] });
+    useSessionUIStore.setState({ currentSessionId: 's1' });
+    useSessionUIStore.setState({ currentSessionId: 's3' });
+    const token = Symbol('history-page');
+    useUIStore.getState().setOpenGuestPage('history-page');
+    setGuestPageDirty(token, { guestId: 'history-page', runtimeKey: getRuntimeKey(), dirty: true });
+    try {
+      expect(navigateSessionHistory(-1)).toBe(true);
+      expect(useSessionUIStore.getState().currentSessionId).toBe('s1');
+      expect(useUIStore.getState().openGuestPageId).toBe('history-page');
+      expect(useGuestPageDirtyStore.getState().pendingLeave).toBeNull();
+    } finally {
+      clearGuestPageDirty(token);
+      useUIStore.getState().setOpenGuestPage(null);
+    }
   });
 });

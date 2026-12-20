@@ -5,7 +5,7 @@ description: Importa hosts SSH guardados y agrega reenvíos de puertos SSH extra
 
 # Hosts SSH y proxy
 
-Usa **Settings → Remote Instances** en la app de escritorio para importar hosts SSH guardados, conectarte a una máquina remota y hacer que otros puertos estén disponibles por la misma conexión SSH.
+Usa **Ajustes → Máquinas** en la app de escritorio para importar hosts SSH guardados y configurar reenvíos de puertos.
 
 > Los hosts SSH y el proxy por SSH son funciones **solo de escritorio**. Usan el cliente SSH de tu computadora.
 
@@ -13,16 +13,16 @@ Usa **Settings → Remote Instances** en la app de escritorio para importar host
 
 OpenChamber puede leer hosts desde tu SSH config local, el mismo lugar que usan comandos como `ssh work-server`.
 
-1. Abre **Settings → Remote Instances**.
+1. Abre **Ajustes → Máquinas → Añadir máquina → SSH**.
 2. Elige un host en **Saved SSH hosts**.
 3. Si el host es un patrón, escribe el destino real, como `deploy@app.example.com`.
 4. Guarda y conecta.
 
-OpenChamber crea una remote instance con ese comando SSH. Cuando llega a **ready**, la UI remota de OpenChamber se abre en la app de escritorio.
+Cuando la máquina esté conectada, usa el menú de su fila para abrirla en esta ventana o en otra.
 
 ## Agrega reenvíos de puertos extra
 
-Cada remote instance tiene una sección **Port Forwards**. Úsala cuando algo en un lado de la conexión SSH necesita llegar a un puerto del otro lado.
+En el menú de la fila, abre **Editar conexión → Ajustes avanzados → Reenvío de puertos** y añade un reenvío.
 
 OpenChamber soporta tres tipos de reenvío:
 
@@ -44,5 +44,5 @@ Usa `127.0.0.1` o `localhost` como local bind host, salvo que quieras que otros 
 
 ## Relacionado
 
-- [Instancias remotas](/es/remote-instances/) — conecta la app de escritorio a OpenChamber en otra máquina
+- [Máquinas](/es/remote-instances/): conecta por SSH, dirección o enlace
 - [Acceso remoto](/es/troubleshooting/remote-access/) — cuando SSH o el acceso remoto no conectan

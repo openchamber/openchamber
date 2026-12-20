@@ -1,28 +1,17 @@
-/**
- * Assembling what the composer actually sends.
- *
- * A single send can carry more than what the user just typed: messages queued
- * while the previous turn ran, inline review comments, `@file` references
- * resolved to attachments, a linked GitHub issue or PR, synthetic parts from
- * conflict resolution, and an instruction naming the skills mentioned inline.
- *
- * OpenCode takes one primary message plus additional parts, so all of that has
- * to be flattened into that shape — and the flattening has rules that are easy
- * to get wrong and impossible to see when they are spread through a 400-line
- * handler. They are stated here, as a pure function over injected resolvers,
- * so the ordering can be tested rather than trusted.
- */
 
+import type { JsonValue } from '@openchamber/sdk';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
+import type { SourceControlProvider } from '@/lib/api/types';
 import type { InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
-import { contextPayloadFromDraft, createContextPart, type ContextPartMetadata } from '@/lib/messages/contextParts';
+import type { QueuedContextPart, QueuedMessage } from '@/stores/messageQueueStore';
+import { withoutShareLinkKeys } from '@/lib/received-pages/link';
+import { contextPayloadFromDraft, createContextPart, type ContextPartMetadata, type ContextPartPayload } from '@/lib/messages/contextParts';
 
 export interface OutgoingPart {
+    id?: string;
     text: string;
     attachments?: AttachedFile[];
-    /** Synthetic parts are context for the model, not shown as user content. */
     synthetic?: boolean;
-    /** Structured context (see contextParts.ts), persisted with the part. */
     metadata?: ContextPartMetadata;
 }
 
@@ -30,70 +19,87 @@ export interface OutgoingMessage {
     primaryText: string;
     primaryAttachments: AttachedFile[];
     additionalParts: OutgoingPart[];
-    /** The agent the first `@agent` mention routed to, if any. */
     agentMentionName?: string;
-    /** True when there is nothing worth sending. */
+    skillNames: string[];
     isEmpty: boolean;
 }
 
 export interface QueuedInput {
-    content: string;
+    text: string;
+    agentMention?: string;
+    skills?: readonly string[];
     attachments?: AttachedFile[];
+    context?: readonly QueuedContextPart[];
 }
 
-export interface OutgoingMessageInput {
-    /** Messages queued while a turn was running, oldest first. */
+export const selectComposerQueue = (messages: readonly QueuedMessage[]): readonly QueuedMessage[] =>
+    messages.some((message) => message.scheduledTask || message.action)
+        ? messages.filter((message) => !message.scheduledTask && !message.action)
+        : messages;
+
+export type ComposerContextReference =
+    | { kind: 'repository-issue'; provider?: SourceControlProvider; number: number; title: string; url: string; contextText: string }
+    | { kind: 'repository-discussion'; provider: SourceControlProvider; number: number; title: string; url: string; contextText: string }
+    | { kind: 'change-request'; provider: SourceControlProvider; number: number; title: string; url: string; sourceLinks?: string[]; context: string }
+    | { kind: 'tracker-item'; provider: string; identifier: string; title: string; url: string; instance?: string; contextText: string }
+    | {
+        kind: 'guest';
+        providerId: string;
+        id: string;
+        title: string;
+        url: string;
+        contextText: string;
+        thread?: 'issue' | 'pull';
+        data?: JsonValue;
+    }
+    | { kind: 'session'; sessionId: string; title: string; contextText: string; messageId?: string }
+    | { kind: 'session-message'; sessionId: string; messageId: string; sessionTitle: string; excerpt: string; contextText: string }
+    | { kind: 'shared-page'; receivedId: string | null; host: string; title: string; opened: boolean; contextText: string };
+
+export interface ComposerContextInput {
+    inlineComments: readonly InlineCommentDraft[];
+    synthetic: readonly { text: string; id?: string }[];
+    references: readonly ComposerContextReference[];
+}
+
+export interface OutgoingMessageInput extends ComposerContextInput {
     queued: readonly QueuedInput[];
-    /** The composer's own text, or null when this send skips it. */
     composerText: string | null;
     composerAttachments: readonly AttachedFile[];
-    /** Context drafts (code comments, terminal selections, annotations, PR context). */
-    inlineComments: readonly InlineCommentDraft[];
-    /** Synthetic context produced elsewhere (conflict resolution, and such). */
-    syntheticTexts: readonly string[];
-    linkedIssue: { number: number; title: string; url: string; contextText: string } | null;
-    linkedPr: { number: number; title: string; url: string; instructions: string; context: string } | null;
 }
 
-/**
- * The parts of assembly that depend on stores or async config, injected so the
- * assembly itself stays pure.
- */
 export interface OutgoingMessageDeps {
-    /** Strip a leading `@agent` mention and report which agent it named. */
     parseAgentMention: (text: string) => { text: string; agentName?: string };
-    /** Resolve `@path` references into server-side attachments. */
     extractFileMentions: (text: string) => { text: string; attachments: AttachedFile[] };
-    /** Normalize attachments for transport (server paths become file URLs). */
     sanitizeAttachments: (files: readonly AttachedFile[] | undefined) => AttachedFile[];
-    /** Skills named inline with `/name`. */
     collectSkillNames: (text: string) => string[];
-    /** Instruction telling the model which skills the user named. */
-    buildSkillInstruction: (names: string[]) => string | null;
 }
 
 export function buildOutgoingMessage(
     input: OutgoingMessageInput,
     deps: OutgoingMessageDeps,
 ): OutgoingMessage {
-    let primaryText = '';
-    let primaryAttachments: AttachedFile[] = [];
+    // external: #4746 OpenCode delivers additional text parts as synthetic messages hidden by the timeline.
+    const texts: string[] = [];
+    const primaryAttachments: AttachedFile[] = [];
     let agentMentionName: string | undefined;
     const additionalParts: OutgoingPart[] = [];
+    const addText = (text: string) => {
+        if (text.trim()) texts.push(withoutShareLinkKeys(text));
+    };
 
     const skillNames: string[] = [];
-    const noteSkills = (text: string) => {
-        for (const name of deps.collectSkillNames(text)) {
+    const noteSkillNames = (names: readonly string[]) => {
+        for (const name of names) {
             if (!skillNames.includes(name)) skillNames.push(name);
         }
     };
+    const noteSkills = (text: string) => noteSkillNames(deps.collectSkillNames(text));
 
-    /** The first agent mention encountered wins; later ones are ignored. */
     const noteAgent = (name?: string) => {
         if (!agentMentionName && name) agentMentionName = name;
     };
 
-    /** Run a body through mention parsing, collecting its side effects. */
     const resolve = (raw: string) => {
         const agent = deps.parseAgentMention(raw);
         noteAgent(agent.agentName);
@@ -102,75 +108,151 @@ export function buildOutgoingMessage(
         return mentions;
     };
 
-    // Queued messages come first, in the order they were queued: the oldest
-    // becomes the primary message so the turn reads chronologically.
-    input.queued.forEach((queued, index) => {
-        const resolved = resolve(queued.content);
-        const attachments = [
-            ...deps.sanitizeAttachments(queued.attachments),
-            ...resolved.attachments,
-        ];
+    for (const queued of input.queued) {
+        noteAgent(queued.agentMention);
+        noteSkillNames(queued.skills ?? []);
+        addText(queued.text);
+        primaryAttachments.push(...deps.sanitizeAttachments(queued.attachments));
+        additionalParts.push(...queuedContextToParts(queued.context ?? []));
+    }
 
-        if (index === 0) {
-            primaryText = resolved.text;
-            primaryAttachments = attachments;
-            return;
-        }
-        additionalParts.push({ text: resolved.text, attachments });
-    });
-
-    // The composer's own text follows, becoming primary only when nothing was
-    // queued ahead of it.
     if (input.composerText !== null) {
         const resolved = resolve(input.composerText.replace(/^\n+|\n+$/g, ''));
-        const attachments = [
+        addText(resolved.text);
+        primaryAttachments.push(
             ...deps.sanitizeAttachments(input.composerAttachments),
             ...resolved.attachments,
-        ];
-
-        if (input.queued.length === 0) {
-            primaryText = resolved.text;
-            primaryAttachments = attachments;
-        } else {
-            additionalParts.push({ text: resolved.text, attachments });
-        }
+        );
     }
+    const primaryText = texts.join('\n\n');
 
-    // Everything below is context for the model, never plain user text. Each
-    // attached context item becomes its own synthetic part carrying structured
-    // metadata, so the timeline can render it as a context block after the
-    // server echoes the message back.
-    for (const draft of input.inlineComments) {
-        additionalParts.push(createContextPart(contextPayloadFromDraft(draft)));
-    }
-
-    for (const text of input.syntheticTexts) {
-        additionalParts.push({ text, synthetic: true });
-    }
-
-    if (input.linkedIssue) {
-        const { number, title, url, contextText } = input.linkedIssue;
-        additionalParts.push(createContextPart({ kind: 'github-issue', number, title, url }, contextText));
-    }
-
-    if (input.linkedPr) {
-        // Instructions before context: the model is told how to read the diff
-        // before it is given the diff.
-        const { number, title, url, instructions, context } = input.linkedPr;
-        additionalParts.push({ text: instructions, synthetic: true });
-        additionalParts.push(createContextPart({ kind: 'github-pr', number, title, url }, context));
-    }
-
-    const skillInstruction = deps.buildSkillInstruction(skillNames);
-    if (skillInstruction) {
-        additionalParts.push({ text: skillInstruction, synthetic: true });
-    }
+    additionalParts.push(...queuedContextToParts(
+        buildComposerContext(input),
+    ));
 
     return {
         primaryText,
         primaryAttachments,
         additionalParts,
         agentMentionName,
+        skillNames,
         isEmpty: !primaryText && primaryAttachments.length === 0 && additionalParts.length === 0,
     };
+}
+
+export function buildComposerContext(input: ComposerContextInput): QueuedContextPart[] {
+    const context: QueuedContextPart[] = [];
+    const attach = (part: { text: string; metadata: ContextPartMetadata }) => {
+        context.push({ kind: 'context', text: part.text, metadata: part.metadata });
+    };
+
+    for (const draft of input.inlineComments) {
+        attach(createContextPart(contextPayloadFromDraft(draft)));
+    }
+
+    for (const { text, id } of input.synthetic) {
+        context.push({ kind: 'synthetic', text, ...(id && { id }) });
+    }
+
+    for (const reference of input.references) {
+        switch (reference.kind) {
+            case 'repository-issue': {
+                const { provider, number, title, url, contextText } = reference;
+                attach(createContextPart({ kind: 'repository-issue', ...(provider ? { provider } : {}), number, title, url }, contextText));
+                break;
+            }
+            case 'repository-discussion': {
+                const { provider, number, title, url, contextText } = reference;
+                attach(createContextPart({ kind: 'repository-discussion', provider, number, title, url }, contextText));
+                break;
+            }
+            case 'change-request': {
+                const { provider, number, title, url, sourceLinks, context: prContext } = reference;
+                const payload: Extract<ContextPartPayload, { kind: 'change-request' }> = { kind: 'change-request', provider, number, title, url };
+                if (sourceLinks?.length) payload.sourceLinks = sourceLinks;
+                attach(createContextPart(payload, prContext));
+                break;
+            }
+            case 'tracker-item': {
+                const { provider, identifier, title, url, instance, contextText } = reference;
+                const payload: Extract<ContextPartPayload, { kind: 'tracker-item' }> = { kind: 'tracker-item', provider, identifier, title, url };
+                if (instance) payload.instance = instance;
+                attach(createContextPart(payload, contextText));
+                break;
+            }
+            case 'guest': {
+                const { providerId, id, title, url, contextText, thread, data } = reference;
+                const payload: Extract<ContextPartPayload, { kind: 'guest-issue' | 'guest-pr' }> = {
+                    kind: thread === 'pull' ? 'guest-pr' : 'guest-issue',
+                    providerId,
+                    id,
+                    title,
+                    url,
+                };
+                if (data !== undefined) {
+                    payload.data = data;
+                }
+                attach(createContextPart(payload, contextText));
+                break;
+            }
+            case 'session': {
+                const { sessionId, title, contextText, messageId } = reference;
+                const payload: Extract<ContextPartPayload, { kind: 'session' }> = { kind: 'session', sessionId, title };
+                if (messageId) payload.messageId = messageId;
+                attach(createContextPart(payload, contextText));
+                break;
+            }
+            case 'session-message': {
+                const { sessionId, messageId, sessionTitle, excerpt, contextText } = reference;
+                attach(createContextPart({ kind: 'session-message', sessionId, messageId, sessionTitle, excerpt }, contextText));
+                break;
+            }
+            case 'shared-page': {
+                const { receivedId, host, title, opened, contextText } = reference;
+                attach(createContextPart({ kind: 'shared-page', receivedId, host, title, opened }, contextText));
+                break;
+            }
+        }
+    }
+
+    return context;
+}
+
+export function queuedContextToParts(context: readonly QueuedContextPart[]): OutgoingPart[] {
+    const parts: OutgoingPart[] = [];
+    for (const part of context) {
+        if (part.kind !== 'context') {
+            parts.push({ text: part.text, synthetic: true, ...(part.kind === 'synthetic' && part.id && { id: part.id }) });
+            continue;
+        }
+        if (part.instructions) parts.push({ text: part.instructions, synthetic: true });
+        parts.push({ text: part.text, synthetic: true, metadata: part.metadata });
+    }
+    return parts;
+}
+
+export async function expandCommentSnippets(
+    drafts: readonly InlineCommentDraft[],
+    expandText: (text: string) => Promise<string>,
+): Promise<InlineCommentDraft[]> {
+    return Promise.all(drafts.map(async (draft) => {
+        if (!draft.text) return draft;
+        const text = await expandText(draft.text).catch(() => draft.text);
+        return text === draft.text ? draft : { ...draft, text };
+    }));
+}
+
+export async function expandOutgoingPartSnippets(
+    primaryText: string,
+    additionalParts: OutgoingPart[],
+    expandText: (text: string) => Promise<string>,
+    isCurrentRuntime: () => boolean,
+): Promise<string> {
+    if (!isCurrentRuntime()) return primaryText;
+    const expandedPrimary = await expandText(primaryText);
+    for (const part of additionalParts) {
+        if (!isCurrentRuntime()) return expandedPrimary;
+        if (!part.synthetic) part.text = await expandText(part.text);
+    }
+    return expandedPrimary;
 }

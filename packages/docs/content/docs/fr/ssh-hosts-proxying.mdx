@@ -5,7 +5,7 @@ description: Importez des hosts SSH enregistrés et ajoutez des transferts de po
 
 # Hosts SSH et proxy
 
-Utilisez **Paramètres → Instances distantes** dans l’application desktop pour importer des hosts SSH enregistrés, vous connecter à une machine distante et rendre des ports supplémentaires disponibles via la même connexion SSH.
+Utilisez **Paramètres → Machines** dans l'application de bureau pour importer des hôtes SSH et ajouter des redirections de ports.
 
 > Les hosts SSH et le proxy SSH sont des fonctionnalités **desktop uniquement**. Elles utilisent le client SSH de votre ordinateur.
 
@@ -13,16 +13,16 @@ Utilisez **Paramètres → Instances distantes** dans l’application desktop po
 
 OpenChamber peut lire les hosts depuis votre config SSH locale, le même endroit que les commandes comme `ssh work-server` utilisent.
 
-1. Ouvrez **Paramètres → Instances distantes**.
+1. Ouvrez **Paramètres → Machines → Ajouter une machine → SSH**.
 2. Choisissez un host dans **Saved SSH hosts**.
 3. Si le host est un pattern, saisissez la vraie destination, par exemple `deploy@app.example.com`.
 4. Enregistrez et connectez-vous.
 
-OpenChamber crée une instance distante avec cette commande SSH. Quand elle atteint **ready**, l’UI OpenChamber distante s’ouvre dans l’application desktop.
+Une fois la machine en ligne, ouvrez-la dans cette fenêtre ou dans une autre depuis le menu de sa ligne.
 
 ## Ajouter des transferts de ports
 
-Chaque instance distante possède une section **Port Forwards**. Utilisez-la quand quelque chose d’un côté de la connexion SSH doit joindre un port de l’autre côté.
+Dans le menu de la ligne, ouvrez **Modifier la connexion → Paramètres avancés → Redirections de ports**, puis ajoutez une redirection.
 
 OpenChamber prend en charge trois types de transfert :
 
@@ -44,5 +44,5 @@ Utilisez `127.0.0.1` ou `localhost` comme hosts de bind locaux, sauf si vous vou
 
 ## Pages liées
 
-- [Instances distantes](/remote-instances/) — connecter l’application desktop à OpenChamber sur une autre machine
-- [Accès distant](/troubleshooting/remote-access/) — quand SSH ou l’accès distant ne se connecte pas
+- [Machines](/fr/remote-instances/) : connecter par SSH, adresse ou lien
+- [Accès distant](/fr/troubleshooting/remote-access/) — quand SSH ou l’accès distant ne se connecte pas

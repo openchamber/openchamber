@@ -18,7 +18,6 @@ interface ThemeColor {
   active?: string;
   foreground?: string;
   muted?: string;
-  emphasis?: string;
 }
 
 interface SurfaceColors {
@@ -30,6 +29,7 @@ interface SurfaceColors {
   elevatedForeground: string;
   overlay: string;
   subtle: string;
+  edge?: string;
 }
 
 interface InteractiveColors {
@@ -90,18 +90,8 @@ interface SyntaxBaseColors {
 
 interface SyntaxColors {
   base: SyntaxBaseColors;
-  tokens?: Partial<Record<string, string>>;
-  languages?: Record<string, Record<string, string>>;
+  tokens?: Record<string, string>;
   highlights?: Record<string, string>;
-}
-
-interface ButtonVariant {
-  bg?: string;
-  fg?: string;
-  border?: string;
-  hover?: string;
-  active?: string;
-  disabled?: string;
 }
 
 export interface Theme {
@@ -117,45 +107,15 @@ export interface Theme {
 
     syntax: SyntaxColors;
 
-    header?: Record<string, string>;
-    sidebar?: Record<string, string>;
     chat?: Record<string, string>;
     markdown?: Record<string, string>;
     tools?: {
-      background?: string;
       border?: string;
-      headerHover?: string;
       icon?: string;
       title?: string;
       description?: string;
       edit?: Record<string, string>;
-      bash?: Record<string, string>;
-      lsp?: Record<string, string>;
     };
-    forms?: Record<string, string>;
-    buttons?: {
-      primary?: ButtonVariant;
-      secondary?: ButtonVariant;
-      ghost?: ButtonVariant;
-      destructive?: ButtonVariant;
-    };
-    modal?: Record<string, string>;
-    popover?: Record<string, string>;
-    commandPalette?: Record<string, string>;
-    fileAttachment?: Record<string, string>;
-    sessions?: Record<string, string>;
-    modelSelector?: Record<string, string>;
-    permissions?: Record<string, string>;
-    loading?: Record<string, string>;
-    scrollbar?: Record<string, string>;
-    badges?: Record<string, ButtonVariant>;
-    toast?: Record<string, string | Record<string, string>>;
-    emptyState?: Record<string, string>;
-    table?: Record<string, string>;
-    charts?: Record<string, string | string[]>;
-    a11y?: Record<string, string | boolean>;
-    shadows?: Record<string, string>;
-    animation?: Record<string, string>;
   };
 
   config?: {
@@ -164,17 +124,98 @@ export interface Theme {
       mono?: string;
       heading?: string;
     };
-    spacing?: {
-      xs?: string;
-      sm?: string;
-      md?: string;
-      lg?: string;
-      xl?: string;
-    };
     transitions?: {
       fast?: string;
       normal?: string;
       slow?: string;
     };
   };
+
+  corners?: number;
+  windowTint?: string;
+  background?: ThemeBackground;
+  parts?: ThemeParts;
+  states?: ThemeStates;
+  backgroundImageRevision?: string;
+  fontFiles?: { ui?: string; code?: string };
+  fontFileRevisions?: { ui?: string; code?: string };
+}
+
+export interface ThemeEdge {
+  color: string;
+  width?: number;
+}
+
+export interface ThemeShadow {
+  color: string;
+  x?: number;
+  y?: number;
+  blur?: number;
+  spread?: number;
+}
+
+export interface ThemePattern {
+  kind: 'grid' | 'dots';
+  color: string;
+  size?: number;
+}
+
+export interface ThemeBackground {
+  image?: string;
+  fit?: 'cover' | 'contain' | 'tile';
+  position?: 'center' | 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+  dim?: number;
+  dimColor?: string;
+  pattern?: ThemePattern;
+}
+
+export interface ThemeRowLook {
+  background?: string;
+  foreground?: string;
+}
+
+export interface ThemeParts {
+  header?: { background?: string };
+  sidebar?: { background?: string };
+  chat?: { background?: string };
+  contextPanel?: { background?: string };
+  workStatus?: { background?: string };
+  userMessage?: {
+    background?: string;
+    foreground?: string;
+    border?: ThemeEdge;
+    accentEdge?: ThemeEdge;
+    corners?: 'round' | 'square';
+  };
+  composer?: {
+    background?: string;
+    border?: ThemeEdge;
+    shadow?: ThemeShadow;
+    focusBorderColor?: string;
+    focusShadow?: ThemeShadow;
+  };
+  sessionRow?: {
+    selectedBackground?: string;
+    selectedForeground?: string;
+    selectedEdge?: ThemeEdge;
+    busy?: ThemeRowLook;
+    waiting?: ThemeRowLook;
+    failed?: ThemeRowLook;
+  };
+}
+
+export interface ThemeStateVariant {
+  windowTint?: string;
+  colors?: Theme['colors'];
+  background?: Pick<ThemeBackground, 'dim' | 'dimColor' | 'pattern'>;
+  parts?: ThemeParts;
+}
+
+export type ThemeActivity = 'busy' | 'waiting' | 'failed' | 'idle';
+export type ThemeDaypart = 'morning' | 'day' | 'evening' | 'night';
+
+export interface ThemeStates {
+  daypart?: Partial<Record<ThemeDaypart, ThemeStateVariant>>;
+  agent?: Record<string, ThemeStateVariant>;
+  activity?: Partial<Record<ThemeActivity, ThemeStateVariant>>;
 }

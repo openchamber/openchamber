@@ -1,9 +1,9 @@
 import React from 'react';
 import { useI18n } from '@/lib/i18n';
-import { formatWindowLabel, QUOTA_PROVIDERS } from '@/lib/quota';
-import { getDisplayModelName } from '@/lib/quota/model-families';
-import { useQuotaStore } from '@/stores/useQuotaStore';
-import type { QuotaProviderId, UsageWindow } from '@/types';
+import { formatWindowLabel } from '@/lib/quota';
+import { useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore, type QuotaMachine } from '@/stores/useQuotaStore';
+import type { ProviderResult, QuotaProviderId, UsageWindow } from '@/types';
+import { selectVisibleModelEntries } from './usageModelSelection';
 
 export type UsageLimitRow = {
   key: string;
@@ -16,10 +16,38 @@ export type UsageProviderGroup = {
   providerId: QuotaProviderId;
   providerName: string;
   planLabel?: string | null;
+  accountLabel?: string | null;
+  accountSource?: ProviderResult['accountSource'];
+  providers: string[];
   rows: UsageLimitRow[];
   /** Provider-level message: a fetch error, or "nothing reported". */
   status: string | null;
+  staleSince: number | null;
+  loginExpired: ProviderResult['loginExpired'] | null;
 };
+
+export function usageRows(
+  providerId: QuotaProviderId,
+  usage: ProviderResult['usage'] | undefined,
+  selectedModels: readonly string[],
+): UsageLimitRow[] {
+  const rows = Object.entries(usage?.windows ?? {}).map(([label, window]): UsageLimitRow =>
+    ({ key: `window-${label}`, label: formatWindowLabel(label), window }),
+  );
+  const modelEntries = Object.entries(usage?.models ?? {});
+  for (const [modelName, modelUsage] of selectVisibleModelEntries(providerId, modelEntries, selectedModels)) {
+    const first = Object.entries(modelUsage.windows ?? {})[0];
+    if (!first) continue;
+    const [label, window] = first;
+    rows.push({
+      key: `model-${modelName}-${label}`,
+      label: formatWindowLabel(label),
+      subtitle: modelName,
+      window,
+    });
+  }
+  return rows;
+}
 
 /**
  * Quota windows grouped by provider, shaped for the compact usage list.
@@ -28,59 +56,52 @@ export type UsageProviderGroup = {
  * the two cannot drift on which providers appear, how model rows are filtered,
  * or what counts as a provider-level status.
  *
- * Only providers the user put in the dropdown *and* that reported themselves as
- * configured are included — an unconfigured provider has nothing to say, and
- * listing it reads as a fault.
+ * Include selected, configured providers and first-load failures whose
+ * configuration is still unknown. Confirmed unconfigured providers stay hidden.
  */
-export const useUsageProviderGroups = (): UsageProviderGroup[] => {
+export const useUsageProviderGroups = (machine: QuotaMachine): UsageProviderGroup[] => {
   const { t } = useI18n();
-  const quotaResults = useQuotaStore((state) => state.results);
-  const dropdownProviderIds = useQuotaStore((state) => state.dropdownProviderIds);
+  const quotaResults = useQuotaScope(machine, (scope) => scope.results);
+  const refreshErrors = useQuotaScope(machine, (scope) => scope.refreshErrors);
+  const dropdownProviderIds = useQuotaDropdownProviderIds(machine);
   const selectedQuotaModels = useQuotaStore((state) => state.selectedModels);
+  const providers = useQuotaProviders(machine);
 
   return React.useMemo<UsageProviderGroup[]>(() => {
     const resultsByProvider = new Map(quotaResults.map((result) => [result.providerId, result]));
-    return QUOTA_PROVIDERS
+    return providers
       .filter((providerMeta) => dropdownProviderIds.includes(providerMeta.id))
-      .filter((providerMeta) => resultsByProvider.get(providerMeta.id)?.configured === true)
+      .filter((providerMeta) => {
+        const result = resultsByProvider.get(providerMeta.id);
+        return result?.configured === true || (!result && Boolean(refreshErrors[providerMeta.id]));
+      })
       .map((providerMeta) => {
-        const result = resultsByProvider.get(providerMeta.id)!;
-        const rows: UsageLimitRow[] = [];
-
-        for (const [label, window] of Object.entries(result?.usage?.windows ?? {})) {
-          rows.push({ key: `window-${label}`, label: formatWindowLabel(label), window });
+        const result = resultsByProvider.get(providerMeta.id);
+        const rows = usageRows(providerMeta.id, result?.usage, selectedQuotaModels[providerMeta.id] ?? []);
+        const refreshError = refreshErrors[providerMeta.id];
+        let status: string | null = null;
+        if (refreshError) {
+          status = result?.usage
+            ? t('header.services.usageRefreshFailedStale', { error: refreshError })
+            : refreshError;
+        } else if (!result?.ok && result?.error) {
+          status = result.error;
+        } else if (rows.length === 0) {
+          status = t('header.services.noRateLimitsReported');
         }
-
-        const modelEntries = Object.entries(result?.usage?.models ?? {});
-        const providerSelectedModels = selectedQuotaModels[providerMeta.id] ?? [];
-        const visibleModelEntries = providerSelectedModels.length > 0
-          ? modelEntries.filter(([modelName]) => providerSelectedModels.includes(modelName))
-          : modelEntries;
-        for (const [modelName, modelUsage] of visibleModelEntries) {
-          const entries = Object.entries(modelUsage.windows ?? {});
-          if (entries.length === 0) continue;
-          const [label, window] = entries[0];
-          rows.push({
-            key: `model-${modelName}-${label}`,
-            label: formatWindowLabel(label),
-            subtitle: getDisplayModelName(modelName),
-            window,
-          });
-        }
-
-        const status = !result.ok && result.error
-          ? result.error
-          : rows.length === 0
-            ? t('header.services.noRateLimitsReported')
-            : null;
 
         return {
           providerId: providerMeta.id,
           providerName: providerMeta.name,
-          planLabel: result.planLabel,
+          planLabel: result?.planLabel,
+          accountLabel: result?.accountLabel,
+          accountSource: result?.accountSource,
+          providers: providerMeta.providers ?? [],
           rows,
           status,
+          staleSince: providerMeta.id === 'claude' && refreshError && result?.usage && rows.length > 0 ? result.fetchedAt : null,
+          loginExpired: result?.loginExpired ?? null,
         };
       });
-  }, [dropdownProviderIds, quotaResults, selectedQuotaModels, t]);
+  }, [dropdownProviderIds, providers, quotaResults, refreshErrors, selectedQuotaModels, t]);
 };

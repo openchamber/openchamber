@@ -1,0 +1,23 @@
+---
+title: Ein Projekt auf einem anderen Rechner verwenden
+description: Bereite ein Git-Projekt einmalig auf einem anderen Rechner vor oder halte es für künftige Sitzungen aktuell.
+---
+
+# Ein Projekt auf einem anderen Rechner verwenden
+
+Über das Seitenleistenmenü eines Projekts bereitest du es auf einer [Maschine vor, die du hinzugefügt hast](/de/remote-instances/).
+
+1. Wähle **Auf einem Rechner verwenden…** und dann die Maschine.
+2. Verwende eine Arbeitskopie, die dort schon liegt, oder lass OpenChamber das Git-Repository mit den eigenen Git-Zugangsdaten der Maschine klonen.
+3. Lass **Aktuell halten** für eine einmalige Einrichtung aus. Schalte es ein, damit die Maschine regelmäßig und vor jeder neuen Sitzung vom Git-Remote abruft. Neue Sitzungen in einem aktuell gehaltenen Projekt starten in einem eigenen [Worktree](/de/worktrees/) auf Basis des neuesten Standardbranches.
+4. Wähle unter **Von git ignorierte Dateien** die Dateien, die die Maschine braucht, etwa `.env`, wenn Git sie ignoriert. Wähle **Auf … verwenden** mit dem Namen der Maschine.
+
+Sobald der Dialog **Bereit auf** der Maschine meldet, kannst du dort eine Sitzung starten, [eine Sitzung dorthin verschieben](/de/move-session-to-machine/) oder [einen Agenten bitten, eine zu starten](/de/agent-control-tool/#sitzung-auf-einem-anderen-rechner-starten).
+
+## Welche Dateien mitkommen können
+
+Die Git-Arbeitskopie kommt aus dem Repository. Die zusätzlichen Dateien, die du auswählst, müssen nicht verfolgte Dateien sein, die Git ignoriert. OpenChamber schickt diese Dateien über HTTPS, SSH oder das [private Relay](/de/private-relay/), nie über unverschlüsseltes HTTP durchs Netzwerk. Eine Datei, die am Ziel schon existiert, bleibt, wie sie ist. **Aktuell halten** ruft Git-Updates ab; es kopiert deine lokalen ignorierten Dateien nicht immer wieder.
+
+## Ein Projekt nicht mehr aktuell halten
+
+Öffne **Einstellungen → Maschinen**, klappe die Zeile der Maschine auf und wähle beim Projekt **Nicht mehr aktuell halten**. Die Arbeitskopie und ihre Sitzungen bleiben auf der Maschine.

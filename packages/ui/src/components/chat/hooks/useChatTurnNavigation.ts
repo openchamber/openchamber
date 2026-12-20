@@ -25,32 +25,46 @@ const parseChatHashTarget = (hashValue: string): ChatHashTarget | null => {
 
 type TurnOffsetTarget =
     | { kind: 'noop' }
-    | { kind: 'resume' }
+    | { kind: 'resume'; belowLastPrompt: boolean }
     | { kind: 'turn'; turnId: string };
 
-const resolveTurnOffsetTarget = (
+const resolvePromptPosition = (promptTurnIds: string[], turnIds: string[], activeTurnId: string | null): number => {
+    const last = promptTurnIds.length - 1;
+    if (!activeTurnId) {
+        return last;
+    }
+    const promptIndex = promptTurnIds.indexOf(activeTurnId);
+    if (promptIndex >= 0) {
+        return promptIndex;
+    }
+    const activeIndex = turnIds.indexOf(activeTurnId);
+    if (activeIndex < 0) {
+        return last;
+    }
+    const prompts = new Set(promptTurnIds);
+    const promptsAbove = turnIds.slice(0, activeIndex).filter((turnId) => prompts.has(turnId)).length;
+    return promptsAbove - 0.5;
+};
+
+export const resolveTurnOffsetTarget = (
+    promptTurnIds: string[],
     turnIds: string[],
     activeTurnId: string | null,
     offset: number,
 ): TurnOffsetTarget => {
-    if (offset === 0) {
+    if (offset === 0 || promptTurnIds.length === 0) {
         return { kind: 'noop' };
     }
 
-    if (turnIds.length === 0) {
-        return { kind: 'noop' };
+    const position = resolvePromptPosition(promptTurnIds, turnIds, activeTurnId);
+    const target = position + offset;
+    const targetIndex = offset < 0 ? Math.ceil(target) : Math.floor(target);
+
+    if (targetIndex >= promptTurnIds.length) {
+        return { kind: 'resume', belowLastPrompt: position > promptTurnIds.length - 1 };
     }
 
-    const baseIndex = activeTurnId ? turnIds.indexOf(activeTurnId) : turnIds.length - 1;
-    const normalizedBase = baseIndex >= 0 ? baseIndex : turnIds.length - 1;
-    const targetIndex = normalizedBase + offset;
-
-    if (targetIndex >= turnIds.length) {
-        return { kind: 'resume' };
-    }
-
-    const clampedTarget = Math.max(0, targetIndex);
-    const targetTurnId = turnIds[clampedTarget];
+    const targetTurnId = promptTurnIds[Math.max(0, targetIndex)];
     if (!targetTurnId) {
         return { kind: 'noop' };
     }
@@ -72,12 +86,13 @@ interface UseChatTurnNavigationOptions {
     sessionId: string | null;
     turnIds: string[];
     activeTurnId: string | null;
+    promptTurnIds: string[];
     scrollToTurn: (turnId: string, options?: { behavior?: ScrollBehavior }) => Promise<boolean>;
     scrollToMessage: (messageId: string, options?: { behavior?: ScrollBehavior }) => Promise<boolean>;
     resumeToBottom: () => void;
 }
 
-export interface ChatTurnNavigation {
+interface ChatTurnNavigation {
     scrollToTurnId: (turnId: string, options?: { behavior?: ScrollBehavior; updateHash?: boolean }) => Promise<boolean>;
     scrollToMessageId: (messageId: string, options?: { behavior?: ScrollBehavior; updateHash?: boolean }) => Promise<boolean>;
     scrollByTurnOffset: (offset: number, options?: { resumePastEnd?: boolean }) => Promise<boolean>;
@@ -88,20 +103,31 @@ export const useChatTurnNavigation = ({
     sessionId,
     turnIds,
     activeTurnId,
+    promptTurnIds,
     scrollToTurn,
     scrollToMessage,
     resumeToBottom,
 }: UseChatTurnNavigationOptions): ChatTurnNavigation => {
-    const turnIdsRef = React.useRef(turnIds);
+    const turnIdsRef = React.useRef({ turnIds, promptTurnIds });
     const activeTurnIdRef = React.useRef(activeTurnId);
+    const reachedHashRef = React.useRef<string | null>(null);
 
     React.useEffect(() => {
-        turnIdsRef.current = turnIds;
-    }, [turnIds]);
+        turnIdsRef.current = { turnIds, promptTurnIds };
+    }, [promptTurnIds, turnIds]);
 
     React.useEffect(() => {
         activeTurnIdRef.current = activeTurnId;
     }, [activeTurnId]);
+
+    React.useEffect(() => {
+        reachedHashRef.current = null;
+    }, [sessionId]);
+
+    const writeReachedHash = React.useCallback((hash: string) => {
+        setHash(hash);
+        reachedHashRef.current = `#${hash}`;
+    }, []);
 
     const scrollToTurnId = React.useCallback(async (
         turnId: string,
@@ -112,11 +138,11 @@ export const useChatTurnNavigation = ({
         }
 
         if (options?.updateHash !== false) {
-            setHash(`turn-${turnId}`);
+            writeReachedHash(`turn-${turnId}`);
         }
 
         return scrollToTurn(turnId, { behavior: options?.behavior });
-    }, [scrollToTurn]);
+    }, [scrollToTurn, writeReachedHash]);
 
     const scrollToMessageId = React.useCallback(async (
         messageId: string,
@@ -127,18 +153,18 @@ export const useChatTurnNavigation = ({
         }
 
         if (options?.updateHash !== false) {
-            setHash(`message-${messageId}`);
+            writeReachedHash(`message-${messageId}`);
         }
 
         return scrollToMessage(messageId, { behavior: options?.behavior });
-    }, [scrollToMessage]);
+    }, [scrollToMessage, writeReachedHash]);
 
     const scrollByTurnOffset = React.useCallback(async (
         offset: number,
         options?: { resumePastEnd?: boolean },
     ): Promise<boolean> => {
-        const turnIds = turnIdsRef.current;
-        const target = resolveTurnOffsetTarget(turnIds, activeTurnIdRef.current, offset);
+        const { turnIds, promptTurnIds } = turnIdsRef.current;
+        const target = resolveTurnOffsetTarget(promptTurnIds, turnIds, activeTurnIdRef.current, offset);
 
         if (target.kind === 'noop') {
             return offset === 0;
@@ -146,7 +172,10 @@ export const useChatTurnNavigation = ({
 
         if (target.kind === 'resume') {
             if (options?.resumePastEnd === false) {
-                const lastTurnId = turnIds[turnIds.length - 1];
+                if (target.belowLastPrompt) {
+                    return false;
+                }
+                const lastTurnId = promptTurnIds[promptTurnIds.length - 1];
                 return lastTurnId ? scrollToTurnId(lastTurnId, { behavior: 'auto' }) : false;
             }
 
@@ -168,24 +197,32 @@ export const useChatTurnNavigation = ({
             return;
         }
 
-        const applyHash = () => {
-            const target = parseChatHashTarget(window.location.hash);
+        const applyHash = (hashChanged: boolean) => {
+            const hash = window.location.hash;
+            const target = parseChatHashTarget(hash);
             if (!target) {
                 return;
             }
 
-            if (target.kind === 'turn') {
-                void scrollToTurnId(target.id, { behavior: 'auto', updateHash: false });
+            if (!hashChanged && reachedHashRef.current === hash) {
                 return;
             }
 
-            void scrollToMessageId(target.id, { behavior: 'auto', updateHash: false });
+            const scroll = target.kind === 'turn'
+                ? scrollToTurnId(target.id, { behavior: 'auto', updateHash: false })
+                : scrollToMessageId(target.id, { behavior: 'auto', updateHash: false });
+            void scroll.then((arrived) => {
+                if (arrived) {
+                    reachedHashRef.current = hash;
+                }
+            });
         };
+        const handleHashChange = () => applyHash(true);
 
-        applyHash();
-        window.addEventListener('hashchange', applyHash);
+        applyHash(false);
+        window.addEventListener('hashchange', handleHashChange);
         return () => {
-            window.removeEventListener('hashchange', applyHash);
+            window.removeEventListener('hashchange', handleHashChange);
         };
     }, [sessionId, scrollToMessageId, scrollToTurnId, turnIds.length]);
 

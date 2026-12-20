@@ -1,5 +1,10 @@
-import type { Session } from '@opencode-ai/sdk/v2';
-import { normalizePath } from '@/lib/pathNormalization';
+import type { Project as OpenCodeProject, Session } from '@/lib/opencode/model';
+import { getNormalizedParentDirectory, normalizePath } from '@/lib/pathNormalization';
+import type { SpaceMark } from '@/lib/spaces/spaces-store';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { createMachineProjectResolver, createMachineWorktreeIndex, machineRootsByNode } from '@/lib/locations/machineProjectResolver';
+import { listIntegrateCheckouts } from '@/lib/worktrees/integrateCheckouts';
+import type { ReadOnlySessionAssociation } from '@/lib/worktrees/readOnlySessionAssociation';
 
 type Project = {
   id: string;
@@ -10,11 +15,35 @@ type Worktree = {
   path: string;
 };
 
+type SessionProjectMetadata = {
+  id?: string | null;
+  worktree?: string | null;
+};
+
+export type SessionOwnershipRecord = Session & {
+  directory?: string | null;
+  projectID?: string | null;
+  project?: SessionProjectMetadata | null;
+};
+
+type AuthoritativeOpenCodeProject = Pick<OpenCodeProject, 'id' | 'worktree'>;
+
 export type DirectoryOwner = {
   projectId: string;
   projectRoot: string;
   scopeDirectory: string;
-  kind: 'project' | 'worktree';
+  kind: 'project' | 'worktree' | 'space' | 'node';
+  spaceId?: string;
+  nodeId?: string;
+  checkoutDirectory?: string;
+};
+
+export type SidebarNodeWork = {
+  nodeId: string;
+  directory: string;
+  projectDirectory: string;
+  worktrees?: readonly string[];
+  chosenWorktrees?: readonly string[];
 };
 
 export type SessionOwnershipIndex = {
@@ -42,31 +71,26 @@ const setOwner = (owners: Map<string, DirectoryOwner>, directory: string, candid
   }
 };
 
-const resolveSessionDirectory = (session: Session): string | null => {
-  const record = session as Session & {
-    directory?: string | null;
-    project?: { worktree?: string | null } | null;
-  };
-  return normalizePath(record.directory) ?? normalizePath(record.project?.worktree);
+const resolveSessionDirectory = (session: SessionOwnershipRecord): string | null => {
+  return normalizePath(session.directory) ?? normalizePath(session.project?.worktree);
 };
 
-const getParentDirectory = (directory: string): string | null => {
-  if (directory === '/' || /^[A-Z]:$/.test(directory)) {
-    return null;
-  }
-  const separator = directory.lastIndexOf('/');
-  if (separator < 0) return null;
-  if (separator === 0) return '/';
-  if (separator === 2 && /^[A-Z]:\//.test(directory)) return directory.slice(0, 2);
-  return directory.slice(0, separator);
+const getOpenCodeProjectId = (session: SessionOwnershipRecord): string | null => {
+  return session.projectID || session.project?.id || null;
 };
 
 export const createSessionOwnershipIndex = (
-  sessions: Session[],
+  sessions: SessionOwnershipRecord[],
   projects: Project[],
   availableWorktreesByProject: Map<string, Worktree[]>,
   isVSCode: boolean,
-  archivedSessions: Session[] = [],
+  archivedSessions: SessionOwnershipRecord[] = [],
+  authoritativeProjects: readonly AuthoritativeOpenCodeProject[] = [],
+  spaces: readonly SpaceMark[] = [],
+  nestedSessionOwners?: ReadonlyMap<string, ReadOnlySessionAssociation>,
+  nodeWorks: readonly SidebarNodeWork[] = [],
+  machineEvidence: readonly SessionOwnershipRecord[] = [...sessions, ...archivedSessions],
+  goneDirectories: ReadonlySet<string> = new Set(),
 ): SessionOwnershipIndex => {
   const ownerByDirectory = new Map<string, DirectoryOwner>();
   const projectByRoot = new Map<string, Project>();
@@ -83,6 +107,7 @@ export const createSessionOwnershipIndex = (
       projectRoot,
       scopeDirectory: projectRoot,
       kind: 'project',
+      nodeId: nodeIdOfLocation(projectRoot) ?? undefined,
     });
   }
 
@@ -102,6 +127,81 @@ export const createSessionOwnershipIndex = (
         });
       }
     }
+  }
+
+  if (!isVSCode) {
+    for (const checkout of listIntegrateCheckouts()) {
+      const project = checkout.projectPaths.flatMap((path) => projectByRoot.get(path) ?? [])[0];
+      const projectRoot = project ? normalizePath(project.normalizedPath) : null;
+      if (!project || !projectRoot) continue;
+      setOwner(ownerByDirectory, checkout.path, {
+        projectId: project.id,
+        projectRoot,
+        scopeDirectory: projectRoot,
+        kind: 'project',
+      });
+    }
+    for (const space of spaces) {
+      const projectRoot = normalizePath(space.projectDirectory);
+      const directory = normalizePath(space.directory);
+      const project = projectRoot ? projectByRoot.get(projectRoot) : undefined;
+      if (!project || !projectRoot || !directory) continue;
+      setOwner(ownerByDirectory, directory, {
+        projectId: project.id,
+        projectRoot,
+        scopeDirectory: directory,
+        kind: 'space',
+        spaceId: space.id,
+      });
+    }
+    for (const work of nodeWorks) {
+      const projectRoot = normalizePath(work.projectDirectory);
+      const directory = normalizePath(work.directory);
+      const project = projectRoot ? projectByRoot.get(projectRoot) : undefined;
+      if (!project || !projectRoot || !directory || directory === projectRoot) continue;
+      setOwner(ownerByDirectory, directory, {
+        projectId: project.id,
+        projectRoot,
+        scopeDirectory: directory,
+        kind: 'node',
+        nodeId: work.nodeId,
+      });
+    }
+  }
+
+  const canonicalOwnerByOpenCodeProjectId = new Map<string, DirectoryOwner | null>();
+  const authoritativeProjectIds = new Set<string>();
+  const registerCanonicalOwner = (openCodeProjectId: string, worktree: string | null | undefined): void => {
+    if (openCodeProjectId === 'global') return;
+    const canonicalRoot = normalizePath(worktree ?? null);
+    const project = canonicalRoot ? projectByRoot.get(canonicalRoot) : undefined;
+    const candidate = project && canonicalRoot ? {
+      projectId: project.id,
+      projectRoot: canonicalRoot,
+      scopeDirectory: canonicalRoot,
+      kind: 'project' as const,
+    } : null;
+    if (!canonicalOwnerByOpenCodeProjectId.has(openCodeProjectId)) {
+      canonicalOwnerByOpenCodeProjectId.set(openCodeProjectId, candidate);
+      return;
+    }
+    const existing = canonicalOwnerByOpenCodeProjectId.get(openCodeProjectId);
+    if (!existing || !candidate || existing.projectRoot !== candidate.projectRoot) {
+      canonicalOwnerByOpenCodeProjectId.set(openCodeProjectId, null);
+    }
+  };
+
+  for (const project of authoritativeProjects) {
+    if (!project.id) continue;
+    authoritativeProjectIds.add(project.id);
+    registerCanonicalOwner(project.id, project.worktree);
+  }
+  for (const session of [...sessions, ...archivedSessions]) {
+    const openCodeProjectId = session.project?.id;
+    if (!openCodeProjectId || authoritativeProjectIds.has(openCodeProjectId)) continue;
+    const canonicalRoot = normalizePath(session.project?.worktree ?? null);
+    if (!canonicalRoot || !projectByRoot.has(canonicalRoot)) continue;
+    registerCanonicalOwner(openCodeProjectId, session.project?.worktree);
   }
 
   const resolvedOwners = new Map<string, DirectoryOwner | null>();
@@ -133,7 +233,7 @@ export const createSessionOwnershipIndex = (
       visited.push(current);
       owner = ownerByDirectory.get(current) ?? null;
       if (owner) break;
-      current = getParentDirectory(current);
+      current = getNormalizedParentDirectory(current);
     }
     for (const visitedDirectory of visited) {
       resolvedOwners.set(visitedDirectory, owner);
@@ -141,13 +241,49 @@ export const createSessionOwnershipIndex = (
     return owner;
   };
 
+  const machineWorktrees = createMachineWorktreeIndex(nodeWorks);
+  const machineProjectOf = !isVSCode && nodeWorks.length > 0
+    ? createMachineProjectResolver(
+      machineRootsByNode(nodeWorks.map((work) => work.directory)),
+      machineEvidence.map((session) => ({ directory: resolveSessionDirectory(session), projectID: getOpenCodeProjectId(session) })),
+      machineWorktrees,
+    )
+    : null;
+  const resolveNodeWorktreeOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null): DirectoryOwner | null => {
+    const nodeId = nodeIdOfLocation(sessionDirectory);
+    const root = nodeId && machineProjectOf ? machineProjectOf({ directory: sessionDirectory, projectID: getOpenCodeProjectId(session) }) : null;
+    const projectOwner = root ? resolveOwner(root) : null;
+    const scopeDirectory = sessionDirectory ? machineWorktrees.rootOf(sessionDirectory) ?? sessionDirectory : null;
+    return root && projectOwner && nodeId && scopeDirectory ? { projectId: projectOwner.projectId, projectRoot: projectOwner.projectRoot, scopeDirectory, kind: 'node', nodeId, checkoutDirectory: root } : null;
+  };
+
+  const resolveFallbackOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null): DirectoryOwner | null => {
+    if (isVSCode) return null;
+    const canonicalOwner = canonicalOwnerByOpenCodeProjectId.get(getOpenCodeProjectId(session) ?? '') ?? null;
+    if (nodeIdOfLocation(sessionDirectory)) return resolveNodeWorktreeOwner(session, sessionDirectory) ?? (sessionDirectory && goneDirectories.has(sessionDirectory) ? canonicalOwner : null);
+    return canonicalOwner;
+  };
+
   const bucket = (
-    input: Session[],
+    input: SessionOwnershipRecord[],
     target: Map<string, Session[]>,
     scopeTarget?: Map<string, Set<string>>,
   ): void => {
     for (const session of input) {
-      const owner = resolveOwner(resolveSessionDirectory(session));
+      const sessionDirectory = resolveSessionDirectory(session);
+      const exactOwner = resolveOwner(sessionDirectory);
+      const association = !exactOwner && !isVSCode && !session.time?.archived && !session.parentID
+        ? nestedSessionOwners?.get(session.id)
+        : undefined;
+      const associationOwner = association
+        && sessionDirectory === association.directory
+        && projectByRoot.get(association.projectRoot)?.id === association.projectId
+        ? ownerByDirectory.get(association.projectRoot)
+        : null;
+      const nestedWorktreeOwner = exactOwner?.nodeId && sessionDirectory && machineWorktrees.rootOf(sessionDirectory)
+        ? resolveNodeWorktreeOwner(session, sessionDirectory)
+        : null;
+      const owner = nestedWorktreeOwner ?? exactOwner ?? associationOwner ?? resolveFallbackOwner(session, sessionDirectory);
       if (!owner) continue;
       bySessionId.set(session.id, owner);
       const projectSessions = target.get(owner.projectId);
@@ -167,7 +303,7 @@ export const createSessionOwnershipIndex = (
   };
 
   bucket(sessions, sessionsByProject, sessionsByScope);
-  bucket(archivedSessions, archivedSessionsByProject);
+  bucket(archivedSessions.filter((session) => !session.parentID), archivedSessionsByProject);
 
   return {
     bySessionId,

@@ -13,9 +13,6 @@ let noopWarned = false;
 
 const noopVSCodeApi: VSCodeAPI = {
   postMessage: (message) => {
-    // acquireVsCodeApi() can return undefined in broken/non-standard webview slots
-    // (Cursor after extension update, VSCodium, headless). Drop the message instead
-    // of throwing TypeError: Cannot read properties of undefined (reading 'postMessage').
     if (!noopWarned) {
       noopWarned = true;
       console.warn('[openchamber] VS Code API unavailable; dropping postMessage', message);
@@ -27,6 +24,7 @@ function getVSCodeAPI(): VSCodeAPI {
   if (!vscodeApi) {
     const acquired = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : undefined;
     vscodeApi = acquired ?? noopVSCodeApi;
+    vscodeApi.postMessage({ type: 'webview:ready' });
   }
   return vscodeApi;
 }
@@ -43,6 +41,44 @@ interface BridgeResponse {
   success: boolean;
   data?: unknown;
   error?: string;
+  code?: string;
+  status?: number;
+  directory?: string;
+  activation?: boolean;
+}
+
+export class BridgeRequestError extends Error {
+  readonly code: string | undefined;
+  readonly status: number | undefined;
+  readonly directory: string | undefined;
+  readonly activation: boolean;
+
+  constructor(message: string, code: string | undefined, status?: number, directory?: string, activation = false) {
+    super(message);
+    this.name = 'BridgeRequestError';
+    this.code = code;
+    this.status = status !== undefined && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined;
+    this.directory = directory || undefined;
+    this.activation = activation;
+  }
+}
+
+interface BridgeErrorBody {
+  error: string;
+  code?: string;
+  directory?: string;
+  activation?: boolean;
+}
+
+export function bridgeRequestErrorResponse(error: BridgeRequestError): Response {
+  const body: BridgeErrorBody = { error: error.message };
+  if (error.code) body.code = error.code;
+  if (error.directory) body.directory = error.directory;
+  if (error.activation) body.activation = true;
+  return new Response(JSON.stringify(body), {
+    status: error.status ?? 500,
+    headers: { 'Content-Type': 'application/json' },
+  });
 }
 
 const pendingRequests = new Map<string, {
@@ -54,7 +90,21 @@ const pendingRequests = new Map<string, {
 
 let requestIdCounter = 0;
 
-window.addEventListener('message', (event: MessageEvent<BridgeResponse>) => {
+const hostListeners = new Set<(event: MessageEvent) => void>();
+
+export function onHostMessage(listener: (event: MessageEvent) => void): () => void {
+  hostListeners.add(listener);
+  return () => hostListeners.delete(listener);
+}
+
+window.addEventListener('message', (event: MessageEvent) => {
+  const source = event.source;
+  if (!source || event.origin !== window.location.origin || event.origin === 'null') return;
+  if (source !== window && !Array.prototype.includes.call(source, window)) return;
+  for (const listener of hostListeners) listener(event);
+});
+
+onHostMessage((event: MessageEvent<BridgeResponse>) => {
   const response = event.data;
   if (!response || typeof response.id !== 'string') return;
 
@@ -75,13 +125,23 @@ window.addEventListener('message', (event: MessageEvent<BridgeResponse>) => {
     if (response.success) {
       pending.resolve(response.data);
     } else {
-      pending.reject(new Error(response.error || 'Unknown error'));
+      pending.reject(new BridgeRequestError(
+        response.error || 'Unknown error',
+        response.code,
+        response.status,
+        response.directory,
+        response.activation,
+      ));
     }
   }
 });
 
 export function sendBridgeMessage<T = unknown>(type: string, payload?: unknown): Promise<T> {
   return sendBridgeMessageWithOptions<T>(type, payload);
+}
+
+export function postBridgeNotification<Payload extends object>(type: string, payload: Payload): void {
+  getVSCodeAPI().postMessage({ type, payload });
 }
 
 export function sendBridgeMessageWithOptions<T = unknown>(
@@ -154,8 +214,6 @@ export async function proxyApiRequest(options: {
   bodyBase64?: string;
   signal?: AbortSignal;
 }): Promise<ProxiedApiResponse> {
-  // Do not impose a bridge-level timeout. Let the original fetch's AbortSignal
-  // (or OpenCode server response timing) control the lifecycle.
   const { signal, ...payload } = options;
   return sendBridgeMessageWithOptions<ProxiedApiResponse>('api:proxy', payload, {
     timeoutMs: 0,
@@ -170,12 +228,21 @@ export async function proxySessionMessageRequest(options: {
   bodyText: string;
   signal?: AbortSignal;
 }): Promise<ProxiedApiResponse> {
-  // Keep parity with server-side direct forwarder: let extension host control timeout.
   const { signal, ...payload } = options;
   return sendBridgeMessageWithOptions<ProxiedApiResponse>('api:session:message', payload, {
     timeoutMs: 0,
     signal,
     onAbort: (requestID) => getVSCodeAPI().postMessage({ id: `abort_${requestID}`, type: 'api:proxy:abort', payload: { requestID } }),
+  });
+}
+
+export async function searchFilesRequest<T>(
+  payload: { directory: string; query: string; limit?: number; includeHidden: boolean; respectGitignore: boolean },
+  signal?: AbortSignal,
+): Promise<T> {
+  return sendBridgeMessageWithOptions<T>('api:fs:search', payload, {
+    signal,
+    onAbort: (requestID) => getVSCodeAPI().postMessage({ id: `abort_${requestID}`, type: 'api:fs:search:abort', payload: { requestID } }),
   });
 }
 
@@ -203,7 +270,7 @@ export async function executeVSCodeCommand(command: string, args?: unknown[]): P
 }
 
 export async function openVSCodeExternalUrl(url: string): Promise<void> {
-  await sendBridgeMessage('vscode:openExternalUrl', { url });
+  await sendBridgeMessageWithOptions('vscode:openExternalUrl', { url }, { timeoutMs: 0 });
 }
 
 type CommandHandler = (payload: unknown) => void;
@@ -214,7 +281,7 @@ export function onCommand(command: string, handler: CommandHandler): () => void 
   return () => commandHandlers.delete(command);
 }
 
-window.addEventListener('message', (event: MessageEvent) => {
+onHostMessage((event: MessageEvent) => {
   const message = event.data;
   if (message?.type === 'command' && message.command) {
     const handler = commandHandlers.get(message.command);
@@ -239,7 +306,7 @@ export function onThemeChange(handler: ThemeChangeHandler): () => void {
   return () => { themeChangeHandler = null; };
 }
 
-window.addEventListener('message', (event: MessageEvent) => {
+onHostMessage((event: MessageEvent) => {
   const message = event.data;
   if (message?.type === 'themeChange' && themeChangeHandler) {
     themeChangeHandler(message.theme);

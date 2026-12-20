@@ -1,5 +1,6 @@
 import { useAppLinkTrustStore } from '@/stores/appLinkTrustStore';
 import { getUrlScheme, openConfirmedAppLinkUrl } from '@/lib/url';
+import { isVSCodeRuntime } from '@/lib/desktop';
 
 export type AppLinkConfirmationChoice = 'open' | 'trust' | 'cancel';
 
@@ -26,16 +27,14 @@ const subscribe = (listener: () => void): (() => void) => {
   };
 };
 
-/**
- * Ask the user (via the app-level confirmation dialog) whether an application
- * deep link may be opened. Resolves immediately when the scheme was trusted
- * earlier. Only one request is active at a time; a new request cancels the
- * pending one.
- */
 export const openAppLinkWithConfirmation = (url: string): Promise<void> => {
   const scheme = getUrlScheme(url);
   if (!scheme) {
     return Promise.resolve();
+  }
+
+  if (isVSCodeRuntime()) {
+    return openConfirmedAppLinkUrl(url).then(() => undefined);
   }
 
   const trustStore = useAppLinkTrustStore.getState();

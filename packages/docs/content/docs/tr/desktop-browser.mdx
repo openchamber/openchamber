@@ -31,17 +31,25 @@ Adres çubuğu, bu projede daha önce açtığınız sayfaları hatırlar ve siz
 
 Sayfanın kendisi asla değiştirilmez. Not eklemek yalnızca orada olanı işaretler. `Esc` işlemi iptal eder ve araç çubuğunu kapatır.
 
+Dikte açıkken (**Settings → OpenChamber → Voice**) kutuda bir mikrofon düğmesi olur: konuşun, onay işaretine basın, sözleriniz imlecin olduğu yere girer. Dikte kısayolu, varsayılanı gibi bir harf ya da rakamla biten tek bir tuş kombinasyonuysa orada da çalışır. Kayıt sırasında `Esc` yalnızca kaydı durdurur, Enter ise kaydı bitirip sonra ekler.
+
+PDF'lere de **Region** ve **Draw** ile not eklenebilir. İşaretlerken PDF'i kaydırmaya devam edebilirsiniz.
+
 ## Agent'ın kullanmasına izin verin
 
-Agent, tarayıcı panelinin kendisini kullanabilir. Bir sayfa açar, üzerindeki metni okur, tıklar, yazar, kaydırır ve mobile, tablet, desktop düzenleri arasında geçiş yapar. Böylece sizden istemek yerine kendi işini kontrol eder. Bunu panelde olurken görürsünüz.
+Agent, tarayıcı panelinin kendisini kullanabilir. Bir sayfa açar, üzerindeki metni okur (gömülü çerçeveler dahil), tıklar, üzerine gelir, yazar ve tuşlara basar, sürükler, kaydırır, sayfanın uyarılarını ve onay sorularını yanıtlar, bir yükleme alanına dosya ekler ve mobile, tablet, desktop düzenleri arasında geçiş yapar. Böylece sizden istemek yerine kendi işini kontrol eder. Bunu panelde olurken görürsünüz.
 
-Agent, sayfanın içinde keyfi kod çalıştıramaz. Tarayıcı gerçek oturumlarınızı tuttuğu için yukarıdaki belirli eylemlerle sınırlıdır.
+Agent, sayfanın içinde keyfi kod çalıştıramaz. Tarayıcı gerçek oturumlarınızı tuttuğu için yukarıdaki belirli eylemlerle sınırlıdır. Bir yükleme alanına eklediği dosyalar yalnızca proje klasöründen ve OpenCode'un geçici klasöründen gelebilir. Agent'ın kendi açtığı sayfalar, oturumlarınızı içermeyen ayrı bir tarayıcı profili kullanır; orada sizin ya da agent'ın açtığı oturumlar agent için kalır. Bu sekmelerin oturumlarınızı kullanması için **Ayarlar → Genel → OpenChamber Araçları** altında OpenChamber Web aracında **Agent sekmeleri oturumlarımı kullansın** seçeneğini açın.
 
 Ayrıca baktığı şeyin bir resmini proje içindeki `.openchamber/screenshots/` klasörüne kaydedip yanıtında size gösterebilir. Öncesi ve sonrası karşılaştırmasını mümkün kılan şey budur ve dosya sonrasında bir pull request'e eklemek için orada kalır.
 
 Tarayıcı eylemleri **OpenChamber Web tool**'dur. Bunu **Settings → General → OpenChamber Tools** altında ayrı ayrı açıp kapatabilirsiniz.
 
 Bu masaüstü uygulamasını gerektirir. Bir web tarayıcı sekmesinde gösterilen sayfa kontrol edilemez.
+
+### Tarayıcı sağlayıcısı
+
+Burada masaüstü uygulamasının yerini bir uzantı alabilir. Tarayıcı sağlayıcısı bildiren bir uzantı kendi tarayıcısını OpenChamber sunucusunda çalıştırır ve aynı eylemleri yanıtlar; böylece bir ajan, örneğin uzak bir sunucuda, açık bir masaüstü uygulaması olmadan gezinebilir. **Ayarlar → Genel → OpenChamber Araçları → Tarayıcı sağlayıcısı** altından seçin; böyle bir uzantı yüklü değilse açılır liste yalnızca "OpenChamber Web" gösterir ve devre dışıdır. Seçim bir sonraki tarayıcı eyleminden itibaren geçerlidir. Bu uzantı duraklatılır veya kaldırılırsa yeniden OpenChamber Web kullanılır ve bir bildirim size bunu söyler. Uzantı yazarları: SDK paketindeki `GUEST_SERVICES.md` dosyasına bakın.
 
 ## Boyut ve görünüm
 
@@ -55,5 +63,5 @@ Sayfa için Chromium'un kendi geliştirici araçlarını açmak üzere araç çu
 
 ## İlgili
 
-- [Preview & Dev Servers](/preview/) — çalışan uygulamanızı, uzak bir makinedekiler dahil, açma
-- [Agent Control Tool](/agent-control-tool/) — sohbetten oturumlar, worktree'ler ve zamanlanmış görevler
+- [Preview & Dev Servers](/tr/preview/) — çalışan uygulamanızı, uzak bir makinedekiler dahil, açma
+- [Agent Control Tool](/tr/agent-control-tool/) — sohbetten oturumlar, worktree'ler ve zamanlanmış görevler

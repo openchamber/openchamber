@@ -1,16 +1,15 @@
-import type { Message, Part } from '@opencode-ai/sdk/v2';
+import type { Message, Part } from '@/lib/opencode/model';
 
 export interface ChatMessageEntry {
     info: Message;
     parts: Part[];
 }
 
-type TurnActivityKind = 'tool' | 'reasoning' | 'justification';
+type TurnActivityKind = 'tool' | 'reasoning';
 
 export interface TurnMessageRecord {
     messageId: string;
     role: string;
-    parentMessageId?: string;
     message: ChatMessageEntry;
     order: number;
 }
@@ -28,23 +27,11 @@ export interface TurnActivityRecord extends TurnPartRecord {
     kind: TurnActivityKind;
 }
 
-export interface TurnDiffStats {
-    additions: number;
-    deletions: number;
-    files: number;
-}
-
 export interface TurnChangedFile {
     file: string;
-    additions: number;
-    deletions: number;
-}
-
-export interface TurnActivityGroup {
-    id: string;
-    anchorMessageId: string;
-    afterToolPartId: string | null;
-    parts: TurnActivityRecord[];
+    additions?: number;
+    deletions?: number;
+    inTurnDiff?: boolean;
 }
 
 export interface TurnSummaryRecord {
@@ -69,13 +56,12 @@ export interface TurnRecord {
     messages: TurnMessageRecord[];
     assistantMessageIds: string[];
     assistantMessages: ChatMessageEntry[];
+    waitingNotices?: ChatMessageEntry[];
     activityParts: TurnActivityRecord[];
-    activitySegments: TurnActivityGroup[];
     summary: TurnSummaryRecord;
     summaryText?: string;
     hasTools: boolean;
     hasReasoning: boolean;
-    diffStats?: TurnDiffStats;
     changedFiles?: TurnChangedFile[];
     stream: TurnStreamState;
     startedAt?: number;
@@ -108,25 +94,23 @@ export interface TurnProjectionResult {
     ungroupedMessageIds: Set<string>;
 }
 
-export type Turn = Pick<TurnRecord, 'turnId' | 'userMessage' | 'assistantMessages'>;
+export type Turn = Pick<TurnRecord, 'turnId' | 'userMessage' | 'assistantMessages' | 'waitingNotices'>;
 
 export interface TurnGroupingContext {
     turnId: string;
-    activityOwnerMessageId?: string;
+    snapshotTurnId?: string;
     isFirstAssistantInTurn: boolean;
     isLastAssistantInTurn: boolean;
+    footerMovesOn?: boolean;
+    opensAnswerText?: boolean;
+    earlierAssistantText?: string[];
     isLatestTurn: boolean;
     summaryBody?: string;
-    activityParts?: TurnActivityRecord[];
-    activityGroupSegments?: TurnActivityGroup[];
     headerMessageId?: string;
     hasTools: boolean;
     hasReasoning: boolean;
-    diffStats?: TurnDiffStats;
     changedFiles?: TurnChangedFile[];
     userMessageCreatedAt?: number;
-    userMessageVariant?: string;
+    assistantVariant?: string;
     isWorking: boolean;
-    isGroupExpanded?: boolean;
-    toggleGroup?: () => void;
 }

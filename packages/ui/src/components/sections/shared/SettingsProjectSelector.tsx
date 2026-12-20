@@ -1,96 +1,112 @@
 import React from 'react';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Icon } from "@/components/icon/Icon";
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
+import { ProjectLabel, ProjectPickerSheet } from '@/components/chat/composer/ui/DraftTargetSelectors';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { SettingsTargetAreaContext, SettingsTargetSelection, useSettingsTarget } from '@/lib/settings/machine-target';
+import { locationOf } from '@/lib/locations/location';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
+import { useThemeSystem } from '@/contexts/useThemeSystem';
+import { Icon } from '@/components/icon/Icon';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
-
-const formatProjectLabel = (label: string): string => label.trim();
+import { useProjectsInSidebarOrder } from '@/components/session/sidebar/list/useProjectsInSidebarOrder';
 
 export const SettingsProjectSelector: React.FC<{ className?: string }> = ({ className }) => {
   const { t } = useI18n();
-  const projects = useProjectsStore((state) => state.projects);
-  // Settings-only selection. Picking a project here used to call
-  // `setActiveProject`, which relocates the chat, the session list and the file
-  // tree; reading another project's configuration must not move the app.
-  const settingsDirectory = useSettingsDirectory();
-  const setSettingsProjectPath = useUIStore((state) => state.setSettingsProjectPath);
+  const { currentTheme } = useThemeSystem();
+  const isMobile = useUIStore((state) => state.isMobile);
+  const [sheetOpen, setSheetOpen] = React.useState(false);
+  const sortedProjects = useProjectsInSidebarOrder(useProjectsStore((state) => state.projects));
+  const area = React.useContext(SettingsTargetAreaContext);
+  const target = useSettingsTarget(area);
+  const node = useNodesStore((state) => target.machine ? state.nodes.get(target.machine) : null);
+  const select = React.useContext(SettingsTargetSelection);
+  if (isVSCodeRuntime() || (!target.directories.length && !target.directory)) return null;
 
-  const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
+  const checkout = (path: string) => ({
+    id: path, path, label: node?.projects.find((project) => project.directory === path)?.name || locationOf(path).path,
+  });
+  const global = { id: 'machine-only', path: '', label: t('settings.common.scope.global') };
+  const projects = [global, ...(target.machine
+    ? [...new Set(target.directories)].map(checkout)
+    : sortedProjects.filter((project) => locationOf(project.path).kind === 'local'))];
+  const activeProject = target.directory ? projects.find((p) => p.path === target.directory) ?? checkout(target.directory) : global;
+  const handleSelect = (id: string) => {
+    const project = projects.find((entry) => entry.id === id);
+    if (project) select?.(area, target.machine, project.path || null);
+  };
 
-  const sortedProjects = React.useMemo(() => {
-    return [...projects].sort((a, b) => (a.label || a.path).localeCompare(b.label || b.path));
-  }, [projects]);
-
-  const activeProject = React.useMemo(() => {
-    if (sortedProjects.length === 0) {
-      return null;
-    }
-    return sortedProjects.find((p) => p.path === settingsDirectory) ?? sortedProjects[0];
-  }, [settingsDirectory, sortedProjects]);
-
-  if (isVSCode || sortedProjects.length === 0) {
-    return null;
+  if (isMobile) {
+    return (
+      <>
+        <div className={cn(className)}>
+          <button
+            type="button"
+            aria-label={t('settings.shared.projectSelector.switchProjectAria')}
+            title={t('settings.shared.projectSelector.switchProjectTitle')}
+            aria-haspopup="dialog"
+            aria-expanded={sheetOpen}
+            onClick={() => setSheetOpen(true)}
+            className={cn(
+              dropdownTriggerVariants({ size: 'touch' }),
+              'w-full min-w-0',
+            )}
+          >
+            <span className="min-w-0 flex-1 truncate typography-ui-label font-medium">
+              <ProjectLabel project={activeProject} theme={currentTheme} />
+            </span>
+            <Icon name="arrow-down-s" className="size-4 opacity-50" />
+          </button>
+        </div>
+        <ProjectPickerSheet
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          projects={projects}
+          selectedProjectId={activeProject.id}
+          onSelectProject={handleSelect}
+          theme={currentTheme}
+          title={t('settings.shared.projectSelector.sheetTitle')}
+          searchPlaceholder={t('settings.shared.projectSelector.searchPlaceholder')}
+        />
+      </>
+    );
   }
-
-  const rawLabel = activeProject?.label && activeProject.label.trim().length > 0
-    ? activeProject.label
-    : (activeProject?.path.split('/').filter(Boolean).pop() || activeProject?.path || t('settings.shared.projectSelector.fallbackProject'));
-  const label = formatProjectLabel(rawLabel);
 
   return (
     <div className={cn(className)}>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={t('settings.shared.projectSelector.switchProjectAria')}
-              title={t('settings.shared.projectSelector.switchProjectTitle')}
-              className={cn(
-                // Mirror Input sizing so headers align visually.
-                'text-foreground border border-border/80 appearance-none flex h-8 w-full min-w-0 rounded-lg bg-transparent px-3 py-1 outline-none',
-                'hover:border-input focus-visible:ring-1 focus-visible:ring-primary/50 focus-visible:border-primary/70',
-                'flex items-center gap-1.5 text-left'
-              )}
-            >
-              <Icon name="folder" className="h-4 w-4 opacity-70" />
-              <span className="min-w-0 flex-1 truncate typography-ui-label font-medium">{label}</span>
-              <Icon name="arrow-down-s" className="size-4 opacity-50" />
-            </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-auto">
-          <DropdownMenuRadioGroup
-            value={activeProject?.id ?? ''}
-            onValueChange={(value) => {
-              if (!value) return;
-              const project = sortedProjects.find((entry) => entry.id === value);
-              if (!project) return;
-              setSettingsProjectPath(project.path);
-            }}
-          >
-            {sortedProjects.map((project) => {
-              const raw = project.label?.trim()
-                ? project.label.trim()
-                : (project.path.split('/').filter(Boolean).pop() || project.path);
-              const itemLabel = formatProjectLabel(raw);
-              return (
-                <DropdownMenuRadioItem key={project.id} value={project.id}>
-                  <span className="min-w-0 truncate typography-ui">{itemLabel}</span>
-                </DropdownMenuRadioItem>
-              );
-            })}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <Select
+        value={activeProject.id}
+        onValueChange={(value) => {
+          if (!value) return;
+          handleSelect(value);
+        }}
+      >
+        <SelectTrigger
+          className="w-full"
+          aria-label={t('settings.shared.projectSelector.switchProjectAria')}
+          title={t('settings.shared.projectSelector.switchProjectTitle')}
+        >
+          <SelectValue>
+            <ProjectLabel project={activeProject} theme={currentTheme} />
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent fitContent>
+          {projects.map((project) => (
+            <SelectItem key={project.id} value={project.id} className="max-w-[24rem] truncate">
+              <ProjectLabel project={project} theme={currentTheme} />
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 };

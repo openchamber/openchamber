@@ -1,17 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createServer } from 'http';
 import net from 'net';
 import { spawn } from 'child_process';
-import { pathToFileURL } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
 import { isModuleCliExecution, normalizeCliEntryPath } from './cli-entry.js';
+import { INJECTED_ENV_KEY, assignInjectedEnv } from '../server/lib/injected-env.js';
 import { requestJson } from './lib/cli-http.js';
 import { requestControlAction } from './lib/cli-control.js';
 import { inspectTunnelAttachability } from './lib/cli-lifecycle.js';
-import { formatGoal } from './lib/commands-schedule.js';
+import { startupCommand } from './lib/commands-startup.js';
+import { formatGoal, scheduleCommand } from './lib/commands-schedule.js';
 import {
   buildSessionCreatePayload,
   buildSessionPromptPayload,
@@ -25,6 +27,7 @@ import { DEFAULT_TUNNEL_PROVIDER_CAPABILITIES } from './lib/cli-tunnel-capabilit
 import {
   TUNNEL_PROVIDER_CLOUDFLARE,
   TUNNEL_PROVIDER_NGROK,
+  TUNNEL_PROVIDER_TAILSCALE,
 } from '../server/lib/tunnels/types.js';
 import {
   assertAuthenticatedNetworkExposure,
@@ -34,6 +37,7 @@ import {
   discoverRunningInstances,
   discoverUnconfirmedRegistryInstanceOnPort,
   ensureTunnelProfilesMigrated,
+  EXIT_CODE,
   generateUiPassword,
   getInstanceFilePath,
   getPidFilePath,
@@ -196,12 +200,39 @@ describe('cli args', () => {
     expect(DEFAULT_TUNNEL_PROVIDER_CAPABILITIES.map((provider) => provider.provider)).toEqual([
       TUNNEL_PROVIDER_CLOUDFLARE,
       TUNNEL_PROVIDER_NGROK,
+      TUNNEL_PROVIDER_TAILSCALE,
     ]);
+  });
+
+  it('parses --https-port as a number and refuses anything else', () => {
+    expect(parseArgs(['tunnel', 'start', '--https-port', '8443']).options.httpsPort).toBe(8443);
+    expect(() => parseArgs(['tunnel', 'start', '--https-port', 'abc'])).toThrow('Missing or invalid value for --https-port.');
   });
 
   it('accepts legacy daemon flags as no-ops', () => {
     expect(parseArgs(['serve', '--daemon']).removedFlagErrors).toEqual([]);
     expect(parseArgs(['serve', '-d']).removedFlagErrors).toEqual([]);
+  });
+
+  it('rejects a flag that only another command reads', () => {
+    expect(parseArgs(['serve', '--daily', '09:30']).removedFlagErrors).toEqual([
+      'Unknown option for serve: --daily (used by: schedule)',
+    ]);
+    expect(parseArgs(['--port', '8080', '--lines', '5']).removedFlagErrors).toEqual([
+      'Unknown option for serve: --lines (used by: logs)',
+    ]);
+    expect(parseArgs(['status', '--token', 'x']).removedFlagErrors).toEqual([
+      'Unknown option for status: --token (used by: tunnel)',
+    ]);
+  });
+
+  it('accepts command-owned flags on their own commands and global flags anywhere', () => {
+    expect(parseArgs(['schedule', 'create', '--daily', '09:30', '--prompt', 'hi', '--project', 'p']).removedFlagErrors).toEqual([]);
+    expect(parseArgs(['session', 'send', '--session', 's', '--message', 'hi', '--wait', '--timeout', '30']).removedFlagErrors).toEqual([]);
+    expect(parseArgs(['tunnel', 'start', '--provider', 'cloudflare', '--mode', 'quick', '--dry-run']).removedFlagErrors).toEqual([]);
+    expect(parseArgs(['logs', '--lines', '20', '--no-follow']).removedFlagErrors).toEqual([]);
+    expect(parseArgs(['--port', '8080']).command).toBe('serve');
+    expect(parseArgs(['serve', '--hostname', 'h', '--port', '3000', '--json', '--quiet']).removedFlagErrors).toEqual([]);
   });
 
   it('parses explicit connect-url server overrides', () => {
@@ -292,6 +323,68 @@ describe('cli args', () => {
 
     expect(parsed.options.goal).toBe(true);
     expect(parsed.options.goalTokenBudget).toBe('200000');
+  });
+
+  it('parses --target-session on schedule create and update only', () => {
+    for (const action of ['create', 'update']) {
+      const parsed = parseArgs(['schedule', action, '--target-session', 'ses_1']);
+      expect(parsed.scheduleAction).toBe(action);
+      expect(parsed.options.targetSession).toBe('ses_1');
+      expect(parsed.removedFlagErrors).toEqual([]);
+    }
+    expect(parseArgs(['session', 'list', '--target-session', 'ses_1']).removedFlagErrors).toEqual([
+      'Unknown option for session: --target-session (used by: schedule)',
+    ]);
+  });
+
+  it('refuses --target-session without a value instead of dropping the target', () => {
+    for (const argv of [
+      ['schedule', 'create', '--target-session', '--daily', '09:30'],
+      ['schedule', 'update', '--target-session', ''],
+      ['schedule', 'update', '--target-session'],
+    ]) {
+      const parsed = parseArgs(argv);
+      expect(parsed.options.targetSession).toBeUndefined();
+      expect(parsed.removedFlagErrors).toEqual(['Missing value for --target-session.']);
+    }
+  });
+
+  it('never takes the next word as the target after an empty inline --target-session=', () => {
+    for (const argv of [
+      ['schedule', '--target-session=', 'update', '--task', 't'],
+      ['schedule', 'update', '--target-session=', 'ses_other', '--task', 't'],
+    ]) {
+      const parsed = parseArgs(argv);
+      expect(parsed.scheduleAction).toBe('update');
+      expect(parsed.options.targetSession).toBeUndefined();
+      expect(parsed.removedFlagErrors).toEqual(['Missing value for --target-session.']);
+    }
+  });
+
+  it.each(['run', 'list', 'status', 'delete', 'enable', 'disable'])('rejects --target-session on schedule %s', (action) => {
+    const parsed = parseArgs(['schedule', action, '--task', 't', '--target-session', 'ses_1']);
+    expect(parsed.removedFlagErrors).toEqual([
+      `Unknown option for schedule ${action}: --target-session (used by: schedule create, schedule update)`,
+    ]);
+  });
+
+  it.each(['name', 'prompt', 'model', 'agent', 'variant', 'daily', 'weekly', 'once', 'time', 'cron', 'timezone', 'goal-token-budget'])(
+    'refuses schedule update with --%s given but no value',
+    (flag) => {
+      for (const argv of [
+        ['schedule', 'update', '--task', 't', `--${flag}`, '--json'],
+        ['schedule', 'update', '--task', 't', `--${flag}`],
+        ['schedule', 'update', '--task', 't', `--${flag}=`],
+      ]) {
+        expect(parseArgs(argv).removedFlagErrors).toEqual([`Missing value for --${flag}.`]);
+      }
+    },
+  );
+
+  it('keeps missing-value handling unchanged outside schedule update', () => {
+    expect(parseArgs(['schedule', 'update', '--task', 't']).removedFlagErrors).toEqual([]);
+    expect(parseArgs(['schedule', 'create', '--prompt', '--json']).removedFlagErrors).toEqual([]);
+    expect(parseArgs(['session', 'send', '--prompt', '--json']).removedFlagErrors).toEqual([]);
   });
 
   it('formats scheduled goal state compactly', () => {
@@ -515,6 +608,39 @@ describe('cli args', () => {
     });
   });
 
+  it('exits non-zero when a wait ends on a session that waits for the user', async () => {
+    const originalFetch = globalThis.fetch;
+    const originalExitCode = process.exitCode;
+    const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    let type = 'waiting';
+    globalThis.fetch = async () => createMockJsonResponse({ sessionStatus: { type }, messages: [] });
+    const run = (extra) => sessionCommand({ session: 'ses_1', directory: '/repo', port: 45677, ...extra }, 'messages');
+    try {
+      await run({ wait: true, json: true });
+      expect(process.exitCode).toBe(1);
+      expect(stderr).not.toHaveBeenCalled();
+
+      process.exitCode = undefined;
+      await run({ wait: true, quiet: true });
+      expect(process.exitCode).toBe(1);
+      expect(stderr).toHaveBeenCalledWith('Session is waiting for the user and has not finished.\n');
+
+      process.exitCode = undefined;
+      await run({});
+      expect(process.exitCode).toBeUndefined();
+
+      type = 'idle';
+      await run({ wait: true, quiet: true });
+      expect(process.exitCode).toBeUndefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+      process.exitCode = originalExitCode;
+      stdout.mockRestore();
+      stderr.mockRestore();
+    }
+  });
+
   it('validates session message selectors before HTTP', async () => {
     await expect(sessionCommand({ session: 'ses_123', directory: '/repo', all: true, last: true }, 'messages'))
       .rejects.toThrow('--all cannot be combined with --last or --limit.');
@@ -734,15 +860,31 @@ describe('serve UI password resolution', () => {
 
 describe('serve host resolution', () => {
   it('uses OPENCHAMBER_HOST when --host is not provided', () => {
-    const previous = process.env.OPENCHAMBER_HOST;
+    const previous = { OPENCHAMBER_HOST: process.env.OPENCHAMBER_HOST, [INJECTED_ENV_KEY]: process.env[INJECTED_ENV_KEY] };
+    delete process.env[INJECTED_ENV_KEY];
     process.env.OPENCHAMBER_HOST = '192.0.2.20';
     try {
       expect(resolveServeHost(undefined)).toBe('192.0.2.20');
     } finally {
-      if (typeof previous === 'string') {
-        process.env.OPENCHAMBER_HOST = previous;
-      } else {
-        delete process.env.OPENCHAMBER_HOST;
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it('ignores an OPENCHAMBER_HOST that OpenChamber put into the shell', () => {
+    const previous = { OPENCHAMBER_HOST: process.env.OPENCHAMBER_HOST, [INJECTED_ENV_KEY]: process.env[INJECTED_ENV_KEY] };
+    delete process.env[INJECTED_ENV_KEY];
+    delete process.env.OPENCHAMBER_HOST;
+    assignInjectedEnv(process.env, { OPENCHAMBER_HOST: '0.0.0.0' });
+    try {
+      expect(resolveServeHost(undefined)).toBe('127.0.0.1');
+      expect(resolveServeHost('192.0.2.21')).toBe('192.0.2.21');
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
       }
     }
   });
@@ -806,6 +948,27 @@ describe('compatibility exports', () => {
       }));
     });
   });
+
+  it('starts Tailscale in its own first mode, Serve, when no mode is given', async () => {
+    await withTempOpenChamberDataDir(async () => {
+      const output = await captureStdout(async () => {
+        await commands.tunnel({
+          json: true,
+          dryRun: true,
+          explicitPort: true,
+          port: 3003,
+          provider: 'tailscale',
+          httpsPort: 8443,
+        }, 'start');
+      });
+
+      expect(JSON.parse(output)).toEqual(expect.objectContaining({
+        provider: 'tailscale',
+        mode: 'serve',
+        httpsPort: 8443,
+      }));
+    });
+  });
 });
 
 describe('CLI HTTP helpers', () => {
@@ -830,7 +993,141 @@ describe('CLI HTTP helpers', () => {
     }
   });
 
-  it('retries UI-authenticated API requests with the stored instance password', async () => {
+  it('keeps parsed CLI options out of fetch', async () => {
+    const originalFetch = globalThis.fetch;
+    let init;
+    globalThis.fetch = async (_url, options = {}) => {
+      init = options;
+      return createMockJsonResponse({ status: 'ok' });
+    };
+    try {
+      await requestControlAction(45677, 'session.status', { sessionId: 'ses_1', directory: '/repo' }, {
+        session: 'ses_1',
+        directory: '/repo',
+        json: true,
+        uiPassword: 'secret',
+      });
+      expect(Object.keys(init).filter((key) => init[key] !== undefined).sort()).toEqual(['body', 'headers', 'method', 'signal']);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('reports the enabled state the server saved and fails when it did not change', async () => {
+    const originalFetch = globalThis.fetch;
+    let saved = { task: { id: 'loop:user:mine', name: 'mine', enabled: true }, enabled: true };
+    globalThis.fetch = async () => createMockJsonResponse(saved);
+    const options = { port: 45680, explicitPort: true, directory: '/repo', task: 'loop:user:mine', json: true };
+    try {
+      const output = await captureStdout(() => scheduleCommand(options, 'enable'));
+      expect(JSON.parse(output)).toMatchObject(saved);
+
+      saved = { task: { id: 'loop:user:mine', name: 'mine', enabled: false }, enabled: false };
+      await expect(scheduleCommand(options, 'enable')).rejects.toThrow('mine is still disabled.');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  describe('schedule create and update requests', () => {
+    const savedTask = { id: 'task_1', name: 'Review', execution: {}, schedule: { kind: 'cron', cron: '0 9 * * *' } };
+
+    // Runs one schedule action with real parsed defaults and returns the posted bodies and stdout.
+    const runSchedule = async (argv, respond = () => createMockJsonResponse({ task: savedTask, created: true, updated: true })) => {
+      const originalFetch = globalThis.fetch;
+      const requests = [];
+      globalThis.fetch = async (_url, init = {}) => {
+        requests.push(JSON.parse(init.body));
+        return respond();
+      };
+      try {
+        const parsed = parseArgs(['schedule', ...argv, '--port', '45681']);
+        const output = await captureStdout(() => scheduleCommand(parsed.options, parsed.scheduleAction));
+        return { requests, output };
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    };
+
+    it('sends a target on create only when one is given, and no model with it', async () => {
+      const base = ['create', '--dir', '/repo', '--name', 'Review', '--prompt', 'p', '--cron', '0 9 * * *', '--json'];
+      const plain = await runSchedule([...base, '--model', 'openai/gpt-5.5']);
+      expect(plain.requests[0].input).not.toHaveProperty('targetSessionId');
+
+      const targeted = await runSchedule([...base, '--target-session', 'ses_1']);
+      expect(targeted.requests[0].action).toBe('schedule.create');
+      expect(targeted.requests[0].input.targetSessionId).toBe('ses_1');
+      expect(targeted.requests[0].input).not.toHaveProperty('model');
+    });
+
+    it('scopes target-session model inheritance to create in the help', async () => {
+      const output = await captureStdout(() => scheduleCommand({}, 'help'));
+      expect(output).toContain('required on create without --target-session');
+      expect(output).toMatch(/On create,\s+without --model or --agent it keeps the session's own/);
+      expect(output).toMatch(/Retargeting with update\s+keeps the task's stored model and agent/);
+    });
+
+    it('updates only the fields given and prints JSON only', async () => {
+      const { requests, output } = await runSchedule(['update', '--dir', '/repo', '--task', 'task_1', '--prompt', 'New prompt', '--json']);
+      expect(requests).toEqual([
+        { action: 'schedule.update', input: { directory: '/repo', taskId: 'task_1', prompt: 'New prompt' } },
+      ]);
+      expect(JSON.parse(output)).toEqual({ status: 'ok', task: savedTask, updated: true });
+    });
+
+    it('passes target, disabled and goal flags on update when they are given', async () => {
+      const { requests } = await runSchedule([
+        'update', '--dir', '/repo', '--task', 'task_1', '--target-session', 'ses_2',
+        '--disabled', '--goal', '--goal-token-budget', '5000', '--json',
+      ]);
+      expect(requests[0].input).toEqual({
+        directory: '/repo', taskId: 'task_1', targetSessionId: 'ses_2', disabled: true, goal: true, goalTokenBudget: 5000,
+      });
+    });
+
+    it('refuses an update without --task before any request', async () => {
+      const originalFetch = globalThis.fetch;
+      const fetchSpy = vi.fn();
+      globalThis.fetch = fetchSpy;
+      try {
+        const parsed = parseArgs(['schedule', 'update', '--dir', '/repo', '--prompt', 'p', '--port', '45681']);
+        await expect(scheduleCommand(parsed.options, 'update')).rejects.toThrow('Missing required --task.');
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+
+    it('prints only the saved task id with --quiet', async () => {
+      const { output } = await runSchedule(['update', '--dir', '/repo', '--task', 'task_1', '--name', 'Review', '--quiet']);
+      expect(output).toBe('task_1\n');
+    });
+
+    it.each([true, false])('prints a framed human summary of the saved task with TTY=%s', async (isTTY) => {
+      const descriptor = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+      Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: isTTY });
+      try {
+        const { output } = await runSchedule(['update', '--dir', '/repo', '--task', 'task_1', '--cron', '0 9 * * *']);
+        expect(output).toContain('Scheduled Task Updated');
+        expect(output).toContain('Review');
+        expect(output).toContain('id: task_1; goal:no; cron 0 9 * * *');
+        expect(output).toContain('updated');
+      } finally {
+        if (descriptor) Object.defineProperty(process.stdout, 'isTTY', descriptor);
+        else delete process.stdout.isTTY;
+      }
+    });
+
+    it('passes a refused update through with the server message', async () => {
+      const message = 'This task comes from /repo/.agents/loops/x.md; change that file instead';
+      await expect(runSchedule(
+        ['update', '--dir', '/repo', '--task', 'loop:x', '--prompt', 'p', '--json'],
+        () => ({ ...createMockJsonResponse({ error: message }, false), status: 400 }),
+      )).rejects.toMatchObject({ message, exitCode: EXIT_CODE.USAGE_ERROR });
+    });
+  });
+
+  it.each(['oc_ui_session', 'oc_ui_session_3000'])('retries UI-authenticated API requests with the %s cookie', async (cookieName) => {
     await withTempOpenChamberDataDir(async () => {
       const port = 45678;
       fs.writeFileSync(await getInstanceFilePath(port), JSON.stringify({ port, uiPassword: 'secret' }, null, 2));
@@ -842,11 +1139,11 @@ describe('CLI HTTP helpers', () => {
           expect(JSON.parse(options.body)).toEqual({ password: 'secret' });
           return {
             ok: true,
-            headers: { get: (name) => name.toLowerCase() === 'set-cookie' ? 'oc_ui_session=session-token; Path=/; HttpOnly' : null },
+            headers: { get: (name) => name.toLowerCase() === 'set-cookie' ? `${cookieName}=session-token; Path=/; HttpOnly` : null },
             json: async () => ({ authenticated: true }),
           };
         }
-        if (options.headers?.Cookie === 'oc_ui_session=session-token') {
+        if (options.headers?.Cookie === `${cookieName}=session-token`) {
           return createMockJsonResponse({ ok: true });
         }
         return {
@@ -864,6 +1161,7 @@ describe('CLI HTTP helpers', () => {
 
         expect(response.ok).toBe(true);
         expect(body).toEqual({ ok: true });
+        expect(calls.at(-1).options.headers.Cookie).toBe(`${cookieName}=session-token`);
         expect(calls.map((call) => new URL(call.url).pathname)).toEqual([
           '/api/openchamber/tunnel/start',
           '/auth/session',
@@ -875,7 +1173,7 @@ describe('CLI HTTP helpers', () => {
     });
   });
 
-  it('prefers the stored instance password over a non-explicit env password', async () => {
+  it.each(['oc_ui_session', 'oc_ui_session_3000'])('uses the stored password and getSetCookie for %s', async (cookieName) => {
     await withTempOpenChamberDataDir(async () => {
       const port = 45679;
       fs.writeFileSync(await getInstanceFilePath(port), JSON.stringify({ port, uiPassword: 'stored-secret' }, null, 2));
@@ -885,11 +1183,11 @@ describe('CLI HTTP helpers', () => {
           expect(JSON.parse(options.body)).toEqual({ password: 'stored-secret' });
           return {
             ok: true,
-            headers: { getSetCookie: () => ['oc_ui_session=session-token; Path=/; HttpOnly'] },
+            headers: { getSetCookie: () => [`${cookieName}=session-token; Path=/; HttpOnly`] },
             json: async () => ({ authenticated: true }),
           };
         }
-        if (options.headers?.Cookie === 'oc_ui_session=session-token') {
+        if (options.headers?.Cookie === `${cookieName}=session-token`) {
           return createMockJsonResponse({ ok: true });
         }
         return {
@@ -1334,6 +1632,28 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
     });
   });
 
+  it('status --json reports the address a registered server was asked to bind', async () => {
+    await withTempOpenChamberDataDir(async () => {
+      const server = await startMockOpenChamberServer();
+      const child = spawnOpenChamberLikeIdleProcess();
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        fs.writeFileSync(await getPidFilePath(server.port), String(child.pid));
+        fs.writeFileSync(await getInstanceFilePath(server.port), JSON.stringify({ port: server.port, host: '0.0.0.0', launchMode: 'daemon' }, null, 2));
+
+        const output = await captureStdout(() => commands.status({ json: true }));
+
+        // The probe answers on loopback; the bind address comes from the registry.
+        expect(JSON.parse(output).instances).toEqual([
+          expect.objectContaining({ runtime: 'cli', port: server.port, launchMode: 'daemon', bindHost: '0.0.0.0' }),
+        ]);
+      } finally {
+        child.kill('SIGKILL');
+        await server.close();
+      }
+    });
+  });
+
   it('stop --port reaches unmanaged shutdown when the registry is empty', async () => {
     await withTempOpenChamberDataDir(async () => {
       const server = await startMockOpenChamberServer();
@@ -1342,6 +1662,48 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
         expect(server.shutdownRequested).toBe(true);
       } finally {
         await server.close();
+      }
+    });
+  });
+
+  it.each([
+    { shutdownMs: 6000, forced: false },
+    { shutdownMs: Infinity, forced: true },
+  ])('waits for accepted shutdown and bounds a stuck server: $shutdownMs ms', async ({ shutdownMs, forced }) => {
+    await withTempOpenChamberDataDir(async () => {
+      vi.useFakeTimers();
+      const pid = 987654321;
+      const port = 52073;
+      let shutdownAt = null;
+      let killedAt = null;
+      const kill = vi.spyOn(process, 'kill').mockImplementation((target, signal) => {
+        expect(target).toBe(pid);
+        if (signal !== 0) killedAt = Date.now();
+        if (killedAt !== null || (shutdownAt !== null && Date.now() - shutdownAt >= shutdownMs)) {
+          throw Object.assign(new Error('Process exited'), { code: 'ESRCH' });
+        }
+        return true;
+      });
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+        if (String(url).endsWith('/api/system/shutdown')) {
+          expect(options.method).toBe('POST');
+          shutdownAt = Date.now();
+          return createMockJsonResponse({ ok: true });
+        }
+        return createMockJsonResponse({ status: 'ok', runtime: 'web', pid });
+      });
+      try {
+        const stop = captureStdout(() => commands.stop({ explicitPort: true, port, host: '127.0.0.1', json: true }));
+        await vi.runAllTimersAsync();
+        const output = await stop;
+        expect(shutdownAt).not.toBeNull();
+        expect(killedAt !== null).toBe(forced);
+        if (forced) expect(killedAt - shutdownAt).toBe(30_000);
+        expect(JSON.parse(output).stoppedCount).toBe(1);
+      } finally {
+        kill.mockRestore();
+        fetchMock.mockRestore();
+        vi.useRealTimers();
       }
     });
   });
@@ -1386,6 +1748,33 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
         expect(fs.existsSync(instanceFile)).toBe(false);
       } finally {
         child.kill('SIGKILL');
+        await server.close();
+      }
+    });
+  });
+
+  it('restart starts the server with the launch settings it was started with, not the restarting shell\'s', async () => {
+    await withTempOpenChamberDataDir(async () => {
+      const server = await startMockOpenChamberServer();
+      const { getRunDir } = await import('./lib/cli-paths.js');
+      fs.mkdirSync(getRunDir(), { recursive: true });
+      fs.writeFileSync(path.join(getRunDir(), `openchamber-${server.port}.json`), JSON.stringify({
+        port: server.port,
+        launchMode: 'daemon',
+        launchEnv: { OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node' },
+      }));
+      const served = [];
+      try {
+        await captureStdout(() => commands.restart.call({
+          stop: async () => {},
+          serve: async (options) => {
+            served.push(process.env.OPENCHAMBER_NODE_BINARY);
+            return options.port;
+          },
+        }, { explicitPort: true, port: server.port, host: '127.0.0.1', json: true }));
+        expect(served).toEqual(['/opt/node22/bin/node']);
+        expect(process.env.OPENCHAMBER_NODE_BINARY).toBeUndefined();
+      } finally {
         await server.close();
       }
     });
@@ -1454,5 +1843,174 @@ describe('Windows startup task command builder', () => {
     const cmd = buildWindowsStartupTaskCommand('C:\\wrapper.ps1');
     expect(cmd).toContain('-File ');
     expect(cmd).not.toContain('-Command ');
+  });
+});
+
+describe('startup command lingering output', () => {
+  const linuxStatus = (lingerEnabled, lingerUser = 'alice') => ({
+    supported: true,
+    platform: 'linux',
+    enabled: true,
+    active: true,
+    activeState: 'active',
+    servicePath: '/home/alice/.config/systemd/user/openchamber.service',
+    lingerEnabled,
+    lingerUser,
+  });
+
+  const dependenciesFor = (status) => ({
+    getStartupStatus: () => status,
+    enableStartupService: () => status,
+    disableStartupService: () => status,
+  });
+
+  const runCommand = (status, options, action) => startupCommand(options, action, dependenciesFor(status));
+
+  it.each([
+    ['enable', true, 'ok', undefined],
+    ['enable', false, 'warning', 'LINGER_DISABLED'],
+    ['enable', null, 'warning', 'LINGER_UNKNOWN'],
+    ['status', true, 'ok', undefined],
+    ['status', false, 'warning', 'LINGER_DISABLED'],
+    ['status', null, 'warning', 'LINGER_UNKNOWN'],
+  ])('reports %s with Linux linger=%s as JSON-only output', async (action, lingerEnabled, expectedStatus, warningCode) => {
+    const output = await captureStdout(() => runCommand(linuxStatus(lingerEnabled), { json: true }, action));
+    const payload = JSON.parse(output);
+
+    expect(payload.status).toBe(expectedStatus);
+    expect(payload.action).toBe(action);
+    expect(payload.lingerEnabled).toBe(lingerEnabled);
+    expect(payload.messages?.[0]?.code).toBe(warningCode);
+  });
+
+  it.each([
+    ['enable', true, 'yes'],
+    ['enable', false, 'no'],
+    ['enable', null, 'unknown'],
+    ['status', true, 'yes'],
+    ['status', false, 'no'],
+    ['status', null, 'unknown'],
+  ])('reports %s with Linux linger=%s in one quiet result line', async (action, lingerEnabled, label) => {
+    const output = await captureStdout(() => runCommand(linuxStatus(lingerEnabled), { quiet: true }, action));
+
+    expect(output.split('\n')).toHaveLength(2);
+    expect(output).toContain(` linger:${label}\n`);
+    expect(output).not.toContain('loginctl');
+  });
+
+  it.each([true, false])('warns with an actionable command in human TTY=%s output', async (isTTY) => {
+    const descriptor = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+    Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: isTTY });
+    try {
+      const output = await captureStdout(() => runCommand(linuxStatus(false), {}, 'enable'));
+
+      expect(output).toContain('[LINGER_DISABLED]');
+      expect(output).toContain('sudo loginctl enable-linger alice');
+    } finally {
+      if (descriptor) Object.defineProperty(process.stdout, 'isTTY', descriptor);
+      else delete process.stdout.isTTY;
+    }
+  });
+
+  it('reports unknown state without inventing a user when detection is unavailable', async () => {
+    const output = await captureStdout(() => runCommand(linuxStatus(null, null), {}, 'status'));
+
+    expect(output).toContain('[LINGER_UNKNOWN]');
+    expect(output).toContain('loginctl show-user "$USER" -p Linger');
+  });
+
+  it('reports disabled-service linger state without warning or remediation', async () => {
+    const output = await captureStdout(() => runCommand({ ...linuxStatus(false), enabled: false }, {}, 'status'));
+
+    expect(output).toContain('user lingering is disabled');
+    expect(output).not.toContain('[LINGER_DISABLED]');
+    expect(output).not.toContain('loginctl enable-linger');
+  });
+
+  it('does not emit linger guidance for unsupported systems', async () => {
+    await expect(runCommand(
+      { supported: false, platform: 'freebsd', enabled: false, servicePath: null },
+      { json: true },
+      'status'
+    )).rejects.toMatchObject({ exitCode: EXIT_CODE.USAGE_ERROR });
+  });
+});
+
+describe('schedule errors at the CLI entrypoint', () => {
+  const cliPath = fileURLToPath(new URL('./cli.js', import.meta.url));
+
+  // Runs the real entrypoint as a script would: piped output, own data dir, explicit port.
+  const runCli = (argv, dataDir) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [cliPath, ...argv], {
+      env: { ...process.env, OPENCHAMBER_DATA_DIR: dataDir, HOME: dataDir, NO_COLOR: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+
+  const withControlServer = async (fn) => {
+    const requests = [];
+    const server = createServer((req, res) => {
+      requests.push(req.url);
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Scheduled target not found' }));
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      await withTempOpenChamberDataDir((dir) => fn(server.address().port, requests, dir));
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  };
+
+  it('answers a missing --target-session value with JSON only under --json, before any request', async () => {
+    await withControlServer(async (port, requests, dir) => {
+      const result = await runCli(['schedule', 'update', '--task', 't', '--json', '--port', String(port), '--target-session'], dir);
+      expect(result.code).not.toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ status: 'error', error: { message: 'Missing value for --target-session.' } });
+      expect(result.stderr).toBe('');
+      expect(requests).toEqual([]);
+    });
+  });
+
+  it('prints a missing --target-session value as a plain error without --json', async () => {
+    await withControlServer(async (port, requests, dir) => {
+      const result = await runCli(['schedule', 'create', '--target-session', '--port', String(port)], dir);
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain('Error: Missing value for --target-session.');
+      expect(requests).toEqual([]);
+    });
+  });
+
+  it.each([
+    [['schedule', '--target-session=', 'update', '--task', 't', '--prompt', 'hello'], 'Missing value for --target-session.'],
+    [['schedule', 'update', '--target-session=', 'ses_other', '--task', 't', '--prompt', 'hello'], 'Missing value for --target-session.'],
+    [['schedule', 'run', '--dir', '/repo', '--task', 't', '--target-session', 'ses_1'], 'Unknown option for schedule run: --target-session (used by: schedule create, schedule update)'],
+    [['schedule', 'list', '--dir', '/repo', '--target-session', 'ses_1'], 'Unknown option for schedule list: --target-session (used by: schedule create, schedule update)'],
+    [['schedule', 'update', '--dir', '/repo', '--task', 't', '--prompt'], 'Missing value for --prompt.'],
+  ])('refuses %j with JSON only, a non-zero exit and no request', async (argv, message) => {
+    await withControlServer(async (port, requests, dir) => {
+      const result = await runCli([...argv, '--json', '--port', String(port)], dir);
+      expect(result.code).not.toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ status: 'error', error: { message } });
+      expect(result.stderr).toBe('');
+      expect(requests).toEqual([]);
+    });
+  });
+
+  it.each([
+    [['--json'], (result) => expect(JSON.parse(result.stdout)).toEqual({ status: 'error', error: { message: 'Scheduled target not found' } })],
+    [[], (result) => expect(result.stderr).toContain('Error: Scheduled target not found')],
+  ])('reports a refused update with %j as its mode requires', async (modeFlags, check) => {
+    await withControlServer(async (port, requests, dir) => {
+      const result = await runCli(['schedule', 'update', '--dir', '/repo', '--task', 't', '--target-session', 'ses_gone', ...modeFlags, '--port', String(port)], dir);
+      expect(result.code).toBe(EXIT_CODE.USAGE_ERROR);
+      expect(requests).toEqual(['/api/openchamber/control']);
+      check(result);
+    });
   });
 });

@@ -3,22 +3,26 @@ import { cn } from '@/lib/utils';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
+import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { holdLayoutAnimation, LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
+import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
+import { useSidebarSpring } from '@/hooks/useSidebarSpring';
+import type { SidebarPeek } from './useSidebarPeek';
 
 const SIDEBAR_CONTENT_WIDTH = 280;
-const SIDEBAR_MIN_WIDTH = 280;
+const SIDEBAR_MIN_WIDTH = 264;
 const SIDEBAR_MAX_WIDTH = 500;
 
 interface SidebarProps {
     isOpen: boolean;
     isMobile: boolean;
     children: React.ReactNode;
-    className?: string;
-    /** Fixed strip rendered above the scrollable content (e.g. toggle + project actions). */
     topBar?: React.ReactNode;
+    peek?: SidebarPeek;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, className, topBar }) => {
-    const { t } = useI18n();
+export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, topBar, peek }) => {
+    const { t, direction } = useI18n();
     const sidebarWidth = useUIStore((state) => state.sidebarWidth);
     const setSidebarWidth = useUIStore((state) => state.setSidebarWidth);
     const [isResizing, setIsResizing] = React.useState(false);
@@ -26,10 +30,29 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
     const startWidthRef = React.useRef(sidebarWidth || SIDEBAR_CONTENT_WIDTH);
     const resizingWidthRef = React.useRef<number | null>(null);
     const activeResizePointerIDRef = React.useRef<number | null>(null);
-    const sidebarRef = React.useRef<HTMLElement | null>(null);
+    const releaseResizeHoldRef = React.useRef<(() => void) | null>(null);
+    const sidebarRef = React.useRef<HTMLDivElement | null>(null);
+    const asideRef = React.useRef<HTMLElement | null>(null);
+    const titlebarOverlayRef = React.useRef<HTMLElement | null>(null);
+    const peekOverlayRef = peek?.overlayRef;
+    const setAsideRef = React.useCallback((element: HTMLElement | null) => {
+        asideRef.current = element;
+        if (peekOverlayRef) peekOverlayRef.current = element;
+    }, [peekOverlayRef]);
 
     const clampSidebarWidth = React.useCallback((value: number) => {
         return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, value));
+    }, []);
+
+    const getTitlebarOverlay = React.useCallback(() => {
+        const cached = titlebarOverlayRef.current;
+        if (cached?.isConnected) {
+            return cached;
+        }
+
+        const overlay = document.querySelector<HTMLElement>('[data-titlebar-left-controls]');
+        titlebarOverlayRef.current = overlay;
+        return overlay;
     }, []);
 
     const applyLiveWidth = React.useCallback((nextWidth: number) => {
@@ -42,7 +65,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
         sidebar.style.minWidth = `${nextWidth}px`;
         sidebar.style.maxWidth = `${nextWidth}px`;
         sidebar.style.setProperty('--oc-left-sidebar-width', `${nextWidth}px`);
-    }, []);
+        const overlay = getTitlebarOverlay();
+        if (overlay) {
+            overlay.style.setProperty('--oc-left-sidebar-width', `${nextWidth}px`);
+        }
+    }, [getTitlebarOverlay]);
 
     React.useEffect(() => {
         if (isMobile && isResizing) {
@@ -54,18 +81,59 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
         if (!isResizing) {
             resizingWidthRef.current = null;
             activeResizePointerIDRef.current = null;
+            releaseResizeHoldRef.current?.();
+            releaseResizeHoldRef.current = null;
         }
     }, [isResizing]);
 
-    if (isMobile) {
-        return null;
-    }
+    React.useEffect(() => {
+        if (!isOpen && isResizing) setIsResizing(false);
+    }, [isOpen, isResizing]);
+
+    React.useEffect(() => () => {
+        releaseResizeHoldRef.current?.();
+        releaseResizeHoldRef.current = null;
+    }, []);
 
     const openWidth = Math.min(
         SIDEBAR_MAX_WIDTH,
         Math.max(SIDEBAR_MIN_WIDTH, sidebarWidth || SIDEBAR_CONTENT_WIDTH)
     );
     const appliedWidth = isOpen ? openWidth : 0;
+    const currentWidth = isResizing ? (resizingWidthRef.current ?? appliedWidth) : appliedWidth;
+    const publishedWidth = isResizing ? currentWidth : openWidth;
+
+    React.useEffect(() => {
+        document.documentElement.style.setProperty('--oc-left-sidebar-width', `${publishedWidth}px`);
+        const overlay = titlebarOverlayRef.current;
+        if (!isResizing && overlay) {
+            overlay.style.removeProperty('--oc-left-sidebar-width');
+        }
+    }, [publishedWidth, isResizing]);
+
+    const [contentSkipped, setContentSkipped] = React.useState(!isOpen);
+    if (isOpen && contentSkipped) {
+        setContentSkipped(false);
+    }
+    const layoutAnimationMs = useLayoutAnimationMs();
+    const peekState = !isOpen && peek ? peek.state : false;
+    const peeking = peekState !== false;
+    const markContentSkipped = React.useCallback(() => setContentSkipped(true), []);
+    const sidebarSpring = useSidebarSpring({
+        sidebarRef,
+        asideRef,
+        isOpen,
+        isMobile,
+        isResizing,
+        peeking,
+        openWidth,
+        layoutAnimationMs,
+        onSettledClosed: markContentSkipped,
+    });
+
+    if (isMobile) {
+        return null;
+    }
 
     const handlePointerDown = (event: React.PointerEvent) => {
         if (!isOpen) {
@@ -78,12 +146,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
             // ignore
         }
 
+        sidebarSpring.snapForDragStart(appliedWidth);
         activeResizePointerIDRef.current = event.pointerId;
         setIsResizing(true);
         startXRef.current = event.clientX;
         startWidthRef.current = appliedWidth;
         resizingWidthRef.current = appliedWidth;
         applyLiveWidth(appliedWidth);
+        releaseResizeHoldRef.current?.();
+        releaseResizeHoldRef.current = holdLayoutAnimation();
         event.preventDefault();
     };
 
@@ -92,7 +163,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
             return;
         }
 
-        const delta = event.clientX - startXRef.current;
+        const delta = (event.clientX - startXRef.current) * (direction === 'rtl' ? -1 : 1);
         const nextWidth = clampSidebarWidth(startWidthRef.current + delta);
         if (resizingWidthRef.current === nextWidth) {
             return;
@@ -118,66 +189,77 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, cl
         resizingWidthRef.current = null;
         setIsResizing(false);
         setSidebarWidth(finalWidth);
+        releaseResizeHoldRef.current?.();
+        releaseResizeHoldRef.current = null;
     };
 
-    const currentWidth = isResizing ? (resizingWidthRef.current ?? appliedWidth) : appliedWidth;
+    const peekAnimation = peeking && peek && peek.animationMs > 0
+        ? `${peekState === 'in' ? 'oc-sidebar-peek-in' : 'oc-sidebar-peek-out'} ${peek.animationMs}ms ${LAYOUT_ANIMATION_EASING} forwards`
+        : undefined;
+    const isClosing = !isOpen && !contentSkipped && !peeking;
 
     return (
-        <aside
+        <>
+        <div
             ref={sidebarRef}
+            data-left-sidebar=""
+            data-theme-part="sidebar"
             className={cn(
-                'relative flex h-full overflow-hidden border-r border-border will-change-[width] motion-reduce:transition-none',
-                'bg-sidebar',
-                !isOpen && 'border-r-0',
-                className,
+                'relative flex h-full bg-sidebar',
+                !peeking && 'overflow-hidden',
             )}
             style={{
-                width: `${currentWidth}px`,
-                minWidth: `${currentWidth}px`,
-                maxWidth: `${currentWidth}px`,
-                ['--oc-left-sidebar-width' as string]: `${isResizing ? currentWidth : openWidth}px`,
-                overflowX: 'clip',
-                transitionProperty: isResizing ? 'none' : 'width, min-width, max-width',
-                transitionDuration: '200ms',
-                transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                ['--oc-left-sidebar-width' as string]: `${publishedWidth}px`,
+                overflowX: peeking ? undefined : 'clip',
             }}
-            aria-hidden={!isOpen || appliedWidth === 0}
         >
-            {isOpen && (
-                <div
-                    className="pointer-events-none absolute inset-0 z-30 shadow-[inset_-2px_0_10px_-2px_rgb(0_0_0_/_0.06)]"
-                    aria-hidden="true"
-                />
-            )}
-            {isOpen && (
-                <div
-                    className={cn(
-                        'absolute right-0 top-0 z-20 h-full w-[3px] cursor-col-resize hover:bg-[var(--interactive-border)]/80 transition-colors',
-                        isResizing && 'bg-[var(--interactive-border)]'
-                    )}
-                    onPointerDown={handlePointerDown}
-                    onPointerMove={handlePointerMove}
-                    onPointerUp={handlePointerEnd}
-                    onPointerCancel={handlePointerEnd}
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label={t('sidebar.resize.leftPanelAria')}
-                />
-            )}
+            <aside
+                ref={setAsideRef}
+                data-sidebar-peek={peeking ? peekState : undefined}
+                className={cn(
+                    'flex h-full shrink-0 flex-col',
+                    peeking
+                        ? 'absolute inset-s-0 top-0 z-[25] bg-sidebar shadow-xl'
+                        : 'relative z-10',
+                    isResizing && 'pointer-events-none',
+                    contentSkipped && !peeking && 'pointer-events-none select-none'
+                )}
+                style={{
+                    width: 'var(--oc-left-sidebar-width)',
+                    overflowX: 'hidden',
+                    contentVisibility: contentSkipped && !peeking ? 'hidden' : undefined,
+                    animation: peekAnimation,
+                    // SAFETY: a CSS custom property, which `CSSProperties` has no key for.
+                    ['--oc-peek-offset' as string]: direction === 'rtl' ? '100%' : '-100%',
+                }}
+                inert={(contentSkipped && !peeking) || undefined}
+                onPointerEnter={peeking ? peek?.overlayHandlers.onPointerEnter : undefined}
+                onPointerLeave={peeking ? peek?.overlayHandlers.onPointerLeave : undefined}
+                onAnimationEnd={peeking ? peek?.overlayHandlers.onAnimationEnd : undefined}
+            >
+                {isClosing ? <div className="absolute inset-0 z-50" aria-hidden="true" /> : null}
+                {topBar}
+                <ScrollableOverlay outerClassName="overlay-scrollbar-wrapper--no-gutter flex-1 min-h-0" disableHorizontal>
+                    <ErrorBoundary>{children}</ErrorBoundary>
+                </ScrollableOverlay>
+            </aside>
+        </div>
+        {isOpen && (
             <div
                 className={cn(
-                    'relative z-10 flex h-full shrink-0 flex-col transition-opacity duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                    isResizing && 'pointer-events-none',
-                    !isOpen && 'pointer-events-none select-none opacity-0'
+                    'oc-sidebar-resize relative z-20 shrink-0 cursor-col-resize touch-none after:absolute after:inset-y-0 after:inset-s-0 after:w-[3px] after:rounded-full after:transition-colors hover:after:bg-[var(--interactive-border)]/80',
+                    isResizing && 'after:bg-[var(--interactive-border)]'
                 )}
-                style={{ width: 'var(--oc-left-sidebar-width)', overflowX: 'hidden' }}
-                aria-hidden={!isOpen}
-            >
-                {topBar}
-                <div className="min-h-0 flex-1 overflow-y-auto">
-                    <ErrorBoundary>{children}</ErrorBoundary>
-                </div>
-            </div>
-        </aside>
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerEnd}
+                onPointerCancel={handlePointerEnd}
+                onLostPointerCapture={handlePointerEnd}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t('sidebar.resize.leftPanelAria')}
+            />
+        )}
+        </>
     );
 };

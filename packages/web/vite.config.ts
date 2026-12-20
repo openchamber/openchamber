@@ -1,10 +1,16 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { VitePWA } from 'vite-plugin-pwa';
-import { themeStoragePlugin } from '../../vite-theme-plugin';
+import { cacheReactBabel } from './vite-react-babel-cache';
+import { SHARE_DOCUMENT_FILE, shareDocumentPlugin } from './vite-share-document';
+import { localeSlicesPlugins } from './vite-locale-slices';
+import { oneByteChunksPlugin } from './vite-one-byte-chunks';
+import { preloadAppGraph } from './vite-preload-app-graph';
+import { PRODUCTION_ACCOUNT_API_URL, resolveAccountApiUrl, resolveAccountRelayUrl } from './server/lib/openchamber-account/endpoint';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const packageJson = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'));
@@ -12,6 +18,18 @@ const pwaDevEnabled = process.env.OPENCHAMBER_DISABLE_PWA_DEV !== '1';
 const reactScanToggle = (process.env.VITE_ENABLE_REACT_SCAN ?? '').toLowerCase();
 const enableReactScan = reactScanToggle === '1' || reactScanToggle === 'true' || reactScanToggle === 'on' || reactScanToggle === 'yes';
 const themeDirectory = path.resolve(__dirname, '../ui/src/lib/theme/themes');
+const accountApiUrl = resolveAccountApiUrl(process.env);
+const accountRelayUrl = accountApiUrl && resolveAccountRelayUrl(accountApiUrl, process.env);
+
+const reactBabel = { plugins: ['babel-plugin-react-compiler'] };
+
+const aliases = [
+  { find: '@openchamber/sdk/schemas', replacement: path.resolve(__dirname, '../sdk/src/schemas.ts') },
+  { find: '@openchamber/sdk', replacement: path.resolve(__dirname, '../sdk/src/index.ts') },
+  { find: '@openchamber/ui', replacement: path.resolve(__dirname, '../ui/src') },
+  { find: '@web', replacement: path.resolve(__dirname, './src') },
+  { find: '@', replacement: path.resolve(__dirname, '../ui/src') },
+];
 
 const themeJsonHmrPlugin = () => ({
   name: 'openchamber-theme-json-hmr',
@@ -26,12 +44,8 @@ const themeJsonHmrPlugin = () => ({
         event: 'openchamber:theme-updated',
         data: JSON.parse(readFileSync(file, 'utf-8')),
       });
-      // Theme JSON is applied by the runtime event listener. Returning no
-      // modules prevents Vite's otherwise unavoidable page-reload fallback.
       return [];
     } catch {
-      // Leave the previous valid theme active while an editor writes invalid
-      // or incomplete JSON; the next valid save will replace it.
       return [];
     }
   },
@@ -39,11 +53,12 @@ const themeJsonHmrPlugin = () => ({
 
 export default defineConfig({
   root: path.resolve(__dirname, '.'),
+  cacheDir: process.env.OPENCHAMBER_VITE_CACHE_DIR || undefined,
   plugins: [
-    react({
-      babel: {
-        plugins: ['babel-plugin-react-compiler'],
-      },
+    ...cacheReactBabel(react({ babel: reactBabel }), {
+      directory: path.join(os.homedir(), '.cache', 'openchamber', 'react-babel'),
+      root: realpathSync(path.resolve(__dirname, '../..')),
+      setup: reactBabel,
     }),
     {
       name: 'inject-react-scan-script',
@@ -63,8 +78,22 @@ export default defineConfig({
         ];
       },
     },
-    themeStoragePlugin(),
     themeJsonHmrPlugin(),
+    ...localeSlicesPlugins(),
+    oneByteChunksPlugin(),
+    preloadAppGraph({
+      appModules: [
+        path.resolve(__dirname, '../ui/src/main.tsx'),
+        path.resolve(__dirname, '../ui/src/components/chat/MarkdownRendererImpl.tsx'),
+      ],
+      document: 'index.html',
+      protocols: ['openchamber-ui:'],
+    }),
+    shareDocumentPlugin({
+      uiSource: path.resolve(__dirname, '../ui/src'),
+      aliases,
+      react: () => react({ babel: reactBabel }),
+    }),
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',
@@ -73,10 +102,9 @@ export default defineConfig({
       injectRegister: false,
       manifest: false,
       injectManifest: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf,otf,eot}'],
-        // iOS Safari/PWA is much more reliable with a classic (non-module) SW bundle.
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf,otf,eot,wasm}'],
+        globIgnores: [SHARE_DOCUMENT_FILE],
         rollupFormat: 'iife',
-        // We already keep a custom manifest in index.html
         injectionPoint: undefined,
       },
       devOptions: {
@@ -86,12 +114,7 @@ export default defineConfig({
     }),
   ],
   resolve: {
-    alias: [
-      { find: '@opencode-ai/sdk/v2', replacement: path.resolve(__dirname, '../../node_modules/@opencode-ai/sdk/dist/v2/client.js') },
-      { find: '@openchamber/ui', replacement: path.resolve(__dirname, '../ui/src') },
-      { find: '@web', replacement: path.resolve(__dirname, './src') },
-      { find: '@', replacement: path.resolve(__dirname, '../ui/src') },
-    ],
+    alias: aliases,
   },
   worker: {
     format: 'es',
@@ -100,9 +123,12 @@ export default defineConfig({
     'process.env': {},
     global: 'globalThis',
     __APP_VERSION__: JSON.stringify(packageJson.version),
+    'import.meta.env.OPENCHAMBER_ACCOUNT_API_URL': JSON.stringify(accountApiUrl ?? ''),
+    'import.meta.env.OPENCHAMBER_ACCOUNT_RELAY_URL': JSON.stringify(accountRelayUrl ?? ''),
+    'import.meta.env.OPENCHAMBER_ACCOUNT_PRODUCTION_API_URL': JSON.stringify(PRODUCTION_ACCOUNT_API_URL),
   },
   optimizeDeps: {
-    include: ['@opencode-ai/sdk/v2'],
+    include: ['@opencode/client'],
   },
   server: {
     port: 5173,
@@ -112,6 +138,10 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/health': {
+        target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
+        changeOrigin: true,
+      },
+      '/linear': {
         target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
         changeOrigin: true,
       },
@@ -135,21 +165,12 @@ export default defineConfig({
       external: ['node:child_process', 'node:fs', 'node:path', 'node:url'],
       output: {
         manualChunks(id) {
-          // Pin Vite's tiny runtime helpers to their own stable chunk. Otherwise
-          // Rollup co-locates the `__vitePreload` helper into an arbitrary vendor
-          // chunk (e.g. `shiki`), and since every dynamic import pulls the helper,
-          // that whole vendor (here Shiki core + the 629KB oniguruma engine) gets
-          // dragged into the eager bootstrap graph.
           if (id.includes('vite/preload-helper') || id.includes('vite/modulepreload-polyfill')) {
             return 'vendor-vite-runtime';
           }
           if (!id.includes('node_modules')) return undefined;
+          if (id.endsWith('.css')) return undefined;
 
-          // Resolve the real package from the LAST `node_modules/` segment.
-          // bun's isolated install nests packages as
-          // `node_modules/.bun/<pkg>@<ver>/node_modules/<pkg>/...`, so the first
-          // `node_modules/` segment is `.bun` — using it collapses every dependency
-          // (incl. lazy-only ones) into a single giant eager `vendor-.bun` chunk.
           const lastNodeModules = id.lastIndexOf('node_modules/');
           const match = id.slice(lastNodeModules + 'node_modules/'.length);
           if (!match) return undefined;
@@ -157,12 +178,6 @@ export default defineConfig({
           const segments = match.split('/');
           const packageName = match.startsWith('@') ? `${segments[0]}/${segments[1]}` : segments[0];
 
-          // Shiki grammars/themes and CodeMirror legacy modes are dynamically
-          // imported one at a time by their registries. Forcing them into a
-          // single vendor chunk makes the first language request download every
-          // grammar (7.4 MB raw for @shikijs/langs). Let Rollup split them per
-          // dynamically imported module so only used languages are fetched —
-          // the worker build already behaves this way.
           if (
             packageName === '@shikijs/langs' ||
             packageName === '@shikijs/themes' ||
@@ -171,18 +186,14 @@ export default defineConfig({
             return undefined;
           }
 
-          // Split @pierre/diffs by usage as well: the eager tool renderer needs
-          // only its pure patch parser, while the Shiki-importing render stack
-          // must stay loadable on demand. One merged vendor chunk would make
-          // the parser import download the whole stack eagerly.
-          if (packageName === '@pierre/diffs') {
+          if (packageName === '@pierre/diffs' || packageName === '@pierre/highlights') {
             return undefined;
           }
 
           if (packageName === 'react' || packageName === 'react-dom') return 'vendor-react';
           if (packageName === 'zustand' || packageName === 'zustand/middleware') return 'vendor-zustand';
 
-          if (packageName === '@opencode-ai/sdk') return 'vendor-opencode-sdk';
+          if (packageName === '@opencode/client') return 'vendor-opencode-client';
           if (packageName.includes('remark') || packageName.includes('rehype') || packageName === 'react-markdown') return 'vendor-markdown';
           if (packageName === '@base-ui/react' || packageName.startsWith('@base-ui')) return 'vendor-base-ui';
 

@@ -1,43 +1,49 @@
 import React from 'react';
+import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import { cn } from '@/lib/utils';
 import type { SessionNode } from '../types';
 import { useI18n } from '@/lib/i18n';
+import { Icon } from '@/components/icon/Icon';
 import { useCollapsedSessionActivityState, type CollapsedActivityState } from './collapsedActivityState';
+import { RowMarkTooltip } from './RowMarkTooltip';
 
 export function CollapsedActivityIndicator({
   state,
-  activeLabel,
-  unreadLabel,
   className,
 }: {
   state: Exclude<CollapsedActivityState, null>;
-  activeLabel: string;
-  unreadLabel: string;
   className?: string;
 }): React.ReactNode {
-  const label = state === 'active' ? activeLabel : unreadLabel;
-  // Aggregate rows carry the dot only; the elapsed counter is per session and
-  // has no meaning for a collapsed group that may hold several running turns.
+  const { t } = useI18n();
+  if (state === 'permission' || state === 'form') {
+    const label = state === 'permission'
+      ? t('sessions.sidebar.session.status.permissionRequired')
+      : t('sessions.sidebar.session.status.questionPending');
+    return (
+      <RowMarkTooltip label={label}>
+        <span
+          className={cn('inline-flex shrink-0 items-center text-status-warning', className)}
+          aria-label={label}
+        >
+          <Icon name={state === 'permission' ? 'shield' : 'question'} className="h-3 w-3" />
+        </span>
+      </RowMarkTooltip>
+    );
+  }
   return (
-    <span
-      className={cn(
-        'h-1.5 w-1.5 shrink-0 rounded-full',
-        state === 'active' ? 'bg-primary' : 'bg-[var(--status-info)]',
-        className,
-      )}
-      aria-label={label}
-      title={label}
+    <SessionActivityIndicator
+      state={state === 'active' ? 'running' : state === 'failed' ? 'failed' : 'unread'}
+      className={className}
+      tooltip
     />
   );
 }
 
-export const CollapsedSessionActivityIndicator: React.FC<{ nodes: SessionNode[]; includeUnreadSubtasks: boolean }> = ({ nodes, includeUnreadSubtasks }) => {
-  const { t } = useI18n();
-  const resolved = useCollapsedSessionActivityState({ nodes, includeUnreadSubtasks });
+export const CollapsedSessionActivityIndicator: React.FC<{
+  nodes: readonly SessionNode[];
+  blockingSessionIds?: readonly string[];
+}> = ({ nodes, blockingSessionIds }) => {
+  const resolved = useCollapsedSessionActivityState({ nodes, blockingSessionIds });
   if (!resolved) return null;
-  return <CollapsedActivityIndicator
-    state={resolved}
-    activeLabel={t('sessions.sidebar.session.status.active')}
-    unreadLabel={t('sessions.sidebar.session.status.unread')}
-  />;
+  return <CollapsedActivityIndicator state={resolved} />;
 };

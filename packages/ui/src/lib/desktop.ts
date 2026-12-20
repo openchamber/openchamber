@@ -1,20 +1,18 @@
 import { z } from 'zod';
-import type { ProjectEntry, RuntimeAPIs, TerminalShell } from '@/lib/api/types';
+import type { RuntimeAPIs } from '@/lib/api/types';
 import { getInjectedBootOutcome } from '@/lib/desktopBoot';
-import type { DraftStarterRef } from '@/lib/draftStarters';
-import type { MobileKeyboardMode } from '@/lib/mobileKeyboardMode';
-import { getRuntimeApiBaseUrl, getRuntimeKey } from '@/lib/runtime-switch';
+import { getRuntimeBearerTokenSync } from '@/lib/runtime-auth';
+import { getRuntimeApiBaseUrl, getRuntimeKey, isSshForwardedRuntime } from '@/lib/runtime-switch';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
+import { isUpdateChannel, type UpdateChannel } from '@/lib/updateChannel';
+import { getElectronPlatform, getElectronRuntime, isElectronShell } from '@/lib/desktopRuntime';
 
-type ManagedRemoteTunnelPreset = {
-  id: string;
-  name: string;
-  hostname: string;
-};
+export { isElectronShell } from '@/lib/desktopRuntime';
 
 export type UpdateInfo = {
   available: boolean;
+  downloaded?: boolean;
   version?: string;
   currentVersion: string;
   body?: string;
@@ -22,9 +20,11 @@ export type UpdateInfo = {
   releaseUrl?: string;
   downloadUrl?: string;
   nextSuggestedCheckInSec?: number;
-  // Web-specific fields
   packageManager?: string;
   updateCommand?: string;
+  installBlocked?: 'service-manager' | 'manual-install' | 'desktop-host' | 'opencode-version';
+  requiredOpenCodeVersion?: string;
+  openCodeVersion?: string;
 };
 
 export type UpdateProgress = {
@@ -32,271 +32,54 @@ export type UpdateProgress = {
   total?: number;
 };
 
-export type SkillCatalogConfig = {
-  id: string;
-  label: string;
-  source: string;
-  subpath?: string;
-  gitIdentityId?: string;
-};
+export type { SkillCatalogConfig } from '@/lib/settings/parsers';
 
 export type DesktopWindowControlsPosition = 'left' | 'right';
 export type DesktopWindowControlsSide = 'left' | 'right';
 export type DesktopWindowControlAction = 'close' | 'minimize' | 'maximize';
-// No fixed-width constant: control width depends on the style (classic vs traffic-lights).
 export type DesktopWindowControlsStyle = 'classic' | 'traffic-lights';
 
-export type DesktopSettings = {
-  themeId?: string;
-  useSystemTheme?: boolean;
-  themeVariant?: 'light' | 'dark';
-  lightThemeId?: string;
-  darkThemeId?: string;
-  splashBgLight?: string;
-  splashFgLight?: string;
-  splashBgDark?: string;
-  splashFgDark?: string;
-  lastDirectory?: string;
-  homeDirectory?: string;
-  // Optional absolute path to `opencode` binary.
-  opencodeBinary?: string;
-  desktopLanAccessEnabled?: boolean;
-  desktopKeepAwakeEnabled?: boolean;
-  desktopMinimizeToTrayEnabled?: boolean;
-  desktopMacMenuBarEnabled?: boolean;
-  desktopUiPassword?: string;
-  projects?: ProjectEntry[];
-  activeProjectId?: string;
-  sidebarProjectDisplayMode?: 'all' | 'single';
-  sidebarSessionGroupingMode?: 'by-worktree' | 'flat';
-  sidebarProjectSortOrder?: 'manual' | 'a-z' | 'z-a' | 'date-added' | 'recent';
-  sidebarShowRecentSection?: boolean;
-  securityScopedBookmarks?: string[];
-  pinnedDirectories?: string[];
-  showReasoningTraces?: boolean;
-  /** Whether the in-chat work-status panel may render. */
-  workStatusPanelEnabled?: boolean;
-  /** Work-status panel sections the user switched off. */
-  workStatusHiddenSections?: string[];
-  collapsibleThinkingBlocks?: boolean;
-  showDeletionDialog?: boolean;
-  nativeNotificationsEnabled?: boolean;
-  notificationSoundEnabled?: boolean;
-  notificationInboxEnabled?: boolean;
-  notificationMode?: 'always' | 'hidden-only';
-  notifyOnSubtasks?: boolean;
+export type { DesktopSettings } from '@/lib/settings/registry';
 
-  // Event toggles (which events trigger notifications)
-  notifyOnCompletion?: boolean;
-  notifyOnError?: boolean;
-  notifyOnQuestion?: boolean;
-  notificationInboxFilter?: {
-    sessionFinished: boolean;
-    sessionError: boolean;
-    sessionSubtask: boolean;
-    permissionQuestion: boolean;
-    appErrorWarning: boolean;
-    info: boolean;
-    success: boolean;
-  };
-
-  // Per-event notification templates
-  notificationTemplates?: {
-    completion: { title: string; message: string };
-    error: { title: string; message: string };
-    question: { title: string; message: string };
-    subtask: { title: string; message: string };
-  };
-
-  // Summarization settings
-  summarizeLastMessage?: boolean;
-  summaryThreshold?: number;
-  summaryLength?: number;
-  maxLastMessageLength?: number;
-
-  usageDisplayMode?: 'usage' | 'remaining';
-  usageDropdownProviders?: string[];
-  usageSelectedModels?: Record<string, string[]>;  // Map of providerId -> selected model names
-  usageCollapsedFamilies?: Record<string, string[]>;  // Map of providerId -> collapsed family IDs (UsagePage)
-  usageExpandedFamilies?: Record<string, string[]>;  // Map of providerId -> EXPANDED family IDs (header dropdown - inverted)
-  usageModelGroups?: Record<string, {
-    customGroups?: Array<{id: string; label: string; models: string[]; order: number}>;
-    modelAssignments?: Record<string, string>;  // modelName -> groupId
-    renamedGroups?: Record<string, string>;  // groupId -> custom label
-  }>;  // Per-provider custom model groups configuration
-  autoDeleteEnabled?: boolean;
-  autoSaveEnabled?: boolean;
-  autoDeleteAfterDays?: number;
-  sessionRetentionAction?: 'archive' | 'delete';
-  tunnelProvider?: string;
-  tunnelMode?: 'quick' | 'managed-remote' | 'managed-local';
-  tunnelBootstrapTtlMs?: number | null;
-  tunnelSessionTtlMs?: number;
-  managedLocalTunnelConfigPath?: string | null;
-  managedRemoteTunnelHostname?: string;
-  managedRemoteTunnelToken?: string | null;
-  hasManagedRemoteTunnelToken?: boolean;
-  managedRemoteTunnelPresets?: ManagedRemoteTunnelPreset[];
-  managedRemoteTunnelSelectedPresetId?: string;
-  managedRemoteTunnelPresetTokens?: Record<string, string>;
-  defaultModel?: string; // format: "provider/model"
-  defaultVariant?: string;
-  defaultAgent?: string;
-  smallModelUseDefault?: boolean;
-  streamingAutoFollowEnabled?: boolean;
-  sessionRecapEnabled?: boolean;
-  sessionSuggestionEnabled?: boolean;
-  sessionGoalEnabled?: boolean;
-  sessionGoalDefaultBudgetEnabled?: boolean;
-  sessionGoalDefaultBudget?: number;
-  smallModelOverride?: string; // format: "provider/model"
-  // The walkthrough needs structured output and a roomy context, which the
-  // small model is often deliberately not chosen for. Unset means "use the
-  // small model"; a value replaces it for this feature only.
-  walkthroughModelOverride?: string; // format: "provider/model"
-  defaultGitIdentityId?: string; // ''/undefined = unset, 'global' or profile id
-  openInAppId?: string;
-  autoCreateWorktree?: boolean;
-  followUpBehavior?: 'steer' | 'queue';
-  queueModeEnabled?: boolean;
-  gitmojiEnabled?: boolean;
-  defaultFileViewerPreview?: boolean;
-  zenModel?: string;
-  gitProviderId?: string;
-  gitModelId?: string;
-  pwaAppName?: string;
-  pwaOrientation?: 'system' | 'portrait' | 'landscape';
-  mobileKeyboardMode?: MobileKeyboardMode;
-  desktopWindowControlsPosition?: DesktopWindowControlsPosition;
-  desktopWindowControlsStyle?: DesktopWindowControlsStyle;
-  inputSpellcheckEnabled?: boolean;
-  showOpenCodeUpdateNotifications?: boolean;
-  agentControlToolEnabled?: boolean;
-  agentWebToolEnabled?: boolean;
-  agentMemoryToolEnabled?: boolean;
-  agentMemoryFeatureAvailable?: boolean;
-  optimizeSystemPrompt?: boolean;
-  openCodeUpdateToastDismissedVersion?: string;
-  showToolFileIcons?: boolean;
-  codeBlockLineWrap?: boolean;
-  showTurnChangedFiles?: boolean;
-  showExpandedBashTools?: boolean;
-  showExpandedEditTools?: boolean;
-  timeFormatPreference?: 'auto' | '12h' | '24h';
-  weekStartPreference?: 'auto' | 'sunday' | 'monday';
-  chatRenderMode?: 'sorted' | 'live';
-  messageStreamTransport?: 'auto' | 'ws' | 'sse';
-  activityRenderMode?: 'collapsed' | 'summary';
-  mermaidRenderingMode?: 'svg' | 'ascii';
-  userMessageRenderingMode?: 'markdown' | 'plain';
-  collapsibleUserMessages?: boolean;
-  stickyUserHeader?: boolean;
-  promptNavigatorEnabled?: boolean;
-  wideChatLayoutEnabled?: boolean;
-  showSplitAssistantMessageActions?: boolean;
-  fontSize?: number;
-  terminalFontSize?: number;
-  terminalShell?: TerminalShell;
-  terminalLoginShells?: TerminalShell[];
-  editorFontSize?: number;
-  uiFont?: string;
-  monoFont?: string;
-  padding?: number;
-  cornerRadius?: number;
-  inputBarOffset?: number;
-  shortcutOverrides?: Record<string, string>;
-
-  favoriteModels?: Array<{ providerID: string; modelID: string }>;
-  hiddenModels?: Array<{ providerID: string; modelID: string }>;
-  collapsedModelProviders?: string[];
-  recentModels?: Array<{ providerID: string; modelID: string }>;
-  recentAgents?: string[];
-  recentEfforts?: Record<string, string[]>;
-  diffLayoutPreference?: 'dynamic' | 'inline' | 'side-by-side';
-  gitChangesViewMode?: 'flat' | 'tree';
-  directoryShowHidden?: boolean;
-  filesViewShowGitignored?: boolean;
-
-  // Message limit — controls fetch, trim, and Load More chunk size (default: 200)
-  messageLimit?: number;
-
-  // User-added skills catalogs (persisted to ~/.config/openchamber/settings.json)
-  skillCatalogs?: SkillCatalogConfig[];
-  // Opt-in to send anonymous usage reports for update checks (default: true)
-  reportUsage?: boolean;
-
-  // Global behavior prompt — synced to ~/.config/opencode/AGENTS.md
-  globalBehaviorPrompt?: string;
-  responseStyleEnabled?: boolean;
-  responseStylePreset?: 'concise' | 'detailed' | 'mentor' | 'pushback' | 'noFiller' | 'matchEnergy' | 'warmPeer' | 'custom';
-  responseStyleCustomInstructions?: string;
-  dictationEnabled?: boolean;
-  sttProvider?: 'local' | 'openai-compatible';
-  sttServerUrl?: string;
-  sttModel?: string;
-  sttLocalModel?: string;
-  sttLanguage?: string;
-  // Global draft welcome starters (pinned commands/skills), persisted to settings.json
-  draftStarters?: DraftStarterRef[];
-  draftStartersVisible?: boolean;
-  // One-time migration marker: Craft a Goal was offered in the starter row.
-  draftStartersCraftGoalAdded?: boolean;
-  draftStartersScheduleTaskAdded?: boolean;
+type DesktopClipboardBridge = {
+  readSelection?: () => Promise<string>;
+  writeSelection?: (text: string) => Promise<boolean>;
 };
 
 type DesktopBridgeGlobal = {
+  pickThemeFile?: () => Promise<unknown>;
+  clipboard?: DesktopClipboardBridge;
   invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
   openDialog?: (options: Record<string, unknown>) => Promise<unknown>;
   grantFileAccess?: (path: string) => Promise<unknown>;
   openExternal?: (url: string) => Promise<unknown>;
+  pathForFile?: (file: File) => string;
   listen?: (
     event: string,
     handler: (evt: { payload?: unknown }) => void,
   ) => Promise<() => void>;
 };
 
-type ElectronRuntimeGlobal = {
-  runtime?: string;
-  arch?: string;
-  trayEnabled?: boolean;
-};
-
-const getElectronRuntime = (): ElectronRuntimeGlobal | null => {
-  if (typeof window === 'undefined') return null;
-  return (window as unknown as { __OPENCHAMBER_ELECTRON__?: ElectronRuntimeGlobal }).__OPENCHAMBER_ELECTRON__ ?? null;
-};
-
-const getDesktopBridge = (): DesktopBridgeGlobal | null => {
+export const getDesktopBridge = (): DesktopBridgeGlobal | null => {
   if (typeof window === 'undefined') return null;
   return (window as unknown as { __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal }).__OPENCHAMBER_DESKTOP__ ?? null;
 };
 
-export const isElectronShell = (): boolean => getElectronRuntime()?.runtime === 'electron';
-
-const getElectronPlatform = (): string | null => {
-  if (typeof window === 'undefined') return null;
-  const platform = (window as unknown as { __OPENCHAMBER_PLATFORM__?: string }).__OPENCHAMBER_PLATFORM__;
-  return typeof platform === 'string' ? platform : null;
-};
-
-/** Default side for in-app window controls (Windows-style, right). */
 export const DEFAULT_DESKTOP_WINDOW_CONTROLS_POSITION: DesktopWindowControlsPosition = 'right';
 
-/** Windows and Linux use frameless windows with in-app minimize/maximize/close controls. */
 export const usesFramelessElectronChrome = (): boolean => {
   if (!isElectronShell()) return false;
   const platform = getElectronPlatform();
-  return platform === 'win32' || platform === 'linux';
+  if (platform === 'linux') return getElectronRuntime()?.nativeFrame !== true;
+  return platform === 'win32';
 };
 
-/** Normalize a stored preference; legacy `auto` maps to the right-side default. */
 export const normalizeDesktopWindowControlsPosition = (
   value: unknown,
 ): DesktopWindowControlsPosition | undefined => {
   if (value === 'left' || value === 'right') {
     return value;
   }
-  // Legacy "auto" never read OS chrome config; treat it as the right default.
   if (value === 'auto') {
     return DEFAULT_DESKTOP_WINDOW_CONTROLS_POSITION;
   }
@@ -309,10 +92,6 @@ export const resolveDesktopWindowControlsSide = (
   return preference === 'left' ? 'left' : DEFAULT_DESKTOP_WINDOW_CONTROLS_POSITION;
 };
 
-/**
- * Left matches macOS traffic-light order (close, minimize, maximize).
- * Right keeps Windows order (minimize, maximize, close).
- */
 export const getDesktopWindowControlsOrder = (
   side: DesktopWindowControlsSide,
 ): DesktopWindowControlAction[] => {
@@ -327,10 +106,53 @@ export const hasDesktopInvoke = (): boolean => {
 
 export const canUseElectronDesktopIPC = (): boolean => isElectronShell() && hasDesktopInvoke();
 
+export const createDesktopClipboardAPI = (): RuntimeAPIs['clipboard'] => {
+  const bridge = getDesktopBridge()?.clipboard;
+  if (!bridge?.readSelection || !bridge.writeSelection) return undefined;
+  const { readSelection, writeSelection } = bridge;
+  return {
+    selection: {
+      readText: async () => z.string().parse(await readSelection()),
+      writeText: async (text) => {
+        z.literal(true).parse(await writeSelection(text));
+      },
+    },
+  };
+};
+
+export const createDesktopThemeFileAPI = (): RuntimeAPIs['themeFiles'] => {
+  if (!getDesktopBridge()?.pickThemeFile) return undefined;
+  return {
+    async pick() {
+      const pick = getDesktopBridge()?.pickThemeFile;
+      if (!pick) return { status: 'unsupported' };
+      const file = z.object({ name: z.string(), size: z.number().nonnegative(), text: z.string().optional(), bytes: z.instanceof(Uint8Array).optional() }).nullable().parse(await pick());
+      return { status: 'picked', file };
+    },
+  };
+};
+
 export const invokeDesktop = async <T = unknown>(command: string, args?: Record<string, unknown>): Promise<T | null> => {
   const bridge = getDesktopBridge();
   if (typeof bridge?.invoke !== 'function') return null;
   return bridge.invoke(command, args ?? {}) as Promise<T>;
+};
+
+export const getMiniChatRuntimeArgs = (): { apiBaseUrl: string; clientToken: string | null; runtimeKey: string } => ({
+  apiBaseUrl: getRuntimeApiBaseUrl(),
+  clientToken: getRuntimeBearerTokenSync(),
+  runtimeKey: getRuntimeKey(),
+});
+
+export const hasCompatibleManagedDesktopOpenCode = async (): Promise<boolean> => {
+  if (!isDesktopShell() || !isDesktopLocalOriginActive()) return false;
+  const apiBaseUrl = getRuntimeApiBaseUrl();
+  try {
+    const result = z.boolean().safeParse(await invokeDesktop('desktop_managed_opencode_compatible', { apiBaseUrl }));
+    return result.success && result.data && apiBaseUrl === getRuntimeApiBaseUrl();
+  } catch {
+    return false;
+  }
 };
 
 type LaunchAtLoginStatus = {
@@ -338,16 +160,19 @@ type LaunchAtLoginStatus = {
   enabled: boolean;
 };
 
-type KeepAwakeStatus = {
-  supported: boolean;
-  enabled: boolean;
-  active: boolean;
-};
-
 type MinimizeToTrayStatus = {
   supported: boolean;
   enabled: boolean;
 };
+
+export const DESKTOP_KEEP_AWAKE_MODES = ['off', 'working', 'plugged', 'working-or-plugged', 'always'] as const;
+const keepAwakeModeSchema = z.enum(DESKTOP_KEEP_AWAKE_MODES);
+export type DesktopKeepAwakeMode = z.infer<typeof keepAwakeModeSchema>;
+const keepAwakeStatusSchema = z.object({
+  supportsPowerSource: z.boolean(), supported: z.boolean(), mode: keepAwakeModeSchema, active: z.boolean(),
+});
+type KeepAwakeStatus = z.infer<typeof keepAwakeStatusSchema>;
+export const isDesktopKeepAwakeMode = (value: unknown): value is DesktopKeepAwakeMode => keepAwakeModeSchema.safeParse(value).success;
 
 export const getDesktopLaunchAtLogin = async (): Promise<LaunchAtLoginStatus | null> => {
   if (!canUseElectronDesktopIPC() || !isDesktopLocalOriginActive()) {
@@ -379,6 +204,38 @@ export const setDesktopLaunchAtLogin = async (enabled: boolean): Promise<LaunchA
     return result;
   } catch (error) {
     console.warn('Failed to set launch at login status', error);
+    return null;
+  }
+};
+
+type UpdateChannelStatus = { channel?: string };
+
+const parseUpdateChannelStatus = (result: UpdateChannelStatus | null): UpdateChannel | null => (
+  isUpdateChannel(result?.channel) ? result.channel : null
+);
+
+export const getDesktopUpdateChannel = async (): Promise<UpdateChannel | null> => {
+  if (!canUseElectronDesktopIPC() || !isDesktopLocalOriginActive()) {
+    return null;
+  }
+
+  try {
+    return parseUpdateChannelStatus(await invokeDesktop<UpdateChannelStatus>('desktop_get_update_channel'));
+  } catch (error) {
+    console.warn('Failed to get the update channel', error);
+    return null;
+  }
+};
+
+export const setDesktopUpdateChannel = async (channel: UpdateChannel): Promise<UpdateChannel | null> => {
+  if (!canUseElectronDesktopIPC() || !isDesktopLocalOriginActive()) {
+    return null;
+  }
+
+  try {
+    return parseUpdateChannelStatus(await invokeDesktop<UpdateChannelStatus>('desktop_set_update_channel', { channel }));
+  } catch (error) {
+    console.warn('Failed to set the update channel', error);
     return null;
   }
 };
@@ -417,39 +274,115 @@ export const setDesktopMinimizeToTray = async (enabled: boolean): Promise<Minimi
   }
 };
 
-export const getDesktopKeepAwake = async (): Promise<KeepAwakeStatus | null> => {
+type MiniChatGlobalShortcutStatus = {
+  supported: boolean;
+  combo: string | null;
+  active: boolean;
+  error?: 'unsupported-combo';
+};
+
+export const getDesktopMiniChatGlobalShortcut = async (): Promise<MiniChatGlobalShortcutStatus | null> => {
   if (!canUseElectronDesktopIPC() || !isDesktopLocalOriginActive()) {
     return null;
   }
 
   try {
-    const result = await invokeDesktop<KeepAwakeStatus>('desktop_get_keep_awake');
-    if (!result || typeof result.supported !== 'boolean' || typeof result.enabled !== 'boolean' || typeof result.active !== 'boolean') {
+    const result = await invokeDesktop<MiniChatGlobalShortcutStatus>('desktop_get_mini_chat_global_shortcut');
+    if (!result || typeof result.supported !== 'boolean' || (result.combo !== null && typeof result.combo !== 'string') || typeof result.active !== 'boolean') {
       return null;
     }
     return result;
   } catch (error) {
-    console.warn('Failed to get keep awake status', error);
+    console.warn('Failed to get Mini Chat global shortcut status', error);
     return null;
   }
 };
 
-export const setDesktopKeepAwake = async (enabled: boolean): Promise<KeepAwakeStatus | null> => {
+export const setDesktopMiniChatGlobalShortcut = async (combo: string | null): Promise<MiniChatGlobalShortcutStatus | null> => {
   if (!canUseElectronDesktopIPC() || !isDesktopLocalOriginActive()) {
     return null;
   }
 
   try {
-    const result = await invokeDesktop<KeepAwakeStatus>('desktop_set_keep_awake', { enabled });
-    if (!result || typeof result.supported !== 'boolean' || typeof result.enabled !== 'boolean' || typeof result.active !== 'boolean') {
+    const result = await invokeDesktop<MiniChatGlobalShortcutStatus>('desktop_set_mini_chat_global_shortcut', { combo });
+    if (!result || typeof result.supported !== 'boolean' || (result.combo !== null && typeof result.combo !== 'string') || typeof result.active !== 'boolean') {
+      return null;
+    }
+    if (result.error !== undefined && result.error !== 'unsupported-combo') {
       return null;
     }
     return result;
   } catch (error) {
-    console.warn('Failed to set keep awake status', error);
+    console.warn('Failed to set Mini Chat global shortcut', error);
     return null;
   }
 };
+
+const quakeModeStatusSchema = z.object({
+  supported: z.boolean(),
+  enabled: z.boolean(),
+  combo: z.string().nullable(),
+  storedCombo: z.string().nullable(),
+  active: z.boolean(),
+  heightFraction: z.number(),
+  error: z.literal('unsupported-combo').optional(),
+});
+
+export type QuakeModeStatus = z.infer<typeof quakeModeStatusSchema>;
+
+const invokeQuakeMode = async (
+  command: string,
+  args: Record<string, string | number | boolean | null>,
+  failureMessage: string,
+): Promise<QuakeModeStatus | null> => {
+  if (!canUseElectronDesktopIPC() || !isDesktopLocalOriginActive()) {
+    return null;
+  }
+
+  try {
+    const result = quakeModeStatusSchema.safeParse(await invokeDesktop(command, args));
+    return result.success ? result.data : null;
+  } catch (error) {
+    console.warn(failureMessage, error);
+    return null;
+  }
+};
+
+export const getDesktopQuakeMode = (): Promise<QuakeModeStatus | null> =>
+  invokeQuakeMode('desktop_get_quake_mode', {}, 'Failed to get Quake Mode status');
+
+export const setDesktopQuakeModeEnabled = (enabled: boolean): Promise<QuakeModeStatus | null> =>
+  invokeQuakeMode('desktop_set_quake_mode_enabled', { enabled }, 'Failed to set Quake Mode');
+
+export const setDesktopQuakeModeShortcut = (combo: string | null): Promise<QuakeModeStatus | null> =>
+  invokeQuakeMode('desktop_set_quake_mode_shortcut', { combo }, 'Failed to set Quake Mode shortcut');
+
+export const setDesktopQuakeModeHeight = (heightFraction: number): Promise<QuakeModeStatus | null> =>
+  invokeQuakeMode('desktop_set_quake_mode_height', { heightFraction }, 'Failed to set Quake Mode height');
+
+const invokeKeepAwake = async (
+  command: 'desktop_get_keep_awake' | 'desktop_set_keep_awake',
+  args: Record<string, string>,
+  failureMessage: string,
+): Promise<KeepAwakeStatus | null> => {
+  if (!canUseElectronDesktopIPC() || !isDesktopLocalOriginActive()) {
+    return null;
+  }
+
+  try {
+    const result = keepAwakeStatusSchema.safeParse(await invokeDesktop(command, args));
+    return result.success ? result.data : null;
+  } catch (error) {
+    console.warn(failureMessage, error);
+    return null;
+  }
+};
+
+export const getDesktopKeepAwake = (): Promise<KeepAwakeStatus | null> =>
+  invokeKeepAwake('desktop_get_keep_awake', {}, 'Failed to get keep awake status');
+
+export const setDesktopKeepAwake = (mode: DesktopKeepAwakeMode): Promise<KeepAwakeStatus | null> =>
+  invokeKeepAwake('desktop_set_keep_awake', { mode }, 'Failed to set keep awake status');
 
 const normalizeOrigin = (raw: string): string | null => {
   const trimmed = raw.trim();
@@ -550,14 +483,12 @@ export const isDesktopShell = (): boolean => {
   return isElectronShell();
 };
 
-/**
- * Raises the desktop window.
- *
- * Used when work finishes somewhere the app cannot be reached from — an MCP
- * authorization completing in the system browser, for instance. Browsers will
- * not follow a custom-protocol link back without a user gesture, so the app
- * brings itself forward instead of asking the page to do it.
- */
+export const getDesktopWindowVisibility = async (): Promise<boolean | null> => {
+  if (!isDesktopShell()) return null;
+  const parsed = z.object({ visible: z.boolean() }).safeParse(await invokeDesktop('desktop_get_current_window_state'));
+  return parsed.success ? parsed.data.visible : null;
+};
+
 export const focusDesktopWindow = async (): Promise<boolean> => {
   if (!isDesktopShell()) return false;
   try {
@@ -567,9 +498,83 @@ export const focusDesktopWindow = async (): Promise<boolean> => {
   }
 };
 
+export const openSessionInOwningHostWindow = (
+  sessionId: string,
+  runtimeKey: string | null,
+  messageId: string | null = null,
+): boolean => {
+  if (!runtimeKey || runtimeKey === getRuntimeKey()) return false;
+  if (!canUseElectronDesktopIPC()) return false;
+  const args = messageId ? { runtimeKey, sessionId, messageId } : { runtimeKey, sessionId };
+  void invokeDesktop<{ opened: boolean }>('desktop_open_host_session', args)
+    .catch((error) => {
+      console.warn('[desktop] failed to open host session', error);
+    });
+  return true;
+};
+
 export const canRequestNativeDirectoryAccess = (): boolean => (
   isDesktopShell() && hasDesktopInvoke() && isDesktopLocalOriginActive()
 );
+
+const pendingSessionLinksSchema = z.array(z.object({
+  sessionId: z.string().min(1),
+  messageId: z.string().min(1).optional(),
+  runtimeKey: z.string().min(1).optional(),
+  requireKnownSession: z.boolean().optional(),
+}));
+
+type PendingDesktopSessionLink = { sessionId: string; messageId: string | null; runtimeKey: string | null; requireKnownSession: boolean };
+
+
+export const takePendingDesktopSessionLinks = async (): Promise<PendingDesktopSessionLink[]> => {
+  if (!isDesktopShell() || !isDesktopLocalOriginActive()) return [];
+  try {
+    const parsed = pendingSessionLinksSchema.safeParse(await invokeDesktop('desktop_take_pending_session_links'));
+    return parsed.success
+      ? parsed.data.map((link) => ({
+        sessionId: link.sessionId,
+        messageId: link.messageId ?? null,
+        runtimeKey: link.runtimeKey ?? null,
+        requireKnownSession: link.requireKnownSession === true,
+      }))
+      : [];
+  } catch (error) {
+    console.warn('Failed to read pending session links', error);
+    return [];
+  }
+};
+
+const pendingHostActionsSchema = z.array(z.discriminatedUnion('type', [
+  z.object({ type: z.literal('pairing'), link: z.string().min(1) }),
+  z.object({ type: z.literal('host'), hostId: z.string().min(1) }),
+]));
+
+type PendingDesktopHostAction = z.infer<typeof pendingHostActionsSchema>[number];
+
+export const takePendingDesktopHostActions = async (): Promise<PendingDesktopHostAction[]> => {
+  if (!isDesktopShell()) return [];
+  try {
+    const parsed = pendingHostActionsSchema.safeParse(await invokeDesktop('desktop_take_pending_host_actions'));
+    return parsed.success ? parsed.data : [];
+  } catch (error) {
+    console.warn('Failed to read pending host actions', error);
+    return [];
+  }
+};
+
+const droppedFilePathSchema = z.string().min(1);
+
+export const pathForDroppedFile = (file: File): string | null => {
+  if (!canRequestNativeDirectoryAccess()) return null;
+  try {
+    const parsed = droppedFilePathSchema.safeParse(getDesktopBridge()?.pathForFile?.(file));
+    return parsed.success ? parsed.data : null;
+  } catch (error) {
+    console.warn('Failed to resolve dropped file path', error);
+    return null;
+  }
+};
 
 export const startDesktopWindowDrag = async (): Promise<boolean> => {
   if (!isDesktopShell()) {
@@ -585,9 +590,6 @@ export const startDesktopWindowDrag = async (): Promise<boolean> => {
 };
 
 export const isVSCodeRuntime = (): boolean => {
-  // Prefer extension-host bootstrap config: it is injected in webview HTML
-  // before any store module evaluates, so startup does not depend on
-  // RuntimeAPIs registration order (see #2359).
   if (isVSCodeBootstrapPresent()) {
     return true;
   }
@@ -604,14 +606,9 @@ export const isWebRuntime = (): boolean => {
   if (platform === 'desktop' || platform === 'vscode') {
     return false;
   }
-  // Default: anything that's not VSCode behaves like web (HTTP UI).
   return !isVSCodeRuntime();
 };
 
-/**
- * Electron reuses the web RuntimeAPIs implementation, so distinguish a browser
- * client from an Electron renderer with both the runtime descriptor and shell.
- */
 export const isBrowserClientRuntime = (
   platform: RuntimeAPIs['runtime']['platform'],
   desktopShell = isDesktopShell(),
@@ -631,7 +628,6 @@ export const getDesktopHomeDirectory = async (): Promise<string | null> => {
 export const requestDirectoryAccess = async (
   directoryPath: string
 ): Promise<{ success: boolean; path?: string; projectId?: string; error?: string }> => {
-  // Desktop shell on local instance: use native folder picker.
   if (canRequestNativeDirectoryAccess()) {
     try {
       const selected = await getDesktopBridge()?.openDialog?.({
@@ -658,12 +654,6 @@ const isDesktopFileGrantResult = (
 ): value is { path?: unknown; outsideFileGrant?: unknown } => (
   value !== null && typeof value === 'object' && !Array.isArray(value)
 );
-
-const desktopExistingFileGrantSchema = z.object({
-  path: z.string().min(1),
-  outsideFileGrant: z.string().min(1),
-  expiresAt: z.number().finite(),
-});
 
 export const requestFileAccess = async (
   options?: { filters?: Array<{ name: string; extensions: string[] }>; defaultPath?: string }
@@ -705,36 +695,6 @@ export const requestFileAccess = async (
   return { success: false, error: 'Native file picker not available' };
 };
 
-export const requestExistingFileAccess = async (
-  path: string
-): Promise<
-  | { success: true; path: string; outsideFileGrant: string; expiresAt: number }
-  | { success: false; error: string }
-> => {
-  const targetPath = typeof path === 'string' ? path.trim() : '';
-  if (!targetPath) {
-    return { success: false, error: 'Path is required' };
-  }
-  if (!hasDesktopInvoke() || !isDesktopLocalOriginActive()) {
-    return { success: false, error: 'Native file access not available' };
-  }
-
-  try {
-    const selected = await getDesktopBridge()?.grantFileAccess?.(targetPath);
-    const parsed = desktopExistingFileGrantSchema.safeParse(selected);
-    if (!parsed.success) {
-      return { success: false, error: 'File access was not granted' };
-    }
-    return {
-      success: true,
-      ...parsed.data,
-    };
-  } catch (error) {
-    console.warn('Failed to request existing file access', error);
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
-  }
-};
-
 export const startAccessingDirectory = async (
   directoryPath: string
 ): Promise<{ success: boolean; error?: string }> => {
@@ -754,11 +714,7 @@ export const checkForDesktopUpdates = async (): Promise<UpdateInfo | null> => {
     return null;
   }
 
-  // Propagate updater capability / feed errors so the UI can show actionable
-  // messages (missing AppImage, read-only path, network failure). Missing
-  // latest-linux*.yml is already normalized to available:false in main.
-  const info = await invokeDesktop<UpdateInfo>('desktop_check_for_updates');
-  return info as UpdateInfo;
+  return invokeDesktop<UpdateInfo>('desktop_check_for_updates');
 };
 
 export const downloadDesktopUpdate = async (
@@ -807,7 +763,6 @@ export const downloadDesktopUpdate = async (
     await invokeDesktop('desktop_download_and_install_update');
     return true;
   } catch (error) {
-    // Propagate actionable updater capability / install errors to the UI store.
     throw error instanceof Error ? error : new Error(String(error));
   } finally {
     if (unlisten) {
@@ -828,9 +783,6 @@ export const restartToApplyUpdate = async (): Promise<boolean> => {
     return false;
   }
 
-  // Unlike a plain restart, an install failure (rejected signature, disabled
-  // updater session) must reach the update dialog instead of being reduced to
-  // a boolean the caller cannot explain.
   await invokeDesktop('desktop_restart');
   return true;
 };
@@ -995,7 +947,7 @@ export type InstalledDesktopAppInfo = {
   iconDataUrl?: string | null;
 };
 
-export type FetchDesktopInstalledAppsResult = {
+type FetchDesktopInstalledAppsResult = {
   apps: InstalledDesktopAppInfo[];
   success: boolean;
   hasCache: boolean;
@@ -1006,7 +958,7 @@ export const fetchDesktopInstalledApps = async (
   apps: string[],
   force?: boolean
 ): Promise<FetchDesktopInstalledAppsResult> => {
-  if (!hasDesktopInvoke() || !isDesktopLocalOriginActive()) {
+  if (!hasDesktopInvoke() || (!isDesktopLocalOriginActive() && !isSshForwardedRuntime())) {
     return { apps: [], success: false, hasCache: false, isCacheStale: false };
   }
 

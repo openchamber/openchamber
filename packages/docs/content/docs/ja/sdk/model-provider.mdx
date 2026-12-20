@@ -1,0 +1,228 @@
+---
+title: モデルプロバイダーを追加する
+description: モデルプロバイダーとそのモデル、サインイン方法を登録する OpenCode プラグインを拡張機能に同梱します。設定 → プロバイダー にその状態が表示され、モデルを選べるようになります。
+---
+
+# モデルプロバイダーを追加する
+
+拡張機能は、OpenChamber に同梱されていないモデルプロバイダーを追加できます。その OpenCode プラグインが、プロバイダーとそのモデル、サインイン方法を持つ連携、アカウントがサインインした後の接続を登録します。すると 設定 → プロバイダー にプロバイダーの状態とモデルが表示され、モデルピッカーにもそのモデルが並びます。
+
+この例は OpenChamber 2.8.2 と OpenCode 2.4.3 で実行したものです。
+
+## 始める前に
+
+- 拡張機能のプラグインがどこで読み込まれるかを把握していること。制限は [パッケージに OpenCode プラグインを同梱する](/ja/sdk/#パッケージに-opencode-プラグインを同梱する) にあります。VS Code と隔離スペース内のセッションにはプラグインが届かず、エンタープライズモードでは管理者が登録したリポジトリからのみインストールされます。
+- 自分のプロバイダーを AI SDK の言語モデルとして呼び出すコードがあること。この例ではダミーのモデルを使います。
+
+## パッケージを作成する
+
+`package.json`:
+
+```json
+{
+  "name": "@acme/acme-cloud",
+  "version": "1.0.0",
+  "type": "module",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.8.2" },
+    "contributes": {
+      "panel": { "id": "acme-cloud", "name": "Acme Cloud", "icon": "cloud" },
+      "opencodePlugin": "plugin",
+      "providerLogos": { "acme-cloud": "assets/acme-cloud.svg" }
+    }
+  }
+}
+```
+
+`opencodePlugin` はプラグインのフォルダーを指定します。ページがなくても、拡張機能には `id`、`name`、`icon` が必要です。`panel.entry` がない場合、レールにアイコンは出ず、設定 → 拡張機能 のカードには **パネルなし** と表示されます。
+
+`assets/acme-cloud.svg`:
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#2563eb" d="M7 18a4 4 0 0 1-.7-7.94A6 6 0 0 1 18 11a3.5 3.5 0 0 1-.5 7z"/></svg>
+```
+
+`providerLogos` は、プラグインが登録するプロバイダー ID をこのファイルに対応付けます。ファイルは 1 MB までの `.svg` または `.png` です。ファイルがない場合、インストールは「package.json is not a valid extension manifest」で失敗します。そのほかのルールは [プロバイダーのロゴ](/ja/sdk/#プロバイダーのロゴ) にあります。
+
+## プラグインを書く
+
+`plugin/index.js` がプラグインのすべてです。何もインポートせず、独自の `package.json` も不要です。
+
+```js
+const ID = "acme-cloud";
+const NAME = "Acme Cloud";
+const SDK_PACKAGE = "acme-cloud-sdk";
+const METHOD = { id: "acme-cli", type: "external", label: "Acme CLI sign-in" };
+
+let modelNames = ["Large", "Small"];
+
+const toModel = (name) => ({
+  id: name.toLowerCase(),
+  modelID: name.toLowerCase(),
+  providerID: ID,
+  name: `Acme ${name}`,
+  capabilities: { tools: false, input: ["text"], output: ["text"] },
+  variants: [],
+  time: { released: 0 },
+  cost: [],
+  status: "active",
+  enabled: true,
+  limit: { context: 131072, output: 1024 },
+});
+
+// 常に "Hello from Acme" と答えるダミーです。あなたのプロバイダーを呼び出すモデルに置き換えてください。
+const USAGE = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 1, text: 1, reasoning: 0 },
+};
+const FINISH = { unified: "stop", raw: "stop" };
+const createLanguageModel = (modelId) => ({
+  specificationVersion: "v3",
+  provider: ID,
+  modelId,
+  supportedUrls: {},
+  async doGenerate() {
+    return { content: [{ type: "text", text: "Hello from Acme" }], finishReason: FINISH, usage: USAGE, warnings: [] };
+  },
+  async doStream() {
+    const parts = [
+      { type: "stream-start", warnings: [] },
+      { type: "text-start", id: "reply" },
+      { type: "text-delta", id: "reply", delta: "Hello from Acme" },
+      { type: "text-end", id: "reply" },
+      { type: "finish", finishReason: FINISH, usage: USAGE },
+    ];
+    return {
+      stream: new ReadableStream({
+        start(controller) {
+          for (const part of parts) controller.enqueue(part);
+          controller.close();
+        },
+      }),
+    };
+  },
+});
+
+const LOCK = Symbol.for("acme-cloud.external-connect");
+
+async function ensureConnection(ctx) {
+  const previous = globalThis[LOCK] ?? Promise.resolve();
+  let unlock;
+  const next = new Promise((resolve) => { unlock = resolve; });
+  globalThis[LOCK] = next;
+  try {
+    await previous;
+    const active = await ctx.integration.connection.active(ID);
+    if (!active) {
+      await ctx.integration.connect.external({ integrationID: ID, methodID: METHOD.id });
+    }
+  } finally {
+    unlock();
+    if (globalThis[LOCK] === next) delete globalThis[LOCK];
+  }
+}
+
+export default {
+  id: ID,
+  async setup(ctx) {
+    await ctx.provider.transform((editor) => {
+      editor.add({
+        info: { id: ID, name: NAME, activation: "auto", package: `aisdk:${SDK_PACKAGE}` },
+        models: modelNames.map(toModel),
+      });
+    });
+
+    await ctx.aisdk.hook("sdk", (input) => {
+      if (input.package !== SDK_PACKAGE) return;
+      input.sdk = { languageModel: (modelId) => createLanguageModel(modelId) };
+    }, { providerID: ID });
+
+    await ctx.integration.transform((editor) => {
+      editor.update(ID, (integration) => { integration.name = NAME; });
+      editor.method.update({ integrationID: ID, method: METHOD });
+    });
+    // モデルはローカルのダミーなので、確認する外部のサインインはありません。
+    await ensureConnection(ctx);
+  },
+};
+```
+
+このファイルの隣には何もインストールされないので、実際のモデルのコードはこのファイルにバンドルしてください。
+
+## インストールして確認する
+
+1. 設定 → 拡張機能 を開き、フォルダーを追加して、**許可して有効化** を選びます。ダイアログには **OpenCode にプラグインを追加** という行が 1 つあります。プラグインのコードはユーザーの全権限で OpenCode の中で実行され、実行されるのはユーザーが許可した後だけです。
+2. 設定 → プロバイダー を開きます。Acme Cloud のカードには **接続済み** と表示され、ロゴと 2 つのモデルが表示されます。
+3. カードを開きます。両方のモデルと 1 つのアカウント **Acme Cloud** が並び、アカウントには **外部の認証情報** と表示されます。API キーのフォームはありません。
+4. チャットを始め、モデルピッカーで **Acme Large** を選んでメッセージを送ります。返信は「Hello from Acme」です。
+
+プロバイダーがグリッドにも **プロバイダーを接続** にもない場合、プラグインはプロバイダーを登録していません。設定 → 拡張機能 の **有効** が示すのは、あなたが承認したことだけです。プラグインが読み込まれると、そのプロジェクトに対する OpenCode の `/api/plugin` レスポンスに `acme-cloud` が載ります。設定 → プラグイン には、拡張機能が届けるプラグインが表示されないことがあります。
+
+## プロバイダーとそのモデル
+
+`ctx.provider.transform` はプロバイダーとそのモデルを追加します。`sdk` フックは `aisdk:` の後ろの名前を `input.package` として受け取り、その `languageModel` があなたのモデルを返します。OpenCode はプロバイダーの一覧を作り直すたびに transform のコールバックをもう一度実行するので、モデルはコールバックが読む変数に入れておきます。
+
+プラグインが新しいモデルの一覧を得たら、変数を書き換えて再読み込みします。次の行は、その一覧を受け取るコールバックの中に置きます。`ctx` がスコープにある `setup` の内側です。
+
+```js
+modelNames = ["Large", "Medium"];
+await ctx.provider.reload();
+```
+
+すでに開いているプロバイダーの画面には、新しいモデルがすぐに表示されます。
+
+## 連携とそのサインイン方法
+
+`ctx.integration.transform` は連携を作成します。連携はプロバイダーのサインインにあたります。OpenChamber は ID でこの 2 つを組み合わせるので、連携にはプロバイダーの ID を使います。最初のアカウントには連携の名前がラベルとして付き、それ以降のアカウントには別の既定のラベルが付きます。
+
+サインイン方法の種類は `key`、`oauth`、`command`、`env`、`external` のいずれかです。CLI 自身のログインのように、認証情報が OpenCode の外にある場合は `external` を使います。OpenCode はこの方法について `{ type: "external", methodID }` を保存し、方法に `form` があればその回答もメタデータとして保存します。そのため、フォームでシークレットを尋ねないでください。
+
+連携が存在すると、OpenCode は連携に接続ができるまで、`activation: "auto"` のプロバイダーとそのモデルを一覧に入れません。このときプロバイダーはプロバイダーのグリッドから外れ、**プロバイダーを接続** の下に、あなたのサインイン方法と **接続** ボタンとともに並びます。`activation: "enabled"` にすると、接続がなくてもモデルを選べます。
+
+## 接続
+
+`setup` は連携の transform の後で `ensureConnection` を呼びます。まだ登録されていない方法に対して `connect.external` を呼ぶと `External method not found` がスローされるからです。ダミーには外部のサインインがないので、この例ではすぐに接続します。実際のプラグインは、まず CLI に問い合わせるなどしてアカウントがサインイン済みかを自分で確認し、確認できた場合にだけ `ensureConnection(ctx)` を呼びます。[Google Antigravity 拡張機能](https://github.com/mattv8/openchamber-plugins/tree/main/plugins/antigravity) はバージョン 0.1.1 からこの方法を使っています。サインインがローカルの CLI にあるプロバイダーの例です。
+
+`connect.external` を呼ぶたびにアカウントが 1 つ追加され、2 つになるとカードには **アカウント: 2** と表示されます。OpenCode は読み込むプロジェクトの場所ごとに `setup` を実行し、場所がアンロードされて再び読み込まれたときにも実行します。それらはすべて認証情報とプラグインのストレージを共有します。2 つの場所が同時に確認と接続を行うと、それぞれがアカウントを追加してしまうので、このヘルパーは両方の手順をプロセス全体で 1 つのロックで囲みます。
+
+ユーザーが最後のアカウントを削除すると、プロバイダーは再び非表示になり、OpenCode の状態は最初の接続の前と同じに見えます。そのため、ヘルパーは次に呼ばれたときにもう一度接続します。自動での接続を 1 回だけにするには、再起動後も残る `ctx.storage` に記録を保存し、ロックの中でそれを読みます。
+
+## サインインの問題を報告する
+
+アカウントがサインアウトしていることを検出するコードから、次を実行します。`ctx` がスコープにある `setup` の内側です。
+
+```js
+const connection = await ctx.integration.connection.active(ID);
+if (connection) {
+  await ctx.integration.connection.status({
+    integrationID: ID,
+    connection,
+    status: { status: "needs_auth", message: "Acme CLI is signed out. Run acme login in a terminal." },
+  });
+}
+```
+
+カードには **再サインインが必要** と表示され、アカウントの行にはあなたのメッセージが表示されます。`message` の隣に `url` を指定すると、行にその URL を開く **サインイン** ボタンが付きます。`url` がなければこのボタンは付かないので、実行するコマンドをメッセージに書いてください。
+
+サインインが再び機能するようになったら、回復を検出するコードで報告を消します。
+
+```js
+const connection = await ctx.integration.connection.active(ID);
+if (connection) {
+  await ctx.integration.connection.status({ integrationID: ID, connection, status: undefined });
+}
+```
+
+OpenCode は再起動すると報告を破棄し、接続は保持します。そのため、アカウントがまだサインアウトしているとプラグインが検出したら、もう一度報告してください。OpenChamber 2.8.2 では、すでに開いているプロバイダーの画面は、報告を設定した場合も消した場合も、ユーザーがプロバイダーを開き直すまで古い状態のままです。
+
+## カードに表示されるもの
+
+| カードの表示 | 条件 |
+| --- | --- |
+| カードなし | 連携に接続がない `auto` プロバイダー。**プロバイダーを接続** の下にあります。 |
+| 状態なし | この例から連携を省いた場合。詳細には API キーのフォームが表示され、モデルの一覧は隠れますが、モデルはチャットで選べます。 |
+| **未サインイン** | 一覧に載っていて、連携に接続がないプロバイダー。`activation: "enabled"` の場合などです。 |
+| **接続済み** | アカウントが 1 つ。 |
+| **アカウント: 2** | アカウントが 2 つ。 |
+| **再サインインが必要** | いずれかのアカウントに `needs_auth` の報告がある。 |

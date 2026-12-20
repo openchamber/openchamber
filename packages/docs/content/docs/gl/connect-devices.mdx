@@ -1,0 +1,63 @@
+---
+title: Conectar un dispositivo
+description: Vincula a app de OpenChamber para o teléfono co teu computador mediante un código QR dun só uso.
+---
+
+# Conectar un dispositivo
+
+Escanea un código QR dun só uso para darlle á [app de OpenChamber para o teléfono](/gl/mobile/) acceso ao teu computador. Para conectar outro computador con OpenChamber, [usa unha ligazón de vinculación](/gl/remote-instances/#engadir-cunha-ligazón-de-vinculación).
+
+## Vincular un dispositivo
+
+1. No computador que executa OpenChamber, abre **Axustes › Máquinas › Quen pode usar este equipo**, preme **Usar este equipo dende un teléfono ou outro equipo** e escolle **Teléfono (código QR)** para obter un código QR.
+2. Ponlle un nome ao dispositivo (p. ex. *O meu iPhone*) para recoñecelo despois.
+3. Escolle onde usarás o dispositivo:
+   - **Só este equipo**: para apps que se executan nesta mesma máquina
+   - **Só a rede doméstica**: conéctase directamente pola túa wifi. Con **Permitir tamén o relé cifrado fóra da casa** desmarcado, o dispositivo non funciona fóra desta rede e non recibe notificacións, porque as notificacións chegan ao teléfono a través de internet
+   - **En calquera lugar**: funciona na casa e fóra; o tráfico de fóra pasa polo [Private Relay](/gl/private-relay/), un túnel cifrado de extremo a extremo que non precisa configuración
+4. Preme **Crear código QR**.
+5. Na app do teléfono, toca **Escanear código QR** na pantalla de conexión ou na lista de conexións e despois escanea o código.
+
+O diálogo péchase cando o teléfono se conecta, e o teléfono aparece en **Quen pode usar este equipo**. Se non se conecta, consulta [Solución de problemas do acceso remoto](/gl/troubleshooting/remote-access/).
+
+## Como a vinculación segue sendo segura
+
+- **O código QR é dun só uso.** Deixa de funcionar no momento en que un dispositivo o canxea, e caduca por si só se nunca se usa.
+- **Cada dispositivo recibe o seu propio token.** Escanear un código nunca expón o teu contrasinal da interface, e o token dun dispositivo non se pode usar para suplantar outro.
+- **Ti mantés o control.** Cada entrada amosa como obtivo acceso o dispositivo e cando. Revoga o seu acceso en calquera momento.
+- **O tráfico fóra da casa está cifrado de extremo a extremo.** Con **En calquera lugar**, o tráfico fóra da túa rede viaxa polo [Private Relay](/gl/private-relay/), que non pode ler o que pasa por el.
+
+## Xestionar os dispositivos vinculados
+
+Abre **Axustes → Máquinas → Quen pode usar este equipo**. Selecciona **Revogar** na entrada do teléfono para cortar o seu acceso.
+
+O teléfono garda a súa propia lista de conexións. Mentres está conectado, abre esa lista para ver **As túas máquinas**. Toca unha máquina para conectar o teléfono a ela. Se o teléfono non chega ao seu enderezo, escanea ou pega unha ligazón de vinculación creada nesa máquina.
+
+## Conectar desde a liña de ordes
+
+Se o servidor se executa sen interface (sen ningunha UI aberta), crea unha ligazón de conexión desde un terminal nesa máquina.
+
+Para un dispositivo na mesma rede:
+
+```bash
+openchamber connect-url --port 3000 --qr
+```
+
+Para un dispositivo que debe conectarse desde **calquera lugar**, o equivalente a escoller **En calquera lugar** no diálogo:
+
+```bash
+openchamber connect-url --relay --qr
+```
+
+Unha ligazón `--relay` leva as dúas rutas, igual que o diálogo: o dispositivo conéctase directamente pola rede local cando pode chegar ao servidor, e recorre ao [Private Relay](/gl/private-relay/) cando está fóra. O relé iníciase por si só: unha instancia en execución recolle a ligazón nun minuto, e unha detida no seu seguinte arranque.
+
+> A ruta directa só funciona se o servidor escoita de verdade na túa rede. De serie OpenChamber só escoita na propia máquina; iníciao con `--lan` para que se poida chegar a el pola wifi. A orde avísate (`[LAN_UNREACHABLE]`) cando a ruta directa da ligazón non vai ser utilizable desde outros dispositivos; unha ligazón `--relay` segue funcionando nese caso, só que sempre a través do relé.
+
+A ligazón e o código QR impresos funcionan exactamente igual que os do diálogo de axustes: dun só uso, con caducidade e revogables.
+
+## Relacionado
+
+- [Private Relay](/gl/private-relay/) — como funcionan as conexións "En calquera lugar" e que pode e non pode ver o relé
+- [Apps móbiles](/gl/mobile/) — instala a app de iOS ou Android
+- [Máquinas](/gl/remote-instances/): conecta outro computador cunha ligazón de vinculación, o seu enderezo ou SSH
+- [Acceso remoto](/gl/troubleshooting/remote-access/) — cando un dispositivo non se conecta

@@ -2,7 +2,13 @@ import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
+import { z } from 'zod';
+import type { OpenCodeManager } from './opencode';
 import type { BridgeResponse } from './bridge';
+import { checkRevertRestorePaths, readUntrackedFolders, removeRevertedFolders, revertRestorePathsSchema, revertedFoldersBodySchema } from '../../web/server/lib/fs/reverted-folders.js';
+
+const revertRestorePathsPayloadSchema = revertRestorePathsSchema.extend({ directory: z.string().trim().min(1) });
+const revertedFoldersPayloadSchema = revertedFoldersBodySchema.extend({ directory: z.string().trim().min(1) });
 
 type BridgeMessageInput = {
   id: string;
@@ -36,83 +42,30 @@ type DirectoryEntry = {
   isDirectory: boolean;
 };
 
-type FsExecCommandResult = {
-  command: string;
-  success: boolean;
-  exitCode?: number;
-  stdout?: string;
-  stderr?: string;
-  error?: string;
-};
-
-const createGitReadCacheTtlMs = () => {
-  const raw = Number(process.env.OPENCHAMBER_GIT_READ_CACHE_TTL_MS);
-  if (Number.isFinite(raw) && raw >= 0) return raw;
-  return 30 * 1000;
-};
-
 const createGitCheckIgnoreTimeoutMs = () => {
   const raw = Number(process.env.OPENCHAMBER_GIT_CHECK_IGNORE_TIMEOUT_MS);
   if (Number.isFinite(raw) && raw >= 0) return raw;
   return 2500;
 };
 
-const normalizeCommand = (command: unknown): string =>
-  typeof command === 'string' ? command.trim().replace(/\s+/g, ' ') : '';
-
-const isCacheableGitReadCommand = (command: string): boolean => {
-  const normalized = normalizeCommand(command);
-  return /^git rev-parse(?: --(?:absolute-git-dir|git-common-dir|show-toplevel)){1,3}$/.test(normalized);
-};
-
-const GIT_READ_CACHE_TTL_MS = createGitReadCacheTtlMs();
 const GIT_CHECK_IGNORE_TIMEOUT_MS = createGitCheckIgnoreTimeoutMs();
-const GIT_READ_CACHE_MAX_ENTRIES = 500;
-const GIT_READ_CACHE_MAX_BYTES = 1024 * 1024;
-const gitReadCache = new Map<string, { result: FsExecCommandResult; at: number }>();
-const inFlightGitReadCache = new Map<string, Promise<FsExecCommandResult>>();
 
-const gitReadEntryBytes = (key: string, result: FsExecCommandResult): number =>
-  key.length + (result.stdout?.length ?? 0) + (result.stderr?.length ?? 0);
-
-const setGitReadCacheEntry = (key: string, result: FsExecCommandResult): void => {
-  gitReadCache.delete(key);
-  gitReadCache.set(key, { result, at: Date.now() });
-
-  let totalBytes = 0;
-  for (const [entryKey, entry] of gitReadCache) {
-    totalBytes += gitReadEntryBytes(entryKey, entry.result);
-  }
-
-  while (
-    gitReadCache.size > GIT_READ_CACHE_MAX_ENTRIES ||
-    (totalBytes > GIT_READ_CACHE_MAX_BYTES && gitReadCache.size > 1)
-  ) {
-    const oldest = gitReadCache.entries().next().value;
-    if (!oldest) {
-      break;
-    }
-    totalBytes -= gitReadEntryBytes(oldest[0], oldest[1].result);
-    gitReadCache.delete(oldest[0]);
-  }
-};
-
-export const clearGitReadCacheForTests = (): void => {
-  gitReadCache.clear();
-  inFlightGitReadCache.clear();
-};
+const searchAbortControllers = new Map<string, AbortController>();
 
 type FsDeps = {
+  getOpenCodeConnection: () => Pick<ReturnType<OpenCodeManager['getDebugInfo']>, 'mode' | 'status'> | undefined;
   resolveUserPath: (value: string, baseDirectory: string) => string;
   listDirectoryEntries: (directoryPath: string) => Promise<DirectoryEntry[]>;
   normalizeFsPath: (value: string) => string;
   execGit: (args: string[], cwd: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  listGitIgnored: (cwd: string, paths: string[]) => Promise<Set<string>>;
   searchDirectory: (
     directory: string,
     query: string,
     limit: number | undefined,
     includeHidden: boolean,
     respectGitignore: boolean,
+    signal?: AbortSignal,
   ) => Promise<Array<{ name: string; path: string; relativePath: string; extension: string | undefined }>>;
   resolveFileReadPath: (inputPath: string) => Promise<
     | { ok: true; resolvedPath: string }
@@ -122,7 +75,7 @@ type FsDeps = {
   readUriAsAttachment: (uri: vscode.Uri, name: string) => Promise<ReadUriAsAttachmentResult>;
 };
 
-const runGitCheckIgnore = async (
+const runGitWithinTimeout = async (
   execGit: FsDeps['execGit'],
   args: string[],
   cwd: string,
@@ -202,28 +155,9 @@ export async function handleFsBridgeMessage(
         return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
       }
 
-      const pathsToCheck = entries.map((entry) => entry.name).filter(Boolean);
-      if (pathsToCheck.length === 0) {
-        return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-      }
-
-      try {
-        const result = await runGitCheckIgnore(deps.execGit, ['check-ignore', '--', ...pathsToCheck], normalized);
-        if (!result) {
-          return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-        }
-        const ignoredNames = new Set(
-          result.stdout
-            .split('\n')
-            .map((name) => name.trim())
-            .filter(Boolean)
-        );
-
-        const filteredEntries = entries.filter((entry) => !ignoredNames.has(entry.name));
-        return { id, type, success: true, data: { entries: filteredEntries, directory: normalized, path: normalized } };
-      } catch {
-        return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-      }
+      const ignoredNames = await deps.listGitIgnored(resolvedPath, entries.map((entry) => entry.name).filter(Boolean));
+      const filteredEntries = entries.filter((entry) => !ignoredNames.has(entry.name));
+      return { id, type, success: true, data: { entries: filteredEntries, directory: normalized, path: normalized } };
     }
 
     case 'api:fs:search': {
@@ -234,8 +168,21 @@ export async function handleFsBridgeMessage(
         includeHidden?: boolean;
         respectGitignore?: boolean;
       };
-      const files = await deps.searchDirectory(directory, query, limit, Boolean(includeHidden), respectGitignore !== false);
-      return { id, type, success: true, data: { files } };
+      const abort = new AbortController();
+      searchAbortControllers.set(id, abort);
+      try {
+        const files = await deps.searchDirectory(directory, query, limit, Boolean(includeHidden), respectGitignore !== false, abort.signal);
+        return { id, type, success: true, data: { files } };
+      } finally {
+        searchAbortControllers.delete(id);
+      }
+    }
+
+    case 'api:fs:search:abort': {
+      // SAFETY: the payload comes from the webview's own searchFilesRequest; an unknown id stops nothing.
+      const { requestID = '' } = (payload || {}) as { requestID?: string };
+      searchAbortControllers.get(requestID)?.abort();
+      return { id, type, success: true };
     }
 
     case 'api:fs:mkdir': {
@@ -250,7 +197,14 @@ export async function handleFsBridgeMessage(
     }
 
     case 'api:fs/home': {
-      return { id, type, success: true, data: { home: deps.normalizeFsPath(os.homedir()) } };
+      const home = os.homedir();
+      const chatsRoot = path.join(home, '.config', 'openchamber', 'chats');
+      const canonicalChatsRoot = await fs.promises.realpath(chatsRoot).catch(() => undefined);
+      return { id, type, success: true, data: {
+        home: deps.normalizeFsPath(home),
+        chatsRoot: deps.normalizeFsPath(chatsRoot),
+        ...(canonicalChatsRoot ? { canonicalChatsRoot: deps.normalizeFsPath(canonicalChatsRoot) } : {}),
+      } };
     }
 
     case 'api:fs:read': {
@@ -303,179 +257,6 @@ export async function handleFsBridgeMessage(
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to stat file';
-        return { id, type, success: false, error: message };
-      }
-    }
-
-    case 'api:fs:write': {
-      const { path: targetPath, content } = (payload as { path: string; content: string }) || {};
-      if (!targetPath) {
-        return { id, type, success: false, error: 'Path is required' };
-      }
-      if (typeof content !== 'string') {
-        return { id, type, success: false, error: 'Content is required' };
-      }
-      try {
-        const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
-        const resolvedPath = deps.resolveUserPath(targetPath, workspaceRoot);
-        const uri = vscode.Uri.file(resolvedPath);
-        const parentUri = vscode.Uri.file(path.dirname(resolvedPath));
-        try {
-          await vscode.workspace.fs.createDirectory(parentUri);
-        } catch {
-          // Directory may already exist
-        }
-        await vscode.workspace.fs.writeFile(uri, Buffer.from(content, 'utf8'));
-        return { id, type, success: true, data: { success: true, path: deps.normalizeFsPath(resolvedPath) } };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to write file';
-        return { id, type, success: false, error: message };
-      }
-    }
-
-    case 'api:fs:delete': {
-      const targetPath = (payload as { path: string })?.path;
-      if (!targetPath) {
-        return { id, type, success: false, error: 'Path is required' };
-      }
-      try {
-        const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
-        const resolvedPath = deps.resolveUserPath(targetPath, workspaceRoot);
-        const uri = vscode.Uri.file(resolvedPath);
-        await vscode.workspace.fs.delete(uri, { recursive: true, useTrash: false });
-        return { id, type, success: true, data: { success: true } };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to delete file';
-        return { id, type, success: false, error: message };
-      }
-    }
-
-    case 'api:fs:rename': {
-      const { oldPath, newPath } = (payload as { oldPath: string; newPath: string }) || {};
-      if (!oldPath) {
-        return { id, type, success: false, error: 'oldPath is required' };
-      }
-      if (!newPath) {
-        return { id, type, success: false, error: 'newPath is required' };
-      }
-      try {
-        const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
-        const resolvedOld = deps.resolveUserPath(oldPath, workspaceRoot);
-        const resolvedNew = deps.resolveUserPath(newPath, workspaceRoot);
-        const oldUri = vscode.Uri.file(resolvedOld);
-        const newUri = vscode.Uri.file(resolvedNew);
-        await vscode.workspace.fs.rename(oldUri, newUri, { overwrite: false });
-        return { id, type, success: true, data: { success: true, path: deps.normalizeFsPath(resolvedNew) } };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to rename file';
-        return { id, type, success: false, error: message };
-      }
-    }
-
-    case 'api:fs:exec': {
-      const { commands, cwd } = (payload as { commands: string[]; cwd: string }) || {};
-      if (!Array.isArray(commands) || commands.length === 0) {
-        return { id, type, success: false, error: 'Commands array is required' };
-      }
-      if (!cwd) {
-        return { id, type, success: false, error: 'Working directory (cwd) is required' };
-      }
-      try {
-        const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
-        const resolvedCwd = deps.resolveUserPath(cwd, workspaceRoot);
-        const { exec } = await import('child_process');
-        const { promisify } = await import('util');
-        const execAsync = promisify(exec);
-        const shell = process.env.SHELL || (process.platform === 'win32' ? 'cmd.exe' : '/bin/sh');
-        const shellFlag = process.platform === 'win32' ? '/c' : '-c';
-
-        const augmentedEnv = {
-          ...process.env,
-          PATH: process.env.PATH,
-        };
-
-        const runCommand = async (cmd: string): Promise<FsExecCommandResult> => {
-          try {
-            const { stdout, stderr } = await execAsync(`${shell} ${shellFlag} "${cmd.replace(/"/g, '\\"')}"`, {
-              cwd: resolvedCwd,
-              env: augmentedEnv,
-              windowsHide: true,
-              timeout: 300000,
-            });
-            return {
-              command: cmd,
-              success: true,
-              exitCode: 0,
-              stdout: (stdout || '').trim(),
-              stderr: (stderr || '').trim(),
-            };
-          } catch (execError) {
-            const err = execError as { code?: number; stdout?: string; stderr?: string; message?: string };
-            return {
-              command: cmd,
-              success: false,
-              exitCode: typeof err.code === 'number' ? err.code : 1,
-              stdout: (err.stdout || '').trim(),
-              stderr: (err.stderr || '').trim(),
-              error: err.message,
-            };
-          }
-        };
-
-        const runCommandWithGitReadCache = async (cmd: string): Promise<FsExecCommandResult> => {
-          const cacheable = GIT_READ_CACHE_TTL_MS > 0 && isCacheableGitReadCommand(cmd);
-          const cacheKey = cacheable ? `${resolvedCwd}\0${normalizeCommand(cmd)}` : null;
-
-          if (cacheKey) {
-            const cached = gitReadCache.get(cacheKey);
-            if (cached && Date.now() - cached.at < GIT_READ_CACHE_TTL_MS) {
-              gitReadCache.delete(cacheKey);
-              gitReadCache.set(cacheKey, cached);
-              return { ...cached.result, command: cmd };
-            }
-            if (cached) {
-              gitReadCache.delete(cacheKey);
-            }
-
-            const inFlight = inFlightGitReadCache.get(cacheKey);
-            if (inFlight) {
-              const result = await inFlight;
-              return { ...result, command: cmd };
-            }
-          }
-
-          const runPromise = runCommand(cmd).then((result) => {
-            if (cacheKey && result.success) {
-              setGitReadCacheEntry(cacheKey, result);
-            }
-            return result;
-          }).finally(() => {
-            if (cacheKey && inFlightGitReadCache.get(cacheKey) === runPromise) {
-              inFlightGitReadCache.delete(cacheKey);
-            }
-          });
-
-          if (cacheKey) {
-            inFlightGitReadCache.set(cacheKey, runPromise);
-          }
-
-          return runPromise;
-        };
-
-        const results: FsExecCommandResult[] = [];
-
-        for (const cmd of commands) {
-          if (typeof cmd !== 'string' || !cmd.trim()) {
-            results.push({ command: cmd, success: false, error: 'Invalid command' });
-            continue;
-          }
-          results.push(await runCommandWithGitReadCache(cmd));
-        }
-
-        const allSucceeded = results.every((r) => r.success);
-        return { id, type, success: true, data: { success: allSucceeded, results } };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to execute commands';
         return { id, type, success: false, error: message };
       }
     }
@@ -610,6 +391,37 @@ export async function handleFsBridgeMessage(
       await vscode.workspace.fs.writeFile(saveUri, Buffer.from(content, 'utf8'));
 
       return { id, type, success: true, data: { saved: true, path: saveUri.fsPath || saveUri.toString() } };
+    }
+
+    case 'api:fs:reverted-folders:check-restore': {
+      const input = revertRestorePathsPayloadSchema.safeParse(payload);
+      if (!input.success) return { id, type, success: false, error: 'directory and files are required' };
+      const connection = deps.getOpenCodeConnection();
+      if (connection?.status !== 'connected' || connection.mode === 'external') {
+        return { id, type, success: false, error: 'Cannot verify that OpenCode shares this filesystem' };
+      }
+      const directory = await fs.promises.realpath(input.data.directory);
+      const data = await checkRevertRestorePaths(directory, input.data.files, { fsPromises: fs.promises, path });
+      return { id, type, success: true, data };
+    }
+
+    case 'api:fs:reverted-folders:remove': {
+      const input = revertedFoldersPayloadSchema.safeParse(payload);
+      if (!input.success) {
+        return { id, type, success: false, error: 'directory, files and turns are required' };
+      }
+      const { directory, ...folders } = input.data;
+      const canonical = await fs.promises.realpath(directory).catch(() => null);
+      if (!canonical) {
+        return { id, type, success: false, error: 'Directory not found' };
+      }
+      const readGit = async (args: string[]) => {
+        const result = await runGitWithinTimeout(deps.execGit, args, canonical).catch(() => null);
+        return result?.exitCode === 0 ? result.stdout : null;
+      };
+      const listUntrackedFolders = () => readUntrackedFolders(readGit);
+      const removed = await removeRevertedFolders({ directory: canonical, ...folders }, { fsPromises: fs.promises, path, listUntrackedFolders });
+      return { id, type, success: true, data: { removed } };
     }
 
     case 'api:fs:reveal': {

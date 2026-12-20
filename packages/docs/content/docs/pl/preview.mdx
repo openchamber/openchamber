@@ -14,7 +14,7 @@ Otwórz panel przeglądarki przyciskiem globusa w nagłówku aplikacji. Jeśli s
 Serwer otwiera się też sam, gdy:
 
 - naciśniesz **Otwórz podgląd** przy lokalnym adresie w terminalu
-- [akcja projektu](/project-actions/) z włączonym automatycznym otwieraniem go uruchomi
+- [akcja projektu](/pl/project-actions/) z włączonym automatycznym otwieraniem go uruchomi
 - klikniesz lokalny odnośnik w wiadomości na czacie
 
 Adres zawsze możesz wpisać ręcznie. Samo `localhost:5173` jest traktowane jako `http://`, więc schematu nie musisz podawać.
@@ -23,13 +23,37 @@ Adres zawsze możesz wpisać ręcznie. Samo `localhost:5173` jest traktowane jak
 
 Gdy OpenChamber działa na innym komputerze, jego serwer deweloperski też jest na *tamtym* komputerze — `localhost` na twoim laptopie prowadzi zupełnie gdzie indziej. Aplikacja desktopowa załatwia to za ciebie: otwiera lokalny port, którym prowadzi połączenie do zdalnego serwera, dzięki czemu strona ładuje się normalnie, z działającym przeładowaniem na gorąco i narzędziami deweloperskimi. Nadal wpisujesz adres, którego się spodziewasz; technikalia nie wchodzą ci w drogę.
 
-Wymaga to aplikacji desktopowej. W karcie przeglądarki otworzysz tylko serwery na własnym komputerze.
+Aplikacja OpenChamber na iOS i Androida robi to samo: otwórz kartę **Przeglądarka** w szufladzie przestrzeni roboczej, wybierz działający serwer deweloperski, a strona załaduje się na telefonie z przeładowaniem na gorąco, także przez połączenie Relay. Przycisk wstecz najpierw cofa się po historii samej strony, a potem wraca do listy serwerów. Na telefonie strona służy do oglądania: wskazywanie elementów i rysowanie po niej zostają na desktopie.
+
+## Podgląd sesji na połączonej maszynie
+
+Otwórz sesję z [grupy jej maszyny na pasku bocznym](/pl/sidebar/#sesje-na-innych-maszynach), otwórz panel **Przeglądarka** i wybierz działający serwer deweloperski. Aplikacja desktopowa i natywna aplikacja na telefon mogą pokazać podgląd przez połączenie z maszyną.
+
+Przeglądarka na komputerze-hubie może otworzyć podgląd, gdy łączy się z hubem przez jego lokalny adres, np. `http://localhost:3000`. Aby otworzyć go w przeglądarce na innym komputerze lub telefonie, skonfiguruj na hubie domenę podglądu. Aplikacja desktopowa i natywna aplikacja na telefon działają bez domeny podglądu.
+
+### Konfiguracja domeny podglądu
+
+1. Wybierz osobną domenę HTTPS na podglądy. Na przykład użyj `preview.example.net` dla huba pod `app.example.com`. Użyj osobnej zarejestrowanej domeny, żeby aplikacja i jej proxy logowania nigdy nie dzieliły ciasteczek ze stronami podglądu.
+2. Skieruj wieloznaczny rekord DNS `*.preview.example.net` na reverse proxy huba. Zainstaluj na tym proxy certyfikat ważny dla `*.preview.example.net`. Każda maszyna i port dostają stałą nazwę hosta, więc odświeżenie zachowuje dane przeglądarki aplikacji deweloperskiej.
+3. Przekieruj wieloznaczny host na `127.0.0.1:49642` na hubie, zachowując oryginalny nagłówek `Host`, ścieżki URL i upgrade WebSocket. Ten port przyjmuje tylko ruch podglądu. Nie przekierowuj wieloznacznego hosta do aplikacji i nie używaj hosta podglądu do innych usług. Nie zapisuj adresu uruchomienia ani jego jednorazowego biletu w logach dostępu proxy.
+4. W **Ustawienia → Maszyny → Ten komputer** ustaw **Domena podglądu** na `https://preview.example.net`. Pomiń symbol wieloznaczny. Otwórz sesję na maszynie i wybierz jej serwer deweloperski w panelu **Przeglądarka**.
+
+Na przykład przy już zainstalowanym certyfikacie wieloznacznym konfiguracja Caddy na hubie wygląda tak:
+
+```caddyfile
+*.preview.example.net {
+    tls /etc/caddy/certs/preview.pem /etc/caddy/certs/preview.key
+    reverse_proxy 127.0.0.1:49642
+}
+```
+
+Hub otwiera nasłuch na loopbacku, gdy zdalna przeglądarka prosi o podgląd. Każdy link uruchomienia można użyć raz w ciągu minuty. Podgląd używa bezpiecznego, partycjonowanego ciasteczka tylko dla hosta; ani to ciasteczko, ani dane logowania aplikacji nie są wysyłane do serwera deweloperskiego maszyny. Ciasteczka sesji aplikacji deweloperskiej zostają na jej nazwie hosta podglądu i są partycjonowane przez przeglądarkę. Wyczyszczenie ustawienia zatrzymuje nowe żądania do tej domeny.
 
 ## Adnotacje na stronie
 
-O wskazywaniu elementów, rysowaniu po stronie, przymierzaniu zmian stylów i wysyłaniu tego wszystkiego na czat przeczytasz w [Panelu przeglądarki](/desktop-browser/).
+O wskazywaniu elementów, rysowaniu po stronie i wysyłaniu tego wszystkiego na czat przeczytasz w [Panelu przeglądarki](/pl/desktop-browser/).
 
 ## Powiązane
 
-- [Akcje projektu](/project-actions/) — automatyczne otwarcie serwera po uruchomieniu
-- [Panel przeglądarki](/desktop-browser/) — adnotacje stron i sterowanie przez agenta
+- [Akcje projektu](/pl/project-actions/) — automatyczne otwarcie serwera po uruchomieniu
+- [Panel przeglądarki](/pl/desktop-browser/) — adnotacje stron i sterowanie przez agenta

@@ -1,7 +1,45 @@
-import type { Part } from '@opencode-ai/sdk/v2';
+import { isInvisibleText } from '@/lib/invisibleText';
+import { readBrowserAnnotationPrompt } from '@/lib/browser/annotationPrompt';
 import { readContextPart } from '@/lib/messages/contextParts';
+import type { Part } from '@/lib/opencode/model';
 
-type PartWithText = Part & { text?: string; content?: string; value?: string };
+const COLLAPSED_LINES = 2;
+
+export const contextPartsPastCollapse = (parts: Part[], textLines: number): ReadonlySet<Part> => {
+    const hidden = new Set<Part>();
+    let linesLeft = COLLAPSED_LINES - textLines;
+    for (const part of parts) {
+        const context = readContextPart(part);
+        if (context === null || context.kind === 'session' || context.kind === 'session-message') continue;
+        const comment = context.kind === 'browser-annotation'
+            ? context.text || readBrowserAnnotationPrompt(context.prompt).comment || ''
+            : 'text' in context ? context.text : '';
+        const lines = comment.trim().length > 0 ? 2 : 1;
+        if (hidden.size === 0 && lines <= linesLeft) {
+            linesLeft -= lines;
+        } else {
+            hidden.add(part);
+        }
+    }
+    return hidden;
+};
+
+export const contextPartClipsWhenCollapsed = (part: Part): boolean => {
+    const context = readContextPart(part);
+    switch (context?.kind) {
+        case 'code-comment':
+        case 'terminal':
+        case 'browser-annotation':
+        case 'pr-comment':
+        case 'pr-check':
+        case 'file-quote':
+            return true;
+        case 'chat-quote':
+            return context.quote.trim().includes('\n') || context.text.trim() !== '';
+        default:
+            return false;
+    }
+};
 
 const isValidPart = (part: unknown): part is Part => {
     return Boolean(part && typeof part === 'object' && typeof (part as { type?: unknown }).type === 'string');
@@ -12,23 +50,15 @@ export const normalizeParts = (parts: Part[]): Part[] => {
 };
 
 export const extractTextContent = (part: Part): string => {
-    const partWithText = part as PartWithText;
-    const rawText = partWithText.text;
-    if (typeof rawText === 'string') {
-        return rawText;
-    }
-    return partWithText.content || partWithText.value || '';
+    return part.type === 'text' || part.type === 'reasoning' ? part.text : '';
 };
 
 export const isEmptyTextPart = (part: Part): boolean => {
-    if (part.type !== 'text') {
+    if (part.type !== 'text' && part.type !== 'reasoning') {
         return false;
     }
-    const text = extractTextContent(part);
-    return !text || text.trim().length === 0;
+    return isInvisibleText(part.text);
 };
-
-type PartWithSynthetic = Part & { synthetic?: boolean };
 
 interface VisibleFilterOptions {
     includeReasoning?: boolean;
@@ -37,41 +67,6 @@ interface VisibleFilterOptions {
 export const filterVisibleParts = (parts: Part[], options: VisibleFilterOptions = {}): Part[] => {
     const { includeReasoning = true } = options;
     const validParts = normalizeParts(parts);
-
-    // Check if there are any non-synthetic parts
-    const hasNonSynthetic = validParts.some((part) => {
-        const partWithSynthetic = part as PartWithSynthetic;
-        return !partWithSynthetic.synthetic;
-    });
-
-    return validParts.filter((part) => {
-        const partWithSynthetic = part as PartWithSynthetic;
-        const isSynthetic = Boolean(partWithSynthetic.synthetic);
-
-        if (isSynthetic && part.type === 'text') {
-            const text = extractTextContent(part);
-            if (text.includes('<system-reminder>')) {
-                return false;
-            }
-        }
-
-        // User-attached context (inline comments, terminal selections, and
-        // such) is synthetic transport-wise but is user content: it renders
-        // as a context block and must survive alongside regular text.
-        if (isSynthetic && readContextPart(part)) {
-            return true;
-        }
-
-        // Only filter out synthetic parts if there are non-synthetic parts present
-        // Otherwise, show synthetic parts so the message is displayed
-        if (isSynthetic && hasNonSynthetic) {
-            return false;
-        }
-        if (!includeReasoning && part.type === 'reasoning') {
-            return false;
-        }
-        const isPatchPart = part.type === 'patch';
-
-        return !isPatchPart;
-    });
+    if (includeReasoning) return validParts;
+    return validParts.filter((part) => part.type !== 'reasoning');
 };

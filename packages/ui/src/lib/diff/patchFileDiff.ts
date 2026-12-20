@@ -3,6 +3,7 @@ import {
   parsePatchFiles,
   processFile,
   trimPatchContext,
+  type AnnotationSide,
   type FileDiffMetadata,
 } from '@pierre/diffs';
 
@@ -10,12 +11,35 @@ const PATCH_DIFF_CACHE_LIMIT = 64;
 const DEFAULT_PATCH_CONTEXT_LINES = 3;
 const patchFileDiffCache = new Map<string, FileDiffMetadata>();
 
+export const isBinaryPatch = (patch: string): boolean =>
+  /^Binary files .+ differ$/m.test(patch) || /^GIT binary patch$/m.test(patch);
+
+const patchVersionHeader = (patch: string): string | null => {
+  const firstHunk = patch.search(/^@@\s/m);
+  if (firstHunk < 0) return null;
+  const header = patch.slice(0, firstHunk);
+  return /^index (?:[a-f0-9]{40}|[a-f0-9]{64})\.\.(?:[a-f0-9]{40}|[a-f0-9]{64})(?: [0-7]+)?$/m.test(header)
+    ? header : null;
+};
+
+export const haveMatchingPatchVersions = (displayPatch: string, actionPatch: string): boolean => {
+  const displayHeader = patchVersionHeader(displayPatch);
+  return displayHeader !== null && displayHeader === patchVersionHeader(actionPatch);
+};
+
+interface FileDiffFromPatchOptions {
+  contextLines?: number;
+  complete?: boolean;
+}
+
 export const fileDiffFromPatch = (
   file: string,
   patch: string,
-  contextLines = DEFAULT_PATCH_CONTEXT_LINES
+  options: FileDiffFromPatchOptions = {},
 ): FileDiffMetadata => {
-  const key = `${file}\0${contextLines}\0${patch}`;
+  const contextLines = options.contextLines ?? DEFAULT_PATCH_CONTEXT_LINES;
+  const complete = options.complete === true;
+  const key = `${file}\0${contextLines}\0${complete ? '1' : '0'}\0${patch}`;
   const cached = patchFileDiffCache.get(key);
   if (cached) {
     patchFileDiffCache.delete(key);
@@ -23,7 +47,7 @@ export const fileDiffFromPatch = (
     return cached;
   }
 
-  const completeContents = completePatchContents(patch);
+  const completeContents = complete ? completePatchContents(patch) : undefined;
   const value = completeContents
     ? (processFile(trimPatchContext(patch, contextLines), {
       oldFile: { name: file, contents: completeContents.before },
@@ -126,53 +150,60 @@ const joinPatchLines = (lines: Array<{ text: string; newline: boolean }>): strin
 const emptyFileDiff = (file: string): FileDiffMetadata =>
   parseDiffFromFile({ name: file, contents: '' }, { name: file, contents: '' });
 
-/**
- * Split a unified diff patch for a single file into standalone per-hunk patches.
- *
- * Each returned patch preserves the original file header (everything before the
- * first `@@` hunk header) plus exactly one hunk, producing a patch that can be
- * fed to `git apply` on its own.
- *
- * Returns an empty array when no hunk headers are present.
- */
 export const splitPatchIntoHunks = (patch: string): string[] => {
   if (!patch) return [];
 
-  const lines = patch.split(/\r?\n/);
-  const hunkHeaderRegex = /^@@\s/;
-  const headerLines: string[] = [];
-  let firstHunk = 0;
-  while (firstHunk < lines.length && !hunkHeaderRegex.test(lines[firstHunk] ?? '')) {
-    headerLines.push(lines[firstHunk]);
-    firstHunk += 1;
-  }
-
-  if (firstHunk >= lines.length) {
-    return [];
-  }
-
-  const hunks: string[][] = [];
-  for (let index = firstHunk; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (hunkHeaderRegex.test(line ?? '')) {
-      hunks.push([...headerLines, line]);
-    } else if (hunks.length > 0) {
-      hunks[hunks.length - 1].push(line ?? '');
-    }
-  }
-
-  return hunks.map((hunkLines) => hunkLines.join('\n'))
-    .filter((hunk) => hunk.trim().length > 0)
-    .map((hunk) => (hunk.endsWith('\n') ? hunk : `${hunk}\n`));
+  const starts = [...patch.matchAll(/^@@\s/gm)].map((match) => match.index);
+  if (starts.length === 0) return [];
+  const header = patch.slice(0, starts[0]);
+  return starts.map((start, index) => {
+    const hunk = header + patch.slice(start, starts[index + 1] ?? patch.length);
+    return hunk.endsWith('\n') ? hunk : `${hunk}\n`;
+  });
 };
 
-/**
- * Extract a standalone patch for a single hunk by zero-based index.
- *
- * Returns `null` when the index is out of range or the patch has no hunks.
- */
 export const extractHunkPatch = (patch: string, hunkIndex: number): string | null => {
   if (!Number.isInteger(hunkIndex) || hunkIndex < 0) return null;
   const hunks = splitPatchIntoHunks(patch);
   return hunks[hunkIndex] ?? null;
+};
+
+export interface PatchHunkAnchor {
+  index: number;
+  side: AnnotationSide;
+  lineNumber: number;
+  span: Record<AnnotationSide, readonly [number, number]>;
+}
+
+export const getPatchHunkAnchors = (patch: string): PatchHunkAnchor[] => {
+  const anchors: PatchHunkAnchor[] = [];
+  for (const [index, hunk] of splitPatchIntoHunks(patch).entries()) {
+    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@[^\n]*(?:\n|$)/m.exec(hunk);
+    if (!header) continue;
+    let deletionLine = Number(header[1]);
+    let additionLine = Number(header[3]);
+    let anchor: Omit<PatchHunkAnchor, 'span'> | undefined;
+    for (const line of hunk.slice(header.index + header[0].length).split('\n')) {
+      if (line.startsWith('-')) {
+        anchor = { index, side: 'deletions', lineNumber: deletionLine++ };
+      } else if (line.startsWith('+')) {
+        anchor = { index, side: 'additions', lineNumber: additionLine++ };
+      } else if (line.startsWith(' ')) {
+        deletionLine += 1;
+        additionLine += 1;
+      }
+    }
+    if (anchor && Number.isSafeInteger(anchor.lineNumber) && anchor.lineNumber > 0) {
+      const deletionStart = Number(header[1]);
+      const additionStart = Number(header[3]);
+      anchors.push({
+        ...anchor,
+        span: {
+          deletions: [deletionStart, deletionLine - 1],
+          additions: [additionStart, additionLine - 1],
+        },
+      });
+    }
+  }
+  return anchors;
 };

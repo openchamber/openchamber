@@ -1,48 +1,50 @@
 ---
-title: Remote-Instanzen
-description: Verbinde die Desktop-App per SSH mit OpenChamber auf einem anderen Rechner.
+title: Maschinen
+description: Verbinde Computer und Handys mit OpenChamber und verwalte Zugriff und Agentenkapazität.
 ---
 
-# Remote-Instanzen
+# Maschinen
 
-Die Desktop-App kann per SSH mit OpenChamber auf einem anderen Rechner verbunden werden — einem Arbeitsserver, einer Cloud-Box, einem Homelab — und dessen UI so auf deinen Bildschirm bringen, als wäre sie lokal. Richte das unter **Settings → Remote Instances** ein.
+Unter **Einstellungen → Maschinen** verbindest du einen anderen Computer, auf dem OpenChamber läuft. Sobald er in der Liste steht, kannst du [seine Sitzungen](/de/sidebar/#sitzungen-auf-anderen-rechnern) im aktuellen Fenster öffnen oder OpenChamber auf diesem Rechner in einem eigenen Fenster nutzen.
 
-> Remote-Instanzen sind eine Funktion **nur für den Desktop**. Im Web oder in VS Code verbindest du dich stattdessen über die Umgebungsvariablen in [OpenCode Server](/opencode-server/) mit einem Remote-Server.
+## Per Kopplungslink hinzufügen
 
-## Remote-Instanz hinzufügen
+1. Öffne auf dem Computer, den du hinzufügen willst, **Einstellungen → Maschinen → Wer diesen Computer nutzen darf** und wähle **Diesen Computer vom Handy oder einem anderen Computer aus nutzen → Anderer Computer**.
+2. Gib den Namen des Computers ein, von dem aus du dich verbindest, wähle **Link erstellen** und dann **Link kopieren**.
+3. Öffne auf dem Computer, von dem aus du dich verbindest, **Einstellungen → Maschinen → Von hier aus eine andere Maschine nutzen → Kopplungslink**, füge den Link ein und füge die Maschine hinzu.
 
-1. Öffne **Settings → Remote Instances** und füge eine hinzu.
-2. Gib den SSH-Befehl an, den du normalerweise für den Zugriff auf den Rechner verwendest, plus einen Spitznamen.
-3. Wähle, wie OpenChamber dort läuft:
-   - **managed** — OpenChamber installiert und startet sich auf dem entfernten Rechner selbst
-   - **external** — verbinde dich mit einer Instanz, die bereits läuft
-4. Verbinde dich.
+Die Maschine erscheint unter **Maschinen**. Der Link funktioniert einmal und läuft ab, wenn er nicht genutzt wird. Um einem Handy Zugriff zu geben, wähle **Handy (QR-Code)** und [scanne den QR-Code](/de/connect-devices/).
 
-OpenChamber geht die Schritte durch — Verbindung prüfen, Remote einrichten, Server starten und den Port weiterleiten — und zeigt bei jedem Schritt, wo es gerade ist. Wenn **ready** erreicht ist, wird die entfernte UI lokal geladen.
+## Per Adresse oder SSH hinzufügen
 
-## Anmeldedaten
+Öffne **Einstellungen → Maschinen → Von hier aus eine andere Maschine nutzen** und wähle eine Verbindungsart:
 
-Du entscheidest, ob SSH- und UI-Passwörter gespeichert werden oder ob du sie jedes Mal eingibst. Wenn die Verbindung abbricht, meldet OpenChamber, welcher Schritt fehlgeschlagen ist, damit du ihn beheben kannst — siehe [Remote access](/troubleshooting/remote-access/).
+- **Adresse**. Gib eine Adresse ein, die dein OpenChamber-Server erreichen kann. Im Web gibst du das UI-Passwort der Maschine ein, falls sie eins hat. Das Adressformular der Desktop-App nimmt ein Verbindungstoken und zusätzliche Anfrage-Header an. Für einen Computer irgendwo im Internet verwende einen Kopplungslink.
+- **SSH**. Im Web gibst du ein SSH-Ziel wie `user@host` und den OpenChamber-Port auf dieser Maschine ein. Der Server verwendet seine SSH-Schlüssel oder seinen SSH-Agenten. Läuft OpenChamber dort noch nicht, wähle **OpenChamber bei Bedarf dort installieren**. In der Desktop-App wählst du einen gespeicherten SSH-Host oder gibst den SSH-Befehl ein, den du sonst verwendest. Siehe [SSH-Hosts & Proxying](/de/ssh-hosts-proxying/).
 
-## Verbindungslinks
+Wenn die Maschine sich nicht verbindet, hilft [Fehlerbehebung: Remote-Zugriff](/de/troubleshooting/remote-access/).
 
-Wenn auf einem entfernten Rechner bereits OpenChamber läuft, ist ein Kopplungslink der einfachste Weg, die Desktop-App zu verbinden. Öffne auf der UI des entfernten Servers **Settings → Remote Instances → Connect to this server → Add a device**, erstelle einen Link und importiere ihn auf deinem Desktop unter **Settings → Remote Instances → Other OpenChamber servers → Import Link**. Den vollständigen Ablauf findest du unter [Connect a Device](/connect-devices/).
+## Status und Aktionen einer Maschine
 
-Ein mit **Anywhere** erstellter Link enthält sowohl eine direkte Adresse als auch eine Route über das [Private Relay](/private-relay/): Die Desktop-App verbindet sich direkt, wenn sie den Server erreichen kann (gleiches Netzwerk), und fällt auf das Ende-zu-Ende-verschlüsselte Relay zurück, wenn du unterwegs bist. Der Status neben jedem gespeicherten Server zeigt, welche Route gerade verwendet wird.
+Die Zeile einer Maschine zeigt ihren Namen, den Verbindungsstatus, den Verbindungsweg und die OpenChamber-Version. Bei Maschinen, die an der automatischen Maschinenwahl teilnehmen, zeigt sie außerdem freie Agentenplätze. Klappe die Zeile auf, um ihre Projekte und die [Projekte, die sie aktuell hält](/de/projects-on-machines/), zu sehen.
 
-Du kannst einen Link auch in einem Terminal auf dem entfernten Rechner erstellen:
+Im Menü der Zeile kannst du ein Projekt öffnen oder hinzufügen, die Maschine umbenennen, **Agenten dürfen diese Maschine nutzen** oder **Arbeit hierher senden, wenn Platz ist** einschalten, bei eingeschalteter Option **Agenten gleichzeitig** ändern oder eine Offline-Verbindung erneut versuchen. Welche Aktionen verfügbar sind, hängt von der Verbindung ab:
 
-```bash
-openchamber connect-url --port 3000 --server http://your-host:3000 --qr
-```
+- **Desktop**. Wähle **Dieses Fenster darauf umschalten**, um das ganze Fenster zu wechseln, oder **In eigenem Fenster öffnen**, um beide offen zu halten. **Beim Start öffnen** macht sie zur Verbindung beim Start. Mit **Verbindung bearbeiten** änderst du ihre Einstellungen. SSH-Verbindungen bieten außerdem **Verbinden** oder **Trennen**.
+- **Web**. Wähle **In neuem Tab öffnen**, wenn der Browser die Adresse der Maschine direkt öffnen kann.
 
-`connect-url` startet den Server zuerst, wenn auf diesem Port nichts läuft. Füge `--api-only` für einen headless Server hinzu, `--lan`, um beim Starten an das LAN zu binden, `--ui-password`, um den Browserzugriff zu schützen, und `--name`, um die gespeicherte Verbindung zu benennen. Füge `--relay` für einen Link hinzu, der auch außerhalb des lokalen Netzwerks funktioniert: Das Gerät bevorzugt die direkte Verbindung, wenn sie erreichbar ist, und fällt auf das [Private Relay](/private-relay/) zurück — die Instanz startet das Relay selbstständig.
+**Agenten dürfen diese Maschine nutzen** ist bei einer neu hinzugefügten Maschine aus. Solange es aus ist, können Agenten auf diesem Computer dort keine Sitzungen oder Workflow-Agenten starten und erfahren nicht, dass es die Maschine gibt. Du selbst öffnest und nutzt sie weiter, und deine eigene Wahl **Am wenigsten ausgelastete Maschine** kann sie weiterhin auswählen. Maschinen, die vor diesem Schalter hinzugefügt wurden, haben ihn eingeschaltet.
 
-Der erzeugte Link enthält ein Einmal-Geheimnis zum Koppeln. Nach dem Import besitzt das Gerät sein eigenes Client-Token — getrennt vom UI password des Browsers —, das Server-Neustarts überdauert, bis du es auf dem ausstellenden Server widerrufst.
+**Entfernen** nimmt die Maschine aus der Liste; ihre Sitzungen und Dateien bleiben dort. Konnte der Zugriff nicht widerrufen werden, weil die Maschine offline war, folge dem Hinweis in der Zeile oder widerrufe den Zugriff auf der anderen Maschine.
 
-## Verwandt
+## Dieser Computer
 
-- [Connect a Device](/connect-devices/) — Kopplungslinks, QR-Codes und Geräteverwaltung
-- [Private Relay](/private-relay/) — wie "Anywhere"-Verbindungen funktionieren
-- [OpenCode Server](/opencode-server/) — eine Verbindung zu einem entfernten Server in Web oder VS Code herstellen
-- [Remote access](/troubleshooting/remote-access/) — wenn eine Verbindung nicht zustande kommt
+- **Arbeit hierher senden, wenn Platz ist** lässt die [automatische Maschinenwahl](/de/agent-control-tool/#sitzung-auf-einem-anderen-rechner-starten) diesen Computer auswählen.
+- **Agenten gleichzeitig** erscheint, wenn diese Option an ist. Die automatische Maschinenwahl und Workflow-Agenten senden keine Arbeit mehr hierher, sobald so viele Sitzungen laufen.
+- **Wohin andere Maschinen Projekte klonen** legt fest, wohin dieser Computer Projekte von anderen Maschinen klont.
+
+## Wer diesen Computer nutzen darf
+
+**Wer diesen Computer nutzen darf** listet die Verbindungen auf, denen dieser Computer Zugriff gegeben hat, wie sie ihn bekommen haben und wann. Mit **Widerrufen** an einem Eintrag beendest du seinen Zugriff. Um dich nach dem Widerruf wieder zu verbinden, erstelle auf diesem Computer einen neuen Kopplungslink.
+
+Ein Computer, der diesen als Maschine nutzt, hat außerdem **Agenten-Tools und Workflows von … erlauben**. Schalte es aus, damit die Agenten-Tools und Workflows von OpenChamber auf jenem Computer diesen nicht nutzen. Die Person dort kann hier weiterhin Sitzungen öffnen und nutzen. Sitzungen und geplante Aufgaben, die die Agenten schon gestartet haben, laufen weiter, bis du sie stoppst. Programme auf jenem Computer können weiterhin als diese Person handeln; um alles zu trennen, widerrufe den Zugriff.

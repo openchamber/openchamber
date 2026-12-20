@@ -81,6 +81,13 @@ running.
   obvious (e.g. `app.example.com`, `~/.secrets/cf-token`).
 - One command per idea. Don't chain unrelated commands just to look compact.
 
+## Update a page after a behaviour change
+
+When a feature starts working differently, re-read its page from the new
+behaviour, starting with the intro. Patching only the sentences that name the
+changed detail leaves an opening that still describes the old feature. Then
+update every translated copy of the page the same way.
+
 ## Add a new docs page
 
 1. Create a new file in `packages/docs/content/docs/`.
@@ -206,12 +213,15 @@ other language mirrors the English files under a locale folder.
 | German | `de/` | `de` |
 | Japanese | `ja/` | `ja` |
 | Turkish | `tr/` | `tr` |
+| Dutch | `nl/` | `nl` |
+| Italian | `it/` | `it` |
+| Galician | `gl/` | `gl` |
 
 > [!IMPORTANT]
 > The **content folder** uses the lowercase locale key (`zh-cn`, `pt-br`); the
 > **sidebar `translations`** key uses the BCP-47 language tag (`zh-CN`, `pt-BR`).
 > They look similar but are not interchangeable — Starlight resolves them with
-> different rules. Everything else (`uk`, `es`, `ko`, `pl`, `fr`, `de`, `ja`, `tr`, `en`) is identical
+> different rules. Everything else (`uk`, `es`, `ko`, `pl`, `fr`, `de`, `ja`, `tr`, `nl`, `it`, `gl`, `en`) is identical
 > in both columns.
 
 This locale set is mirrored in the website at
@@ -309,8 +319,9 @@ A label with no translation for the active locale falls back to the English
 
 `bun run docs:validate` walks every `.mdx` under `content/docs/` — **including
 translations** — and fails if any page is missing `title` or `description`
-frontmatter, or if a sidebar `link` does not resolve to an English page. Run it
-after adding or translating pages.
+frontmatter, if a sidebar `link` does not resolve to an English page, or if a
+root-relative link in a page body (`/page/`, `/uk/page/`) points at no page. Run
+it after adding or translating pages.
 
 ## Sync into openchamber-website
 

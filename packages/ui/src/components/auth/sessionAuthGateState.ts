@@ -9,12 +9,8 @@ export const runtimeIdentityMatches = (left: RuntimeIdentity, right: RuntimeIden
   return left.apiBaseUrl === right.apiBaseUrl && left.runtimeKey === right.runtimeKey;
 };
 
-export const resolveStatusCheckFailureState = (options: {
-  shouldUseDesktopShellPasswordLogin?: boolean;
-}): Exclude<GateState, 'pending' | 'authenticated' | 'rate-limited'> => {
-  if (options.shouldUseDesktopShellPasswordLogin) {
-    return 'locked';
-  }
+export const initialGateState = (skipAuth: boolean, localWindowTrusted: boolean): GateState => (
+  skipAuth || localWindowTrusted ? 'authenticated' : 'pending'
+);
 
-  return 'error';
-};
+export const failedCheckState = (localWindowTrusted: boolean): GateState => (localWindowTrusted ? 'authenticated' : 'error');

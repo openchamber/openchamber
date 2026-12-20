@@ -1,5 +1,5 @@
 import React from 'react';
-import type { Session } from '@opencode-ai/sdk/v2';
+import type { Session } from '@/lib/opencode/model';
 import type { SessionGroup, SessionNode } from '../types';
 import { normalizePath } from '../utils';
 import { useUIStore } from '@/stores/useUIStore';
@@ -20,26 +20,17 @@ type Args = {
   handleSessionSelect: (sessionId: string, sessionDirectory: string | null) => void;
   newSessionDraftOpen: boolean;
   mobileVariant: boolean;
-  openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null }) => void;
+  openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean }) => void;
   setSessionSwitcherOpen: (open: boolean) => void;
 };
 
-export type MissingProjectSessionSelection =
+type MissingProjectSessionSelection =
   | { kind: 'preserve-current' }
   | { kind: 'open-draft' }
   | { kind: 'select-session'; sessionId: string }
   | { kind: 'none' };
 
-/**
- * Resolves the active-project action after its rendered session map does not
- * contain the current session.
- *
- * Authoritative ownership wins. If ownership is still unknown, a session that
- * already appears under another project's rendered map is treated as foreign,
- * while a session missing from every rendered map is preserved so stale
- * worktree metadata can catch up.
- */
-export function resolveMissingProjectSessionSelection<T>({
+function resolveMissingProjectSessionSelection<T>({
   activeProjectId,
   currentSessionId,
   currentSessionOwnerProjectId,
@@ -87,7 +78,7 @@ export function resolveMissingProjectSessionSelection<T>({
   return { kind: 'select-session', sessionId: targetSessionId };
 }
 
-export const useProjectSessionSelection = (args: Args): void => {
+const useProjectSessionSelection = (args: Args): void => {
   const {
     projectSections,
     activeProjectId,
@@ -165,6 +156,12 @@ export const useProjectSessionSelection = (args: Args): void => {
     if (!section) {
       return;
     }
+
+    if (previousActiveProjectRef.current === null) {
+      previousActiveProjectRef.current = activeProjectId;
+      return;
+    }
+
     const projectMap = projectSessionMeta.metaByProject.get(activeProjectId);
 
     if (currentSessionId && projectMap && projectMap.has(currentSessionId)) {
@@ -190,8 +187,6 @@ export const useProjectSessionSelection = (args: Args): void => {
       fallbackSessionId: projectSessionMeta.firstSessionByProject.get(activeProjectId)?.id ?? null,
     });
 
-    // Keep the project unprocessed while ownership/maps may still catch up,
-    // so a later owner of another project can still select B.
     if (selection.kind === 'preserve-current') {
       if (currentSessionOwnerProjectId === activeProjectId) {
         previousActiveProjectRef.current = activeProjectId;

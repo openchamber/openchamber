@@ -1,15 +1,25 @@
 import React from 'react';
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
+import { useShallow } from 'zustand/react/shallow';
 import type {
   GitStatus,
   GitBranch,
+  GitBranchListOptions,
   GitLogResponse,
   GitIdentitySummary,
+  GitFileDiffResponse,
+  GitSubmoduleState,
 } from '@/lib/api/types';
-import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
+import { getDeferredSafeStorage, listStorageKeys } from '@/stores/utils/safeStorage';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { subscribeGitStatusInvalidations } from '@/lib/gitStatusInvalidation';
+import { GitDirectoriesUnsupportedError, listGitDirectories, type GitDirectoriesListing } from '@/lib/gitDirectories';
+import { beginDiffRead, dropIdleDiffReads, inFlightDiffReads } from './gitDiffReads';
+import { mergeGitStatus } from './gitStatusMerge';
+import { selectAutoNestedRepoExclusions, selectNestedRepos, type NestedRepoDiscoveryEntry } from './nestedRepoDiscovery';
+import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations } from '@/lib/gitStatusInvalidation';
+import { GitRepositoryUnreadableError } from '@/lib/gitRepositoryUnreadable';
+import { getWorktreeBootstrapState } from '@/lib/worktrees/worktreeBootstrap';
 
 const LOG_STALE_THRESHOLD = 10000;
 const REPO_CHECK_STALE_THRESHOLD = 60_000;
@@ -20,21 +30,34 @@ const DIFF_PREFETCH_MAX_FILES = 25;
 const DIFF_PREFETCH_FOCUS_MAX_FILES = 40;
 const DIFF_PREFETCH_CONCURRENCY = 2;
 const DIFF_PREFETCH_TIMEOUT_MS = 15000;
-const DIFF_PREFETCH_LARGE_FILE_THRESHOLD = 500; // skip prefetch for files with >500 changed lines
+const DIFF_PREFETCH_LARGE_FILE_THRESHOLD = 500;
 
-// Diff cache limits to prevent memory bloat with many modified files
 const DIFF_CACHE_MAX_ENTRIES = 30;
-const DIFF_CACHE_MAX_TOTAL_SIZE_BYTES = 20 * 1024 * 1024; // 20MB
+const DIFF_CACHE_MAX_TOTAL_SIZE_BYTES = 20 * 1024 * 1024;
 const DIFF_CACHE_MAX_GLOBAL_ENTRIES = 200;
 type GitStatusFetchMode = 'full' | 'light';
+type GitStatusRequestOptions = { mode?: 'light'; fresh?: boolean };
+
+export type { NestedRepoDiscovery } from './nestedRepoDiscovery';
+
+type CachedGitDiff = {
+  original: string;
+  modified: string;
+  isBinary?: boolean;
+  submodule: GitSubmoduleState | null;
+};
+
+type CachedGitDiffEntry = CachedGitDiff & { fetchedAt: number; sizeBytes: number };
 
 interface DirectoryGitState {
   isGitRepo: boolean | null;
+  repoUnreadable: string | null;
   status: GitStatus | null;
+  linesOwed: boolean;
   branches: GitBranch | null;
   log: GitLogResponse | null;
   identity: GitIdentitySummary | null;
-  diffCache: Map<string, { original: string; modified: string; fetchedAt: number; isBinary?: boolean }>;
+  diffCache: Map<string, CachedGitDiffEntry>;
   indexRevision: number;
   lastRepoCheckAt: number;
   lastStatusFetch: number;
@@ -43,6 +66,7 @@ interface DirectoryGitState {
   lastBranchesFetch: number;
   lastIdentityFetch: number;
   logMaxCount: number;
+  askedRemoteOnlyBranches: string[];
   isLoadingStatus: boolean;
   isLoadingLog: boolean;
   isLoadingBranches: boolean;
@@ -58,8 +82,9 @@ interface GitStore {
   setActiveDirectory: (directory: string | null) => void;
   getDirectoryState: (directory: string) => DirectoryGitState | null;
 
-  fetchStatus: (directory: string, git: GitAPI, options?: { silent?: boolean; mode?: 'light'; force?: boolean }) => Promise<boolean>;
-  fetchBranches: (directory: string, git: GitAPI) => Promise<void>;
+  fetchStatus: (directory: string, git: GitAPI, options?: { silent?: boolean; mode?: 'light'; force?: boolean; throwOnError?: boolean }) => Promise<boolean>;
+  fetchBranches: (directory: string, git: GitAPI, options?: { remote?: 'live' }) => Promise<void>;
+  isAskingRemotes: (directory: string) => boolean;
   fetchLog: (directory: string, git: GitAPI, maxCount?: number) => Promise<void>;
   fetchIdentity: (directory: string, git: GitAPI) => Promise<void>;
   fetchAll: (directory: string, git: GitAPI, options?: { force?: boolean; silentIfCached?: boolean }) => Promise<void>;
@@ -70,45 +95,50 @@ interface GitStore {
   restoreStatus: (directory: string, status: GitStatus | null) => void;
   bumpIndexRevision: (directory: string) => void;
 
-  getDiff: (directory: string, filePath: string) => { original: string; modified: string; fetchedAt: number; isBinary?: boolean } | null;
-  setDiff: (directory: string, filePath: string, diff: { original: string; modified: string; isBinary?: boolean }, expectedRuntimeKey?: string) => void;
+  getDiff: (directory: string, filePath: string) => CachedGitDiff & { fetchedAt: number } | null;
+  setDiff: (directory: string, filePath: string, diff: CachedGitDiff, expectedRuntimeKey?: string) => void;
   clearDiffCache: (directory: string, filePaths?: string[]) => void;
   fetchAllDiffs: (directory: string, git: GitAPI) => Promise<void>;
   prefetchDiffs: (directory: string, git: GitAPI, filePaths: string[], options?: { maxFiles?: number }) => Promise<void>;
+  beginDiffRead: (directory: string, filePath: string) => () => void;
 
   setLogMaxCount: (directory: string, maxCount: number) => void;
+
+  nestedReposByRoot: Map<string, NestedRepoDiscoveryEntry>;
+  nestedRepoSelection: Map<string, string>;
+  autoNestedRepoSelections: Set<string>;
+  staleClearedSelections: Map<string, Set<string>>;
+  ensureNestedRepos: (root: string, options?: { force?: boolean }) => Promise<void>;
+  selectNestedRepo: (root: string, repository: string, options?: { persist?: boolean }) => void;
+  clearNestedRepoSelection: (root: string) => void;
+
+  recheckRepository: (directory: string, git: GitAPI) => Promise<boolean>;
 
   refresh: (git: GitAPI, options?: { force?: boolean }) => Promise<void>;
   resetForRuntimeSwitch: (runtimeKey: string) => void;
 }
 
-interface GitFileDiffResponse {
-  original: string;
-  modified: string;
-  path: string;
-  isBinary?: boolean;
-}
 
 interface GitAPI {
   checkIsGitRepository: (directory: string) => Promise<boolean>;
-  getGitStatus: (directory: string, options?: { mode?: 'light' }) => Promise<GitStatus>;
-  getGitBranches: (directory: string) => Promise<GitBranch>;
-  getGitLog: (directory: string, options?: { maxCount?: number }) => Promise<GitLogResponse>;
-  getCurrentGitIdentity: (directory: string) => Promise<GitIdentitySummary | null>;
-  getGitFileDiff: (directory: string, options: { path: string }) => Promise<GitFileDiffResponse>;
+  getGitStatus: (directory: string, options?: GitStatusRequestOptions) => Promise<GitStatus>;
+  getGitBranches: (directory: string, options?: GitBranchListOptions) => Promise<GitBranch>;
+  getGitLog?: (directory: string, options?: { maxCount?: number }) => Promise<GitLogResponse>;
+  getCurrentGitIdentity?: (directory: string) => Promise<GitIdentitySummary | null>;
+  getGitFileDiff?: (directory: string, options: { path: string; staged?: boolean; previousPath?: string }) => Promise<GitFileDiffResponse>;
 }
 
-const inFlightDiffFetchesByDirectory = new Map<string, Set<string>>();
 const diffFetchGenerationByDirectory = new Map<string, number>();
 const inFlightStatusFetches = new Map<string, { promise: Promise<boolean>; statusMutationRevision: number }>();
 const inFlightEnsureAllByDirectory = new Map<string, Promise<void>>();
+const unreadableReadsInARow = new Map<string, number>();
+const directoriesAskingRemotes = new Set<string>();
+const inFlightNestedRepoDiscovery = new Map<string, Promise<void>>();
 const requestGenerationByChannel = new Map<string, number>();
 const statusMutationRevisionByDirectory = new Map<string, number>();
 let gitRuntimeGeneration = 0;
 let activeGitRuntimeKey = getRuntimeKey();
 
-// Trimmed to match `gitApiHttp`'s cache keys, so an invalidation notified for a
-// directory keys the same entry the store's own lookups do.
 const runtimeDirectoryKey = (runtimeKey: string, directory: string) =>
   JSON.stringify([runtimeKey, directory.trim()]);
 const getStatusFetchKey = (runtimeKey: string, directory: string, mode: GitStatusFetchMode): string =>
@@ -157,13 +187,8 @@ const bumpStatusMutationRevision = (runtimeKey: string, directory: string): void
 const getStatusMutationRevision = (runtimeKey: string, directory: string): number =>
   statusMutationRevisionByDirectory.get(runtimeDirectoryKey(runtimeKey, directory)) ?? 0;
 
-// A successful status-affecting git mutation invalidates the runtime adapter's
-// status cache (see lib/gitStatusInvalidation.ts). Bump the per-directory
-// mutation revision so a status request admitted before the mutation can
-// neither be joined by a post-mutation refresh nor commit its stale payload
-// over the refreshed state.
-subscribeGitStatusInvalidations((directory) => {
-  bumpStatusMutationRevision(getRuntimeKey(), directory);
+subscribeGitStatusInvalidations((directory, runtimeKey = getRuntimeKey()) => {
+  bumpStatusMutationRevision(runtimeKey, directory);
 });
 
 const getDiffFetchGeneration = (directory: string): number =>
@@ -175,20 +200,13 @@ const bumpDiffFetchGeneration = (directory: string): number => {
   return next;
 };
 
-const getInFlightDiffs = (directory: string): Set<string> => {
-  const key = runtimeDirectoryKey(getRuntimeKey(), directory);
-  const existing = inFlightDiffFetchesByDirectory.get(key);
-  if (existing) {
-    return existing;
-  }
-  const created = new Set<string>();
-  inFlightDiffFetchesByDirectory.set(key, created);
-  return created;
-};
+const getInFlightDiffs = (directory: string): Set<string> => inFlightDiffReads(runtimeDirectoryKey(getRuntimeKey(), directory));
 
 const createEmptyDirectoryState = (): DirectoryGitState => ({
   isGitRepo: null,
+  repoUnreadable: null,
   status: null,
+  linesOwed: false,
   branches: null,
   log: null,
   identity: null,
@@ -201,133 +219,193 @@ const createEmptyDirectoryState = (): DirectoryGitState => ({
   lastBranchesFetch: 0,
   lastIdentityFetch: 0,
   logMaxCount: 25,
+  askedRemoteOnlyBranches: [],
   isLoadingStatus: false,
   isLoadingLog: false,
   isLoadingBranches: false,
   isLoadingIdentity: false,
 });
 
-// ---------------------------------------------------------------------------
-// Persisted branch cache (stale-while-revalidate)
-//
-// `git branch` is slow on cold start and the draft branch selector above the
-// composer is gated behind it — it's the slowest-loading composer element.
-// Cache the per-directory branch list to localStorage and seed the store on
-// init so the selector paints instantly from the last-known branches; a stale
-// refresh runs in the background (see ChatInput's draft-branch effect). Only the
-// branch list is cached — never status/log/diff.
-// ---------------------------------------------------------------------------
-const GIT_BRANCH_CACHE_KEY = 'oc.gitBranchCache';
-const GIT_BRANCH_CACHE_V2_KEY = 'oc.gitBranchCache.v2';
+const GIT_BRANCH_CACHE_INDEX_KEY = 'oc.gitBranchCache.v3';
+const GIT_BRANCH_CACHE_ENTRY_PREFIX = 'oc.gitBranchCache.v3:';
+const RETIRED_BRANCH_CACHE_KEYS = ['oc.gitBranchCache', 'oc.gitBranchCache.v2'];
 const MAX_BRANCH_CACHE_RUNTIMES = 8;
 const MAX_BRANCH_CACHE_DIRECTORIES = 50;
-type BranchCacheEnvelope = {
-  version: 2;
-  legacyClaimed: boolean;
-  runtimes: Record<string, { updatedAt: number; directories: Record<string, { branches: GitBranch; updatedAt: number }> }>;
+type BranchCacheIndex = {
+  version: 3;
+  runtimes: Record<string, { updatedAt: number; directories: Record<string, number> }>;
 };
 
-const emptyBranchCache = (): BranchCacheEnvelope => ({ version: 2, legacyClaimed: false, runtimes: {} });
+const branchCacheEntryKey = (runtimeKey: string, directory: string): string =>
+  `${GIT_BRANCH_CACHE_ENTRY_PREFIX}${JSON.stringify([runtimeKey, directory])}`;
 
-const readBranchCacheEnvelope = (runtimeKey: string): BranchCacheEnvelope => {
-  try {
-    const storage = getDeferredSafeStorage();
-    const raw = storage.getItem(GIT_BRANCH_CACHE_V2_KEY);
-    const parsed = raw ? JSON.parse(raw) as Partial<BranchCacheEnvelope> : emptyBranchCache();
-    const envelope: BranchCacheEnvelope = parsed?.version === 2 && parsed.runtimes && typeof parsed.runtimes === 'object'
-      ? { version: 2, legacyClaimed: Boolean(parsed.legacyClaimed), runtimes: parsed.runtimes }
-      : emptyBranchCache();
-    if (!envelope.legacyClaimed) {
-      const legacyRaw = storage.getItem(GIT_BRANCH_CACHE_KEY);
-      if (legacyRaw) {
-        const legacy = JSON.parse(legacyRaw) as Record<string, GitBranch>;
-        const directories: BranchCacheEnvelope['runtimes'][string]['directories'] = {};
-        for (const [directory, branches] of Object.entries(legacy ?? {})) {
-          if (directory && branches && Array.isArray(branches.all)) directories[directory] = { branches, updatedAt: 0 };
-        }
-        if (Object.keys(directories).length > 0) envelope.runtimes[runtimeKey] = { updatedAt: 0, directories };
-      }
-      envelope.legacyClaimed = true;
-      const serialized = JSON.stringify(envelope);
-      storage.setItem(GIT_BRANCH_CACHE_V2_KEY, serialized);
-      if (storage.getItem(GIT_BRANCH_CACHE_V2_KEY) === serialized) storage.removeItem(GIT_BRANCH_CACHE_KEY);
-    }
-    return envelope;
-  } catch {
-    return emptyBranchCache();
+const newestFirst = <T>(entries: Record<string, T>, updatedAt: (value: T) => number, limit: number) => {
+  const sorted = Object.entries(entries).sort(([, left], [, right]) => updatedAt(right) - updatedAt(left));
+  return { kept: Object.fromEntries(sorted.slice(0, limit)), dropped: sorted.slice(limit) };
+};
+
+const readBranchCacheIndex = (): BranchCacheIndex => {
+  const storage = getDeferredSafeStorage();
+  for (const key of RETIRED_BRANCH_CACHE_KEYS) {
+    if (storage.getItem(key) !== null) storage.removeItem(key);
   }
+  try {
+    const raw = storage.getItem(GIT_BRANCH_CACHE_INDEX_KEY);
+    const parsed = raw ? JSON.parse(raw) as Partial<BranchCacheIndex> : null;
+    if (parsed?.version === 3 && parsed.runtimes && typeof parsed.runtimes === 'object') {
+      return { version: 3, runtimes: parsed.runtimes };
+    }
+  } catch {
+    // An unreadable index starts over; a directory cached again overwrites its old entry.
+  }
+  return { version: 3, runtimes: {} };
+};
+
+const localBranchesOnly = (branches: GitBranch): GitBranch => {
+  const isLocal = (name: string) => !name.startsWith('remotes/');
+  return {
+    ...branches,
+    all: branches.all.filter(isLocal),
+    branches: Object.fromEntries(Object.entries(branches.branches ?? {}).filter(([name]) => isLocal(name))),
+  };
 };
 
 const writeCachedBranches = (runtimeKey: string, directory: string, branches: GitBranch): void => {
   if (!directory || !branches) return;
   try {
-    const envelope = readBranchCacheEnvelope(runtimeKey);
+    const storage = getDeferredSafeStorage();
+    const index = readBranchCacheIndex();
     const now = Date.now();
-    const current = envelope.runtimes[runtimeKey]?.directories ?? {};
-    const directories = { ...current, [directory]: { branches, updatedAt: now } };
-    const boundedDirectories = Object.fromEntries(
-      Object.entries(directories).sort(([, left], [, right]) => right.updatedAt - left.updatedAt).slice(0, MAX_BRANCH_CACHE_DIRECTORIES),
+    const directories = newestFirst(
+      { ...index.runtimes[runtimeKey]?.directories, [directory]: now },
+      (updatedAt) => updatedAt,
+      MAX_BRANCH_CACHE_DIRECTORIES,
     );
-    envelope.runtimes[runtimeKey] = { updatedAt: now, directories: boundedDirectories };
-    envelope.runtimes = Object.fromEntries(
-      Object.entries(envelope.runtimes).sort(([, left], [, right]) => right.updatedAt - left.updatedAt).slice(0, MAX_BRANCH_CACHE_RUNTIMES),
-    );
-    getDeferredSafeStorage().setItem(GIT_BRANCH_CACHE_V2_KEY, JSON.stringify(envelope));
+    index.runtimes[runtimeKey] = { updatedAt: now, directories: directories.kept };
+    const runtimes = newestFirst(index.runtimes, (runtime) => runtime.updatedAt, MAX_BRANCH_CACHE_RUNTIMES);
+    index.runtimes = runtimes.kept;
+
+    storage.setItem(branchCacheEntryKey(runtimeKey, directory), JSON.stringify(localBranchesOnly(branches)));
+    storage.setItem(GIT_BRANCH_CACHE_INDEX_KEY, JSON.stringify(index));
+    for (const [dropped] of directories.dropped) storage.removeItem(branchCacheEntryKey(runtimeKey, dropped));
+    for (const [droppedRuntime, runtime] of runtimes.dropped) {
+      for (const dropped of Object.keys(runtime.directories)) storage.removeItem(branchCacheEntryKey(droppedRuntime, dropped));
+    }
   } catch {
     // quota / serialization — ignore; live fetch still refreshes the store
   }
 };
 
+const readCachedBranches = (runtimeKey: string, directory: string): GitBranch | null => {
+  try {
+    const raw = getDeferredSafeStorage().getItem(branchCacheEntryKey(runtimeKey, directory));
+    return raw ? JSON.parse(raw) as GitBranch : null;
+  } catch {
+    return null;
+  }
+};
+
+const removeUnindexedBranchCacheEntries = (index: BranchCacheIndex): void => {
+  try {
+    const storage = getDeferredSafeStorage();
+    const indexed = new Set<string>();
+    for (const [runtime, { directories }] of Object.entries(index.runtimes)) {
+      for (const directory of Object.keys(directories)) indexed.add(branchCacheEntryKey(runtime, directory));
+    }
+    for (const key of listStorageKeys(storage)) {
+      if (key.startsWith(GIT_BRANCH_CACHE_ENTRY_PREFIX) && !indexed.has(key)) storage.removeItem(key);
+    }
+  } catch {
+    // Storage that cannot be listed keeps its entries; the next seed tries again.
+  }
+};
+
 const seedDirectoriesFromBranchCache = (runtimeKey: string): Map<string, DirectoryGitState> => {
   const directories = new Map<string, DirectoryGitState>();
-  const cache = readBranchCacheEnvelope(runtimeKey).runtimes[runtimeKey]?.directories ?? {};
-  for (const [directory, entry] of Object.entries(cache)) {
-    const branches = entry.branches;
+  const index = readBranchCacheIndex();
+  removeUnindexedBranchCacheEntries(index);
+  const cached = index.runtimes[runtimeKey]?.directories ?? {};
+  for (const directory of Object.keys(cached)) {
+    const branches = directory ? readCachedBranches(runtimeKey, directory) : null;
     if (!directory || !branches || !Array.isArray(branches.all)) continue;
-    // A cached branch list implies the directory was a git repo. Seed isGitRepo
-    // so the selector's gate passes immediately; lastBranchesFetch stays 0 so the
-    // ChatInput effect treats it as stale and refreshes in the background.
     directories.set(directory, { ...createEmptyDirectoryState(), isGitRepo: true, branches });
   }
   return directories;
 };
 
-// LRU eviction helper for diff cache
+const GIT_NESTED_REPO_SELECTION_KEY = 'oc.gitNestedRepoSelection.v1';
+const MAX_NESTED_REPO_RUNTIMES = 8;
+const MAX_NESTED_REPO_ROOTS = 50;
+type NestedRepoSelectionEnvelope = {
+  version: 2;
+  runtimes: Record<string, { updatedAt: number; roots: Record<string, string> }>;
+};
+
+const emptyNestedRepoSelection = (): NestedRepoSelectionEnvelope => ({ version: 2, runtimes: {} });
+
+const readNestedRepoSelectionEnvelope = (): NestedRepoSelectionEnvelope => {
+  try {
+    const storage = getDeferredSafeStorage();
+    const raw = storage.getItem(GIT_NESTED_REPO_SELECTION_KEY);
+    const parsed = raw ? JSON.parse(raw) as Partial<NestedRepoSelectionEnvelope> : emptyNestedRepoSelection();
+    return parsed?.version === 2 && parsed.runtimes && typeof parsed.runtimes === 'object'
+      ? { version: 2, runtimes: parsed.runtimes }
+      : emptyNestedRepoSelection();
+  } catch {
+    return emptyNestedRepoSelection();
+  }
+};
+
+const writeCachedNestedRepoSelection = (runtimeKey: string, roots: Record<string, string>): void => {
+  try {
+    const envelope = readNestedRepoSelectionEnvelope();
+    const now = Date.now();
+    const boundedRoots = Object.fromEntries(
+      Object.entries(roots).slice(0, MAX_NESTED_REPO_ROOTS)
+    );
+    envelope.runtimes[runtimeKey] = { updatedAt: now, roots: boundedRoots };
+    envelope.runtimes = Object.fromEntries(
+      Object.entries(envelope.runtimes).sort(([, left], [, right]) => right.updatedAt - left.updatedAt).slice(0, MAX_NESTED_REPO_RUNTIMES),
+    );
+    getDeferredSafeStorage().setItem(GIT_NESTED_REPO_SELECTION_KEY, JSON.stringify(envelope));
+  } catch {
+    // quota / serialization — ignore; the selection still lives in memory
+  }
+};
+
+const seedNestedRepoSelection = (runtimeKey: string): Map<string, string> => {
+  const roots = readNestedRepoSelectionEnvelope().runtimes[runtimeKey]?.roots ?? {};
+  return new Map(Object.entries(roots).filter(([root, repository]) => root && repository));
+};
+
 const evictDiffCacheIfNeeded = (
-  diffCache: Map<string, { original: string; modified: string; fetchedAt: number; isBinary?: boolean }>,
+  diffCache: Map<string, CachedGitDiffEntry>,
   maxEntries: number = DIFF_CACHE_MAX_ENTRIES,
   maxTotalSize: number = DIFF_CACHE_MAX_TOTAL_SIZE_BYTES
-): Map<string, { original: string; modified: string; fetchedAt: number; isBinary?: boolean }> => {
-  // Calculate total size
+): Map<string, CachedGitDiffEntry> => {
   let totalSize = 0;
   for (const entry of diffCache.values()) {
-    totalSize += new TextEncoder().encode(entry.original ?? '').byteLength
-      + new TextEncoder().encode(entry.modified ?? '').byteLength;
+    totalSize += entry.sizeBytes;
   }
 
-  // If within limits, return as-is
   if (diffCache.size <= maxEntries && totalSize <= maxTotalSize) {
     return diffCache;
   }
 
-  // Sort entries by fetchedAt (oldest first) for LRU eviction
   const entries = Array.from(diffCache.entries())
     .sort((a, b) => a[1].fetchedAt - b[1].fetchedAt);
 
-  const newCache = new Map<string, { original: string; modified: string; fetchedAt: number; isBinary?: boolean }>();
+  const newCache = new Map<string, CachedGitDiffEntry>();
   let newTotalSize = 0;
 
-  // Keep entries from newest to oldest until limits are reached
   for (let i = entries.length - 1; i >= 0; i--) {
     const [path, entry] = entries[i];
-    const entrySize = new TextEncoder().encode(entry.original ?? '').byteLength
-      + new TextEncoder().encode(entry.modified ?? '').byteLength;
 
     if (newCache.size >= maxEntries) break;
-    if (newTotalSize + entrySize > maxTotalSize) continue;
+    if (newTotalSize + entry.sizeBytes > maxTotalSize) continue;
 
     newCache.set(path, entry);
-    newTotalSize += entrySize;
+    newTotalSize += entry.sizeBytes;
   }
 
   return newCache;
@@ -343,9 +421,8 @@ const evictGlobalDiffCachesIfNeeded = (directories: Map<string, DirectoryGitStat
   let totalSize = 0;
   for (const [directory, state] of directories) {
     for (const [path, entry] of state.diffCache) {
-      const size = diffEntrySize(entry);
-      entries.push({ directory, path, fetchedAt: entry.fetchedAt, size });
-      totalSize += size;
+      entries.push({ directory, path, fetchedAt: entry.fetchedAt, size: entry.sizeBytes });
+      totalSize += entry.sizeBytes;
     }
   }
   if (entries.length <= DIFF_CACHE_MAX_GLOBAL_ENTRIES && totalSize <= DIFF_CACHE_MAX_TOTAL_SIZE_BYTES) return directories;
@@ -373,18 +450,22 @@ const haveDiffStatsChanged = (
   if (!previous && !next) return false;
   if (!previous || !next) return true;
 
-  const paths = new Set([...Object.keys(previous), ...Object.keys(next)]);
-  for (const path of paths) {
-    const prevEntry = previous[path];
-    const nextEntry = next[path];
+  for (const scope of ['staged', 'working'] as const) {
+    const previousScope = previous[scope] ?? {};
+    const nextScope = next[scope] ?? {};
+    const paths = new Set([...Object.keys(previousScope), ...Object.keys(nextScope)]);
+    for (const path of paths) {
+      const prevEntry = previousScope[path];
+      const nextEntry = nextScope[path];
 
-    if (!prevEntry && !nextEntry) continue;
-    if (!prevEntry || !nextEntry) return true;
-    if (
-      prevEntry.insertions !== nextEntry.insertions ||
-      prevEntry.deletions !== nextEntry.deletions
-    ) {
-      return true;
+      if (!prevEntry && !nextEntry) continue;
+      if (!prevEntry || !nextEntry) return true;
+      if (
+        prevEntry.insertions !== nextEntry.insertions ||
+        prevEntry.deletions !== nextEntry.deletions
+      ) {
+        return true;
+      }
     }
   }
 
@@ -419,6 +500,7 @@ const hasStatusChanged = (oldStatus: GitStatus | null, newStatus: GitStatus | nu
   if (oldStatus.current !== newStatus.current) return true;
   if (oldStatus.tracking !== newStatus.tracking) return true;
   if (oldStatus.isClean !== newStatus.isClean) return true;
+  if (oldStatus.unborn !== newStatus.unborn) return true;
   if (
     newStatus.upstreamComparison !== undefined
     && haveRemoteComparisonChanged(oldStatus.upstreamComparison, newStatus.upstreamComparison)
@@ -433,13 +515,12 @@ const hasStatusChanged = (oldStatus: GitStatus | null, newStatus: GitStatus | nu
     }
   }
 
-  // Skip diffStats comparison when light mode omits them (undefined)
   if (newStatus.diffStats !== undefined && haveDiffStatsChanged(oldStatus.diffStats, newStatus.diffStats)) return true;
 
   return false;
 };
 
-const getChangedFilePaths = (oldStatus: GitStatus | null, newStatus: GitStatus | null): Set<string> => {
+const getChangedFilePaths = (oldStatus: GitStatus | null, newStatus: GitStatus | null, linesWereOwed: boolean): Set<string> => {
   const changed = new Set<string>();
   if (!newStatus) return changed;
 
@@ -454,36 +535,38 @@ const getChangedFilePaths = (oldStatus: GitStatus | null, newStatus: GitStatus |
     const oldFile = oldFileMap.get(filePath);
     const newFile = newFileMap.get(filePath);
 
-    // Added/removed/renamed
     if (!oldFile || !newFile) {
       changed.add(filePath);
       continue;
     }
 
-    // Index/worktree state changed (indicates actual content/state changed)
     if (oldFile.index !== newFile.index || oldFile.working_dir !== newFile.working_dir) {
       changed.add(filePath);
       continue;
     }
   }
 
-  // Only compare diffStats when light mode provides them (non-undefined)
-  if (newStatus.diffStats !== undefined) {
-    const oldStats = oldStatus?.diffStats ?? {};
-    const newStats = newStatus.diffStats ?? {};
-    const allStatPaths = new Set<string>([...Object.keys(oldStats), ...Object.keys(newStats)]);
+  if (newStatus.diffStats !== undefined && !linesWereOwed) {
+    const oldStats = oldStatus?.diffStats;
+    const newStats = newStatus.diffStats;
 
-    for (const filePath of allStatPaths) {
-      const oldEntry = oldStats[filePath];
-      const newEntry = newStats[filePath];
+    for (const scope of ['staged', 'working'] as const) {
+      const oldScope = oldStats?.[scope] ?? {};
+      const newScope = newStats[scope] ?? {};
+      const allStatPaths = new Set<string>([...Object.keys(oldScope), ...Object.keys(newScope)]);
 
-      if (!oldEntry || !newEntry) {
-        changed.add(filePath);
-        continue;
-      }
+      for (const filePath of allStatPaths) {
+        const oldEntry = oldScope[filePath];
+        const newEntry = newScope[filePath];
 
-      if (oldEntry.insertions !== newEntry.insertions || oldEntry.deletions !== newEntry.deletions) {
-        changed.add(filePath);
+        if (!oldEntry || !newEntry) {
+          changed.add(filePath);
+          continue;
+        }
+
+        if (oldEntry.insertions !== newEntry.insertions || oldEntry.deletions !== newEntry.deletions) {
+          changed.add(filePath);
+        }
       }
     }
   }
@@ -557,6 +640,33 @@ const toUnstagedStatusFile = (file: GitStatus['files'][number]): GitStatus['file
 const isCleanStatusFile = (file: GitStatus['files'][number]): boolean =>
   isBlankStatusCode(file.index) && isBlankStatusCode(file.working_dir);
 
+const moveDiffStatsScope = (
+  diffStats: NonNullable<GitStatus['diffStats']>,
+  paths: Set<string>,
+  direction: 'stage' | 'unstage',
+): NonNullable<GitStatus['diffStats']> => {
+  const staged = { ...diffStats.staged };
+  const working = { ...diffStats.working };
+  const [from, to] = direction === 'stage'
+    ? [working, staged] as const
+    : [staged, working] as const;
+
+  let moved = false;
+  for (const path of paths) {
+    const entry = from[path];
+    if (!entry) continue;
+    delete from[path];
+    const existing = to[path];
+    to[path] = {
+      insertions: (existing?.insertions ?? 0) + entry.insertions,
+      deletions: (existing?.deletions ?? 0) + entry.deletions,
+    };
+    moved = true;
+  }
+
+  return moved ? { staged, working } : diffStats;
+};
+
 const initialGitRuntimeKey = activeGitRuntimeKey;
 
 export const useGitStore = create<GitStore>()(
@@ -565,6 +675,10 @@ export const useGitStore = create<GitStore>()(
       runtimeKey: initialGitRuntimeKey,
       directories: seedDirectoriesFromBranchCache(initialGitRuntimeKey),
       activeDirectory: null,
+      nestedReposByRoot: new Map(),
+      nestedRepoSelection: seedNestedRepoSelection(initialGitRuntimeKey),
+      autoNestedRepoSelections: new Set(),
+      staleClearedSelections: new Map(),
 
       resetForRuntimeSwitch: (runtimeKey) => {
         gitRuntimeGeneration += 1;
@@ -573,9 +687,20 @@ export const useGitStore = create<GitStore>()(
         statusMutationRevisionByDirectory.clear();
         inFlightStatusFetches.clear();
         inFlightEnsureAllByDirectory.clear();
-        inFlightDiffFetchesByDirectory.clear();
+        directoriesAskingRemotes.clear();
+        inFlightNestedRepoDiscovery.clear();
+        unreadableReadsInARow.clear();
+        dropIdleDiffReads();
         diffFetchGenerationByDirectory.clear();
-        set({ runtimeKey, directories: seedDirectoriesFromBranchCache(runtimeKey), activeDirectory: null });
+        set({
+          runtimeKey,
+          directories: seedDirectoriesFromBranchCache(runtimeKey),
+          activeDirectory: null,
+          nestedReposByRoot: new Map(),
+          nestedRepoSelection: seedNestedRepoSelection(runtimeKey),
+          autoNestedRepoSelections: new Set(),
+          staleClearedSelections: new Map(),
+        });
       },
 
       setActiveDirectory: (directory) => {
@@ -603,6 +728,9 @@ export const useGitStore = create<GitStore>()(
       },
 
       fetchStatus: async (directory, git, options = {}) => {
+        if (getWorktreeBootstrapState(directory)?.status === 'pending') {
+          return false;
+        }
         const statusFetchMode: GitStatusFetchMode = options.mode ?? 'full';
         const runtimeKey = getRuntimeKey();
         const statusFetchKey = getStatusFetchKey(runtimeKey, directory, statusFetchMode);
@@ -610,9 +738,6 @@ export const useGitStore = create<GitStore>()(
         if (!options.force) {
           const existing = inFlightStatusFetches.get(statusFetchKey)
             ?? (statusFetchMode === 'light' ? inFlightStatusFetches.get(getStatusFetchKey(runtimeKey, directory, 'full')) : undefined);
-          // Join an in-flight request only when it was admitted at the current
-          // mutation revision; a request that predates a mutation must not
-          // satisfy the post-mutation refresh.
           if (existing && existing.statusMutationRevision === statusMutationRevision) {
             return existing.promise;
           }
@@ -620,7 +745,7 @@ export const useGitStore = create<GitStore>()(
 
         const token = startRequest(directory, 'status', true);
         const fetchPromise = (async () => {
-          const { silent = false } = options;
+          const loadingToken = options.silent ? null : startRequest(directory, 'visible status');
           const { directories } = get();
           let dirState = directories.get(directory);
 
@@ -628,7 +753,7 @@ export const useGitStore = create<GitStore>()(
             dirState = createEmptyDirectoryState();
           }
 
-          if (!silent) {
+          if (loadingToken) {
             const newDirectories = new Map(get().directories);
             const d = newDirectories.get(directory) ?? createEmptyDirectoryState();
             newDirectories.set(directory, { ...d, isLoadingStatus: true });
@@ -639,9 +764,6 @@ export const useGitStore = create<GitStore>()(
 
           try {
             const now = Date.now();
-            // A known answer — repo or not — is cached for the stale window.
-            // Re-probing every non-repo directory (managed chats live in one)
-            // made each switch into such a directory cost a git check.
             const shouldProbeRepository =
               dirState.isGitRepo === null ||
               dirState.isGitRepo === undefined ||
@@ -654,13 +776,15 @@ export const useGitStore = create<GitStore>()(
             }
 
             if (!isRepo) {
+              unreadableReadsInARow.delete(runtimeDirectoryKey(getRuntimeKey(), directory));
               const newDirectories = new Map(get().directories);
               const currentDirState = newDirectories.get(directory) ?? dirState;
               newDirectories.set(directory, {
                 ...currentDirState,
                 isGitRepo: false,
+                repoUnreadable: null,
                 status: null,
-                isLoadingStatus: false,
+                linesOwed: false,
                 lastRepoCheckAt: now,
                 lastStatusFetch: now,
               });
@@ -668,16 +792,27 @@ export const useGitStore = create<GitStore>()(
               return false;
             }
 
-            const newStatus = await git.getGitStatus(directory, options.mode ? { mode: options.mode } : undefined);
+            let statusOptions: GitStatusRequestOptions | undefined;
+            if (options.mode || options.force) {
+              statusOptions = {};
+              if (options.mode) statusOptions.mode = options.mode;
+              if (options.force) statusOptions.fresh = true;
+            }
+            const newStatus = await git.getGitStatus(directory, statusOptions);
+            unreadableReadsInARow.delete(runtimeDirectoryKey(getRuntimeKey(), directory));
             if (!isRequestCurrent(token, directory)) return false;
+            if (getWorktreeBootstrapState(directory)?.status === 'pending') return false;
 
             const latestState = get().directories.get(directory) ?? createEmptyDirectoryState();
-            if (hasStatusChanged(latestState.status, newStatus)) {
+            const light = statusFetchMode === 'light';
+            const mergedStatus = mergeGitStatus(latestState.status, newStatus, light);
+            const linesOwed = light && (latestState.status === null || latestState.linesOwed);
+            if (hasStatusChanged(latestState.status, mergedStatus)) {
               statusChanged = true;
               const newDirectories = new Map(get().directories);
               const currentDirState = newDirectories.get(directory) ?? createEmptyDirectoryState();
 
-              const changedPaths = getChangedFilePaths(currentDirState.status, newStatus);
+              const changedPaths = getChangedFilePaths(currentDirState.status, newStatus, currentDirState.linesOwed);
               const indexStatusChanged = hasIndexStatusChanged(currentDirState.status, newStatus);
 
               const oldPaths = new Set((currentDirState.status?.files ?? []).map((f) => f.path));
@@ -685,14 +820,12 @@ export const useGitStore = create<GitStore>()(
 
               const nextDiffCache = new Map(currentDirState.diffCache);
 
-              // Drop cache for removed files
               for (const oldPath of oldPaths) {
                 if (!newPaths.has(oldPath)) {
                   nextDiffCache.delete(oldPath);
                 }
               }
 
-              // Drop cache for files whose state/content changed
               for (const filePath of changedPaths) {
                 nextDiffCache.delete(filePath);
               }
@@ -702,23 +835,12 @@ export const useGitStore = create<GitStore>()(
                 bumpDiffFetchGeneration(directory);
               }
 
-              // Preserve diffStats from previous status when light mode returns none
-              const mergedStatus = {
-                ...newStatus,
-                diffStats:
-                  newStatus.diffStats === undefined && currentDirState.status?.diffStats !== undefined
-                    ? currentDirState.status.diffStats
-                    : newStatus.diffStats,
-                upstreamComparison:
-                  newStatus.upstreamComparison === undefined
-                    ? currentDirState.status?.upstreamComparison
-                    : newStatus.upstreamComparison,
-              };
-
               newDirectories.set(directory, {
                 ...currentDirState,
                 isGitRepo: true,
+                repoUnreadable: null,
                 status: mergedStatus,
+                linesOwed,
                 diffCache: nextDiffCache,
                 indexRevision: indexStatusChanged ? currentDirState.indexRevision + 1 : currentDirState.indexRevision,
                 lastRepoCheckAt: shouldProbeRepository ? now : currentDirState.lastRepoCheckAt,
@@ -733,6 +855,8 @@ export const useGitStore = create<GitStore>()(
               newDirectories.set(directory, {
                 ...currentDirState,
                 isGitRepo: true,
+                repoUnreadable: null,
+                linesOwed,
                 lastRepoCheckAt: shouldProbeRepository ? now : currentDirState.lastRepoCheckAt,
                 lastStatusFetch: Date.now(),
                 lastStatusChange: currentDirState.lastStatusChange,
@@ -741,8 +865,23 @@ export const useGitStore = create<GitStore>()(
             }
           } catch (error) {
             console.error('Failed to fetch git status:', error);
+            const unreadable = error instanceof GitRepositoryUnreadableError ? error.message : null;
+            if (unreadable !== null && isRequestCurrent(token, directory)) {
+              const strikeKey = runtimeDirectoryKey(getRuntimeKey(), directory);
+              const readsInARow = (unreadableReadsInARow.get(strikeKey) ?? 0) + 1;
+              unreadableReadsInARow.set(strikeKey, readsInARow);
+              const currentDirState = get().directories.get(directory) ?? createEmptyDirectoryState();
+              if (currentDirState.isGitRepo !== true || !currentDirState.status || readsInARow > 1) {
+                const newDirectories = new Map(get().directories);
+                newDirectories.set(directory, { ...currentDirState, isGitRepo: null, repoUnreadable: unreadable, status: null, linesOwed: false });
+                set({ directories: newDirectories });
+              }
+            }
+            if (options.throwOnError) {
+              throw error;
+            }
           } finally {
-            if (!silent && isRequestCurrent(token, directory)) {
+            if (loadingToken && isRequestCurrent(loadingToken, directory)) {
               const newDirectories = new Map(get().directories);
               const d = newDirectories.get(directory) ?? createEmptyDirectoryState();
               newDirectories.set(directory, { ...d, isLoadingStatus: false });
@@ -765,7 +904,7 @@ export const useGitStore = create<GitStore>()(
       },
 
       moveStatusPathsOptimistically: (directory, paths, direction) => {
-        const normalizedPaths = new Set(paths.map((path) => path.trim()).filter(Boolean));
+        const normalizedPaths = new Set(paths.filter(Boolean));
         if (normalizedPaths.size === 0) {
           return null;
         }
@@ -807,6 +946,10 @@ export const useGitStore = create<GitStore>()(
 
         bumpStatusMutationRevision(get().runtimeKey, directory);
 
+        const nextDiffStats = previousStatus.diffStats
+          ? moveDiffStatsScope(previousStatus.diffStats, normalizedPaths, direction)
+          : previousStatus.diffStats;
+
         const nextDirectories = new Map(directories);
         nextDirectories.set(directory, {
           ...dirState,
@@ -814,6 +957,7 @@ export const useGitStore = create<GitStore>()(
             ...previousStatus,
             files: nextFiles,
             isClean: nextFiles.length === 0,
+            diffStats: nextDiffStats,
           },
           indexRevision: dirState.indexRevision + 1,
           lastStatusChange: Date.now(),
@@ -859,7 +1003,9 @@ export const useGitStore = create<GitStore>()(
         set({ directories: nextDirectories });
       },
 
-      fetchBranches: async (directory, git) => {
+      fetchBranches: async (directory, git, options) => {
+        const live = options?.remote === 'live';
+        const liveKey = runtimeDirectoryKey(getRuntimeKey(), directory);
         const token = startRequest(directory, 'branches');
         {
           const newDirectories = new Map(get().directories);
@@ -868,12 +1014,27 @@ export const useGitStore = create<GitStore>()(
           set({ directories: newDirectories });
         }
 
+        if (live) directoriesAskingRemotes.add(liveKey);
         try {
-          const branches = await git.getGitBranches(directory);
-          if (!isRequestCurrent(token, directory)) return;
+          const answer = await git.getGitBranches(directory, { remote: live ? 'live' : 'local' });
+          const askedRemoteOnly = answer.all.filter((name) => name.startsWith('remotes/') && !answer.branches[name]);
+          if (!isRequestCurrent(token, directory)) {
+            const current = get().directories.get(directory);
+            if (live && current && token.runtimeKey === getRuntimeKey()) {
+              const newDirectories = new Map(get().directories);
+              const branches = current.branches && { ...current.branches, all: [...new Set([...current.branches.all, ...askedRemoteOnly])] };
+              newDirectories.set(directory, { ...current, branches, askedRemoteOnlyBranches: askedRemoteOnly });
+              set({ directories: newDirectories });
+            }
+            return;
+          }
           const newDirectories = new Map(get().directories);
           const dirState = newDirectories.get(directory) ?? createEmptyDirectoryState();
-          newDirectories.set(directory, { ...dirState, branches, isLoadingBranches: false, lastBranchesFetch: Date.now() });
+          const askedRemoteOnlyBranches = live ? askedRemoteOnly : dirState.askedRemoteOnlyBranches;
+          const branches = live
+            ? answer
+            : { ...answer, all: [...new Set([...answer.all, ...askedRemoteOnlyBranches])] };
+          newDirectories.set(directory, { ...dirState, branches, askedRemoteOnlyBranches, isLoadingBranches: false, lastBranchesFetch: Date.now() });
           set({ directories: newDirectories });
           writeCachedBranches(token.runtimeKey, directory, branches);
         } catch (error) {
@@ -883,8 +1044,12 @@ export const useGitStore = create<GitStore>()(
           const d = newDirectories.get(directory) ?? createEmptyDirectoryState();
           newDirectories.set(directory, { ...d, isLoadingBranches: false });
           set({ directories: newDirectories });
+        } finally {
+          if (live) directoriesAskingRemotes.delete(liveKey);
         }
       },
+
+      isAskingRemotes: (directory) => directoriesAskingRemotes.has(runtimeDirectoryKey(getRuntimeKey(), directory)),
 
       fetchLog: async (directory, git, maxCount) => {
         const token = startRequest(directory, 'log');
@@ -900,7 +1065,7 @@ export const useGitStore = create<GitStore>()(
         }
 
         try {
-          const log = await git.getGitLog(directory, { maxCount: effectiveMaxCount });
+          const log = git.getGitLog ? await git.getGitLog(directory, { maxCount: effectiveMaxCount }) : null;
           if (!isRequestCurrent(token, directory)) return;
           const newDirectories = new Map(get().directories);
           const currentDirState = newDirectories.get(directory) ?? createEmptyDirectoryState();
@@ -932,7 +1097,7 @@ export const useGitStore = create<GitStore>()(
         }
 
         try {
-          const identity = await git.getCurrentGitIdentity(directory);
+          const identity = git.getCurrentGitIdentity ? await git.getCurrentGitIdentity(directory) : null;
           if (!isRequestCurrent(token, directory)) return;
           const newDirectories = new Map(get().directories);
           const dirState = newDirectories.get(directory) ?? createEmptyDirectoryState();
@@ -962,8 +1127,6 @@ export const useGitStore = create<GitStore>()(
         const { force = false, silentIfCached = false } = options;
         const now = Date.now();
 
-        // `force` applies to status as well as log: a forced refresh must not
-        // resolve from an in-flight status request admitted earlier.
         await get().fetchStatus(directory, git, {
           silent: silentIfCached && Boolean(dirState?.status),
           force,
@@ -981,7 +1144,6 @@ export const useGitStore = create<GitStore>()(
 
         await get().fetchIdentity(directory, git);
 
-        // Diff prefetch deferred — triggered on-demand when Git tab opens (GitView reactive prefetch)
 
       },
 
@@ -992,12 +1154,12 @@ export const useGitStore = create<GitStore>()(
 
       setDiff: (directory, filePath, diff, expectedRuntimeKey) => {
         if (expectedRuntimeKey && expectedRuntimeKey !== get().runtimeKey) return;
-        if (diffEntrySize(diff) > DIFF_CACHE_MAX_TOTAL_SIZE_BYTES) return;
+        const sizeBytes = diffEntrySize(diff);
+        if (sizeBytes > DIFF_CACHE_MAX_TOTAL_SIZE_BYTES) return;
         const newDirectories = new Map(get().directories);
         const dirState = newDirectories.get(directory) ?? createEmptyDirectoryState();
         const newDiffCache = new Map(dirState.diffCache);
-        newDiffCache.set(filePath, { ...diff, fetchedAt: Date.now() });
-        // Apply LRU eviction to prevent memory bloat
+        newDiffCache.set(filePath, { ...diff, fetchedAt: Date.now(), sizeBytes });
         const evictedCache = evictDiffCacheIfNeeded(newDiffCache);
         newDirectories.set(directory, { ...dirState, diffCache: evictedCache });
         set({ directories: evictGlobalDiffCachesIfNeeded(newDirectories) });
@@ -1034,13 +1196,16 @@ export const useGitStore = create<GitStore>()(
         await get().prefetchDiffs(directory, git, limitedFilesToFetch, { maxFiles: DIFF_PREFETCH_MAX_FILES });
       },
 
+      beginDiffRead: (directory, filePath) => beginDiffRead(runtimeDirectoryKey(getRuntimeKey(), directory), filePath),
+
       prefetchDiffs: async (directory, git, filePaths, options = {}) => {
-        const token = startRequest(directory, 'diff');
         const dirState = get().directories.get(directory);
         if (!dirState?.status?.files || dirState.status.files.length === 0 || filePaths.length === 0) return;
+        if (!git.getGitFileDiff || dirState.linesOwed) return;
 
         const { maxFiles = DIFF_PREFETCH_FOCUS_MAX_FILES } = options;
         const availablePaths = new Set(dirState.status.files.map((file) => file.path));
+        const previousPaths = new Map(dirState.status.files.flatMap((file) => (file.previousPath ? [[file.path, file.previousPath] as const] : [])));
         const diffStats = dirState.status.diffStats;
         const inFlight = getInFlightDiffs(directory);
 
@@ -1060,16 +1225,19 @@ export const useGitStore = create<GitStore>()(
           if (inFlight.has(filePath)) {
             continue;
           }
-          // Skip large files during prefetch — they'll be fetched on-demand when user clicks
-          const stats = diffStats?.[filePath];
-          if (stats && (stats.insertions + stats.deletions) > DIFF_PREFETCH_LARGE_FILE_THRESHOLD) {
+          const stagedStats = diffStats?.staged?.[filePath];
+          const workingStats = diffStats?.working?.[filePath];
+          const changedLineCount =
+            (stagedStats?.insertions ?? 0) + (stagedStats?.deletions ?? 0)
+            + (workingStats?.insertions ?? 0) + (workingStats?.deletions ?? 0);
+          if (changedLineCount > DIFF_PREFETCH_LARGE_FILE_THRESHOLD) {
             continue;
           }
           dedupedPaths.push(filePath);
         }
 
         const limitedFilePaths = dedupedPaths.slice(0, Math.max(1, maxFiles));
-        if (limitedFilePaths.length === 0) return;
+        if (limitedFilePaths.length === 0 || inFlight.size >= DIFF_PREFETCH_CONCURRENCY) return;
 
         const generation = getDiffFetchGeneration(directory);
 
@@ -1077,10 +1245,10 @@ export const useGitStore = create<GitStore>()(
           return;
         }
 
-        limitedFilePaths.forEach((path) => inFlight.add(path));
+        const token = startRequest(directory, 'diff');
 
         let nextIndex = 0;
-        const results: Array<{ path: string; diff: { original: string; modified: string; isBinary?: boolean } }> = [];
+        const results: Array<{ path: string; diff: CachedGitDiff }> = [];
 
         const takeNext = () => {
           const current = nextIndex;
@@ -1089,30 +1257,42 @@ export const useGitStore = create<GitStore>()(
         };
 
         const fetchWithTimeout = async (filePath: string) => {
-          const fetchPromise = git.getGitFileDiff(directory, { path: filePath });
+          inFlight.add(filePath);
+          const fetchPromise = (async () => {
+            try {
+              return await git.getGitFileDiff!(directory, { path: filePath, previousPath: previousPaths.get(filePath) });
+            } finally {
+              inFlight.delete(filePath);
+            }
+          })();
+          let timeout: ReturnType<typeof setTimeout> | undefined;
           const timeoutPromise = new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error(`Timed out after ${DIFF_PREFETCH_TIMEOUT_MS}ms`)), DIFF_PREFETCH_TIMEOUT_MS);
+            timeout = setTimeout(() => reject(new Error(`Timed out after ${DIFF_PREFETCH_TIMEOUT_MS}ms`)), DIFF_PREFETCH_TIMEOUT_MS);
           });
-          const response = await Promise.race([fetchPromise, timeoutPromise]);
-          return {
-            path: filePath,
-            diff: { original: response.original ?? '', modified: response.modified ?? '', isBinary: response.isBinary },
-          };
+          try {
+            const response = await Promise.race([fetchPromise, timeoutPromise]);
+            return {
+              path: filePath,
+              diff: { original: response.original ?? '', modified: response.modified ?? '', isBinary: response.isBinary, submodule: response.submodule },
+            };
+          } finally {
+            clearTimeout(timeout);
+          }
         };
 
         const worker = async () => {
           for (;;) {
-            if (generation !== getDiffFetchGeneration(directory) || !isRequestCurrent(token, directory)) {
+            if (generation !== getDiffFetchGeneration(directory) || !isRequestCurrent(token, directory)
+              || inFlight.size >= DIFF_PREFETCH_CONCURRENCY) {
               return;
             }
             const next = takeNext();
             if (!next) return;
+            if (inFlight.has(next)) continue;
             try {
               results.push(await fetchWithTimeout(next));
             } catch {
               // Ignore individual failures/timeouts during prefetch.
-            } finally {
-              inFlight.delete(next);
             }
           }
         };
@@ -1120,13 +1300,10 @@ export const useGitStore = create<GitStore>()(
         const workerCount = Math.min(DIFF_PREFETCH_CONCURRENCY, limitedFilePaths.length);
         await Promise.allSettled(Array.from({ length: workerCount }, () => worker()));
 
-        limitedFilePaths.forEach((path) => inFlight.delete(path));
-
         if (generation !== getDiffFetchGeneration(directory) || !isRequestCurrent(token, directory)) {
           return;
         }
 
-        // Update diff cache with results
         const newDirectories = new Map(get().directories);
         const currentDirState = newDirectories.get(directory);
         if (!currentDirState) return;
@@ -1137,11 +1314,11 @@ export const useGitStore = create<GitStore>()(
         results.forEach((result) => {
           newDiffCache.set(result.path, {
             ...result.diff,
-            fetchedAt: now
+            fetchedAt: now,
+            sizeBytes: diffEntrySize(result.diff),
           });
         });
 
-        // Apply LRU eviction to prevent memory bloat
         const evictedCache = evictDiffCacheIfNeeded(newDiffCache);
         newDirectories.set(directory, { ...currentDirState, diffCache: evictedCache });
         set({ directories: evictGlobalDiffCachesIfNeeded(newDirectories) });
@@ -1152,6 +1329,101 @@ export const useGitStore = create<GitStore>()(
         const dirState = newDirectories.get(directory) ?? createEmptyDirectoryState();
         newDirectories.set(directory, { ...dirState, logMaxCount: maxCount });
         set({ directories: newDirectories });
+      },
+
+      ensureNestedRepos: async (root, options = {}) => {
+        if (!root) return;
+        const { force = false } = options;
+        const runtimeKey = getRuntimeKey();
+        const runtimeGeneration = gitRuntimeGeneration;
+        const key = runtimeDirectoryKey(runtimeKey, root);
+        const current = get().nestedReposByRoot.get(root);
+        if (!force && (current !== undefined || inFlightNestedRepoDiscovery.has(key))) {
+          return;
+        }
+
+        const existing = inFlightNestedRepoDiscovery.get(key);
+        if (existing) {
+          await existing;
+          return;
+        }
+
+        const discovery = (async () => {
+          let listing: GitDirectoriesListing | null = null;
+          let unsupported = false;
+          try {
+            listing = await listGitDirectories(root);
+          } catch (error) {
+            if (error instanceof GitDirectoriesUnsupportedError) {
+              unsupported = true;
+            } else {
+              console.error('Failed to discover nested git repositories:', error);
+            }
+          }
+
+          if (runtimeKey !== getRuntimeKey() || runtimeGeneration !== gitRuntimeGeneration) return;
+
+          const previous = get().nestedReposByRoot.get(root);
+          const nextValue: NestedRepoDiscoveryEntry = unsupported
+            ? (previous ?? 'unsupported')
+            : (listing ?? previous ?? null);
+          const next = new Map(get().nestedReposByRoot);
+          next.set(root, nextValue);
+          set({ nestedReposByRoot: next });
+        })();
+
+        inFlightNestedRepoDiscovery.set(key, discovery);
+        try {
+          await discovery;
+        } finally {
+          if (inFlightNestedRepoDiscovery.get(key) === discovery) {
+            inFlightNestedRepoDiscovery.delete(key);
+          }
+        }
+      },
+
+      selectNestedRepo: (root, repository, options = {}) => {
+        if (!root || !repository) return;
+        const { persist = true } = options;
+        const next = new Map(get().nestedRepoSelection);
+        const nextAuto = new Set(get().autoNestedRepoSelections);
+        if (repository === root) {
+          next.delete(root);
+          nextAuto.delete(root);
+        } else {
+          next.set(root, repository);
+          if (persist) nextAuto.delete(root);
+          else nextAuto.add(root);
+        }
+        set({ nestedRepoSelection: next, autoNestedRepoSelections: nextAuto });
+        if (persist) writeCachedNestedRepoSelection(getRuntimeKey(), Object.fromEntries([...next].filter(([key]) => !nextAuto.has(key))));
+      },
+
+      clearNestedRepoSelection: (root) => {
+        if (!root) return;
+        const cleared = get().nestedRepoSelection.get(root);
+        if (cleared === undefined) return;
+        const next = new Map(get().nestedRepoSelection);
+        next.delete(root);
+        const nextAuto = new Set(get().autoNestedRepoSelections);
+        nextAuto.delete(root);
+        set({ nestedRepoSelection: next, autoNestedRepoSelections: nextAuto });
+        const nextStale = new Map(get().staleClearedSelections);
+        const forRoot = new Set(nextStale.get(root));
+        forRoot.add(cleared);
+        nextStale.set(root, forRoot);
+        set({ staleClearedSelections: nextStale });
+        writeCachedNestedRepoSelection(getRuntimeKey(), Object.fromEntries([...next].filter(([key]) => !nextAuto.has(key))));
+      },
+
+      recheckRepository: async (directory, git) => {
+        notifyGitStatusInvalidated(directory);
+        const newDirectories = new Map(get().directories);
+        const dirState = newDirectories.get(directory) ?? createEmptyDirectoryState();
+        newDirectories.set(directory, { ...dirState, lastRepoCheckAt: 0 });
+        set({ directories: newDirectories });
+        await get().fetchStatus(directory, git, { force: true });
+        return get().directories.get(directory)?.isGitRepo === true;
       },
 
       ensureStatus: async (directory, git) => {
@@ -1243,12 +1515,48 @@ export const useGitIdentity = (directory: string | null) => {
   });
 };
 
+export const useGitRepoUnreadable = (directory: string | null) => {
+  return useGitStore((state) => (directory ? state.directories.get(directory)?.repoUnreadable ?? null : null));
+};
+
 export const useIsGitRepo = (directory: string | null) => {
   return useGitStore((state) => {
     if (!directory) return null;
     return state.directories.get(directory)?.isGitRepo ?? null;
   });
 };
+
+const isUnbornRepository = (state: DirectoryGitState | undefined): boolean =>
+  state?.isGitRepo === true && state.status?.unborn === true;
+
+export const useIsUnbornGitRepo = (directory: string | null) => {
+  return useGitStore((state) => (directory ? isUnbornRepository(state.directories.get(directory)) : false));
+};
+
+export const useEffectiveGitDirectory = (root: string | null) => {
+  return useGitStore((state) => {
+    if (!root) return null;
+    return state.nestedRepoSelection.get(root) ?? root;
+  });
+};
+
+export const useNestedRepos = (root: string | null) => {
+  return useGitStore((state) => (root ? selectNestedRepos(state, root) : undefined));
+};
+
+export const useNestedRepoSelection = (root: string | null) => {
+  return useGitStore((state) => {
+    if (!root) return null;
+    return state.nestedRepoSelection.get(root) ?? null;
+  });
+};
+
+export const useAutoNestedRepoSelection = (root: string | null) => {
+  return useGitStore((state) => (root ? state.autoNestedRepoSelections.has(root) : false));
+};
+
+export const useAutoNestedRepoExclusions = (root: string | null) =>
+  useGitStore(useShallow((state) => root ? selectAutoNestedRepoExclusions(state, root) : null));
 
 export const useGitBranchLabel = (directory: string | null) => {
   return useGitStore((state) => {
@@ -1261,8 +1569,9 @@ const allBranchesCacheRef = { current: new Map<string, string | null>() };
 const EMPTY_BRANCHES = new Map<string, string | null>();
 
 export const useGitAllBranches = (enabled = true) => {
+  const heldRef = React.useRef(EMPTY_BRANCHES);
   return useGitStore((state) => {
-    if (!enabled) return EMPTY_BRANCHES;
+    if (!enabled) return heldRef.current;
     const prev = allBranchesCacheRef.current;
     let same = prev.size === state.directories.size;
     if (same) {
@@ -1270,20 +1579,25 @@ export const useGitAllBranches = (enabled = true) => {
         if (prev.get(dir) !== (dirState.status?.current ?? null)) { same = false; break; }
       }
     }
-    if (same) return prev;
+    if (same) {
+      heldRef.current = prev;
+      return prev;
+    }
     const result = new Map<string, string | null>();
     for (const [dir, dirState] of state.directories) {
       result.set(dir, dirState.status?.current ?? null);
     }
     allBranchesCacheRef.current = result;
+    heldRef.current = result;
     return result;
   });
 };
 
-export const useGitRepoStatusMap = (directories: string[]) => {
+export const useGitRepoStatusMap = (directories: string[], enabled = true) => {
   const cacheRef = React.useRef<Map<string, { isGitRepo: boolean | null; branch: string | null }>>(new Map());
   return useGitStore((state) => {
     const prev = cacheRef.current;
+    if (!enabled) return prev;
     let same = prev.size === directories.length;
     if (same) {
       for (const dir of directories) {
@@ -1310,10 +1624,10 @@ export const useGitLoadingStatus = (directory: string | null) => {
   });
 };
 
-export const useGitLoadingLog = (directory: string | null) => {
+export const useGitBranchesFetchedAt = (directory: string | null) => {
   return useGitStore((state) => {
-    if (!directory) return false;
-    return state.directories.get(directory)?.isLoadingLog ?? false;
+    if (!directory) return 0;
+    return state.directories.get(directory)?.lastBranchesFetch ?? 0;
   });
 };
 

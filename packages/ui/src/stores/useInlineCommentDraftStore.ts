@@ -1,9 +1,13 @@
+import type { SourceControlProvider } from '@/lib/source-control/types';
 import { create } from 'zustand';
 import { z } from 'zod';
-import { devtools, persist } from 'zustand/middleware';
+import { sourceControlProviderIdSchema } from '@/lib/source-control/providers/descriptor';
+import { devtools, persist, type PersistStorage } from 'zustand/middleware';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { normalizePath } from '@/lib/pathNormalization';
-import { createDeferredSafeJSONStorage } from './utils/safeStorage';
+import { createDeferredSafeJSONStorage, flushDeferredStorage, getSafeStorage } from './utils/safeStorage';
+import { chatQuoteAnchorSchema, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
+import { diffCommentOriginSchema, type DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 
 export type InlineCommentSource = 'diff' | 'plan' | 'file' | 'preview-annotation' | 'terminal' | 'pr-comment' | 'pr-check' | 'chat-quote' | 'file-quote';
 
@@ -12,37 +16,52 @@ export type InlineCommentDraftTarget = {
   sessionKey: string;
 };
 
+type InlineCommentDraftOwner = InlineCommentDraftTarget & { runtimeKey: string };
+
+type NewInlineCommentDraft = Omit<InlineCommentDraft, 'id' | 'createdAt' | 'sessionKey'> & { id?: string };
+
 export interface InlineCommentDraft {
   id: string;
   sessionKey: string;
   source: InlineCommentSource;
   fileLabel: string;
+  diffFileKey?: string;
   startLine: number;
   endLine: number;
   side?: 'original' | 'modified';
   code: string;
+  contextBefore?: string;
+  contextAfter?: string;
+  changedCode?: string;
   language: string;
   text: string;
-  /** Owning terminal session; set only for `source: 'terminal'`. */
   terminalId?: string;
+  anchor?: ChatQuoteAnchor;
+  provider?: SourceControlProvider;
+  origin?: DiffCommentOrigin;
+  composing?: boolean;
+  screenshot?: string;
   createdAt: number;
 }
 
 export const EMPTY_INLINE_COMMENT_DRAFTS: InlineCommentDraft[] = [];
 
+export const createInlineCommentDraftId = (): string => `icd-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+
 interface InlineCommentDraftState {
   drafts: Record<string, InlineCommentDraft[]>;
-  touchedAt: Record<string, number>;
 }
 
 interface InlineCommentDraftActions {
-  addDraft: (target: InlineCommentDraftTarget, draft: Omit<InlineCommentDraft, 'id' | 'createdAt' | 'sessionKey'>) => string | null;
-  updateDraft: (target: InlineCommentDraftTarget, draftId: string, updates: Partial<Omit<InlineCommentDraft, 'id' | 'createdAt' | 'sessionKey'>>) => void;
+  addDraft: (target: InlineCommentDraftTarget | InlineCommentDraftOwner, draft: NewInlineCommentDraft, options?: { written?: boolean }) => string | null;
+  restoreWrittenDraft: (owner: InlineCommentDraftOwner, draft: NewInlineCommentDraft) => string | null;
+  updateDraft: (target: InlineCommentDraftTarget, draftId: string, updates: Partial<Omit<InlineCommentDraft, 'id' | 'createdAt' | 'sessionKey'>>) => boolean;
+  migrateCommitDraftLabels: (target: InlineCommentDraftOwner, hash: string, legacyPaths: ReadonlyMap<string, string>) => void;
   removeDraft: (target: InlineCommentDraftTarget, draftId: string) => void;
   clearDrafts: (target: InlineCommentDraftTarget) => void;
   getDrafts: (target: InlineCommentDraftTarget) => InlineCommentDraft[];
   consumeDrafts: (target: InlineCommentDraftTarget) => InlineCommentDraft[];
-  restoreDrafts: (target: InlineCommentDraftTarget, drafts: InlineCommentDraft[]) => void;
+  restoreDrafts: (target: InlineCommentDraftTarget | InlineCommentDraftOwner, drafts: InlineCommentDraft[]) => void;
   getDraftCount: (target: InlineCommentDraftTarget) => number;
   hasDrafts: (target: InlineCommentDraftTarget) => boolean;
   clearSessionDrafts: (runtimeKey: string, directory: string, sessionId: string) => void;
@@ -51,18 +70,16 @@ interface InlineCommentDraftActions {
 type InlineCommentDraftStore = InlineCommentDraftState & InlineCommentDraftActions;
 
 const MAX_SESSIONS = 50;
-const MAX_DRAFTS_PER_SESSION = 20;
 const MAX_PERSISTED_BYTES = 1024 * 1024;
 const encoder = new TextEncoder();
 
 type SerializedSizeIndex = {
-  draftEntries: Map<string, number>;
-  touchedEntries: Map<string, number>;
+  entries: Map<string, number>;
   total: number;
 };
 
 const serializedSizeByDrafts = new WeakMap<Record<string, InlineCommentDraft[]>, SerializedSizeIndex>();
-const EMPTY_ENVELOPE_BYTES = encoder.encode(JSON.stringify({ drafts: {}, touchedAt: {} })).byteLength;
+const EMPTY_ENVELOPE_BYTES = encoder.encode(JSON.stringify({ drafts: {} })).byteLength;
 
 export const getInlineCommentDraftKey = (runtimeKey: string, directory: string, sessionKey: string): string | null => {
   const normalizedDirectory = normalizePath(directory);
@@ -73,128 +90,97 @@ export const getInlineCommentDraftKey = (runtimeKey: string, directory: string, 
 const getCurrentKey = (target: InlineCommentDraftTarget): string | null =>
   getInlineCommentDraftKey(getRuntimeKey(), target.directory, target.sessionKey);
 
+const getOwnerKey = (target: InlineCommentDraftTarget | InlineCommentDraftOwner): string | null =>
+  'runtimeKey' in target ? getInlineCommentDraftKey(target.runtimeKey, target.directory, target.sessionKey) : getCurrentKey(target);
+
+export const diffDraftFileKey = (directory: string, path: string, readable = true) =>
+  JSON.stringify([directory, readable, path]);
+
+export const isUnresolvedDiffDraft = (draft: Pick<InlineCommentDraft, 'source' | 'fileLabel' | 'diffFileKey'>) =>
+  draft.source === 'diff' && draft.diffFileKey === undefined && draft.fileLabel.includes('\\');
+
 const serializedEntryBytes = (key: string, value: unknown): number =>
   encoder.encode(`${JSON.stringify(key)}:${JSON.stringify(value)}`).byteLength;
 
-const sumEntryBytes = (entries: Map<string, number>): number => {
-  let total = 0;
+const indexedTotal = (entries: Map<string, number>): number => {
+  let total = EMPTY_ENVELOPE_BYTES + Math.max(0, entries.size - 1);
   for (const bytes of entries.values()) total += bytes;
   return total;
 };
 
-const indexedTotal = (draftEntries: Map<string, number>, touchedEntries: Map<string, number>): number => (
-  EMPTY_ENVELOPE_BYTES
-  + sumEntryBytes(draftEntries)
-  + Math.max(0, draftEntries.size - 1)
-  + sumEntryBytes(touchedEntries)
-  + Math.max(0, touchedEntries.size - 1)
-);
-
-const buildSerializedSizeIndex = (
-  drafts: Record<string, InlineCommentDraft[]>,
-  touchedAt: Record<string, number>,
-): SerializedSizeIndex => {
-  const draftEntries = new Map<string, number>();
-  const touchedEntries = new Map<string, number>();
-  for (const [key, value] of Object.entries(drafts)) draftEntries.set(key, serializedEntryBytes(key, value));
-  for (const [key, value] of Object.entries(touchedAt)) touchedEntries.set(key, serializedEntryBytes(key, value));
-  const index = { draftEntries, touchedEntries, total: indexedTotal(draftEntries, touchedEntries) };
+const serializedSizeOf = (drafts: Record<string, InlineCommentDraft[]>): SerializedSizeIndex => {
+  const known = serializedSizeByDrafts.get(drafts);
+  if (known) return known;
+  const entries = new Map<string, number>();
+  for (const [key, value] of Object.entries(drafts)) entries.set(key, serializedEntryBytes(key, value));
+  const index = { entries, total: indexedTotal(entries) };
   serializedSizeByDrafts.set(drafts, index);
   return index;
 };
 
-const updateSerializedSizeIndex = (
-  previous: InlineCommentDraftState,
+const serializedSizeAfter = (
+  previous: Record<string, InlineCommentDraft[]>,
   drafts: Record<string, InlineCommentDraft[]>,
-  touchedAt: Record<string, number>,
   changedKey: string,
 ): SerializedSizeIndex => {
-  const previousIndex = serializedSizeByDrafts.get(previous.drafts)
-    ?? buildSerializedSizeIndex(previous.drafts, previous.touchedAt);
-  const draftEntries = new Map(previousIndex.draftEntries);
-  const touchedEntries = new Map(previousIndex.touchedEntries);
-  const bucket = drafts[changedKey];
-  if (bucket) draftEntries.set(changedKey, serializedEntryBytes(changedKey, bucket));
-  else draftEntries.delete(changedKey);
-  const touched = touchedAt[changedKey];
-  if (typeof touched === 'number') touchedEntries.set(changedKey, serializedEntryBytes(changedKey, touched));
-  else touchedEntries.delete(changedKey);
-  return { draftEntries, touchedEntries, total: indexedTotal(draftEntries, touchedEntries) };
+  const entries = new Map(serializedSizeOf(previous).entries);
+  entries.set(changedKey, serializedEntryBytes(changedKey, drafts[changedKey]));
+  return { entries, total: indexedTotal(entries) };
+};
+
+const keepWritten = (
+  previous: InlineCommentDraftState,
+  drafts: Record<string, InlineCommentDraft[]>,
+  changedKey: string,
+): InlineCommentDraftState => {
+  serializedSizeByDrafts.set(drafts, serializedSizeAfter(previous.drafts, drafts, changedKey));
+  return { drafts };
 };
 
 const boundState = (
   previous: InlineCommentDraftState,
   drafts: Record<string, InlineCommentDraft[]>,
-  touchedAt: Record<string, number>,
   changedKey: string,
-): { drafts: Record<string, InlineCommentDraft[]>; touchedAt: Record<string, number> } | null => {
-  const keys = Object.keys(drafts).sort((left, right) => (touchedAt[right] ?? 0) - (touchedAt[left] ?? 0));
-  const retainedKeys = keys.slice(0, MAX_SESSIONS);
-  const retainedDrafts: Record<string, InlineCommentDraft[]> = {};
-  const retainedTouchedAt: Record<string, number> = {};
-  for (const key of retainedKeys) {
-    retainedDrafts[key] = drafts[key].length > MAX_DRAFTS_PER_SESSION
-      ? drafts[key].slice(-MAX_DRAFTS_PER_SESSION)
-      : drafts[key];
-    retainedTouchedAt[key] = touchedAt[key] ?? Date.now();
-  }
-  const sizeIndex = updateSerializedSizeIndex(previous, retainedDrafts, retainedTouchedAt, changedKey);
-  for (const key of keys) {
-    if (!(key in retainedDrafts)) {
-      sizeIndex.draftEntries.delete(key);
-      sizeIndex.touchedEntries.delete(key);
-    } else if (retainedDrafts[key] !== drafts[key]) {
-      sizeIndex.draftEntries.set(key, serializedEntryBytes(key, retainedDrafts[key]));
-    }
-    if (key !== changedKey && retainedTouchedAt[key] !== previous.touchedAt[key]) {
-      sizeIndex.touchedEntries.set(key, serializedEntryBytes(key, retainedTouchedAt[key]));
-    }
-  }
-  sizeIndex.total = indexedTotal(sizeIndex.draftEntries, sizeIndex.touchedEntries);
-  const evictionKeys = [...retainedKeys];
-  while (evictionKeys.length > 0 && sizeIndex.total > MAX_PERSISTED_BYTES) {
-    const oldest = evictionKeys.pop()!;
-    delete retainedDrafts[oldest];
-    delete retainedTouchedAt[oldest];
-    sizeIndex.draftEntries.delete(oldest);
-    sizeIndex.touchedEntries.delete(oldest);
-    sizeIndex.total = indexedTotal(sizeIndex.draftEntries, sizeIndex.touchedEntries);
-  }
-  if (sizeIndex.draftEntries.size === 0 && keys.length > 0) return null;
-  serializedSizeByDrafts.set(retainedDrafts, sizeIndex);
-  return { drafts: retainedDrafts, touchedAt: retainedTouchedAt };
+): InlineCommentDraftState | null => {
+  if (!(changedKey in previous.drafts) && Object.keys(drafts).length > MAX_SESSIONS) return null;
+  const size = serializedSizeAfter(previous.drafts, drafts, changedKey);
+  if (size.total > MAX_PERSISTED_BYTES && size.total > serializedSizeOf(previous.drafts).total) return null;
+  serializedSizeByDrafts.set(drafts, size);
+  return { drafts };
 };
 
-const EMPTY_PERSISTED_STATE: InlineCommentDraftState = { drafts: {}, touchedAt: {} };
+const EMPTY_PERSISTED_STATE: InlineCommentDraftState = { drafts: {} };
 
 const persistedDraftSchema = z.object({
   id: z.string(),
   sessionKey: z.string(),
   source: z.enum(['diff', 'plan', 'file', 'preview-annotation', 'terminal', 'pr-comment', 'pr-check', 'chat-quote', 'file-quote']),
   fileLabel: z.string(),
+  diffFileKey: z.string().optional(),
   startLine: z.number(),
   endLine: z.number(),
   side: z.enum(['original', 'modified']).optional(),
   code: z.string(),
+  contextBefore: z.string().optional(),
+  contextAfter: z.string().optional(),
+  changedCode: z.string().optional(),
   language: z.string(),
   text: z.string(),
   terminalId: z.string().optional(),
+  anchor: chatQuoteAnchorSchema.optional(),
+  screenshot: z.string().optional(),
+  provider: sourceControlProviderIdSchema.optional(),
+  origin: diffCommentOriginSchema.optional(),
+  composing: z.boolean().optional(),
   createdAt: z.number(),
 });
 
 export const persistedDraftEnvelopeSchema = z.object({
   drafts: z.record(z.string(), z.array(z.unknown())),
-  touchedAt: z.record(z.string(), z.number()).optional(),
 });
 
 type PersistedDraftEnvelopeResult = z.ZodSafeParseResult<z.infer<typeof persistedDraftEnvelopeSchema>>;
 
-/**
- * v2 → v3: terminal drafts carried their terminal id in `language`; move it to
- * the dedicated `terminalId` field. Drafts from the removed 'preview-console'
- * source are dropped, as are malformed entries. Pre-v2 or unreadable payloads
- * reset entirely (the pre-v3 behavior).
- */
 export const migratePersistedDrafts = (envelope: PersistedDraftEnvelopeResult, version: number): InlineCommentDraftState => {
   if (version < 2) return EMPTY_PERSISTED_STATE;
   if (!envelope.success) return EMPTY_PERSISTED_STATE;
@@ -215,21 +201,70 @@ export const migratePersistedDrafts = (envelope: PersistedDraftEnvelopeResult, v
     if (migrated.length > 0) drafts[key] = migrated;
   }
 
-  const touchedAt: Record<string, number> = {};
-  for (const [key, value] of Object.entries(envelope.data.touchedAt ?? {})) {
-    if (key in drafts) touchedAt[key] = value;
-  }
-  return { drafts, touchedAt };
+  return { drafts };
 };
 
 const removeDraftKey = (state: InlineCommentDraftState, key: string): InlineCommentDraftState => {
   if (!(key in state.drafts)) return state;
 
   const drafts = { ...state.drafts };
-  const touchedAt = { ...state.touchedAt };
   delete drafts[key];
-  delete touchedAt[key];
-  return { drafts, touchedAt };
+  return { drafts };
+};
+
+const STORAGE_KEY = 'openchamber-inline-comment-drafts';
+
+const persistedValueSchema = z.object({ state: z.unknown(), version: z.number().optional() });
+
+const readPersistedDrafts = (raw: string | null): Record<string, InlineCommentDraft[]> | null => {
+  if (raw === null) return {};
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const value = persistedValueSchema.safeParse(json);
+  if (!value.success) return null;
+  const envelope = persistedDraftEnvelopeSchema.safeParse(value.data.state);
+  if (!envelope.success) return null;
+  return migratePersistedDrafts(envelope, value.data.version ?? 0).drafts;
+};
+
+const persistedBucketSchema = z.array(persistedDraftSchema);
+
+const sameAsStored = (own: InlineCommentDraft[], stored: InlineCommentDraft[]): boolean => {
+  const parsed = persistedBucketSchema.safeParse(own);
+  return parsed.success && JSON.stringify(parsed.data) === JSON.stringify(stored);
+};
+
+const adoptDrafts = (
+  current: Record<string, InlineCommentDraft[]>,
+  incoming: Record<string, InlineCommentDraft[]>,
+): Record<string, InlineCommentDraft[]> | null => {
+  let changed = Object.keys(current).some((key) => !(key in incoming));
+  const drafts: Record<string, InlineCommentDraft[]> = {};
+  for (const [key, bucket] of Object.entries(incoming)) {
+    const own = current[key];
+    if (own && sameAsStored(own, bucket)) {
+      drafts[key] = own;
+    } else {
+      drafts[key] = bucket;
+      changed = true;
+    }
+  }
+  return changed ? drafts : null;
+};
+
+const deferredDraftStorage = createDeferredSafeJSONStorage<InlineCommentDraftState>();
+let storedDrafts: Record<string, InlineCommentDraft[]> | undefined;
+const draftStorage: PersistStorage<InlineCommentDraftState> | undefined = deferredDraftStorage && {
+  ...deferredDraftStorage,
+  setItem: (name, value) => {
+    if (value.state.drafts === storedDrafts) return;
+    storedDrafts = value.state.drafts;
+    return deferredDraftStorage.setItem(name, value);
+  },
 };
 
 export const useInlineCommentDraftStore = create<InlineCommentDraftStore>()(
@@ -237,49 +272,79 @@ export const useInlineCommentDraftStore = create<InlineCommentDraftStore>()(
     persist(
       (set, get) => ({
         drafts: {},
-        touchedAt: {},
-        addDraft: (target, draft) => {
-          const key = getCurrentKey(target);
+        addDraft: (target, draft, options) => {
+          const key = getOwnerKey(target);
           if (!key || (draft.source === 'terminal' && !draft.code.trim())) return null;
-          const id = `icd-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+          const requestedId = draft.id?.trim();
+          const idIsTaken = Boolean(requestedId) && (get().drafts[key] ?? []).some((item) => item.id === requestedId);
+          const id = requestedId && !idIsTaken ? requestedId : createInlineCommentDraftId();
           const nextDraft: InlineCommentDraft = { ...draft, sessionKey: target.sessionKey, id, createdAt: Date.now() };
-          let accepted = false;
+          let storedId: string | null = null;
           set((state) => {
             const current = state.drafts[key] ?? [];
-            const isDuplicateTerminalDraft = draft.source === 'terminal' && current.some((item) => (
+            const attached = draft.source === 'terminal' ? current.find((item) => (
               item.source === 'terminal'
               && item.fileLabel === draft.fileLabel
               && item.startLine === draft.startLine
               && item.endLine === draft.endLine
               && item.code === draft.code
-            ));
-            if (isDuplicateTerminalDraft) return state;
+            )) : undefined;
+            if (attached) {
+              storedId = attached.id;
+              return state;
+            }
 
-            const bounded = boundState(
-              state,
-              { ...state.drafts, [key]: [...current, nextDraft] },
-              { ...state.touchedAt, [key]: Date.now() },
-              key,
-            );
-            if (!bounded || !bounded.drafts[key]?.some((item) => item.id === id)) return state;
-            accepted = true;
-            return bounded;
+            const drafts = { ...state.drafts, [key]: [...current, nextDraft] };
+            const stored = options?.written ? keepWritten(state, drafts, key) : boundState(state, drafts, key);
+            if (!stored) return state;
+            storedId = id;
+            return stored;
           });
-          return accepted ? id : null;
+          return storedId;
         },
+        restoreWrittenDraft: (owner, draft) => get().addDraft(owner, draft, { written: true }),
         updateDraft: (target, draftId, updates) => {
           const key = getCurrentKey(target);
-          if (!key) return;
+          if (!key) return false;
+          let accepted = false;
           set((state) => {
             const current = state.drafts[key] ?? [];
             if (!current.some((draft) => draft.id === draftId)) return state;
             const bounded = boundState(
               state,
               { ...state.drafts, [key]: current.map((draft) => draft.id === draftId ? { ...draft, ...updates } : draft) },
-              { ...state.touchedAt, [key]: Date.now() },
               key,
             );
-            return bounded ?? state;
+            if (!bounded) return state;
+            accepted = true;
+            return bounded;
+          });
+          return accepted;
+        },
+        migrateCommitDraftLabels: (target, hash, legacyPaths) => {
+          const key = getOwnerKey(target);
+          if (!key || target.runtimeKey !== getRuntimeKey() || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash) || !legacyPaths.size) return;
+          set((state) => {
+            const current = state.drafts[key] ?? [];
+            const matchesCommit = (draft: InlineCommentDraft): draft is InlineCommentDraft & { origin: Extract<DiffCommentOrigin, { kind: 'commit' }> } => draft.source === 'diff'
+              && draft.origin?.kind === 'commit' && draft.origin.hash === hash
+              && (draft.origin.directory === undefined || draft.origin.directory === target.directory);
+            const occupied = new Set(current.filter(matchesCommit).map((draft) => draft.fileLabel));
+            let changed = false;
+            const migrated = current.map((draft) => {
+              if (!matchesCommit(draft) || draft.diffFileKey !== undefined) return draft;
+              const path = legacyPaths.get(draft.fileLabel);
+              if (!path || occupied.has(path)) return draft;
+              changed = true;
+              return {
+                ...draft,
+                fileLabel: path,
+                diffFileKey: diffDraftFileKey(target.directory, path),
+                origin: { ...draft.origin, directory: target.directory },
+              };
+            });
+            if (!changed) return state;
+            return boundState(state, { ...state.drafts, [key]: migrated }, key) ?? state;
           });
         },
         removeDraft: (target, draftId) => {
@@ -291,11 +356,7 @@ export const useInlineCommentDraftStore = create<InlineCommentDraftStore>()(
             if (remaining.length === current.length) return state;
             if (remaining.length === 0) return removeDraftKey(state, key);
 
-            const drafts = { ...state.drafts };
-            const touchedAt = { ...state.touchedAt };
-            drafts[key] = remaining;
-            touchedAt[key] = Date.now();
-            return { drafts, touchedAt };
+            return { drafts: { ...state.drafts, [key]: remaining } };
           });
         },
         clearDrafts: (target) => {
@@ -315,19 +376,18 @@ export const useInlineCommentDraftStore = create<InlineCommentDraftStore>()(
           return drafts;
         },
         restoreDrafts: (target, draftsToRestore) => {
-          const key = getCurrentKey(target);
+          const key = getOwnerKey(target);
           if (!key || draftsToRestore.length === 0) return;
           set((state) => {
             const current = state.drafts[key] ?? [];
             const currentIds = new Set(current.map((draft) => draft.id));
             const restored = draftsToRestore.filter((draft) => draft.sessionKey === target.sessionKey && !currentIds.has(draft.id));
             if (restored.length === 0) return state;
-            return boundState(
+            return keepWritten(
               state,
               { ...state.drafts, [key]: [...restored, ...current].sort((left, right) => left.createdAt - right.createdAt) },
-              { ...state.touchedAt, [key]: Date.now() },
               key,
-            ) ?? state;
+            );
           });
         },
         getDraftCount: (target) => get().getDrafts(target).length,
@@ -339,13 +399,30 @@ export const useInlineCommentDraftStore = create<InlineCommentDraftStore>()(
         },
       }),
       {
-        name: 'openchamber-inline-comment-drafts',
-        storage: createDeferredSafeJSONStorage(),
+        name: STORAGE_KEY,
+        storage: draftStorage,
         version: 3,
-        partialize: (state) => ({ drafts: state.drafts, touchedAt: state.touchedAt }),
+        partialize: (state) => ({ drafts: state.drafts }),
         migrate: (persisted, version) => migratePersistedDrafts(persistedDraftEnvelopeSchema.safeParse(persisted), version),
       },
     ),
     { name: 'inline-comment-draft-store' },
   ),
 );
+
+storedDrafts = useInlineCommentDraftStore.getState().drafts;
+
+const adoptDraftsOfOtherWindow = (event: StorageEvent): void => {
+  if (event.key !== STORAGE_KEY) return;
+  flushDeferredStorage();
+  const raw = getSafeStorage().getItem(STORAGE_KEY);
+  if (raw === null && event.newValue !== null) return;
+  const incoming = readPersistedDrafts(raw);
+  if (!incoming) return;
+  const drafts = adoptDrafts(useInlineCommentDraftStore.getState().drafts, incoming);
+  if (!drafts) return;
+  storedDrafts = drafts;
+  useInlineCommentDraftStore.setState({ drafts });
+};
+
+globalThis.window?.addEventListener('storage', adoptDraftsOfOtherWindow);

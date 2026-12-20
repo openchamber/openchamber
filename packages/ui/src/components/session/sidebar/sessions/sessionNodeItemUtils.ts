@@ -1,29 +1,20 @@
+import type { SessionSidebarRenderContext } from '../sessionSidebarRowModel';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { matchesRankQuery } from '@/lib/search/fuzzySearch';
+import { matchesRankQuery, SIDEBAR_SEARCH } from '@/lib/search/fuzzySearch';
 import { normalizePath } from '@/lib/pathNormalization';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
-import { getPinnedSessionKey } from '@/stores/useSessionPinnedStore';
+import { getPinnedSessionKey } from '@/lib/sessionPins';
+import type { Session } from '@/lib/opencode/model';
+import type { WorktreeMetadata } from '@/types/worktree';
 import type { SessionNode } from '../types';
+import { listedChildren } from '../listedChildren';
 
-/**
- * Per-row render extras precomputed once per group render and threaded down to
- * each `SessionNodeItem`. Hoisting these out of the row `React.memo` comparator
- * turns an O(rows × subtree-depth) walk into per-row `Set.has`/string compares.
- *
- * The child variant intentionally omits `childRenderExtrasFor` — the resolver is
- * shared from the group and re-passed, so it does not need to recurse through
- * each child's extras object.
- */
 export type SessionNodeChildRenderExtras = {
   subtreeContainsEditing: Set<string>;
   menuOpenSessionId: string | null;
   nodeStructureKey: string;
-  /**
-   * Bumped once a minute by the owning list so rows that render a relative
-   * timestamp ("5m") re-render and recompute it. Only the Recent list
-   * supplies it; elsewhere the rows carry no time-dependent label.
-   */
+  blockingBadgeSessionScopes?: readonly BlockingBadgeSessionScope[];
   relativeTimeTick?: number;
 };
 
@@ -31,14 +22,6 @@ export type SessionNodeRenderExtras<TNode = SessionNode> = SessionNodeChildRende
   childRenderExtrasFor?: (child: TNode) => SessionNodeChildRenderExtras;
 };
 
-/**
- * Walk `nodes` and add `node.session.id` to `result` for every node
- * whose subtree contains `targetId`. This is used to precompute, once
- * per SessionGroupSection render, which rows need to update when
- * `editingId` changes. With M visible rows, this
- * turns an O(M × subtree-depth) walk inside `SessionNodeItem.areEqual`
- * into a single O(M) `Set.has` per row.
- */
 export const collectSubtreeContainingId = (
   nodes: SessionNode[],
   targetId: string | null,
@@ -80,7 +63,7 @@ export const nodeContainsSessionId = (node: SessionNode, sessionId: string | nul
   return false;
 };
 
-export type QuestionBadgeSessionScope = {
+export type BlockingBadgeSessionScope = {
   directory: string;
   sessionIDs: string[];
 };
@@ -110,35 +93,62 @@ export const getSessionWorktreeMenuDisabled = ({
   isMovingToWorktree: boolean;
 }): boolean => !sessionDirectory || isStreaming || isMovingToWorktree;
 
-/**
- * Choose which (directory, sessionIDs) scopes a sidebar row's pending-question
- * badge should count. An expanded row counts only its own session; a collapsed
- * parent row additionally rolls up the hidden descendants of its subtree,
- * grouped by the directory store each descendant actually lives in, so badges
- * stay correct for worktree/subtask sessions without bootstrapping their
- * directory stores.
- */
-export const selectQuestionBadgeSessionScopes = (
+const collectRowBadgeNodes = (
+  node: SessionNode,
+  isExpanded: boolean,
+  showSubagentSessions = true,
+): SessionNode[] => {
+  const ownRows = new Set(isExpanded ? listedChildren(node, showSubagentSessions) : []);
+  const out: SessionNode[] = [node];
+  const visit = (current: SessionNode): void => {
+    out.push(current);
+    current.children.forEach(visit);
+  };
+  node.children.forEach((child) => {
+    if (!ownRows.has(child)) visit(child);
+  });
+  return out;
+};
+
+type BlockingBadgeSession = {
+  sessionID: string;
+  directory: string;
+};
+
+export const selectBlockingBadgeSessions = (
   node: SessionNode,
   isExpanded: boolean,
   fallbackDirectory: string | null,
-): QuestionBadgeSessionScope[] => {
+  showSubagentSessions = true,
+): BlockingBadgeSession[] => collectRowBadgeNodes(node, isExpanded, showSubagentSessions).flatMap((current) => {
+  const directory = resolveGlobalSessionDirectory(current.session)
+    ?? normalizePath(current.worktree?.path)
+    ?? fallbackDirectory;
+  return directory ? [{ sessionID: current.session.id, directory }] : [];
+});
+
+export const selectBlockingBadgeSessionScopes = (
+  node: SessionNode,
+  isExpanded: boolean,
+  fallbackDirectory: string | null,
+  showSubagentSessions = true,
+): BlockingBadgeSessionScope[] => {
   const sessionIDsByDirectory = new Map<string, string[]>();
-  const visit = (current: SessionNode): void => {
-    const directory = resolveGlobalSessionDirectory(current.session)
-      ?? normalizePath(current.worktree?.path)
-      ?? fallbackDirectory;
-    if (directory) {
-      const sessionIDs = sessionIDsByDirectory.get(directory) ?? [];
-      sessionIDs.push(current.session.id);
-      sessionIDsByDirectory.set(directory, sessionIDs);
-    }
-    if (current === node && isExpanded) return;
-    for (const child of current.children) visit(child);
-  };
-  visit(node);
+  for (const { sessionID, directory } of selectBlockingBadgeSessions(node, isExpanded, fallbackDirectory, showSubagentSessions)) {
+    const sessionIDs = sessionIDsByDirectory.get(directory) ?? [];
+    sessionIDs.push(sessionID);
+    sessionIDsByDirectory.set(directory, sessionIDs);
+  }
   return [...sessionIDsByDirectory].map(([directory, sessionIDs]) => ({ directory, sessionIDs }));
 };
+
+export const collectHiddenRowSessionIds = (
+  node: SessionNode,
+  isExpanded: boolean,
+  showSubagentSessions = true,
+): ReadonlySet<string> => new Set(
+  collectRowBadgeNodes(node, isExpanded, showSubagentSessions).slice(1).map((current) => current.session.id),
+);
 
 export const selectFolderRootNodes = (
   sessionIds: string[],
@@ -168,10 +178,6 @@ type FolderHierarchyEntry = {
   parentId?: string | null;
 };
 
-/**
- * Preserve stored folder order while projecting every disconnected or cyclic
- * component from a deterministic root. The persisted parent links stay as-is.
- */
 export const normalizeFolderRoots = <T extends FolderHierarchyEntry>(folders: readonly T[]): T[] => {
   const folderById = new Map(folders.map((folder) => [folder.id, folder]));
   const childrenByParentId = new Map<string, T[]>();
@@ -217,6 +223,7 @@ export const selectFolderIdsForProjection = (
   entries: readonly FolderProjectionEntry[],
   options: FolderProjectionOptions,
 ): Set<string> => {
+  const isIdQuery = options.searchQuery.trim().toLowerCase().startsWith('ses_');
   const entryById = new Map(entries.map((entry) => [entry.id, entry]));
   const childIdsByParentId = new Map<string, string[]>();
   const malformedIds = new Set<string>();
@@ -255,12 +262,10 @@ export const selectFolderIdsForProjection = (
 
     let keep = malformedIds.has(folderId);
     if (!keep && options.archivedBucket && entry.nodeCount === 0) {
-      // Preserve the archived empty-folder rule: search does not make an
-      // empty folder visible unless a descendant has archived content.
       keep = (childIdsByParentId.get(folderId) ?? []).some(shouldKeep);
     } else {
       if (!keep && !options.searchQuery) keep = true;
-      if (!keep && (entry.nodeCount > 0 || matchesRankQuery([entry.name], options.searchQuery))) keep = true;
+      if (!keep && (entry.nodeCount > 0 || (!isIdQuery && matchesRankQuery([entry.name], options.searchQuery, SIDEBAR_SEARCH)))) keep = true;
       if (!keep) keep = (childIdsByParentId.get(folderId) ?? []).some(shouldKeep);
     }
 
@@ -285,11 +290,6 @@ const getSessionObjectVersion = (session: object): number => {
   return version;
 };
 
-/**
- * Build a key encoding descendant IDs and session object versions. This lets
- * row memoization detect one changed descendant without recursively comparing
- * every subtree after a reference-only grouping rebuild.
- */
 export const computeNodeStructureKey = (node: SessionNode): string => {
   if (node.children.length === 0) {
     return '';
@@ -339,33 +339,29 @@ export const nodeHasPinnedMembershipChange = (
   return visit(prevNode, nextNode);
 };
 
-/**
- * Visibility classes for the row's right-edge badges (pending permissions /
- * questions). The hover actions paint over the row's right edge, and they are
- * also forced visible while the row menu is open — without hover, so the
- * hover reveal padding does not apply and the actions would cover the badges.
- * The badges therefore yield exactly like the date/branch metadata label:
- * hidden while the actions are hover-revealed or the menu is open. Rows with
- * always-visible actions reserve permanent padding instead, so their badges
- * never conflict and must stay visible.
- */
-export const selectRowBadgeVisibilityClass = (input: {
-  actionsAlwaysVisible: boolean;
-  menuOpen: boolean;
-  hideOnHoverClass: string;
-}): string => {
-  if (input.actionsAlwaysVisible) return '';
-  return `transition-opacity duration-150 ${input.menuOpen ? 'opacity-0' : input.hideOnHoverClass}`;
+export const resolveTooltipBranchLabel = (
+  secondaryMeta: { projectLabel?: string | null; branchLabel?: string | null } | null | undefined,
+  worktreeBranch: string | null | undefined,
+): string | null => (
+  secondaryMeta
+    ? (secondaryMeta.branchLabel ?? null)
+    : (worktreeBranch ?? null)
+);
+
+export const resolveSessionPrLookup = (
+  worktree: WorktreeMetadata | null | undefined,
+  isVSCode: boolean,
+): { directory: string; branch: string } | null => {
+  if (isVSCode) return null;
+  const branch = worktree?.branch?.trim();
+  const directory = normalizePath(worktree?.path ?? null);
+  return branch && directory ? { directory, branch } : null;
 };
 
-/**
- * Resolve the session id whose sidebar menu is open, or null if no
- * menu is open. Only one row can have its menu open at a time.
- */
 export const resolveMenuOpenSessionId = (
   nodes: SessionNode[],
   menuKey: string | null,
-  renderContext: 'project' | 'recent',
+  renderContext: SessionSidebarRenderContext,
   archivedBucket: boolean,
 ): string | null => {
   if (!menuKey) return null;
@@ -384,4 +380,28 @@ export const resolveMenuOpenSessionId = (
   };
   nodes.forEach((node) => visit(node));
   return result;
+};
+
+export const collectNodeDescendantIds = (root: SessionNode): string[] => {
+  const out: string[] = [];
+  const walk = (n: SessionNode) => {
+    n.children.forEach((child) => {
+      out.push(child.session.id);
+      walk(child);
+    });
+  };
+  walk(root);
+  return out;
+};
+
+export const collectNodeDescendantSessions = (root: SessionNode): Session[] => {
+  const out: Session[] = [];
+  const walk = (current: SessionNode) => {
+    current.children.forEach((child) => {
+      out.push(child.session);
+      walk(child);
+    });
+  };
+  walk(root);
+  return out;
 };

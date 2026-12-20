@@ -14,9 +14,9 @@ Quando você não consegue alcançar o OpenChamber pelo seu celular ou outra má
 
 ## O dispositivo pareado não conecta
 
-- o código QR / link de pareamento é de **uso único** — se já foi escaneado (ou expirou), crie um novo em **Adicionar um dispositivo**
+- o código QR / link de pareamento é de **uso único** — se já foi escaneado (ou expirou), crie um novo em **Usar este computador de um celular ou de outro computador**
 - se o dispositivo foi pareado com **Somente rede doméstica**, ele não consegue conectar de fora dessa rede — pareie-o de novo com **Em qualquer lugar**
-- para pareamentos **Em qualquer lugar**, verifique **Settings → Remote Instances → OpenChamber Relay** no servidor: deve dizer **Conectado**; se não, desative e reative o relay
+- se **Em qualquer lugar** estiver indisponível, procure um aviso sobre relay em **Configurações → Máquinas → Quem pode usar este computador**
 - se um dispositivo foi **revogado**, o token dele se perdeu de vez — pareie-o de novo com um novo código QR
 
 Veja [Conectar um Dispositivo](/pt-br/connect-devices/) e [Private Relay](/pt-br/private-relay/) para entender como essas conexões funcionam.
@@ -29,9 +29,9 @@ Veja [Conectar um Dispositivo](/pt-br/connect-devices/) e [Private Relay](/pt-br
 
 Veja [Túneis](/pt-br/tunnels/) para a configuração completa.
 
-## A instância remota não conecta (desktop)
+## Uma máquina não conecta
 
-Quando uma [instância remota](/pt-br/remote-instances/) trava, o OpenChamber nomeia a etapa que falhou:
+Tente conectar de novo em **Configurações → Máquinas**. Se o acesso foi revogado, faça o pareamento novamente. Numa [conexão SSH](/pt-br/ssh-hosts-proxying/) no app para desktop, o OpenChamber indica a etapa que falhou:
 
 - **auth** — sua senha SSH ou de UI foi rejeitada; insira-a novamente
 - **install / start** — o OpenChamber não conseguiu configurar ou iniciar o servidor na máquina remota; verifique os requisitos daquela máquina
@@ -43,5 +43,5 @@ Se você colocou o OpenChamber atrás de um reverse proxy e ele carrega de forma
 
 ## Relacionado
 
-- [Conectar um Dispositivo](/pt-br/connect-devices/) · [Private Relay](/pt-br/private-relay/) · [Túneis](/pt-br/tunnels/) · [Instâncias Remotas](/pt-br/remote-instances/) · [Reverse Proxy](/pt-br/reverse-proxy/)
+- [Conectar um Dispositivo](/pt-br/connect-devices/) · [Private Relay](/pt-br/private-relay/) · [Túneis](/pt-br/tunnels/) · [Máquinas](/pt-br/remote-instances/) · [Reverse Proxy](/pt-br/reverse-proxy/)
 - [Segurança](/pt-br/security/) — proteja a UI antes de expô-la

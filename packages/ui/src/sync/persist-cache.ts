@@ -1,37 +1,32 @@
-/**
- * Persisted child-store metadata caches.
- *
- * VCS info, project metadata, icons, and a bounded session-list snapshot are
- * cached to localStorage per runtime and directory so they survive reloads.
- * Message/part data is always loaded from the server.
- */
 
-import type { Session, VcsInfo } from "@opencode-ai/sdk/v2/client"
+import { parseMetadata } from "@/lib/metadataParse"
+import type { Session, Vcs } from "@/lib/opencode/model"
 import type { ProjectMeta } from "./types"
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime-switch"
 import { countSyncPersistenceSerialization, countSyncPersistenceStorageWrite } from "./performance-diagnostics"
 import { isChatDirectoryPath } from "@/lib/chatDirectories"
 import { isVSCodeRuntime } from "@/lib/desktop"
+import { clearSidebarRetainedSessionIds, getSidebarRetainedSessionIds } from "@/lib/sidebarRetainedSessions"
+import { z } from "zod"
 
-/** Cap persisted session lists so localStorage stays bounded per directory. */
 const PERSISTED_SESSION_LIMIT = 50
-const SESSION_CACHE_FALLBACK_LIMITS = [PERSISTED_SESSION_LIMIT, 25, 10, 5, 1] as const
-const SESSION_PERSIST_DEBOUNCE_MS = 50
+const SESSION_CACHE_FALLBACK_LIMITS = [PERSISTED_SESSION_LIMIT, 25, 10, 5, 1, 0] as const
+const SESSION_PERSIST_THROTTLE_MS = 2_000
 const MANAGED_CHATS_CACHE_SCOPE = "openchamber:managed-chats"
+const GLOBAL_SNAPSHOT_LIMITS = [200, 100, 50, 25, 10, 0] as const
+const GLOBAL_SNAPSHOT_MAX_CHARS = 256 * 1024
+const GLOBAL_SNAPSHOT_VERSION = 1
 
 type PendingSessionWrite = {
   runtimeKey: string
   key: string
-  legacyKey: string
   sessions: Session[]
+  write: () => void
 }
 
 const pendingSessionWrites = new Map<string, PendingSessionWrite>()
 let pendingSessionWriteTimer: ReturnType<typeof setTimeout> | undefined
 
-// ---------------------------------------------------------------------------
-// Storage key generation
-// ---------------------------------------------------------------------------
 
 function hashCode(str: string): string {
   let hash = 0
@@ -57,9 +52,6 @@ function storagePrefixForRuntime(runtimeKey: string, directory: string): string 
   return `oc.dir.v2.${head}.${hashCode(`${runtimeKey}\0${directory}`)}`
 }
 
-// ---------------------------------------------------------------------------
-// Typed cache helpers
-// ---------------------------------------------------------------------------
 
 type CacheKey = "vcs" | "projectMeta" | "icon" | "sessions"
 
@@ -102,43 +94,114 @@ function writeCache<T>(directory: string, key: CacheKey, value: T | undefined): 
   }
 }
 
-function sessionRecencyTimestamp(session: Session): number {
+type RecencyRecord = Pick<Session, "id" | "parentID" | "time">
+
+function sessionRecencyTimestamp(session: RecencyRecord): number {
   const updated = session.time?.updated
   if (typeof updated === "number" && Number.isFinite(updated)) return updated
   const created = session.time?.created
   return typeof created === "number" && Number.isFinite(created) ? created : 0
 }
 
-function selectRecentSessions(sessions: Session[], limit: number): Session[] {
-  if (sessions.length <= limit) return sessions
-  const recentIds = new Set(
+function recentSessionIds(sessions: readonly RecencyRecord[], limit: number): Set<string> {
+  return new Set(
     [...sessions]
       .sort((left, right) => sessionRecencyTimestamp(right) - sessionRecencyTimestamp(left) || right.id.localeCompare(left.id))
       .slice(0, limit)
       .map((session) => session.id),
   )
-  return sessions.filter((session) => recentIds.has(session.id))
 }
 
-function tryWriteCacheValue<T>(key: string, legacyKey: string, value: T): boolean {
+type RetainedIds = ReadonlySet<string> | null
+
+function withSidebarSessions(ids: Set<string>, sessions: readonly RecencyRecord[], retained: RetainedIds): Set<string> {
+  if (!retained || retained.size === 0) return ids
+  for (const session of sessions) if (retained.has(session.id)) ids.add(session.id)
+  return ids
+}
+
+function storedSessionIds(key: string): string[] {
   try {
-    const serialized = JSON.stringify(value)
-    countSyncPersistenceSerialization(serialized)
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "null")
+    const records = Array.isArray(parsed) ? parsed : z.object({ sessions: z.array(z.unknown()) }).safeParse(parsed).data?.sessions ?? []
+    return records.flatMap((record) => z.object({ id: z.string() }).safeParse(record).data?.id ?? [])
+  } catch {
+    return []
+  }
+}
+
+function retainedIdsFor(key: string, sessions: readonly RecencyRecord[]): readonly string[] {
+  const present = new Set(sessions.map((session) => session.id))
+  return (getSidebarRetainedSessionIds() ?? storedSessionIds(key)).filter((id) => present.has(id))
+}
+
+function retainedPrefixes(ids: readonly string[]): RetainedIds[] {
+  const prefixes: RetainedIds[] = [new Set(ids)]
+  for (let length = Math.floor(ids.length / 2); length >= 1; length = Math.floor(length / 2)) prefixes.push(new Set(ids.slice(0, length)))
+  return prefixes
+}
+
+function selectRecentSessions<T extends RecencyRecord>(sessions: T[], limit: number, retained: RetainedIds = null): T[] {
+  if (sessions.length <= limit) return sessions
+  const keptIds = withSidebarSessions(recentSessionIds(sessions, limit), sessions, retained)
+  return sessions.filter((session) => keptIds.has(session.id))
+}
+
+function selectRecentSessionsWithAncestors<T extends RecencyRecord>(sessions: T[], limit: number, retained: RetainedIds = null): T[] {
+  if (sessions.length <= limit) return sessions
+  const keptIds = withSidebarSessions(recentSessionIds(sessions, limit), sessions, retained)
+  const byId = new Map(sessions.map((session) => [session.id, session]))
+  for (const id of [...keptIds]) {
+    let parentID = byId.get(id)?.parentID
+    while (parentID && !keptIds.has(parentID) && byId.has(parentID)) {
+      keptIds.add(parentID)
+      parentID = byId.get(parentID)?.parentID
+    }
+  }
+  return sessions.filter((session) => keptIds.has(session.id))
+}
+
+type PersistedSession = Omit<Session, "cost" | "tokens" | "permissions">
+
+const metadataNamespaceSchema = z.record(z.string(), z.json())
+
+function toPersistedSession(session: Session): PersistedSession {
+  const persisted = { ...session, cost: undefined, tokens: undefined, permissions: undefined }
+  const metadata = session.metadata
+  const namespace = metadata?.openchamber === undefined ? undefined : parseMetadata(metadataNamespaceSchema, metadata.openchamber).data
+  if (!metadata || !namespace || !("assist" in namespace)) return persisted
+  const openchamber = Object.fromEntries(Object.entries(namespace).filter(([key]) => key !== "assist"))
+  return { ...persisted, metadata: { ...metadata, openchamber } }
+}
+
+function tryWriteSerialized(key: string, serialized: string, legacyKey?: string): boolean {
+  try {
+    if (localStorage.getItem(key) === serialized) return true
     countSyncPersistenceStorageWrite()
     localStorage.setItem(key, serialized)
-    localStorage.removeItem(legacyKey)
+    if (legacyKey) localStorage.removeItem(legacyKey)
     return true
   } catch {
     return false
   }
 }
 
+function tryWriteCacheValue<T>(key: string, legacyKey: string, value: T): boolean {
+  let serialized: string
+  try {
+    serialized = JSON.stringify(value)
+  } catch {
+    return false
+  }
+  countSyncPersistenceSerialization(serialized)
+  return tryWriteSerialized(key, serialized, legacyKey)
+}
+
 function writeSessionCache(key: string, legacyKey: string, sessions: Session[]): void {
-  const recentSessions = selectRecentSessions(sessions, PERSISTED_SESSION_LIMIT)
+  const prefixes = retainedPrefixes(retainedIdsFor(key, sessions))
+  const recentSessions = selectRecentSessions(sessions, PERSISTED_SESSION_LIMIT, prefixes[0]).map(toPersistedSession)
   if (tryWriteCacheValue(key, legacyKey, recentSessions)) return
 
-  // Replacing a stale value can fail when unrelated localStorage data has
-  // grown. Remove that value and retain as much recent history as still fits.
   try {
     localStorage.removeItem(key)
     localStorage.removeItem(legacyKey)
@@ -147,15 +210,15 @@ function writeSessionCache(key: string, legacyKey: string, sessions: Session[]):
   }
 
   for (const limit of SESSION_CACHE_FALLBACK_LIMITS) {
-    const candidate = selectRecentSessions(recentSessions, limit)
-    if (tryWriteCacheValue(key, legacyKey, candidate)) return
+    for (const retained of limit === 0 ? prefixes : prefixes.slice(0, 1)) {
+      if (tryWriteCacheValue(key, legacyKey, selectRecentSessions(recentSessions, limit, retained))) return
+    }
   }
 
-  // An empty v2 value is a tombstone: never resurrect stale legacy sessions.
   tryWriteCacheValue(key, legacyKey, [])
 }
 
-function flushPendingSessionWrites(): void {
+export function flushPendingSessionWrites(): void {
   if (pendingSessionWriteTimer !== undefined) {
     clearTimeout(pendingSessionWriteTimer)
     pendingSessionWriteTimer = undefined
@@ -166,19 +229,23 @@ function flushPendingSessionWrites(): void {
   const currentRuntimeKey = getRuntimeKey() || "local"
   for (const pending of writes) {
     if (pending.runtimeKey !== currentRuntimeKey) continue
-    writeSessionCache(pending.key, pending.legacyKey, pending.sessions)
+    pending.write()
   }
+}
+
+function scheduleSessionWrite(pending: PendingSessionWrite): void {
+  for (const [pendingKey, existing] of pendingSessionWrites) {
+    if (existing.runtimeKey !== pending.runtimeKey) pendingSessionWrites.delete(pendingKey)
+  }
+  pendingSessionWrites.set(pending.key, pending)
+  pendingSessionWriteTimer ??= setTimeout(flushPendingSessionWrites, SESSION_PERSIST_THROTTLE_MS)
 }
 
 function scheduleSessionCacheWrite(directory: string, sessions: Session[]): void {
   const runtimeKey = getRuntimeKey() || "local"
   const key = `${storagePrefixForRuntime(runtimeKey, directory)}.sessions`
-  for (const [pendingKey, pending] of pendingSessionWrites) {
-    if (pending.runtimeKey !== runtimeKey) pendingSessionWrites.delete(pendingKey)
-  }
-  pendingSessionWrites.set(key, { runtimeKey, key, legacyKey: legacyCacheKey(directory, "sessions"), sessions })
-  if (pendingSessionWriteTimer !== undefined) return
-  pendingSessionWriteTimer = setTimeout(flushPendingSessionWrites, SESSION_PERSIST_DEBOUNCE_MS)
+  const legacyKey = legacyCacheKey(directory, "sessions")
+  scheduleSessionWrite({ runtimeKey, key, sessions, write: () => writeSessionCache(key, legacyKey, sessions) })
 }
 
 function cancelPendingSessionWrites(runtimeKey: string): void {
@@ -191,11 +258,15 @@ function cancelPendingSessionWrites(runtimeKey: string): void {
   }
 }
 
-subscribeRuntimeEndpointWillChange(({ previousRuntimeKey }) => cancelPendingSessionWrites(previousRuntimeKey))
+subscribeRuntimeEndpointWillChange(({ previousRuntimeKey }) => {
+  cancelPendingSessionWrites(previousRuntimeKey)
+  clearSidebarRetainedSessionIds()
+})
 
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", flushPendingSessionWrites, { capture: true })
   window.addEventListener("beforeunload", flushPendingSessionWrites, { capture: true })
+  window.addEventListener("openchamber:flush-persisted-state", flushPendingSessionWrites)
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") flushPendingSessionWrites()
@@ -204,31 +275,52 @@ if (typeof window !== "undefined") {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 export type PersistedDirCache = {
-  vcs: VcsInfo | undefined
+  vcs: Vcs | undefined
   projectMeta: ProjectMeta | undefined
   icon: string | undefined
   sessions: Session[] | undefined
 }
 
-/** Read all cached metadata for a directory */
+const cachedSessionSchema = z.looseObject({
+  id: z.string().min(1),
+  directory: z.string(),
+  projectID: z.string(),
+  title: z.string(),
+  time: z.looseObject({ created: z.number(), updated: z.number(), archived: z.number().optional() }),
+})
+
+function parseCachedSessions(records: readonly unknown[]): Session[] {
+  return records.flatMap((record) => {
+    const parsed = cachedSessionSchema.safeParse(record)
+    if (!parsed.success) return []
+    const { cost: _cost, tokens: _tokens, permissions: _permissions, ...seed } = parsed.data
+    // SAFETY: the parsed record carries every field read before bootstrap and
+    // keeps its remaining keys, which is all a stale-while-revalidate seed
+    // needs. Usage and permissions are dropped as `toPersistedSession` drops
+    // them, also from records an older build wrote with them; the
+    // authoritative list replaces every seeded record before they matter, and
+    // the child window reads a windowed child, which no list carries, again.
+    return [seed as Session]
+  })
+}
+
+function readCachedSessions(directory: string): Session[] | undefined {
+  const cached = readCache<unknown>(directory, "sessions")
+  if (!Array.isArray(cached)) return undefined
+  return parseCachedSessions(cached)
+}
+
 export function readDirCache(directory: string): PersistedDirCache {
   return {
-    vcs: readCache<VcsInfo>(directory, "vcs"),
+    vcs: readCache<Vcs>(directory, "vcs"),
     projectMeta: readCache<ProjectMeta>(directory, "projectMeta"),
     icon: readCache<string>(directory, "icon"),
-    sessions: readCache<Session[]>(directory, "sessions"),
+    sessions: readCachedSessions(directory),
   }
 }
 
-/**
- * Write a capped slice of the directory session list to cache so the sidebar
- * can paint chats instantly on cold start. Refreshed by bootstrap loadSessions.
- */
 export function persistSessions(directory: string, sessions: Session[] | undefined): void {
   const key = cacheKey(directory, "sessions")
   if (!sessions) {
@@ -242,6 +334,11 @@ export function persistSessions(directory: string, sessions: Session[] | undefin
     return
   }
   scheduleSessionCacheWrite(directory, sessions)
+}
+
+export function forgetDirCache(directory: string): void {
+  pendingSessionWrites.delete(cacheKey(directory, "sessions"))
+  for (const key of ["vcs", "projectMeta", "icon", "sessions"] as const) writeCache(directory, key, undefined)
 }
 
 export function readManagedChatSessions(expectedRuntimeKey = getRuntimeKey()): Session[] {
@@ -259,17 +356,99 @@ export function persistManagedChatSessions(sessions: Session[]): void {
   )))
 }
 
-/** Write vcs info to cache */
-export function persistVcs(directory: string, vcs: VcsInfo | undefined): void {
+
+function globalSnapshotKey(runtimeKey: string): string {
+  return `oc.global-sessions.v${GLOBAL_SNAPSHOT_VERSION}.${hashCode(runtimeKey)}`
+}
+
+const globalSnapshotSchema = z.object({
+  version: z.literal(GLOBAL_SNAPSHOT_VERSION),
+  runtimeKey: z.string(),
+  sessions: z.array(z.unknown()),
+})
+
+function isGlobalSnapshotSession(session: Session): boolean {
+  return !session.time?.archived && !isChatDirectoryPath(session.directory)
+}
+
+function writeGlobalSessionSnapshot(key: string, runtimeKey: string, sessions: Session[]): void {
+  const eligible = sessions.filter(isGlobalSnapshotSession)
+  const prefixes = retainedPrefixes(retainedIdsFor(key, eligible))
+  let removedStale = false
+  for (const limit of GLOBAL_SNAPSHOT_LIMITS) {
+    for (const retained of limit === 0 ? prefixes : prefixes.slice(0, 1)) {
+      const serialized = JSON.stringify({
+        version: GLOBAL_SNAPSHOT_VERSION,
+        runtimeKey,
+        sessions: selectRecentSessionsWithAncestors(eligible, limit, retained).map(toPersistedSession),
+      })
+      countSyncPersistenceSerialization(serialized)
+      if (serialized.length > GLOBAL_SNAPSHOT_MAX_CHARS) continue
+      if (tryWriteSerialized(key, serialized)) return
+      if (removedStale) continue
+      removedStale = true
+      try {
+        localStorage.removeItem(key)
+      } catch {
+        return
+      }
+    }
+  }
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // Unwritable storage keeps nothing new either way.
+  }
+}
+
+export function readGlobalSessionSnapshot(): Session[] {
+  if (isVSCodeRuntime()) return []
+  const runtimeKey = getRuntimeKey() || "local"
+  const key = globalSnapshotKey(runtimeKey)
+  const pending = pendingSessionWrites.get(key)
+  if (pending) {
+    const eligible = pending.sessions.filter(isGlobalSnapshotSession)
+    return selectRecentSessionsWithAncestors(eligible, GLOBAL_SNAPSHOT_LIMITS[0], retainedPrefixes(retainedIdsFor(key, eligible))[0])
+  }
+  let raw: string | null
+  try {
+    raw = localStorage.getItem(key)
+  } catch {
+    return []
+  }
+  if (!raw) return []
+  let envelope: z.infer<typeof globalSnapshotSchema> | undefined
+  try {
+    envelope = globalSnapshotSchema.safeParse(JSON.parse(raw)).data
+  } catch {
+    envelope = undefined
+  }
+  if (!envelope || envelope.runtimeKey !== runtimeKey) {
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      // Unreadable storage: the next write replaces the value.
+    }
+    return []
+  }
+  return parseCachedSessions(envelope.sessions).filter((session) => !session.time.archived)
+}
+
+export function persistGlobalSessionSnapshot(sessions: Session[]): void {
+  if (isVSCodeRuntime()) return
+  const runtimeKey = getRuntimeKey() || "local"
+  const key = globalSnapshotKey(runtimeKey)
+  scheduleSessionWrite({ runtimeKey, key, sessions, write: () => writeGlobalSessionSnapshot(key, runtimeKey, sessions) })
+}
+
+export function persistVcs(directory: string, vcs: Vcs | undefined): void {
   writeCache(directory, "vcs", vcs)
 }
 
-/** Write project metadata to cache */
 export function persistProjectMeta(directory: string, meta: ProjectMeta | undefined): void {
   writeCache(directory, "projectMeta", meta)
 }
 
-/** Write icon to cache */
 export function persistIcon(directory: string, icon: string | undefined): void {
   writeCache(directory, "icon", icon)
 }

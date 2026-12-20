@@ -1,44 +1,30 @@
 import { describe, expect, test } from 'bun:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { Session } from '@opencode-ai/sdk/v2';
+import type { Session } from '@/lib/opencode/model';
+import type { WorktreeMetadata } from '@/types/worktree';
 import { I18nProvider } from '@/lib/i18n';
 import { useSessionGrouping } from './useSessionGrouping';
 import { useSessionSidebarSections } from './useSessionSidebarSections';
-import type { SessionGroup } from '../types';
 
-const CHATS_ROOT = '/home/user/.config/openchamber/chats';
+const ROOT = '/repo';
+const WORKTREE = '/repo/.wt/topic';
 
-const chatSession = (id: string, title: string): Session => ({
+const session = (id: string, directory: string, archived = false): Session => ({
   id,
-  slug: id,
-  projectID: 'chats',
-  title,
-  version: '1',
-  directory: `${CHATS_ROOT}/2026-08-28/session-${id}`,
-  time: { created: 1, updated: 1 },
-});
-
-const chatsGroup = (sessions: Session[]): SessionGroup => ({
-  id: 'managed-chats',
-  label: '',
-  branch: null,
-  description: null,
-  isMain: true,
-  worktree: null,
-  directory: CHATS_ROOT,
-  folderScopeKey: CHATS_ROOT,
-  folderScopes: [{ scopeKey: CHATS_ROOT, directory: CHATS_ROOT }],
-  draftTarget: 'chat',
-  sessions: sessions.map((session) => ({ session, children: [], worktree: null })),
+  projectID: 'project',
+  cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  title: id,
+  directory,
+  time: archived ? { created: 1, updated: 1, archived: 2 } : { created: 1, updated: 1 },
 });
 
 type Sections = ReturnType<typeof useSessionSidebarSections>;
 
-// The real matcher and the real grouping callbacks run here: the reported bug
-// was never about matching, so a stubbed matcher would test nothing.
-const renderSections = (group: SessionGroup, query: string): Sections => {
+const renderSections = (sessions: Session[]): Sections => {
   let captured: Sections | null = null;
+  const worktree: WorktreeMetadata = { source: 'sdk', name: 'topic', path: WORKTREE, projectDirectory: ROOT, branch: 'topic', label: 'topic' };
   const Harness = () => {
     const grouping = useSessionGrouping({
       homeDirectory: '/home/user',
@@ -47,23 +33,22 @@ const renderSections = (group: SessionGroup, query: string): Sections => {
       sessionOrderRanks: new Map(),
       gitBranches: new Map(),
       isVSCode: false,
+      sessionById: new Map(sessions.map((entry) => [entry.id, entry])),
+      childrenMap: new Map(),
+      nestedSessionIds: new Set(),
     });
     captured = useSessionSidebarSections({
-      normalizedProjects: [],
-      getSessionsForProject: () => [],
-      getArchivedSessionsForProject: () => [],
-      availableWorktreesByProject: new Map(),
+      normalizedProjects: [{ id: 'project', path: ROOT, normalizedPath: ROOT }],
+      getSessionsForProject: () => sessions.filter((entry) => !entry.time.archived),
+      getArchivedSessionsForProject: () => sessions.filter((entry) => Boolean(entry.time.archived)),
+      availableWorktreesByProject: new Map([[ROOT, [worktree]]]),
       projectRepoStatus: new Map(),
       projectRootBranches: new Map(),
       gitBranches: new Map(),
-      lastRepoStatus: false,
+      sessionOrderRanks: new Map(),
+      lastRepoStatus: true,
       buildGroupedSessions: grouping.buildGroupedSessions,
-      hasSessionSearchQuery: query.length > 0,
-      normalizedSessionSearchQuery: query,
-      filterSessionNodesForSearch: grouping.filterSessionNodesForSearch,
-      buildGroupSearchText: grouping.buildGroupSearchText,
-      foldersMap: {},
-      standaloneGroups: [group],
+      getGroupingSessions: grouping.getGroupingSessions,
     });
     return null;
   };
@@ -73,52 +58,23 @@ const renderSections = (group: SessionGroup, query: string): Sections => {
   return captured;
 };
 
-// Issue #3200: the managed chats render outside every project section. They
-// were left out of the search pass, and a group without search data renders
-// `filteredNodes ?? []` — so every chat disappeared as soon as a query was
-// typed, however well its title matched.
-describe('sidebar search over standalone groups', () => {
-  test('keeps a matching chat in the group the sidebar renders', () => {
-    const group = chatsGroup([
-      chatSession('ses_a', 'Release notes for 1.21'),
-      chatSession('ses_b', 'Unrelated grocery list'),
+const idsByGroup = (sections: Sections['projectSections']) => sections[0]!.groups.map((group) => [group.id, group.sessions.map((node) => node.session.id)]);
+
+describe('useSessionSidebarSections', () => {
+  const sessions = [session('root', ROOT), session('topic', WORKTREE), session('old', ROOT, true)];
+
+  test('a project section groups its active sessions by worktree and keeps its archived ones in a bucket', () => {
+    expect(idsByGroup(renderSections(sessions).projectSections)).toEqual([
+      ['root', ['root']],
+      [`worktree:${WORKTREE}`, ['topic']],
+      ['archived', ['old']],
     ]);
-
-    const sections = renderSections(group, 'release');
-    const data = sections.groupSearchDataByGroup.get(group);
-
-    expect(data).toBeDefined();
-    expect(data?.filteredNodes.map((node) => node.session.id)).toEqual(['ses_a']);
-    expect(data?.hasMatch).toBe(true);
   });
 
-  test('counts chat matches in the header count', () => {
-    const group = chatsGroup([
-      chatSession('ses_a', 'Release notes for 1.21'),
-      chatSession('ses_b', 'Release checklist'),
-      chatSession('ses_c', 'Unrelated grocery list'),
-    ]);
+  test('the flat section merges the root and worktree groups and keeps the archived bucket apart', () => {
+    const flat = renderSections(sessions).flatSectionsForRender;
 
-    expect(renderSections(group, 'release').searchMatchCount).toBe(2);
-  });
-
-  test('reports no match for a chat group nothing matches in', () => {
-    const group = chatsGroup([chatSession('ses_a', 'Release notes for 1.21')]);
-
-    const sections = renderSections(group, 'groceries');
-    const data = sections.groupSearchDataByGroup.get(group);
-
-    expect(data?.filteredNodes).toEqual([]);
-    expect(data?.hasMatch).toBe(false);
-    expect(sections.searchMatchCount).toBe(0);
-  });
-
-  test('skips the search pass entirely when no query is active', () => {
-    const group = chatsGroup([chatSession('ses_a', 'Release notes for 1.21')]);
-
-    const sections = renderSections(group, '');
-
-    expect(sections.groupSearchDataByGroup.has(group)).toBe(false);
-    expect(sections.searchMatchCount).toBe(0);
+    expect(idsByGroup(flat)).toEqual([['flat', ['root', 'topic']], ['archived', ['old']]]);
+    expect(flat[0]!.groups[0]!.folderScopes).toEqual([{ scopeKey: ROOT, directory: ROOT }, { scopeKey: WORKTREE, directory: WORKTREE }]);
   });
 });

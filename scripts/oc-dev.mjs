@@ -13,7 +13,9 @@
  *
  * See `scripts/oc-dev.config.example.json` for the shape. The config can set
  * local device/app preferences such as `ios.deviceName`, `ios.useXcodeBeta`,
- * and `ios.xcodeAppName`, and can define `remoteDeployments`. Remote deploy
+ * `ios.xcodeAppName`, and `electron.opencodeConfigDir` (prefilled when the
+ * Electron start asks for a separate OpenCode config directory), and can
+ * define `remoteDeployments`. Remote deploy
  * menu entries are shown only when configured. Maintainer-only actions such as
  * release creation are hidden unless `features.releaseTools` is true.
  *
@@ -22,11 +24,19 @@
  * prompts for safety.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cancel, intro, isCancel, log, outro, select, text } from '@clack/prompts';
+import { RELEASE_PACKAGE_FILES } from './bump-version.mjs';
+import { pointSdkAtArchive } from './lib/sdk-override.mjs';
+import { installedWebCli } from './lib/installed-web-cli.mjs';
+import { deployGlobalWeb } from './lib/remote-web-package.mjs';
+import { installElectronScript } from './lib/install-electron-script.mjs';
+import { rebuildServerVerdict, rebuildServerWarning, waitForIdleServer } from './lib/rebuild-server-guard.mjs';
+import { serviceBuildId } from '../packages/electron/server-service/build-id.mjs';
+import { probeRunningService } from '../packages/electron/server-service/probe.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,7 +46,6 @@ const configPath = path.join(os.homedir(), '.config', 'openchamber', 'oc-dev.jso
 const GLOBAL_PORT = '2606';
 const TESTING_PORT = '1202';
 const TESTING_DIR = 'testing-dev';
-const REMOTE_RUNTIME_ENV = 'PATH=$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.bun/bin:$PATH; if [ -z "${OPENCODE_BINARY:-}" ]; then OPENCODE_CANDIDATE=$(command -v opencode 2>/dev/null || true); if [ -n "$OPENCODE_CANDIDATE" ]; then export OPENCODE_BINARY="$OPENCODE_CANDIDATE"; fi; fi';
 
 const isTty = Boolean(process.stdout.isTTY) && Boolean(process.stdin.isTTY);
 const isMac = process.platform === 'darwin';
@@ -48,13 +57,15 @@ function printHelp() {
 
 Actions:
   build-deploy-web                 Build web package and deploy
-  remote-deploy-web                Deploy to configured remote target
+  remote-deploy-web                Replace the existing global install on remote targets
   start-web-dev                    Start web development loop
-  start-mobile-dev                 Start mobile app with dev server live reload
   mobile-tools                     Mobile build/sync/deploy helper menu
   start-electron-app               Start Electron app in dev mode
-  prepare-opencode-cli             Download/cache bundled OpenCode CLI for Electron
+  prepare-opencode-server          Bundle the OpenCode server for Electron
   build-electron-app               Build Electron app artifacts
+  install-electron-app             macOS: build the app and replace /Applications/OpenChamber.app
+                                   (asks first when the server restarts with sessions running;
+                                   --now skips the question, without a terminal it waits for them)
   start-vscode-extension           Build + launch VS Code extension host
   install-vscode-extension-local   Build, package, and install local VSIX
   create-release                   Validate and bump release version
@@ -62,14 +73,19 @@ Actions:
 Options:
   -a, --action <action>
   --deployment-mode <global|testing>
-  --remote-id <id>                 Remote deployment id from ${configPath}
+  --remote-id <id>                 Remote deployment id (repeat to share one build)
+  --ref <git-ref>                   Source commit to build (default: bohdan/dev)
+  --archive <path>                 Reuse a packed remote source build of --ref
+  --rollback <version|latest>      Install that registry release without a source build
   --target <test-api|test-ui>      Compatibility alias for remote deployment selection
-  --web-mode <hmr|hmr-react-scan|hmr-lan|full>
-  --mobile-mode <ios-sim-local|ios-sim-lan|android-local|android-lan>
+  --web-mode <hmr|hmr-react-scan|hmr-lan>
   --mobile-task <task>
   --adb-address <host:port>        Wireless ADB address for android-connect
   --vsix-cleanup <delete|keep>
   --version <semver>
+  --opencode-config-dir <path>     OpenCode config directory for the started Electron app
+                                   (OPENCODE_CONFIG_DIR); lets a v2 checkout run beside a v1
+                                   install without sharing opencode.json
   -h, --help
 
 Mobile tasks:
@@ -98,20 +114,29 @@ function parseArgs(argv) {
       case '--action':
         options.action = readValue();
         break;
+      case '--now':
+        options.now = true;
+        break;
       case '--deployment-mode':
         options.deploymentMode = readValue();
         break;
       case '--remote-id':
-        options.remoteId = readValue();
+        (options.remoteIds ??= []).push(readValue());
+        break;
+      case '--ref':
+        options.ref = readValue();
+        break;
+      case '--archive':
+        options.archive = readValue();
+        break;
+      case '--rollback':
+        options.rollback = readValue();
         break;
       case '--target':
         options.target = readValue();
         break;
       case '--web-mode':
         options.webMode = readValue();
-        break;
-      case '--mobile-mode':
-        options.mobileMode = readValue();
         break;
       case '--mobile-task':
         options.mobileTask = readValue();
@@ -124,6 +149,9 @@ function parseArgs(argv) {
         break;
       case '--version':
         options.version = readValue();
+        break;
+      case '--opencode-config-dir':
+        options.opencodeConfigDir = readValue();
         break;
       default:
         if (arg.startsWith('-')) throw new Error(`Unknown option: ${arg}`);
@@ -156,7 +184,7 @@ function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd || repoRoot,
     env: { ...process.env, ...(options.env || {}) },
-    stdio: options.capture ? 'pipe' : 'inherit',
+    stdio: options.capture ? 'pipe' : [options.stdin ?? 'inherit', 'inherit', 'inherit'],
     encoding: 'utf8',
     shell: options.shell || false,
   });
@@ -166,6 +194,13 @@ function run(command, args, options = {}) {
   return result.stdout?.trim() || '';
 }
 
+// VS Code's `code` is a .cmd shim on Windows, and Node spawns those only
+// through a shell, which then needs each argument quoted.
+function runCode(args, options = {}) {
+  if (process.platform !== 'win32') return run('code', args, options);
+  return run('code', args.map((arg) => `"${arg}"`), { ...options, shell: true, label: options.label || ['code', ...args].join(' ') });
+}
+
 function step(label, fn) {
   log.step(label);
   const result = fn();
@@ -173,16 +208,20 @@ function step(label, fn) {
   return result;
 }
 
+// The release notes source plus the files generated from it; all go into the release commit.
+// CHANGELOG.md is legacy (older installs read it for update notes); it is
+// refreshed only while it exists.
+const RELEASE_CHANGELOG_FILES = ['changelog', 'packages/vscode/CHANGELOG.md', ...(existsSync(path.join(repoRoot, 'CHANGELOG.md')) ? ['CHANGELOG.md'] : [])];
+
 function printReleaseNextSteps(version) {
   log.success(`Release v${version} prepared locally`);
-  log.info('Next steps:');
-  console.log(`  git add -A`);
+  log.info('Next steps (only the release files are staged, unrelated changes stay out):');
+  console.log(`  git add ${[...RELEASE_PACKAGE_FILES, 'bun.lock', ...RELEASE_CHANGELOG_FILES].join(' ')}`);
   console.log(`  git commit -m "release v${version}"`);
   console.log(`  git tag v${version}`);
-  console.log(`  git push origin main --tags`);
+  console.log(`  git push origin main v${version}`);
   console.log('');
-  console.log('This will trigger the GitHub Actions release workflow.');
-  console.log(`Make sure CHANGELOG.md contains a section like "## [${version}] - YYYY-MM-DD" before pushing.`);
+  console.log('Pushing the tag is what starts the GitHub Actions release; pushing main alone does not.');
 }
 
 function normalizeAction(action = '') {
@@ -191,15 +230,15 @@ function normalizeAction(action = '') {
     'deploy-web': 'build-deploy-web',
     'build/deploy-web': 'build-deploy-web',
     'web-dev': 'start-web-dev',
-    'mobile-dev': 'start-mobile-dev',
-    'ios-sim-dev': 'start-mobile-dev',
     mobile: 'mobile-tools',
     'mobile-menu': 'mobile-tools',
     'remote-deploy-web': 'remote-deploy-web',
     'electron-dev': 'start-electron-app',
-    'opencode-cli': 'prepare-opencode-cli',
-    'electron-opencode-cli': 'prepare-opencode-cli',
+    'opencode-server': 'prepare-opencode-server',
+    'electron-opencode-server': 'prepare-opencode-server',
     'electron-build': 'build-electron-app',
+    'electron-install': 'install-electron-app',
+    'rebuild-desktop': 'install-electron-app',
     'vscode-dev': 'start-vscode-extension',
     'vscode-install-local': 'install-vscode-extension-local',
     release: 'create-release',
@@ -245,15 +284,6 @@ function validateAdbAddress(address) {
   return normalized;
 }
 
-function detectLanIp() {
-  for (const addresses of Object.values(os.networkInterfaces())) {
-    for (const address of addresses || []) {
-      if (address.family === 'IPv4' && !address.internal) return address.address;
-    }
-  }
-  return '';
-}
-
 function removeFilesByPrefixSuffix(directory, prefix, suffix) {
   if (!existsSync(directory)) return;
   for (const entry of readdirSync(directory)) {
@@ -281,14 +311,13 @@ function resetDirectory(directory) {
   rmSync(path.join(directory, 'node_modules'), { recursive: true, force: true });
 }
 
-function installedWebCli(directory) {
-  const cliPath = path.join(directory, 'node_modules', '@openchamber', 'web', 'bin', 'cli.js');
-  return existsSync(cliPath) ? cliPath : '';
+function globalBunDir() {
+  const bunInstall = process.env.BUN_INSTALL || path.join(os.homedir(), '.bun');
+  return path.join(bunInstall, 'install', 'global');
 }
 
 function installedGlobalWebCli() {
-  const bunInstall = process.env.BUN_INSTALL || path.join(os.homedir(), '.bun');
-  return installedWebCli(path.join(bunInstall, 'install', 'global'));
+  return installedWebCli(globalBunDir());
 }
 
 function stopInstalledInstance(directory, port) {
@@ -310,19 +339,36 @@ function startInstalledInstance(directory, port) {
   });
 }
 
-function packageWeb() {
-  step('Building web bundle', () => run('bun', ['run', '--cwd', 'packages/web', 'build']));
-  const packOutput = step('Creating web package archive', () => run('npm', ['pack', '--pack-destination', repoRoot], { cwd: path.join(repoRoot, 'packages/web'), capture: true }));
+function packWorkspace(label, workspaceDir) {
+  // bun rewrites the workspace link to @openchamber/sdk; npm pack would ship `workspace:*`.
+  const packOutput = step(label, () => run('bun', ['pm', 'pack', '--destination', repoRoot], { cwd: path.join(repoRoot, workspaceDir), capture: true }));
+  // bun prints the archive as an absolute path (npm printed a bare file name).
   const packageName = packOutput.split('\n').find((line) => line.trim().endsWith('.tgz'))?.trim();
-  if (!packageName) throw new Error('Archive creation failed: npm pack did not print a .tgz file.');
-  return path.join(repoRoot, packageName);
+  if (!packageName) throw new Error(`Archive creation failed: bun pm pack did not print a .tgz file for ${workspaceDir}.`);
+  return path.isAbsolute(packageName) ? packageName : path.join(repoRoot, packageName);
 }
 
-async function selectRemoteDeployment(config, options) {
-  if (options.remoteId) {
-    const remote = config.remoteDeployments.find((entry) => entry.id === options.remoteId);
-    if (!remote) throw new Error(`No remote deployment with id "${options.remoteId}" in ${configPath}`);
-    return remote;
+/**
+ * The web package depends on @openchamber/sdk at the app's version. Until that
+ * version is on npm (it ships with the release), an install has to take the
+ * SDK from a tarball built here, so both archives travel together and the
+ * target's package.json gets an override pointing at the SDK tarball.
+ */
+function packageWeb() {
+  step('Building SDK', () => run('bun', ['run', '--cwd', 'packages/sdk', 'build']));
+  const sdkFile = packWorkspace('Creating SDK package archive', 'packages/sdk');
+  step('Building web bundle', () => run('bun', ['run', '--cwd', 'packages/web', 'build']));
+  const webFile = packWorkspace('Creating web package archive', 'packages/web');
+  return { webFile, sdkFile };
+}
+
+async function selectRemoteDeployments(config, options) {
+  if (options.remoteIds?.length) {
+    return [...new Set(options.remoteIds)].map((id) => {
+      const remote = config.remoteDeployments.find((entry) => entry.id === id);
+      if (!remote) throw new Error(`No remote deployment with id "${id}" in ${configPath}`);
+      return remote;
+    });
   }
 
   if (options.target) {
@@ -331,18 +377,19 @@ async function selectRemoteDeployment(config, options) {
     const withUi = ['test-ui', 'ui', 'with-ui'].includes(normalizedTarget);
     if (!apiOnly && !withUi) throw new Error('Invalid --target. Use test-api or test-ui.');
     const remote = config.remoteDeployments.find((entry) => Boolean(entry.apiOnly) === apiOnly || (!entry.apiOnly && withUi));
-    if (remote) return remote;
+    if (remote) return [remote];
   }
 
   if (config.remoteDeployments.length === 0) {
     throw new Error(`No remoteDeployments configured in ${configPath}`);
   }
 
-  return chooseValue(
+  const id = await chooseValue(
     '',
     config.remoteDeployments.map((remote) => ({ value: remote.id, label: remote.label || remote.id, hint: `${remote.host}:${remote.port}` })),
     'Select remote deployment',
-  ).then((id) => config.remoteDeployments.find((entry) => entry.id === id));
+  );
+  return [config.remoteDeployments.find((entry) => entry.id === id)];
 }
 
 async function deployWeb(options, config) {
@@ -355,7 +402,7 @@ async function deployWeb(options, config) {
     throw new Error('Invalid deployment mode. Use global or testing. Use remote-deploy-web for configured remote deployments.');
   }
 
-  const packageFile = packageWeb();
+  const { webFile: packageFile, sdkFile } = packageWeb();
 
   if (deploymentMode === 'testing') {
     const testingDir = path.join(os.homedir(), TESTING_DIR);
@@ -363,18 +410,32 @@ async function deployWeb(options, config) {
     step('Preparing testing install directory', () => {
       resetDirectory(testingDir);
       run('bun', ['init', '-y'], { cwd: testingDir });
+      pointSdkAtArchive(testingDir, sdkFile);
     });
     step('Installing testing package', () => run('bun', ['add', packageFile], { cwd: testingDir }));
     step(`Starting testing instance on ${TESTING_PORT}`, () => startInstalledInstance(testingDir, TESTING_PORT));
     return;
   }
 
-  step(`Stopping global instance on ${GLOBAL_PORT}`, () => run('openchamber', ['stop', '--port', GLOBAL_PORT], { allowFail: true, label: `stop global instance on ${GLOBAL_PORT}` }));
+  // The installed CLI, not `openchamber` from PATH: bun's global bin is often missing from PATH (Windows
+  // by default), and a stop that silently misses leaves the old server holding the port.
+  step(`Stopping global instance on ${GLOBAL_PORT}`, () => stopInstalledInstance(globalBunDir(), GLOBAL_PORT));
   step('Removing old global package', () => {
     run('bun', ['remove', '-g', '@openchamber/web'], { allowFail: true, label: 'remove @openchamber/web' });
     run('bun', ['remove', '-g', 'openchamber'], { allowFail: true, label: 'remove openchamber' });
   });
-  step('Installing package globally', () => run('bun', ['add', '-g', packageFile]));
+  step('Installing package globally', () => {
+    // Only for this install: `openchamber update` later runs `bun add -g` on the
+    // same manifest and must resolve the published SDK, not this checkout's tarball.
+    // That update re-resolves the lockfile but keeps the SDK this deploy put on disk
+    // while the version number matches; `bun remove -g @openchamber/web` first clears it.
+    const restoreManifest = pointSdkAtArchive(globalBunDir(), sdkFile);
+    try {
+      run('bun', ['add', '-g', packageFile]);
+    } finally {
+      restoreManifest();
+    }
+  });
   step(`Starting global instance on ${GLOBAL_PORT}`, () => {
     const cliPath = installedGlobalWebCli();
     if (!cliPath) throw new Error('Global OpenChamber CLI was not installed by bun add -g');
@@ -382,100 +443,21 @@ async function deployWeb(options, config) {
   });
 }
 
-async function deployRemoteWeb(options, config) {
-  const remote = await selectRemoteDeployment(config, options);
-  const packageFile = packageWeb();
-  const host = remote.host;
-  const dir = remote.dir;
-  const port = String(remote.port);
-  const apiOnly = remote.apiOnly ? 'true' : 'false';
-  const packageBase = path.basename(packageFile);
-
-  if (!host || !dir || !port) throw new Error(`Remote deployment ${remote.id} must define host, dir, and port.`);
-
-  step('Preparing remote directories', () => run('ssh', [host, `mkdir -p ~/${dir}/releases`]));
-  step(`Stopping remote instance on ${host}:${port}`, () => run('ssh', [host, `set -e; ${REMOTE_RUNTIME_ENV}; cd ~/${dir} 2>/dev/null || exit 0; PORT=${quote(port)}; TMPDIR=$(node -p "require('os').tmpdir()" 2>/dev/null || echo /tmp); PIDFILE="$TMPDIR/openchamber-${port}.pid"; INSTANCEFILE="$TMPDIR/openchamber-${port}.json"; if [ -f ./node_modules/@openchamber/web/bin/cli.js ]; then bun ./node_modules/@openchamber/web/bin/cli.js stop --port "$PORT" >/dev/null 2>&1 || node ./node_modules/@openchamber/web/bin/cli.js stop --port "$PORT" >/dev/null 2>&1 || true; fi; if command -v lsof >/dev/null 2>&1; then lsof -ti :"$PORT" | xargs -r kill >/dev/null 2>&1 || true; sleep 0.5; lsof -ti :"$PORT" | xargs -r kill -9 >/dev/null 2>&1 || true; fi; rm -f "$PIDFILE" "$INSTANCEFILE"`], { label: 'stop remote instance' }));
-  step('Copying package to remote', () => {
-    run('ssh', [host, `mkdir -p ~/${dir}/releases && rm -f ~/${dir}/releases/*.tgz`]);
-    run('scp', ['-q', packageFile, `${host}:~/${dir}/releases/${packageBase}`]);
-  });
-  step('Resetting remote install state', () => run('ssh', [host, `cd ~/${dir} && rm -f package.json package-lock.json pnpm-lock.yaml bun.lockb && rm -rf node_modules`]));
-  step('Preparing remote package manifest', () => run('ssh', [host, `cd ~/${dir} && ${REMOTE_RUNTIME_ENV}; npm init -y >/dev/null 2>&1`]));
-  step('Installing remote package', () => run('ssh', [host, `cd ~/${dir} && ${REMOTE_RUNTIME_ENV}; npm install ./releases/${packageBase}`]));
-  step(`Starting remote instance on ${host}:${port}`, () => run('ssh', [host, `set -e; cd ~/${dir}; ${REMOTE_RUNTIME_ENV}; PASSWORD_VALUE=$(grep '^export OPENCHAMBER_UI_PASSWORD=' ~/.bashrc 2>/dev/null | sed -E 's/.*=["“]?([^"”]+)["”]?/\\1/' || true); if [ -n "$PASSWORD_VALUE" ]; then export OPENCHAMBER_UI_PASSWORD="$PASSWORD_VALUE"; fi; if [ ${quote(apiOnly)} = 'true' ]; then export OPENCHAMBER_API_ONLY=true; fi; OPENCHAMBER_HOST=0.0.0.0 node ./node_modules/@openchamber/web/bin/cli.js --port ${quote(port)} >/dev/null 2>&1; sleep 0.5; if command -v lsof >/dev/null 2>&1; then lsof -ti :${quote(port)} >/dev/null 2>&1 || exit 1; fi`]));
-  log.success(`Remote deployment ready: ${host}:${port}`);
-}
-
 async function startWebDev(options) {
   const mode = await chooseValue(options.webMode, [
     { value: 'hmr', label: 'Web HMR' },
     { value: 'hmr-react-scan', label: 'Web HMR + React Scan' },
     { value: 'hmr-lan', label: 'Web HMR LAN/mobile' },
-    { value: 'full', label: 'Web prod-like' },
   ], 'Select web dev mode');
 
   if (mode === 'hmr-react-scan') {
-    run('bun', ['run', 'dev:web:hmr'], { env: { VITE_ENABLE_REACT_SCAN: '1' } });
+    run('bun', ['run', 'dev'], { env: { VITE_ENABLE_REACT_SCAN: '1' } });
   } else if (mode === 'hmr-lan') {
     log.info('Starting web HMR LAN/mobile loop. Open the LAN URL printed after startup.');
-    run('bun', ['run', 'dev:web:hmr'], { env: { OPENCHAMBER_HMR_HOST: '0.0.0.0' } });
-  } else if (mode === 'full') {
-    run('bun', ['run', 'dev:web:full']);
+    run('bun', ['run', 'dev'], { env: { OPENCHAMBER_HMR_HOST: '0.0.0.0' } });
   } else {
-    run('bun', ['run', 'dev:web:hmr']);
+    run('bun', ['run', 'dev']);
   }
-}
-
-async function startMobileDev(options) {
-  const mobileModeChoices = [
-    { value: 'ios-sim-local', label: 'iOS Simulator local' },
-    { value: 'ios-sim-lan', label: 'iOS Simulator LAN' },
-    { value: 'android-local', label: 'Android emulator local' },
-    { value: 'android-lan', label: 'Android device LAN' },
-  ].filter((choice) => isMac || !choice.value.startsWith('ios-'));
-  const mode = await chooseValue(options.mobileMode, mobileModeChoices, 'Select mobile dev mode');
-
-  if (mode.startsWith('ios-') && !isMac) {
-    throw new Error('iOS mobile dev actions require macOS and Xcode.');
-  }
-
-  const hmrPort = process.env.OPENCHAMBER_HMR_UI_PORT || '5180';
-  let hmrBindHost = '127.0.0.1';
-  let liveReloadHost = '127.0.0.1';
-  let platform = 'ios';
-  let extraArgs = [];
-
-  if (mode === 'ios-sim-lan' || mode === 'android-lan') {
-    hmrBindHost = '0.0.0.0';
-    liveReloadHost = detectLanIp();
-    if (!liveReloadHost) throw new Error('Could not detect LAN IP.');
-  }
-  if (mode.startsWith('android')) platform = 'android';
-  if (mode === 'android-local') extraArgs = ['--forwardPorts', `${hmrPort}:${hmrPort}`];
-
-  log.step(`Starting mobile UI dev server on ${hmrBindHost}:${hmrPort}`);
-  const devServer = spawn('bun', ['x', 'vite', '--config', 'local-dev-mobile-vite.config.mjs', '--host', hmrBindHost, '--port', hmrPort, '--strictPort'], {
-    cwd: repoRoot,
-    stdio: 'inherit',
-    env: { ...process.env, OPENCHAMBER_DISABLE_PWA_DEV: '1' },
-  });
-
-  const stopDevServer = () => {
-    if (!devServer.killed) devServer.kill('SIGTERM');
-  };
-  process.once('SIGINT', () => {
-    stopDevServer();
-    process.exit(130);
-  });
-  process.once('SIGTERM', () => {
-    stopDevServer();
-    process.exit(143);
-  });
-
-  await new Promise((resolve) => setTimeout(resolve, 6000));
-  run('node', ['scripts/with-mobile-env.mjs', `bunx cap run ${platform} --live-reload --host ${liveReloadHost} --port ${hmrPort} ${extraArgs.join(' ')}`], { cwd: path.join(repoRoot, 'packages/mobile') });
-  log.info('Mobile UI dev server is still running. Press Ctrl+C to stop.');
-  await new Promise((resolve) => devServer.on('exit', resolve));
 }
 
 async function mobileTools(options, config) {
@@ -533,17 +515,59 @@ async function mobileTools(options, config) {
   }
 }
 
-function startElectronApp() {
-  prepareOpenCodeCli();
-  run('bun', ['run', 'electron:dev']);
+/**
+ * Environment for a started dev app. `OPENCODE_CONFIG_DIR` reaches the
+ * OpenChamber server and the managed OpenCode it spawns, so one machine can
+ * run a v2 checkout and a v1 install side by side: they share the sessions
+ * database (separate tables) but not the config file, which v1 rejects once
+ * v2 has written to it.
+ */
+function devAppEnv(opencodeConfigDir) {
+  if (!opencodeConfigDir) return {};
+  const configDir = path.resolve(opencodeConfigDir.replace(/^~(?=$|\/)/, os.homedir()));
+  if (!existsSync(configDir)) throw new Error(`OpenCode config directory not found: ${configDir}`);
+  log.info(`Using OpenCode config directory ${configDir}`);
+  return { OPENCODE_CONFIG_DIR: configDir };
 }
 
-function prepareOpenCodeCli() {
-  step('Preparing bundled OpenCode CLI', () => run('bun', ['--filter', '@openchamber/electron', 'prepare:opencode-cli']));
+/**
+ * The flag wins; otherwise an interactive run asks, with the last directory
+ * from `oc-dev.json` (`electron.opencodeConfigDir`) prefilled; a non-TTY run
+ * keeps OpenCode's default directory instead of hanging on a prompt.
+ */
+async function chooseOpencodeConfigDir(options, config) {
+  if (options.opencodeConfigDir) return options.opencodeConfigDir;
+  if (!isTty) return '';
+  const remembered = config.electron?.opencodeConfigDir || '';
+  const mode = await chooseValue('', [
+    { value: 'default', label: 'Default (~/.config/opencode)' },
+    { value: 'separate', label: 'Separate directory', hint: 'run this checkout beside a v1 install' },
+  ], 'OpenCode config for the Electron app');
+  if (mode === 'default') return '';
+  const value = await text({
+    message: 'OpenCode config directory',
+    initialValue: remembered || path.join(os.homedir(), '.config', 'opencode-v2'),
+    validate: (input) => (input.trim() ? undefined : 'Enter a directory path'),
+  });
+  if (isCancel(value)) {
+    cancel('Operation cancelled.');
+    process.exit(130);
+  }
+  return value.trim();
+}
+
+async function startElectronApp(options, config) {
+  const env = devAppEnv(await chooseOpencodeConfigDir(options, config));
+  prepareOpenCodeServer();
+  run('bun', ['run', 'electron:dev'], { env });
+}
+
+function prepareOpenCodeServer() {
+  step('Preparing bundled OpenCode server', () => run('bun', ['--filter', '@openchamber/electron', 'prepare:opencode-server']));
 }
 
 function buildElectronApp() {
-  prepareOpenCodeCli();
+  prepareOpenCodeServer();
   run('bun', ['run', 'electron:build'], { env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
   const distDir = path.join(repoRoot, 'packages/electron/dist');
   if (!existsSync(distDir) || !isMac) return;
@@ -551,11 +575,96 @@ function buildElectronApp() {
   if (artifact) run('open', [artifact]);
 }
 
+const INSTALLED_APP = '/Applications/OpenChamber.app';
+
+/**
+ * Builds the app folder only (no installer), then a detached helper waits for
+ * the running app to quit, swaps /Applications/OpenChamber.app and opens it.
+ * The helper is detached because a project action runs inside OpenChamber's
+ * own server: with "Keep working after you quit" off, quitting the app stops
+ * that server and everything it started. The background server needs no
+ * step here: the new app keeps it when the server code is unchanged (a UI-only
+ * change) and replaces it when the code differs (`server-build.json`).
+ */
+const INSTALLED_USER_DATA = path.join(os.homedir(), 'Library', 'Application Support', 'OpenChamber');
+const INSTALL_LOG = path.join(os.homedir(), 'Library', 'Logs', 'OpenChamber', 'rebuild-install.log');
+
+/**
+ * A new build whose server code differs restarts the running server, which
+ * interrupts the sessions working in it. Ask first, or wait for them without
+ * a terminal to ask in. Returns false when the install should not happen.
+ */
+async function confirmServerReplacement(options) {
+  if (options.now) return true;
+  const electronDir = path.join(repoRoot, 'packages/electron');
+  const { version } = JSON.parse(readFileSync(path.join(electronDir, 'package.json'), 'utf8'));
+  const newBuildId = serviceBuildId(version, path.join(electronDir, 'dist-bundle', 'service.mjs'));
+  const probe = () => probeRunningService({ userDataDir: INSTALLED_USER_DATA });
+  const verdict = rebuildServerVerdict({ running: await probe(), newBuildId });
+  if (verdict.kind === 'install') return true;
+  const waitForSessions = () => waitForIdleServer({
+    probe,
+    newBuildId,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    onStill: (count) => log.step(count === null ? 'Waiting: OpenChamber cannot tell right now whether sessions are running.' : `Waiting for ${count} running session${count === 1 ? '' : 's'} to finish.`),
+  });
+  log.warn(rebuildServerWarning(verdict));
+  if (!isTty) {
+    if (verdict.workingSessions === null) throw new Error('Cannot tell whether sessions are running and there is no terminal to ask in. Run it from a terminal, or add --now to install anyway.');
+    log.info('No terminal to ask in: installing once no session is running (Ctrl+C or --now to change that).');
+    await waitForSessions();
+    return true;
+  }
+  const choice = await select({
+    message: 'Install the new build now?',
+    options: [
+      { value: 'now', label: 'Install now', hint: 'running sessions are interrupted' },
+      ...(verdict.workingSessions === null ? [] : [{ value: 'wait', label: 'Wait until no session is running, then install' }]),
+      { value: 'cancel', label: 'Cancel', hint: 'the build stays in packages/electron/dist' },
+    ],
+  });
+  if (isCancel(choice) || choice === 'cancel') return false;
+  if (choice === 'wait') await waitForSessions();
+  return true;
+}
+
+async function installElectronApp(options) {
+  if (!isMac) throw new Error('install-electron-app replaces /Applications/OpenChamber.app and runs on macOS only.');
+  prepareOpenCodeServer();
+  run('bun', ['run', 'electron:build', '--', '--dir'], { env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
+  const distDir = path.join(repoRoot, 'packages/electron/dist');
+  const built = readdirSync(distDir)
+    .filter((name) => name.startsWith('mac'))
+    .map((name) => path.join(distDir, name, 'OpenChamber.app'))
+    .filter((candidate) => existsSync(candidate))
+    .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0];
+  if (!built) throw new Error(`No OpenChamber.app under ${distDir}`);
+  log.success(`Built ${built}`);
+  if (!await confirmServerReplacement(options)) {
+    log.info('Not installed. Run Rebuild desktop app again when the sessions are done.');
+    return;
+  }
+  const script = installElectronScript({
+    built,
+    installed: INSTALLED_APP,
+    waitForPid: process.pid,
+    lock: path.join(os.tmpdir(), 'oc-dev-install-electron.flock'),
+    logFile: INSTALL_LOG,
+    stateFile: path.join(path.dirname(INSTALL_LOG), 'rebuild-install.state'),
+  });
+  mkdirSync(path.dirname(INSTALL_LOG), { recursive: true });
+  const logFd = openSync(INSTALL_LOG, 'a');
+  const helper = spawn('/bin/sh', ['-c', script], { detached: true, stdio: ['ignore', logFd, logFd] });
+  closeSync(logFd);
+  helper.unref();
+  log.info(`OpenChamber quits now, the new build replaces /Applications/OpenChamber.app and opens. The background server restarts only if its code changed. Log: ${INSTALL_LOG}`);
+}
+
 function startVsCodeExtension() {
   const vscodeDir = path.join(repoRoot, 'packages/vscode');
   removeFilesByPrefixSuffix(vscodeDir, 'openchamber-', '.vsix');
   step('Building VS Code extension', () => run('bun', ['run', 'vscode:build']));
-  run('code', ['--extensionDevelopmentPath', vscodeDir]);
+  runCode(['--extensionDevelopmentPath', vscodeDir]);
 }
 
 async function installVsCodeExtensionLocal(options) {
@@ -572,10 +681,13 @@ async function installVsCodeExtensionLocal(options) {
   const vscodeDir = path.join(repoRoot, 'packages/vscode');
   step('Building VS Code extension', () => run('bun', ['run', '--cwd', 'packages/vscode', 'build']));
   step('Removing found VSIX package(s) before install flow', () => removeFilesByPrefixSuffix(vscodeDir, 'openchamber-', '.vsix'));
-  step('Packaging VSIX', () => run('bunx', ['vsce', 'package', '--no-dependencies'], { cwd: vscodeDir }));
+  step('Packaging VSIX', () => run('bun', ['x', 'vsce', 'package', '--no-dependencies'], { cwd: vscodeDir }));
   step('Installing VSIX locally', () => {
-    run('code', ['--uninstall-extension', 'fedaykindev.openchamber'], { label: 'uninstall old extension', allowFail: true });
-    run('code --install-extension packages/vscode/openchamber-*.vsix', [], { shell: true, label: 'install VSIX' });
+    runCode(['--uninstall-extension', 'fedaykindev.openchamber'], { label: 'uninstall old extension', allowFail: true });
+    // Found here rather than by a shell glob, which cmd.exe does not expand.
+    const vsix = readdirSync(vscodeDir).find((name) => name.startsWith('openchamber-') && name.endsWith('.vsix'));
+    if (!vsix) throw new Error('vsce package did not produce an openchamber-*.vsix');
+    runCode(['--install-extension', path.join(vscodeDir, vsix)], { label: 'install VSIX' });
   });
   if (cleanup === 'delete') {
     step('Removing local VSIX package(s) after install', () => removeFilesByPrefixSuffix(vscodeDir, 'openchamber-', '.vsix'));
@@ -597,6 +709,9 @@ async function createRelease(options) {
     }
   }
   if (!/^\d+\.\d+\.\d+(-[a-zA-Z0-9.]+)?$/.test(version)) throw new Error('Invalid version format. Use semver, e.g. 1.4.7 or 1.4.7-beta.1');
+  // Turns changelog/unreleased.md into changelog/<version>.md dated today and
+  // regenerates the outputs; fails when nothing was written for the release.
+  step('Promoting the changelog', () => run('node', ['scripts/changelog/build.mjs', '--release', version]));
   step('Validating codebase', () => run('bun', ['run', 'release:prepare']));
   step(`Bumping version to ${version}`, () => run('node', ['scripts/bump-version.mjs', version]));
   printReleaseNextSteps(version);
@@ -606,10 +721,10 @@ async function chooseAction(config) {
   const options = [
     { value: 'build-deploy-web', label: 'Build/Deploy web' },
     { value: 'start-web-dev', label: 'Start web dev' },
-    { value: 'start-mobile-dev', label: 'Start mobile dev' },
     { value: 'mobile-tools', label: 'Mobile tools' },
     { value: 'start-electron-app', label: 'Start Electron app' },
-    { value: 'prepare-opencode-cli', label: 'Prepare bundled OpenCode CLI' },
+    { value: 'prepare-opencode-server', label: 'Prepare bundled OpenCode server' },
+    ...(isMac ? [{ value: 'install-electron-app', label: 'Rebuild desktop app', hint: 'replaces /Applications/OpenChamber.app and reopens it' }] : []),
     { value: 'build-electron-app', label: 'Build Electron app' },
     { value: 'start-vscode-extension', label: 'Start VS Code extension' },
     { value: 'install-vscode-extension-local', label: 'Install VS Code extension locally' },
@@ -642,25 +757,25 @@ async function main() {
       await deployWeb(options, config);
       break;
     case 'remote-deploy-web':
-      await deployRemoteWeb(options, config);
+      deployGlobalWeb(await selectRemoteDeployments(config, options), options, { run, step, quote, log });
       break;
     case 'start-web-dev':
       await startWebDev(options);
-      break;
-    case 'start-mobile-dev':
-      await startMobileDev(options);
       break;
     case 'mobile-tools':
       await mobileTools(options, config);
       break;
     case 'start-electron-app':
-      startElectronApp();
+      await startElectronApp(options, config);
       break;
-    case 'prepare-opencode-cli':
-      prepareOpenCodeCli();
+    case 'prepare-opencode-server':
+      prepareOpenCodeServer();
       break;
     case 'build-electron-app':
       buildElectronApp();
+      break;
+    case 'install-electron-app':
+      await installElectronApp(options);
       break;
     case 'start-vscode-extension':
       startVsCodeExtension();

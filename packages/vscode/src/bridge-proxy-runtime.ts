@@ -1,5 +1,21 @@
 import type { BridgeContext, BridgeResponse } from './bridge';
 import { waitForApiUrl } from './opencode-ready';
+import {
+  CREDENTIAL_LIST_ERROR,
+  ENTERPRISE_MODE_ERROR,
+  isCredentialListRequest,
+  isEnterpriseMode,
+  isProviderConnectRequest,
+} from '../../web/server/lib/enterprise-mode.js';
+import { vcsInitRefusal, vcsInitRefusalBody } from '../../web/server/lib/git/repository-root.js';
+import { z } from 'zod';
+import {
+  OPENCODE_TRUST_ROUTE,
+  type OpenCodeTrust,
+  type OpenCodeTrustAnswer,
+  type OpenCodeTrustRouteRequest,
+} from '../../web/server/lib/opencode-trust/index.js';
+import { isSessionRecordPath, overlaySessionResponseBody, parseJson, type SessionStateStore } from './openchamberSessionState';
 
 type BridgeMessageInput = {
   id: string;
@@ -48,15 +64,17 @@ const collectProxyResponseHeaders = (headers: Headers, deps: Pick<ProxyRuntimeDe
 
 const isSseProxyPath = (requestPath: string): boolean => {
   try {
-    const parsed = new URL(requestPath, 'https://openchamber.invalid');
-    return parsed.pathname === '/event' || parsed.pathname === '/global/event';
+    return new URL(requestPath, 'https://openchamber.invalid').pathname === '/api/event';
   } catch {
-    return requestPath === '/event' || requestPath === '/global/event';
+    return requestPath === '/api/event';
   }
 };
 
 type ProxyRuntimeDeps = {
   tryHandleLocalFsProxy: (method: string, requestPath: string) => Promise<ApiProxyResponsePayload | null>;
+  waitForWorktreeRemoval: (directory: string) => Promise<void>;
+  sessionState?: Pick<SessionStateStore, 'readArchived' | 'readMetadata' | 'readUnreadBaseline'>;
+  openCodeTrust?: OpenCodeTrust;
   buildUnavailableApiResponse: () => ApiProxyResponsePayload;
   sanitizeForwardHeaders: (input: Record<string, string> | undefined) => Record<string, string>;
   collectHeaders: (headers: Headers) => Record<string, string>;
@@ -65,26 +83,27 @@ type ProxyRuntimeDeps = {
 
 const proxyAbortControllers = new Map<string, AbortController>();
 
-// ---------------------------------------------------------------------------
-// In-flight read coalescing (parity with the web runtimeFetch coalescer)
-//
-// On cold start the webview's two data layers — the sync bootstrap and the
-// config store — fire the SAME idempotent reads (config, path, agents, agent,
-// project, command) concurrently through the bridge with no shared dedup. That
-// saturates the single OpenCode process and delays everything queued behind it
-// (e.g. createSession). Coalesce genuinely-concurrent identical GETs to those
-// read endpoints so OpenCode does the work once; every caller gets its own
-// response payload copy.
-//
-// Scope is deliberately tight: GET only, an allowlist of read paths. The shared
-// fetch runs without a per-request AbortController, so one caller's
-// `api:proxy:abort` cannot cancel the read for the others (these reads are fast
-// and idempotent — losing abort for them is harmless). The entry is removed as
-// soon as the request settles, so this only ever shares overlapping in-flight
-// requests; it never serves a stale response.
-// ---------------------------------------------------------------------------
-const COALESCE_READ_PATH = /^\/(config|path|app\/agents|agent|project|command)(\b|\/|\?|$)/;
+const COALESCE_READ_PATH = /^\/api\/(config|location|agent|project|command|model|provider)(\b|\/|\?|$)/;
 const READ_COALESCE = new Map<string, Promise<ApiProxyResponsePayload>>();
+
+const buildReadCoalesceKey = (targetUrl: string, headers: Record<string, string>): string => {
+  const canonicalHeaders = Object.entries(headers)
+    .map(([name, value]) => `${name.toLowerCase()}=${value}`)
+    .sort()
+    .join('\n');
+  return `GET ${targetUrl}\n${canonicalHeaders}`;
+};
+
+const UNDELIVERED_FETCH_ERROR_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+
+const isUndeliveredFetchFailure = (error: unknown): boolean => {
+  const cause = error instanceof Error ? error.cause : undefined;
+  const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+  return typeof code === 'string' && UNDELIVERED_FETCH_ERROR_CODES.has(code);
+};
+
+const normalizeHeaderKeys = (headers: Record<string, string> | undefined): Record<string, string> =>
+  Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
 
 const performApiProxyFetch = async (
   targetUrl: string,
@@ -115,6 +134,119 @@ const performApiProxyFetch = async (
       }),
     };
   }
+};
+
+const overlayOwnedSessionState = async (
+  method: string,
+  requestPath: string,
+  data: ApiProxyResponsePayload,
+  sessionState: ProxyRuntimeDeps['sessionState'],
+): Promise<ApiProxyResponsePayload> => {
+  if (!sessionState || method !== 'GET' || data.status !== 200 || typeof data.bodyText !== 'string') return data;
+  let pathname: string;
+  try {
+    pathname = new URL(requestPath, 'https://openchamber.invalid').pathname;
+  } catch {
+    return data;
+  }
+  if (!isSessionRecordPath(pathname)) return data;
+  const body = parseJson(data.bodyText);
+  if (body === null) return data;
+  const [archived, stored, unreadSince] = await Promise.all([
+    sessionState.readArchived(),
+    sessionState.readMetadata(),
+    sessionState.readUnreadBaseline(),
+  ]);
+  if (!archived && !stored && unreadSince === null) return data;
+  return { ...data, bodyText: JSON.stringify(overlaySessionResponseBody(body, archived, stored, unreadSince)) };
+};
+
+const RESOLVE_PROBE_BASE = 'http://opencode.invalid/';
+
+const WORKTREE_REMOVAL_HOLD_MS = 60_000;
+const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
+
+const directoriesAsOpenCodeReadsThem = (resolvedPath: string, headers: Record<string, string>): string[] => {
+  const url = new URL(resolvedPath, RESOLVE_PROBE_BASE);
+  const directories = [...url.searchParams.getAll('directory'), ...url.searchParams.getAll('location[directory]')];
+  const header = headers['x-opencode-directory'];
+  if (header) {
+    let directory = header;
+    if (headers['x-opencode-directory-encoding'] === 'uri' || PERCENT_ESCAPE.test(header)) {
+      try {
+        directory = decodeURIComponent(header);
+      } catch {
+        // OpenCode rejects a malformed value; nothing to match.
+      }
+    }
+    directories.push(directory);
+  }
+  return directories;
+};
+
+const holdForWorktreeRemoval = async (
+  directories: string[],
+  waitForWorktreeRemoval: ProxyRuntimeDeps['waitForWorktreeRemoval'],
+): Promise<void> => {
+  if (directories.length === 0) return;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.all(directories.map((directory) => waitForWorktreeRemoval(directory))),
+      new Promise<void>((resolve) => { holdTimer = setTimeout(resolve, WORKTREE_REMOVAL_HOLD_MS); }),
+    ]);
+  } finally {
+    clearTimeout(holdTimer);
+  }
+};
+
+const trustAnswerResponse = (answer: OpenCodeTrustAnswer): ApiProxyResponsePayload => ({
+  status: answer.status,
+  headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+  bodyText: JSON.stringify(answer.body),
+});
+
+const trustRouteBodySchema = z.object({ directory: z.string().optional(), fingerprint: z.string().nullable().optional() });
+
+const parseTrustRouteBody = (bodyBase64: string | undefined): OpenCodeTrustRouteRequest['body'] => {
+  if (!bodyBase64) return undefined;
+  try {
+    const parsed = trustRouteBodySchema.safeParse(JSON.parse(Buffer.from(bodyBase64, 'base64').toString('utf8')));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const sessionRecordSchema = z.object({ location: z.object({ directory: z.string() }) });
+const sessionResponseSchema = z.union([
+  z.object({ data: sessionRecordSchema }).transform((payload) => payload.data.location.directory),
+  sessionRecordSchema.transform((record) => record.location.directory),
+]);
+
+const createSessionDirectoryResolver = (ctx: BridgeContext | undefined) => (
+  async (sessionID: string): Promise<string | null> => {
+    const apiUrl = await waitForApiUrl(ctx?.manager);
+    if (!apiUrl) throw new Error('OpenCode is not available');
+    const response = await fetch(new URL(`api/session/${encodeURIComponent(sessionID)}`, `${apiUrl.replace(/\/+$/, '')}/`), {
+      headers: { Accept: 'application/json', ...ctx?.manager?.getOpenCodeAuthHeaders(apiUrl) },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`Session lookup answered ${response.status}`);
+    return sessionResponseSchema.parse(await response.json());
+  }
+);
+
+const resolveOpenCodePath = (normalizedPath: string): string | null => {
+  let resolved: URL;
+  try {
+    resolved = new URL(normalizedPath.replace(/^\/+/, ''), RESOLVE_PROBE_BASE);
+  } catch {
+    return null;
+  }
+  if (resolved.origin !== new URL(RESOLVE_PROBE_BASE).origin) return null;
+  return `${resolved.pathname}${resolved.search}`;
 };
 
 export async function handleProxyBridgeMessage(
@@ -153,9 +285,73 @@ export async function handleProxyBridgeMessage(
         return { id, type, success: true, data };
       }
 
+      const resolvedPath = resolveOpenCodePath(normalizedPath);
+      if (resolvedPath === null) {
+        const data: ApiProxyResponsePayload = {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+          bodyText: JSON.stringify({ error: 'Not an OpenCode path' }),
+        };
+        return { id, type, success: true, data };
+      }
+
+      if (isProviderConnectRequest(normalizedMethod, resolvedPath) && isEnterpriseMode()) {
+        const data: ApiProxyResponsePayload = {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+          bodyText: JSON.stringify({ error: ENTERPRISE_MODE_ERROR, code: 'enterprise_mode' }),
+        };
+        return { id, type, success: true, data };
+      }
+
+      if (isCredentialListRequest(normalizedMethod, resolvedPath)) {
+        const data: ApiProxyResponsePayload = {
+          status: 403,
+          headers: { 'content-type': 'application/json' },
+          bodyText: JSON.stringify({ error: CREDENTIAL_LIST_ERROR, code: 'credential_list_refused' }),
+        };
+        return { id, type, success: true, data };
+      }
+
+      const vcsInitRefused = await vcsInitRefusal(normalizedMethod, resolvedPath, normalizeHeaderKeys(headers));
+      if (vcsInitRefused) {
+        const data: ApiProxyResponsePayload = {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+          bodyText: JSON.stringify(vcsInitRefusalBody(vcsInitRefused)),
+        };
+        return { id, type, success: true, data };
+      }
+
+      const requestUrl = new URL(resolvedPath, RESOLVE_PROBE_BASE);
+      if (deps.openCodeTrust && requestUrl.pathname === OPENCODE_TRUST_ROUTE) {
+        const answer = await deps.openCodeTrust.handleRoute({
+          method: normalizedMethod,
+          query: Object.fromEntries(requestUrl.searchParams),
+          body: parseTrustRouteBody(bodyBase64),
+        });
+        return { id, type, success: true, data: trustAnswerResponse(answer) };
+      }
+
       const localFsResponse = await deps.tryHandleLocalFsProxy(normalizedMethod, normalizedPath);
       if (localFsResponse) {
         return { id, type, success: true, data: localFsResponse };
+      }
+
+      await holdForWorktreeRemoval(
+        directoriesAsOpenCodeReadsThem(resolvedPath, normalizeHeaderKeys(headers)),
+        deps.waitForWorktreeRemoval,
+      );
+
+      const trustRefusal = await deps.openCodeTrust?.refusalFor({
+        method: normalizedMethod,
+        path: resolvedPath,
+        headers: normalizeHeaderKeys(headers),
+        resolveSessionDirectory: createSessionDirectoryResolver(ctx),
+        readBody: async () => (bodyBase64 ? JSON.parse(Buffer.from(bodyBase64, 'base64').toString('utf8')) : undefined),
+      });
+      if (trustRefusal) {
+        return { id, type, success: true, data: trustAnswerResponse(trustRefusal) };
       }
 
       const apiUrl = await waitForApiUrl(ctx?.manager);
@@ -165,10 +361,19 @@ export async function handleProxyBridgeMessage(
       }
 
       const base = `${apiUrl.replace(/\/+$/, '')}/`;
-      const targetUrl = new URL(normalizedPath.replace(/^\/+/, ''), base).toString();
+      const target = new URL(normalizedPath.replace(/^\/+/, ''), base);
+      if (target.origin !== new URL(base).origin) {
+        const data: ApiProxyResponsePayload = {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+          bodyText: JSON.stringify({ error: 'Not an OpenCode path' }),
+        };
+        return { id, type, success: true, data };
+      }
+      const targetUrl = target.toString();
       const requestHeaders: Record<string, string> = {
         ...deps.sanitizeForwardHeaders(headers),
-        ...ctx?.manager?.getOpenCodeAuthHeaders(),
+        ...ctx?.manager?.getOpenCodeAuthHeaders(apiUrl),
       };
 
       const requestBody =
@@ -176,12 +381,10 @@ export async function handleProxyBridgeMessage(
           ? Buffer.from(bodyBase64, 'base64')
           : undefined;
 
-      // Coalesce concurrent identical GET reads to idempotent endpoints so the
-      // single OpenCode process serves them once. The shared fetch carries no
-      // AbortController (api:proxy:abort can't cancel these reads), so one
-      // caller aborting can't strand the others.
       const coalesceKey =
-        normalizedMethod === 'GET' && COALESCE_READ_PATH.test(normalizedPath) ? `GET ${targetUrl}` : null;
+        normalizedMethod === 'GET' && COALESCE_READ_PATH.test(normalizedPath)
+          ? buildReadCoalesceKey(targetUrl, requestHeaders)
+          : null;
       if (coalesceKey) {
         const existing = READ_COALESCE.get(coalesceKey);
         if (existing) {
@@ -194,7 +397,7 @@ export async function handleProxyBridgeMessage(
           () => READ_COALESCE.delete(coalesceKey),
           () => READ_COALESCE.delete(coalesceKey),
         );
-        const data = await pending;
+        const data = await overlayOwnedSessionState('GET', normalizedPath, await pending, deps.sessionState);
         return { id, type, success: true, data };
       }
 
@@ -202,13 +405,11 @@ export async function handleProxyBridgeMessage(
       proxyAbortControllers.set(id, abortController);
 
       try {
-        const data = await performApiProxyFetch(
-          targetUrl,
+        const data = await overlayOwnedSessionState(
           normalizedMethod,
-          requestHeaders,
-          requestBody,
-          abortController.signal,
-          deps,
+          normalizedPath,
+          await performApiProxyFetch(targetUrl, normalizedMethod, requestHeaders, requestBody, abortController.signal, deps),
+          deps.sessionState,
         );
         return { id, type, success: true, data };
       } finally {
@@ -219,7 +420,8 @@ export async function handleProxyBridgeMessage(
     case 'api:session:message': {
       const apiUrl = await waitForApiUrl(ctx?.manager);
       if (!apiUrl) {
-        const data = deps.buildUnavailableApiResponse();
+        const unavailable = deps.buildUnavailableApiResponse();
+        const data = { ...unavailable, headers: { ...unavailable.headers, 'x-openchamber-error': 'opencode-unreachable' } };
         return { id, type, success: true, data };
       }
 
@@ -231,7 +433,7 @@ export async function handleProxyBridgeMessage(
             : `/${requestPath.trim()}`
           : '/';
 
-      if (!/^\/session\/[^/]+\/message(?:\?.*)?$/.test(normalizedPath)) {
+      if (!/^\/api\/session\/[^/]+\/prompt(?:\?.*)?$/.test(normalizedPath)) {
         const body = JSON.stringify({ error: 'Invalid session message proxy path' });
         const data: ApiProxyResponsePayload = {
           status: 400,
@@ -241,11 +443,26 @@ export async function handleProxyBridgeMessage(
         return { id, type, success: true, data };
       }
 
+      await holdForWorktreeRemoval(
+        directoriesAsOpenCodeReadsThem(normalizedPath, normalizeHeaderKeys(headers)),
+        deps.waitForWorktreeRemoval,
+      );
+
+      const promptRefusal = await deps.openCodeTrust?.refusalFor({
+        method: 'POST',
+        path: normalizedPath,
+        headers: normalizeHeaderKeys(headers),
+        resolveSessionDirectory: createSessionDirectoryResolver(ctx),
+      });
+      if (promptRefusal) {
+        return { id, type, success: true, data: trustAnswerResponse(promptRefusal) };
+      }
+
       const base = `${apiUrl.replace(/\/+$/, '')}/`;
       const targetUrl = new URL(normalizedPath.replace(/^\/+/, ''), base).toString();
       const requestHeaders: Record<string, string> = {
         ...deps.sanitizeForwardHeaders(headers),
-        ...ctx?.manager?.getOpenCodeAuthHeaders(),
+        ...ctx?.manager?.getOpenCodeAuthHeaders(apiUrl),
       };
       const timeoutSignal = AbortSignal.timeout(45000);
       const abortController = new AbortController();
@@ -291,7 +508,9 @@ export async function handleProxyBridgeMessage(
         });
         const data: ApiProxyResponsePayload = {
           status: isTimeout ? 504 : 503,
-          headers: { 'content-type': 'application/json' },
+          headers: !isTimeout && isUndeliveredFetchFailure(error)
+            ? { 'content-type': 'application/json', 'x-openchamber-error': 'opencode-unreachable' }
+            : { 'content-type': 'application/json' },
           bodyText: body,
         };
         return { id, type, success: true, data };

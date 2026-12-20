@@ -1,9 +1,14 @@
+import { createReportFolds } from '../runningStep';
+import { createNoticeTurnSplitter, isBackgroundReportEntry, isSkippedTimelineMessage, isTurnOpeningNotice } from '../timelineRoles';
 import type { ChatMessageEntry } from './types';
 
 const resolveMessageRole = (message: ChatMessageEntry): string => {
     const role = (message.info as { clientRole?: string | null; role?: string | null }).clientRole ?? message.info.role;
     return typeof role === 'string' ? role : '';
 };
+
+const opensTurn = (message: ChatMessageEntry): boolean =>
+    resolveMessageRole(message) === 'user' || isTurnOpeningNotice(message.info);
 
 const resolveParentMessageId = (message: ChatMessageEntry): string | undefined => {
     const parentId = (message.info as { parentID?: unknown }).parentID;
@@ -64,7 +69,7 @@ export const updateTurnWindowModelIncremental = (
             return previousModel;
         }
 
-        if (changedIndex !== nextMessages.length - 1) {
+        if (changedIndex !== nextMessages.length - 1 || isBackgroundReportEntry(nextMessages[changedIndex].info)) {
             return null;
         }
 
@@ -84,7 +89,7 @@ export const updateTurnWindowModelIncremental = (
     }
 
     const nextMessage = nextMessages[nextMessages.length - 1];
-    if (!nextMessage) {
+    if (!nextMessage || isBackgroundReportEntry(nextMessage.info)) {
         return null;
     }
 
@@ -92,7 +97,7 @@ export const updateTurnWindowModelIncremental = (
     const messageId = nextMessage.info.id;
     const nextModel = cloneTurnWindowModel(previousModel);
 
-    if (role === 'user') {
+    if (opensTurn(nextMessage)) {
         const nextTurnIndex = nextModel.turnIds.length;
         nextModel.turnIds.push(messageId);
         nextModel.turnMessageStartIndexes.push(nextMessages.length - 1);
@@ -101,6 +106,11 @@ export const updateTurnWindowModelIncremental = (
         nextModel.messageToTurnIndex.set(messageId, nextTurnIndex);
         nextModel.turnCount = nextModel.turnIds.length;
         return nextModel;
+    }
+
+    const previousMessage = previousMessages[previousMessages.length - 1];
+    if (role === 'assistant' && previousMessage && isSkippedTimelineMessage(previousMessage.info)) {
+        return null;
     }
 
     if (role !== 'assistant') {
@@ -145,19 +155,31 @@ export const buildTurnWindowModel = (messages: ChatMessageEntry[]): TurnWindowMo
     const userMessageToTurnIndex = new Map<string, number>();
 
     let currentTurnIndex = -1;
+    const splitAtNotice = createNoticeTurnSplitter();
+    const foldReport = createReportFolds();
+
+    const openTurn = (messageId: string, index: number) => {
+        currentTurnIndex = turnIds.length;
+        turnIds.push(messageId);
+        turnMessageStartIndexes.push(index);
+        turnIndexById.set(messageId, currentTurnIndex);
+        userMessageToTurnIndex.set(messageId, currentTurnIndex);
+        messageToTurnId.set(messageId, messageId);
+        messageToTurnIndex.set(messageId, currentTurnIndex);
+    };
 
     messages.forEach((message, index) => {
         const role = resolveMessageRole(message);
         const messageId = message.info.id;
+        const noticeIndex = splitAtNotice(message.info, index);
+        if (noticeIndex >= 0) {
+            openTurn(messages[noticeIndex].info.id, noticeIndex);
+        }
 
-        if (role === 'user') {
-            currentTurnIndex = turnIds.length;
-            turnIds.push(messageId);
-            turnMessageStartIndexes.push(index);
-            turnIndexById.set(messageId, currentTurnIndex);
-            userMessageToTurnIndex.set(messageId, currentTurnIndex);
-            messageToTurnId.set(messageId, messageId);
-            messageToTurnIndex.set(messageId, currentTurnIndex);
+        const foldedReport = foldReport(message.info) !== null;
+
+        if (opensTurn(message) && !foldedReport) {
+            openTurn(messageId, index);
             return;
         }
 

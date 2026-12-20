@@ -9,11 +9,11 @@ import {
 } from '../lib/turns/windowTurns';
 import type { TurnHistorySignals } from '../lib/turns/historySignals';
 import { getMemoryLimits, type SessionHistoryMeta } from '@/stores/types/sessionTypes';
-import { isVSCodeRuntime } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { afterDelay } from '@/lib/timing/afterDelay';
 
 type ViewportAnchor = { messageId: string; offsetTop: number };
-type TimelineIdentityToken = { key: string | null };
+type TimelineIdentityToken = { key: string | null; connected: boolean };
 
 type PendingScrollRequest = {
     identity: TimelineIdentityToken;
@@ -32,7 +32,7 @@ interface UseChatTimelineControllerOptions {
     scrollRef: React.RefObject<HTMLDivElement | null>;
     messageListRef: React.RefObject<MessageListHandle | null>;
     loadMoreMessages: (sessionId: string, direction: 'up' | 'down') => Promise<void>;
-    goToBottom: (mode?: 'instant' | 'smooth') => void;
+    goToBottom: ReturnType<typeof import('@/hooks/useChatTimelineScroll').useChatTimelineScroll>['goToBottom'];
     releaseAutoFollow: () => void;
     isPinned: boolean;
     showScrollButton: boolean;
@@ -49,6 +49,7 @@ export interface UseChatTimelineControllerResult {
     showScrollToBottom: boolean;
     turnWindowModel: TurnWindowModel;
     loadEarlier: (options?: { userInitiated?: boolean }) => Promise<void>;
+    loadHistoryUntilMessage: (messageId: string, options: { maxBatches: number; shouldContinue?: () => boolean }) => Promise<boolean>;
     revealBufferedTurns: () => Promise<boolean>;
     resumeToBottom: () => void;
     resumeToBottomInstant: () => Promise<void>;
@@ -60,68 +61,18 @@ export interface UseChatTimelineControllerResult {
     handleActiveTurnChange: (turnId: string | null) => void;
 }
 
-const TURN_MODEL_CACHE_MAX = 30
-// Desktop load-older lead distance. Trigger well before the top: the fetch
-// then completes and the prepend lands ABOVE the viewport, where key-anchored
-// compensation is exact and invisible. A short lead (the old 200px) let the
-// user reach the estimated-height region near the absolute top mid-fetch,
-// where the post-insert restore is least precise and reads as a small jump.
 const HISTORY_SCROLL_THRESHOLD_MIN_PX = 1200
 const HISTORY_SCROLL_VIEWPORT_FACTOR = 1.5
 const resolveHistoryScrollThreshold = (clientHeight: number): number => Math.max(
     HISTORY_SCROLL_THRESHOLD_MIN_PX,
     clientHeight * HISTORY_SCROLL_VIEWPORT_FACTOR,
 )
-const VSCODE_TURN_MODEL_CACHE_MAX = 4
-const VSCODE_TURN_MODEL_CACHE_MAX_MESSAGES = 30
-const MOBILE_TURN_MODEL_CACHE_MAX = 4
-const MOBILE_TURN_MODEL_CACHE_MAX_MESSAGES = 30
 const HISTORY_RENDER_WAIT_TIMEOUT_MS = 250
+const HISTORY_LOAD_WAIT_MS = 10_000
+const HISTORY_STALL_RETRY_MS = [250, 500, 1000]
 const HISTORY_INTERACTION_GUARD_MS = 2000
-// Long smooth scrolls across a big session can take a couple of seconds;
-// the pin releases early as soon as the spy reports the target turn.
 const SCROLL_PIN_TIMEOUT_MS = 2500
-const turnModelCache = new Map<string, { messages: ChatMessageEntry[]; model: TurnWindowModel }>()
-const getTurnModelCacheMax = () => {
-    if (isVSCodeRuntime()) return VSCODE_TURN_MODEL_CACHE_MAX
-    if (isMobileSurfaceRuntime()) return MOBILE_TURN_MODEL_CACHE_MAX
-    return TURN_MODEL_CACHE_MAX
-}
-
-const shouldCacheTurnModelMessages = (messages: ChatMessageEntry[]): boolean => {
-    if (isVSCodeRuntime()) return messages.length <= VSCODE_TURN_MODEL_CACHE_MAX_MESSAGES
-    if (isMobileSurfaceRuntime()) return messages.length <= MOBILE_TURN_MODEL_CACHE_MAX_MESSAGES
-    return true
-}
-
-const rememberTurnModel = (key: string, value: { messages: ChatMessageEntry[]; model: TurnWindowModel }) => {
-    turnModelCache.delete(key)
-    if (!shouldCacheTurnModelMessages(value.messages)) {
-        return
-    }
-    const max = getTurnModelCacheMax()
-    while (turnModelCache.size >= max) {
-        const oldest = turnModelCache.keys().next().value
-        if (typeof oldest !== 'string') break
-        turnModelCache.delete(oldest)
-    }
-    turnModelCache.set(key, value)
-}
-
-export const shouldAutoLoadEarlierForUnderfilledPinnedViewport = (input: {
-    sessionId: string | null;
-    isPinned: boolean;
-    canLoadEarlier: boolean;
-    isLoadingOlder: boolean;
-    pendingRevealWork: boolean;
-    scrollHeight: number;
-    clientHeight: number;
-}): boolean => {
-    if (!input.sessionId) return false;
-    if (!input.isPinned || !input.canLoadEarlier) return false;
-    if (input.isLoadingOlder || input.pendingRevealWork) return false;
-    return input.scrollHeight <= input.clientHeight + 1;
-};
+const turnModelCache = new WeakMap<ChatMessageEntry[], TurnWindowModel>()
 
 export const isOlderHistoryPrependCommit = (input: {
     previousOldestId: string | null;
@@ -137,14 +88,7 @@ export const isOlderHistoryPrependCommit = (input: {
     && input.currentNewestId === input.previousNewestId,
 );
 
-// iOS WKWebView ignores programmatic scrollTop writes while a touch drag or
-// momentum (fling) scroll is active: the native scroll animation keeps running
-// and overwrites the value on the next frame. The mobile history threshold is
-// large enough that the prepend commit almost always lands mid-fling, so a
-// plain `container.scrollTop = target` never sticks. Toggling overflow kills
-// the native scroll synchronously (pre-paint, invisible inside a layout
-// effect); a short post-paint watchdog re-asserts the target if residual
-// momentum still drags the viewport upward.
+// external: https://bugs.webkit.org/show_bug.cgi?id=187449 iOS momentum scrolling can ignore scrollTop writes during prepend compensation.
 const MOMENTUM_WATCHDOG_FRAMES = 20;
 const MOMENTUM_WATCHDOG_TOLERANCE_PX = 4;
 
@@ -156,28 +100,30 @@ const setScrollTopDefeatingMomentum = (container: HTMLElement, target: number) =
     container.style.overflow = previousOverflow;
     container.scrollTop = target;
 
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return () => {};
     let cancelled = false;
+    let frame: number;
     let frames = 0;
-    const cancelOnUserTouch = () => {
+    const cancel = () => {
         cancelled = true;
+        window.cancelAnimationFrame(frame);
+        container.removeEventListener('touchstart', cancel);
     };
-    container.addEventListener('touchstart', cancelOnUserTouch, { passive: true, once: true });
+    container.addEventListener('touchstart', cancel, { passive: true, once: true });
     const watch = () => {
         if (cancelled) return;
-        // Only correct upward drift (residual momentum). Downward movement or
-        // content growth above the viewport must not be fought here.
         if (container.scrollTop < target - MOMENTUM_WATCHDOG_TOLERANCE_PX) {
             container.scrollTop = target;
         }
         frames += 1;
         if (frames < MOMENTUM_WATCHDOG_FRAMES) {
-            window.requestAnimationFrame(watch);
+            frame = window.requestAnimationFrame(watch);
         } else {
-            container.removeEventListener('touchstart', cancelOnUserTouch);
+            cancel();
         }
     };
-    window.requestAnimationFrame(watch);
+    frame = window.requestAnimationFrame(watch);
+    return cancel;
 };
 
 const hasInsertedBeforeKnownOldest = (
@@ -209,18 +155,16 @@ export const useChatTimelineController = ({
     const previousMessagesRef = React.useRef<ChatMessageEntry[] | null>(null);
     const previousTurnWindowKeyRef = React.useRef<string | null>(null);
     const turnWindowModel = React.useMemo(() => {
-        const key = sessionKey ?? ""
         if (previousTurnWindowKeyRef.current !== sessionKey) {
             previousTurnWindowKeyRef.current = sessionKey;
             previousTurnWindowModelRef.current = null;
             previousMessagesRef.current = null;
         }
-        const cached = key ? turnModelCache.get(key) : undefined
-        if (cached && cached.messages === messages) {
-            rememberTurnModel(key, cached)
-            previousTurnWindowModelRef.current = cached.model
+        const cached = turnModelCache.get(messages)
+        if (cached) {
+            previousTurnWindowModelRef.current = cached
             previousMessagesRef.current = messages
-            return cached.model
+            return cached
         }
 
         const incrementalModel = updateTurnWindowModelIncremental(
@@ -232,9 +176,7 @@ export const useChatTimelineController = ({
         previousTurnWindowModelRef.current = nextModel;
         previousMessagesRef.current = messages;
 
-        if (key && messages.length > 0) {
-            rememberTurnModel(key, { messages, model: nextModel })
-        }
+        if (messages.length > 0) turnModelCache.set(messages, nextModel)
 
         return nextModel;
     }, [messages, sessionKey]);
@@ -248,18 +190,19 @@ export const useChatTimelineController = ({
     const isLoadingOlderRef = React.useRef(isLoadingOlder);
     const pendingRevealWorkRef = React.useRef(pendingRevealWork);
     const sessionIdRef = React.useRef<string | null>(sessionId);
-    const timelineIdentityRef = React.useRef<TimelineIdentityToken>({ key: sessionKey });
+    const timelineIdentityRef = React.useRef<TimelineIdentityToken>({ key: sessionKey, connected: true });
     if (timelineIdentityRef.current.key !== sessionKey) {
-        timelineIdentityRef.current = { key: sessionKey };
+        timelineIdentityRef.current = { key: sessionKey, connected: true };
     }
     const messagesRef = React.useRef(messages);
-    const historyMetaRef = React.useRef<SessionHistoryMeta | null>(historyMeta);
     const initializedSessionKeyRef = React.useRef<string | null>(null);
     const pendingRenderResolversRef = React.useRef<Array<() => void>>([]);
     const pendingScrollRequestRef = React.useRef<PendingScrollRequest | null>(null);
     const scrollPinRef = React.useRef<{ turnId: string; expiresAt: number } | null>(null);
     const historyInteractionRef = React.useRef(false);
     const historyInteractionTimerRef = React.useRef<number | null>(null);
+    const lastHistoryScrollTopRef = React.useRef<number | null>(null);
+    const cancelMomentumWatchRef = React.useRef<(() => void) | null>(null);
 
     const historySignals = React.useMemo(() => {
         const defaultLimit = getMemoryLimits().HISTORICAL_MESSAGES;
@@ -285,7 +228,6 @@ export const useChatTimelineController = ({
     historySignalsRef.current = historySignals;
     sessionIdRef.current = sessionId;
     messagesRef.current = messages;
-    historyMetaRef.current = historyMeta;
 
     const beginHistoryInteraction = React.useCallback(() => {
         historyInteractionRef.current = true;
@@ -319,6 +261,7 @@ export const useChatTimelineController = ({
             historyInteractionTimerRef.current = null;
         }
         historyInteractionRef.current = false;
+        lastHistoryScrollTopRef.current = null;
         initializedSessionKeyRef.current = sessionKey;
         const pendingScroll = pendingScrollRequestRef.current;
         if (pendingScroll && pendingScroll.identity !== timelineIdentityRef.current) {
@@ -326,6 +269,7 @@ export const useChatTimelineController = ({
             pendingScroll.resolve(false);
         }
         setIsLoadingOlder(false);
+        isLoadingOlderRef.current = false;
         setPendingRevealWork(false);
         scrollPinRef.current = null;
         setActiveTurnId(null);
@@ -339,9 +283,6 @@ export const useChatTimelineController = ({
         if (!latestTurnId) {
             return;
         }
-        // A sent prompt updates the timeline model before its new DOM node is
-        // measurable by the scroll spy. While pinned, the latest turn is
-        // authoritative and keeps the rail in sync for that interval.
         setActiveTurnId((current) => current === latestTurnId ? current : latestTurnId);
     }, [isPinned, turnWindowModel.turnIds]);
 
@@ -399,9 +340,6 @@ export const useChatTimelineController = ({
 
         if (didScroll) {
             if (pending.turnId) {
-                // Pin the indicator to the target so the scroll spy's
-                // intermediate reports during the smooth scroll don't drag
-                // it backwards before the animation lands.
                 scrollPinRef.current = {
                     turnId: pending.turnId,
                     expiresAt: Date.now() + SCROLL_PIN_TIMEOUT_MS,
@@ -421,8 +359,21 @@ export const useChatTimelineController = ({
         }
     }, [messageListRef, resolvePendingScrollRequest]);
 
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
+        if (!timelineIdentityRef.current.connected) {
+            timelineIdentityRef.current = { key: sessionKey, connected: true };
+        }
+        isLoadingOlderRef.current = false;
+        setIsLoadingOlder(false);
+        setPendingRevealWork(false);
         return () => {
+            timelineIdentityRef.current = { key: sessionKey, connected: false };
+            cancelMomentumWatchRef.current?.();
+            cancelMomentumWatchRef.current = null;
+            historyInteractionRef.current = false;
+            lastHistoryScrollTopRef.current = null;
+            scrollPinRef.current = null;
+            prePrependScrollRef.current = null;
             if (historyInteractionTimerRef.current !== null && typeof window !== 'undefined') {
                 window.clearTimeout(historyInteractionTimerRef.current);
                 historyInteractionTimerRef.current = null;
@@ -430,7 +381,7 @@ export const useChatTimelineController = ({
             resolvePendingRenderWaiters();
             resolvePendingScrollRequest(false);
         };
-    }, [resolvePendingRenderWaiters, resolvePendingScrollRequest]);
+    }, [resolvePendingRenderWaiters, resolvePendingScrollRequest, sessionKey]);
 
     const renderedMessages = messages;
 
@@ -439,10 +390,6 @@ export const useChatTimelineController = ({
         attemptPendingScrollRequest();
     }, [attemptPendingScrollRequest, renderedMessages, resolvePendingRenderWaiters]);
 
-    // --- Synchronous scroll compensation for load-more / reveal ---
-    // fetchOlderHistory and revealBufferedTurns store a snapshot here
-    // before triggering the state change. useLayoutEffect consumes it
-    // after React commits new DOM — before the browser paints.
     const prePrependScrollRef = React.useRef<{
         identity: TimelineIdentityToken;
         height: number;
@@ -461,12 +408,6 @@ export const useChatTimelineController = ({
         return messageListRef.current?.restoreViewportAnchor(anchor) ?? false;
     }, [messageListRef]);
 
-    // Tracks the timeline edges + height of the previous commit so a prepend
-    // that did NOT go through fetchOlderHistory (e.g. the background history
-    // prepend dispatched from useSync) can be compensated too. With
-    // overflow-anchor:none the browser leaves scrollTop unchanged when content
-    // is inserted above, so without this the viewport visibly jumps and
-    // auto-follow yanks it back on the next frame — a one-shot up/down judder.
     const prependTrackingRef = React.useRef<{
         oldestId: string | null;
         newestId: string | null;
@@ -486,10 +427,6 @@ export const useChatTimelineController = ({
         const prev = prependTrackingRef.current;
         const currentOldestId = renderedMessages[0]?.info?.id ?? null;
         const currentNewestId = renderedMessages[renderedMessages.length - 1]?.info?.id ?? null;
-        // A prepend = content inserted ABOVE the viewport: either the newest
-        // stayed fixed, or the old first message still exists below a new first
-        // message. The latter keeps preservation alive if a tail append lands in
-        // the same commit as the history page.
         const isPrepend = prev
             ? isOlderHistoryPrependCommit({
                 previousOldestId: prev.oldestId,
@@ -515,11 +452,12 @@ export const useChatTimelineController = ({
         const didPrepend = isPrepend || isSnapshotPrepend;
         const shouldConsumeSnapshot = Boolean(snap && (isPrepend || isSnapshotPrepend));
 
+        const historyVirtualized = messageListRef.current?.isHistoryVirtualized() ?? false;
         const updateTracking = () => {
             prependTrackingRef.current = {
                 oldestId: currentOldestId,
                 newestId: currentNewestId,
-                scrollHeight: container.scrollHeight,
+                scrollHeight: historyVirtualized ? 0 : container.scrollHeight,
             };
         };
 
@@ -540,19 +478,6 @@ export const useChatTimelineController = ({
         };
 
         if (isPinnedRef.current) {
-            // Bottom-pinned. Only content inserted ABOVE (a prepend / history load)
-            // needs an explicit re-pin: with overflow-anchor:none the browser leaves
-            // scrollTop unchanged, so the viewport would visibly jump. Route that
-            // through goToBottom — the single programmatic writer.
-            //
-            // A normal bottom APPEND (a sent message, a streaming part) must NOT
-            // re-pin here. Auto-follow already owns the bottom: its content
-            // ResizeObserver re-pins instantly (scrollTop = scrollHeight, before
-            // paint) on every append. Re-pinning again from here would just be a
-            // second writer chasing the same target a frame later — redundant at
-            // best, and the source of the old up/down jiggle on send / from the
-            // queue / while streaming. So for an append we do nothing and let
-            // auto-follow own it.
             if (didPrepend) {
                 prePrependScrollRef.current = null;
                 goToBottom('instant');
@@ -563,20 +488,9 @@ export const useChatTimelineController = ({
             return;
         }
 
-        // TanStack owns every scroll adjustment for virtualized history. It
-        // preserves stable keyed items across prepends and reconciles later row
-        // measurements. Restoring the DOM anchor here as well creates a second
-        // writer: depending on whether measurement has landed, it can apply the
-        // same prepend delta twice or fall back to scrollToIndex against the new
-        // indexes, throwing the viewport far downward.
-        const historyVirtualized = messageListRef.current?.isHistoryVirtualized() ?? false;
-
         if (snap && shouldConsumeSnapshot) {
             prePrependScrollRef.current = null;
             if (historyVirtualized) {
-                // The newly enabled virtualizer has no prior keyed state for the
-                // threshold-crossing commit, so allow one anchor restore. Once
-                // already virtualized, TanStack is the sole scroll owner.
                 if (!snap.historyVirtualized && snap.anchor) {
                     restoreViewportAnchor(snap.anchor);
                 }
@@ -593,35 +507,28 @@ export const useChatTimelineController = ({
                 return true;
             };
 
-            // Non-virtualized mobile list only: fight iOS momentum manually.
             if (isMobileSurfaceRuntime() && heightDelta > 0) {
-                setScrollTopDefeatingMomentum(container, snap.top + heightDelta);
+                cancelMomentumWatchRef.current?.();
+                cancelMomentumWatchRef.current = setScrollTopDefeatingMomentum(container, snap.top + heightDelta);
                 updateTracking();
                 return;
             }
 
-            // The unvirtualized list has no internal prepend compensation.
             if (!(snap.anchor && restoreViewportAnchor(snap.anchor))) {
                 applyHeightDelta();
             }
         } else if (isPrepend && prev && !historyVirtualized) {
-            // Released viewport: preserve the read position by compensating for the
-            // exact height the prepend added above, with no intermediate frame for
-            // auto-follow to fight. Virtualized lists skip this because TanStack
-            // already owns keyed prepend preservation.
             const delta = container.scrollHeight - prev.scrollHeight;
             if (delta > 0) {
                 const target = container.scrollTop + delta;
                 if (isMobileSurfaceRuntime()) {
-                    setScrollTopDefeatingMomentum(container, target);
+                    cancelMomentumWatchRef.current?.();
+                    cancelMomentumWatchRef.current = setScrollTopDefeatingMomentum(container, target);
                 } else {
                     container.scrollTop = target;
                 }
             }
         } else if (snap) {
-            // setIsLoadingOlder/historyMeta can commit before the server page
-            // arrives. Keep the snapshot armed, but refresh it so later fallback
-            // compensation only accounts for rows actually prepended above.
             refreshPendingSnapshot();
         }
 
@@ -633,7 +540,7 @@ export const useChatTimelineController = ({
     const fetchOlderHistory = React.useCallback(async (input: {
         preserveViewport: boolean;
     }): Promise<boolean> => {
-        if (!sessionIdRef.current || !timelineIdentityRef.current.key || isLoadingOlderRef.current) {
+        if (!sessionIdRef.current || !timelineIdentityRef.current.key || !timelineIdentityRef.current.connected || isLoadingOlderRef.current) {
             return false;
         }
         if (!historySignalsRef.current.hasMoreAboveTurns) {
@@ -653,12 +560,8 @@ export const useChatTimelineController = ({
 
         const container = scrollRef.current;
         const beforeMessages = messagesRef.current;
-        const beforeMessageCount = beforeMessages.length;
         const beforeOldestMessageId = beforeMessages[0]?.info?.id ?? null;
-        const beforeLimit = historyMetaRef.current?.limit ?? getMemoryLimits().HISTORICAL_MESSAGES;
 
-        // Store scroll snapshot BEFORE the fetch so useLayoutEffect can
-        // compensate synchronously when React commits the new messages.
         if (input.preserveViewport && container) {
             prePrependScrollRef.current = {
                 identity: targetIdentity,
@@ -672,59 +575,30 @@ export const useChatTimelineController = ({
         }
 
         beginHistoryInteraction();
+        isLoadingOlderRef.current = true;
         setIsLoadingOlder(true);
 
         try {
-            let loadedMessageCount = beforeMessageCount;
-            let loadedOldestMessageId = beforeOldestMessageId;
-            let loadedLimit = beforeLimit;
-            const beforeTurnCount = turnModelRef.current.turnCount;
-
-            while (true) {
-                await loadMoreMessages(targetSessionId, 'up');
-                if (timelineIdentityRef.current !== targetIdentity) {
-                    clearOwnedPrependSnapshot();
-                    return false;
-                }
-
-                await waitForNextRenderCommitOrTimeout();
-                if (timelineIdentityRef.current !== targetIdentity) {
-                    clearOwnedPrependSnapshot();
-                    return false;
-                }
-
-                const afterMessages = messagesRef.current;
-                const afterMessageCount = afterMessages.length;
-                const afterOldestMessageId = afterMessages[0]?.info?.id ?? null;
-                const afterLimit = historyMetaRef.current?.limit ?? loadedLimit;
-                const messageGrowth =
-                    afterMessageCount > loadedMessageCount
-                    || (typeof loadedOldestMessageId === 'string'
-                        && typeof afterOldestMessageId === 'string'
-                        && loadedOldestMessageId !== afterOldestMessageId)
-                    || afterLimit > loadedLimit;
-                const turnGrowth = turnModelRef.current.turnCount - beforeTurnCount;
-
-                if (turnGrowth > 0) {
-                    return true;
-                }
-                if (!messageGrowth) {
-                    clearOwnedPrependSnapshot();
-                    return false;
-                }
-                if (!historySignalsRef.current.hasMoreAboveTurns) {
-                    return true;
-                }
-
-                loadedMessageCount = afterMessageCount;
-                loadedOldestMessageId = afterOldestMessageId;
-                loadedLimit = afterLimit;
+            await loadMoreMessages(targetSessionId, 'up');
+            if (timelineIdentityRef.current !== targetIdentity) {
+                clearOwnedPrependSnapshot();
+                return false;
             }
+            await waitForNextRenderCommitOrTimeout();
+            if (timelineIdentityRef.current !== targetIdentity) {
+                clearOwnedPrependSnapshot();
+                return false;
+            }
+            const grew = messagesRef.current.length > beforeMessages.length
+                || messagesRef.current[0]?.info?.id !== beforeOldestMessageId;
+            if (!grew) clearOwnedPrependSnapshot();
+            return grew;
         } catch (error) {
             clearOwnedPrependSnapshot();
             throw error;
         } finally {
             if (timelineIdentityRef.current === targetIdentity) {
+                isLoadingOlderRef.current = false;
                 setIsLoadingOlder(false);
                 settleHistoryInteraction();
             }
@@ -733,6 +607,7 @@ export const useChatTimelineController = ({
 
     const loadEarlier = React.useCallback(async (options?: { userInitiated?: boolean }) => {
         const targetIdentity = timelineIdentityRef.current;
+        if (!targetIdentity.connected) return;
         beginHistoryInteraction();
         if (options?.userInitiated) {
             releaseAutoFollow();
@@ -747,15 +622,45 @@ export const useChatTimelineController = ({
         }
     }, [beginHistoryInteraction, fetchOlderHistory, releaseAutoFollow, settleHistoryInteraction]);
 
+    const loadHistoryUntilMessage = React.useCallback(async (
+        messageId: string,
+        { maxBatches, shouldContinue }: Parameters<UseChatTimelineControllerResult['loadHistoryUntilMessage']>[1],
+    ): Promise<boolean> => {
+        const targetIdentity = timelineIdentityRef.current;
+        const isLoaded = () => messageListRef.current?.hasMessageRow(messageId)
+            ?? messagesRef.current.some((message) => message.info.id === messageId);
+        let batches = 0;
+        let stalls = 0;
+        let waitUntil = Date.now() + HISTORY_LOAD_WAIT_MS;
+        while (targetIdentity.connected && timelineIdentityRef.current === targetIdentity && shouldContinue?.() !== false) {
+            if (isLoaded()) return true;
+            if (batches >= maxBatches || !(historySignalsRef.current.hasMoreAboveTurns || historySignalsRef.current.historyLoading)) return false;
+            if (isLoadingOlderRef.current || !historySignalsRef.current.hasMoreAboveTurns) {
+                if (Date.now() > waitUntil) return false;
+                await waitForNextRenderCommitOrTimeout();
+                continue;
+            }
+            const grew = await fetchOlderHistory({ preserveViewport: true }).catch(() => false);
+            if (grew) {
+                batches += 1;
+                stalls = 0;
+            } else if (!isLoaded()) {
+                const retryIn = HISTORY_STALL_RETRY_MS[stalls++];
+                if (retryIn === undefined) return false;
+                await new Promise<void>((resolve) => { afterDelay(retryIn, resolve); });
+            }
+            waitUntil = Date.now() + HISTORY_LOAD_WAIT_MS;
+        }
+        return false;
+    }, [fetchOlderHistory, messageListRef, waitForNextRenderCommitOrTimeout]);
+
     const handleHistoryScroll = React.useCallback(() => {
-        // Mobile never loads history from scroll position: any prepend racing
-        // an active touch gesture can be hijacked by the native scroll
-        // animation. The user scrolls to the natural top and taps an explicit
-        // "load older" button instead — the insert then happens from a resting
-        // state, which is fully deterministic.
         if (isMobileSurfaceRuntime()) return;
         const container = scrollRef.current;
         if (!container) return;
+        const previousTop = lastHistoryScrollTopRef.current;
+        lastHistoryScrollTopRef.current = container.scrollTop;
+        if (previousTop === null || container.scrollTop >= previousTop || historyInteractionRef.current) return;
         if (isPinnedRef.current) return;
         if (container.scrollTop >= resolveHistoryScrollThreshold(container.clientHeight)) return;
         if (!historySignalsRef.current.canLoadEarlier) return;
@@ -764,91 +669,26 @@ export const useChatTimelineController = ({
         void loadEarlier({ userInitiated: true });
     }, [loadEarlier, scrollRef]);
 
-    const loadEarlierIfPinnedViewportUnderfilled = React.useCallback(() => {
-        // On mobile the initial page is intentionally smaller. Auto-prepending
-        // older rows after first paint shifts the narrow timeline; let explicit
-        // upward scroll request history instead.
+    const autoFilledSessionKeyRef = React.useRef<string | null>(null);
+    React.useEffect(() => {
         if (isMobileSurfaceRuntime()) return;
-        if (historyInteractionRef.current) return;
-        const container = scrollRef.current;
-        if (!container) return;
-        if (!shouldAutoLoadEarlierForUnderfilledPinnedViewport({
-            sessionId: sessionIdRef.current,
-            isPinned: isPinnedRef.current,
-            canLoadEarlier: historySignalsRef.current.canLoadEarlier,
-            isLoadingOlder: isLoadingOlderRef.current,
-            pendingRevealWork: pendingRevealWorkRef.current,
-            scrollHeight: container.scrollHeight,
-            clientHeight: container.clientHeight,
-        })) {
-            return;
-        }
-
-        void loadEarlier();
-    }, [loadEarlier, scrollRef]);
-
-    React.useEffect(() => {
-        if (typeof window === 'undefined') {
-            return;
-        }
-
+        if (!sessionKey || autoFilledSessionKeyRef.current === sessionKey) return;
+        if (!historySignals.canLoadEarlier || isLoadingOlder || pendingRevealWork || !isPinned) return;
         const frame = window.requestAnimationFrame(() => {
-            loadEarlierIfPinnedViewportUnderfilled();
+            const container = scrollRef.current;
+            if (!container || container.scrollHeight > container.clientHeight + 1) return;
+            if (autoFilledSessionKeyRef.current === sessionKey) return;
+            autoFilledSessionKeyRef.current = sessionKey;
+            void loadEarlier();
         });
-
         return () => window.cancelAnimationFrame(frame);
-    }, [
-        historySignals.canLoadEarlier,
-        isLoadingOlder,
-        isPinned,
-        loadEarlierIfPinnedViewportUnderfilled,
-        pendingRevealWork,
-        renderedMessages.length,
-        sessionKey,
-    ]);
-
-    React.useEffect(() => {
-        if (typeof window === 'undefined' || typeof ResizeObserver === 'undefined') {
-            return;
-        }
-
-        const container = scrollRef.current;
-        if (!container) {
-            return;
-        }
-
-        let frame: number | null = null;
-        const scheduleCheck = () => {
-            if (frame !== null) {
-                return;
-            }
-            frame = window.requestAnimationFrame(() => {
-                frame = null;
-                loadEarlierIfPinnedViewportUnderfilled();
-            });
-        };
-
-        const observer = new ResizeObserver(scheduleCheck);
-        observer.observe(container);
-        const content = container.firstElementChild;
-        if (content instanceof Element) {
-            observer.observe(content);
-        }
-        scheduleCheck();
-
-        return () => {
-            if (frame !== null) {
-                window.cancelAnimationFrame(frame);
-            }
-            observer.disconnect();
-        };
-    }, [loadEarlierIfPinnedViewportUnderfilled, scrollRef, sessionKey]);
+    }, [historySignals.canLoadEarlier, isLoadingOlder, isPinned, loadEarlier, pendingRevealWork, renderedMessages.length, scrollRef, sessionKey]);
 
     const scrollToTurn = React.useCallback(async (
         turnId: string,
         options?: { behavior?: ScrollBehavior },
     ): Promise<boolean> => {
-        if (!turnId || !sessionIdRef.current || !timelineIdentityRef.current.key) {
+        if (!turnId || !sessionIdRef.current || !timelineIdentityRef.current.key || !timelineIdentityRef.current.connected) {
             return false;
         }
 
@@ -877,12 +717,7 @@ export const useChatTimelineController = ({
                 };
                 attemptPendingScrollRequest();
             });
-
-            if (result) {
-                return true;
-            }
-
-            return false;
+            return result;
         } finally {
             if (timelineIdentityRef.current === targetIdentity) {
                 setPendingRevealWork(false);
@@ -894,7 +729,7 @@ export const useChatTimelineController = ({
         messageId: string,
         options?: { behavior?: ScrollBehavior },
     ): Promise<boolean> => {
-        if (!messageId || !sessionIdRef.current || !timelineIdentityRef.current.key) {
+        if (!messageId || !sessionIdRef.current || !timelineIdentityRef.current.key || !timelineIdentityRef.current.connected) {
             return false;
         }
 
@@ -925,12 +760,7 @@ export const useChatTimelineController = ({
                 };
                 attemptPendingScrollRequest();
             });
-
-            if (result) {
-                return true;
-            }
-
-            return false;
+            return result;
         } finally {
             if (timelineIdentityRef.current === targetIdentity) {
                 setPendingRevealWork(false);
@@ -941,13 +771,13 @@ export const useChatTimelineController = ({
     const resumeToBottom = React.useCallback(async () => {
         setPendingRevealWork(false);
         setIsLoadingOlder(false);
-        goToBottom('smooth');
+        goToBottom('smooth', { takeViewport: true });
     }, [goToBottom]);
 
     const resumeToBottomInstant = React.useCallback(async () => {
         setPendingRevealWork(false);
         setIsLoadingOlder(false);
-        goToBottom('instant');
+        goToBottom('instant', { takeViewport: true });
     }, [goToBottom]);
 
     const handleActiveTurnChange = React.useCallback((turnId: string | null) => {
@@ -972,6 +802,7 @@ export const useChatTimelineController = ({
         showScrollToBottom: showScrollButton && !pendingRevealWork,
         turnWindowModel,
         loadEarlier,
+        loadHistoryUntilMessage,
         revealBufferedTurns,
         resumeToBottom,
         resumeToBottomInstant,

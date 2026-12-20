@@ -1,0 +1,228 @@
+---
+title: Einen Modellanbieter hinzufügen
+description: Liefere in deiner Erweiterung ein OpenCode-Plugin mit, das einen Modellanbieter, seine Modelle und eine Anmeldemethode registriert. Einstellungen → Anbieter zeigt dann seinen Status, und seine Modelle lassen sich auswählen.
+---
+
+# Einen Modellanbieter hinzufügen
+
+Eine Erweiterung kann einen Modellanbieter hinzufügen, den OpenChamber nicht mitbringt. Ihr OpenCode-Plugin registriert den Anbieter und seine Modelle, eine Integration mit einer Anmeldemethode und eine Verbindung, sobald ein Konto angemeldet ist. Einstellungen → Anbieter zeigt dann Status und Modelle des Anbieters, und die Modelle stehen in der Modellauswahl.
+
+Das Beispiel lief auf OpenChamber 2.8.2 mit OpenCode 2.4.3.
+
+## Bevor du anfängst
+
+- Du weißt, wo das Plugin einer Erweiterung geladen wird. Die Grenzen stehen unter [Ein OpenCode-Plugin in deinem Paket](/de/sdk/#ein-opencode-plugin-in-deinem-paket): VS Code und Sitzungen in einem isolierten Space bekommen es nie, und der Enterprise-Modus installiert es nur aus einem Repository, das der Administrator freigegeben hat.
+- Du hast den Code, der deinen Anbieter als Sprachmodell des AI SDK aufruft. Das Beispiel verwendet einen Platzhalter.
+
+## Das Paket anlegen
+
+`package.json`:
+
+```json
+{
+  "name": "@acme/acme-cloud",
+  "version": "1.0.0",
+  "type": "module",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": { "openchamber": ">=2.8.2" },
+    "contributes": {
+      "panel": { "id": "acme-cloud", "name": "Acme Cloud", "icon": "cloud" },
+      "opencodePlugin": "plugin",
+      "providerLogos": { "acme-cloud": "assets/acme-cloud.svg" }
+    }
+  }
+}
+```
+
+`opencodePlugin` nennt den Plugin-Ordner. Die Erweiterung braucht `id`, `name` und `icon`, auch ohne Seite. Ohne `panel.entry` hat sie kein Icon in der Leiste, und auf ihrer Karte unter Einstellungen → Erweiterungen steht **Kein Panel**.
+
+`assets/acme-cloud.svg`:
+
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#2563eb" d="M7 18a4 4 0 0 1-.7-7.94A6 6 0 0 1 18 11a3.5 3.5 0 0 1-.5 7z"/></svg>
+```
+
+`providerLogos` ordnet der Anbieter-ID, die dein Plugin registriert, diese Datei zu, eine `.svg` oder `.png` bis 1 MB. Fehlt die Datei, schlägt die Installation mit "package.json is not a valid extension manifest" fehl. Die übrigen Regeln stehen unter [Das Logo deines Anbieters](/de/sdk/#das-logo-deines-anbieters).
+
+## Das Plugin schreiben
+
+`plugin/index.js` ist das ganze Plugin. Es importiert nichts und braucht keine eigene `package.json`.
+
+```js
+const ID = "acme-cloud";
+const NAME = "Acme Cloud";
+const SDK_PACKAGE = "acme-cloud-sdk";
+const METHOD = { id: "acme-cli", type: "external", label: "Acme CLI sign-in" };
+
+let modelNames = ["Large", "Small"];
+
+const toModel = (name) => ({
+  id: name.toLowerCase(),
+  modelID: name.toLowerCase(),
+  providerID: ID,
+  name: `Acme ${name}`,
+  capabilities: { tools: false, input: ["text"], output: ["text"] },
+  variants: [],
+  time: { released: 0 },
+  cost: [],
+  status: "active",
+  enabled: true,
+  limit: { context: 131072, output: 1024 },
+});
+
+// Ein Platzhalter, der immer "Hello from Acme" antwortet. Ersetze ihn durch das Modell, das deinen Anbieter aufruft.
+const USAGE = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 1, text: 1, reasoning: 0 },
+};
+const FINISH = { unified: "stop", raw: "stop" };
+const createLanguageModel = (modelId) => ({
+  specificationVersion: "v3",
+  provider: ID,
+  modelId,
+  supportedUrls: {},
+  async doGenerate() {
+    return { content: [{ type: "text", text: "Hello from Acme" }], finishReason: FINISH, usage: USAGE, warnings: [] };
+  },
+  async doStream() {
+    const parts = [
+      { type: "stream-start", warnings: [] },
+      { type: "text-start", id: "reply" },
+      { type: "text-delta", id: "reply", delta: "Hello from Acme" },
+      { type: "text-end", id: "reply" },
+      { type: "finish", finishReason: FINISH, usage: USAGE },
+    ];
+    return {
+      stream: new ReadableStream({
+        start(controller) {
+          for (const part of parts) controller.enqueue(part);
+          controller.close();
+        },
+      }),
+    };
+  },
+});
+
+const LOCK = Symbol.for("acme-cloud.external-connect");
+
+async function ensureConnection(ctx) {
+  const previous = globalThis[LOCK] ?? Promise.resolve();
+  let unlock;
+  const next = new Promise((resolve) => { unlock = resolve; });
+  globalThis[LOCK] = next;
+  try {
+    await previous;
+    const active = await ctx.integration.connection.active(ID);
+    if (!active) {
+      await ctx.integration.connect.external({ integrationID: ID, methodID: METHOD.id });
+    }
+  } finally {
+    unlock();
+    if (globalThis[LOCK] === next) delete globalThis[LOCK];
+  }
+}
+
+export default {
+  id: ID,
+  async setup(ctx) {
+    await ctx.provider.transform((editor) => {
+      editor.add({
+        info: { id: ID, name: NAME, activation: "auto", package: `aisdk:${SDK_PACKAGE}` },
+        models: modelNames.map(toModel),
+      });
+    });
+
+    await ctx.aisdk.hook("sdk", (input) => {
+      if (input.package !== SDK_PACKAGE) return;
+      input.sdk = { languageModel: (modelId) => createLanguageModel(modelId) };
+    }, { providerID: ID });
+
+    await ctx.integration.transform((editor) => {
+      editor.update(ID, (integration) => { integration.name = NAME; });
+      editor.method.update({ integrationID: ID, method: METHOD });
+    });
+    // Das Modell ist ein lokaler Stub; es gibt keine externe Anmeldung zu prüfen.
+    await ensureConnection(ctx);
+  },
+};
+```
+
+Neben dieser Datei wird nichts installiert, bündele deinen echten Modellcode also in sie hinein.
+
+## Installieren und prüfen
+
+1. Öffne Einstellungen → Erweiterungen, füge deinen Ordner hinzu und wähle **Erlauben und aktivieren**. Der Dialog hat eine Zeile, **Ein Plugin zu OpenCode hinzufügen**. Plugin-Code läuft innerhalb von OpenCode mit dem vollen Zugriff des Nutzers, und erst, wenn der Nutzer es erlaubt.
+2. Öffne Einstellungen → Anbieter. Auf der Karte Acme Cloud steht **Verbunden**, und sie zeigt dein Logo und 2 Modelle.
+3. Öffne die Karte. Sie listet beide Modelle und 1 Konto auf, **Acme Cloud**, markiert mit **Externe Anmeldedaten**, ohne Formular für einen API-Schlüssel.
+4. Starte einen Chat, wähle in der Modellauswahl **Acme Large** und sende eine Nachricht. Die Antwort lautet "Hello from Acme".
+
+Steht der Anbieter weder im Raster noch unter **Anbieter verbinden**, hat das Plugin ihn nicht registriert. **Aktiviert** unter Einstellungen → Erweiterungen bestätigt nur deine Freigabe. Die Antwort von OpenCode auf `/api/plugin` für das Projekt führt `acme-cloud` auf, sobald das Plugin geladen ist, und Einstellungen → Plugins kann ein Plugin auslassen, das eine Erweiterung liefert.
+
+## Der Anbieter und seine Modelle
+
+`ctx.provider.transform` fügt den Anbieter und seine Modelle hinzu. Der `sdk`-Hook bekommt den Namen nach `aisdk:` als `input.package`, und sein `languageModel` gibt dein Modell zurück. OpenCode führt den Transform-Callback jedes Mal erneut aus, wenn es seine Anbieterliste neu aufbaut, deshalb liegen die Modelle in einer Variable, die der Callback liest.
+
+Wenn dein Plugin eine neue Modellliste erfährt, ändere die Variable und lade neu. Diese Zeilen gehören in den Callback, der die Liste empfängt, innerhalb von `setup`, wo `ctx` verfügbar ist:
+
+```js
+modelNames = ["Large", "Medium"];
+await ctx.provider.reload();
+```
+
+Ein bereits geöffneter Anbieter-Bildschirm zeigt die neuen Modelle sofort.
+
+## Die Integration und ihre Anmeldemethode
+
+`ctx.integration.transform` legt die Integration an, also die Anmeldung des Anbieters. OpenChamber ordnet beide über die ID einander zu, deshalb bekommt die Integration die ID des Anbieters. Das erste Konto trägt den Namen der Integration, spätere bekommen eine andere Standardbezeichnung.
+
+Der Typ einer Methode ist `key`, `oauth`, `command`, `env` oder `external`. Nimm `external`, wenn die Zugangsdaten außerhalb von OpenCode liegen, etwa im eigenen Login einer CLI. OpenCode speichert dafür `{ type: "external", methodID }` und, falls die Methode ein `form` hat, die Antworten als Metadaten. Frag in einem `form` also nicht nach Geheimnissen.
+
+Sobald die Integration existiert, lässt OpenCode einen Anbieter mit `activation: "auto"` und seine Modelle aus seinen Listen, bis die Integration eine Verbindung hat. Der Anbieter fehlt dann im Raster der Anbieter und steht unter **Anbieter verbinden**, mit deiner Methode und einer Schaltfläche **Verbinden**. Mit `activation: "enabled"` bleiben die Modelle ohne Verbindung auswählbar.
+
+## Die Verbindung
+
+`setup` ruft `ensureConnection` nach dem Transform der Integration auf, weil `connect.external` für eine Methode, die noch nicht registriert ist, `External method not found` wirft. Der Platzhalter hat keine externe Anmeldung, deshalb verbindet das Beispiel sofort. Ein echtes Plugin prüft zuerst selbst, ob das Konto angemeldet ist, etwa indem es die CLI fragt, und ruft `ensureConnection(ctx)` nur auf, wenn diese Prüfung gelingt. Die [Erweiterung Google Antigravity](https://github.com/mattv8/openchamber-plugins/tree/main/plugins/antigravity) macht das ab Version 0.1.1, für einen Anbieter, dessen Anmeldung in einer lokalen CLI liegt.
+
+Jeder Aufruf von `connect.external` fügt ein Konto hinzu, und bei 2 steht auf der Karte **Konten: 2**. OpenCode führt `setup` für jeden Projektstandort aus, den es lädt, und erneut, nachdem ein Standort entladen und wieder geladen wurde, und alle teilen sich Zugangsdaten und Plugin-Speicher. Zwei Standorte, die im selben Moment prüfen und verbinden, fügen jeweils ein Konto hinzu, deshalb hält die Hilfsfunktion eine prozessweite Sperre um beide Schritte.
+
+Entfernt der Nutzer das letzte Konto, wird der Anbieter wieder ausgeblendet, und der Zustand von OpenCode sieht aus wie vor der ersten Verbindung. Die Hilfsfunktion verbindet deshalb bei ihrem nächsten Aufruf erneut. Um von dir aus nur einmal zu verbinden, halte einen Vermerk in `ctx.storage` fest, das einen Neustart übersteht, und lies ihn innerhalb der Sperre.
+
+## Ein Anmeldeproblem melden
+
+Führe das in dem Code aus, der feststellt, dass das Konto abgemeldet ist, innerhalb von `setup`, wo `ctx` verfügbar ist:
+
+```js
+const connection = await ctx.integration.connection.active(ID);
+if (connection) {
+  await ctx.integration.connection.status({
+    integrationID: ID,
+    connection,
+    status: { status: "needs_auth", message: "Acme CLI is signed out. Run acme login in a terminal." },
+  });
+}
+```
+
+Auf der Karte steht **Erneut anmelden**, und die Kontozeile zeigt deine Meldung. Mit einer `url` neben `message` bekommt die Zeile eine Schaltfläche **Anmelden**, die diese Adresse öffnet. Ohne `url` hat die Zeile keine solche Schaltfläche, schreib den auszuführenden Befehl also in die Meldung.
+
+Wenn die Anmeldung wieder funktioniert, lösche die Meldung in dem Code, der das bemerkt:
+
+```js
+const connection = await ctx.integration.connection.active(ID);
+if (connection) {
+  await ctx.integration.connection.status({ integrationID: ID, connection, status: undefined });
+}
+```
+
+OpenCode verwirft die Meldung bei einem Neustart und behält die Verbindung. Melde das Problem also erneut, sobald dein Plugin feststellt, dass das Konto weiterhin abgemeldet ist. In OpenChamber 2.8.2 behält ein bereits geöffneter Anbieter-Bildschirm den alten Status, ob gesetzt oder gelöscht, bis der Nutzer Anbieter erneut öffnet.
+
+## Was die Karte zeigt
+
+| Auf der Karte | Wann |
+| --- | --- |
+| Keine Karte | Ein `auto`-Anbieter, dessen Integration keine Verbindung hat. Er steht unter **Anbieter verbinden**. |
+| Kein Status | Dieses Beispiel ohne die Integration. Die Detailansicht bietet ein Formular für einen API-Schlüssel an und blendet die Modellliste aus, und die Modelle bleiben im Chat auswählbar. |
+| **Nicht angemeldet** | Ein aufgelisteter Anbieter, dessen Integration keine Verbindung hat, wie bei `activation: "enabled"`. |
+| **Verbunden** | 1 Konto. |
+| **Konten: 2** | 2 Konten. |
+| **Erneut anmelden** | Irgendein Konto hat eine `needs_auth`-Meldung. |

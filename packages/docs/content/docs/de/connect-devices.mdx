@@ -1,46 +1,41 @@
 ---
 title: Ein Gerät verbinden
-description: Kopple dein Telefon, deinen Desktop oder einen anderen Browser mit deinem OpenChamber-Server über einen einmaligen QR-Code.
+description: Kopple die OpenChamber-Handy-App über einen einmaligen QR-Code mit deinem Computer.
 ---
 
 # Ein Gerät verbinden
 
-Kopple ein weiteres Gerät — die Mobile App, die Desktop-App oder einen Browser auf einem anderen Rechner — mit deinem OpenChamber-Server, indem du einen einmaligen QR-Code scannst. Das ist der empfohlene Weg, Geräte zu verbinden; du musst keine Ports öffnen und keine Adressen eintippen.
+Scanne einen einmaligen QR-Code, um der [OpenChamber-Handy-App](/de/mobile/) Zugriff auf deinen Computer zu geben. Um einen weiteren OpenChamber-Computer zu verbinden, [verwende einen Kopplungslink](/de/remote-instances/#per-kopplungslink-hinzufügen).
 
-## Gerät koppeln
+## Ein Gerät koppeln
 
-1. Öffne auf dem Rechner mit OpenChamber **Settings → Remote Instances → Connect to this server** und drücke **Add a device**.
+1. Öffne auf dem Computer, auf dem OpenChamber läuft, **Einstellungen › Maschinen › Wer diesen Computer nutzen darf**, drücke **Diesen Computer vom Handy oder einem anderen Computer aus nutzen** und wähle **Handy (QR-Code)** für einen QR-Code.
 2. Gib dem Gerät einen Namen (z. B. *Mein iPhone*), damit du es später wiedererkennst.
 3. Wähle, wo du das Gerät nutzen wirst:
-   - **This computer only** — für Apps, die auf genau diesem Rechner laufen
-   - **Home network only** — verbindet sich direkt über dein WLAN; funktioniert außerhalb dieses Netzwerks nicht
-   - **Anywhere** — funktioniert zu Hause und unterwegs; Daten außerhalb deines Netzwerks laufen über das [Private Relay](/private-relay/), ein Ende-zu-Ende-verschlüsselter Tunnel ohne zusätzliche Einrichtung
-4. Drücke **Create QR code**.
-5. Scanne den Code auf dem anderen Gerät:
-   - **mobile app** — tippe auf dem Verbindungsbildschirm (oder in der Instanzliste) auf **Scan QR code**
-   - **desktop app** — kopiere stattdessen den Verbindungslink und füge ihn unter **Settings → Remote Instances → Other OpenChamber servers → Import Link** ein
+   - **Nur diesen Computer** — für Apps, die auf demselben Rechner laufen
+   - **Nur Heimnetzwerk** — verbindet sich direkt über dein WLAN. Ist **Verschlüsselte Relay-Verbindung auch außerhalb des Heimnetzwerks erlauben** nicht angehakt, funktioniert das Gerät außerhalb dieses Netzwerks nicht und bekommt keine Benachrichtigungen, weil Benachrichtigungen das Handy über das Internet erreichen
+   - **Überall** — funktioniert zu Hause und unterwegs; der Verkehr von unterwegs läuft über das [private Relay](/de/private-relay/), einen Ende-zu-Ende-verschlüsselten Tunnel, der keine Einrichtung braucht
+4. Drücke **QR-Code erstellen**.
+5. Tippe in der Handy-App auf dem Verbindungsbildschirm oder in der Liste der Verbindungen auf **QR-Code scannen** und scanne den Code.
 
-Der Dialog schließt sich von selbst, sobald das Gerät verbunden ist, und das Gerät erscheint mit Live-Status in der Liste. Das war’s — die Kopplung ist abgeschlossen.
+Der Dialog schließt sich, sobald das Handy verbunden ist, und das Handy erscheint unter **Wer diesen Computer nutzen darf**. Wenn es sich nicht verbindet, siehe [Fehlerbehebung: Remote-Zugriff](/de/troubleshooting/remote-access/).
 
-## So bleibt die Kopplung sicher
+## Warum das Koppeln sicher ist
 
-- **Der QR-Code ist nur einmal verwendbar.** Er funktioniert in dem Moment nicht mehr, in dem ein Gerät ihn einlöst, und läuft von selbst ab, wenn er nie benutzt wird.
-- **Jedes Gerät erhält sein eigenes Token.** Beim Scannen wird niemals dein UI-Passwort offengelegt, und das Token eines Geräts kann nicht verwendet werden, um sich als ein anderes auszugeben.
-- **Du behältst die Kontrolle.** Jedes gekoppelte Gerät wird mit Name, Plattform und Verbindungsstatus angezeigt — du kannst jedes davon jederzeit widerrufen.
-- **Verkehr von unterwegs ist Ende-zu-Ende verschlüsselt.** Bei **Anywhere** läuft Verkehr außerhalb deines Netzwerks über das [Private Relay](/private-relay/), das nicht lesen kann, was hindurchläuft.
+- **Der QR-Code ist einmalig.** Er funktioniert nicht mehr, sobald ein Gerät ihn eingelöst hat, und läuft von selbst ab, wenn er nie genutzt wird.
+- **Jedes Gerät bekommt ein eigenes Token.** Beim Scannen wird dein UI-Passwort nie preisgegeben, und mit dem Token eines Geräts kann man sich nicht als ein anderes ausgeben.
+- **Du behältst die Kontrolle.** Jeder Eintrag zeigt, wie das Gerät Zugriff bekommen hat und wann. Du kannst den Zugriff jederzeit widerrufen.
+- **Verkehr von unterwegs ist Ende-zu-Ende-verschlüsselt.** Mit **Überall** läuft der Verkehr außerhalb deines Netzwerks über das [private Relay](/de/private-relay/), das nicht lesen kann, was durch es hindurchgeht.
 
 ## Gekoppelte Geräte verwalten
 
-**Settings → Remote Instances → Connect to this server** listet jedes Gerät, das diesen Server erreichen kann, mit einem grünen Punkt, wenn es online ist, und zeigt an, ob es über das lokale Netzwerk oder das Relay verbunden ist.
+Öffne **Einstellungen → Maschinen → Wer diesen Computer nutzen darf**. Wähle **Widerrufen** am Eintrag des Handys, um seinen Zugriff zu beenden.
 
-- **Revoke** trennt ein Gerät sofort. Kopple es mit einem neuen QR-Code erneut, wenn du es dir anders überlegst.
-- **Clear revoked** räumt die Liste auf.
-
-Dasselbe physische Gerät bleibt nur in einem Eintrag, auch wenn es sich später erneut anmeldet — du sammelst keine Duplikate an.
+Das Handy führt seine eigene Liste von Verbindungen. Öffne diese Liste, während es verbunden ist, um **Deine Maschinen** zu sehen. Tippe auf eine Maschine, um das Handy mit ihr zu verbinden. Kann das Handy ihre Adresse nicht erreichen, scanne einen Kopplungslink, der auf dieser Maschine erstellt wurde, oder füge ihn ein.
 
 ## Über die Kommandozeile verbinden
 
-Wenn der Server ohne UI läuft (also headless), erstelle einen Verbindungslink in einem Terminal auf diesem Rechner.
+Läuft der Server headless (ohne geöffnete Oberfläche), erstelle einen Verbindungslink in einem Terminal auf diesem Rechner.
 
 Für ein Gerät im selben Netzwerk:
 
@@ -48,21 +43,21 @@ Für ein Gerät im selben Netzwerk:
 openchamber connect-url --port 3000 --qr
 ```
 
-Für ein Gerät, das sich von **überall** verbinden soll — das entspricht der Wahl von **Anywhere** im Dialog:
+Für ein Gerät, das sich von **überall** verbinden soll — das Gegenstück zu **Überall** im Dialog:
 
 ```bash
 openchamber connect-url --relay --qr
 ```
 
-Ein `--relay`-Link enthält beide Routen, genau wie der Dialog: Das Gerät verbindet sich direkt über dein lokales Netzwerk, wenn es den Server erreichen kann, und fällt auf das [Private Relay](/private-relay/) zurück, wenn es unterwegs ist. Das Relay startet von selbst: Eine laufende Instanz übernimmt den Link innerhalb einer Minute, eine gestoppte Instanz beim nächsten Start.
+Ein `--relay`-Link enthält beide Wege, genau wie im Dialog: Das Gerät verbindet sich direkt über dein lokales Netzwerk, wenn es den Server erreicht, und weicht unterwegs auf das [private Relay](/de/private-relay/) aus. Das Relay startet von selbst: Eine laufende Instanz übernimmt den Link innerhalb einer Minute, eine gestoppte beim nächsten Start.
 
-> Die direkte Route funktioniert nur, wenn der Server tatsächlich im Netzwerk lauscht. Standardmäßig lauscht OpenChamber nur auf dem Rechner selbst — starte es mit `--lan`, damit es über WLAN erreichbar ist. Der Befehl warnt dich (`[LAN_UNREACHABLE]`), wenn die direkte Route des Links von anderen Geräten nicht nutzbar ist; ein `--relay`-Link funktioniert dann trotzdem, nur immer über das Relay.
+> Der direkte Weg funktioniert nur, wenn der Server tatsächlich in deinem Netzwerk lauscht. Standardmäßig lauscht OpenChamber nur auf dem Rechner selbst — starte es mit `--lan`, damit es über WLAN erreichbar ist. Der Befehl warnt dich (`[LAN_UNREACHABLE]`), wenn der direkte Weg des Links von anderen Geräten aus nicht nutzbar ist; ein `--relay`-Link funktioniert dann trotzdem, nur immer über das Relay.
 
-Der ausgegebene Link und QR-Code funktionieren genau wie die aus dem Einstellungsdialog — nur einmal verwendbar, mit Ablaufzeit und widerrufbar.
+Der ausgegebene Link und QR-Code funktionieren genau wie die aus dem Einstellungsdialog — einmalig, ablaufend, widerrufbar.
 
 ## Verwandt
 
-- [Private Relay](/private-relay/) — wie "Anywhere"-Verbindungen funktionieren
-- [Mobile Apps](/mobile/) — die iOS- oder Android-App installieren
-- [Remote Instances](/remote-instances/) — die Desktop-App per SSH oder Link mit Servern verbinden
-- [Remote access](/troubleshooting/remote-access/) — wenn sich ein Gerät nicht verbinden kann
+- [Privates Relay](/de/private-relay/) — wie „Überall“-Verbindungen funktionieren und was das Relay sehen kann und was nicht
+- [Mobile Apps & PWA](/de/mobile/) — die iOS- oder Android-App installieren
+- [Maschinen](/de/remote-instances/): einen weiteren Computer per Kopplungslink, Adresse oder SSH verbinden
+- [Remote-Zugriff](/de/troubleshooting/remote-access/) — wenn sich ein Gerät nicht verbindet

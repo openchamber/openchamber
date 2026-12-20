@@ -1,14 +1,17 @@
 import * as vscode from 'vscode';
+import { createTrustReviewDelivery } from './opencodeTrust';
 import { scheduleCachedStateRetries } from './webviewCachedStateRetry';
+import { clearSettingsShortcutFocus, handleSettingsShortcutFocus } from './settingsShortcutFocus';
 import { handleBridgeMessage, type BridgeRequest, type BridgeResponse } from './bridge';
 import { getThemeKindName } from './theme';
 import type { OpenCodeManager, ConnectionStatus } from './opencode';
 import { getWebviewShikiThemes } from './shikiThemes';
-import { getWebviewHtml } from './webviewHtml';
+import { getCspBootstrapHtml, getWebviewHtml } from './webviewHtml';
 import { openSseProxy } from './sseProxy';
 import { resolveWebviewDevServerUrl } from './webviewDevServer';
 import { normalizeWindowsDriveLetter } from './pathUtils';
 import { resolveWorkspaceFolders, type WorkspaceFolderCandidate } from './workspaceResolver';
+import { SIDEBAR_SURFACE_ID, type LineCommentMessage } from './InlineCommentThreads';
 
 type ActiveEditorFilePayload = {
   filePath: string;
@@ -43,7 +46,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return this._view !== undefined;
   }
 
-  // Cache latest status/URL for when webview is resolved after connection is ready
   private _cachedStatus: ConnectionStatus = 'connecting';
   private _cachedError?: string;
   private _sseCounter = 0;
@@ -53,16 +55,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private _clearActiveEditorFileTimer: ReturnType<typeof setTimeout> | undefined;
   private _lastActiveEditorFilePayload: ActiveEditorFilePayload | null = null;
 
-  // Message delivery confirmation and retry
   private readonly _pendingMessages = new Set<string>();
   private readonly _messageTimeouts = new Map<string, NodeJS.Timeout>();
-  private readonly _MESSAGE_TIMEOUT = 5000; // 5 seconds
+  private readonly _trustReview = createTrustReviewDelivery((directory) => {
+    void this._view?.webview.postMessage({
+      type: 'command',
+      command: 'reviewOpenCodeTrust',
+      payload: { directory },
+    });
+  });
+  private readonly _MESSAGE_TIMEOUT = 5000;
   private readonly _MAX_RETRIES = 3;
 
-  /**
-   * See webviewCachedStateRetry.ts — a single postMessage can be dropped
-   * before the webview bridge is ready, leaving the loading screen stuck.
-   */
   private _scheduleCachedStateRetries(targetView: vscode.WebviewView | undefined): void {
     scheduleCachedStateRetries({
       target: targetView ?? this._view,
@@ -87,7 +91,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   constructor(
     private readonly _context: vscode.ExtensionContext,
     private readonly _extensionUri: vscode.Uri,
-    private readonly _openCodeManager?: OpenCodeManager
+    private readonly _openCodeManager?: OpenCodeManager,
+    private readonly _sessionTabs = false,
   ) {
     this._webviewDevServerUrl = resolveWebviewDevServerUrl(this._context);
 
@@ -102,29 +107,33 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   ) {
     this._clearPendingMessages();
     this._view = webviewView;
+    this._trustReview.webviewOpening();
+    const webview = webviewView.webview;
 
     const distUri = vscode.Uri.joinPath(this._extensionUri, 'dist');
 
+    webviewView.webview.html = getCspBootstrapHtml();
     webviewView.webview.options = {
       enableScripts: true,
       localResourceRoots: [this._extensionUri, distUri],
     };
 
     webviewView.webview.html = this._getHtmlForWebview(webviewView.webview);
-    // Send theme payload (including optional Shiki theme JSON) after the webview is set up.
     void this.updateTheme(vscode.window.activeColorTheme.kind);
 
-    // Send cached connection status and API URL (may have been set before webview was resolved)
     this._sendCachedState();
-    // The webview bridge may not be ready yet; keep re-sending so a dropped
-    // `connectionStatus` can never leave the webview stuck on its loading screen.
     this._scheduleCachedStateRetries(webviewView);
 
-    // Send current active editor file state to the new webview
     this._lastActiveEditorFilePayload = null;
     void this._broadcastActiveEditorFile();
 
+    webviewView.onDidChangeVisibility(() => {
+      if (!webviewView.visible) clearSettingsShortcutFocus(webview);
+      if (this._view === webviewView) this.notifyViewerStateChanged();
+    });
+
     webviewView.onDidDispose(() => {
+      clearSettingsShortcutFocus(webview);
       for (const [streamId, stream] of this._sseStreams) {
         if (stream.view !== webviewView) continue;
         stream.controller.abort();
@@ -141,12 +150,37 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
       this._lastActiveEditorFilePayload = null;
       this._clearPendingMessages();
+      this._trustReview.webviewClosed();
       this._view = undefined;
     });
 
     webviewView.webview.onDidReceiveMessage(async (message: (BridgeRequest & { _msgId?: string }) | { type: 'bridge:ack'; _msgId: string }) => {
+      if (handleSettingsShortcutFocus(message, webview, 'chat')) return;
+      if (message.type === 'webview:ready') {
+        clearSettingsShortcutFocus(webview);
+        for (const [streamId, stream] of this._sseStreams) {
+          if (stream.view !== webviewView) continue;
+          stream.controller.abort();
+          this._sseStreams.delete(streamId);
+        }
+        if (this._view === webviewView) {
+          this._clearPendingMessages();
+          this._sendCachedState();
+          this._trustReview.webviewReady();
+        }
+        return;
+      }
+
       if (message.type === 'bridge:ack' && typeof message._msgId === 'string') {
         this._confirmMessage(message._msgId);
+        return;
+      }
+
+      if (message.type === 'inlineComments:sync') {
+        void vscode.commands.executeCommand('openchamber.internal.inlineCommentsSync', {
+          snapshot: message.payload,
+          surfaceId: SIDEBAR_SURFACE_ID,
+        });
         return;
       }
 
@@ -196,16 +230,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   public updateConnectionStatus(status: ConnectionStatus, error?: string) {
-    // Cache the latest state
     this._cachedStatus = status;
     this._cachedError = error;
     
-    // Send to webview if it exists
     this._sendCachedState();
 
-    // When we become connected, keep re-sending at staggered delays so the
-    // webview cannot miss the transition (postMessage is dropped if the
-    // webview bridge is not ready yet).
     if (status === 'connected') {
       this._scheduleCachedStateRetries(this._view);
     }
@@ -213,7 +242,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   public addTextToInput(text: string) {
     if (this._view) {
-      // Reveal the webview panel
       this._view.show(true);
       
       this._view.webview.postMessage({
@@ -246,6 +274,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       type: 'command',
       command: 'addContextSelection',
       payload: selection,
+    });
+  }
+
+  public addLineComment(payload: LineCommentMessage) {
+    if (!this._view) return;
+    this._view.show(!payload.openInComposer);
+    this._view.webview.postMessage({
+      type: 'command',
+      command: 'addLineComment',
+      payload,
+    });
+  }
+
+  public removeLineComment(draftId: string) {
+    if (!this._view) return;
+    this._view.webview.postMessage({
+      type: 'command',
+      command: 'removeLineComment',
+      payload: { draftId },
     });
   }
 
@@ -290,7 +337,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   public createNewSessionWithPrompt(prompt: string) {
     if (this._view) {
-      // Reveal the webview panel
       this._view.show(true);
       
       this._view.webview.postMessage({
@@ -303,7 +349,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   public createNewSession(options?: { directory?: string; workspaceFolders?: WorkspaceFolderCandidate[] }) {
     if (this._view) {
-      // Reveal the webview panel
       this._view.show(true);
 
       this._view.webview.postMessage({
@@ -324,16 +369,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  public showSettings() {
-    if (this._view) {
-      // Reveal the webview panel
-      this._view.show(true);
-      
-      this._view.webview.postMessage({
-        type: 'command',
-        command: 'showSettings'
-      });
-    }
+  public openSession(sessionId: string, messageId?: string) {
+    this._view?.webview.postMessage({
+      type: 'command',
+      command: 'openSession',
+      payload: messageId ? { sessionId, messageId } : { sessionId },
+    });
+  }
+
+  public reviewOpenCodeTrust(directory: string) {
+    this._trustReview.request(directory);
   }
 
   public postMessage(message: unknown): void {
@@ -362,11 +407,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  /**
-   * Ask the webview to run the full OpenCode reload flow (overlay + managed
-   * restart via the bridge + config/data refresh) — the same flow used after an
-   * OpenCode update. Returns false if no webview is resolved to drive it.
-   */
   public reloadOpenCode(): boolean {
     if (!this._view) {
       return false;
@@ -379,19 +419,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     return true;
   }
 
-  public notifyWindowFocusChanged(focused: boolean): void {
+  public notifyViewerStateChanged(): void {
     if (!this._view) {
       return;
     }
 
     this._view.webview.postMessage({
       type: 'command',
-      command: 'windowFocusChanged',
-      payload: { focused },
+      command: 'viewerStateChanged',
+      payload: { windowFocused: vscode.window.state.focused, surfaceVisible: this._view.visible },
     });
   }
 
-  // Message delivery confirmation
   private _confirmMessage(messageId: string) {
     this._pendingMessages.delete(messageId);
 
@@ -402,7 +441,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  // Send message with retry mechanism
   private async _sendMessageWithRetry(response: BridgeResponse, retryCount: number = 0, messageId?: string): Promise<boolean> {
     if (!this._view) {
       return false;
@@ -470,7 +508,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       status: this._cachedStatus,
       error: this._cachedError,
     });
-    this.notifyWindowFocusChanged(vscode.window.state.focused);
+    this.notifyViewerStateChanged();
   }
 
   private _scheduleBroadcast(): void {
@@ -655,7 +693,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || ''
     );
     const workspaceFolders = resolveWorkspaceFolders(vscode.workspace.workspaceFolders ?? []);
-    // Use cached values which are updated by onStatusChange callback
     const initialStatus = this._cachedStatus;
     const cliAvailable = this._openCodeManager?.isCliAvailable() ?? false;
 
@@ -666,6 +703,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       workspaceFolders,
       initialStatus,
       cliAvailable,
+      sessionTabs: this._sessionTabs,
       extensionVersion: String(this._context.extension?.packageJSON?.version || ''),
       devServerUrl: this._webviewDevServerUrl,
     });

@@ -14,7 +14,7 @@ Wenn du einen Dev-Server startest, kann OpenChamber ihn direkt in der App öffne
 Ein Dev-Server öffnet sich außerdem automatisch, wenn:
 
 - du im Terminal bei einer lokalen Adresse auf **Vorschau öffnen** drückst
-- eine [Projektaktion](/project-actions/) mit aktiviertem Auto-Öffnen einen startet
+- eine [Projektaktion](/de/project-actions/) mit aktiviertem Auto-Öffnen einen startet
 - du einem lokalen Link in einer Chat-Nachricht folgst
 
 Du kannst die Adresse jederzeit selbst eintippen. Ein bloßes `localhost:5173` wird als `http://` verstanden, das Schema musst du also nicht mitschreiben.
@@ -23,13 +23,37 @@ Du kannst die Adresse jederzeit selbst eintippen. Ein bloßes `localhost:5173` w
 
 Läuft OpenChamber auf einem anderen Rechner, liegt sein Dev-Server ebenfalls auf *jenem* Rechner — `localhost` auf deinem Laptop führt ganz woandershin. Die Desktop-App erledigt das für dich: Sie öffnet einen lokalen Port, der die Verbindung zum entfernten Dev-Server durchreicht. Die Seite lädt ganz normal, mit funktionierendem Hot Reload und Entwicklerwerkzeugen. Du tippst weiterhin die Adresse, die du erwartest; die Technik dahinter bleibt dir aus dem Weg.
 
-Dafür brauchst du die Desktop-App. In einem Browser-Tab lassen sich nur Dev-Server auf deinem eigenen Rechner öffnen.
+Die OpenChamber-App für iOS und Android macht dasselbe: Öffne den Tab **Browser** in der Arbeitsbereich-Schublade, wähle einen laufenden Dev-Server, und die Seite lädt auf dem Handy mit Hot Reload, auch über eine Relay-Verbindung. Zurück geht zuerst durch den eigenen Verlauf der Seite und kehrt dann zur Liste der Server zurück. Auf dem Handy ist die Seite zum Ansehen da: Auf Elemente zeigen und darauf zeichnen bleibt dem Desktop vorbehalten.
+
+## Vorschau einer Sitzung auf einer verbundenen Maschine
+
+Öffne die Sitzung aus der [Gruppe ihrer Maschine in der Seitenleiste](/de/sidebar/#sitzungen-auf-anderen-rechnern), öffne das Panel **Browser** und wähle den laufenden Dev-Server. Die Desktop-App und die nativen Handy-Apps können die Vorschau über die Verbindung zur Maschine anzeigen.
+
+Ein Browser auf dem Hub-Computer kann die Vorschau öffnen, wenn er über seine lokale Adresse mit dem Hub verbunden ist, etwa `http://localhost:3000`. Um sie in einem Browser auf einem anderen Computer oder Handy zu öffnen, richte auf dem Hub eine Vorschaudomain ein. Die Desktop-App und die nativen Handy-Apps funktionieren ohne Vorschaudomain.
+
+### Eine Vorschaudomain einrichten
+
+1. Wähle eine eigene HTTPS-Domain für Vorschauen. Nimm zum Beispiel `preview.example.net` für einen Hub unter `app.example.com`. Verwende eine eigene registrierte Domain, damit die App und ihr Anmelde-Proxy niemals Cookies mit Vorschauseiten teilen.
+2. Richte Wildcard-DNS für `*.preview.example.net` auf den Reverse Proxy des Hubs. Installiere auf diesem Proxy ein Zertifikat, das für `*.preview.example.net` gilt. Jede Maschine und jeder Port bekommt einen festen Hostnamen, sodass Neu laden den Browserspeicher der Dev-App behält.
+3. Leite den Wildcard-Host an `127.0.0.1:49642` auf dem Hub weiter und behalte dabei den ursprünglichen `Host`, die URL-Pfade und WebSocket-Upgrades bei. Dieser Port nimmt nur Vorschauverkehr an. Leite die Wildcard nicht an die App weiter und nutze den Vorschau-Host nicht für andere Dienste. Halte die Start-URL und ihr Einmal-Ticket aus den Zugriffsprotokollen des Proxys heraus.
+4. Setze unter **Einstellungen → Maschinen → Dieser Computer** die **Vorschaudomain** auf `https://preview.example.net`. Lass die Wildcard weg. Öffne eine Sitzung einer Maschine und wähle ihren Dev-Server unter **Browser**.
+
+Mit einem bereits installierten Wildcard-Zertifikat sieht eine Caddy-Konfiguration auf dem Hub zum Beispiel so aus:
+
+```caddyfile
+*.preview.example.net {
+    tls /etc/caddy/certs/preview.pem /etc/caddy/certs/preview.key
+    reverse_proxy 127.0.0.1:49642
+}
+```
+
+Der Hub öffnet den Loopback-Listener, wenn ein entfernter Browser eine Vorschau anfordert. Jeder Startlink lässt sich einmal innerhalb einer Minute verwenden. Die Vorschau nutzt ein sicheres, partitioniertes Host-only-Cookie; weder dieses Cookie noch eine Zugangsberechtigung der App wird an den Dev-Server der Maschine geschickt. Die Sitzungscookies der Dev-App bleiben auf ihrem Vorschau-Hostnamen und werden vom Browser partitioniert. Leerst du die Einstellung, gehen keine neuen Anfragen mehr an diese Domain.
 
 ## Die Seite annotieren
 
-Wie du auf Elemente zeigst, auf der Seite zeichnest und alles in den Chat schickst, steht unter [Browser-Panel](/desktop-browser/).
+Wie du auf Elemente zeigst, auf der Seite zeichnest und alles in den Chat schickst, steht unter [Browser-Panel](/de/desktop-browser/).
 
 ## Verwandt
 
-- [Projektaktionen](/project-actions/) — einen Server beim Start automatisch öffnen
-- [Browser-Panel](/desktop-browser/) — Seiten annotieren und den Agenten steuern lassen
+- [Projektaktionen](/de/project-actions/) — einen Server beim Start automatisch öffnen
+- [Browser-Panel](/de/desktop-browser/) — Seiten annotieren und den Agenten steuern lassen

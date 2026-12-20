@@ -1,0 +1,35 @@
+---
+title: Conexión con OpenCode
+description: Soluciona que OpenChamber non se conecte ao seu servidor de OpenCode.
+---
+
+# Conexión con OpenCode
+
+Se OpenChamber carga pero indica **OpenCode non responde**, ou o inicio para en **Erro ao iniciar** dicindo que OpenCode non está listo, o servidor co que fala non está accesible. Revisa estes puntos.
+
+## Indica «OpenCode non responde»
+
+- dálle un momento xusto despois de inicialo; **O inicio está tardando máis do esperado…** é normal mentres arranca o servidor
+- preme **Reiniciar OpenCode** e despois **Volver comprobar**
+- comproba se o servidor está vivo con `openchamber status`
+- reinícao con `openchamber restart`
+- mira os detalles do arranque con `openchamber logs`
+
+## Estás a conectarte ao teu propio servidor
+
+Se configuraches OpenChamber para usar un servidor existente, revisa a configuración de [Servidor de OpenCode](/gl/opencode-server/):
+
+- `OPENCODE_HOST` debe incluír o porto, sen ruta; por exemplo `http://localhost:4096`
+- define `OPENCODE_SKIP_START=true` para que OpenChamber non inicie tamén o seu
+- se o enderezo non é válido, OpenChamber ignórao e inicia o seu propio servidor; busca un aviso `[config]` nos rexistros
+
+## Segue fallando
+
+- confirma que Node.js é a versión `24.14` ou posterior
+- reinstala a CLI máis recente
+- abre `http://localhost:3000` directamente antes de probar calquera túnel ou ligazón remota
+
+## Relacionado
+
+- [Servidor de OpenCode](/gl/opencode-server/) — como atopa e xestiona OpenChamber o servidor
+- [Resolución de problemas](/gl/troubleshooting/) — outros problemas habituais

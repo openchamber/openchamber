@@ -9,17 +9,17 @@ Wenn Sie OpenChamber von Ihrem Telefon oder einem anderen Rechner aus nicht erre
 
 ## Prüfen Sie zuerst die Grundlagen
 
-- öffnen Sie zuerst `http://localhost:3000` auf demselben Computer — wenn das fehlschlägt, ist es kein Remote-Problem; sehen Sie unter [OpenCode-Verbindung](/troubleshooting/opencode-connection/) nach
+- öffnen Sie zuerst `http://localhost:3000` auf demselben Computer — wenn das fehlschlägt, ist es kein Remote-Problem; sehen Sie unter [OpenCode-Verbindung](/de/troubleshooting/opencode-connection/) nach
 - bestätigen Sie mit `openchamber status`, dass der Server läuft
 
 ## Gekoppeltes Gerät verbindet sich nicht
 
-- der QR-Code / Pairing-Link ist **nur einmal nutzbar** — wenn er bereits gescannt wurde (oder abgelaufen ist), erstellen Sie über **Gerät hinzufügen** einen neuen
+- der QR-Code / Pairing-Link ist **nur einmal nutzbar** — wenn er bereits gescannt wurde (oder abgelaufen ist), erstellen Sie über **Diesen Computer vom Handy oder einem anderen Computer aus nutzen** einen neuen
 - wenn das Gerät mit **Nur Heimnetzwerk** gekoppelt wurde, kann es sich von außerhalb dieses Netzwerks nicht verbinden — koppeln Sie es erneut mit **Überall**
-- prüfen Sie bei **Überall**-Pairing auf dem Server **Einstellungen → Remote-Instanzen → OpenChamber Relay**: Dort sollte **Verbunden** stehen; wenn nicht, deaktivieren und reaktivieren Sie es
+- ist **Überall** nicht verfügbar, prüfe die Relay-Hinweise unter **Einstellungen → Maschinen → Wer diesen Computer nutzen darf**
 - wenn ein Gerät **widerrufen** wurde, ist sein Token endgültig weg — koppeln Sie es mit einem neuen QR-Code erneut
 
-Wie diese Verbindungen funktionieren, steht unter [Ein Gerät verbinden](/connect-devices/) und [Private Relay](/private-relay/).
+Wie diese Verbindungen funktionieren, steht unter [Ein Gerät verbinden](/de/connect-devices/) und [Private Relay](/de/private-relay/).
 
 ## Tunnel-Link funktioniert nicht
 
@@ -27,11 +27,11 @@ Wie diese Verbindungen funktionieren, steht unter [Ein Gerät verbinden](/connec
 - starten Sie den Tunnel von derselben Instanz und demselben Port neu
 - erzeugen Sie den Connect-Link neu, wenn der vorherige bereits verwendet wurde
 
-Die vollständige Einrichtung steht unter [Tunnel](/tunnels/).
+Die vollständige Einrichtung steht unter [Tunnel](/de/tunnels/).
 
-## Remote-Instanz verbindet sich nicht (Desktop)
+## Ein Rechner verbindet sich nicht
 
-Wenn eine [Remote-Instanz](/remote-instances/) hängen bleibt, nennt OpenChamber den fehlgeschlagenen Schritt:
+Versuche die Verbindung unter **Einstellungen → Maschinen** erneut. Wurde der Zugriff entzogen, kopple den Rechner neu. Bei einer [SSH-Verbindung](/de/ssh-hosts-proxying/) in der Desktop-App nennt OpenChamber den fehlgeschlagenen Schritt:
 
 - **auth** — Ihr SSH- oder UI-Passwort wurde abgelehnt; geben Sie es erneut ein
 - **install / start** — OpenChamber konnte den Server auf dem entfernten Rechner nicht einrichten oder starten; prüfen Sie die Anforderungen dieses Rechners
@@ -39,9 +39,9 @@ Wenn eine [Remote-Instanz](/remote-instances/) hängen bleibt, nennt OpenChamber
 
 ## Hinter Ihrem eigenen Server
 
-Wenn Sie OpenChamber hinter einen Reverse Proxy setzen und es seltsam lädt oder keine Verbindung herstellt, sehen Sie sich [Reverse Proxy](/reverse-proxy/) an.
+Wenn Sie OpenChamber hinter einen Reverse Proxy setzen und es seltsam lädt oder keine Verbindung herstellt, sehen Sie sich [Reverse Proxy](/de/reverse-proxy/) an.
 
 ## Verwandt
 
-- [Ein Gerät verbinden](/connect-devices/) · [Private Relay](/private-relay/) · [Tunnel](/tunnels/) · [Remote-Instanzen](/remote-instances/) · [Reverse Proxy](/reverse-proxy/)
-- [Sicherheit](/security/) — schützen Sie die UI, bevor Sie sie freigeben
+- [Ein Gerät verbinden](/de/connect-devices/) · [Private Relay](/de/private-relay/) · [Tunnel](/de/tunnels/) · [Maschinen](/de/remote-instances/) · [Reverse Proxy](/de/reverse-proxy/)
+- [Sicherheit](/de/security/) — schützen Sie die UI, bevor Sie sie freigeben

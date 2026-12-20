@@ -1,0 +1,372 @@
+{
+  "fields": [
+    {
+      "name": "disjoint fields",
+      "base": {
+        "a": 1,
+        "b": 1
+      },
+      "local": {
+        "value": {
+          "a": 2,
+          "b": 1
+        },
+        "t": 1,
+        "device": "devA_vectors_000000000001"
+      },
+      "remote": {
+        "value": {
+          "a": 1,
+          "b": 3
+        },
+        "t": 2,
+        "device": "devB_vectors_000000000002"
+      },
+      "sets": [],
+      "expected": {
+        "merged": {
+          "a": 2,
+          "b": 3
+        },
+        "contested": []
+      }
+    },
+    {
+      "name": "same field, later wins",
+      "base": {
+        "a": 1
+      },
+      "local": {
+        "value": {
+          "a": 2
+        },
+        "t": 5,
+        "device": "devA_vectors_000000000001"
+      },
+      "remote": {
+        "value": {
+          "a": 3
+        },
+        "t": 4,
+        "device": "devB_vectors_000000000002"
+      },
+      "sets": [],
+      "expected": {
+        "merged": {
+          "a": 2
+        },
+        "contested": [
+          "a"
+        ]
+      }
+    },
+    {
+      "name": "same field, tie on time",
+      "base": {
+        "a": 1
+      },
+      "local": {
+        "value": {
+          "a": 2
+        },
+        "t": 5,
+        "device": "devA_vectors_000000000001"
+      },
+      "remote": {
+        "value": {
+          "a": 3
+        },
+        "t": 5,
+        "device": "devB_vectors_000000000002"
+      },
+      "sets": [],
+      "expected": {
+        "merged": {
+          "a": 3
+        },
+        "contested": [
+          "a"
+        ]
+      }
+    },
+    {
+      "name": "field removed on one side",
+      "base": {
+        "a": 1,
+        "b": 2
+      },
+      "local": {
+        "value": {
+          "a": 1
+        },
+        "t": 1,
+        "device": "devA_vectors_000000000001"
+      },
+      "remote": {
+        "value": {
+          "a": 1,
+          "b": 2,
+          "c": 3
+        },
+        "t": 1,
+        "device": "devB_vectors_000000000002"
+      },
+      "sets": [],
+      "expected": {
+        "merged": {
+          "a": 1,
+          "c": 3
+        },
+        "contested": []
+      }
+    },
+    {
+      "name": "sets merge",
+      "base": {
+        "tags": [
+          "x",
+          "y"
+        ]
+      },
+      "local": {
+        "value": {
+          "tags": [
+            "x",
+            "y",
+            "l"
+          ]
+        },
+        "t": 1,
+        "device": "devA_vectors_000000000001"
+      },
+      "remote": {
+        "value": {
+          "tags": [
+            "y",
+            "r"
+          ]
+        },
+        "t": 1,
+        "device": "devB_vectors_000000000002"
+      },
+      "sets": [
+        "tags"
+      ],
+      "expected": {
+        "merged": {
+          "tags": [
+            "y",
+            "l",
+            "r"
+          ]
+        },
+        "contested": []
+      }
+    },
+    {
+      "name": "no base",
+      "base": null,
+      "local": {
+        "value": {
+          "a": 1,
+          "b": 2
+        },
+        "t": 1,
+        "device": "devA_vectors_000000000001"
+      },
+      "remote": {
+        "value": {
+          "a": 1,
+          "c": 3
+        },
+        "t": 2,
+        "device": "devB_vectors_000000000002"
+      },
+      "sets": [],
+      "expected": {
+        "merged": {
+          "a": 1,
+          "b": 2,
+          "c": 3
+        },
+        "contested": []
+      }
+    }
+  ],
+  "diff3": [
+    {
+      "name": "different paragraphs",
+      "base": "a\nb\nc\nd\ne\n",
+      "local": "A\nb\nc\nd\ne\n",
+      "remote": "a\nb\nc\nd\nE\n",
+      "expected": {
+        "clean": true,
+        "text": "A\nb\nc\nd\nE\n"
+      }
+    },
+    {
+      "name": "same line",
+      "base": "a\nb\nc\n",
+      "local": "a\nL\nc\n",
+      "remote": "a\nR\nc\n",
+      "expected": {
+        "clean": false,
+        "chunks": [
+          {
+            "type": "ok",
+            "lines": [
+              "a\n"
+            ]
+          },
+          {
+            "type": "conflict",
+            "base": [
+              "b\n"
+            ],
+            "local": [
+              "L\n"
+            ],
+            "remote": [
+              "R\n"
+            ]
+          },
+          {
+            "type": "ok",
+            "lines": [
+              "c\n"
+            ]
+          }
+        ],
+        "regions": [
+          {
+            "base": [
+              "b\n"
+            ],
+            "local": [
+              "L\n"
+            ],
+            "remote": [
+              "R\n"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "same change both sides",
+      "base": "a\nb\n",
+      "local": "a\nx\n",
+      "remote": "a\nx\n",
+      "expected": {
+        "clean": true,
+        "text": "a\nx\n"
+      }
+    },
+    {
+      "name": "insert at both ends",
+      "base": "m\n",
+      "local": "top\nm\n",
+      "remote": "m\nbottom\n",
+      "expected": {
+        "clean": true,
+        "text": "top\nm\nbottom\n"
+      }
+    },
+    {
+      "name": "no base",
+      "base": null,
+      "local": "a\n",
+      "remote": "b\n",
+      "expected": {
+        "clean": false,
+        "chunks": [
+          {
+            "type": "conflict",
+            "base": [],
+            "local": [
+              "a\n"
+            ],
+            "remote": [
+              "b\n"
+            ]
+          }
+        ],
+        "regions": [
+          {
+            "base": [],
+            "local": [
+              "a\n"
+            ],
+            "remote": [
+              "b\n"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "no trailing newline",
+      "base": "a\nb",
+      "local": "a\nB",
+      "remote": "z\na\nb",
+      "expected": {
+        "clean": true,
+        "text": "z\na\nB"
+      }
+    },
+    {
+      "name": "adjacent lines",
+      "base": "a\nb\nc\n",
+      "local": "A\nb\nc\n",
+      "remote": "a\nB\nc\n",
+      "expected": {
+        "clean": true,
+        "text": "A\nB\nc\n"
+      }
+    },
+    {
+      "name": "inserts at the same place",
+      "base": "a\nb\n",
+      "local": "a\nL\nb\n",
+      "remote": "a\nR\nb\n",
+      "expected": {
+        "clean": false,
+        "chunks": [
+          {
+            "type": "ok",
+            "lines": [
+              "a\n"
+            ]
+          },
+          {
+            "type": "conflict",
+            "base": [],
+            "local": [
+              "L\n"
+            ],
+            "remote": [
+              "R\n"
+            ]
+          },
+          {
+            "type": "ok",
+            "lines": [
+              "b\n"
+            ]
+          }
+        ],
+        "regions": [
+          {
+            "base": [],
+            "local": [
+              "L\n"
+            ],
+            "remote": [
+              "R\n"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

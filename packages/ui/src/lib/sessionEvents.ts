@@ -1,14 +1,18 @@
-import type { Session } from '@opencode-ai/sdk/v2';
+import type { Session } from '@/lib/opencode/model';
+import { isFinalToolStatus, type Part } from '@/lib/opencode/model';
+import { isExecuteTool, isFileChangeTool, isShellTool } from '@/lib/opencode/tools';
+import { notifyGitStatusInvalidated } from '@/lib/gitStatusInvalidation';
 import type { WorktreeMetadata } from '@/types/worktree';
 
-export type SessionDeleteRequest = {
+type SessionDeleteRequest = {
   sessions: Session[];
   dateLabel?: string;
   mode?: 'session' | 'worktree';
   worktree?: WorktreeMetadata | null;
+  skipDialogIfSafe?: boolean;
 };
 
-export type SessionCreateRequest = {
+type SessionCreateRequest = {
   worktreeMode?: 'main' | 'create' | 'reuse';
   parentID?: string | null;
   projectId?: string | null;
@@ -24,8 +28,20 @@ const deleteListeners = new Set<DeleteListener>();
 const createListeners = new Set<CreateListener>();
 const directoryListeners = new Set<DirectoryListener>();
 const gitRefreshListeners = new Set<GitRefreshListener>();
+const imageListeners = new Set<(sessionId: string) => void>();
+const isGitMutatingTool = (tool: string): boolean =>
+  isFileChangeTool(tool) || isShellTool(tool) || isExecuteTool(tool);
+const TOOL_GIT_REFRESH_WINDOW_MS = 250;
+const pendingToolGitRefreshes = new Map<string, ReturnType<typeof setTimeout>>();
 
 export const sessionEvents = {
+  onImagesChanged(listener: (sessionId: string) => void) {
+    imageListeners.add(listener);
+    return () => { imageListeners.delete(listener); };
+  },
+  imagesChanged(sessionId: string) {
+    imageListeners.forEach((listener) => listener(sessionId));
+  },
   onDeleteRequest(listener: DeleteListener) {
     deleteListeners.add(listener);
     return () => {
@@ -67,6 +83,31 @@ export const sessionEvents = {
     if (!hint.directory.trim()) {
       return;
     }
+    notifyGitStatusInvalidated(hint.directory);
     gitRefreshListeners.forEach((listener) => listener(hint));
+  },
+  requestGitRefreshForToolTransition(directory: string, previousPart: Part | undefined, nextPart: Part) {
+    if (nextPart.type !== 'tool' || !isFinalToolStatus(nextPart.state.status)) {
+      return;
+    }
+    if (previousPart?.type === 'tool' && isFinalToolStatus(previousPart.state.status)) {
+      return;
+    }
+    if (!isGitMutatingTool(nextPart.tool)) {
+      return;
+    }
+    if (pendingToolGitRefreshes.has(directory)) {
+      return;
+    }
+    pendingToolGitRefreshes.set(directory, setTimeout(() => {
+      pendingToolGitRefreshes.delete(directory);
+      sessionEvents.requestGitRefresh({ directory });
+    }, TOOL_GIT_REFRESH_WINDOW_MS));
+  },
+  cancelPendingGitRefreshes() {
+    for (const timer of pendingToolGitRefreshes.values()) {
+      clearTimeout(timer);
+    }
+    pendingToolGitRefreshes.clear();
   },
 };

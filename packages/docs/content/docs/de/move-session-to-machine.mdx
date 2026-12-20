@@ -1,0 +1,14 @@
+---
+title: Eine Sitzung auf einen anderen Rechner verschieben
+description: Eine Sitzung samt ungesicherten Änderungen auf einem anderen Rechner fortsetzen.
+---
+
+# Eine Sitzung auf einen anderen Rechner verschieben
+
+1. Öffne das Menü einer gerade inaktiven Projektsitzung. Wähle **Verschieben nach ›** und unter **Andere Rechner** den [Zielrechner](/de/remote-instances/). Wenn das Projekt fehlt, [richte es dort ein](/de/projects-on-machines/).
+2. Prüfe die Arbeitskopie und die Dateien im Dialog. Wenn der Branch noch nicht auf dem Remote liegt, aktiviere im Dialog **Lade zuerst den Branch zu origin hoch**; die Option nennt den Branch.
+3. Wähle **Verschieben**. OpenChamber öffnet die verschobene Sitzung auf dem Zielrechner, und du arbeitest dort weiter.
+
+Der Gesprächsverlauf und nicht eingecheckte Änderungen an verfolgten Dateien kommen mit. Neue, nicht verfolgte Dateien werden nur über HTTPS, SSH oder [Private Relay](/de/private-relay/) kopiert. Bei einer ungeeigneten Verbindung zeigt der Dialog die Dateien an und blockiert das Verschieben. Dateien und Änderungen bleiben auch auf dem Quellrechner.
+
+Die ursprüngliche Sitzung verschwindet aus **In Arbeit**. Wenn du sie später öffnest, landest du in der Sitzung auf dem Zielrechner; ist dieser Rechner von hier aus nicht erreichbar, erscheint stattdessen der Hinweis **Diese Sitzung wurde verschoben**.

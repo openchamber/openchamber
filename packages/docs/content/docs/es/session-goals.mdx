@@ -18,7 +18,7 @@ Funciona igual en una sesión existente y en un borrador de sesión nueva: arma 
 
 - **Desde una respuesta del agente**: en el diálogo "Start new session from this answer", marca **Ejecutar como objetivo** — la respuesta se entrega como una tarea que la nueva sesión ejecuta hasta completarla (combínalo con **Create worktree** para una ejecución aislada).
 - **Desde un plan**: al implementar un plan guardado en una sesión o worktree nuevos, marca **Ejecutar como objetivo** en el diálogo. El objetivo lleva el contenido del plan, así que el auditor juzga el progreso contra el plan real.
-- **Según un horario**: marca **Ejecutar como objetivo** en una [tarea programada](/scheduled-tasks/) para que las ejecuciones recurrentes persigan su prompt hasta completarlo.
+- **Según un horario**: marca **Ejecutar como objetivo** en una [tarea programada](/es/scheduled-tasks/) para que las ejecuciones recurrentes persigan su prompt hasta completarlo.
 
 ## Escribe un objetivo autocontenido
 
@@ -36,7 +36,7 @@ Cuando el agente se detiene y la sesión queda en silencio un momento, OpenChamb
 1. Pide a un modelo pequeño y barato que audite el último turno contra el objetivo: ¿seguir, hecho o atascado?
 2. Si el veredicto es "seguir", envía un prompt de continuación y el agente retoma el trabajo.
 3. Si el objetivo se ha logrado de forma verificable, el objetivo se completa y recibes una notificación.
-4. Si el agente está realmente atascado (necesita tu intervención), el objetivo se detiene como bloqueado — pero solo después de que el auditor lo diga tres veces seguidas, así que un tropiezo puntual nunca termina el objetivo.
+4. Si el auditor determina que el agente necesita tu intervención, el objetivo se detiene como bloqueado desde ese primer dictamen.
 
 También hay topes de seguridad: un presupuesto de tokens opcional, un límite de continuaciones automáticas y una parada ante errores de turno. Si el contexto de la sesión se compacta a mitad del trabajo, el objetivo simplemente continúa — chocar con la ventana de contexto es prueba de que el trabajo no había terminado.
 
@@ -69,5 +69,5 @@ En **Ajustes → Chat → Objetivo** puedes definir un presupuesto de tokens pre
 
 ## Relacionado
 
-- [Tareas programadas](/scheduled-tasks/) — ejecutar un prompt según un horario; activa allí "Ejecutar como objetivo" para que la ejecución programada persiga su prompt hasta completarlo
-- [Notificaciones](/notifications/) — cómo te enteras de un objetivo terminado
+- [Tareas programadas](/es/scheduled-tasks/) — ejecutar un prompt según un horario; activa allí "Ejecutar como objetivo" para que la ejecución programada persiga su prompt hasta completarlo
+- [Notificaciones](/es/notifications/) — cómo te enteras de un objetivo terminado

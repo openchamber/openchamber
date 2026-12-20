@@ -1,4 +1,8 @@
+import { carriesFileDiffs, isEditTool, isPatchTool, isWriteTool } from '@/lib/opencode/tools';
 import { parsePatchFiles } from '@pierre/diffs';
+
+import { readDiffLines } from './diffLines';
+import { isToolDiffPreviewOversized } from './toolDiffPreview';
 
 export type DiffPatchEntry = {
     id: string;
@@ -12,7 +16,6 @@ const APPLY_PATCH_ENVELOPE_PATTERN = /^\*\*\*\s+(?:Begin Patch|End Patch|Add Fil
 const HUNK_HEADER_PATTERN = /^@@\s+-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/m;
 const GIT_DIFF_FILE_BREAK_PATTERN = /(?=^diff --git\s+)/gm;
 const GIT_DIFF_FILE_BREAK_TEST = /^diff --git\s+/m;
-const UNIFIED_DIFF_FILE_BREAK_PATTERN = /(?=^---\s+\S)/gm;
 const UNIFIED_DIFF_FILE_BREAK_TEST = /^---\s+\S/m;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => {
@@ -80,11 +83,11 @@ const formatHunkRange = (start: string, count: number): string => {
 };
 
 const recountUnifiedHunkHeaders = (patch: string): string => {
-    const lines = patch.split('\n');
-    const result = [...lines];
+    const lines = [...readDiffLines(patch)];
+    const result = lines.map(({ line }) => line);
 
     for (let index = 0; index < lines.length; index += 1) {
-        const header = lines[index] ?? '';
+        const header = lines[index]?.line ?? '';
         const match = header.match(/^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@(.*)$/);
         if (!match) {
             continue;
@@ -93,8 +96,8 @@ const recountUnifiedHunkHeaders = (patch: string): string => {
         let oldCount = 0;
         let newCount = 0;
         for (let bodyIndex = index + 1; bodyIndex < lines.length; bodyIndex += 1) {
-            const line = lines[bodyIndex] ?? '';
-            if (line.startsWith('@@') || line.startsWith('--- ') || line.startsWith('diff --git')) {
+            const { kind, line } = lines[bodyIndex];
+            if (kind === 'hunk' || kind === 'file') {
                 break;
             }
 
@@ -102,12 +105,12 @@ const recountUnifiedHunkHeaders = (patch: string): string => {
                 continue;
             }
 
-            if (line.startsWith('+')) {
+            if (kind === 'added') {
                 newCount += 1;
                 continue;
             }
 
-            if (line.startsWith('-')) {
+            if (kind === 'removed') {
                 oldCount += 1;
                 continue;
             }
@@ -146,24 +149,36 @@ export const getApplyPatchFilePath = (file: unknown): string | null => {
         return null;
     }
 
-    return typeof file.movePath === 'string'
-        ? file.movePath
-        : typeof file.filePath === 'string'
-            ? file.filePath
-            : typeof file.relativePath === 'string'
-                ? file.relativePath
-                : null;
+    return typeof file.file === 'string'
+        ? file.file
+        : typeof file.movePath === 'string'
+            ? file.movePath
+            : typeof file.filePath === 'string'
+                ? file.filePath
+                : typeof file.relativePath === 'string'
+                    ? file.relativePath
+                    : null;
 };
+
+const readInputPath = (input: Record<string, unknown> | undefined): string | null => (
+    typeof input?.path === 'string'
+        ? input.path
+        : typeof input?.filePath === 'string'
+            ? input.filePath
+            : typeof input?.file_path === 'string'
+                ? input.file_path
+                : null
+);
 
 export const getPrimaryToolPath = (
     toolName: string,
     input: Record<string, unknown> | undefined,
     metadata: Record<string, unknown> | undefined,
 ): string | null => {
-    if (toolName === 'apply_patch') {
+    if (isPatchTool(toolName)) {
         const files = Array.isArray(metadata?.files) ? metadata.files : [];
         for (const file of files) {
-            if (isRecord(file) && file.type !== 'delete') {
+            if (isRecord(file) && file.type !== 'delete' && file.status !== 'deleted') {
                 const filePath = getApplyPatchFilePath(file);
                 if (filePath) {
                     return filePath;
@@ -173,59 +188,21 @@ export const getPrimaryToolPath = (
         return null;
     }
 
-    if (toolName === 'edit' || toolName === 'multiedit') {
-        const fileDiff = isRecord(metadata?.filediff) ? metadata.filediff : undefined;
-        if (fileDiff && typeof fileDiff.file === 'string') {
-            return fileDiff.file;
-        }
-        return typeof input?.filePath === 'string'
-            ? input.filePath
-            : typeof input?.file_path === 'string'
-                ? input.file_path
-                : typeof input?.path === 'string'
-                    ? input.path
-                    : null;
+    if (isEditTool(toolName)) {
+        const files = Array.isArray(metadata?.files) ? metadata.files : [];
+        const first = files.find((file) => isRecord(file));
+        const fromMetadata = first ? getApplyPatchFilePath(first) : null;
+        return fromMetadata ?? readInputPath(input);
     }
 
-    if (toolName === 'write') {
-        return typeof input?.filePath === 'string'
-            ? input.filePath
-            : typeof input?.file_path === 'string'
-                ? input.file_path
-                : typeof input?.path === 'string'
-                    ? input.path
-                    : null;
+    if (isWriteTool(toolName)) {
+        return readInputPath(input);
     }
 
     return null;
 };
 
-export const getMutatedToolPaths = (
-    toolName: string,
-    input: Record<string, unknown> | undefined,
-    metadata: Record<string, unknown> | undefined,
-): string[] => {
-    if (toolName === 'apply_patch') {
-        const files = Array.isArray(metadata?.files) ? metadata.files : [];
-        const paths = new Set<string>();
-        for (const file of files) {
-            if (!isRecord(file)) continue;
-            const filePath = getApplyPatchFilePath(file);
-            if (filePath) paths.add(filePath);
-            if (file.type === 'move' && typeof file.filePath === 'string') {
-                paths.add(file.filePath);
-            }
-        }
-        return [...paths];
-    }
-
-    const primaryPath = getPrimaryToolPath(toolName, input, metadata);
-    return primaryPath ? [primaryPath] : [];
-};
-
-const supportsDiffMetadata = (toolName: string): boolean => (
-    toolName === 'edit' || toolName === 'multiedit' || toolName === 'apply_patch'
-);
+const supportsDiffMetadata = (toolName: string): boolean => carriesFileDiffs(toolName);
 
 const getMetadataFileForPath = (
     metadata: Record<string, unknown>,
@@ -239,7 +216,10 @@ const getMetadataFileForPath = (
 
     return files.find((file): file is Record<string, unknown> => (
         isRecord(file)
-        && (file.relativePath === preferredPath || file.filePath === preferredPath || file.movePath === preferredPath)
+        && (file.file === preferredPath
+            || file.relativePath === preferredPath
+            || file.filePath === preferredPath
+            || file.movePath === preferredPath)
     ));
 };
 
@@ -261,7 +241,6 @@ export const getPrimaryDiffFromMetadata = (
     return getPatchText(metadata.patch) ?? getPatchText(metadata.diff);
 };
 
-/** Top-level patch a tool card falls back to when metadata carries no per-file entries. */
 export const getToolFallbackDiff = (metadata: Record<string, unknown> | undefined): string | undefined => {
     const fileDiff = isRecord(metadata?.filediff) ? metadata.filediff : undefined;
     return getPatchText(metadata?.patch)
@@ -277,8 +256,7 @@ export const extractFirstChangedLineFromDiff = (diffText: string): number | unde
 
     let currentNewLine: number | undefined;
     let firstHunkStart: number | undefined;
-    for (const rawLine of diffText.split('\n')) {
-        const line = rawLine.replace(/\r$/, '');
+    for (const { kind, line } of readDiffLines(diffText)) {
         const hunkMatch = line.match(/^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/);
         if (hunkMatch) {
             const parsed = Number.parseInt(hunkMatch[1] ?? '', 10);
@@ -292,10 +270,7 @@ export const extractFirstChangedLineFromDiff = (diffText: string): number | unde
         if (currentNewLine === undefined) {
             continue;
         }
-        if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ')) {
-            continue;
-        }
-        if (line.startsWith('+')) {
+        if (kind === 'added') {
             return currentNewLine;
         }
         if (line.startsWith(' ')) {
@@ -339,12 +314,6 @@ export const getFirstChangedLineFromMetadata = (
     return firstPatch ? extractFirstChangedLineFromDiff(firstPatch) : undefined;
 };
 
-/**
- * Quick-open target for a tool card: the primary mutated file plus the diff
- * entry the expanded card renders for it. Both the collapsed header icon and
- * the expanded "open file" button resolve their line from the same entry
- * patch, so they always land on the same line.
- */
 export const resolveToolQuickOpenTarget = (
     toolName: string,
     input: Record<string, unknown> | undefined,
@@ -415,7 +384,7 @@ export const getRenderablePatchInfo = (patch: string): { patch: string; title?: 
     }
 
     try {
-        const parsedPatches = parsePatchFiles(normalized, undefined, true);
+        const parsedPatches = parsePatchFiles(normalized, { throwOnError: true });
         if (parsedPatches.length !== 1) {
             return null;
         }
@@ -435,6 +404,15 @@ export const getRenderablePatchInfo = (patch: string): { patch: string; title?: 
     }
 };
 
+const splitUnifiedDiffFiles = (patch: string): string[] => {
+    const files: string[][] = [[]];
+    for (const { kind, line } of readDiffLines(patch)) {
+        if (kind === 'file' && line.startsWith('---')) files.push([]);
+        files.at(-1)?.push(line);
+    }
+    return files.map((lines) => lines.join('\n'));
+};
+
 const getPatchChunks = (patch: string): string[] => {
     const isGitDiff = GIT_DIFF_FILE_BREAK_TEST.test(patch);
     const hasUnifiedDiff = UNIFIED_DIFF_FILE_BREAK_TEST.test(patch);
@@ -442,8 +420,7 @@ const getPatchChunks = (patch: string): string[] => {
         return [];
     }
 
-    return patch
-        .split(isGitDiff ? GIT_DIFF_FILE_BREAK_PATTERN : UNIFIED_DIFF_FILE_BREAK_PATTERN)
+    return (isGitDiff ? patch.split(GIT_DIFF_FILE_BREAK_PATTERN) : splitUnifiedDiffFiles(patch))
         .map((chunk) => chunk.trim())
         .filter((chunk) => chunk.length > 0);
 };
@@ -454,6 +431,15 @@ const getPatchEntriesFromText = (
     idPrefix: string,
     resolveTitle: (path: string) => string,
 ): DiffPatchEntry[] => {
+    if (isToolDiffPreviewOversized(patch)) {
+        return [{
+            id: `${idPrefix}-0`,
+            title: resolveTitle(fallbackTitle),
+            patch,
+            renderMode: 'text',
+        }];
+    }
+
     const normalized = normalizeLooseUnifiedPatch(patch);
     if (!normalized) {
         return [];

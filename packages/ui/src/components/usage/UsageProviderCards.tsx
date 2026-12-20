@@ -1,7 +1,10 @@
 import React from 'react';
-import { ProviderLogo } from '@/components/ui/ProviderLogo';
-import { formatQuotaResetLabel, formatQuotaValueLabel } from '@/lib/quota';
+import { QuotaProviderLogo } from '@/components/usage/QuotaProviderLogo';
+import { formatQuotaResetLabel, formatQuotaResetRelative, formatQuotaWindowValueLabel } from '@/lib/quota';
+import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useQuotaStore } from '@/stores/useQuotaStore';
+import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import type { TimeFormatPreference } from '@/stores/useUIStore';
 import type { UsageWindow } from '@/types';
 import type { UsageProviderGroup } from './usageGroups';
@@ -15,7 +18,7 @@ const getWindowValueClass = (window: UsageWindow): string => {
 };
 
 /**
- * One elevated card per provider, each holding a run of quota windows.
+ * One lightly tinted card per provider, each holding a run of quota windows.
  *
  * Built for narrow columns: labels truncate, values stay pinned right, and
  * nothing relies on horizontal room the container may not have. Shared by the
@@ -26,12 +29,16 @@ export const UsageProviderCards: React.FC<{
   displayMode: 'usage' | 'remaining';
   timeFormatPreference: TimeFormatPreference;
   className?: string;
-}> = ({ groups, displayMode, timeFormatPreference, className }) => (
+}> = ({ groups, displayMode, timeFormatPreference, className }) => {
+  const { t } = useI18n();
+  const resetDisplay = useQuotaStore((state) => state.resetDisplay);
+  const now = useMinuteTickerNow(resetDisplay === 'relative');
+  return (
   <div className={cn('space-y-1.5', className)}>
     {groups.map((group) => (
-      <div key={group.providerId} className="min-w-0 rounded-xl bg-[var(--surface-muted)] p-2.5">
+      <div key={group.providerId} className="min-w-0 rounded-xl bg-foreground/[0.03] p-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <ProviderLogo providerId={group.providerId} className="size-4 shrink-0" />
+          <QuotaProviderLogo providerId={group.providerId} className="size-4 shrink-0" />
           <span className="min-w-0 flex-1 truncate typography-ui-label font-medium text-foreground">
             {group.providerName}
           </span>
@@ -39,6 +46,14 @@ export const UsageProviderCards: React.FC<{
             <span className="shrink-0 typography-micro capitalize text-muted-foreground">
               {group.planLabel}
             </span>
+          ) : null}
+          {group.accountLabel ? (
+            <span className="min-w-0 truncate typography-micro text-muted-foreground" title={group.accountLabel}>
+              {group.accountLabel}
+            </span>
+          ) : null}
+          {group.staleSince !== null ? (
+            <span className="shrink-0 typography-micro text-[var(--status-warning)]">{t('chat.workStatus.usageAccounts.stale')}</span>
           ) : null}
           {group.status && group.rows.length === 0 ? (
             <span className="shrink-0 truncate typography-micro text-muted-foreground">{group.status}</span>
@@ -51,12 +66,14 @@ export const UsageProviderCards: React.FC<{
               const displayPercent = displayMode === 'remaining'
                 ? row.window.remainingPercent
                 : row.window.usedPercent;
-              const metricLabel = formatQuotaValueLabel(row.window.valueLabel, displayPercent);
-              const resetLabel = formatQuotaResetLabel(
-                row.window.resetAt,
-                row.window.resetAfterFormatted ?? row.window.resetAtFormatted,
-                timeFormatPreference,
-              );
+              const metricLabel = formatQuotaWindowValueLabel(row.window, displayPercent, t, displayMode);
+              const resetLabel = (resetDisplay === 'relative' ? formatQuotaResetRelative(row.window.resetAt, { now }) : null)
+                ?? formatQuotaResetLabel(
+                  row.window.resetAt,
+                  row.window.resetAfterFormatted ?? row.window.resetAtFormatted,
+                  timeFormatPreference,
+                  group.providerId,
+                );
               return (
                 <div key={row.key} className="flex min-w-0 items-baseline justify-between gap-3">
                   <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
@@ -64,7 +81,7 @@ export const UsageProviderCards: React.FC<{
                       {row.subtitle ? `${row.subtitle} · ${row.label}` : row.label}
                     </span>
                     {resetLabel ? (
-                      <span className="min-w-0 truncate typography-micro text-muted-foreground/70">
+                      <span className="min-w-0 truncate typography-micro text-muted-foreground">
                         {resetLabel}
                       </span>
                     ) : null}
@@ -83,10 +100,16 @@ export const UsageProviderCards: React.FC<{
           </div>
         ) : null}
 
+        {group.staleSince !== null ? (
+          <div className="mt-1.5 typography-micro text-muted-foreground">
+            {t('chat.workStatus.usageAccounts.sampledAt', { time: new Date(group.staleSince).toLocaleString(getCurrentIntlLocale()) })}
+          </div>
+        ) : null}
         {group.status && group.rows.length > 0 ? (
           <div className="mt-1.5 typography-micro text-muted-foreground">{group.status}</div>
         ) : null}
       </div>
     ))}
   </div>
-);
+  );
+};

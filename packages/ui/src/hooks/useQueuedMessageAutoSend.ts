@@ -1,15 +1,24 @@
 import React from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { getMessageQueueKey, parseMessageQueueKey, useMessageQueueStore, type MessageQueueTarget, type QueuedMessage } from '@/stores/messageQueueStore';
+import { claimQueuedDelivery, registerQueuedDeliveries } from '@/stores/messageQueuePanels';
+import { isDefiniteTransportFailure } from '@/lib/relay/transport-error';
+import { getErrorStatus } from '@/sync/send-failure-classification';
+import type { MessageIds, SlashRoute } from '@/sync/send-message-options';
+import { resolveSlashRoute } from '@/sync/slash-route';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useContextStore } from '@/stores/contextStore';
-import { useAutoReviewStore } from '@/stores/useAutoReviewStore';
-import { parseAgentMentions } from '@/lib/messages/agentMentions';
+import { queuedContextToParts } from '@/components/chat/composer/submit/buildOutgoingMessage';
 import { getDirectoryState } from '@/sync/sync-refs';
 import { useDirectorySync } from '@/sync/sync-context';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { createInputHistorySubmission } from '@/stores/useInputHistoryStore';
+import { buildSkillMentionInstruction } from '@/lib/skillMentionInstruction';
+import * as sessionActions from '@/sync/session-actions';
+import { isCompactionAdmitted } from '@/lib/opencode/queued-compaction';
 
 type SessionStatusType = 'idle' | 'busy' | 'retry';
 
@@ -61,12 +70,6 @@ export const createQueuedAutoSendRetryScheduler = (
   };
 };
 
-/**
- * When the abort window is still open, returns the time it expires so the
- * caller can wake the queue then. Returns `null` once sending is allowed
- * again — a queued item must not wait for an unrelated state change to be
- * retried after the window closes.
- */
 const getAbortHoldUntil = (sessionId: string): number | null => {
   const abortRecord = useSessionUIStore.getState().sessionAbortFlags.get(sessionId);
   if (!abortRecord) {
@@ -82,30 +85,68 @@ export const buildQueuedAutoSendPayload = (queue: QueuedMessage[]) => {
     return null;
   }
 
-  const agents = useConfigStore.getState().getVisibleAgents();
-  const { sanitizedText, mention } = parseAgentMentions(queued.content, agents);
-
   return {
     queuedMessageId: queued.id,
-    primaryText: sanitizedText,
+    historySubmissions: [createInputHistorySubmission(queued.content, queued.attachments ?? [])],
+    primaryText: queued.text,
     primaryAttachments: queued.attachments ?? [],
-    agentMentionName: mention?.name,
+    agentMentionName: queued.agentMention,
+    skillNames: queued.skills ?? [],
+    additionalParts: queuedContextToParts(queued.context ?? []),
     sendConfig: queued.sendConfig,
+    goal: queued.goal ?? null,
+    action: queued.action,
+    actionId: queued.actionId,
+    actionSelection: queued.actionSelection,
   };
 };
 
 type QueuedAutoSendPayload = NonNullable<ReturnType<typeof buildQueuedAutoSendPayload>>;
+
+export const runQueuedAutoSendAction = (
+  target: MessageQueueTarget,
+  payload: QueuedAutoSendPayload,
+  requestLeaving: () => Promise<void>,
+  compact: typeof sessionActions.compactSession = sessionActions.compactSession,
+) => {
+  if (payload.action !== 'compact') return null;
+  if (target.runtimeKey !== getRuntimeKey()) throw new Error('Queued compaction belongs to another runtime');
+  if (payload.actionSelection === 'captured' && !(payload.sendConfig?.providerID && payload.sendConfig.modelID)) {
+    throw new Error('Queued compaction lost its captured model selection');
+  }
+  const selection = payload.sendConfig?.providerID && payload.sendConfig.modelID ? {
+    providerID: payload.sendConfig.providerID,
+    modelID: payload.sendConfig.modelID,
+    variant: payload.sendConfig.variant,
+  } : null;
+  if (!payload.actionId) throw new Error('Queued compaction has no stable inbox id');
+  return compact(target.sessionId, selection, target.directory, {
+    id: payload.actionId, mode: 'queue', selection: payload.actionSelection, requestLeaving,
+  });
+};
+
+const heldCompactionWasAdmitted = async (target: MessageQueueTarget, { action, actionId }: QueuedAutoSendPayload): Promise<boolean> => {
+  if (action !== 'compact' || !actionId || target.runtimeKey !== getRuntimeKey()) return false;
+  return isCompactionAdmitted(target.sessionId, actionId, target.directory).catch((error) => {
+    console.warn('[queue] could not check a queued compaction:', error);
+    return false;
+  });
+};
+
 type ResolvedQueuedSendConfig = {
   providerID: string;
   modelID: string;
   agent?: string;
   variant?: string;
+  keepSessionModel?: boolean;
+  keepSessionAgent?: boolean;
 };
 
 export const sendQueuedAutoSendPayload = (
   target: MessageQueueTarget,
   payload: QueuedAutoSendPayload,
   resolved: ResolvedQueuedSendConfig,
+  claimed?: { ids: MessageIds; route: SlashRoute; requestLeaving: () => Promise<void> },
 ) => {
   return useSessionUIStore.getState().sendMessage(
     payload.primaryText,
@@ -114,10 +155,18 @@ export const sendQueuedAutoSendPayload = (
     resolved.agent,
     payload.primaryAttachments,
     payload.agentMentionName,
-    undefined,
+    payload.additionalParts.length > 0 ? payload.additionalParts : undefined,
     resolved.variant,
     'normal',
-    { target },
+    {
+      target,
+      historySubmissions: payload.historySubmissions,
+      queuedGoal: payload.goal,
+      ...(claimed && { messageIds: claimed.ids, slashRoute: claimed.route, progress: { requestLeaving: claimed.requestLeaving } }),
+      ...(resolved.keepSessionModel && { keepSessionModel: true }),
+      ...(resolved.keepSessionAgent && { keepSessionAgent: true }),
+      ...(payload.skillNames.length > 0 && { skills: { names: payload.skillNames, instructionFor: buildSkillMentionInstruction } }),
+    },
   );
 };
 
@@ -148,11 +197,16 @@ const resolveSessionSendConfig = (sessionId: string) => {
     ?? config.currentModelId
     ?? selection.lastUsedProvider?.modelID;
 
-  const variant =
+  const savedVariant =
     selectedAgent && providerID && modelID
-      ? (selection.getAgentModelVariantForSession(sessionId, selectedAgent, providerID, modelID)
-        ?? context.getAgentModelVariantForSession(sessionId, selectedAgent, providerID, modelID))
+      ? (() => {
+        const live = selection.getAgentModelVariantForSession(sessionId, selectedAgent, providerID, modelID);
+        return live !== undefined
+          ? live
+          : context.getAgentModelVariantForSession(sessionId, selectedAgent, providerID, modelID);
+      })()
       : undefined;
+  const variant = savedVariant ?? undefined;
 
   return {
     providerID,
@@ -172,19 +226,6 @@ export const shouldDispatchQueuedAutoSend = (
     && currentStatusType === 'idle';
 };
 
-/**
- * Resolve the live status the queue gate should honor for a session.
- *
- * The server's `/session/status` map only lists busy/retry sessions — idle
- * sessions are absent — so a missing entry means "idle per the snapshot", not
- * "no information". A missed busy event therefore leaves no entry while a turn
- * is still streaming. The trailing in-flight assistant message is the live
- * evidence of that running turn: treat it as busy so the queue never dispatches
- * into it (mirrors `useSessionActivity`'s fallback). The entry becomes idle the
- * moment the message completes or an idle status event lands. This reads the
- * directory child store directly so both the effect-loop gate and the
- * dispatch-time re-check agree.
- */
 export const resolveQueuedSessionStatusType = (
   sessionId: string,
   directory: string,
@@ -210,18 +251,28 @@ export const resolveQueuedSessionStatusType = (
 export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?: boolean }) {
   const enabled = typeof enabledOrOptions === 'boolean' ? enabledOrOptions : (enabledOrOptions?.enabled ?? true);
   const queuedMessages = useMessageQueueStore((state) => state.queuedMessages);
-  const autoReviewRuns = useAutoReviewStore((state) => state.runsByOriginalSessionID);
   const sessionStatusRecord = useDirectorySync((state) => state.session_status);
-  // Message completion clears the in-flight fallback in
-  // resolveQueuedSessionStatusType; subscribe so the queue drains the moment
-  // the trailing assistant message completes even if status events were missed.
-  const sessionMessages = useDirectorySync((state) => state.message);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
+  const queuedSessionIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const key of Object.keys(queuedMessages)) {
+      const target = parseMessageQueueKey(key);
+      if (target && target.runtimeKey === getRuntimeKey() && target.directory === currentDirectory) ids.add(target.sessionId);
+    }
+    return [...ids].sort();
+  }, [currentDirectory, queuedMessages]);
+  const trailingMessageSignature = useDirectorySync(useShallow((state) => queuedSessionIds.map((sessionId) => {
+    const messages = state.message[sessionId];
+    const last = messages?.[messages.length - 1];
+    if (!last) return '';
+    const completed = last.role !== 'assistant' || last.time.completed !== undefined;
+    return `${last.id}:${completed}`;
+  })));
 
   const inFlightSessionsRef = React.useRef<Set<string>>(new Set());
+  const registeredIdsRef = React.useRef<Set<string>>(new Set());
   const sendFailuresRef = React.useRef<Map<string, QueuedAutoSendFailure>>(new Map());
   const previousStatusRef = React.useRef<Map<string, SessionStatusType>>(new Map());
-  const autoReviewBlockedSessionsRef = React.useRef<Set<string>>(new Set());
   const [retryTick, setRetryTick] = React.useState(0);
   const retryScheduler = React.useMemo(
     () => createQueuedAutoSendRetryScheduler(() => setRetryTick((value) => value + 1)),
@@ -238,19 +289,16 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
     const dispatchSessionQueue = async (target: MessageQueueTarget, queueSnapshot: QueuedMessage[]) => {
       const { sessionId } = target;
       const targetKey = getMessageQueueKey(target);
+      const inFlightKey = `${target.runtimeKey}\n${sessionId}`;
       if (queueSnapshot.length === 0) {
         return;
       }
-      if (inFlightSessionsRef.current.has(targetKey)) {
+      if (inFlightSessionsRef.current.has(inFlightKey)) {
         return;
       }
       const abortHoldUntil = getAbortHoldUntil(sessionId);
       if (abortHoldUntil !== null) {
         retryScheduler.schedule(abortHoldUntil);
-        return;
-      }
-      if (useAutoReviewStore.getState().isRunningForSession(sessionId)) {
-        autoReviewBlockedSessionsRef.current.add(sessionId);
         return;
       }
 
@@ -259,65 +307,130 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
         return;
       }
 
-      // Read the queue back at dispatch time and skip anything already being
-      // delivered, rather than trusting the render-time snapshot.
-      const payload = buildQueuedAutoSendPayload(useMessageQueueStore.getState().getSendableQueue(target));
-      if (!payload) {
+      const sendable = useMessageQueueStore.getState().getSendableQueue(target);
+      if (sendable.length === 0) {
         return;
       }
-
       const failure = sendFailuresRef.current.get(targetKey);
-      if (failure && failure.messageId !== payload.queuedMessageId) {
-        sendFailuresRef.current.delete(targetKey);
-      } else if (failure && isQueuedAutoSendBackedOff(failure, payload.queuedMessageId, Date.now())) {
-        retryScheduler.schedule(failure.nextAttemptAt);
-        return;
-      }
+      if (failure && !sendable.some(({ id }) => id === failure.messageId)) sendFailuresRef.current.delete(targetKey);
 
-      // Use send config captured at queue time; fall back to current config
-      const captured = payload.sendConfig;
-      const resolved = captured?.providerID && captured?.modelID
-        ? captured
-        : resolveSessionSendConfig(sessionId);
-      if (!resolved.providerID || !resolved.modelID) {
-        // Legacy queues may predate captured send configuration. Config
-        // hydration is asynchronous, so retry instead of stranding the item
-        // until an unrelated status or directory update happens.
-        retryScheduler.schedule(Date.now() + AUTO_SEND_RETRY_BASE_DELAY_MS);
-        return;
-      }
-
-      inFlightSessionsRef.current.add(targetKey);
-      // The ref only guards this hook. Publish the dispatch to the store so the
-      // composer cannot merge the same item into a parallel send while this one
-      // is still awaiting the server.
-      useMessageQueueStore.getState().markSending(target, payload.queuedMessageId);
-
+      inFlightSessionsRef.current.add(inFlightKey);
+      let sendingId: string | null = null;
       try {
-        await sendQueuedAutoSendPayload(target, payload, {
-          providerID: resolved.providerID,
-          modelID: resolved.modelID,
-          agent: resolved.agent,
-          variant: resolved.variant,
-        });
-        useMessageQueueStore.getState().removeFromQueue(target, payload.queuedMessageId);
-        sendFailuresRef.current.delete(targetKey);
+        for (const queued of sendable) {
+          const payload = buildQueuedAutoSendPayload([queued]);
+          if (!payload) return;
+
+          if (failure && isQueuedAutoSendBackedOff(failure, payload.queuedMessageId, Date.now())) {
+            retryScheduler.schedule(failure.nextAttemptAt);
+            return;
+          }
+
+          const captured = payload.sendConfig;
+          const resolved = captured?.providerID && captured?.modelID
+            ? captured
+            : resolveSessionSendConfig(sessionId);
+          if (payload.action !== 'compact' && (!resolved.providerID || !resolved.modelID)) {
+            retryScheduler.schedule(Date.now() + AUTO_SEND_RETRY_BASE_DELAY_MS);
+            return;
+          }
+
+          const claim = await claimQueuedDelivery(payload.queuedMessageId, {
+            resolveRoute: () => resolveSlashRoute(payload.primaryText, target.directory),
+            isIdle: () => resolveQueuedSessionStatusType(sessionId, target.directory) === 'idle',
+          });
+          const held = useMessageQueueStore.getState();
+          const location = held.locateQueuedMessage(target, payload.queuedMessageId);
+          if (claim.kind === 'delivered') {
+            held.removeFromQueue(location, payload.queuedMessageId);
+            continue;
+          }
+          if (claim.kind === 'held') {
+            if (await heldCompactionWasAdmitted(target, payload)) held.removeFromQueue(held.locateQueuedMessage(target, payload.queuedMessageId), payload.queuedMessageId);
+            continue;
+          }
+          if (claim.kind === 'attempting') {
+            retryScheduler.schedule(Date.now() + AUTO_SEND_RETRY_BASE_DELAY_MS);
+            return;
+          }
+          if (claim.kind === 'busy') return;
+          if (!held.getQueueForTarget(location).some((message) => message.id === payload.queuedMessageId)) {
+            await claim.settle('failed');
+            continue;
+          }
+
+          sendingId = payload.queuedMessageId;
+          held.markSending(target, payload.queuedMessageId);
+          let requestLeft = false;
+          const requestLeaving = async () => {
+            await claim.dispatched();
+            requestLeft = true;
+          };
+          try {
+            if (payload.action === 'compact') {
+              await runQueuedAutoSendAction(target, payload, requestLeaving);
+            } else {
+              if (!resolved.providerID || !resolved.modelID) throw new Error('Queued message has no model selection');
+              await sendQueuedAutoSendPayload(target, payload, {
+                providerID: resolved.providerID,
+                modelID: resolved.modelID,
+                agent: resolved.agent,
+                variant: resolved.variant,
+                keepSessionModel: resolved !== captured || captured?.keepSessionModel === true,
+                keepSessionAgent: resolved !== captured || captured?.keepSessionAgent === true,
+              }, {
+                ...claim,
+                requestLeaving,
+              });
+            }
+          } catch (error) {
+            const status = getErrorStatus(error);
+            const refused = (error instanceof Error && isDefiniteTransportFailure(error))
+              || (status !== null && status >= 400 && status < 500 && status !== 408 && status !== 409);
+            const uncertain = requestLeft && !refused;
+            await claim.settle(uncertain ? 'uncertain' : 'failed').catch(console.warn);
+            console.warn('[queue] queued auto-send failed:', error);
+            if (uncertain) {
+              sendFailuresRef.current.delete(targetKey);
+              retryScheduler.schedule(Date.now() + AUTO_SEND_RETRY_BASE_DELAY_MS);
+              return;
+            }
+            const priorFailures = failure?.messageId === payload.queuedMessageId ? failure.failures : 0;
+            const failures = priorFailures + 1;
+            const nextAttemptAt = Date.now() + getQueuedAutoSendRetryDelayMs(failures);
+            sendFailuresRef.current.set(targetKey, {
+              messageId: payload.queuedMessageId,
+              failures,
+              nextAttemptAt,
+            });
+            retryScheduler.schedule(nextAttemptAt);
+            return;
+          }
+          await claim.settle('delivered').catch(console.warn);
+          const queue = useMessageQueueStore.getState();
+          queue.removeFromQueue(queue.locateQueuedMessage(target, payload.queuedMessageId), payload.queuedMessageId);
+          sendFailuresRef.current.delete(targetKey);
+          return;
+        }
       } catch (error) {
-        console.warn('[queue] queued auto-send failed:', error);
-        const priorFailures = failure?.messageId === payload.queuedMessageId ? failure.failures : 0;
-        const failures = priorFailures + 1;
-        const nextAttemptAt = Date.now() + getQueuedAutoSendRetryDelayMs(failures);
-        sendFailuresRef.current.set(targetKey, {
-          messageId: payload.queuedMessageId,
-          failures,
-          nextAttemptAt,
-        });
-        retryScheduler.schedule(nextAttemptAt);
+        console.warn('[queue] queued auto-send could not claim a message:', error);
+        retryScheduler.schedule(Date.now() + AUTO_SEND_RETRY_BASE_DELAY_MS);
       } finally {
-        inFlightSessionsRef.current.delete(targetKey);
-        useMessageQueueStore.getState().clearSending(target, payload.queuedMessageId);
+        inFlightSessionsRef.current.delete(inFlightKey);
+        if (sendingId) {
+          const queue = useMessageQueueStore.getState();
+          queue.clearSending(queue.locateQueuedMessage(target, sendingId), sendingId);
+        }
       }
     };
+
+    const unregistered = Object.values(queuedMessages).flat().map(({ id }) => id).filter((id) => !registeredIdsRef.current.has(id));
+    if (unregistered.length > 0) {
+      for (const id of unregistered) registeredIdsRef.current.add(id);
+      void registerQueuedDeliveries(unregistered).catch(() => {
+        for (const id of unregistered) registeredIdsRef.current.delete(id);
+      });
+    }
 
     const statusRecord = sessionStatusRecord ?? {};
     const nextStatusMap = new Map(previousStatusRef.current);
@@ -334,18 +447,7 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
       const { sessionId } = target;
       const currentStatusType = resolveQueuedSessionStatusType(sessionId, target.directory);
       const previousStatusType = previousStatusRef.current.get(sessionId);
-      const wasAutoReviewBlocked = autoReviewBlockedSessionsRef.current.has(sessionId);
-      const isAutoReviewRunning = useAutoReviewStore.getState().isRunningForSession(sessionId);
-      if (isAutoReviewRunning) {
-        autoReviewBlockedSessionsRef.current.add(sessionId);
-      } else if (wasAutoReviewBlocked) {
-        autoReviewBlockedSessionsRef.current.delete(sessionId);
-      }
-
-      if (queue.length > 0 && (
-        shouldDispatchQueuedAutoSend(previousStatusType, currentStatusType, queue.length > 0)
-        || (wasAutoReviewBlocked && !isAutoReviewRunning && currentStatusType === 'idle')
-      )) {
+      if (queue.length > 0 && shouldDispatchQueuedAutoSend(previousStatusType, currentStatusType, queue.length > 0)) {
         void dispatchSessionQueue(target, queue);
       }
 
@@ -353,5 +455,5 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
     });
 
     previousStatusRef.current = nextStatusMap;
-  }, [enabled, queuedMessages, sessionStatusRecord, sessionMessages, autoReviewRuns, currentDirectory, retryTick, retryScheduler]);
+  }, [enabled, queuedMessages, sessionStatusRecord, trailingMessageSignature, currentDirectory, retryTick, retryScheduler]);
 }

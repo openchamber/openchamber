@@ -68,6 +68,18 @@ describe('buildDigest', () => {
     expect(aliased.some((id) => id.includes('bun.lock'))).toBe(false);
   });
 
+  // Its name shows in git's quotes, so the check reads git's text for the file.
+  it('keeps a generated file whose name is not UTF-8 out of what the model sees', () => {
+    const patch = String.raw`diff --git "a/app\200.min.js" "b/app\200.min.js"
+--- "a/app\200.min.js"
++++ "b/app\200.min.js"
+@@ -1,1 +1,2 @@
++const a = 1;
+`;
+
+    expect(buildDigest([{ scope: 'working', patch }]).generatedFileCount).toBe(1);
+  });
+
   it('reports zero reviewable hunks when only generated files changed', () => {
     const built = buildDigest([{ scope: 'working', patch: fileDiff('bun.lock', '+  "version": "2",') }]);
 

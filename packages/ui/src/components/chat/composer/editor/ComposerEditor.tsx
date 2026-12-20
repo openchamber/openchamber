@@ -1,58 +1,48 @@
-/**
- * The composer's text editor.
- *
- * This replaces the transparent-textarea-over-mirror-div arrangement the
- * composer used before. That arrangement could only paint styles which do not
- * change glyph advance width — colour, background, underline — because any
- * metric change made the mirror drift out from under the caret. Bold, italic
- * and any width-affecting affordance were therefore impossible, and the
- * overlay had to be disabled outright on mobile, where wrapped text drifted
- * anyway.
- *
- * CodeMirror owns the text and the caret together, so there is no second layer
- * to keep aligned. The document remains a plain string — `getValue()` is
- * exactly what gets sent — so nothing downstream has to serialize a rich
- * document model back into a prompt.
- *
- * The component is a controlled primitive: it renders `value`, reports edits,
- * and exposes an imperative handle for the caret-level operations the composer
- * performs (insert a mention, restore a draft, replace a token). Every policy
- * decision — what a key means, which picker opens, when to send — stays with
- * the caller.
- */
 
 import React from 'react';
-import { history, historyKeymap, standardKeymap } from '@codemirror/commands';
-import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
+import { history, historyKeymap, insertNewline, standardKeymap } from '@codemirror/commands';
+import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, type ChangeDesc, type ChangeSet, type Extension } from '@codemirror/state';
 import {
     EditorView,
     drawSelection,
     keymap,
-    placeholder as placeholderExtension,
     type KeyBinding,
 } from '@codemirror/view';
 
+import { createPortal } from 'react-dom';
+import { PopupOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
 import { cn } from '@/lib/utils';
 import type { ComposerLanguageContext } from '../language/tokenize';
-import type { ComposerAutoCorrect } from './autocorrect';
+import { defaultEditorAutoCorrect, type ComposerAutoCorrect } from './autocorrect';
 import { composerLanguage, setLanguageContext } from './composerLanguage';
+import { composerBidi } from './bidi';
 import { replaceWithCaret } from './documentEdits';
 import type { ComposerEditorViewStore } from './viewStore';
-import { composerEditorTheme, composerSelectionExtension } from './theme';
+import { ComposerEditorView } from './ComposerEditorView';
+import { composerEditorTheme, composerSelectionExtension, isCodeMirrorIOSNavigator } from './theme';
 import { handleComposerHostMouseDown } from './hostMouseDown';
+import { scriptAwareWordGestures } from './wordBoundaries';
+import { getComposerHeightLimit, getPinnedComposerHeightLimit, isComposerContentCapped } from './heightLimit';
+import { imeNewlineCleanup } from './imeNewline';
+import { restoreDeferredEnterModifiers } from '../keyboardPolicy';
+import { timerCaretBlink } from '@/lib/codemirror/caretBlink';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 export interface ComposerSelection {
     start: number;
     end: number;
 }
 
+export type PendingInput = 'none' | 'read' | 'gone';
+
 export interface ComposerChange {
     value: string;
+    settledValue: string;
     selection: ComposerSelection;
-    /** True when the edit came from a paste rather than typing. */
+    changes: ChangeDesc;
     fromPaste: boolean;
-    /** The text this edit inserted, empty for deletions. */
     insertedText: string;
+    fromValueProp: boolean;
 }
 
 export interface ComposerEditorHandle {
@@ -60,30 +50,27 @@ export interface ComposerEditorHandle {
     blur(): void;
     isFocused(): boolean;
     getValue(): string;
+    getSettledValue(): string;
+    waitForPendingInput(): Promise<PendingInput>;
     getSelection(): ComposerSelection;
     setSelection(start: number, end?: number): void;
     selectAll(): void;
-    /** Replace the current selection, leaving the caret after the insertion. */
-    insertText(text: string): void;
-    /** Replace a range; selection defaults to a caret after the inserted text. */
+    insertText(text: string, options?: { paste?: boolean }): void;
     replaceRange(from: number, to: number, text: string, selectionStart?: number, selectionEnd?: number): void;
-    /** Viewport coordinates of the caret, for positioning popups. */
     caretCoords(position?: number): { top: number; bottom: number; left: number } | null;
-    /** The scrollable element, for measuring and scroll compensation. */
     getScrollDOM(): HTMLElement | null;
+    setHeightBound(height: number | null): void;
+    revealCaret(): void;
 }
 
 export interface ComposerEditorProps {
     value: string;
+    valueRevision?: number;
+    historyRevision?: number;
     onChange: (change: ComposerChange) => void;
-    /** Caret or selection moved without the document changing. */
     onSelectionChange?: (selection: ComposerSelection) => void;
-    /**
-     * Key press before CodeMirror handles it. Return true to consume the
-     * event — this is where the composer routes autocomplete navigation,
-     * message history and send.
-     */
     onKeyDown?: (event: KeyboardEvent) => boolean;
+    onKeyUp?: (event: KeyboardEvent) => void;
     onFocus?: () => void;
     onBlur?: () => void;
     onPaste?: (event: ClipboardEvent) => void;
@@ -91,42 +78,23 @@ export interface ComposerEditorProps {
     placeholder?: string;
     editable?: boolean;
     spellCheck?: boolean;
-    /**
-     * The content element's autocorrect keyword. See `autocorrect.ts` for the
-     * case-sensitive CodeMirror workaround.
-     */
+    returnKeySends?: boolean;
     autoCorrect?: ComposerAutoCorrect;
     autoCapitalize?: 'none' | 'sentences';
-    /** Fill the available height instead of growing with the content. */
+    preserveDeferredEnterShift?: boolean;
     fillContainer?: boolean;
-    /** Lines of text shown before the editor starts scrolling. */
     maxLines?: number;
-    /**
-     * Selector of the ancestor the composer must never outgrow. The cap is
-     * measured — the ancestor's height minus the chrome around the editor,
-     * both read from the DOM — and the smaller of it and `maxLines` wins.
-     */
     boundSelector?: string;
-    /** Breathing room kept between the grown composer and the bound's edge. */
     boundGapPx?: number;
     className?: string;
     contentClassName?: string;
-    /**
-     * Keeps the underlying view alive across unmounts. Supply one from a parent
-     * that outlives the swap; without it the view is built and destroyed with
-     * the component, which is correct but expensive on an interaction path.
-     */
+    dataChatInput?: string;
+    scriptAwareWords?: boolean;
     viewStore?: ComposerEditorViewStore;
     'aria-label'?: string;
     'data-testid'?: string;
 }
 
-
-/**
- * The text inserted by a transaction, used to tell a typed `@` from a pasted
- * one. CodeMirror reports the change set directly, so this needs none of the
- * prefix/suffix diffing a textarea's `onChange` required.
- */
 function insertedTextOf(transaction: { changes: { iterChanges: (fn: (fromA: number, toA: number, fromB: number, toB: number, inserted: { toString(): string }) => void) => void } }): string {
     let inserted = '';
     transaction.changes.iterChanges((_fromA, _toA, _fromB, _toB, text) => {
@@ -135,34 +103,140 @@ function insertedTextOf(transaction: { changes: { iterChanges: (fn: (fromA: numb
     return inserted;
 }
 
-/**
- * True for keydown events CodeMirror re-dispatches after deferring the real
- * one (iOS Enter/Backspace/Delete, Chrome Android Enter): `dispatchKey`
- * stamps the replacement event with a `synthetic` expando. These events are
- * built from the key name alone, so they carry no modifier keys.
- */
+// external: https://code.haverbeke.berlin/codemirror/view/src/tag/6.43.15/src/input.ts Deferred synthetic key events carry no modifiers.
 function isDeferredSyntheticEvent(event: KeyboardEvent): boolean {
     return Boolean((event as unknown as { synthetic?: boolean }).synthetic);
 }
 
-/**
- * Compartments are configuration keys, not per-view state, so one set can serve
- * every editor. They live at module scope because a kept-alive view outlives
- * the component that created it: per-instance compartments would be unknown to
- * the reused view's configuration, and reconfiguring it would throw.
- */
+const historyCompartment = new Compartment();
 const editableCompartment = new Compartment();
 const placeholderCompartment = new Compartment();
+const enterKeyHintCompartment = new Compartment();
 
-export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEditorProps>(
+const enterKeyHintExtension = (send: boolean): Extension => {
+    if (!send) return [];
+    const nav = globalThis.navigator;
+    return [
+        EditorView.contentAttributes.of({ enterkeyhint: 'send' }),
+        nav && isCodeMirrorIOSNavigator(nav.userAgent, nav.vendor, nav.maxTouchPoints)
+            ? imeNewlineCleanup() : [],
+    ];
+};
+
+const composerEmptyClass = EditorView.contentAttributes.of((view) =>
+    view.state.doc.length === 0 ? { class: 'cm-composer-empty' } : null);
+
+function placeholderContentAttributes(text: string) {
+    return EditorView.contentAttributes.of({
+        'aria-placeholder': text,
+        style: `--composer-placeholder: ${JSON.stringify(text)}`,
+    });
+}
+
+const valuePropWrite = Annotation.define<true>();
+type HeldValueWrite = { merge: ChangeSet } | { draft: string };
+const holdValueWrite = StateEffect.define<HeldValueWrite>();
+const heldValueWrite = StateField.define<HeldValueWrite | null>({
+    create: () => null,
+    update: (held, transaction) => {
+        for (const effect of transaction.effects) {
+            if (effect.is(holdValueWrite)) return effect.value;
+        }
+        if (!held || transaction.annotation(valuePropWrite)) return null;
+        return 'merge' in held && transaction.docChanged ? { merge: held.merge.map(transaction.changes) } : held;
+    },
+});
+const settledValueOf = (state: EditorState): string => {
+    const held = state.field(heldValueWrite);
+    if (!held) return state.doc.toString();
+    return 'merge' in held ? held.merge.apply(state.doc).toString() : held.draft;
+};
+const writeHeldValue = (view: EditorView) => {
+    const held = view.state.field(heldValueWrite);
+    if (!held || view.compositionStarted) return;
+    if ('merge' in held) {
+        view.dispatch({ changes: held.merge, annotations: valuePropWrite.of(true) });
+        return;
+    }
+    view.dispatch({ ...replaceWithCaret(view.state, 0, view.state.doc.length, held.draft), annotations: valuePropWrite.of(true) });
+    emptyUndoHistory(view);
+};
+// external: https://code.haverbeke.berlin/codemirror/view/src/tag/6.44.2/src/editorview.ts A transaction that changes the document drops the DOM change a composition left unread; an empty one reads it first.
+const scheduleHeldValueWrite = (view: EditorView) => view.requestMeasure({
+    key: heldValueWrite,
+    read: () => null,
+    write: () => queueMicrotask(() => {
+        if (!view.state.field(heldValueWrite) || view.compositionStarted) return;
+        view.dispatch({});
+        queueMicrotask(() => writeHeldValue(view));
+    }),
+});
+const unreadInput = new WeakSet<EditorView>();
+type InputWait = { resolve: (input: PendingInput) => void; cancel: () => void };
+const inputWaits = new WeakMap<EditorView, Set<InputWait>>();
+// external: https://code.haverbeke.berlin/codemirror/view/src/tag/6.44.2/src/domobserver.ts CodeMirror reads a DOM change it holds back (an Android key, Android Chrome's composition end, WebKit's composition deletion) in a frame callback it adds when the change or its event arrives (Chrome for Android announces Backspace only in beforeinput), so the wait's frame callback goes after the last of them.
+const settleInputWait = (view: EditorView, wait: InputWait) => {
+    wait.cancel = onNextFrame(() => {
+        inputWaits.get(view)?.delete(wait);
+        unreadInput.delete(view);
+        wait.resolve('read');
+    });
+};
+const markUnreadInput = (view: EditorView) => {
+    unreadInput.add(view);
+    queueMicrotask(() => {
+        for (const wait of inputWaits.get(view) ?? []) {
+            wait.cancel();
+            settleInputWait(view, wait);
+        }
+    });
+};
+const releaseInputWaits = (view: EditorView) => {
+    for (const wait of inputWaits.get(view) ?? []) {
+        wait.cancel();
+        wait.resolve('gone');
+    }
+    inputWaits.delete(view);
+};
+const valueWritesAfterComposition: Extension = [
+    heldValueWrite,
+    EditorView.domEventObservers({
+        beforeinput: (_event, view) => markUnreadInput(view),
+        input: (_event, view) => markUnreadInput(view),
+        compositionend: (_event, view) => {
+            markUnreadInput(view);
+            scheduleHeldValueWrite(view);
+        },
+    }),
+    EditorView.updateListener.of((update) => {
+        unreadInput.delete(update.view);
+        if (!update.view.compositionStarted && update.state.field(heldValueWrite)) scheduleHeldValueWrite(update.view);
+    }),
+];
+
+function changesToValue(state: EditorState, value: string): ChangeSet {
+    const current = state.doc.toString();
+    let from = 0;
+    while (from < current.length && from < value.length && current[from] === value[from]) from += 1;
+    let end = 0;
+    while (end < current.length - from && end < value.length - from
+        && current[current.length - 1 - end] === value[value.length - 1 - end]) end += 1;
+    return state.changes({ from, to: current.length - end, insert: value.slice(from, value.length - end) });
+}
+const defaultAutoCorrect = defaultEditorAutoCorrect();
+
+export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, ComposerEditorProps>(
     function ComposerEditor(props, ref) {
         const {
             value,
+            valueRevision,
+            historyRevision,
             languageContext,
             placeholder,
             editable = true,
             spellCheck = false,
-            autoCorrect = 'off',
+            returnKeySends = false,
+            autoCorrect = defaultAutoCorrect,
             autoCapitalize = 'none',
             fillContainer = false,
             maxLines = 8,
@@ -173,93 +247,91 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
         } = props;
 
         const hostRef = React.useRef<HTMLDivElement | null>(null);
+        const [mountedView, setMountedView] = React.useState<EditorView | null>(null);
         const viewRef = React.useRef<EditorView | null>(null);
+        const heightBoundRef = React.useRef<number | null>(null);
+        const applyHeightLimitRef = React.useRef<(() => void) | null>(null);
+        const revealPendingRef = React.useRef(false);
 
-        // The real keydown's shift state for the LAST Enter that reached the
-        // editor. CodeMirror defers Enter on iOS (and Chrome Android) and
-        // re-dispatches it as a synthetic keydown built from the key name
-        // alone, dropping every modifier (see `trackRealEnterShift` and the
-        // `interceptKeys` handler below); this ref is what lets the deferred
-        // event still tell Shift+Enter from Enter.
-        const lastRealEnterShiftRef = React.useRef(false);
+        const lastRealEnterModsRef = React.useRef({ shiftKey: false, ctrlKey: false, metaKey: false, altKey: false });
+        const deferredEnterModsTimeoutRef = React.useRef<number | null>(null);
+        const clearDeferredEnterModifiers = () => {
+            lastRealEnterModsRef.current = { shiftKey: false, ctrlKey: false, metaKey: false, altKey: false };
+            if (deferredEnterModsTimeoutRef.current !== null) {
+                window.clearTimeout(deferredEnterModsTimeoutRef.current);
+                deferredEnterModsTimeoutRef.current = null;
+            }
+        };
 
-        // Callbacks reach the CodeMirror extensions through a ref: the view is
-        // built once and must not be torn down when a handler identity changes,
-        // which would drop focus mid-typing. When a view store is supplied the
-        // ref lives there, so a kept-alive view keeps calling into whichever
-        // component instance is currently mounted rather than a dead one.
         const localHandlersRef = React.useRef(props);
         const store = props.viewStore ?? null;
         if (store && !store.handlers) store.handlers = { current: props };
         const handlersRef = store?.handlers ?? localHandlersRef;
         handlersRef.current = props;
 
-        // A layout effect, not a passive one: the mobile composer expands with
-        // `flushSync` and focuses the editor on the next line, still inside the
-        // tap's call stack, because that is the only way a mobile browser
-        // raises the keyboard. flushSync commits layout effects but makes no
-        // promise about passive ones, so creating the view there would leave
-        // nothing to focus — the keyboard would rise later, from some other
-        // path, and the composer would appear to transform only once it moved.
         React.useLayoutEffect(() => {
             const host = hostRef.current;
             if (!host) return;
 
-            // A kept view is re-attached rather than rebuilt. Its extensions
-            // already read through the shared handlers ref, so it needs nothing
-            // from this instance beyond a parent to live in; the effects below
-            // re-apply editable, placeholder, value and language context.
             const keptView = store?.view;
             if (keptView) {
                 host.appendChild(keptView.dom);
-                // Measurements taken while detached are meaningless; the view
-                // re-reads its geometry now that it is back in the document.
                 keptView.requestMeasure();
                 viewRef.current = keptView;
+                setMountedView(keptView);
                 return () => {
+                    releaseInputWaits(keptView);
                     keptView.dom.remove();
                     viewRef.current = null;
+                    setMountedView(null);
                 };
             }
 
             const interceptKeys: KeyBinding[] = [{
                 any: (_view, event) => {
-                    // A deferred Enter lost its modifiers in the re-dispatch;
-                    // give the caller's policy (Enter vs Shift+Enter) back the
-                    // shift state it saw on the real keydown.
-                    if (event.key === 'Enter' && isDeferredSyntheticEvent(event) && lastRealEnterShiftRef.current) {
-                        Object.defineProperty(event, 'shiftKey', { value: true });
+                    if (event.key === 'Enter' && isDeferredSyntheticEvent(event)) {
+                        const preserveShift = handlersRef.current.preserveDeferredEnterShift !== false;
+                        restoreDeferredEnterModifiers(event, lastRealEnterModsRef.current, preserveShift);
+                        clearDeferredEnterModifiers();
                     }
                     return handlersRef.current.onKeyDown?.(event) ?? false;
                 },
             }];
 
-            const view = new EditorView({
+            const view = new ComposerEditorView({
                 state: EditorState.create({
                     doc: handlersRef.current.value,
                     extensions: [
-                        history(),
-                        // `drawSelection()` must stay on every platform.
-                        // `composerSelectionExtension()` changes only who
-                        // paints the selection; removing `drawSelection()`
-                        // makes CodeMirror enforce cursor association on the
-                        // native selection, which iOS answers with severe lag.
+                        historyCompartment.of(history()),
                         drawSelection(),
+                        timerCaretBlink(),
                         composerSelectionExtension(),
                         EditorView.lineWrapping,
-                        // Highest precedence: the composer's own keys must win
-                        // over CodeMirror's defaults (Enter sends, ArrowUp
-                        // walks history, Escape closes a picker).
                         Prec.highest(keymap.of(interceptKeys)),
-                        keymap.of([...standardKeymap, ...historyKeymap]),
+                        handlersRef.current.scriptAwareWords ? scriptAwareWordGestures : [],
+                        keymap.of([
+                            { key: 'Alt-Enter', run: insertNewline },
+                            // external: https://code.haverbeke.berlin/codemirror/view/src/tag/6.43.15/src/input.ts Native page movement can scroll hidden-overflow ancestors when a boundary command yields.
+                            ...standardKeymap.map((binding) =>
+                                binding.key === 'PageUp' || binding.key === 'PageDown'
+                                    ? { ...binding, preventDefault: true }
+                                    : binding),
+                            ...historyKeymap,
+                        ]),
                         composerLanguage(handlersRef.current.languageContext),
+                        composerBidi,
                         editableCompartment.of(
                             EditorView.editable.of(handlersRef.current.editable ?? true),
                         ),
+                        composerEmptyClass,
+                        enterKeyHintCompartment.of(
+                            enterKeyHintExtension(handlersRef.current.returnKeySends === true),
+                        ),
                         placeholderCompartment.of(
-                            placeholderExtension(handlersRef.current.placeholder ?? ''),
+                            placeholderContentAttributes(handlersRef.current.placeholder ?? ''),
                         ),
                         composerEditorTheme,
+                        valueWritesAfterComposition,
                         EditorView.updateListener.of((update) => {
                             const handlers = handlersRef.current;
                             const selection = readSelection(update.state);
@@ -274,9 +346,14 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
                                 }
                                 handlers.onChange({
                                     value: update.state.doc.toString(),
+                                    settledValue: settledValueOf(update.state),
                                     selection,
+                                    changes: update.changes,
                                     fromPaste,
                                     insertedText,
+                                    fromValueProp: update.transactions.every(
+                                        (transaction) => !transaction.docChanged || transaction.annotation(valuePropWrite) === true,
+                                    ),
                                 });
                                 return;
                             }
@@ -286,13 +363,14 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
                             }
                         }),
                         EditorView.domEventHandlers({
+                            keyup: (event) => { handlersRef.current.onKeyUp?.(event); return false; },
                             focus: () => { handlersRef.current.onFocus?.(); return false; },
                             blur: () => { handlersRef.current.onBlur?.(); return false; },
                             paste: (event) => { handlersRef.current.onPaste?.(event); return false; },
                         }),
                         EditorView.contentAttributes.of({
                             spellcheck: String(handlersRef.current.spellCheck ?? false),
-                            autocorrect: handlersRef.current.autoCorrect ?? 'off',
+                            autocorrect: handlersRef.current.autoCorrect ?? defaultAutoCorrect,
                             autocapitalize: handlersRef.current.autoCapitalize ?? 'none',
                             ...(handlersRef.current['aria-label']
                                 ? { 'aria-label': handlersRef.current['aria-label'] }
@@ -304,78 +382,70 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
             });
 
             viewRef.current = view;
+            setMountedView(view);
             if (store) store.view = view;
 
-            // CodeMirror defers Enter on iOS (and Chrome Android): the real
-            // keydown is captured without running the keymaps, the browser's
-            // native newline goes through, and the keymaps then run against a
-            // synthetic keydown `dispatchKey` builds from the key name alone —
-            // which has NO modifiers. Recording the real shift state here (a
-            // plain listener, registered after CodeMirror's own, so it runs
-            // after the deferral decision but before the deferred dispatch)
-            // lets the deferred Enter be re-presented with Shift+Enter intact
-            // instead of arriving as a plain Enter that "sends" where Enter
-            // sends. Without it, Shift+Enter on iOS/Android submits the
-            // message instead of inserting a newline. The listener lives on
-            // the kept-alive view's contentDOM, so it stays across mounts and
-            // keeps feeding the same ref the `interceptKeys` closure reads.
-            const trackRealEnterShift = (event: KeyboardEvent) => {
+            const trackRealEnterMods = (event: KeyboardEvent) => {
                 if (event.key !== 'Enter' || isDeferredSyntheticEvent(event)) return;
-                lastRealEnterShiftRef.current = event.shiftKey;
+                clearDeferredEnterModifiers();
+                lastRealEnterModsRef.current = {
+                    shiftKey: event.shiftKey,
+                    ctrlKey: event.ctrlKey,
+                    metaKey: event.metaKey,
+                    altKey: event.altKey,
+                };
+                deferredEnterModsTimeoutRef.current = window.setTimeout(clearDeferredEnterModifiers, 500);
             };
-            view.contentDOM.addEventListener('keydown', trackRealEnterShift);
+            view.contentDOM.addEventListener('keydown', trackRealEnterMods);
 
             return () => {
+                clearDeferredEnterModifiers();
+                releaseInputWaits(view);
                 viewRef.current = null;
-                // A stored view is detached, not destroyed: the store owns its
-                // lifetime now, and whoever owns the store ends it.
+                setMountedView(null);
                 if (store) {
                     view.dom.remove();
                     return;
                 }
                 view.destroy();
             };
-            // Created once: every changing input is applied through a
-            // dispatch below rather than by rebuilding the view.
-            // eslint-disable-next-line react-hooks/exhaustive-deps
+            // oxlint-disable-next-line react-hooks/exhaustive-deps
         }, []);
 
-        // Controlled value: only write back when the prop and the document
-        // genuinely differ, otherwise every keystroke would round-trip and
-        // reset the caret.
+        const localHistoryEmptiedForRevision = React.useRef(historyRevision);
+        if (store && !store.historyEmptiedForRevision) store.historyEmptiedForRevision = { current: historyRevision };
+        const historyEmptiedForRevision = store?.historyEmptiedForRevision ?? localHistoryEmptiedForRevision;
+        const writtenValueRevision = React.useRef(valueRevision);
         React.useEffect(() => {
             const view = viewRef.current;
             if (!view) return;
+            const setByApp = writtenValueRevision.current !== valueRevision;
+            writtenValueRevision.current = valueRevision;
+            const otherDraft = historyEmptiedForRevision.current !== historyRevision;
+            historyEmptiedForRevision.current = historyRevision;
+            const held = view.state.field(heldValueWrite);
+            const heldDraft = held !== null && 'draft' in held;
+            if (view.compositionStarted) {
+                if (otherDraft || (setByApp && heldDraft)) view.dispatch({ effects: holdValueWrite.of({ draft: value }) });
+                else if (setByApp) view.dispatch({ effects: holdValueWrite.of({ merge: changesToValue(view.state, value) }) });
+                return;
+            }
+            if (held && !setByApp && !otherDraft) return;
             const current = view.state.doc.toString();
-            if (current === value) return;
-            // Skip every controlled writeback while the browser is composing.
-            // A stale value echo can differ from CodeMirror's newer document,
-            // and replacing it would interrupt the IME session and move the caret.
-            if (view.compositionStarted) return;
-            // An external rewrite (draft restore, history navigation,
-            // "add to chat", dictation insert) lands the caret at the END,
-            // matching what a plain textarea did when its value was replaced.
-            // Every rewrite that reaches here appends or replaces wholesale;
-            // keeping the old caret instead left it stranded before the
-            // inserted text, and the next insertion or keystroke landed inside
-            // the previous one.
-            view.dispatch(replaceWithCaret(view.state, 0, current.length, value));
-            // A large insert can push the caret below the fold, and a
-            // transaction-time `scrollIntoView` cannot reach it: wrapped-line
-            // heights are still estimates during the update, and the
-            // grow-with-content effect applies the scroller's max-height cap
-            // through a ResizeObserver a frame later — at scroll time the
-            // overflow does not exist yet, so the scroller stays at the top.
-            // The caret is at the end here, so once the layout has settled
-            // (two frames: one for the cap, one after it) pin the scroller to
-            // the bottom.
-            requestAnimationFrame(() => {
-                requestAnimationFrame(() => {
-                    if (viewRef.current !== view) return;
-                    view.scrollDOM.scrollTop = view.scrollDOM.scrollHeight;
+            if (current !== value) {
+                view.dispatch({
+                    ...replaceWithCaret(view.state, 0, current.length, value),
+                    annotations: valuePropWrite.of(true),
                 });
-            });
-        }, [value]);
+                requestAnimationFrame(() => {
+                    requestAnimationFrame(() => {
+                        if (viewRef.current !== view) return;
+                        view.scrollDOM.scrollTop = view.scrollDOM.scrollHeight;
+                    });
+                });
+            }
+            if (otherDraft || heldDraft) emptyUndoHistory(view);
+        }, [value, valueRevision, historyRevision, historyEmptiedForRevision]);
 
         React.useEffect(() => {
             viewRef.current?.dispatch({ effects: setLanguageContext.of(languageContext) });
@@ -389,32 +459,30 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
 
         React.useEffect(() => {
             viewRef.current?.dispatch({
-                effects: placeholderCompartment.reconfigure(placeholderExtension(placeholder ?? '')),
+                effects: placeholderCompartment.reconfigure(
+                    placeholderContentAttributes(placeholder ?? ''),
+                ),
             });
         }, [placeholder]);
 
-        // Grow with the content up to `maxLines`, then scroll. The limit is
-        // measured from the rendered line height rather than assumed, so it
-        // tracks the composer's responsive typography.
+        React.useEffect(() => {
+            viewRef.current?.dispatch({
+                effects: enterKeyHintCompartment.reconfigure(enterKeyHintExtension(returnKeySends === true)),
+            });
+        }, [returnKeySends]);
+
         React.useEffect(() => {
             const view = viewRef.current;
             const host = hostRef.current;
             if (!view || !host) return;
 
-            // Filling the container means there is no line limit — and the
-            // limit from the collapsed composer has to be released, or the
-            // expanded editor keeps scrolling inside an invisible eight-line
-            // window while the rest of the surface sits empty.
             if (fillContainer) {
                 view.scrollDOM.style.maxHeight = '';
+                view.scrollDOM.style.overflowY = '';
                 return;
             }
 
             const boundEl = boundSelector ? host.closest(boundSelector) : null;
-            // The bound's direct child our editor lives in: its height minus
-            // the scroller's is exactly the chrome around the editor — form
-            // paddings, model row, footer, attachment chips — measured live,
-            // so the cap needs no estimate of what surrounds the editor.
             let branch: HTMLElement | null = null;
             if (boundEl) {
                 branch = host;
@@ -428,27 +496,44 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
                     getComputedStyle(view.contentDOM).lineHeight || '',
                 );
                 if (!Number.isFinite(lineHeight) || lineHeight <= 0) return;
-                let cap = lineHeight * maxLines;
-                if (boundEl && branch) {
-                    const chrome = branch.offsetHeight - view.scrollDOM.offsetHeight;
-                    const available = boundEl.clientHeight - chrome - boundGapPx;
-                    if (available > 0) cap = Math.min(cap, available);
-                }
+                const heightBound = heightBoundRef.current;
+                const cap = heightBound !== null
+                    ? getPinnedComposerHeightLimit(lineHeight * maxLines, heightBound, lineHeight)
+                    : getComposerHeightLimit({
+                        maxLinesHeight: lineHeight * maxLines,
+                        boundHeight: boundEl?.clientHeight,
+                        surroundingHeight: branch
+                            ? branch.offsetHeight - view.scrollDOM.offsetHeight
+                            : undefined,
+                        boundGapPx,
+                    });
                 const next = `${cap}px`;
-                // The scroller growing re-fires the observer with an unchanged
-                // result; writing only on change keeps that loop silent.
                 if (view.scrollDOM.style.maxHeight !== next) {
                     view.scrollDOM.style.maxHeight = next;
+                }
+                const overflowY = isComposerContentCapped(
+                    view.contentDOM.getBoundingClientRect().height,
+                    cap,
+                    lineHeight,
+                ) ? 'auto' : 'hidden';
+                if (view.scrollDOM.style.overflowY !== overflowY) {
+                    view.scrollDOM.style.overflowY = overflowY;
                 }
             };
 
             applyLimit();
-            if (typeof ResizeObserver === 'undefined') return;
+            applyHeightLimitRef.current = applyLimit;
+            const stopApplying = () => { applyHeightLimitRef.current = null; };
+            if (typeof ResizeObserver === 'undefined') return stopApplying;
             const observer = new ResizeObserver(applyLimit);
             observer.observe(host);
+            observer.observe(view.contentDOM);
             if (branch) observer.observe(branch);
             if (boundEl) observer.observe(boundEl);
-            return () => observer.disconnect();
+            return () => {
+                stopApplying();
+                observer.disconnect();
+            };
         }, [boundGapPx, boundSelector, fillContainer, maxLines]);
 
         React.useEffect(() => {
@@ -460,13 +545,6 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
             content.setAttribute('autocapitalize', autoCapitalize);
         }, [autoCapitalize, autoCorrect, spellCheck]);
 
-        /**
-         * The composer box is bigger than its text: it carries padding, and in
-         * focus mode it fills the surface. Clicking that empty space has always
-         * put the caret in the text — with a textarea the element itself filled
-         * the box, so the browser did it. CodeMirror's content element does not
-         * extend into the padding, so the click has to be forwarded.
-         */
         const handleHostMouseDown = React.useCallback((event: React.MouseEvent) => {
             handleComposerHostMouseDown(viewRef.current, event);
         }, []);
@@ -475,8 +553,6 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
             focus(options) {
                 const view = viewRef.current;
                 if (!view) return;
-                // preventScroll matters on mobile, where the browser's own
-                // scroll-into-view fights the keyboard choreography.
                 view.contentDOM.focus({ preventScroll: options?.preventScroll });
             },
             blur() {
@@ -487,6 +563,19 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
             },
             getValue() {
                 return viewRef.current?.state.doc.toString() ?? '';
+            },
+            getSettledValue() {
+                return viewRef.current ? settledValueOf(viewRef.current.state) : '';
+            },
+            waitForPendingInput() {
+                const view = viewRef.current;
+                if (!view || !unreadInput.has(view)) return Promise.resolve('none');
+                return new Promise<PendingInput>((resolve) => {
+                    const wait: InputWait = { resolve, cancel: () => {} };
+                    const waits = inputWaits.get(view) ?? new Set<InputWait>();
+                    inputWaits.set(view, waits.add(wait));
+                    settleInputWait(view, wait);
+                });
             },
             getSelection() {
                 const view = viewRef.current;
@@ -508,13 +597,13 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
                 if (!view) return;
                 view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
             },
-            insertText(text) {
+            insertText(text, options) {
                 const view = viewRef.current;
                 if (!view || !text) return;
                 const { from, to } = view.state.selection.main;
                 view.dispatch({
                     ...replaceWithCaret(view.state, from, to, text),
-                    userEvent: 'input.type',
+                    userEvent: options?.paste ? 'input.paste' : 'input.type',
                 });
             },
             replaceRange(from, to, text, selectionStart, selectionEnd = selectionStart) {
@@ -540,27 +629,55 @@ export const ComposerEditor = React.forwardRef<ComposerEditorHandle, ComposerEdi
             getScrollDOM() {
                 return viewRef.current?.scrollDOM ?? null;
             },
+            setHeightBound(height) {
+                if (heightBoundRef.current === height) return;
+                heightBoundRef.current = height;
+                applyHeightLimitRef.current?.();
+            },
+            revealCaret() {
+                const view = viewRef.current;
+                if (!view || revealPendingRef.current) return;
+                revealPendingRef.current = true;
+                const reveal = () => {
+                    if (viewRef.current === view && view.compositionStarted) {
+                        view.contentDOM.addEventListener('compositionend', () => onNextFrame(reveal), { once: true });
+                        return;
+                    }
+                    revealPendingRef.current = false;
+                    if (viewRef.current === view && view.hasFocus) view.dispatch({ scrollIntoView: true });
+                };
+                onNextFrame(reveal);
+            },
         }), []);
 
         return (
-            <div
-                ref={hostRef}
-                data-testid={props['data-testid']}
-                data-chat-input="true"
-                onMouseDown={handleHostMouseDown}
-                className={cn(
-                    'composer-editor w-full',
-                    // The editor fills the host so its content box can cover
-                    // the whole clickable area rather than just the text.
-                    '[&_.cm-editor]:h-full',
-                    fillContainer && 'flex min-h-0 flex-1 flex-col',
-                    className,
-                    contentClassName,
-                )}
-            />
+            <>
+                <div
+                    ref={hostRef}
+                    data-testid={props['data-testid']}
+                    data-chat-input={props.dataChatInput ?? 'true'}
+                    onMouseDown={handleHostMouseDown}
+                    className={cn(
+                        'composer-editor w-full',
+                        '[&_.cm-editor]:h-full',
+                        fillContainer && 'flex min-h-0 flex-1 flex-col',
+                        className,
+                        contentClassName,
+                    )}
+                />
+                {mountedView ? createPortal(
+                    <PopupOverlayScrollbar scroller={mountedView.scrollDOM} disableHorizontal />,
+                    mountedView.dom,
+                ) : null}
+            </>
         );
     },
-);
+));
+
+function emptyUndoHistory(view: EditorView): void {
+    view.dispatch({ effects: historyCompartment.reconfigure([]) });
+    view.dispatch({ effects: historyCompartment.reconfigure(history()) });
+}
 
 function readSelection(state: EditorState): ComposerSelection {
     const range = state.selection.main;

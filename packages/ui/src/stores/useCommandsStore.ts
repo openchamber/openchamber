@@ -1,3 +1,4 @@
+import { captureSettingsTarget } from '@/lib/settings/machine-target';
 import { create } from "zustand";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { devtools, persist } from "zustand/middleware";
@@ -8,11 +9,12 @@ import {
   updateConfigUpdateMessage,
 } from "@/lib/configUpdate";
 import { emitConfigChange, scopeMatches, subscribeToConfigChanges } from "@/lib/configSync";
+import { waitForOpenCodeConnection } from "@/stores/waitForOpenCodeConnection";
 import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { runtimeFetch } from "@/lib/runtime-fetch";
 import { runBackgroundNetworkTask } from '@/lib/background-network';
-import { noteDeferredRestartFromPayload } from "@/lib/opencode/deferredRestart";
+import { normalizePath } from '@/lib/pathNormalization';
 
 
 export type CommandScope = 'user' | 'project';
@@ -24,18 +26,77 @@ export interface CommandConfig {
   model?: string | null;
   source?: string;
   template?: string;
+  subagent?: boolean;
   scope?: CommandScope;
 }
 
 export interface Command extends CommandConfig {
   isBuiltIn?: boolean;
+  path?: string | null;
+  legacy?: boolean;
+  fromOpenCode?: boolean;
 }
 
-// Built-in commands provided by OpenCode (not defined in user config directories)
 const BUILTIN_COMMAND_NAMES = new Set(['init', 'review']);
+
+interface CommandEntityEnvelope {
+  source: 'md' | 'json' | 'none';
+  scope: CommandScope | null;
+  path: string | null;
+  legacy: boolean;
+  config: Omit<CommandConfig, 'name' | 'scope' | 'source'>;
+}
+
+const withCommandEntry = <T extends { name: string; description?: string }>(cmd: T, data: CommandEntityEnvelope | undefined) => {
+  if (!data) return cmd;
+  const scope = data.scope === 'project' || data.scope === 'user' ? data.scope : undefined;
+  return {
+    ...cmd,
+    ...data.config,
+    name: cmd.name,
+    description: data.config?.description ?? cmd.description,
+    scope,
+    path: data.path,
+    legacy: data.legacy === true,
+    ...(data.source === 'none' ? { fromOpenCode: true } : {}),
+  };
+};
+
+const readCommandEntries = async (
+  names: string[],
+  directory: string | null | undefined,
+  signal: AbortSignal,
+): Promise<Map<string, CommandEntityEnvelope> | null> => {
+  const query = new URLSearchParams();
+  if (directory) query.set('directory', directory);
+  for (const name of names) query.append('name', name);
+  try {
+    const response = await runtimeFetch(`/api/config/command-configs?${query.toString()}`, {
+      signal,
+      headers: {
+        'Cache-Control': 'no-cache',
+        ...(directory ? { 'x-opencode-directory': directory } : {}),
+      },
+    });
+    if (!response.ok) return null;
+    // SAFETY: `/api/config/command-configs` is OpenChamber's own route; each
+    // entry is what `/api/config/commands/:name/config` answers.
+    const data = await response.json() as { commands?: Array<{ name: string; entry: CommandEntityEnvelope }> };
+    if (!Array.isArray(data.commands)) return null;
+    return new Map(data.commands.map((command) => [command.name, command.entry]));
+  } catch {
+    return null;
+  }
+};
 
 export const isCommandBuiltIn = (command: Command): boolean => {
   return BUILTIN_COMMAND_NAMES.has(command.name);
+};
+
+const HIDDEN_OPENCODE_COMMAND_NAMES = new Set(['goal']);
+
+export const isCommandOfferedInComposer = (command: Command, goalModeEnabled = true): boolean => {
+  return !(goalModeEnabled && command.fromOpenCode && !command.scope && HIDDEN_OPENCODE_COMMAND_NAMES.has(command.name));
 };
 
 const CONFIG_EVENT_SOURCE = "useCommandsStore";
@@ -43,14 +104,37 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const COMMANDS_LOAD_CACHE_TTL_MS = 5000;
 const DEFAULT_COMMANDS_CACHE_KEY = '__default__';
 const commandsLastLoadedAt = new Map<string, number>();
-const commandsLoadInFlight = new Map<string, Promise<boolean>>();
+const commandsLoadInFlight = new Map<string, { promise: Promise<boolean>; invalidated: boolean }>();
+let commandsGeneration = 0;
+const commandReadControllers = new Set<AbortController>();
+
+const readCommandMetadata = <T>(generation: number, read: (signal: AbortSignal) => Promise<T>): Promise<T> => (
+  runBackgroundNetworkTask(async () => {
+    if (generation !== commandsGeneration) throw new Error('Command discovery superseded');
+    const controller = new AbortController();
+    commandReadControllers.add(controller);
+    const timeout = setTimeout(() => controller.abort(new Error('Command discovery timed out')), 30_000);
+    try {
+      return await read(controller.signal);
+    } finally {
+      clearTimeout(timeout);
+      commandReadControllers.delete(controller);
+    }
+  }).then((result) => {
+    if (result === undefined) throw new Error('Command discovery superseded');
+    return result;
+  })
+);
 
 const getCommandsCacheKey = (directory: string | null): string => {
   return directory?.trim() || DEFAULT_COMMANDS_CACHE_KEY;
 };
 
 export const invalidateCommandsLoadCache = (directory: string | null = getRequestDirectory()) => {
-  commandsLastLoadedAt.delete(getCommandsCacheKey(directory));
+  const cacheKey = getCommandsCacheKey(directory);
+  commandsLastLoadedAt.delete(cacheKey);
+  const inFlight = commandsLoadInFlight.get(cacheKey);
+  if (inFlight) inFlight.invalidated = true;
 };
 
 const buildCommandsSignature = (commands: Command[]): string => {
@@ -61,7 +145,11 @@ const buildCommandsSignature = (commands: Command[]): string => {
       command.description ?? '',
       command.agent ?? '',
       command.model ?? '',
+      command.template ?? '',
+      String(command.subagent === true),
+      String(command.legacy === true),
       String(command.isBuiltIn === true),
+      String(command.fromOpenCode === true),
     ].join('|'))
     .join('||');
 };
@@ -117,11 +205,6 @@ const removeCommandLocal = (
   });
 };
 
-/**
- * Directory a call operates on. Settings can browse another project without
- * moving the app, so every entry point takes one; omitting it means the project
- * the app is currently on.
- */
 const resolveDirectory = (directory?: string | null): string | null => {
   if (directory !== undefined) {
     const trimmed = directory?.trim();
@@ -135,12 +218,10 @@ const getRequestDirectory = (): string | null => {
     const projectsStore = useProjectsStore.getState();
     const activeProject = projectsStore.getActiveProject?.();
     
-    // 1. Primary: Active project path from store
     if (activeProject?.path?.trim()) {
       return activeProject.path.trim();
     }
 
-    // 2. Fallback: current OpenCode directory (session / runtime)
     const clientDir = opencodeClient.getDirectory();
     if (clientDir?.trim()) {
       return clientDir.trim();
@@ -152,28 +233,20 @@ const getRequestDirectory = (): string | null => {
   return null;
 };
 
-const MAX_HEALTH_WAIT_MS = 20000;
-const FAST_HEALTH_POLL_INTERVAL_MS = 300;
-const FAST_HEALTH_POLL_ATTEMPTS = 4;
-const SLOW_HEALTH_POLL_BASE_MS = 800;
-const SLOW_HEALTH_POLL_INCREMENT_MS = 200;
-const SLOW_HEALTH_POLL_MAX_MS = 2000;
-
-export interface CommandDraft {
+interface CommandDraft {
   name: string;
   scope: CommandScope;
   description?: string;
   agent?: string | null;
   model?: string | null;
   template?: string;
+  subagent?: boolean;
 }
 
 interface CommandsStore {
 
   selectedCommandName: string | null;
-  /** Commands of the project the app is on. Chat and autocompletes read this one. */
   commands: Command[];
-  /** Every directory loaded so far, including the ambient one. */
   commandsByDirectory: Record<string, Command[]>;
   isLoading: boolean;
   commandDraft: CommandDraft | null;
@@ -181,6 +254,7 @@ interface CommandsStore {
   setSelectedCommand: (name: string | null) => void;
   setCommandDraft: (draft: CommandDraft | null) => void;
   loadCommands: (directory?: string | null) => Promise<boolean>;
+  resetForRuntimeSwitch: () => void;
   createCommand: (config: CommandConfig, directory?: string | null) => Promise<boolean>;
   updateCommand: (name: string, config: Partial<CommandConfig>, directory?: string | null) => Promise<boolean>;
   deleteCommand: (name: string, directory?: string | null) => Promise<boolean>;
@@ -195,10 +269,6 @@ declare global {
 
 const EMPTY_COMMANDS: Command[] = [];
 
-/**
- * Commands of one project. Returns a stored array so components can select it
- * directly; an omitted directory means the project the app is on.
- */
 export const selectCommandsForDirectory = (
   state: Pick<CommandsStore, 'commandsByDirectory'>,
   directory?: string | null,
@@ -206,6 +276,32 @@ export const selectCommandsForDirectory = (
   const cacheKey = getCommandsCacheKey(resolveDirectory(directory));
   return state.commandsByDirectory[cacheKey] ?? EMPTY_COMMANDS;
 };
+
+type CommandDirectorySource = {
+  open: boolean;
+  worktreeStartDirectory?: { worktreeRoot: string; directory: string | null } | null;
+};
+
+type ComposerCommandDirectory =
+  | { status: 'pending' }
+  | { status: 'resolved'; directory: string | null | undefined };
+
+export const resolveCommandDirectory = (
+  directory: string | null | undefined,
+  draft: CommandDirectorySource | null,
+): ComposerCommandDirectory => {
+  const start = draft?.open ? draft.worktreeStartDirectory : null;
+  if (!start || !directory || normalizePath(directory) !== start.worktreeRoot) {
+    return { status: 'resolved', directory };
+  }
+  if (start.directory === null) return { status: 'pending' };
+  return { status: 'resolved', directory: start.directory };
+};
+
+export const selectCommandsForComposer = (
+  state: Pick<CommandsStore, 'commandsByDirectory'>,
+  target: ComposerCommandDirectory,
+): Command[] => (target.status === 'pending' ? EMPTY_COMMANDS : selectCommandsForDirectory(state, target.directory));
 
 export const useCommandsStore = create<CommandsStore>()(
   devtools(
@@ -226,125 +322,126 @@ export const useCommandsStore = create<CommandsStore>()(
           set({ commandDraft: draft });
         },
 
+        resetForRuntimeSwitch: () => {
+          commandsGeneration += 1;
+          for (const controller of commandReadControllers) controller.abort();
+          commandReadControllers.clear();
+          commandsLastLoadedAt.clear();
+          commandsLoadInFlight.clear();
+          set({ commands: [], commandsByDirectory: {}, isLoading: false });
+        },
+
         loadCommands: async (requestedDirectory?: string | null) => {
           const directory = resolveDirectory(requestedDirectory);
           const cacheKey = getCommandsCacheKey(directory);
           const isAmbient = cacheKey === getCommandsCacheKey(getRequestDirectory());
           const now = Date.now();
           const loadedAt = commandsLastLoadedAt.get(cacheKey) ?? 0;
-          const hasCachedCommands = (get().commandsByDirectory[cacheKey] ?? (isAmbient ? get().commands : [])).length > 0;
+          const cachedCommands = get().commandsByDirectory[cacheKey];
+          if (isAmbient && get().commands !== (cachedCommands ?? EMPTY_COMMANDS)) {
+            set({ commands: cachedCommands ?? EMPTY_COMMANDS });
+          }
 
-          if (hasCachedCommands && now - loadedAt < COMMANDS_LOAD_CACHE_TTL_MS) {
+          if (cachedCommands !== undefined && now - loadedAt < COMMANDS_LOAD_CACHE_TTL_MS) {
             return true;
           }
 
           const inFlight = commandsLoadInFlight.get(cacheKey);
           if (inFlight) {
-            return inFlight;
+            return inFlight.promise;
           }
 
+          const generation = commandsGeneration;
+          const entry = { promise: Promise.resolve(false), invalidated: false };
+          const isCurrent = () => generation === commandsGeneration && !entry.invalidated;
           const request = (async () => {
             set({ isLoading: true });
-            // Failure must never look like an empty project. The mirror is the
-            // fallback so a directory loaded before this map existed still counts.
-            const previousCommands = get().commandsByDirectory[cacheKey] ?? (isAmbient ? get().commands : []);
-            const previousSignature = buildCommandsSignature(previousCommands);
+            const previousCommands = get().commandsByDirectory[cacheKey];
+            const previousSignature = buildCommandsSignature(previousCommands ?? EMPTY_COMMANDS);
             let lastError: unknown = null;
 
             for (let attempt = 0; attempt < 3; attempt++) {
               try {
                 const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
 
-                // Ensure the list is scoped to the same directory we use for config source detection.
-                const commands = await runBackgroundNetworkTask(() => opencodeClient.withDirectory(
-                  directory,
-                  () => opencodeClient.listCommandsWithDetails()
-                ));
+                const commands = await readCommandMetadata(generation, (signal) => opencodeClient.listCommands(directory, signal));
+                if (!isCurrent()) return false;
 
-                const configurableCommands = commands.filter((cmd) => cmd.source !== 'skill');
-                const commandsWithScope = await Promise.all(
-                  configurableCommands.map(async (cmd) => {
-                    try {
-                      // Force no-cache
-                      const response = await runtimeFetch(`/api/config/commands/${encodeURIComponent(cmd.name)}${queryParams}`, {
-                        headers: {
-                          'Cache-Control': 'no-cache',
-                          ...(directory ? { 'x-opencode-directory': directory } : {}),
+                const entries = commands.length > 0
+                  ? await readCommandMetadata(generation, (signal) => readCommandEntries(commands.map((cmd) => cmd.name), directory, signal))
+                  : new Map<string, CommandEntityEnvelope>();
+                if (!isCurrent()) return false;
+                const commandsWithScope = entries
+                  ? commands.map((cmd) => withCommandEntry(cmd, entries.get(cmd.name)))
+                  : await Promise.all(
+                    commands.map((cmd) => readCommandMetadata(generation, async (signal) => {
+                      if (!isCurrent()) return cmd;
+                      try {
+                        const response = await runtimeFetch(`/api/config/commands/${encodeURIComponent(cmd.name)}/config${queryParams}`, {
+                          signal,
+                          headers: {
+                            'Cache-Control': 'no-cache',
+                            ...(directory ? { 'x-opencode-directory': directory } : {}),
+                          }
+                        });
+
+                        if (response.ok) {
+                          // SAFETY: `/api/config/commands/:name/config` is
+                          // OpenChamber's own route; it normalizes the entry
+                          // through `config-v2.js` before answering.
+                          return withCommandEntry(cmd, await response.json() as CommandEntityEnvelope);
                         }
-                      });
-
-                      if (response.ok) {
-                        const data = await response.json();
-
-                        // Prioritize explicit scope
-                        let scope = data.scope;
-
-                        // Fallback to deducing from sources
-                        if (!scope && data.sources) {
-                          const sources = data.sources;
-                          scope = (sources.md?.exists ? sources.md.scope : undefined)
-                            ?? (sources.json?.exists ? sources.json.scope : undefined)
-                            ?? sources.md?.scope
-                            ?? sources.json?.scope;
-                        }
-
-                        if (scope === 'project' || scope === 'user') {
-                          return { ...cmd, scope: scope as CommandScope };
-                        }
-
-                        // Explicitly set null scope if not found
-                        return { ...cmd, scope: undefined };
+                      } catch (err) {
+                        if (!isCurrent()) return cmd;
+                        console.warn(`[CommandsStore] Failed to fetch config for command ${cmd.name}:`, err);
                       }
-                    } catch (err) {
-                      console.warn(`[CommandsStore] Failed to fetch config for command ${cmd.name}:`, err);
-                    }
-                    return cmd;
-                  })
-                );
+                      return cmd;
+                    }))
+                  );
+                if (!isCurrent()) return false;
 
                 const nextSignature = buildCommandsSignature(commandsWithScope);
-                if (previousSignature !== nextSignature) {
-                  set((state) => {
-                    const next: Partial<CommandsStore> = {
-                      commandsByDirectory: { ...state.commandsByDirectory, [cacheKey]: commandsWithScope },
-                      isLoading: false,
-                    };
-                    if (isAmbient) next.commands = commandsWithScope;
-                    return next;
-                  });
-                } else {
-                  set({ isLoading: false });
-                }
-                commandsLastLoadedAt.set(cacheKey, Date.now());
+                const nextCommands = previousCommands !== undefined && previousSignature === nextSignature
+                  ? previousCommands
+                  : commandsWithScope;
+                set((state) => {
+                  const next: Partial<CommandsStore> = { isLoading: false };
+                  if (state.commandsByDirectory[cacheKey] !== nextCommands) {
+                    next.commandsByDirectory = { ...state.commandsByDirectory, [cacheKey]: nextCommands };
+                  }
+                  if (cacheKey === getCommandsCacheKey(getRequestDirectory())) {
+                    next.commands = nextCommands;
+                  }
+                  return next;
+                });
+                if (nextCommands.length > 0) commandsLastLoadedAt.set(cacheKey, Date.now());
+                else commandsLastLoadedAt.delete(cacheKey);
                 return true;
               } catch (error) {
+                if (!isCurrent()) return false;
                 lastError = error;
                 const waitMs = 200 * (attempt + 1);
                 await new Promise((resolve) => setTimeout(resolve, waitMs));
               }
             }
 
+            if (!isCurrent()) return false;
             console.error("Failed to load commands:", lastError);
-            set((state) => {
-              const next: Partial<CommandsStore> = {
-                commandsByDirectory: { ...state.commandsByDirectory, [cacheKey]: previousCommands },
-                isLoading: false,
-              };
-              if (isAmbient) next.commands = previousCommands;
-              return next;
-            });
+            set({ isLoading: false });
             return false;
           })();
 
-          commandsLoadInFlight.set(cacheKey, request);
-          try {
-            return await request;
-          } finally {
-            commandsLoadInFlight.delete(cacheKey);
-          }
+          entry.promise = request.finally(() => {
+            if (commandsLoadInFlight.get(cacheKey) === entry) commandsLoadInFlight.delete(cacheKey);
+          }).then((loaded) => (
+            generation === commandsGeneration && entry.invalidated ? get().loadCommands(directory) : loaded
+          ));
+          commandsLoadInFlight.set(cacheKey, entry);
+          return entry.promise;
         },
 
         createCommand: async (config: CommandConfig, requestedDirectory?: string | null) => {
+          const generation = commandsGeneration;
           try {
             console.log('[CommandsStore] Creating command:', config.name);
 
@@ -355,9 +452,8 @@ export const useCommandsStore = create<CommandsStore>()(
             if (config.description) commandConfig.description = config.description;
             if (config.agent) commandConfig.agent = config.agent;
             if (config.model) commandConfig.model = config.model;
+            if (config.subagent !== undefined) commandConfig.subagent = config.subagent;
             if (config.scope) commandConfig.scope = config.scope;
-
-            console.log('[CommandsStore] Command config to save:', commandConfig);
 
             const directory = resolveDirectory(requestedDirectory);
             const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
@@ -372,6 +468,7 @@ export const useCommandsStore = create<CommandsStore>()(
             });
 
             const payload = await response.json().catch(() => null);
+            if (generation !== commandsGeneration) return false;
             if (!response.ok) {
               const message = payload?.error || 'Failed to create command';
               throw new Error(message);
@@ -386,22 +483,17 @@ export const useCommandsStore = create<CommandsStore>()(
               return true;
             }
 
-            if (noteDeferredRestartFromPayload(payload, 'commands', { id: config.name })) {
-              upsertCommandLocal(set, get, config.name, config, directory);
-              emitConfigChange("commands", { source: CONFIG_EVENT_SOURCE });
-              return true;
-            }
-
             if (payload?.requiresReload) {
               startConfigUpdate("Creating command configuration…");
               await performFullConfigRefresh({
                 message: payload?.message,
                 delayMs: payload?.reloadDelayMs,
               });
-              return true;
+              return generation === commandsGeneration;
             }
 
             const loaded = await get().loadCommands(directory);
+            if (generation !== commandsGeneration) return false;
             if (loaded) {
               emitConfigChange("commands", { source: CONFIG_EVENT_SOURCE });
             }
@@ -413,9 +505,9 @@ export const useCommandsStore = create<CommandsStore>()(
         },
 
         updateCommand: async (name: string, config: Partial<CommandConfig>, requestedDirectory?: string | null) => {
+          const generation = commandsGeneration;
           try {
             console.log('[CommandsStore] Updating command:', name);
-            console.log('[CommandsStore] Config received:', config);
 
             const commandConfig: Record<string, unknown> = {};
 
@@ -423,8 +515,7 @@ export const useCommandsStore = create<CommandsStore>()(
             if (config.agent !== undefined) commandConfig.agent = config.agent;
             if (config.model !== undefined) commandConfig.model = config.model;
             if (config.template !== undefined) commandConfig.template = config.template;
-
-            console.log('[CommandsStore] Command config to update:', commandConfig);
+            if (config.subagent !== undefined) commandConfig.subagent = config.subagent;
 
             const directory = resolveDirectory(requestedDirectory);
             const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
@@ -439,6 +530,7 @@ export const useCommandsStore = create<CommandsStore>()(
             });
 
             const payload = await response.json().catch(() => null);
+            if (generation !== commandsGeneration) return false;
             if (!response.ok) {
               const message = payload?.error || 'Failed to update command';
               throw new Error(message);
@@ -453,22 +545,17 @@ export const useCommandsStore = create<CommandsStore>()(
               return true;
             }
 
-            if (noteDeferredRestartFromPayload(payload, 'commands', { id: name })) {
-              upsertCommandLocal(set, get, name, config, directory);
-              emitConfigChange("commands", { source: CONFIG_EVENT_SOURCE });
-              return true;
-            }
-
             if (payload?.requiresReload) {
               startConfigUpdate("Updating command configuration…");
               await performFullConfigRefresh({
                 message: payload?.message,
                 delayMs: payload?.reloadDelayMs,
               });
-              return true;
+              return generation === commandsGeneration;
             }
 
             const loaded = await get().loadCommands(directory);
+            if (generation !== commandsGeneration) return false;
             if (loaded) {
               emitConfigChange("commands", { source: CONFIG_EVENT_SOURCE });
             }
@@ -480,8 +567,9 @@ export const useCommandsStore = create<CommandsStore>()(
         },
 
         deleteCommand: async (name: string, requestedDirectory?: string | null) => {
+          const targetActive = captureSettingsTarget('opencode');
+          const generation = commandsGeneration;
           try {
-            // Use active project root for project-level command support
             const directory = resolveDirectory(requestedDirectory);
             const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
 
@@ -491,6 +579,7 @@ export const useCommandsStore = create<CommandsStore>()(
             });
 
             const payload = await response.json().catch(() => null);
+            if (generation !== commandsGeneration) return false;
             if (!response.ok) {
               const message = payload?.error || 'Failed to delete command';
               throw new Error(message);
@@ -501,13 +590,7 @@ export const useCommandsStore = create<CommandsStore>()(
             invalidateCommandsLoadCache(directory);
 
             if (payload?.requiresManualRestart) {
-              removeCommandLocal(set, get, name, directory);
-              return true;
-            }
-
-            if (noteDeferredRestartFromPayload(payload, 'commands', { id: name })) {
-              removeCommandLocal(set, get, name, directory);
-              emitConfigChange("commands", { source: CONFIG_EVENT_SOURCE });
+              if (targetActive()) removeCommandLocal(set, get, name, directory);
               return true;
             }
 
@@ -517,15 +600,16 @@ export const useCommandsStore = create<CommandsStore>()(
                 message: payload?.message,
                 delayMs: payload?.reloadDelayMs,
               });
-              return true;
+              return generation === commandsGeneration;
             }
 
             const loaded = await get().loadCommands(directory);
+            if (generation !== commandsGeneration) return false;
             if (loaded) {
               emitConfigChange("commands", { source: CONFIG_EVENT_SOURCE });
             }
 
-            if (get().selectedCommandName === name) {
+            if (targetActive() && get().selectedCommandName === name) {
               set({ selectedCommandName: null });
             }
 
@@ -558,52 +642,9 @@ if (typeof window !== "undefined") {
   window.__zustand_commands_store__ = useCommandsStore;
 }
 
-async function waitForOpenCodeConnection(delayMs?: number) {
-  const initialPause = typeof delayMs === "number" && delayMs > 0
-    ? Math.min(delayMs, FAST_HEALTH_POLL_INTERVAL_MS)
-    : 0;
-
-  if (initialPause > 0) {
-    await sleep(initialPause);
-  }
-
-  const start = Date.now();
-  let attempt = 0;
-  let lastError: unknown = null;
-
-  while (Date.now() - start < MAX_HEALTH_WAIT_MS) {
-    attempt += 1;
-    updateConfigUpdateMessage(`Waiting for OpenCode… (attempt ${attempt})`);
-
-    try {
-      const isHealthy = await opencodeClient.checkHealth();
-      if (isHealthy) {
-        return;
-      }
-      lastError = new Error("OpenCode health check reported not ready");
-    } catch (error) {
-      lastError = error;
-    }
-
-    const elapsed = Date.now() - start;
-
-    const waitMs =
-      attempt <= FAST_HEALTH_POLL_ATTEMPTS && elapsed < 1200
-        ? FAST_HEALTH_POLL_INTERVAL_MS
-        : Math.min(
-            SLOW_HEALTH_POLL_BASE_MS +
-              Math.max(0, attempt - FAST_HEALTH_POLL_ATTEMPTS) * SLOW_HEALTH_POLL_INCREMENT_MS,
-            SLOW_HEALTH_POLL_MAX_MS,
-          );
-
-    await sleep(waitMs);
-  }
-
-  throw lastError || new Error("OpenCode did not become ready in time");
-}
-
 async function performFullConfigRefresh(options: { message?: string; delayMs?: number } = {}) {
   const { message, delayMs } = options;
+  const generation = commandsGeneration;
 
   try {
     updateConfigUpdateMessage(message || "Refreshing commands…");
@@ -613,12 +654,14 @@ async function performFullConfigRefresh(options: { message?: string; delayMs?: n
 
   try {
     await waitForOpenCodeConnection(delayMs);
+    if (generation !== commandsGeneration) return;
     updateConfigUpdateMessage("Refreshing commands…");
 
     const commandsStore = useCommandsStore.getState();
 
     invalidateCommandsLoadCache();
     await commandsStore.loadCommands();
+    if (generation !== commandsGeneration) return;
 
     emitConfigChange("commands", { source: CONFIG_EVENT_SOURCE });
   } catch (error) {

@@ -1,61 +1,68 @@
-/**
- * Shared concurrency gate for background network traffic.
- *
- * The browser allows only ~6 concurrent HTTP/1.1 connections per origin, and
- * every runtime (web, desktop loopback, VS Code, mobile host) funnels API
- * traffic through one origin. During startup many subsystems fan out at once —
- * per-directory session/status polls, git checks per project and worktree,
- * command/skill discovery, global session pages — and several of those calls
- * are slow while the OpenCode server is still warming up. Uncapped, they
- * occupy the whole connection pool and interactive traffic (opening a session
- * and fetching its messages) queues for seconds behind them.
- *
- * Every poll/prefetch-shaped background call should run through
- * {@link runBackgroundNetworkTask} so the aggregate background footprint stays
- * bounded and sockets remain free for the critical path. GitHub PR status has
- * its own dedicated gate (see useGitHubPrStatusStore) because a single PR
- * request can hold a socket for up to 12s and must not starve other
- * background work either; the two caps combined still leave sockets free.
- */
 
-const BACKGROUND_NETWORK_CONCURRENCY = 3
+import { captureRuntimeInstance, subscribeRuntimeEndpointWillChange } from './runtime-switch'
 
-let backgroundNetworkActive = 0
-const backgroundNetworkWaiters: Array<() => void> = []
+type NetworkLane = {
+  active: number
+  waiters: Array<(admitted: boolean) => void>
+  activeSessionWaiters: Array<(admitted: boolean) => void>
+}
+const createLane = (): NetworkLane => ({ active: 0, waiters: [], activeSessionWaiters: [] })
+let background = createLane()
+let sessionLists = createLane()
+const TOTAL_LIMIT = 3
+const LANE_LIMIT = 2
 
-const acquireBackgroundNetworkSlot = (): Promise<void> => {
-  if (backgroundNetworkActive < BACKGROUND_NETWORK_CONCURRENCY) {
-    backgroundNetworkActive += 1
-    return Promise.resolve()
+subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+  if (runtimeKey === previousRuntimeKey) return
+  const retired = [background, sessionLists]
+  background = createLane()
+  sessionLists = createLane()
+  for (const lane of retired) {
+    for (const waiter of [...lane.activeSessionWaiters, ...lane.waiters]) waiter(false)
+    lane.activeSessionWaiters.length = 0
+    lane.waiters.length = 0
   }
-  return new Promise<void>((resolve) => {
-    backgroundNetworkWaiters.push(resolve)
+})
+
+const pump = () => {
+  while (background.active + sessionLists.active < TOTAL_LIMIT) {
+    const lane = sessionLists.active < LANE_LIMIT && sessionLists.waiters.length > 0
+      ? sessionLists
+      : background.active < LANE_LIMIT && (background.activeSessionWaiters.length > 0 || background.waiters.length > 0)
+        ? background
+        : null
+    if (!lane) return
+    const next = lane.activeSessionWaiters.shift() ?? lane.waiters.shift()
+    if (!next) return
+    lane.active += 1
+    next(true)
+  }
+}
+
+async function run<T>(lane: NetworkLane, task: () => Promise<T>, priority: "normal" | "active-session"): Promise<T | undefined> {
+  const isCurrent = captureRuntimeInstance()
+  const admitted = await new Promise<boolean>((resolve) => {
+    if (priority === "active-session") lane.activeSessionWaiters.push(resolve)
+    else lane.waiters.push(resolve)
+    pump()
   })
-}
-
-const releaseBackgroundNetworkSlot = (): void => {
-  const next = backgroundNetworkWaiters.shift()
-  if (next) {
-    // Hand the slot directly to the next waiter — keep the active count steady.
-    next()
-    return
-  }
-  backgroundNetworkActive = Math.max(0, backgroundNetworkActive - 1)
-}
-
-/** Run one background network call under the shared concurrency gate. */
-export const runBackgroundNetworkTask = async <T>(task: () => Promise<T>): Promise<T> => {
-  await acquireBackgroundNetworkSlot()
+  if (!admitted) return undefined
   try {
-    return await task()
+    if (!isCurrent()) return undefined
+    const result = await task()
+    return isCurrent() ? result : undefined
   } finally {
-    releaseBackgroundNetworkSlot()
+    lane.active -= 1
+    pump()
   }
 }
 
-/** Test-only visibility into the gate. */
+export const runBackgroundNetworkTask = <T>(task: () => Promise<T>, priority: "normal" | "active-session" = "normal") => run(background, task, priority)
+export const runSessionListNetworkTask = <T>(task: () => Promise<T>) => run(sessionLists, task, "normal")
+
+const snapshot = (lane: NetworkLane) => ({ active: lane.active, waiting: lane.waiters.length + lane.activeSessionWaiters.length, limit: LANE_LIMIT })
+
 export const getBackgroundNetworkState = () => ({
-  active: backgroundNetworkActive,
-  waiting: backgroundNetworkWaiters.length,
-  limit: BACKGROUND_NETWORK_CONCURRENCY,
+  ...snapshot(background),
+  sessionLists: snapshot(sessionLists),
 })

@@ -1,0 +1,34 @@
+{
+  "name": "@openchamber/account-core",
+  "version": "2.9.0",
+  "description": "Byte formats, crypto and merge helpers of OpenChamber account storage.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "type-check": "bun check",
+    "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src test",
+    "test": "node ../../scripts/run-isolated-tests.mjs src test",
+    "vectors:generate": "bun test/generate-vectors.ts",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "files": [
+    "dist",
+    "vectors"
+  ],
+  "dependencies": {
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "fflate": "^0.8.3"
+  }
+}

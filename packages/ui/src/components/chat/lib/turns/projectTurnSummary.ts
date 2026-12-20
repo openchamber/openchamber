@@ -1,37 +1,23 @@
-import type { ChatMessageEntry, TurnChangedFile, TurnDiffStats, TurnSummaryRecord } from './types';
-
-interface SummaryDiff {
-    file?: string | null;
-    additions?: number | null;
-    deletions?: number | null;
-}
-
-interface UserSummaryPayload {
-    body?: string | null;
-    diffs?: SummaryDiff[] | null;
-}
+import { isInvisibleText } from '@/lib/invisibleText';
+import { summarizeLiveActivity } from './liveActivitySummary';
+import type { ChatMessageEntry, TurnChangedFile, TurnSummaryRecord } from './types';
 
 const getTextFromPart = (part: unknown): string | undefined => {
     const text = (part as { text?: unknown }).text;
-    if (typeof text === 'string' && text.trim().length > 0) {
+    if (typeof text === 'string' && !isInvisibleText(text)) {
         return text;
     }
     const content = (part as { content?: unknown }).content;
-    if (typeof content === 'string' && content.trim().length > 0) {
+    if (typeof content === 'string' && !isInvisibleText(content)) {
         return content;
     }
     return undefined;
-};
-
-const isCompactionSummaryMessage = (message: ChatMessageEntry): boolean => {
-    return (message.info as { summary?: unknown }).summary === true;
 };
 
 export const projectTurnSummary = (assistantMessages: ChatMessageEntry[]): TurnSummaryRecord => {
     for (let messageIndex = assistantMessages.length - 1; messageIndex >= 0; messageIndex -= 1) {
         const assistantMessage = assistantMessages[messageIndex];
         if (!assistantMessage) continue;
-        if (isCompactionSummaryMessage(assistantMessage)) continue;
 
         const finish = (assistantMessage.info as { finish?: string | null }).finish;
         if (finish !== 'stop') continue;
@@ -54,7 +40,6 @@ export const projectTurnSummary = (assistantMessages: ChatMessageEntry[]): TurnS
     for (let messageIndex = assistantMessages.length - 1; messageIndex >= 0; messageIndex -= 1) {
         const assistantMessage = assistantMessages[messageIndex];
         if (!assistantMessage) continue;
-        if (isCompactionSummaryMessage(assistantMessage)) continue;
 
         for (let partIndex = assistantMessage.parts.length - 1; partIndex >= 0; partIndex -= 1) {
             const part = assistantMessage.parts[partIndex];
@@ -74,66 +59,16 @@ export const projectTurnSummary = (assistantMessages: ChatMessageEntry[]): TurnS
     return {};
 };
 
-export const projectTurnDiffStats = (userMessage: ChatMessageEntry): TurnDiffStats | undefined => {
-    const summary = (userMessage.info as { summary?: UserSummaryPayload | null }).summary;
-    const diffs = summary?.diffs;
-    if (!Array.isArray(diffs) || diffs.length === 0) {
-        return undefined;
-    }
+export const projectTurnChangedFiles = (
+    assistantMessages: ChatMessageEntry[],
+): TurnChangedFile[] | undefined => {
+    const summary = summarizeLiveActivity(assistantMessages);
 
-    let additions = 0;
-    let deletions = 0;
-    let files = 0;
-
-    diffs.forEach((diff) => {
-        if (!diff) return;
-
-        const diffAdditions = typeof diff.additions === 'number' ? diff.additions : 0;
-        const diffDeletions = typeof diff.deletions === 'number' ? diff.deletions : 0;
-
-        if (diffAdditions !== 0 || diffDeletions !== 0) {
-            files += 1;
-        }
-
-        additions += diffAdditions;
-        deletions += diffDeletions;
-    });
-
-    if (files === 0) {
-        return undefined;
-    }
-
-    return {
-        additions,
-        deletions,
-        files,
-    };
-};
-
-export const projectTurnChangedFiles = (userMessage: ChatMessageEntry): TurnChangedFile[] | undefined => {
-    const summary = (userMessage.info as { summary?: UserSummaryPayload | null }).summary;
-    const diffs = summary?.diffs;
-    if (!Array.isArray(diffs) || diffs.length === 0) {
-        return undefined;
-    }
-
-    const files = diffs
-        .map((diff) => {
-            if (!diff || typeof diff.file !== 'string' || diff.file.trim().length === 0) {
-                return null;
-            }
-            const additions = typeof diff.additions === 'number' ? diff.additions : 0;
-            const deletions = typeof diff.deletions === 'number' ? diff.deletions : 0;
-            if (additions === 0 && deletions === 0) {
-                return null;
-            }
-            return {
-                file: diff.file,
-                additions,
-                deletions,
-            };
-        })
-        .filter((file): file is TurnChangedFile => file !== null);
+    const files = summary.changedFiles.map((change): TurnChangedFile => (
+        change.additions !== undefined && change.deletions !== undefined
+            ? { file: change.path, additions: change.additions, deletions: change.deletions, inTurnDiff: true }
+            : { file: change.path, inTurnDiff: true }
+    ));
 
     return files.length > 0 ? files : undefined;
 };

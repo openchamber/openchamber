@@ -1,11 +1,11 @@
 ---
 title: Tunnels desktop
-description: Créez des tunnels Cloudflare ou Ngrok depuis l’application desktop.
+description: Créez des tunnels Cloudflare, Ngrok ou Tailscale depuis l’application desktop.
 ---
 
 # Tunnels desktop
 
-L’application desktop peut créer un tunnel public depuis **Paramètres → OpenChamber → Tunnel**. Vous n’avez pas besoin de démarrer OpenChamber depuis la CLI pour ce chemin.
+Ouvrez **Paramètres → Tunnel externe** pour accéder à l'application de bureau depuis un autre appareil. Pour utiliser les sessions d'autres ordinateurs, consultez [Machines](/fr/remote-instances/).
 
 ## Installer un fournisseur
 
@@ -22,14 +22,16 @@ Cloudflare utilise `cloudflared`. Ngrok nécessite un compte ngrok et un authtok
 ngrok config add-authtoken <your-ngrok-token>
 ```
 
+Pour Tailscale, installez l’[app Tailscale](https://tailscale.com/download) et connectez-vous.
+
 ## Démarrer depuis l’application
 
-1. Ouvrez **Paramètres → OpenChamber → Tunnel**.
-2. Choisissez **Cloudflare** ou **Ngrok**.
-3. Démarrez un tunnel rapide.
+1. Ouvrez **Paramètres → Tunnel externe**.
+2. Choisissez **Cloudflare**, **Ngrok** ou **Tailscale**.
+3. Choisissez le type de tunnel et sélectionnez **Démarrer le tunnel**.
 4. Scannez le QR code généré depuis votre téléphone.
 
-Ngrok prend actuellement en charge les tunnels rapides. Cloudflare prend en charge les tunnels rapides et les modes Cloudflare gérés.
+Ngrok prend actuellement en charge les tunnels rapides. Cloudflare prend en charge les tunnels rapides et les modes Cloudflare gérés. Tailscale propose **Serve**, que seuls les appareils de votre tailnet peuvent ouvrir, et **Funnel**, que n’importe qui sur internet peut ouvrir. Si Tailscale doit d’abord activer HTTPS ou Funnel pour votre tailnet, un bouton **Ouvrir la page d’approbation** apparaît à côté de l’erreur ; approuvez-y puis redémarrez.
 
 ## Protection de l’accès
 
@@ -37,5 +39,5 @@ Même lorsque l’URL du fournisseur est publique, OpenChamber protège toujours
 
 ## Pages liées
 
-- [Tunnels](/tunnels/) — utilisation des tunnels CLI et modes Cloudflare gérés
-- [PWA et mobile](/mobile/) — joindre OpenChamber depuis votre téléphone
+- [Tunnels](/fr/tunnels/) — utilisation des tunnels CLI et modes Cloudflare gérés
+- [PWA et mobile](/fr/mobile/) — joindre OpenChamber depuis votre téléphone

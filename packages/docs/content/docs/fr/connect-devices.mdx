@@ -1,46 +1,41 @@
 ---
 title: Connecter un appareil
-description: Associez votre téléphone, votre desktop ou un autre navigateur à votre serveur OpenChamber avec un QR code à usage unique.
+description: Associez l'application mobile OpenChamber à votre ordinateur avec un code QR à usage unique.
 ---
 
 # Connecter un appareil
 
-Associez un autre appareil — l’application mobile, l’application desktop ou un navigateur sur une autre machine — à votre serveur OpenChamber en scannant un QR code à usage unique. C’est la méthode recommandée pour connecter des appareils : aucun port à ouvrir, aucune adresse à taper.
+Scannez un code QR à usage unique pour donner à l'[application mobile OpenChamber](/fr/mobile/) l'accès à votre ordinateur. Pour connecter un autre ordinateur OpenChamber, [utilisez un lien d'association](/fr/remote-instances/#ajouter-par-lien-dassociation).
 
 ## Associer un appareil
 
-1. Sur la machine qui exécute OpenChamber, ouvrez **Paramètres → Instances distantes → Se connecter à ce serveur** et pressez **Ajouter un appareil**.
-2. Donnez un nom à l’appareil (par ex. *Mon iPhone*) pour le reconnaître plus tard.
-3. Choisissez où vous utiliserez l’appareil :
-   - **Cet ordinateur uniquement** — pour les applications sur cette même machine
-   - **Réseau domestique uniquement** — connexion directe via votre Wi-Fi ; ne fonctionne pas hors de ce réseau
-   - **Partout** — fonctionne à la maison et en déplacement ; en déplacement, le trafic passe par le [Relais privé](/private-relay/), un tunnel chiffré de bout en bout sans aucune configuration
-4. Pressez **Créer le code QR**.
-5. Sur l’autre appareil, scannez le code :
-   - **application mobile** — touchez **Scanner le code QR** sur l’écran de connexion (ou dans la liste des instances)
-   - **application desktop** — copiez plutôt le lien de connexion et collez-le dans **Paramètres → Instances distantes → Autres serveurs OpenChamber → Importer le lien**
+1. Sur l'ordinateur qui exécute OpenChamber, ouvrez **Paramètres › Machines › Qui peut utiliser cet ordinateur**, appuyez sur **Utiliser cet ordinateur depuis un téléphone ou un autre ordinateur** et choisissez **Téléphone (code QR)** pour obtenir un code QR.
+2. Donnez un nom à l'appareil (par exemple *Mon iPhone*) pour le reconnaître plus tard.
+3. Choisissez où vous utiliserez l'appareil :
+   - **Cet ordinateur uniquement** — pour les applications qui tournent sur cette même machine
+   - **Réseau domestique uniquement** — connexion directe par votre Wi-Fi. Si **Autoriser aussi le relais chiffré en déplacement** est décoché, l'appareil ne fonctionne pas hors de ce réseau et ne reçoit aucune notification, car les notifications parviennent au téléphone par Internet
+   - **Partout** — fonctionne à la maison comme en déplacement ; hors de chez vous, le trafic passe par le [Relais privé](/fr/private-relay/), un tunnel chiffré de bout en bout, sans aucune configuration
+4. Appuyez sur **Créer le code QR**.
+5. Dans l'application mobile, touchez **Scanner le code QR** sur l'écran de connexion ou dans la liste des connexions, puis scannez le code.
 
-Le dialogue se ferme tout seul dès que l’appareil se connecte, et l’appareil apparaît dans la liste avec un statut en direct. C’est tout — vous êtes associé.
+La boîte de dialogue se ferme quand le téléphone se connecte, et le téléphone apparaît sous **Qui peut utiliser cet ordinateur**. S'il ne se connecte pas, consultez [Dépannage de l'accès distant](/fr/troubleshooting/remote-access/).
 
-## Pourquoi l’association reste sûre
+## Pourquoi l'association reste sûre
 
-- **Le QR code est à usage unique.** Il cesse de fonctionner dès qu’un appareil l’utilise, et il expire de lui-même s’il n’est jamais utilisé.
-- **Chaque appareil reçoit son propre token.** Scanner un code n’expose jamais votre mot de passe UI, et le token d’un appareil ne peut pas servir à en usurper un autre.
-- **Vous gardez le contrôle.** Chaque appareil associé est listé avec son nom, sa plateforme et son état de connexion — révoquez n’importe lequel à tout moment.
-- **Le trafic hors du domicile est chiffré de bout en bout.** Avec **Partout**, le trafic en dehors de votre réseau passe par le [Relais privé](/private-relay/), qui ne peut pas lire ce qui le traverse.
+- **Le code QR est à usage unique.** Il cesse de fonctionner dès qu'un appareil l'utilise, et il expire de lui-même s'il ne sert jamais.
+- **Chaque appareil reçoit son propre jeton.** Scanner un code n'expose jamais votre mot de passe d'interface, et le jeton d'un appareil ne permet pas de se faire passer pour un autre.
+- **Vous gardez le contrôle.** Chaque entrée indique comment l'appareil a obtenu l'accès et quand. Révoquez son accès à tout moment.
+- **Le trafic hors de chez vous est chiffré de bout en bout.** Avec **Partout**, le trafic hors de votre réseau passe par le [Relais privé](/fr/private-relay/), qui ne peut pas lire ce qui y transite.
 
 ## Gérer les appareils associés
 
-**Paramètres → Instances distantes → Se connecter à ce serveur** liste chaque appareil pouvant joindre ce serveur, avec un point vert quand il est en ligne et l’indication d’une connexion via le réseau local ou le relais.
+Ouvrez **Paramètres → Machines → Qui peut utiliser cet ordinateur**. Choisissez **Révoquer** sur l'entrée du téléphone pour mettre fin à son accès.
 
-- **Révoquer** coupe un appareil immédiatement. Associez-le à nouveau avec un nouveau QR code si vous changez d’avis.
-- **Effacer les révocations** nettoie la liste.
-
-Le même appareil physique garde une seule entrée même s’il se reconnecte plus tard — vous n’accumulerez pas de doublons.
+Le téléphone garde sa propre liste de connexions. Une fois connecté, ouvrez cette liste pour voir **Vos machines**. Touchez une machine pour y connecter le téléphone. Si le téléphone ne peut pas joindre son adresse, scannez ou collez un lien d'association créé sur cette machine.
 
 ## Se connecter depuis la ligne de commande
 
-Si le serveur tourne en headless (aucune UI ouverte), créez un lien de connexion depuis un terminal sur cette machine.
+Si le serveur tourne sans interface (aucune UI ouverte), créez un lien de connexion depuis un terminal sur cette machine.
 
 Pour un appareil sur le même réseau :
 
@@ -48,21 +43,21 @@ Pour un appareil sur le même réseau :
 openchamber connect-url --port 3000 --qr
 ```
 
-Pour un appareil qui doit se connecter depuis **n’importe où** — l’équivalent du choix **Partout** dans le dialogue :
+Pour un appareil qui doit se connecter **de partout** — l'équivalent de **Partout** dans la boîte de dialogue :
 
 ```bash
 openchamber connect-url --relay --qr
 ```
 
-Un lien `--relay` contient les deux routes, exactement comme le dialogue : l’appareil se connecte directement via votre réseau local quand il peut joindre le serveur, et bascule sur le [Relais privé](/private-relay/) en déplacement. Le relais démarre tout seul : une instance en cours d’exécution prend le lien en compte en moins d’une minute, une instance arrêtée au prochain lancement.
+Un lien `--relay` contient les deux itinéraires, comme celui de la boîte de dialogue : l'appareil se connecte directement par votre réseau local quand il peut joindre le serveur, et se rabat sur le [Relais privé](/fr/private-relay/) en déplacement. Le relais démarre tout seul : une instance en cours d'exécution prend le lien en compte en moins d'une minute, une instance arrêtée à son prochain lancement.
 
-> La route directe ne fonctionne que si le serveur écoute réellement sur votre réseau. Par défaut, OpenChamber n’écoute que sur la machine elle-même — démarrez-le avec `--lan` pour le rendre joignable en Wi-Fi. La commande vous prévient (`[LAN_UNREACHABLE]`) quand la route directe du lien ne sera pas utilisable depuis d’autres appareils ; un lien `--relay` fonctionne quand même dans ce cas, simplement toujours via le relais.
+> L'itinéraire direct ne fonctionne que si le serveur écoute réellement sur votre réseau. Par défaut, OpenChamber n'écoute que sur la machine elle-même — lancez-le avec `--lan` pour le rendre joignable en Wi-Fi. La commande vous avertit (`[LAN_UNREACHABLE]`) quand l'itinéraire direct du lien ne sera pas utilisable depuis d'autres appareils ; un lien `--relay` fonctionne quand même, simplement toujours via le relais.
 
-Le lien et le QR code affichés fonctionnent exactement comme ceux du dialogue des paramètres — à usage unique, avec expiration, révocables.
+Le lien et le code QR affichés fonctionnent exactement comme ceux de la boîte de dialogue des paramètres : usage unique, expiration, révocables.
 
 ## Pages liées
 
-- [Relais privé](/private-relay/) — comment fonctionnent les connexions « Partout » et ce que le relais peut ou ne peut pas voir
-- [Applications mobiles](/mobile/) — installer l’application iOS ou Android
-- [Instances distantes](/remote-instances/) — connecter l’application desktop à des serveurs via SSH ou des liens
-- [Accès distant](/troubleshooting/remote-access/) — quand un appareil ne se connecte pas
+- [Relais privé](/fr/private-relay/) — comment fonctionnent les connexions « Partout » et ce que le relais peut voir ou non
+- [Applications mobiles et PWA](/fr/mobile/) — installer l'application iOS ou Android
+- [Machines](/fr/remote-instances/) — connecter un autre ordinateur par lien d'association, par son adresse ou par SSH
+- [Accès distant](/fr/troubleshooting/remote-access/) — quand un appareil ne se connecte pas

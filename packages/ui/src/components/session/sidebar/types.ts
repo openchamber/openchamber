@@ -1,15 +1,25 @@
-import type { Session } from '@opencode-ai/sdk/v2';
+import type { Session } from '@/lib/opencode/model';
 import type { WorktreeMetadata } from '@/types/worktree';
+import type { SpaceMark } from '@/lib/spaces/spaces-store';
 
 export type SessionNode = {
   session: Session;
   children: SessionNode[];
   worktree: WorktreeMetadata | null;
+  unlisted?: boolean;
 };
 
 export type SessionGroupFolderScope = {
   scopeKey: string;
   directory: string | null;
+};
+
+export type RowPlace = 'space' | 'machine';
+
+export type SidebarMachineWork = {
+  nodeId: string;
+  name: string;
+  directory: string;
 };
 
 export type SessionGroup = {
@@ -20,24 +30,14 @@ export type SessionGroup = {
   isMain: boolean;
   isArchivedBucket?: boolean;
   worktree: WorktreeMetadata | null;
+  space?: SpaceMark;
+  machine?: SidebarMachineWork;
   directory: string | null;
   folderScopeKey?: string | null;
-  /**
-   * Flat display groups merge sessions from the project root and every
-   * worktree; their folders come from all of these scopes. When present, the
-   * group section gathers folders across every listed scope (in order)
-   * instead of reading the single folderScopeKey.
-   */
   folderScopes?: SessionGroupFolderScope[];
   draftTarget?: 'chat' | 'project';
   emptyMessage?: string;
   sessions: SessionNode[];
 };
 
-export type GroupSearchData = {
-  filteredNodes: SessionNode[];
-  matchedSessionCount: number;
-  folderNameMatchCount: number;
-  groupMatches: boolean;
-  hasMatch: boolean;
-};
+export type WorktreePin = { directory: string; list: string };

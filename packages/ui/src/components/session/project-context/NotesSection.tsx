@@ -2,38 +2,147 @@ import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import React from 'react';
 
 import { toast } from '@/components/ui';
+import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Icon } from '@/components/icon/Icon';
-import { Textarea } from '@/components/ui/textarea';
 import { KnowledgeCard } from './KnowledgeCard';
+import { KnowledgeComposer } from './KnowledgeComposer';
+import { KnowledgeEntryView } from './KnowledgeEntryView';
+import { KnowledgeSplit } from './KnowledgeSplit';
+import { KnowledgeMenu, KnowledgePinToggle } from './KnowledgeActions';
+import { formatKnowledgeDate, splitNoteTitle } from './knowledgeFormat';
+import { noteDeleteKey, scheduleKnowledgeDelete, usePendingKnowledgeDeletes } from './pendingKnowledgeDeletes';
 import { useI18n } from '@/lib/i18n';
 import { PROJECT_NOTE_BODY_MAX_LENGTH, type ProjectNote, type ProjectRef } from '@/lib/projectContextApi';
-import { cn } from '@/lib/utils';
+import { openSession } from '@/lib/router/openSessionFromRoute';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
-import { useUIStore } from '@/stores/useUIStore';
+import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 
 const NOTE_SAVE_DEBOUNCE_MS = 400;
 
-/**
- * One note, edited in place.
- *
- * The draft is local and debounced: writing straight through on every keystroke
- * would put a request behind every character, and re-reading the store on every
- * render would fight the caret. The stored body is adopted only while the
- * editor is untouched since its last save, so a concurrent write from another
- * surface reaches an idle row without eating an active one.
- */
-const NoteRow: React.FC<{
+const NoteEditor = lazyWithChunkRecovery(() => import('./NoteEditor').then((module) => ({ default: module.NoteEditor })));
+
+const PREVIEW_FADE_MIN_CHARS = 180;
+const PREVIEW_FADE_MIN_LINES = 4;
+const PREVIEW_FADE_MASK = 'linear-gradient(to bottom, black 55%, transparent)';
+const PREVIEW_FADE_STYLE: React.CSSProperties = { maskImage: PREVIEW_FADE_MASK, WebkitMaskImage: PREVIEW_FADE_MASK };
+
+const NoteMeta: React.FC<{ note: ProjectNote; pinned: boolean; onNavigatedToChat?: () => void }> = ({ note, pinned, onNavigatedToChat }) => {
+  const { t } = useI18n();
+  const sourceLabel = note.source === 'selection'
+    ? t('rightSidebar.contextNotesTodo.notes.source.selection')
+    : note.source === 'agent'
+      ? t('rightSidebar.contextNotesTodo.notes.source.agent')
+      : null;
+  const origin = note.origin;
+
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 typography-micro text-muted-foreground">
+      {sourceLabel && origin ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            void openSession(origin.sessionId, {
+              messageId: origin.messageId,
+              showHiddenMessage: true,
+              onArrive: onNavigatedToChat,
+            });
+          }}
+          className="text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={t('rightSidebar.contextNotesTodo.notes.source.open')}
+          data-row-tooltip={t('rightSidebar.contextNotesTodo.notes.source.open')}
+        >
+          {sourceLabel}
+        </button>
+      ) : sourceLabel ? (
+        <span>{sourceLabel}</span>
+      ) : null}
+      {sourceLabel ? <span aria-hidden="true">·</span> : null}
+      <span>{formatKnowledgeDate(note.updatedAt || note.createdAt)}</span>
+      {pinned ? (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="inline-flex items-center gap-0.5">
+            <Icon name="pushpin-2-fill" className="size-3" />
+            {t('rightSidebar.contextNotesTodo.pin.attached')}
+          </span>
+        </>
+      ) : null}
+    </span>
+  );
+};
+
+const NoteCard: React.FC<{
   note: ProjectNote;
   pinned: boolean;
-  expanded: boolean;
-  onToggleExpanded: () => void;
-  onSaveBody: (body: string) => void;
+  onOpen: () => void;
   onTogglePinned: () => void;
   onDelete: () => void;
-}> = ({ note, pinned, expanded, onToggleExpanded, onSaveBody, onTogglePinned, onDelete }) => {
+  selected: boolean;
+  onNavigatedToChat?: () => void;
+}> = ({ note, pinned, onOpen, onTogglePinned, onDelete, selected, onNavigatedToChat }) => {
+  const { t } = useI18n();
+  const { title, rest } = React.useMemo(() => splitNoteTitle(note.body), [note.body]);
+  const fadePreview = rest.length > PREVIEW_FADE_MIN_CHARS || rest.split('\n').length > PREVIEW_FADE_MIN_LINES;
+  const menuItems = [{
+    id: 'delete',
+    label: t('rightSidebar.contextNotesTodo.notes.actions.delete'),
+    destructive: true,
+    onSelect: onDelete,
+  }];
+
+  return (
+    <KnowledgeCard
+      selected={selected}
+      entryId={note.id}
+      onOpen={onOpen}
+      label={title || t('rightSidebar.contextNotesTodo.notes.actions.expand')}
+      header={(
+        <span className="min-w-0 flex-1 truncate typography-ui-label font-medium text-foreground" dir="auto" title={title}>
+          {title}
+        </span>
+      )}
+      actions={(
+        <>
+          <KnowledgePinToggle pinned={pinned} onToggle={onTogglePinned} />
+          <KnowledgeMenu items={menuItems} />
+        </>
+      )}
+      menuItems={menuItems}
+      footer={<NoteMeta note={note} pinned={pinned} onNavigatedToChat={onNavigatedToChat} />}
+    >
+      {rest ? (
+        <div
+          className="max-h-[4.5lh] overflow-hidden typography-meta text-muted-foreground"
+          style={fadePreview ? PREVIEW_FADE_STYLE : undefined}
+          onClick={(event) => {
+            if (event.target instanceof Element && event.target.closest('a')) event.stopPropagation();
+          }}
+        >
+          <SimpleMarkdownRenderer content={rest} className="typography-meta" enableFileReferences={false} />
+        </div>
+      ) : null}
+    </KnowledgeCard>
+  );
+};
+
+const NoteView: React.FC<{
+  note: ProjectNote;
+  pinned: boolean;
+  onSaveBody: (noteId: string, body: string) => Promise<boolean>;
+  onTogglePinned: () => void;
+  onDelete: () => void;
+  onClose: () => void;
+  showBack: boolean;
+  onNavigatedToChat?: () => void;
+}> = ({ note, pinned, onSaveBody, onTogglePinned, onDelete, onClose, showBack, onNavigatedToChat }) => {
   const { t } = useI18n();
   const [draft, setDraft] = React.useState(note.body);
-  const lastSavedRef = React.useRef(note.body);
+  const lastSentRef = React.useRef(note.body);
+  const storedRef = React.useRef(note.body);
+  const savingRef = React.useRef(0);
+  const attemptRef = React.useRef(0);
+  const storedAttemptRef = React.useRef(0);
   const debounceRef = React.useRef<number | null>(null);
 
   const cancelDebounce = React.useCallback(() => {
@@ -44,122 +153,98 @@ const NoteRow: React.FC<{
   }, []);
 
   React.useEffect(() => {
-    if (note.body === lastSavedRef.current) {
+    if (savingRef.current > 0 || note.body === lastSentRef.current.trim()) {
       return;
     }
-    if (draft !== lastSavedRef.current) {
+    if (draft !== lastSentRef.current) {
       return;
     }
-    lastSavedRef.current = note.body;
+    lastSentRef.current = note.body;
+    storedRef.current = note.body;
     setDraft(note.body);
   }, [draft, note.body]);
 
+  const save = React.useCallback((body: string) => {
+    lastSentRef.current = body;
+    savingRef.current += 1;
+    attemptRef.current += 1;
+    const attempt = attemptRef.current;
+    void onSaveBody(note.id, body).then((saved) => {
+      savingRef.current -= 1;
+      if (saved) {
+        if (attempt > storedAttemptRef.current) {
+          storedAttemptRef.current = attempt;
+          storedRef.current = body;
+        }
+      } else if (attempt === attemptRef.current) {
+        lastSentRef.current = storedRef.current;
+      }
+    });
+  }, [note.id, onSaveBody]);
+
   React.useEffect(() => {
-    if (draft === lastSavedRef.current) {
+    if (draft === lastSentRef.current) {
       return;
     }
     debounceRef.current = window.setTimeout(() => {
       debounceRef.current = null;
-      // An empty body is a rejected write, not a delete. Leave it unsaved so
-      // the row stays visible and the user can either restore it or delete it.
       if (!draft.trim()) {
         return;
       }
-      lastSavedRef.current = draft;
-      onSaveBody(draft);
+      save(draft);
     }, NOTE_SAVE_DEBOUNCE_MS);
 
     return cancelDebounce;
-  }, [cancelDebounce, draft, onSaveBody]);
+  }, [cancelDebounce, draft, save]);
 
-  React.useEffect(() => cancelDebounce, [cancelDebounce]);
-
-  const handleBlur = React.useCallback(() => {
+  const flushRef = React.useRef<() => void>(() => {});
+  flushRef.current = () => {
     cancelDebounce();
-    if (draft === lastSavedRef.current) {
+    if (draft === lastSentRef.current) {
       return;
     }
     if (!draft.trim()) {
-      // Restore rather than persist a blank: the server rejects it anyway.
-      setDraft(lastSavedRef.current);
+      setDraft(lastSentRef.current);
       return;
     }
-    lastSavedRef.current = draft;
-    onSaveBody(draft);
-  }, [cancelDebounce, draft, onSaveBody]);
-
-  const sourceLabel = note.source === 'selection'
-    ? t('rightSidebar.contextNotesTodo.notes.source.selection')
-    : note.source === 'agent'
-      ? t('rightSidebar.contextNotesTodo.notes.source.agent')
-      : null;
+    save(draft);
+  };
+  React.useEffect(() => () => flushRef.current(), []);
 
   return (
-    <KnowledgeCard
-      expanded={expanded}
-      onToggleExpanded={onToggleExpanded}
-      expandLabel={t('rightSidebar.contextNotesTodo.notes.actions.expand')}
-      footer={sourceLabel ? (
-        <span className="typography-micro text-muted-foreground">{sourceLabel}</span>
-      ) : null}
+    <KnowledgeEntryView
+      showBack={showBack}
+      backLabel={t('rightSidebar.contextNotesTodo.notes.actions.back')}
+      onClose={onClose}
+      meta={<NoteMeta note={note} pinned={pinned} onNavigatedToChat={onNavigatedToChat} />}
       actions={(
         <>
-          <button
-            type="button"
-            onClick={onTogglePinned}
-            className={cn(
-              'inline-flex h-6 w-6 items-center justify-center rounded-md hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
-              pinned ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
-            )}
-            aria-pressed={pinned}
-            aria-label={pinned
-              ? t('rightSidebar.contextNotesTodo.notes.actions.unpin')
-              : t('rightSidebar.contextNotesTodo.notes.actions.pin')}
-            title={pinned
-              ? t('rightSidebar.contextNotesTodo.notes.actions.unpin')
-              : t('rightSidebar.contextNotesTodo.notes.actions.pin')}
-          >
-            {/* Filled means pinned, outline means "pin this" — the same
-                language the work status panel uses. */}
-            <Icon name={pinned ? 'pushpin-2-fill' : 'pushpin'} className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onDelete}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-            aria-label={t('rightSidebar.contextNotesTodo.notes.actions.delete')}
-            title={t('rightSidebar.contextNotesTodo.notes.actions.delete')}
-          >
-            <Icon name="delete-bin" className="h-3.5 w-3.5" />
-          </button>
+          <KnowledgePinToggle alwaysVisible pinned={pinned} onToggle={onTogglePinned} />
+          <KnowledgeMenu
+            alwaysVisible
+            items={[{
+              id: 'delete',
+              label: t('rightSidebar.contextNotesTodo.notes.actions.delete'),
+              destructive: true,
+              onSelect: onDelete,
+            }]}
+          />
         </>
       )}
     >
-      {expanded ? (
-        <Textarea
-          simple
-          autoFocus
-          rows={Math.min(20, Math.max(3, draft.split('\n').length + 1))}
+      <React.Suspense fallback={null}>
+        <NoteEditor
           value={draft}
-          onChange={(event) => setDraft(event.target.value.slice(0, PROJECT_NOTE_BODY_MAX_LENGTH))}
-          onBlur={handleBlur}
-          className="min-h-0 w-full resize-none bg-transparent p-0 typography-ui-label leading-normal text-foreground focus-visible:outline-none focus-visible:ring-0"
+          onChange={setDraft}
+          onBlur={() => flushRef.current()}
+          ariaLabel={t('rightSidebar.contextNotesTodo.notes.editorLabel')}
+          maxLength={PROJECT_NOTE_BODY_MAX_LENGTH}
         />
-      ) : (
-        <p className="line-clamp-3 whitespace-pre-wrap break-words typography-ui-label leading-normal text-foreground" title={draft}>
-          {draft}
-        </p>
-      )}
-    </KnowledgeCard>
+      </React.Suspense>
+    </KnowledgeEntryView>
   );
 };
 
-/**
- * Free-form project notes, one entry per note.
- *
- * Notes are written through their own routes, so this section owns its writes
- * end to end — nothing here has to be persisted alongside todos.
- */
 export const NotesSection: React.FC<{
   projectRef: ProjectRef;
   notes: ProjectNote[];
@@ -167,52 +252,57 @@ export const NotesSection: React.FC<{
   query: string;
   pinnedNoteIds: ReadonlySet<string>;
   onTogglePinned: (noteId: string, pinned: boolean) => Promise<boolean>;
-}> = ({ projectRef, notes, disabled, query, pinnedNoteIds, onTogglePinned }) => {
+  openNoteId: string | null;
+  onOpenNote: (noteId: string | null) => void;
+  split: boolean;
+  onNavigatedToChat?: () => void;
+}> = ({ projectRef, notes, disabled, query, pinnedNoteIds, onTogglePinned, openNoteId, onOpenNote, split, onNavigatedToChat }) => {
   const { t } = useI18n();
-  const [composerText, setComposerText] = React.useState('');
-  // One at a time on purpose: notes can run to 3000 characters each, and
-  // letting several stand open turns the tab into one unbroken wall of text.
-  const [expandedNoteId, setExpandedNoteId] = React.useState<string | null>(null);
-  const notesPanelHeight = useUIStore((state) => state.notesPanelHeight);
-  const setNotesPanelHeight = useUIStore((state) => state.setNotesPanelHeight);
   const createNote = useProjectContextStore((state) => state.createNote);
   const saveNoteBody = useProjectContextStore((state) => state.saveNoteBody);
   const deleteNote = useProjectContextStore((state) => state.deleteNote);
+  const pendingDeletes = usePendingKnowledgeDeletes();
 
   const visibleNotes = React.useMemo(
-    () => notes.filter((note) => matchesRankQuery([note.body], query)),
-    [notes, query],
+    () => notes.filter((note) => (
+      !pendingDeletes.has(noteDeleteKey(projectRef, note.id)) && matchesRankQuery([note.body], query)
+    )),
+    [notes, pendingDeletes, projectRef, query],
   );
 
-  // The store keeps the failure reason; without passing it through, every
-  // failure looks identical to the user and tells them nothing about the cause.
+  const openNote = React.useMemo(
+    () => (openNoteId ? notes.find((note) => note.id === openNoteId) ?? null : null),
+    [notes, openNoteId],
+  );
+
+  React.useEffect(() => {
+    if (openNoteId && !openNote) onOpenNote(null);
+  }, [onOpenNote, openNote, openNoteId]);
+
   const reportFailure = React.useCallback((message: string) => {
     const detail = useProjectContextStore.getState().getEntry(projectRef).error;
     toast.error(message, detail ? { description: detail } : undefined);
   }, [projectRef]);
 
-  const handleAdd = React.useCallback(async () => {
-    const body = composerText.trim();
-    if (!body) {
-      return;
-    }
+  const handleAdd = React.useCallback(async (body: string) => {
     const created = await createNote(projectRef, { body });
     if (!created) {
       reportFailure(t('rightSidebar.contextNotesTodo.toast.createNoteFailed'));
-      return;
+      return false;
     }
-    setComposerText('');
-  }, [composerText, createNote, projectRef, reportFailure, t]);
+    return true;
+  }, [createNote, projectRef, reportFailure, t]);
 
-  const handleDelete = React.useCallback(
-    async (noteId: string) => {
-      const ok = await deleteNote(projectRef, noteId);
-      if (!ok) {
-        reportFailure(t('rightSidebar.contextNotesTodo.toast.deleteNoteFailed'));
-      }
-    },
-    [deleteNote, projectRef, reportFailure, t]
-  );
+  const handleDelete = React.useCallback((noteId: string) => {
+    if (openNoteId === noteId) onOpenNote(null);
+    scheduleKnowledgeDelete({
+      key: noteDeleteKey(projectRef, noteId),
+      message: t('rightSidebar.contextNotesTodo.deleted.note'),
+      undoLabel: t('rightSidebar.contextNotesTodo.undo'),
+      run: () => deleteNote(projectRef, noteId),
+      onFailure: () => reportFailure(t('rightSidebar.contextNotesTodo.toast.deleteNoteFailed')),
+    });
+  }, [deleteNote, onOpenNote, openNoteId, projectRef, reportFailure, t]);
 
   const handleTogglePinned = React.useCallback(
     async (noteId: string, pinned: boolean) => {
@@ -225,75 +315,70 @@ export const NotesSection: React.FC<{
   );
 
   const handleSaveBody = React.useCallback(
-    (noteId: string, body: string) => {
-      void saveNoteBody(projectRef, noteId, body).then((ok: boolean) => {
-        if (!ok) {
-          reportFailure(t('rightSidebar.contextNotesTodo.toast.saveNotesFailed'));
-        }
-      });
+    async (noteId: string, body: string) => {
+      const ok = await saveNoteBody(projectRef, noteId, body);
+      if (!ok) {
+        reportFailure(t('rightSidebar.contextNotesTodo.toast.saveNotesFailed'));
+      }
+      return ok;
     },
     [projectRef, reportFailure, saveNoteBody, t]
   );
 
-  return (
+  const openView = openNote ? (
+    <NoteView
+      key={openNote.id}
+      note={openNote}
+      pinned={pinnedNoteIds.has(openNote.id)}
+      onSaveBody={handleSaveBody}
+      onTogglePinned={() => void handleTogglePinned(openNote.id, !pinnedNoteIds.has(openNote.id))}
+      onDelete={() => handleDelete(openNote.id)}
+      showBack={!split}
+      onClose={() => onOpenNote(null)}
+      onNavigatedToChat={onNavigatedToChat}
+    />
+  ) : null;
+
+  const list = (
     <div className="space-y-2">
-      {/* Counter and add live in the textarea's own footer slot: beside it they
-          cost width the panel does not have and leave the button floating
-          against a tall field. */}
-      <Textarea
-        value={composerText}
-        onChange={(event) => setComposerText(event.target.value.slice(0, PROJECT_NOTE_BODY_MAX_LENGTH))}
+      <KnowledgeComposer
+        multiline
         placeholder={t('rightSidebar.contextNotesTodo.notes.placeholder')}
-        resizedHeight={notesPanelHeight}
-        onResizeHeightChange={setNotesPanelHeight}
-        useScrollShadow
-        scrollShadowSize={56}
+        addLabel={t('rightSidebar.contextNotesTodo.notes.addAria')}
+        maxLength={PROJECT_NOTE_BODY_MAX_LENGTH}
+        projectPath={projectRef.path}
+        draftKind="note"
         disabled={disabled}
-        endSlot={(
-          <>
-            <span className="typography-meta text-muted-foreground">
-              {composerText.length}/{PROJECT_NOTE_BODY_MAX_LENGTH}
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleAdd()}
-              disabled={disabled || composerText.trim().length === 0}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-40"
-              aria-label={t('rightSidebar.contextNotesTodo.notes.addAria')}
-              title={t('rightSidebar.contextNotesTodo.notes.addAria')}
-            >
-              <Icon name="add" className="h-4 w-4" />
-            </button>
-          </>
-        )}
+        onSubmit={handleAdd}
       />
 
-      {/* No frame around the list: each note is a bordered card, and an outer
-          border sitting flush against them read as lines joining the cards. */}
-      <div>
-        {visibleNotes.length === 0 ? (
-          <p className="typography-meta text-muted-foreground">
-            {query.trim()
-              ? t('rightSidebar.contextNotesTodo.search.noResults', { query: query.trim() })
-              : t('rightSidebar.contextNotesTodo.notes.empty')}
+      {visibleNotes.length === 0 ? (
+        query.trim() ? (
+          <p className="px-1 typography-meta text-muted-foreground">
+            {t('rightSidebar.contextNotesTodo.search.noResults', { query: query.trim() })}
           </p>
-        ) : (
-          <ul className="flex flex-col gap-1.5">
-            {visibleNotes.map((note) => (
-              <NoteRow
-                key={note.id}
-                note={note}
-                pinned={pinnedNoteIds.has(note.id)}
-                expanded={expandedNoteId === note.id}
-                onToggleExpanded={() => setExpandedNoteId((current) => (current === note.id ? null : note.id))}
-                onSaveBody={(body) => handleSaveBody(note.id, body)}
-                onTogglePinned={() => void handleTogglePinned(note.id, !pinnedNoteIds.has(note.id))}
-                onDelete={() => void handleDelete(note.id)}
-              />
-            ))}
-          </ul>
-        )}
-      </div>
+        ) : null
+      ) : (
+        <ul className="flex flex-col gap-1.5">
+          {visibleNotes.map((note) => (
+            <NoteCard
+              key={note.id}
+              selected={split && note.id === openNoteId}
+              note={note}
+              pinned={pinnedNoteIds.has(note.id)}
+              onOpen={() => onOpenNote(note.id)}
+              onTogglePinned={() => void handleTogglePinned(note.id, !pinnedNoteIds.has(note.id))}
+              onDelete={() => handleDelete(note.id)}
+              onNavigatedToChat={onNavigatedToChat}
+            />
+          ))}
+        </ul>
+      )}
     </div>
   );
+
+  if (split) {
+    return <KnowledgeSplit list={list} detail={openView} emptyLabel={t('rightSidebar.contextNotesTodo.notes.selectHint')} />;
+  }
+  return openView ?? list;
 };

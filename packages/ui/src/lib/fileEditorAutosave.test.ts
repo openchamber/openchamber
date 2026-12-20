@@ -18,10 +18,16 @@ describe('shouldScheduleFileAutosave', () => {
     expect(shouldScheduleFileAutosave(ready)).toBe(true);
   });
 
-  test('skips while loading or when loaded path mismatches selection', () => {
-    expect(shouldScheduleFileAutosave({ ...ready, fileLoading: true })).toBe(false);
-    expect(shouldScheduleFileAutosave({ ...ready, loadedFilePath: null })).toBe(false);
+  // #746: an empty draft left by a slow or failed read must never be written
+  // over the file. Every stage of an unfinished load keeps autosave off.
+  test('skips at every stage of an unfinished load', () => {
+    // Read in flight: loading, nothing loaded yet.
+    expect(shouldScheduleFileAutosave({ ...ready, fileLoading: true, loadedFilePath: null })).toBe(false);
+    // Read failed: loading ended, but a failed read never marks the file loaded.
+    expect(shouldScheduleFileAutosave({ ...ready, fileLoading: false, loadedFilePath: null })).toBe(false);
+    // Switching files: the previous file is still the loaded one.
     expect(shouldScheduleFileAutosave({ ...ready, loadedFilePath: '/repo/other.txt' })).toBe(false);
+    expect(shouldScheduleFileAutosave({ ...ready, fileLoading: true, loadedFilePath: '/repo/other.txt' })).toBe(false);
   });
 
   test('skips when autosave disabled or file is binary', () => {

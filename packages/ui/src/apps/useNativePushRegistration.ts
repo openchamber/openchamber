@@ -1,37 +1,43 @@
 import React from 'react';
+import { registerPlugin } from '@capacitor/core';
 
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { phoneAccountApiUrl } from '@/lib/account/phoneAccountSwitch';
 import { getClientPlatform } from '@/lib/platform';
+import type { ApnsTokenPayload } from '@/lib/api/push';
 import { useUIStore } from '@/stores/useUIStore';
+import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
-/**
- * Registers the native iOS APNs device token with the connected server so the app can
- * receive remote push even when suspended/closed. Delivery goes through the central relay
- * (server posts generic text → relay signs+sends) — see
- * `packages/web/server/lib/notifications/APNS.md`.
- *
- * Lazy-imports `@capacitor/push-notifications` (only present in the Capacitor shell),
- * mirroring the other `@capacitor/*` integrations in MobileApp. On `registration` the
- * device token is sent to the server via `apis.push.registerApnsToken`; tapping a push
- * deep-links to its session. Pass `enabled = isNativeMobileApp && isConnected`; the hook
- * additionally gates on the `nativeNotificationsEnabled` setting and re-registers when
- * the connection (and thus the active server endpoint) changes.
- */
-// Native push: iOS uses APNs, Android uses FCM. Both are set up natively (google-services.json +
-// the Google Services Gradle plugin on Android), so @capacitor/push-notifications' register()
-// returns the right token per platform. The token is sent to the server tagged with its platform
-// so the relay routes it to APNs vs FCM.
-// APNs environment of this build. Xcode/dev-signed installs get sandbox device tokens,
-// TestFlight/App Store installs get production ones; the native iOS shell reports which via
-// a global injected in SceneDelegate (see packages/mobile/ios/App/App/AppDelegate.swift).
-// Undefined when the global is absent (Android, or a shell predating the injection) — the
-// server then defaults to production, matching released builds.
+import { MOBILE_CONNECTIONS_CHANGED_EVENT } from './mobileConnections';
+import { loadStoredPushToken, nativePushHasTarget, syncPushTokenToSavedConnections } from './mobilePushTokens';
+
 const getApnsEnvironment = (): 'sandbox' | 'production' | undefined => {
   if (typeof window === 'undefined') return undefined;
   const env = (window as typeof window & { __OPENCHAMBER_APNS_ENV__?: string }).__OPENCHAMBER_APNS_ENV__;
   if (env === 'development') return 'sandbox';
   if (env === 'production') return 'production';
   return undefined;
+};
+
+const PUSH_KEY_PATTERN = /^[A-Za-z0-9+/]{43}=$/;
+
+declare global {
+  interface Window {
+    __OPENCHAMBER_PUSH_KEY__?: string;
+  }
+}
+
+interface PushKeyPlugin {
+  get(): Promise<{ key: string }>;
+}
+
+const PushKey = registerPlugin<PushKeyPlugin>('PushKey');
+
+const getPushKey = async (): Promise<string | undefined> => {
+  const injected = window.__OPENCHAMBER_PUSH_KEY__;
+  if (injected && PUSH_KEY_PATTERN.test(injected)) return injected;
+  const key = await PushKey.get().then((result) => result.key).catch(() => undefined);
+  return key && PUSH_KEY_PATTERN.test(key) ? key : undefined;
 };
 
 const isNativePushPlatform = (): boolean => {
@@ -42,9 +48,34 @@ const isNativePushPlatform = (): boolean => {
 };
 
 export const useNativePushRegistration = (options: { enabled: boolean }): void => {
-  const { enabled } = options;
+  const signedIn = useOpenChamberAccountStore((state) => state.status?.available === true && state.status.accounts.length > 0);
+  const enabled = options.enabled || signedIn;
   const nativeNotificationsEnabled = useUIStore((state) => state.nativeNotificationsEnabled);
   const lastTokenRef = React.useRef<string | null>(null);
+  const tokenPayloadRef = React.useRef<ApnsTokenPayload | null>(null);
+  const syncQueueRef = React.useRef<Promise<void>>(Promise.resolve());
+  const serverPushRef = React.useRef(true);
+
+  const syncToken = React.useCallback((tokenPayload: ApnsTokenPayload, action: 'register' | 'unregister'): Promise<void> => {
+    const run = async () => {
+      const payload = { ...tokenPayload };
+      const accounts = phoneAccountApiUrl() !== null;
+      if (accounts && action === 'register' && (payload.platform === 'ios' || payload.platform === 'android')) {
+        await accountActions.registerPush({ token: payload.token, platform: payload.platform, apnsEnv: payload.environment });
+        const accountDeviceIds = await accountActions.deviceIds();
+        if (accountDeviceIds.length > 0) payload.accountDeviceIds = accountDeviceIds;
+      }
+      if (accounts && action === 'unregister') await accountActions.unregisterPush();
+      if (action === 'register' && !serverPushRef.current) return;
+      const activeCovered = await syncPushTokenToSavedConnections(payload, action).catch(() => false);
+      if (activeCovered) return;
+      const apis = getRegisteredRuntimeAPIs();
+      if (action === 'register') await apis?.push?.registerApnsToken?.(payload);
+      else await apis?.push?.unregisterApnsToken?.(payload);
+    };
+    syncQueueRef.current = syncQueueRef.current.then(run, run).catch(() => undefined);
+    return syncQueueRef.current;
+  }, []);
 
   React.useEffect(() => {
     if (!enabled || !nativeNotificationsEnabled || !isNativePushPlatform()) {
@@ -58,6 +89,11 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
       .then(async ({ PushNotifications }) => {
         if (disposed) return;
 
+        const delivery = await Promise.resolve(getRegisteredRuntimeAPIs()?.push?.getDeliveryStatus?.()).catch(() => null);
+        if (disposed) return;
+        serverPushRef.current = options.enabled && nativePushHasTarget(delivery);
+        if (!serverPushRef.current && !signedIn) return;
+
         let permission = await PushNotifications.checkPermissions().catch(() => null);
         if (permission?.receive !== 'granted') {
           permission = await PushNotifications.requestPermissions().catch(() => null);
@@ -66,13 +102,35 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
           return;
         }
 
+        if (tokenPayloadRef.current) {
+          void syncToken(tokenPayloadRef.current, 'register');
+        } else {
+          void loadStoredPushToken().then((stored) => {
+            if (disposed || !stored || tokenPayloadRef.current) return;
+            tokenPayloadRef.current = stored;
+            void syncToken(stored, 'register');
+          });
+        }
+
+        const handleConnectionsChanged = () => {
+          const payload = tokenPayloadRef.current;
+          if (payload && useUIStore.getState().nativeNotificationsEnabled) void syncToken(payload, 'register');
+        };
+        window.addEventListener(MOBILE_CONNECTIONS_CHANGED_EVENT, handleConnectionsChanged);
+        cleanup.push(() => window.removeEventListener(MOBILE_CONNECTIONS_CHANGED_EVENT, handleConnectionsChanged));
+
         const registrationHandle = await PushNotifications.addListener('registration', (token) => {
           lastTokenRef.current = token.value;
-          const apis = getRegisteredRuntimeAPIs();
-          void apis?.push?.registerApnsToken?.({
-            token: token.value,
-            platform: getClientPlatform(),
-            environment: getApnsEnvironment(),
+          void getPushKey().then((pushKey) => {
+            if (disposed || !useUIStore.getState().nativeNotificationsEnabled) return;
+            const payload: ApnsTokenPayload = {
+              token: token.value,
+              platform: getClientPlatform(),
+              environment: getApnsEnvironment(),
+            };
+            if (pushKey) payload.pushKey = pushKey;
+            tokenPayloadRef.current = payload;
+            void syncToken(payload, 'register');
           });
         });
 
@@ -80,9 +138,6 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
           console.warn('[Push] APNs registration error:', error);
         });
 
-        // Note: notification-tap handling lives in the deep-link layer (`useDeepLinkSource`
-        // in deepLinkNavigation), registered unconditionally so cold-launch taps aren't lost
-        // while disconnected.
 
         await PushNotifications.register().catch(() => undefined);
 
@@ -102,17 +157,20 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
       disposed = true;
       cleanup.forEach((remove) => remove());
     };
-  }, [enabled, nativeNotificationsEnabled]);
+  }, [enabled, nativeNotificationsEnabled, options.enabled, signedIn, syncToken]);
 
-  // When notifications are turned off, drop the token from the server so it stops
-  // pushing to this device. (Separate from the register effect so a transient
-  // disconnect doesn't unregister.)
   React.useEffect(() => {
     if (nativeNotificationsEnabled) return;
     const token = lastTokenRef.current;
-    if (!token) return;
-    lastTokenRef.current = null;
-    const apis = getRegisteredRuntimeAPIs();
-    void apis?.push?.unregisterApnsToken?.({ token });
-  }, [nativeNotificationsEnabled]);
+    const payload: ApnsTokenPayload | null = tokenPayloadRef.current ?? (token ? { token } : null);
+    if (payload) {
+      lastTokenRef.current = null;
+      tokenPayloadRef.current = null;
+      void syncToken(payload, 'unregister');
+      return;
+    }
+    void loadStoredPushToken().then((stored) => {
+      if (stored && !useUIStore.getState().nativeNotificationsEnabled) void syncToken(stored, 'unregister');
+    });
+  }, [nativeNotificationsEnabled, syncToken]);
 };

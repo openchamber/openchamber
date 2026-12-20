@@ -1,0 +1,48 @@
+---
+title: Máquinas
+description: Conecta computadores e teléfonos a OpenChamber e xestiona o acceso e a capacidade para axentes.
+---
+
+# Máquinas
+
+Usa **Axustes → Máquinas** para conectar outro computador que executa OpenChamber. Cando apareza na lista, podes [abrir as súas sesións](/gl/sidebar/#sesións-noutras-máquinas) na ventá actual ou usar OpenChamber nesa máquina nunha ventá propia.
+
+## Engadir cunha ligazón de vinculación
+
+1. No computador que queres engadir, abre **Axustes → Máquinas → Quen pode usar este equipo** e selecciona **Usar este equipo dende un teléfono ou outro equipo → Outro equipo**.
+2. Introduce o nome do computador desde o que te vas conectar, selecciona **Crear ligazón** e despois **Copiar a ligazón**.
+3. No computador desde o que te conectas, abre **Axustes → Máquinas → Usar outra máquina dende aquí → Ligazón de vinculación**, pega a ligazón e engade a máquina.
+
+A máquina aparece en **Máquinas**. A ligazón funciona unha vez e caduca se non se usa. Para darlle acceso a un teléfono, escolle **Teléfono (código QR)** e [escanea o código QR](/gl/connect-devices/).
+
+## Engadir por enderezo ou SSH
+
+Abre **Axustes → Máquinas → Usar outra máquina dende aquí** e escolle unha conexión:
+
+- **Enderezo**. Introduce un enderezo ao que poida chegar o teu servidor de OpenChamber. Na web, introduce o contrasinal da interface da máquina se ten un. O formulario de enderezo da app de escritorio acepta un token de conexión e cabeceiras de solicitude adicionais. Para un computador ao outro lado de internet, usa unha ligazón de vinculación.
+- **SSH**. Na web, introduce un destino SSH como `user@host` e o porto de OpenChamber nesa máquina. O servidor usa as súas chaves SSH ou o seu axente. Se OpenChamber aínda non se executa alí, selecciona **Instalar OpenChamber nesa máquina se fai falta**. Na app de escritorio, escolle un host SSH gardado ou introduce a orde SSH que usas normalmente. Consulta [Hosts SSH e proxy](/gl/ssh-hosts-proxying/).
+
+Se a máquina non se conecta, consulta [Solución de problemas do acceso remoto](/gl/troubleshooting/remote-access/).
+
+## Estado e accións da máquina
+
+A fila dunha máquina amosa o seu nome, o estado da conexión, a ruta e a versión de OpenChamber. Para as máquinas incluídas na selección automática de máquina, a fila amosa tamén as prazas libres para axentes. Desprega a fila para ver os seus proxectos e calquera [proxecto que mantén actualizado](/gl/projects-on-machines/).
+
+Abre o menú da fila para abrir ou engadir un proxecto, renomear a máquina, activar **Enviar traballo aquí cando haxa oco**, cambiar os seus **Axentes á vez** cando está activado, ou volver tentar a conexión se está sen conexión. As accións dispoñibles dependen da conexión:
+
+- **Escritorio**. Escolle **Cambiar esta ventá a ela** para cambiar a ventá enteira, ou **Abrir na súa propia ventá** para manter as dúas abertas. **Abrir ao iniciar** convértea na conexión de arranque. Usa **Editar a conexión** para cambiar os seus axustes. As conexións SSH tamén ofrecen **Conectar** ou **Desconectar**.
+- **Web**. Escolle **Abrir nunha lapela nova** cando o navegador pode abrir directamente o enderezo da máquina.
+
+**Quitar** saca a máquina da lista e deixa alí as súas sesións e ficheiros. Se non se puido revogar o acceso porque a máquina estaba sen conexión, segue a mensaxe da fila ou revoga o acceso na outra máquina.
+
+## Este equipo
+
+- **Enviar traballo aquí cando haxa oco** permite que a [selección automática de máquina](/gl/agent-control-tool/#iniciar-unha-sesión-noutra-máquina) escolla este computador.
+- **Axentes á vez** aparece cando iso está activado. A selección automática de máquina e os axentes dos workflows deixan de enviar traballo aquí cando hai ese número de sesións en execución.
+- **Onde clonan proxectos outras máquinas** define onde clona este computador os proxectos doutras máquinas.
+
+## Quen pode usar este equipo
+
+**Quen pode usar este equipo** lista as conexións ás que este computador deu acceso, como obtivo acceso cada unha e cando. Usa **Revogar** nunha entrada para cortar o seu acceso. Para volver conectar despois dunha revogación, crea unha ligazón de vinculación nova neste computador.
+
+Un equipo que usa este como máquina ten ademais **Permitir ferramentas de axentes e workflows de …**. Desactívao para que as ferramentas de axentes e os workflows de OpenChamber nese equipo non usen este. A persoa que o usa pode seguir abrindo e usando sesións aquí. As sesións e tarefas programadas que os axentes xa iniciaron seguen en marcha ata que as deteñas. Os programas dese equipo aínda poden actuar como esa persoa; para cortalo todo, revoga o seu acceso.

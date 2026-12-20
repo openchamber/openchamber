@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import CryptoKit
 import GameController
 import UserNotifications
 import WebKit
@@ -60,6 +61,36 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
     }
 
+    // A background push from the server that removes notifications whose cause was handled
+    // elsewhere (PushClearing), and sets the icon badge to the count that remains. iOS wakes
+    // the app for it unless the user swiped the app away; those notifications then go with
+    // the next visible push.
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        let entries = PushClearing.entries(in: userInfo)
+        guard !entries.isEmpty else {
+            completionHandler(.noData)
+            return
+        }
+        let badge = userInfo["badge"] as? Int
+        PushClearing.removeDelivered(entries) {
+            DispatchQueue.main.async {
+                // While the app is in front its badge stays cleared (sceneDidBecomeActive).
+                if let badge, application.applicationState != .active {
+                    if #available(iOS 17.0, *) {
+                        UNUserNotificationCenter.current().setBadgeCount(badge)
+                    } else {
+                        UIApplication.shared.applicationIconBadgeNumber = badge
+                    }
+                }
+                completionHandler(.newData)
+            }
+        }
+    }
+
 }
 
 /// APNs environment of this build: "development" for Xcode/dev-signed installs,
@@ -68,6 +99,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 /// production. Exposed to the web layer so the server can deliver each device token to
 /// the APNs endpoint that actually knows it (sandbox vs production).
 let apnsEnvironment: String = {
+    #if targetEnvironment(simulator)
+    return "development"
+    #else
     guard let path = Bundle.main.path(forResource: "embedded", ofType: "mobileprovision"),
           let data = FileManager.default.contents(atPath: path),
           // isoLatin1, not ascii/utf8: the profile is a binary CMS envelope around the XML
@@ -77,6 +111,66 @@ let apnsEnvironment: String = {
     }
     let pattern = "<key>aps-environment</key>\\s*<string>development</string>"
     return profile.range(of: pattern, options: .regularExpression) != nil ? "development" : "production"
+    #endif
+}()
+
+/// The key this phone opens end-to-end sealed push text with (base64, 32 bytes).
+/// Made once and kept in the App Group, where the notification service
+/// extension reads it; the web layer hands it to the server with the push
+/// token (`__OPENCHAMBER_PUSH_KEY__`, useNativePushRegistration). The relay,
+/// Apple and Google then carry only sealed text. See the server's push-seal.js.
+let pushSealKey: String = {
+    let storageKey = "pushSealKey"
+    let defaults = UserDefaults(suiteName: "group.com.openchamber.app")
+    if let stored = defaults?.string(forKey: storageKey),
+       Data(base64Encoded: stored)?.count == 32 {
+        return stored
+    }
+    var bytes = [UInt8](repeating: 0, count: 32)
+    guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+        return ""
+    }
+    let key = Data(bytes).base64EncodedString()
+    defaults?.set(key, forKey: storageKey)
+    return key
+}()
+
+/// The P-256 key this phone opens `v2.` sealed pushes with, which a server seals to an
+/// OpenChamber account device without ever holding a shared secret. Made once and kept in the
+/// App Group next to the v1 key, where the notification service extension reads it. Nil when
+/// the App Group is unavailable, since the extension could not open anything sealed to it.
+let pushSealPrivateKeyV2: P256.KeyAgreement.PrivateKey? = {
+    let storageKey = "pushSealKeyV2"
+    guard let defaults = UserDefaults(suiteName: "group.com.openchamber.app") else { return nil }
+    if let stored = defaults.string(forKey: storageKey),
+       let raw = Data(base64Encoded: stored),
+       let key = try? P256.KeyAgreement.PrivateKey(rawRepresentation: raw) {
+        return key
+    }
+    let key = P256.KeyAgreement.PrivateKey()
+    defaults.set(key.rawRepresentation.base64EncodedString(), forKey: storageKey)
+    return key
+}()
+
+/// The public half of `pushSealPrivateKeyV2` as JWK JSON (`__OPENCHAMBER_PUSH_SEAL_JWK__`,
+/// mobilePushSealKey.ts), or "" when there is no key.
+let pushSealPublicJwkV2: String = {
+    guard let point = pushSealPrivateKeyV2?.publicKey.x963Representation, point.count == 65 else { return "" }
+    let base64url = { (bytes: Data) -> String in
+        bytes.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+    let jwk = [
+        "kty": "EC",
+        "crv": "P-256",
+        "x": base64url(point.subdata(in: 1..<33)),
+        "y": base64url(point.subdata(in: 33..<65)),
+    ]
+    guard let data = try? JSONSerialization.data(withJSONObject: jwk, options: [.sortedKeys]),
+          let text = String(data: data, encoding: .utf8) else { return "" }
+    return text
 }()
 
 /// Bridge subclass (referenced from Main.storyboard) whose job is to expose native-only
@@ -90,6 +184,8 @@ let apnsEnvironment: String = {
 /// capacitorDidLoad() runs after that swap but before loadWebView() starts the initial page load.
 class BridgeViewController: CAPBridgeViewController {
     private var keyboardObservers: [NSObjectProtocol] = []
+    private var pageLoadObserver: NSKeyValueObservation?
+    private var windowControlsInsets = UIEdgeInsets.zero
 
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
@@ -105,12 +201,38 @@ class BridgeViewController: CAPBridgeViewController {
         let attached = GCKeyboard.coalesced != nil
         let source = """
         window.__OPENCHAMBER_APNS_ENV__ = '\(apnsEnvironment)';
+        window.__OPENCHAMBER_PUSH_KEY__ = '\(pushSealKey)';
+        window.__OPENCHAMBER_PUSH_SEAL_JWK__ = '\(pushSealPublicJwkV2)';
         window.__OPENCHAMBER_HARDWARE_KEYBOARD__ = \(attached ? "true" : "false");
         """
         webView?.configuration.userContentController.addUserScript(
             WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
         observeHardwareKeyboard()
+        observeWindowControls()
+        // App-local plugin: iOS Shortcuts / Siri new-session requests (ShortcutRequests.swift).
+        bridge?.registerPluginInstance(ShortcutRequestsPlugin())
+        bridge?.registerPluginInstance(RuntimeWebSocketPlugin())
+        bridge?.registerPluginInstance(MobileDevTunnelPlugin())
+        bridge?.registerPluginInstance(KeepAwakePlugin())
+        bridge?.registerPluginInstance(SharedFilesPlugin())
+        bridge?.registerPluginInstance(PushBannersPlugin())
+        bridge?.registerPluginInstance(PushSealDevicesPlugin())
+        bridge?.registerPluginInstance(AccountKeyPlugin())
+        bridge?.registerPluginInstance(PictureSavePlugin())
+        bridge?.registerPluginInstance(VoiceConversationPlugin())
+        restrictBridgeToMainFrame()
+    }
+
+    /// Capacitor answers its `bridge` message handler from every frame, and
+    /// WebKit exposes the handler to cross-origin frames too. Extension panels
+    /// and the dev-server preview are such frames, running pages the app does
+    /// not control, so only the app's own document may call native plugins.
+    private func restrictBridgeToMainFrame() {
+        guard let handler = (bridge as? CapacitorBridge)?.webViewDelegationHandler else { return }
+        let controller = handler.contentController
+        controller.removeScriptMessageHandler(forName: "bridge")
+        controller.add(MainFrameBridgeHandler(target: handler), name: "bridge")
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -130,6 +252,15 @@ class BridgeViewController: CAPBridgeViewController {
                 self?.refreshHardwareKeyboardState()
             }
         }
+    }
+
+    /// The status bar plugin lowers the web view by the status bar's height minus its own top
+    /// inset after every resize. A windowed iPad app lies below the status bar, so that left
+    /// an empty strip above the page.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard traitCollection.userInterfaceIdiom == .pad, let bounds = view.superview?.bounds, view.frame != bounds else { return }
+        view.frame = bounds
     }
 
     /// Re-read GameController and push the current answer to the web layer.
@@ -160,10 +291,78 @@ class BridgeViewController: CAPBridgeViewController {
         """)
     }
 
+    /// iPadOS draws the window buttons of a windowed app over its top corner and reports them
+    /// only through the corner-adapted safe area, which CSS cannot read. The page gets the
+    /// room they take on each side as `--oc-window-controls-left/right`; its top rows step
+    /// aside by it. Both are 0 in full screen and on iPhone.
+    private func observeWindowControls() {
+        guard #available(iOS 26.0, *), traitCollection.userInterfaceIdiom == .pad, let webView else { return }
+        let probe = WindowControlsProbe { [weak self] in self?.updateWindowControlsInsets() }
+        probe.isHidden = true
+        probe.translatesAutoresizingMaskIntoConstraints = false
+        webView.addSubview(probe)
+        let region = webView.layoutGuide(for: .safeArea(cornerAdaptation: .horizontal))
+        NSLayoutConstraint.activate([
+            probe.leadingAnchor.constraint(equalTo: region.leadingAnchor),
+            probe.trailingAnchor.constraint(equalTo: region.trailingAnchor),
+            probe.topAnchor.constraint(equalTo: region.topAnchor),
+            probe.bottomAnchor.constraint(equalTo: region.bottomAnchor),
+        ])
+        // A loaded or reloaded page starts without the values.
+        pageLoadObserver = webView.observe(\.isLoading) { [weak self] webView, _ in
+            if !webView.isLoading { self?.publishWindowControlsInsets() }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func updateWindowControlsInsets() {
+        guard let webView else { return }
+        let adapted = webView.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
+        let plain = webView.safeAreaInsets
+        // The horizontal region also avoids the rounded corners of the window and the screen.
+        // Only the buttons lower the top of the vertical one, and they take the wider side.
+        let vertical = webView.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
+        let left = adapted.left - plain.left
+        let right = adapted.right - plain.right
+        var insets = UIEdgeInsets.zero
+        if vertical.top > plain.top {
+            if left >= right { insets.left = left } else { insets.right = right }
+        }
+        guard insets != windowControlsInsets else { return }
+        windowControlsInsets = insets
+        publishWindowControlsInsets()
+    }
+
+    private func publishWindowControlsInsets() {
+        webView?.evaluateJavaScript("""
+        document.documentElement.style.setProperty('--oc-window-controls-left', '\(windowControlsInsets.left)px');
+        document.documentElement.style.setProperty('--oc-window-controls-right', '\(windowControlsInsets.right)px');
+        """)
+    }
+
     deinit {
         for observer in keyboardObservers {
             NotificationCenter.default.removeObserver(observer)
         }
+    }
+}
+
+/// Follows a layout region through constraints, so it lays out whenever the region changes,
+/// also when the window buttons come or go without the window changing size.
+private final class WindowControlsProbe: UIView {
+    private let onLayout: () -> Void
+
+    init(onLayout: @escaping () -> Void) {
+        self.onLayout = onLayout
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout()
     }
 }
 
@@ -187,6 +386,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         if let urlContext = connectionOptions.urlContexts.first {
             _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: urlContext.url, options: [:])
+        }
+        // A quick action that launched the app arrives here rather than in performActionFor.
+        if let shortcutItem = connectionOptions.shortcutItem {
+            _ = openShortcut(shortcutItem)
         }
         if let userActivity = connectionOptions.userActivities.first {
             _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, continue: userActivity) { _ in }
@@ -221,6 +424,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         writeWidgetSnapshot()
     }
 
+    private static let dictateShortcutType = "com.openchamber.app.shortcut.dictate"
     private static let widgetAppGroup = "group.com.openchamber.app"
     private static let widgetSnapshotKey = "widgetSnapshot"
 
@@ -276,5 +480,45 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, continue: userActivity) { _ in }
+    }
+
+    func windowScene(
+        _ windowScene: UIWindowScene,
+        performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        completionHandler(openShortcut(shortcutItem))
+    }
+
+    /// The quick actions are declared in Info.plist. A navigation action carries the deep link it
+    /// opens in its user info, so the routes stay in the web layer's vocabulary (`deepLinks.ts`).
+    /// Dictate starts the microphone, which no link may do since any app or web page can open
+    /// one, so it goes to the page through the shortcut inbox (ShortcutRequests.swift) instead;
+    /// only the system delivers a quick action.
+    @discardableResult
+    private func openShortcut(_ item: UIApplicationShortcutItem) -> Bool {
+        if item.type == SceneDelegate.dictateShortcutType {
+            ShortcutRequestInbox.deliverDictation()
+            return true
+        }
+        guard let text = item.userInfo?["url"] as? String, let url = URL(string: text) else {
+            return false
+        }
+        _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: url, options: [:])
+        return true
+    }
+}
+
+/// Forwards bridge messages of the main frame to Capacitor and drops the rest.
+private final class MainFrameBridgeHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+
+    init(target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame else { return }
+        target?.userContentController(userContentController, didReceive: message)
     }
 }

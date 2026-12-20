@@ -1,0 +1,23 @@
+---
+title: Projekt na innej maszynie
+description: Przygotuj projekt Git na innej maszynie raz lub aktualizuj go na bieżąco na potrzeby przyszłych sesji.
+---
+
+# Projekt na innej maszynie
+
+Menu projektu na pasku bocznym pozwala przygotować go na [dodanej maszynie](/pl/remote-instances/).
+
+1. Wybierz **Użyj na innym komputerze…** i wskaż maszynę.
+2. Użyj kopii roboczej, która już tam jest, albo pozwól OpenChamber sklonować repozytorium Git za pomocą danych dostępu do Git tej maszyny.
+3. Aby przygotować projekt jednorazowo, zostaw **Aktualizuj na bieżąco** wyłączone. Po włączeniu maszyna pobiera zmiany ze zdalnego repozytorium Git regularnie i przed każdą nową sesją. Nowe sesje w takim projekcie zaczynają się we własnym [worktree](/pl/worktrees/) opartym na najnowszej gałęzi domyślnej.
+4. W sekcji **Pliki ignorowane przez git** zaznacz pliki potrzebne maszynie, na przykład `.env`, jeśli Git go ignoruje. Wybierz **Użyj na**, a po nim nazwę maszyny.
+
+Gdy okno pokaże **Gotowe na** maszynie, możesz rozpocząć tam sesję, [przenieść tam sesję](/pl/move-session-to-machine/) albo [poprosić agenta, żeby ją rozpoczął](/pl/agent-control-tool/#rozpoczynanie-sesji-na-innej-maszynie).
+
+## Które pliki mogą pojechać razem z projektem
+
+Kopia robocza Git pochodzi z repozytorium. Dodatkowe pliki, które wybierzesz, muszą być nieśledzonymi plikami, które Git ignoruje. OpenChamber wysyła je przez HTTPS, SSH lub [Private Relay](/pl/private-relay/), nigdy przez zwykły HTTP w sieci. Plik, który już istnieje w miejscu docelowym, zostaje bez zmian. **Aktualizuj na bieżąco** pobiera aktualizacje z Git; nie kopiuje ciągle twoich lokalnych ignorowanych plików.
+
+## Wyłączanie aktualizacji projektu
+
+Otwórz **Ustawienia → Maszyny**, rozwiń wiersz maszyny i wybierz przy projekcie **Przestań aktualizować**. Kopia robocza i jej sesje zostają na maszynie.

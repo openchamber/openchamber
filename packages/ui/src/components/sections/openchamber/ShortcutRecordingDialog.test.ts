@@ -58,8 +58,63 @@ describe('ShortcutRecordingDialog recording state', () => {
     const state = { chords: ['mod+k', 'mod+p'], livePreview: null, settled: true };
     expect(updateShortcutRecordingState(emptyState, keyEvent('Enter'), 'keydown').chords).toEqual(['enter']);
     expect(updateShortcutRecordingState(emptyState, keyEvent('Escape'), 'keydown').chords).toEqual(['escape']);
-    expect(updateShortcutRecordingState(state, keyEvent('Backspace'), 'keydown').chords).toEqual(['mod+k']);
-    expect(updateShortcutRecordingState(state, keyEvent('Backspace'), 'keydown').settled).toBe(false);
-    expect(updateShortcutRecordingState({ chords: ['mod+k'], livePreview: null, settled: false }, keyEvent('Backspace'), 'keydown')).toEqual(emptyState);
+    const removed = updateShortcutRecordingState(state, keyEvent('Backspace'), 'keydown');
+    expect(removed).toEqual({ chords: ['mod+k'], livePreview: null, settled: true });
+    expect(updateShortcutRecordingState(removed, keyEvent('Backspace'), 'keydown')).toEqual(emptyState);
+    expect(updateShortcutRecordingState(emptyState, keyEvent('Backspace'), 'keydown')).toEqual(emptyState);
+  });
+
+  test('records Backspace as the second key while a sequence waits for it', () => {
+    const leader = { chords: ['mod+k'], livePreview: null, settled: false };
+    expect(updateShortcutRecordingState(leader, keyEvent('Backspace'), 'keydown')).toEqual({
+      chords: ['mod+k', 'backspace'], livePreview: null, settled: true,
+    });
+  });
+
+  test('records Backspace held with a modifier, as the mod+backspace and alt+backspace defaults use', () => {
+    const mac = { macModifiers: true };
+    const leader = { chords: ['mod+k'], livePreview: null, settled: false };
+    expect(updateShortcutRecordingState(emptyState, keyEvent('Backspace', { metaKey: true }), 'keydown', 2, mac).chords).toEqual(['mod+backspace']);
+    expect(updateShortcutRecordingState(emptyState, keyEvent('Backspace', { metaKey: true, shiftKey: true }), 'keydown', 2, mac).chords).toEqual(['mod+shift+backspace']);
+    expect(updateShortcutRecordingState(emptyState, keyEvent('Backspace', { altKey: true }), 'keydown', 2, mac).chords).toEqual(['alt+backspace']);
+    expect(updateShortcutRecordingState(leader, keyEvent('Backspace', { metaKey: true }), 'keydown', 2, mac).chords).toEqual(['mod+k', 'mod+backspace']);
+  });
+
+  test('maxChords=1 settles on the first chord', () => {
+    const first = updateShortcutRecordingState(emptyState, keyEvent('m', { altKey: true }), 'keydown', 1);
+    expect(first.chords).toEqual(['alt+m']);
+    expect(first.settled).toBe(true);
+  });
+
+  test('maxChords=1 replaces an already-settled chord in one press', () => {
+    const settled = { chords: ['alt+m'], livePreview: null, settled: true };
+    const next = updateShortcutRecordingState(settled, keyEvent('k', { ctrlKey: true }), 'keydown', 1);
+    expect(next).toEqual({ chords: ['mod+k'], livePreview: null, settled: true });
+  });
+
+  test('on macOS records Control and Command as separate modifiers', () => {
+    const mac = { macModifiers: true };
+    expect(updateShortcutRecordingState(emptyState, keyEvent('n', { ctrlKey: true }), 'keydown', 1, mac).chords).toEqual(['ctrl+n']);
+    expect(updateShortcutRecordingState(emptyState, keyEvent('n', { metaKey: true }), 'keydown', 1, mac).chords).toEqual(['mod+n']);
+    expect(updateShortcutRecordingState(emptyState, keyEvent('n', { ctrlKey: true, metaKey: true }), 'keydown', 1, mac).chords).toEqual(['mod+ctrl+n']);
+    // Elsewhere Control is the primary modifier and Meta is the Super key.
+    const other = { macModifiers: false, maxKeys: 5 };
+    expect(updateShortcutRecordingState(emptyState, keyEvent('n', { ctrlKey: true }), 'keydown', 1, other).chords).toEqual(['mod+n']);
+    expect(updateShortcutRecordingState(emptyState, keyEvent('n', { metaKey: true }), 'keydown', 1, other).chords).toEqual(['super+n']);
+    expect(updateShortcutRecordingState(emptyState, keyEvent('n', { ctrlKey: true, metaKey: true, shiftKey: true }), 'keydown', 1, other).chords).toEqual(['mod+super+shift+n']);
+  });
+
+  test('with maxKeys=5 records three modifiers and the hyper combination', () => {
+    const global = { macModifiers: true, maxKeys: 5 };
+    expect(updateShortcutRecordingState(
+      emptyState, keyEvent('n', { shiftKey: true, altKey: true, metaKey: true }), 'keydown', 1, global,
+    ).chords).toEqual(['mod+shift+alt+n']);
+    expect(updateShortcutRecordingState(
+      emptyState, keyEvent('n', { ctrlKey: true, shiftKey: true, altKey: true, metaKey: true }), 'keydown', 1, global,
+    ).chords).toEqual(['mod+ctrl+shift+alt+n']);
+    // In-app shortcuts keep their three-key limit.
+    expect(updateShortcutRecordingState(
+      emptyState, keyEvent('n', { shiftKey: true, altKey: true, metaKey: true }), 'keydown', 1, { macModifiers: true },
+    ).chords).toEqual([]);
   });
 });

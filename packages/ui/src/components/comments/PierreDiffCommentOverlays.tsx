@@ -3,8 +3,11 @@ import { createPortal } from 'react-dom';
 import type { SelectedLineRange } from '@pierre/diffs';
 import type { InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
 import { InlineCommentCard } from './InlineCommentCard';
-import { InlineCommentInput } from './InlineCommentInput';
-import { toPierreAnnotationId } from './PierreDiffCommentUtils';
+import { InlineCommentInput, type InlineCommentInputProps } from './InlineCommentInput';
+import { toPierreAnnotationId, type ReviewLineItem } from './PierreDiffCommentUtils';
+import { ReviewDraftCard, ReviewThreadCard } from '@/components/review/ReviewCards';
+import type { ChangeRequestReview } from '@/components/review/useChangeRequestReview';
+import type { ReviewCommentExcerpt } from '@/lib/api/types';
 
 interface PierreDiffCommentOverlaysProps {
   diffRootRef: React.RefObject<HTMLDivElement | null>;
@@ -14,28 +17,16 @@ interface PierreDiffCommentOverlaysProps {
   commentText: string;
   onTextChange: (text: string) => void;
   fileLabel: string;
-  onSave: (text: string, range?: SelectedLineRange) => void;
+  onSave: (text: string, range?: SelectedLineRange) => boolean;
   onCancel: () => void;
   onEdit: (draft: InlineCommentDraft) => void;
   onDelete: (draft: InlineCommentDraft) => void;
+  review: ChangeRequestReview | null;
+  reviewItems: readonly ReviewLineItem[];
+  reviewField: InlineCommentInputProps['review'];
+  excerptOf: (item: ReviewLineItem) => ReviewCommentExcerpt | null;
 }
 
-function parseCssWidth(value: string): number | null {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
-    const parsed = Number.parseFloat(trimmed);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-
-  if (trimmed.endsWith('px')) {
-    const parsed = Number.parseFloat(trimmed.slice(0, -2));
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-
-  return null;
-}
 
 function clampMaxWidth(value: number | null | undefined): number | undefined {
   if (!value || value <= 0) return undefined;
@@ -55,6 +46,10 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
     onCancel,
     onEdit,
     onDelete,
+    review,
+    reviewItems,
+    reviewField,
+    excerptOf,
   } = props;
 
   const [retryTick, setRetryTick] = React.useState(0);
@@ -70,8 +65,9 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
     if (selectionAnnotationId) {
       ids.push(selectionAnnotationId);
     }
+    for (const item of reviewItems) ids.push(toPierreAnnotationId({ type: 'review', id: item.id }));
     return ids;
-  }, [drafts, editingDraftId, selectionAnnotationId]);
+  }, [drafts, editingDraftId, reviewItems, selectionAnnotationId]);
 
   const resolveTarget = React.useCallback((annotationId: string): HTMLElement | null => {
     const wrapper = diffRootRef.current;
@@ -123,10 +119,7 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
     if (!root) return;
 
     const computeMaxWidth = () => {
-      const styles = getComputedStyle(root);
-      const cssWidth = parseCssWidth(styles.getPropertyValue('--oc-context-panel-width'));
-      const rootRect = root.getBoundingClientRect();
-      const measured = cssWidth ?? rootRect.width;
+      const measured = root.getBoundingClientRect().width;
       setFallbackMaxWidth(measured > 0 ? measured : null);
     };
 
@@ -166,6 +159,13 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
     return clampMaxWidth(fallbackMaxWidth);
   }, [diffRootRef, fallbackMaxWidth]);
 
+  const resolveSelectedLineColor = (): string | undefined => {
+    const shadowRoot = diffRootRef.current?.querySelector('diffs-container')?.shadowRoot;
+    const line = shadowRoot ? Array.from(shadowRoot.querySelectorAll('[data-line][data-selected-line]')).at(-1) : undefined;
+    if (!line) return undefined;
+    return getComputedStyle(line).getPropertyValue('--diffs-computed-selected-line-bg').trim() || undefined;
+  };
+
   void retryTick;
 
   return (
@@ -191,6 +191,7 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
               onSave={onSave}
               onCancel={onCancel}
               maxWidth={targetMaxWidth}
+              bandColor={resolveSelectedLineColor()}
             />,
             target,
             `draft-edit-${draft.id}`
@@ -203,6 +204,7 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
             onEdit={() => onEdit(draft)}
             onDelete={() => onDelete(draft)}
             maxWidth={targetMaxWidth}
+            forAgent={review !== null}
           />,
           target,
           `draft-card-${draft.id}`
@@ -224,11 +226,29 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
             onSave={onSave}
             onCancel={onCancel}
             maxWidth={targetMaxWidth}
+            bandColor={resolveSelectedLineColor()}
+            review={reviewField}
           />,
           target,
           selectionAnnotationId
         );
       })()}
+
+      {review ? reviewItems.map((item) => {
+        const id = toPierreAnnotationId({ type: 'review', id: item.id });
+        const target = resolveTarget(id);
+        if (!target) return null;
+        const maxWidth = resolveTargetMaxWidth(target);
+        return createPortal(
+          <div className="px-3 py-1.5">
+            {item.kind === 'draft'
+              ? <ReviewDraftCard comment={item.comment} review={review} excerpt={excerptOf(item)} fileLabel={fileLabel} maxWidth={maxWidth} />
+              : <ReviewThreadCard thread={item.thread} review={review} excerpt={excerptOf(item)} maxWidth={maxWidth} />}
+          </div>,
+          target,
+          id,
+        );
+      }) : null}
     </>
   );
 }

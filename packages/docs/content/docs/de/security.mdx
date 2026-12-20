@@ -17,7 +17,7 @@ openchamber --ui-password be-creative-here
 
 Sie können es auch über die Umgebungsvariable `OPENCHAMBER_UI_PASSWORD` setzen, statt es in die Befehlszeile zu schreiben. Nach der Anmeldung merkt sich OpenChamber das Gerät für eine Weile, damit Sie nicht jedes Mal gefragt werden.
 
-Setzen Sie immer ein Passwort, wenn die Instanz für andere erreichbar ist — besonders über einen [Tunnel](/tunnels/) oder das öffentliche Internet.
+Setzen Sie immer ein Passwort, wenn die Instanz für andere erreichbar ist — besonders über einen [Tunnel](/de/tunnels/) oder das öffentliche Internet.
 
 ## Passkeys
 
@@ -27,18 +27,238 @@ Passkeys sind an das aktuelle Passwort gebunden. Wenn Sie das Passwort ändern o
 
 ## Geräte-Tokens
 
-Geräte, die über [Ein Gerät verbinden](/connect-devices/) gekoppelt werden, authentifizieren sich mit eigenen gerätespezifischen Tokens, nicht mit dem UI-Passwort. Pairing-Links sind nur einmal nutzbar und laufen ab, wenn sie nicht verwendet werden; jedes gekoppelte Gerät wird unter **Einstellungen → Remote-Instanzen → Mit diesem Server verbinden** aufgeführt, wo Sie es jederzeit widerrufen können. Verbindungen von außerhalb laufen über das [Private Relay](/private-relay/), das Ende-zu-Ende verschlüsselt ist und Ihren Traffic nicht lesen kann.
+Geräte, die über [Ein Gerät verbinden](/de/connect-devices/) gekoppelt werden, authentifizieren sich mit eigenen gerätespezifischen Tokens, nicht mit dem UI-Passwort. Pairing-Links sind nur einmal nutzbar und laufen ab, wenn sie nicht verwendet werden; jedes gekoppelte Gerät wird unter **Einstellungen → Remote-Instanzen → Mit diesem Server verbinden** aufgeführt, wo Sie es jederzeit widerrufen können. Verbindungen von außerhalb laufen über das [Private Relay](/de/private-relay/), das Ende-zu-Ende verschlüsselt ist und Ihren Traffic nicht lesen kann.
 
 ## Bevor Sie es freigeben
 
 - Standardmäßig lauscht OpenChamber nur auf Ihrem eigenen Rechner (`127.0.0.1`). Es braucht eine bewusste Änderung, um breiter zu lauschen, und Sie sollten vorher ein Passwort setzen.
-- Für Ihre eigenen Geräte bevorzugen Sie [Pairing](/connect-devices/) mit dem [Private Relay](/private-relay/) — dabei wird überhaupt nichts öffentlich freigegeben.
-- Wenn Sie eine öffentliche URL brauchen, verwenden Sie lieber einen [Tunnel](/tunnels/) oder ein privates Netzwerk (z. B. VPN), statt einen Port ins Internet zu öffnen.
-- Wenn Sie OpenChamber hinter Ihrem eigenen HTTPS-Server betreiben, sehen Sie sich [Reverse Proxy](/reverse-proxy/) an.
+- Für Ihre eigenen Geräte bevorzugen Sie [Pairing](/de/connect-devices/) mit dem [Private Relay](/de/private-relay/) — dabei wird überhaupt nichts öffentlich freigegeben.
+- Wenn Sie eine öffentliche URL brauchen, verwenden Sie lieber einen [Tunnel](/de/tunnels/) oder ein privates Netzwerk (z. B. VPN), statt einen Port ins Internet zu öffnen.
+- Wenn Sie OpenChamber hinter Ihrem eigenen HTTPS-Server betreiben, sehen Sie sich [Reverse Proxy](/de/reverse-proxy/) an.
+
+## Enterprise-Modus
+
+Wenn Ihr Team Gesprächsinhalte nur an die Modellanbieter senden darf, die Sie in OpenCode konfiguriert haben, schalten Sie den Enterprise-Modus ein. Dafür gibt es zwei Wege, und einer davon reicht.
+
+### Eine Richtliniendatei auf dem Rechner
+
+Das ist der Weg für Laptops, die Sie verwalten. Legen Sie eine Datei namens `policy.json` in einen Ordner, in den nur ein Administrator schreiben darf:
+
+| System | Pfad |
+|---|---|
+| macOS | `/Library/Application Support/OpenChamber/policy.json` |
+| Windows | `C:\ProgramData\OpenChamber\policy.json` |
+| Linux | `/etc/openchamber/policy.json` |
+
+Der Pfad hängt nicht davon ab, wie OpenChamber installiert ist. Die Desktop-App, der über npm gestartete Webserver, die CLI und die VS Code-Erweiterung lesen alle dieselbe Datei. Verteilen können Sie sie über Ihre Geräteverwaltung (Jamf, Intune und Ähnliche). Für einen Server in Docker binden Sie die Datei unter dem Linux-Pfad ein.
+
+```json
+{
+  "enterpriseMode": true,
+  "organization": "Acme",
+  "relayUrl": "wss://relay.acme.com/ws",
+  "allowNetworkAccess": false,
+  "allowedExtensions": ["https://github.com/acme/"],
+  "jev": {
+    "url": "https://llm.acme.com/v1/systemone",
+    "model": "acme-classifier",
+    "apiKey": "..."
+  }
+}
+```
+
+Nötig ist nur `enterpriseMode`. `organization` erscheint in den Einstellungen als „Verwaltet von Acme“, damit alle wissen, wer das entschieden hat. Mit `relayUrl` und `jev` legen Sie Ihr eigenes Relay und Ihren eigenen Jev-Endpunkt fest, `allowNetworkAccess` lässt andere Geräte OpenChamber über das Netzwerk erreichen, und `allowedExtensions` listet die Erweiterungs-Repositories auf, denen Sie vertrauen. Alle sind unten beschrieben.
+
+- Nichts, was ein Nutzer einstellt, weder in den Einstellungen noch in der Umgebung, schaltet aus, was die Datei einschaltet.
+- Wenn die Datei den Enterprise-Modus einschaltet, entscheidet nur die Datei. Die Umgebungsvariablen unten für Relay, Jev und Netzwerkzugriff werden ignoriert, weil ein Nutzer sie selbst setzen kann.
+- Wenn die Datei existiert, sich aber nicht lesen lässt oder kein gültiges JSON ist, bleibt der Enterprise-Modus an und nichts wird festgelegt. Die Einstellungen zeigen dann, dass die Richtlinie nicht gelesen werden konnte. Eine kaputte Datei hebt den Schutz nie stillschweigend auf.
+- Änderungen greifen ohne Neustart.
+- OpenChamber läuft unter dem Konto des Nutzers, also kann der Nutzer die Datei lesen. Denken Sie daran, bevor Sie einen API-Schlüssel hineinschreiben.
+
+### Eine Umgebungsvariable
+
+Auf einem Server oder in einem Container, wo Sie die Umgebung selbst in der Hand haben, genügt das:
+
+```bash
+OPENCHAMBER_ENTERPRISE_MODE=1
+```
+
+Auf einem Laptop ist das die schwächere Sperre: Die Desktop-App liest die Variable aus dem Profil der Login-Shell (zum Beispiel `~/.zshrc`), und das kann der Nutzer bearbeiten. Nehmen Sie dort die Richtliniendatei.
+
+Mit der Variable kommen auch Relay, Jev, Netzwerkzugriff und erlaubte Erweiterungen aus eigenen Variablen: `OPENCHAMBER_RELAY_URL`, `OPENCHAMBER_JEV_URL`, `OPENCHAMBER_ALLOW_NETWORK_ACCESS=1`, `OPENCHAMBER_ALLOWED_EXTENSIONS` (Repository-URLs, durch Kommas getrennt) und `OPENCHAMBER_ALLOW_LOCAL_EXTENSIONS=1`. In Docker brauchen Sie die für den Netzwerkzugriff, weil der Server über den Container hinaus lauschen muss.
+
+### Die OpenCode-CLI festlegen
+
+Wenn OpenCode auf deinen Rechnern schon installiert ist und OpenChamber genau diese Installation nutzen soll, trag ihren Pfad in die Richtliniendatei ein. Das funktioniert mit und ohne Enterprise-Modus.
+
+```json
+{
+  "opencodeBinary": "/usr/local/bin/opencode"
+}
+```
+
+- OpenChamber startet OpenCode nur von diesem Pfad. Der Pfad aus den Einstellungen, `OPENCODE_BINARY` und die mit der Desktop-App gelieferte Kopie werden ignoriert; die Kopie bleibt ungenutzt auf der Festplatte.
+- Liegt unter dem Pfad nichts Ausführbares, weicht OpenChamber nicht auf eine andere Kopie aus. Es stoppt mit einer Fehlermeldung, die den Pfad nennt.
+- Die Einstellungen zeigen den Pfad schreibgeschützt, mit dem Hinweis, dass der Administrator ihn festgelegt hat.
+- OpenChamber installiert oder aktualisiert ein festgelegtes OpenCode nicht und meldet keine neuen Versionen. Updates kommen mit deinem Rollout.
+- Die CLI muss OpenCode 2.x sein, mindestens die Version, die OpenChamber verlangt. Mit einer älteren bleibt OpenChamber beim Bildschirm „OpenCode aktualisieren“ stehen.
+- Ein Ordner geht auch, wenn er `opencode` enthält (`opencode.exe` unter Windows). Eine Umgebungsvariable dafür gibt es nicht, weil Nutzer diese selbst setzen können.
+
+
+### Integrierte Skill-Kataloge ausblenden
+
+OpenChamber bringt einige öffentliche Skill-Kataloge mit (Anthropic, OpenAI, Cursor, Matt Pocock). Wenn deine Organisation einen eigenen pflegt, füge ihn als eigenen Katalog hinzu und blende die integrierten in der Richtliniendatei aus. Das funktioniert mit oder ohne Enterprise-Modus.
+
+```json
+{
+  "hideBuiltinSkillCatalogs": true
+}
+```
+
+Die Einstellungen bieten dann nur Kataloge an, die Personen selbst hinzufügen, und OpenChamber lädt keinen integrierten, auch nicht auf direkte Anfrage. Eine Umgebungsvariable gibt es dafür nicht, da Nutzer diese selbst setzen können.
+
+### Den Desktop-Server nicht im Hintergrund laufen lassen
+
+Die Desktop-App lässt ihren Server weiterlaufen, wenn man sie beendet, damit Agenten, Zeitpläne und der Fernzugriff weiterarbeiten. Damit der Server mit der App endet, schalte das in der Richtliniendatei ab. Das funktioniert mit und ohne Enterprise-Modus.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Die Einstellungen zeigen die Option dann als von der Administration deaktiviert, und beim Beenden der App stoppt auch der Server. Eine Umgebungsvariable gibt es dafür nicht, weil Nutzer sie selbst setzen können.
+
+### Begrenzen, was Agenten ohne Nachfrage tun
+
+Der Berechtigungsmodus einer Sitzung entscheidet, welche `ask`-Regeln von OpenCode noch nachfragen: Jedes Mal fragen behält alle, Sicherheitsnetz lässt Jev einige beantworten, und Alles akzeptieren erlaubt alles außer einem `deny`. Workflows können außerdem ohne Freigabe starten. Damit deine `ask`-Regeln von OpenCode gelten, setze Folgendes in der Richtliniendatei. Das funktioniert mit oder ohne Enterprise-Modus.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` listet die Modi, die eine Sitzung verwenden darf: `ask`, `safety`, `auto`. Jedes Mal fragen ist immer erlaubt. Eine Sitzung, die schon auf einen anderen Modus gestellt ist, läuft als Jedes Mal fragen, und die Modusauswahl bietet nur die aufgeführten Modi an.
+- `permissionDefaultMode` ist der Modus, in dem jede neue Sitzung startet, egal was in den Einstellungen steht. Er muss einer der `permissionModes` sein.
+- `workflows.enabled: false` schaltet das Workflow-Werkzeug ab. Mit `true` oder ohne den Eintrag entscheiden die Leute in den Einstellungen.
+- `workflows.autoApprove` legt fest, wann der Workflow eines Agenten ohne Freigabe startet: `never`, `leads` (nur aus einer Lead-Sitzung) oder `always`. Ohne den Eintrag entscheiden die Leute in den Einstellungen.
+- `workflows.webhooksReadOnly: true` führt jeden Workflow, den ein Webhook startet, schreibgeschützt aus, egal was das eigene `readOnly` des Workflows sagt.
+
+OpenChamber wendet diese Werte dort an, wo es die jeweilige Einstellung liest, daher hat eine Änderung an `settings.json` keine Wirkung, ob von einer Person oder einem Agenten. Die Einstellungen zeigen sie als von deiner Organisation verwaltet. Der Berechtigungs-Hook in OpenCode liest `permissionModes` bei jeder Aktion selbst aus der Richtliniendatei. Ist die Datei fehlerhaft, laufen Sitzungen als Jedes Mal fragen, neue Sitzungen starten in Jedes Mal fragen, und Workflows sind aus. Eine Umgebungsvariable gibt es dafür nicht, weil Nutzer diese selbst setzen können.
+
+### Beispiele
+
+Die Richtliniendatei auf einem Mac ablegen. Führen Sie im Terminal als Administrator aus:
+
+```bash
+sudo mkdir -p "/Library/Application Support/OpenChamber"
+sudo tee "/Library/Application Support/OpenChamber/policy.json" > /dev/null <<'JSON'
+{
+  "enterpriseMode": true,
+  "organization": "Acme"
+}
+JSON
+```
+
+Unter Linux geht es genauso, nur mit `/etc/openchamber` als Ordner.
+
+Unter Windows starten Sie PowerShell als Administrator. Die letzte Zeile sorgt dafür, dass nur Administratoren und das System in den Ordner schreiben können:
+
+```powershell
+New-Item -ItemType Directory -Force "C:\ProgramData\OpenChamber" | Out-Null
+@'
+{
+  "enterpriseMode": true,
+  "organization": "Acme"
+}
+'@ | Set-Content -Encoding UTF8 "C:\ProgramData\OpenChamber\policy.json"
+icacls "C:\ProgramData\OpenChamber" /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Users:(OI)(CI)RX"
+```
+
+Ein Server in Docker, ergänzt im `environment` von `docker-compose.yml`. Der Container lauscht über sich hinaus und braucht deshalb erlaubten Netzwerkzugriff:
+
+```yaml
+environment:
+  OPENCHAMBER_UI_PASSWORD: ${OPENCHAMBER_UI_PASSWORD}
+  OPENCHAMBER_ENTERPRISE_MODE: "1"
+  OPENCHAMBER_ALLOW_NETWORK_ACCESS: "1"
+  # Optional:
+  OPENCHAMBER_RELAY_URL: wss://relay.acme.com/ws
+  OPENCHAMBER_JEV_URL: https://llm.acme.com/v1/systemone
+  OPENCHAMBER_JEV_MODEL: acme-classifier
+  OPENCHAMBER_JEV_API_KEY: ${ACME_JEV_KEY}
+  # OPENCHAMBER_JEV_FORMAT: decisions
+  OPENCHAMBER_ALLOWED_EXTENSIONS: https://github.com/acme/
+```
+
+Zur Kontrolle öffnen Sie Einstellungen → Anbieter: Oben erscheint ein Hinweis zum Enterprise-Modus mit dem Namen Ihrer Organisation.
+
+### Was sich ändert
+
+- Die Meldungen „Die Arbeit scheint fertig“ und „Der Agent wartet auf dich“ benötigen einen vom Administrator festgelegten Klassifizierungsanbieter.
+
+- Die Einstellung für ausgehende Proxys ist nicht verfügbar. Der Server verwendet den Proxy aus seiner Startumgebung.
+- Modellanbieter kommen nur aus Ihrer OpenCode-Konfiguration. Einen Anbieter verbinden, sich bei einem anmelden, eine Anmeldung erneuern, einen Schlüssel hinzufügen oder einen eigenen Anbieter anlegen ist in OpenChamber ausgeschaltet; bestehende Konten entfernen oder wechseln funktioniert weiter. Das schließt nur den Weg über die App; die eigentliche Sperre ist die unten beschriebene OpenCode-Richtlinie. Die Anmeldung bei einem MCP-Server aus Ihrer OpenCode-Konfiguration funktioniert weiter, denn sie erreicht diesen Server und keinen Modellanbieter.
+- [Klassifizierungsanbieter (Jev)](/de/classification-providers/) bleiben aus, auch ein eigener Endpunkt, den jemand in den Einstellungen einträgt. Sicherheitsnetz und Auto werden nicht angeboten, und Sitzungen in Arbeit bekommen keinen Hinweis „scheint erledigt“. Um Jev über Ihre eigene Infrastruktur zu nutzen, legen Sie einen Endpunkt mit `jev` in der Richtliniendatei oder mit `OPENCHAMBER_JEV_URL` fest (dazu `OPENCHAMBER_JEV_MODEL`, `OPENCHAMBER_JEV_API_KEY` falls benötigt, und `format: "decisions"` bzw. `OPENCHAMBER_JEV_FORMAT=decisions` für ein `/v1/decisions`-Gateway). Er wird zur Voreinstellung, lässt sich weiterhin ausschalten, und etwas anderes kann nicht gewählt werden.
+- Vorlesen über OpenAI ist aus. Ein eigener Server für Sprachausgabe oder Transkription muss auf demselben Rechner laufen. Lokale Stimmen und lokale Diktiermodelle funktionieren weiter. Die OpenCode-Quelle für Sprachausgabe und Transkription ist im Enterprise-Modus ausgeschaltet.
+- Push-Benachrichtigungen an Telefone und Browser enthalten nur einen allgemeinen Titel wie „Agent response is ready“, ohne Nachrichtentext oder Sitzungsnamen. Desktop-Benachrichtigungen bleiben auf Ihrem Rechner und behalten den vollständigen Text.
+- Update-Prüfungen laufen weiter, damit Sicherheitsfixes Sie weiterhin erreichen, aber sie melden nie Nutzungsdaten, nicht einmal die anonyme Installations-ID.
+- [Externe Tunnel](/de/tunnels/) (Cloudflare, ngrok, Tailscale) sind aus. Cloudflare und ngrok entschlüsseln den Traffic an ihrem Edge und sehen jede Anfrage im Klartext; Tailscale Serve und Funnel öffnen diesen Rechner für andere Geräte.
+- `.drawio`-Diagramme öffnen sich als XML-Text. Der Diagrammeditor ist eine Seite von diagrams.net, und ein dort geöffnetes Diagramm wird ihr übergeben.
+- Der Integrationskatalog in der Seitenleiste ist ausgeblendet. Er installiert externe Dienste aus einer Liste, die mit OpenChamber ausgeliefert wird. MCP-Server, Plugins und Skills in den Einstellungen hinzuzufügen funktioniert wie bisher.
+- Schriften für Oberfläche und Code, die von einem öffentlichen CDN geladen werden, fallen auf die Systemschriften zurück. Deine Auswahl bleibt für die Zeit ohne den Modus erhalten.
+- Das [Private Relay](/de/private-relay/) funktioniert nur über Ihr eigenes Relay. Betreiben Sie ein [selbst gehostetes Relay](https://github.com/openchamber/openchamber-relay) und richten Sie OpenChamber mit `relayUrl` in der Richtliniendatei oder mit `OPENCHAMBER_RELAY_URL=wss://relay.example.com/ws` darauf aus. Auch das gemeinsame Relay kann Ihren Traffic nicht lesen, da es Ende-zu-Ende verschlüsselt ist, aber Ihr eigenes hält die Verbindungsmetadaten und den Weg zu diesem Rechner in Ihrem Netzwerk. Ohne eigenes Relay lassen sich überhaupt keine Geräte koppeln.
+- Seiten, die der Agent per Link und PIN mit anderen Personen teilt, laufen nur über Ihr eigenes Relay, das mit `relayUrl` oder `OPENCHAMBER_RELAY_URL` eingestellte. Das Relay speichert nur die verschlüsselte Seite und Antwort, aber der Link führt dorthin. Ohne eigenes Relay gibt es das Teilen nicht: Der Agent bekommt es nicht angeboten, und der Server lehnt es ab. Seiten, die andere mit Ihnen geteilt haben, öffnet OpenChamber ebenso nur über Ihr eigenes Relay; ohne es bleibt ein eingefügter Link einfacher Text.
+- Workflow-Webhooks sind aus: Kein externer Dienst (GitHub, Linear oder ein anderer) kann einen gespeicherten Workflow starten, weder über das Relay noch direkt an diesen Server. Erlaube sie mit `"allowWebhooks": true` in der Policy-Datei oder mit `OPENCHAMBER_ALLOW_WEBHOOKS=1`, wo die Umgebung den Enterprise-Modus einschaltet. Auch dann warten Ereignisse nur auf deinem eigenen Relay, und ein Dienst erreicht diesen Server direkt nur, wenn Netzwerkzugriff erlaubt ist. Eine fehlerhafte Policy-Datei lässt sie aus.
+- Verbindungen mit anderen Maschinen sind deaktiviert. Dieser Computer kann keine anderen Maschinen mit OpenChamber hinzufügen. Andere Maschinen können diesen Computer ebenfalls nicht hinzufügen. Ein zuvor ausgestelltes Hub-Token wird ungültig. Auch eine Desktop-App auf einem anderen Computer kann diesen Computer nicht als Fenster öffnen, und eine, die es bereits getan hat, verliert den Zugriff; Telefone sind nicht betroffen. Um die Verbindungen zu erlauben, setze `"remoteMachines": true` in der Richtliniendatei oder `OPENCHAMBER_ALLOW_REMOTE_MACHINES=1`, wenn der Enterprise-Modus per Umgebungsvariable aktiviert ist. Außerhalb des Enterprise-Modus schaltet `"remoteMachines": false` in der Richtliniendatei die Verbindungen ebenfalls ab. Bei einer fehlerhaften Richtliniendatei bleiben sie deaktiviert. Auch die Desktop-App schaltet kein Fenster auf eine gespeicherte Maschine um und öffnet keine in einem eigenen Fenster, weder per SSH noch über eine Adresse oder das Relay: Die gespeicherten Maschinen bleiben in den Einstellungen und funktionieren wieder, sobald andere Maschinen erlaubt sind, und ein Fenster, das eine solche Maschine zeigt, wenn die Richtlinie sie abschaltet, kehrt zu diesem Computer zurück. Nutzen deine Leute solche Fenster heute, setze `"remoteMachines": true`, bevor du diese Version verteilst, oder sag ihnen, dass ihre Fenster auf ihren eigenen Computer zurückwechseln. Dasselbe gilt für `OPENCHAMBER_SERVER_URL`: Zeigt sie auf eine andere Maschine, öffnet sich die Desktop-App auf diesem Computer und sagt warum; ohne lokalen Server zeigt sie die Richtlinie und verbindet sich nicht. Sind Verbindungen erlaubt, erreicht dieser Computer eine andere Maschine per Relay nur über dein eigenes Relay, das mit `relayUrl` oder `OPENCHAMBER_RELAY_URL` festgelegt ist. Bietet die Maschine ein anderes Relay an, wird sie ausschließlich über ihre Netzwerkadresse hinzugefügt und geprüft. Auch wenn andere Maschinen erlaubt sind, aktualisiert ein Hub OpenChamber auf einer Maschine nicht, solange einer der beiden Computer im Enterprise-Modus läuft; aktualisiere es dann direkt auf der Maschine. Dasselbe gilt für einen Z.ai-Geschenk-Reset der Nutzung einer Maschine: Löse ihn direkt auf der Maschine aus.
+- Projektdateien und Geheimnisse bleiben auf diesem Computer: Dateien, die Git ignoriert, etwa `.env`, werden nicht an einen Rechner gesendet, der ein Projekt bereithält, eine Geheimniskarte einer Sitzung auf einem anderen Rechner wird nur im eigenen Fenster dieses Rechners beantwortet, und dieser Computer nimmt beides von keinem Hub an. Erlaube sie mit `"remoteMachineFiles": true` in der Policy-Datei oder mit `OPENCHAMBER_ALLOW_REMOTE_MACHINE_FILES=1`, wo die Umgebung den Enterprise-Modus einschaltet. Außerhalb des Enterprise-Modus schaltet `"remoteMachineFiles": false` in der Policy-Datei sie ebenfalls aus; sind andere Rechner aus, sind sie es auch.
+- OpenChamber lauscht nur auf dem Rechner, auf dem es läuft. Die Desktop-Einstellung, mit der andere Geräte im lokalen Netzwerk die App öffnen können, ist aus, und der Server startet nicht auf einer Netzwerkadresse, weder über die CLI (`--host`, `--lan`) noch über die Umgebung. Taucht die Richtliniendatei auf, während die App läuft, werden Verbindungen von anderen Rechnern bis zum nächsten Start getrennt. Netzwerkzugriff erlauben Sie mit `"allowNetworkAccess": true` in der Richtliniendatei oder mit `OPENCHAMBER_ALLOW_NETWORK_ACCESS=1`, wo die Umgebung den Enterprise-Modus einschaltet. Denken Sie daran, dass die Verbindung unverschlüsseltes HTTP ist, in einem gemeinsamen Netzwerk kann sie also jeder mitlesen; stellen Sie einen Server, den andere erreichen, hinter [Ihr eigenes HTTPS](/de/reverse-proxy/). Telefone und andere Geräte verbinden sich nur über diesen Netzwerkzugriff oder über dein eigenes Relay (`relayUrl`); ist beides nicht erlaubt, koppelt dieser Computer kein Gerät, der Geräte-Bereich in den Einstellungen ist ausgeblendet, und ein früher gekoppeltes Gerät funktioniert erst wieder, wenn ein Weg erlaubt ist.
+- [Erweiterungen](/de/extensions/), die Daten vom Rechner nach außen senden können (weil sie eine externe API ansprechen, von externen Adressen laden, Links in anderen Apps öffnen, einen Hintergrunddienst ausführen, sich an diesen Dienst schicken lassen, was der Agent in Sitzungen sagt, Sitzungen aus OpenCode lesen oder Sitzungen starten, Berechtigungsanfragen des Agenten beantworten, Anweisungen hinzufügen, Skills für Agenten mitliefern oder ein OpenCode-Plugin mitliefern, also Code, der in OpenCode selbst läuft), lassen sich nur aus einem Git-Repository installieren, das in `allowedExtensions` steht. Eine erlaubte Erweiterung, die Benachrichtigungen zustellt, bekommt nur den allgemeinen Titel, ohne Nachrichtentext, Sitzungsnamen oder Projekt, genau wie das Telefon. Eine erlaubte Erweiterung, die als Tracker dient, bekommt Ihre Suchanfragen und die Bezeichner der Elemente, die Sie öffnen, und die Sitzungskommentare, die sie postet, tragen eine feste Beschriftung und einen Link zur Sitzung, nie das, was darin gesagt wurde. Eine erlaubte Erweiterung, die die Nutzung meldet, bekommt die Zugangsdaten, die OpenCode für die in ihrem Manifest aufgezählten Anbieter hält und denen du in ihrem Dialog zugestimmt hast, und nichts aus deinen Sitzungen. Erweiterungen, die nichts davon tun, installieren Sie wie gewohnt. Eine installierte Erweiterung aus einer anderen Quelle bleibt aus, und die Einstellungen sagen, warum. Die Liste enthält Repository-URLs, weil eine Erweiterung ihren Namen selbst wählt; ein Eintrag, der auf `/` endet, wie `https://github.com/acme/`, erlaubt jedes Repository darunter. Auf den Rechnern von Leuten, die Erweiterungen entwickeln, erlaubt `"allowLocalExtensions": true` außerdem die Installation aus einem lokalen Ordner. Ein ZIP bleibt in jedem Fall gesperrt. Dieselbe Richtlinie gilt für `providerAccounts`. Sobald der Nutzer diese Berechtigung erteilt, kann eine zugelassene Erweiterung gespeicherte Konten von Modellanbietern auflisten und das aktive Konto wechseln, ohne Schlüssel oder Tokens zu erhalten.
+- Umgebungsvariablen aus **Einstellungen → Allgemein** und aus `opencode service set env` erreichen OpenCode nicht, weil eine davon einen Anbieterschlüssel enthalten könnte. Git, das Terminal und Projektaktionen bekommen sie weiterhin.
+- In der VS Code-Erweiterung ist das Verbinden von Anbietern aus, und Update-Prüfungen melden keine Nutzungsdaten. Jev, Relay, Tunnel, Push-Benachrichtigungen und Sprachdienste aus der Cloud gibt es dort ohnehin nicht.
+
+Aufgaben des kleinen Modells (Sitzungstitel, Zusammenfassungen, Commit-Nachrichten, die Durchsicht der Änderungen) brauchen keinen besonderen Modus. Sie laufen immer auf dem kleinen Modell, das Sie in den Einstellungen gewählt haben, auf einem kleinen Modell des Anbieters, mit dem Sie gerade arbeiten, oder auf dem Standardmodell aus Ihrer OpenCode-Konfiguration. Sie weichen nie auf einen anderen Anbieter aus, der zufällig ebenfalls verbunden ist.
+
+Bilder aus der Bildansicht im Chat zu sichern und zu teilen bleibt möglich. Herunterladen legt das Bild auf dem Gerät ab, das die Person in der Hand hält, in Fotos, der Galerie oder den Downloads des Browsers, und Teilen übergibt es an das Teilen-Menü des Systems. Beides ist eine eigene Handlung der Person auf ihrem eigenen Gerät, wie Kopieren und Einfügen oder ein Screenshot, und keins von beiden schickt von sich aus etwas aus der Maschine.
+
+Welche Modellanbieter überhaupt genutzt werden dürfen, entscheidet OpenCode, nicht OpenChamber. Sperren Sie das mit [OpenCode-Richtlinien](https://opencode.ai/v2/docs/policies/): alle Anbieter verbieten, dann die freigegebenen erlauben.
+
+```jsonc
+{
+  "experimental": {
+    "policies": [
+      { "action": "provider.use", "resource": "*", "effect": "deny" },
+      { "action": "provider.use", "resource": "anthropic", "effect": "allow" }
+    ]
+  }
+}
+```
+
+Ein verbotener Anbieter verschwindet, selbst wenn jemand einen Schlüssel dafür hinzufügt. Legen Sie die Richtlinien in die Systemkonfiguration von OpenCode (`/etc/opencode/opencode.jsonc` unter Linux, `%ProgramData%\opencode\opencode.jsonc` unter Windows, `/Library/Application Support/opencode/opencode.jsonc` unter macOS) und erlauben Sie nur Administratoren, in ihren Ordner zu schreiben, wie im Windows-Beispiel oben, oder liefern Sie sie aus einem OpenCode-Console-Workspace aus. Der Pfad der Systemkonfiguration liegt auf dem Rechner, auf dem OpenCode läuft. Im Docker-Setup oben läuft OpenCode im Container, also binden Sie die Datei dort schreibgeschützt ein, unter `volumes` in `docker-compose.yml`: `- ./opencode-policy.jsonc:/etc/opencode/opencode.jsonc:ro`. Beide haben Vorrang vor der globalen `~/.config/opencode/opencode.jsonc` des Benutzers und den Dateien des Projekts, und die Systemkonfiguration hat zudem Vorrang vor der Console. Console-Richtlinien gelten nur, solange der Workspace verbunden ist, und werden beim Trennen entfernt. Beschränkungen, die auch nach dem Trennen gelten müssen, gehören daher in die Systemkonfiguration. Die globale Datei hindert ein Projekt daran, die Richtlinien aufzuheben, aber der Benutzer kann sie bearbeiten. Der Enterprise-Modus deckt ab, was OpenChamber selbst darüber hinaus sendet.
+
+Die Websuchen und Seitenabrufe des Agenten laufen ebenfalls über OpenCode, zum Suchdienst und zu den Seiten selbst. Wenn sie Ihr Netzwerk nicht verlassen sollen, verbieten Sie sie mit derselben Art von Richtlinie. Hat die Konfiguration bereits Richtlinien, fügen Sie die beiden `tool.use`-Einträge am Ende ihrer Liste hinzu und behalten Sie die Anbieter-Einträge und alle anderen Richtlinien bei. Hat die Datei sowohl ein Array `policies` auf oberster Ebene als auch `experimental.policies`, fügen Sie sie dem obersten hinzu: OpenCode liest `experimental.policies` zuerst, und der letzte passende Eintrag gewinnt. Für eine neue Konfiguration funktioniert das Beispiel für sich allein:
+
+```jsonc
+{
+  "experimental": {
+    "policies": [
+      { "action": "tool.use", "resource": "websearch:*", "effect": "deny" },
+      { "action": "tool.use", "resource": "webfetch:*", "effect": "deny" }
+    ]
+  }
+}
+```
 
 ## Verwandt
 
-- [Ein Gerät verbinden](/connect-devices/) — einmaliges Pairing und gerätespezifische Tokens
-- [Private Relay](/private-relay/) — Ende-zu-Ende-verschlüsselter Zugriff von überall
-- [Tunnel](/tunnels/) — eine öffentliche URL freigeben, wenn Sie eine brauchen
-- [Reverse Proxy](/reverse-proxy/) — OpenChamber hinter Ihrem eigenen Server betreiben
+- [Ein Gerät verbinden](/de/connect-devices/) — einmaliges Pairing und gerätespezifische Tokens
+- [Private Relay](/de/private-relay/) — Ende-zu-Ende-verschlüsselter Zugriff von überall
+- [Tunnel](/de/tunnels/) — eine öffentliche URL freigeben, wenn Sie eine brauchen
+- [Reverse Proxy](/de/reverse-proxy/) — OpenChamber hinter Ihrem eigenen Server betreiben

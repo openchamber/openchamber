@@ -11,17 +11,24 @@ import {
   SETTINGS_OPTION_STACK_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import { isDesktopShell, requestFileAccess } from '@/lib/desktop';
-import { updateDesktopSettings } from '@/lib/persistence';
-import { recordDeferredOpenCodeRestart } from '@/lib/opencode/deferredRestart';
+import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
+import { reloadOpenCodeConfiguration } from '@/stores/useAgentsStore';
+import { restartOpenCodeWithFeedback } from '@/lib/restartOpenCode';
+import { SHARED_SERVICE_RESTART_COMMAND } from '@/lib/sharedOpenCodeService';
+import { useSharedOpenCodeService } from '@/hooks/useSharedOpenCodeService';
 import { useUIStore } from '@/stores/useUIStore';
+import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { useI18n } from '@/lib/i18n';
-import { runtimeFetch } from '@/lib/runtime-fetch';
-import { isWindowsArm64 } from '@/lib/platform';
 import { toast } from '@/components/ui';
+import { ExternalOpenCodePluginBanner } from './ExternalOpenCodePluginBanner';
 
 export const OpenCodeCliSettings: React.FC = () => {
   const { t } = useI18n();
+  const pinnedBinary = useEnterprisePolicyStore((state) => state.opencodeBinary);
   const [value, setValue] = React.useState('');
+  const [useSharedService, setUseSharedService] = React.useState(false);
+  const [connectionRefreshKey, setConnectionRefreshKey] = React.useState(0);
+  const connectedToSharedService = useSharedOpenCodeService(connectionRefreshKey);
   const [isLoading, setIsLoading] = React.useState(true);
   const [isSaving, setIsSaving] = React.useState(false);
   const showOpenCodeUpdateNotifications = useUIStore((state) => state.showOpenCodeUpdateNotifications);
@@ -31,19 +38,12 @@ export const OpenCodeCliSettings: React.FC = () => {
     let cancelled = false;
     void (async () => {
       try {
-        const response = await runtimeFetch('/api/config/settings', {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-        });
-        if (!response.ok) {
-          return;
-        }
-        const data = (await response.json().catch(() => null)) as null | { opencodeBinary?: unknown };
+        const data = await loadDesktopSettings();
         if (cancelled || !data) {
           return;
         }
-        const next = typeof data.opencodeBinary === 'string' ? data.opencodeBinary.trim() : '';
-        setValue(next);
+        setValue(data.opencodeBinary ?? '');
+        setUseSharedService(data.useGlobalOpenCodeService === true);
       } catch {
         // ignore
       } finally {
@@ -79,8 +79,6 @@ export const OpenCodeCliSettings: React.FC = () => {
   const handleSaveAndReload = React.useCallback(async () => {
     setIsSaving(true);
     try {
-      // Strip a wrapping quote pair (Windows "Copy as path" pastes) — literal
-      // quotes are never part of a real path.
       const trimmed = value.trim();
       const unquoted = trimmed.length >= 2
         && ((trimmed.startsWith('"') && trimmed.endsWith('"'))
@@ -88,17 +86,63 @@ export const OpenCodeCliSettings: React.FC = () => {
         ? trimmed.slice(1, -1).trim()
         : trimmed;
       await updateDesktopSettings({ opencodeBinary: unquoted });
-      recordDeferredOpenCodeRestart('cli', { id: 'opencode-binary' });
-      toast.success(t('settings.view.pendingRestart.saved'));
+      await reloadOpenCodeConfiguration({
+        message: t('settings.openchamber.opencodeCli.actions.restartingOpenCode'),
+        scopes: ['all'],
+      });
+    } catch (error) {
+      // SAFETY: reloadOpenCodeConfiguration is the only thrower here, and it
+      // tags the Error it raises with `requiresManualRestart` for exactly this
+      // case — an external OpenCode that OpenChamber may not restart.
+      if ((error as Error & { requiresManualRestart?: boolean })?.requiresManualRestart) {
+        toast.warning(t('settings.openchamber.opencodeCli.restart.manualRequired'));
+        return;
+      }
+      toast.error(t('settings.openchamber.opencodeCli.restart.failed'));
     } finally {
       setIsSaving(false);
+      setConnectionRefreshKey((key) => key + 1);
     }
   }, [t, value]);
+
+  const handleRestart = React.useCallback(async () => {
+    setIsSaving(true);
+    try {
+      await restartOpenCodeWithFeedback(t);
+    } finally {
+      setIsSaving(false);
+      setConnectionRefreshKey((key) => key + 1);
+    }
+  }, [t]);
 
   const handleShowUpdateNotificationsChange = React.useCallback((enabled: boolean) => {
     setShowOpenCodeUpdateNotifications(enabled);
     void updateDesktopSettings({ showOpenCodeUpdateNotifications: enabled });
   }, [setShowOpenCodeUpdateNotifications]);
+
+  const handleUseSharedServiceChange = React.useCallback(async (enabled: boolean) => {
+    const previous = useSharedService;
+    setUseSharedService(enabled);
+    setIsSaving(true);
+    try {
+      const saved = await updateDesktopSettings({ useGlobalOpenCodeService: enabled });
+      if (!saved.ok) {
+        throw new Error(t('settings.openchamber.opencodeCli.restart.failed'));
+      }
+      await reloadOpenCodeConfiguration({
+        message: t('settings.openchamber.opencodeCli.actions.restartingOpenCode'),
+        scopes: ['all'],
+      });
+    } catch (error) {
+      setUseSharedService(previous);
+      await updateDesktopSettings({ useGlobalOpenCodeService: previous }).catch(() => {});
+      const reason = error instanceof Error && error.message ? error.message : t('settings.openchamber.opencodeCli.restart.failed');
+      toast.error(t('settings.openchamber.opencodeCli.sharedServiceSwitchFailed', { reason }));
+    } finally {
+      setIsSaving(false);
+      setConnectionRefreshKey((key) => key + 1);
+    }
+  }, [t, useSharedService]);
 
   return (
     <SettingsSection title={t('settings.openchamber.opencodeCli.title')}>
@@ -118,14 +162,15 @@ export const OpenCodeCliSettings: React.FC = () => {
               {'.'}
             </>
           )}
+          description={pinnedBinary ? t('settings.openchamber.opencodeCli.field.pinnedByAdministrator') : undefined}
           alignEnd={false}
           controlClassName="@xl:w-[20rem]"
         >
           <Input
-            value={value}
+            value={pinnedBinary ?? value}
             onChange={(e) => setValue(e.target.value)}
             placeholder={t('settings.openchamber.opencodeCli.field.binaryPathPlaceholder')}
-            disabled={isLoading || isSaving}
+            disabled={isLoading || isSaving || pinnedBinary !== null}
             className="h-8 min-w-0 flex-1 font-mono text-xs"
           />
           <Button
@@ -133,7 +178,7 @@ export const OpenCodeCliSettings: React.FC = () => {
             variant="outline"
             size="xs"
             onClick={handleBrowse}
-            disabled={isLoading || isSaving || !isDesktopShell()}
+            disabled={isLoading || isSaving || !isDesktopShell() || pinnedBinary !== null}
             className={SETTINGS_ICON_BUTTON_CLASS}
             aria-label={t('settings.openchamber.opencodeCli.actions.browseAria')}
             title={t('settings.openchamber.opencodeCli.actions.browse')}
@@ -143,27 +188,55 @@ export const OpenCodeCliSettings: React.FC = () => {
         </SettingsFieldRow>
 
         <SettingsInset className={SETTINGS_OPTION_STACK_CLASS}>
-          {!isWindowsArm64() && (
-            <SettingsCheckboxRow
-              settingsItem="sessions.opencode-update-notifications"
-              checked={showOpenCodeUpdateNotifications}
-              onChange={handleShowUpdateNotificationsChange}
-              label={t('settings.openchamber.opencodeCli.field.showUpdateNotifications')}
-              ariaLabel={t('settings.openchamber.opencodeCli.field.showUpdateNotificationsAria')}
-            />
-          )}
+          <SettingsCheckboxRow
+            settingsItem="sessions.opencode-shared-service"
+            checked={useSharedService}
+            onChange={(enabled) => void handleUseSharedServiceChange(enabled)}
+            disabled={isLoading || isSaving}
+            label={t('settings.openchamber.opencodeCli.field.useSharedService')}
+            info={t('settings.openchamber.opencodeCli.field.useSharedServiceInfo')}
+            ariaLabel={t('settings.openchamber.opencodeCli.field.useSharedServiceAria')}
+          />
 
-          <div className="flex justify-start py-1.5">
+          <ExternalOpenCodePluginBanner refreshKey={connectionRefreshKey} />
+
+          <SettingsCheckboxRow
+            settingsItem="sessions.opencode-update-notifications"
+            checked={showOpenCodeUpdateNotifications}
+            onChange={handleShowUpdateNotificationsChange}
+            label={t('settings.openchamber.opencodeCli.field.showUpdateNotifications')}
+            ariaLabel={t('settings.openchamber.opencodeCli.field.showUpdateNotificationsAria')}
+          />
+
+          <div className="flex flex-wrap justify-start gap-2 py-1.5" data-settings-item="sessions.opencode-restart">
             <Button
               type="button"
               size="xs"
               onClick={handleSaveAndReload}
-              disabled={isLoading || isSaving}
+              disabled={isLoading || isSaving || pinnedBinary !== null}
               className="shrink-0 !font-normal"
             >
-              {isSaving ? t('settings.common.actions.saving') : t('settings.common.actions.saveChanges')}
+              {isSaving
+                ? t('settings.openchamber.opencodeCli.actions.restartingOpenCode')
+                : t('settings.openchamber.opencodeCli.actions.saveAndReload')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={handleRestart}
+              disabled={isLoading || isSaving || connectedToSharedService}
+              className="shrink-0 !font-normal"
+            >
+              {t('settings.openchamber.opencodeCli.actions.restart')}
             </Button>
           </div>
+          {connectedToSharedService ? (
+            <p className="typography-meta pb-1.5 text-muted-foreground">
+              {t('settings.openchamber.opencodeCli.restart.sharedServiceCommand')}{' '}
+              <span className="font-mono">{SHARED_SERVICE_RESTART_COMMAND}</span>
+            </p>
+          ) : null}
         </SettingsInset>
       </div>
     </SettingsSection>

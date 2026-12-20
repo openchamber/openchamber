@@ -1,4 +1,20 @@
-import type { SkillScope, SkillSource } from '@/stores/useSkillsStore';
+import type { DiscoveredSkill, SkillScope, SkillSource } from '@/stores/useSkillsStore';
+
+export function skillDeletionTarget(skill: DiscoveredSkill, directory: string | null) {
+  const { name, scope, source } = skill;
+  const file = skill.path.replace(/\\/g, '/');
+  if (!name || /[\\/:]/.test(name) || name === '.' || name === '..' || !file.endsWith(`/${name}/SKILL.md`)) return null;
+  const root = file.slice(0, -`/${name}/SKILL.md`.length);
+  const folder = source === 'opencode' && root.endsWith('/skill') ? 'skill' : 'skills';
+  if (scope === 'project') {
+    const project = directory?.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!directory || root !== `${project}/.${source}/${folder}`) return null;
+  } else if (!root.endsWith(source === 'opencode' ? `/${folder}` : `/.${source}/skills`)) {
+    return null;
+  }
+  const location = source === 'opencode' ? { scope, source, installationId: `root:${root}` } : { scope, source };
+  return { name, directory, location };
+}
 
 export type SkillLocationValue = 'user-opencode' | 'project-opencode' | 'user-claude' | 'project-claude' | 'user-agents' | 'project-agents';
 
@@ -46,6 +62,11 @@ export function locationValueFrom(scope: SkillScope, source: SkillSource): Skill
   if (scope === 'project') return 'project-opencode';
   if (source === 'agents') return 'user-agents';
   return 'user-opencode';
+}
+
+export function mcpSkillServer(skill: { name: string; path?: string } | null | undefined): string | null {
+  const separator = skill?.name.indexOf(':') ?? -1;
+  return skill?.path === '<built-in>' && separator > 0 ? skill.name.slice(0, separator) : null;
 }
 
 export function locationPartsFrom(value: SkillLocationValue): { scope: SkillScope; source: SkillSource } {

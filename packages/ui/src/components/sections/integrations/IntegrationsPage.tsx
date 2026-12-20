@@ -1,42 +1,84 @@
 import React from 'react';
-import { Icon } from '@/components/icon/Icon';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
-import { SETTINGS_DESCRIPTION_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
-import { ThirdPartyIntegrationsSection } from './ThirdPartyIntegrationsSection';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { GuestIntegrationCard, GuestIntegrationsSection } from './GuestIntegrationsSection';
+import { useGuestsStore } from '@/lib/guests/store';
+import { isGuestActive } from '@/lib/guests/capabilities';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
+import { useSourceControlProviders } from '@/lib/source-control/providers/registry';
+import { useTrackerDescriptors } from '@/lib/trackers/registry';
+import { isExtensionTrackerId } from '@/lib/trackers/extension';
+import { SourceControlProviderCard } from './SourceControlProviderCard';
+import { TrackerSettings } from './TrackerSettings';
+import { CatalogExtensionsSection } from './CatalogExtensionsSection';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/icon/Icon';
+import { useDeviceInfo } from '@/lib/device';
+import { useUIStore } from '@/stores/useUIStore';
 
-interface IntegrationsPageProps {
-  onOpenProviderSetup: (providerId: string) => Promise<boolean>;
-  onOpenPluginManager: () => void;
-}
-
-export const IntegrationsPage: React.FC<IntegrationsPageProps> = ({
-  onOpenProviderSetup,
-  onOpenPluginManager,
-}) => {
+export const IntegrationsPage: React.FC = () => {
   const { t } = useI18n();
+  const sourceControlProviders = useSourceControlProviders();
+  const servedSourceControl = isVSCodeRuntime() ? [] : sourceControlProviders;
+  const trackerDescriptors = useTrackerDescriptors();
+  const servedTrackers = getRegisteredRuntimeAPIs()?.trackers ? trackerDescriptors.filter((descriptor) => !isExtensionTrackerId(descriptor.id)) : [];
+  const guests = useGuestsStore((state) => state.guests);
+  const runtimeKey = useGuestsStore((state) => state.runtimeKey);
+  const builtInGuests = !isVSCodeRuntime()
+    ? guests.filter((guest) => guest.source === 'bundled' && guest.integration && isGuestActive(guest))
+    : [];
+  const hasBuiltIn = servedSourceControl.length > 0 || servedTrackers.length > 0 || builtInGuests.length > 0;
+  const enterpriseMode = useEnterpriseMode();
+  const { isMobile } = useDeviceInfo();
+  const canBrowseCatalog = !enterpriseMode && !isMobile && !isVSCodeRuntime() && !isMobileSurfaceRuntime();
+  const openCatalog = () => {
+    const ui = useUIStore.getState();
+    ui.setSettingsDialogOpen(false);
+    ui.setIntegrationsCatalogOpen(true);
+  };
 
   return (
     <SettingsPageLayout
       title={t('settings.page.integrations.title')}
-      description={(
-        <div className="space-y-3">
-          <p className={SETTINGS_DESCRIPTION_CLASS}>{t('settings.page.integrations.description')}</p>
-          <div role="alert" className="flex items-start gap-2 rounded-lg border border-[var(--status-warning-border)] bg-[var(--status-warning-background)] p-3">
-            <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-[var(--status-warning)]" />
-            <p className="typography-meta text-[var(--status-warning)]">
-              {t('settings.integrations.experimentalWarning')}
-            </p>
-          </div>
-        </div>
-      )}
-      showSaveStatus={false}
+      namedBySidebar
+      showSaveStatus
+      headerEnd={canBrowseCatalog ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-9 shrink-0 gap-1.5"
+          data-settings-item="integrations.browse"
+          title={t('settings.integrations.browse.hint')}
+          onClick={openCatalog}
+        >
+          <Icon name="apps-2-add" className="size-4" />
+          {t('settings.integrations.browse.label')}
+        </Button>
+      ) : null}
     >
-      <ThirdPartyIntegrationsSection
-        divider={false}
-        onOpenProviderSetup={onOpenProviderSetup}
-        onOpenPluginManager={onOpenPluginManager}
-      />
+      {hasBuiltIn ? (
+        <SettingsSection
+          title={t('settings.integrations.firstParty.title')}
+          info={t('settings.integrations.firstParty.info')}
+          settingsItem="integrations.first-party"
+          contentClassName="space-y-3"
+        >
+          {servedSourceControl.map((descriptor) => (
+            <SourceControlProviderCard key={descriptor.id} descriptor={descriptor} />
+          ))}
+          {servedTrackers.map((descriptor) => (
+            <TrackerSettings key={descriptor.id} descriptor={descriptor} />
+          ))}
+          {builtInGuests.map((guest) => <GuestIntegrationCard key={`${runtimeKey}:${guest.id}`} guest={guest} />)}
+        </SettingsSection>
+      ) : null}
+      <CatalogExtensionsSection />
+      <GuestIntegrationsSection />
     </SettingsPageLayout>
   );
 };

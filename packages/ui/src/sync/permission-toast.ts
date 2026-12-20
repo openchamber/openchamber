@@ -1,5 +1,16 @@
 import type { PermissionRequest } from '@/types/permission';
+import { safetyHoldOf } from '@/lib/permissionSafetyHold';
+import { formatMessage, useI18nStore } from '@/lib/i18n';
 import type { NotificationAction, NotificationSource } from '@/sync/notification-store';
+
+export const permissionToastCopy = () => {
+  const dictionary = useI18nStore.getState().dictionary;
+  return {
+    title: formatMessage(dictionary, 'layout.notifications.permissionNeeded'),
+    actionLabel: formatMessage(dictionary, 'layout.notifications.openSession'),
+    fallbackDescription: formatMessage(dictionary, 'layout.notifications.permissionFallback'),
+  };
+};
 
 type PermissionToastOptions = {
   permission: PermissionRequest;
@@ -19,7 +30,7 @@ type PermissionToastOptions = {
     actionRecord: NotificationAction;
     dedupeKey: string;
   }) => void;
-  openSession: (sessionId: string, directory: string) => void;
+  openSession: (sessionId: string, directory: string, requestId: string) => void;
 };
 
 export const getPermissionToastKey = (sessionId?: string, requestId?: string) => {
@@ -42,9 +53,10 @@ export const showPermissionNeededToast = ({
   if (isViewed || !key || pendingIds.has(key)) return false;
 
   pendingIds.add(key);
-  const description = typeof permission.permission === 'string' && permission.permission.trim().length > 0
-    ? permission.permission
-    : fallbackDescription;
+  const ownMessage = safetyHoldOf(permission.message) ? '' : permission.message?.trim()
+  const description = ownMessage
+    || permission.action.trim()
+    || fallbackDescription;
   show(title, {
     id: `permission-${key}`,
     description,
@@ -55,7 +67,7 @@ export const showPermissionNeededToast = ({
     dedupeKey: `permission:${key}`,
     action: {
       label: actionLabel,
-      onClick: () => openSession(permission.sessionID, directory),
+      onClick: () => openSession(permission.sessionID, directory, permission.id),
     },
   });
   return true;

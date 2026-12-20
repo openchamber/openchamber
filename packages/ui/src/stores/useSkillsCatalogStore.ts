@@ -18,48 +18,10 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { startConfigUpdate } from '@/lib/configUpdate';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { noteDeferredRestartFromPayload } from '@/lib/opencode/deferredRestart';
-
-const FALLBACK_SOURCES: SkillsCatalogSource[] = [
-  {
-    id: 'anthropic',
-    label: 'Anthropic',
-    description: "Anthropic's public skills repository",
-    source: 'anthropics/skills',
-    defaultSubpath: 'skills',
-    sourceType: 'github',
-  },
-  {
-    id: 'openai',
-    label: 'OpenAI',
-    description: "OpenAI's curated skills",
-    source: 'openai/skills',
-    defaultSubpath: 'skills/.curated',
-    sourceType: 'github',
-  },
-  {
-    id: 'cursor',
-    label: 'Cursor',
-    description: "Cursor's plugin skills",
-    source: 'cursor/plugins',
-    defaultSubpath: 'pstack/skills',
-    sourceType: 'github',
-  },
-  {
-    id: 'mattpocock',
-    label: 'Matt Pocock',
-    description: 'Matt Pocock skills collection',
-    source: 'mattpocock/skills',
-    sourceType: 'github',
-  },
-];
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
 const SKILLS_CATALOG_LOAD_CACHE_TTL_MS = 5000;
 const DEFAULT_SKILLS_CATALOG_CACHE_KEY = '__default__';
-const skillsCatalogLastLoadedAt = new Map<string, number>();
-const skillsCatalogLoadInFlight = new Map<string, Promise<boolean>>();
-const sourceLoadInFlight = new Map<string, Promise<boolean>>();
-let activeSourceLoads = 0;
 
 const getSkillsCatalogCacheKey = (directory: string | null): string => {
   return directory?.trim() || DEFAULT_SKILLS_CATALOG_CACHE_KEY;
@@ -85,7 +47,7 @@ const getRequestDirectory = (): string | null => {
   return null;
 };
 
-export interface SkillsCatalogState {
+interface SkillsCatalogState {
   sources: SkillsCatalogSource[];
   itemsBySource: Record<string, SkillsCatalogItem[]>;
   selectedSourceId: string | null;
@@ -110,12 +72,17 @@ export interface SkillsCatalogState {
   installSkills: (request: SkillsInstallRequest, options?: { directory?: string | null }) => Promise<SkillsInstallResponse>;
 }
 
-export const useSkillsCatalogStore = create<SkillsCatalogState>()(
+export function createSkillsCatalogStore(getRequestDirectory: () => string | null, scoped = false) {
+  const skillsCatalogLastLoadedAt = new Map<string, number>();
+  const skillsCatalogLoadInFlight = new Map<string, Promise<boolean>>();
+  const sourceLoadInFlight = new Map<string, Promise<boolean>>();
+  let activeSourceLoads = 0;
+  return create<SkillsCatalogState>()(
   devtools(
     (set, get) => ({
-      sources: FALLBACK_SOURCES,
+      sources: [],
       itemsBySource: {},
-      selectedSourceId: FALLBACK_SOURCES[0]?.id ?? null,
+      selectedSourceId: null,
       loadedSourceIds: {},
 
       isLoadingCatalog: false,
@@ -136,7 +103,7 @@ export const useSkillsCatalogStore = create<SkillsCatalogState>()(
         const cacheKey = getSkillsCatalogCacheKey(currentDirectory);
         const now = Date.now();
         const loadedAt = skillsCatalogLastLoadedAt.get(cacheKey) ?? 0;
-        const hasCachedCatalog = get().sources.length > 0;
+        const hasCachedCatalog = loadedAt > 0;
         if (!options?.refresh && hasCachedCatalog && now - loadedAt < SKILLS_CATALOG_LOAD_CACHE_TTL_MS) {
           return true;
         }
@@ -165,6 +132,7 @@ export const useSkillsCatalogStore = create<SkillsCatalogState>()(
             try {
               const response = await runtimeFetch(`/api/config/skills/catalog${refresh}`, {
                 method: 'GET',
+                query: currentDirectory ? { directory: currentDirectory } : scoped ? { machineOnly: '1' } : undefined,
                 headers: { Accept: 'application/json' },
                 signal: controller.signal,
               });
@@ -175,7 +143,7 @@ export const useSkillsCatalogStore = create<SkillsCatalogState>()(
                 throw new Error(lastError.message);
               }
 
-              const sources = (payload.sources && payload.sources.length > 0) ? payload.sources : previous.sources;
+              const sources = payload.sources ?? previous.sources;
               const itemsBySource = options?.refresh ? {} : (get().itemsBySource || {});
               const loadedSourceIds = options?.refresh ? {} : (get().loadedSourceIds || {});
               const currentSelected = get().selectedSourceId;
@@ -225,9 +193,6 @@ export const useSkillsCatalogStore = create<SkillsCatalogState>()(
           return false;
         }
 
-        // Deduplicate concurrent loads of the same source: the background
-        // loader effect can restart while a request for this source is
-        // already in flight.
         if (!options?.refresh) {
           const inFlight = sourceLoadInFlight.get(sourceId);
           if (inFlight) {
@@ -244,7 +209,7 @@ export const useSkillsCatalogStore = create<SkillsCatalogState>()(
             const refresh = options?.refresh ? '&refresh=true' : '';
             const queryParams = currentDirectory
               ? `?directory=${encodeURIComponent(currentDirectory)}&sourceId=${encodeURIComponent(sourceId)}${refresh}`
-              : `?sourceId=${encodeURIComponent(sourceId)}${refresh}`;
+              : `?sourceId=${encodeURIComponent(sourceId)}${scoped ? '&machineOnly=1' : ''}${refresh}`;
 
             const response = await runtimeFetch(`/api/config/skills/catalog/source${queryParams}`, {
               method: 'GET',
@@ -309,7 +274,7 @@ export const useSkillsCatalogStore = create<SkillsCatalogState>()(
         set({ isScanning: true, lastScanError: null, scanResults: null });
         try {
           const currentDirectory = getRequestDirectory();
-          const queryParams = currentDirectory ? `?directory=${encodeURIComponent(currentDirectory)}` : '';
+          const queryParams = currentDirectory ? `?directory=${encodeURIComponent(currentDirectory)}` : scoped ? '?machineOnly=1' : '';
 
           const response = await runtimeFetch(`/api/config/skills/scan${queryParams}`, {
             method: 'POST',
@@ -342,8 +307,8 @@ export const useSkillsCatalogStore = create<SkillsCatalogState>()(
           const directoryOverride = typeof options?.directory === 'string' && options.directory.trim().length > 0
             ? options.directory.trim()
             : null;
-          const currentDirectory = directoryOverride ?? getRequestDirectory();
-          const queryParams = currentDirectory ? `?directory=${encodeURIComponent(currentDirectory)}` : '';
+          const currentDirectory = scoped ? getRequestDirectory() : directoryOverride ?? getRequestDirectory();
+          const queryParams = currentDirectory ? `?directory=${encodeURIComponent(currentDirectory)}` : scoped ? '?machineOnly=1' : '';
 
           const response = await runtimeFetch(`/api/config/skills/install${queryParams}`, {
             method: 'POST',
@@ -371,19 +336,14 @@ export const useSkillsCatalogStore = create<SkillsCatalogState>()(
             return payload;
           }
 
-          if (noteDeferredRestartFromPayload(payload, 'skills')) {
-            void get().loadCatalog({ refresh: true });
-            return { ...payload, restartDeferred: true };
-          }
-
-          if (payload.requiresReload) {
+          if (payload.requiresReload && !nodeIdOfLocation(currentDirectory)) {
             startConfigUpdate('Installing skills…');
             await refreshSkillsAfterOpenCodeRestart({
               message: payload.message,
               delayMs: payload.reloadDelayMs,
             });
           } else {
-            void useSkillsStore.getState().loadSkills();
+            void useSkillsStore.getState().loadSkills(currentDirectory);
           }
 
           return payload;
@@ -399,3 +359,6 @@ export const useSkillsCatalogStore = create<SkillsCatalogState>()(
     { name: 'skills-catalog-store' }
   )
 );
+}
+
+export const useSkillsCatalogStore = createSkillsCatalogStore(getRequestDirectory);

@@ -6,10 +6,14 @@ import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
+import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { GitStashEntry } from '@/lib/api/types';
+import type { GitStashHashActions } from '@/lib/api/gitStash';
 import { applyGitStash, countGitStashFiles, dropGitStash, listGitStashes, popGitStash, stashGitChanges } from '@/lib/gitApi';
+import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { captureGitActionRuntime, type InVisit } from './gitActionRuntime';
 
 interface StashesDialogProps {
   open: boolean;
@@ -20,6 +24,9 @@ interface StashesDialogProps {
   uncommittedFileCount: number;
   onChanged?: (change?: { affectsIndex?: boolean }) => void | Promise<void>;
 }
+
+const STASH_COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const hasStashHash = (stash: GitStashEntry) => STASH_COMMIT_HASH.test(stash.hash);
 
 type StashOperation = 'create' | `apply:${string}` | `pop:${string}` | `drop:${string}` | null;
 
@@ -33,19 +40,22 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
   onChanged,
 }) => {
   const { t } = useI18n();
+  const { git } = useRuntimeAPIs();
   const [stashes, setStashes] = React.useState<GitStashEntry[]>([]);
+  const [hashActions, setHashActions] = React.useState<GitStashHashActions>({ available: true });
   const [isLoading, setIsLoading] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const [message, setMessage] = React.useState('');
   const [operation, setOperation] = React.useState<StashOperation>(null);
   const [fileCounts, setFileCounts] = React.useState<Record<string, number>>({});
 
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (inVisit: InVisit = (step) => step) => {
     if (!directory) return;
     setIsLoading(true);
     try {
-      const result = await listGitStashes(directory);
+      const result = await inVisit(listGitStashes(directory));
       setStashes(result.stashes);
+      setHashActions(result.hashActions ?? { available: true });
       setFileCounts({});
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('gitView.stashes.toast.loadFailed'));
@@ -75,23 +85,24 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
     [query, stashes],
   );
 
-  const refreshAfterChange = React.useCallback(async (change?: { affectsIndex?: boolean }) => {
-    await load();
+  const refreshAfterChange = React.useCallback(async (change?: { affectsIndex?: boolean }, inVisit?: InVisit) => {
+    await load(inVisit);
     await onChanged?.(change);
   }, [load, onChanged]);
 
   const handleCreate = async () => {
     if (!directory || operation) return;
     setOperation('create');
+    const { inVisit } = captureGitActionRuntime(directory, git);
     try {
-      const result = await stashGitChanges(directory, { message: message.trim() || undefined });
+      const result = await inVisit(stashGitChanges(directory, { message: message.trim() || undefined }));
       if (result.created) {
         toast.success(t('gitView.stashes.toast.created'));
         setMessage('');
       } else {
         toast.info(t('gitView.stashes.toast.noChanges'));
       }
-      await refreshAfterChange({ affectsIndex: Boolean(result.created && hasStagedChanges) });
+      await refreshAfterChange({ affectsIndex: Boolean(result.created && hasStagedChanges) }, inVisit);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('gitView.stashes.toast.createFailed'));
     } finally {
@@ -100,39 +111,48 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
   };
 
   const runStashAction = async (stash: GitStashEntry, kind: 'apply' | 'pop' | 'drop') => {
-    if (!directory || operation) return;
-    if (kind === 'drop' && !window.confirm(t('gitView.stashes.confirm.drop', { ref: stash.ref }))) return;
+    if (!directory || operation || !hasStashHash(stash)) return;
+    if (kind !== 'apply' && !hashActions.available) return;
+    if (kind === 'drop' && !window.confirm(t('gitView.stashes.confirm.drop', { name: stash.message || t('gitView.stashes.untitled') }))) return;
     setOperation(`${kind}:${stash.ref}`);
+    const { inVisit } = captureGitActionRuntime(directory, git);
     try {
-      if (kind === 'apply') await applyGitStash(directory, { ref: stash.ref });
-      if (kind === 'pop') await popGitStash(directory, { ref: stash.ref });
-      if (kind === 'drop') await dropGitStash(directory, { ref: stash.ref });
+      if (kind === 'apply') await inVisit(applyGitStash(directory, { ref: stash.hash }));
+      if (kind === 'pop') await inVisit(popGitStash(directory, { ref: stash.hash }));
+      if (kind === 'drop') await inVisit(dropGitStash(directory, { ref: stash.hash }));
       const successKey = kind === 'apply' ? 'gitView.stashes.toast.applySuccess' : kind === 'pop' ? 'gitView.stashes.toast.popSuccess' : 'gitView.stashes.toast.dropSuccess';
       toast.success(t(successKey));
-      await refreshAfterChange({ affectsIndex: kind !== 'drop' });
+      await refreshAfterChange({ affectsIndex: kind !== 'drop' }, inVisit);
     } catch (error) {
       const failedKey = kind === 'apply' ? 'gitView.stashes.toast.applyFailed' : kind === 'pop' ? 'gitView.stashes.toast.popFailed' : 'gitView.stashes.toast.dropFailed';
       toast.error(error instanceof Error ? error.message : t(failedKey));
-      await refreshAfterChange({ affectsIndex: kind !== 'drop' });
+      await refreshAfterChange({ affectsIndex: kind !== 'drop' }, inVisit);
     } finally {
       setOperation(null);
     }
   };
 
   const isOperating = operation !== null;
+  const hashActionsNoteId = 'stash-hash-actions-note';
+  const hashActionsReason = hashActions.available ? null
+    : hashActions.reason === 'multiple-stashes'
+      ? t('gitView.stashes.hashActions.multipleStashes')
+      : hashActions.reason === 'git-too-old'
+        ? t('gitView.stashes.hashActions.gitTooOld', { version: hashActions.version ?? '' })
+        : t('gitView.stashes.hashActions.gitVersionUnknown');
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[70vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Icon name="archive-stack" className="h-5 w-5" />
+            <Icon name="archive-stack" className="size-4 text-muted-foreground" />
             {t('gitView.stashes.title')}
           </DialogTitle>
           <DialogDescription>{t('gitView.stashes.description')}</DialogDescription>
         </DialogHeader>
 
-        <div className="mt-2 rounded-lg border border-border/60 bg-[var(--surface-elevated)] p-3">
+        <div className="flex flex-col gap-1.5">
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
               value={message}
@@ -146,24 +166,30 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
               {t('gitView.stashes.actions.stashCurrentWithCount', { count: uncommittedFileCount })}
             </Button>
           </div>
-          <p className="typography-meta mt-2 text-muted-foreground">{t('gitView.stashes.includeUntrackedHint')}</p>
+          <p className="typography-micro text-muted-foreground">{t('gitView.stashes.includeUntrackedHint')}</p>
         </div>
 
-        <div className="relative mt-2">
-          <Icon name="search" className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('gitView.stashes.searchPlaceholder')} className="pl-9" />
+        <div className="-mx-5 border-t border-edge" />
+
+        <div className="relative">
+          <Icon name="search" className="absolute inset-s-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('gitView.stashes.searchPlaceholder')} className="ps-8" />
         </div>
 
-        <div className="flex-1 overflow-y-auto">
+        {hashActionsReason && stashes.length > 0 ? (
+          <p id={hashActionsNoteId} role="note" className="typography-micro text-muted-foreground">{hashActionsReason}</p>
+        ) : null}
+
+        <ScrollableOverlay outerClassName="flex-1 min-h-0" disableHorizontal>
           {isLoading ? (
             <div className="flex items-center justify-center py-10 text-muted-foreground"><Icon name="loader-4" className="size-5 animate-spin" /></div>
           ) : filtered.length === 0 ? (
             <div className="py-8 text-center text-muted-foreground">{query ? t('gitView.stashes.empty.search') : t('gitView.stashes.empty.list')}</div>
           ) : filtered.map((stash, index) => (
-            <div key={stash.ref} className="group flex items-center gap-2 rounded py-1.5 transition-colors hover:bg-interactive-hover/30">
-              <div className="min-w-0 flex-1 pl-2">
-                <p className="typography-small truncate text-foreground">{stash.message || t('gitView.stashes.untitled')}</p>
-                <p className="typography-meta truncate text-muted-foreground">
+            <div key={stash.ref} className="group -mx-2 flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-interactive-hover">
+              <div className="min-w-0 flex-1">
+                <p dir={stash.message ? 'auto' : undefined} className="oc-ui-start-align typography-ui-label truncate text-foreground">{stash.message || t('gitView.stashes.untitled')}</p>
+                <p className="typography-micro truncate text-muted-foreground">
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span>{index === 0 && !query.trim() ? t('gitView.stashes.latestLabel') : t('gitView.stashes.itemNumber', { number: index + 1 })}</span>
@@ -173,24 +199,24 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
                   {' · '}{stash.relativeTime} · {typeof fileCounts[stash.ref] === 'number' ? t('gitView.stashes.fileCount', { count: fileCounts[stash.ref] }) : t('gitView.stashes.fileCountLoading')}
                 </p>
               </div>
-              <div className="mr-2 flex shrink-0 items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
-                <StashIconButton label={t('gitView.stashes.actions.apply')} loading={operation === `apply:${stash.ref}`} onClick={() => runStashAction(stash, 'apply')} disabled={isOperating}><Icon name="inbox-unarchive" className="size-4" /></StashIconButton>
-                <StashIconButton label={t('gitView.stashes.actions.pop')} loading={operation === `pop:${stash.ref}`} onClick={() => runStashAction(stash, 'pop')} disabled={isOperating}><Icon name="inbox-unarchive-fill" className="size-4" /></StashIconButton>
-                <StashIconButton label={t('gitView.stashes.actions.drop')} loading={operation === `drop:${stash.ref}`} onClick={() => runStashAction(stash, 'drop')} disabled={isOperating} destructive><Icon name="delete-bin" className="size-4" /></StashIconButton>
+              <div className="flex shrink-0 items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
+                <StashIconButton label={t('gitView.stashes.actions.apply')} loading={operation === `apply:${stash.ref}`} onClick={() => runStashAction(stash, 'apply')} disabled={isOperating || !hasStashHash(stash)}><Icon name="inbox-unarchive" className="size-3.5" /></StashIconButton>
+                <StashIconButton label={t('gitView.stashes.actions.pop')} loading={operation === `pop:${stash.ref}`} onClick={() => runStashAction(stash, 'pop')} disabled={isOperating || !hasStashHash(stash) || !hashActions.available} describedBy={hashActionsReason ? hashActionsNoteId : undefined}><Icon name="inbox-unarchive-fill" className="size-3.5" /></StashIconButton>
+                <StashIconButton label={t('gitView.stashes.actions.drop')} loading={operation === `drop:${stash.ref}`} onClick={() => runStashAction(stash, 'drop')} disabled={isOperating || !hasStashHash(stash) || !hashActions.available} destructive describedBy={hashActionsReason ? hashActionsNoteId : undefined}><Icon name="delete-bin" className="size-3.5" /></StashIconButton>
               </div>
             </div>
           ))}
-        </div>
+        </ScrollableOverlay>
       </DialogContent>
     </Dialog>
   );
 };
 
-const StashIconButton: React.FC<{ label: string; loading: boolean; disabled: boolean; destructive?: boolean; onClick: () => void; children: React.ReactNode }> = ({ label, loading, disabled, destructive, onClick, children }) => (
+const StashIconButton: React.FC<{ label: string; loading: boolean; disabled: boolean; destructive?: boolean; describedBy?: string; onClick: () => void; children: React.ReactNode }> = ({ label, loading, disabled, destructive, describedBy, onClick, children }) => (
   <Tooltip>
     <TooltipTrigger asChild>
-      <button type="button" aria-label={label} aria-busy={loading || undefined} className={cn('flex h-6 w-6 items-center justify-center transition-colors disabled:opacity-50', destructive ? 'text-[var(--status-error)] hover:text-[var(--status-error)]' : 'text-muted-foreground hover:text-foreground')} onClick={onClick} disabled={disabled}>
-        {loading ? <Icon name="loader-4" className="size-4 animate-spin" /> : children}
+      <button type="button" aria-label={label} aria-busy={loading || undefined} aria-describedby={describedBy} className={cn('flex size-6 items-center justify-center rounded-md transition-colors hover:bg-interactive-hover disabled:opacity-50', destructive ? 'text-[var(--status-error)] hover:text-[var(--status-error)]' : 'text-muted-foreground hover:text-foreground')} onClick={onClick} disabled={disabled}>
+        {loading ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : children}
       </button>
     </TooltipTrigger>
     <TooltipContent sideOffset={6}>{label}</TooltipContent>

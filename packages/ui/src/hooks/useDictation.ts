@@ -1,21 +1,14 @@
-/**
- * Streaming dictation state machine.
- *
- * Status flow: idle -> recording -> uploading -> idle | failed.
- * While recording, mic PCM chunks stream to the server, which transcribes them
- * segment by segment; confirm finalizes and resolves the full text. Nothing is
- * shown while recording — `partialTranscript` holds whatever the server has
- * transcribed so far and exists only so a failed dictation can be salvaged
- * instead of losing minutes of speech. Failed dictations also retain their
- * audio segments so retry can replay them.
- */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { dictationClient, type DictationStartOptions } from '@/lib/dictation/dictation-client';
+import { dictationClient, type DictationClient, type DictationStartOptions } from '@/lib/dictation/dictation-client';
 import { DictationStreamSender } from '@/lib/dictation/dictation-stream-sender';
 import { useDictationAudioSource, type DictationLevelListener } from '@/lib/dictation/use-dictation-audio-source';
+import { getClientPlatform } from '@/lib/platform';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { holdScreenWakeLock } from '@/lib/screenWakeLock';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { readTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
 
 export type DictationStatus = 'idle' | 'recording' | 'uploading' | 'failed';
 
@@ -26,18 +19,17 @@ export interface UseDictationOptions {
 }
 
 export interface UseDictationResult {
+    takeRecording?: (reuse: boolean) => { chunks: readonly string[]; stream?: MediaStream };
     status: DictationStatus;
     isRecording: boolean;
     isProcessing: boolean;
-    /** Server-side transcript so far; recovery only, never shown while recording. */
     partialTranscript: string;
-    /** Subscribe to the normalized (0..1) mic level for the waveform. */
     subscribeLevel: (listener: DictationLevelListener) => () => void;
     duration: number;
     error: string | null;
     errorReason: string | null;
     startDictation: () => Promise<void>;
-    confirmDictation: () => Promise<string | null>;
+    confirmDictation: (onAccepted?: () => void) => Promise<string | null>;
     cancelDictation: () => Promise<void>;
     retryFailedDictation: () => Promise<string | null>;
     acceptPartialTranscript: () => string | null;
@@ -49,28 +41,41 @@ const DURATION_TICK_MS = 1000;
 const toError = (value: unknown): Error =>
     value instanceof Error ? value : new Error(String(value));
 
-const getDictationStartOptions = (): DictationStartOptions => {
+export const getDictationStartOptions = (): DictationStartOptions => {
     const state = useConfigStore.getState();
     const language = state.sttLanguage?.trim();
+    const correct = state.sttCorrectTranscript ? { correct: true } : {};
+    const prompt = readTranscriptionPrompt().trim();
+    if (state.sttProvider === 'opencode') {
+        const options: DictationStartOptions = { provider: 'opencode', opencode: { model: state.sttOpencodeModel }, ...correct };
+        if (language) options.language = language;
+        if (prompt) options.opencode = { model: state.sttOpencodeModel, prompt };
+        return options;
+    }
     if (state.sttProvider === 'openai-compatible') {
+        const openaiCompatible: NonNullable<DictationStartOptions['openaiCompatible']> = {
+            baseUrl: state.sttServerUrl,
+            model: state.sttModel,
+            endpointPath: state.sttEndpointPath || undefined,
+            keyProvider: state.sttKeyProvider,
+        };
+        if (prompt) openaiCompatible.prompt = prompt;
         return {
             provider: 'openai-compatible',
             ...(language ? { language } : {}),
-            openaiCompatible: {
-                baseUrl: state.sttServerUrl,
-                model: state.sttModel,
-                ...(state.sttApiKey ? { apiKey: state.sttApiKey } : {}),
-            },
+            ...correct,
+            openaiCompatible,
         };
     }
     return {
         provider: 'local',
         ...(language ? { language } : {}),
+        ...correct,
         localModel: state.sttLocalModel,
     };
 };
 
-export function useDictation(options: UseDictationOptions = {}): UseDictationResult {
+export function useDictation(options: UseDictationOptions = {}, client: DictationClient = dictationClient): UseDictationResult {
     const { onTranscript, onError, canStart } = options;
 
     const [status, setStatus] = useState<DictationStatus>('idle');
@@ -83,6 +88,12 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
     useEffect(() => {
         statusRef.current = status;
     }, [status]);
+
+    const recording = status === 'recording';
+    useEffect(() => {
+        if (!recording || getClientPlatform() !== 'web' || !isMobileSurfaceRuntime()) return;
+        return holdScreenWakeLock();
+    }, [recording]);
 
     const latestPartialRef = useRef('');
     const durationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -98,7 +109,7 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
     const senderRef = useRef<DictationStreamSender | null>(null);
     if (!senderRef.current) {
         senderRef.current = new DictationStreamSender({
-            client: dictationClient,
+            client,
             getStartOptions: getDictationStartOptions,
         });
     }
@@ -138,10 +149,8 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
         setPartialTranscript('');
     }, []);
 
-    // Transcripts of segments the server has already committed. Not rendered
-    // while recording; kept so a failed dictation can be salvaged.
     useEffect(() => {
-        return dictationClient.onPartial((dictationId, text) => {
+        return client.onPartial((dictationId, text) => {
             const activeDictationId = senderRef.current?.getDictationId();
             if (!activeDictationId || dictationId !== activeDictationId) {
                 return;
@@ -149,35 +158,23 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
             latestPartialRef.current = text;
             setPartialTranscript(text);
         });
-    }, []);
+    }, [client]);
 
-    // Restart the stream (replaying buffered segments) after a reconnect.
     useEffect(() => {
-        return dictationClient.subscribeConnectionStatus((connected) => {
+        return client.subscribeConnectionStatus((connected) => {
             if (!connected) {
                 return;
             }
-            if (statusRef.current !== 'recording') {
+            if (statusRef.current !== 'recording' && statusRef.current !== 'uploading') {
                 return;
             }
-            void senderRef.current?.restartStream().catch((err) => {
-                reportError(err);
+            void senderRef.current?.resumeStream().catch((err) => {
+                if (!actionGateRef.current.confirming) {
+                    reportError(err);
+                }
             });
         });
-    }, [reportError]);
-
-    const audio = useDictationAudioSource({
-        onPcmSegment: (audioData) => {
-            senderRef.current?.enqueueSegment(audioData);
-        },
-        onError: (err) => {
-            onErrorRef.current?.(err);
-        },
-    });
-    const audioStopRef = useRef(audio.stop);
-    useEffect(() => {
-        audioStopRef.current = audio.stop;
-    }, [audio.stop]);
+    }, [client, reportError]);
 
     const handleSuccess = useCallback(
         (text: string): string | null => {
@@ -196,6 +193,7 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
 
     const handleFailure = useCallback(
         (failure: unknown) => {
+            senderRef.current?.cancel();
             if (senderRef.current?.hasSegments()) {
                 setStatus('failed');
             } else {
@@ -205,6 +203,64 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
         },
         [reportError],
     );
+
+    const audio = useDictationAudioSource({
+        onPcmSegment: (audioData) => {
+            senderRef.current?.enqueueSegment(audioData);
+            if (senderRef.current?.runtimeChanged && statusRef.current === 'recording' && !actionGateRef.current.confirming) {
+                statusRef.current = 'failed';
+                stopDurationTracking();
+                void audioStopRef.current().catch(() => undefined);
+                handleFailure(new Error('Runtime changed'));
+            }
+        },
+        onError: (err) => {
+            const capturing = durationIntervalRef.current !== null;
+            if (!capturing) {
+                onErrorRef.current?.(err);
+                return;
+            }
+            statusRef.current = 'failed';
+            stopDurationTracking();
+            void audioStopRef.current().catch(() => undefined);
+            handleFailure(err);
+        },
+    });
+    const audioStopRef = useRef<() => Promise<void>>(async () => undefined);
+    useEffect(() => {
+        audioStopRef.current = audio.stop;
+    }, [audio.stop]);
+
+    useEffect(() => {
+        return client.subscribeStreamError((dictationId, streamError) => {
+            if (senderRef.current?.getDictationId() !== dictationId) {
+                return;
+            }
+            const gate = actionGateRef.current;
+            if (gate.starting) {
+                return;
+            }
+            if (streamError.reasonCode === 'model_download_in_progress') {
+                reportError(streamError);
+                return;
+            }
+            if (streamError.reasonCode === 'stream_released' && (gate.confirming || statusRef.current === 'recording')) {
+                senderRef.current?.markReleased();
+                return;
+            }
+            if (gate.confirming) {
+                senderRef.current?.stopWaitingForDrain();
+                return;
+            }
+            if (statusRef.current !== 'recording' && statusRef.current !== 'uploading') {
+                return;
+            }
+            client.abandonDictationStream(dictationId);
+            stopDurationTracking();
+            void audioStopRef.current().catch(() => undefined);
+            handleFailure(streamError);
+        });
+    }, [client, handleFailure, reportError, stopDurationTracking]);
 
     const startDictation = useCallback(async () => {
         const gate = actionGateRef.current;
@@ -227,14 +283,11 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
         clearStreamingState();
 
         try {
-            await audio.start();
+            if (!(await audio.start())) {
+                return;
+            }
             startDurationTracking();
-            // Open the stream eagerly so audio uploads while the user speaks
-            // and only the tail is left to transcribe on stop.
             await senderRef.current?.restartStream().catch((err) => {
-                // Non-fatal: segments buffer locally and finish() retries the
-                // start, but surface the reason (e.g. model downloading) so
-                // the overlay can show it.
                 reportError(err);
             });
         } catch (err) {
@@ -261,20 +314,13 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
         setDuration(0);
         clearError();
 
-        // Optimistic: dismiss the overlay immediately. Tearing down the audio
-        // graph (AudioContext.close) can take up to ~1s on mobile WebViews and
-        // must not delay the visible response to Cancel.
         setStatus('idle');
         statusRef.current = 'idle';
-        try {
-            senderRef.current?.cancel();
-        } catch {
-            // no-op
-        }
+        const stopped = audio.stop();
         clearStreamingState();
 
         try {
-            await audio.stop();
+            await stopped;
         } catch {
             // Cancelled anyway; mic teardown failures are not user-actionable.
         } finally {
@@ -282,7 +328,7 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
         }
     }, [audio, clearError, clearStreamingState, stopDurationTracking]);
 
-    const confirmDictation = useCallback(async (): Promise<string | null> => {
+    const confirmDictation = useCallback(async (onAccepted?: () => void): Promise<string | null> => {
         const gate = actionGateRef.current;
         if (gate.confirming) {
             return null;
@@ -296,6 +342,7 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
         stopDurationTracking();
 
         try {
+            onAccepted?.();
             await audio.stop();
             setStatus('uploading');
             statusRef.current = 'uploading';
@@ -308,7 +355,9 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
             const result = await senderRef.current!.finish(finalSeq);
             return handleSuccess(result.text);
         } catch (err) {
-            handleFailure(err);
+            if (statusRef.current === 'uploading') {
+                handleFailure(err);
+            }
             return null;
         } finally {
             gate.confirming = false;
@@ -316,28 +365,30 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
     }, [audio, clearError, handleFailure, handleSuccess, stopDurationTracking]);
 
     const retryFailedDictation = useCallback(async (): Promise<string | null> => {
-        if (statusRef.current !== 'failed' || !senderRef.current?.hasSegments()) {
+        const gate = actionGateRef.current;
+        if (gate.confirming || statusRef.current !== 'failed' || !senderRef.current?.hasSegments()) {
             return null;
         }
+        gate.confirming = true;
         clearError();
         setStatus('uploading');
         statusRef.current = 'uploading';
 
         try {
-            senderRef.current.resetStreamForReplay();
+            senderRef.current.cancel();
             const finalSeq = senderRef.current.getFinalSeq();
             const result = await senderRef.current.finish(finalSeq);
             return handleSuccess(result.text);
         } catch (err) {
-            handleFailure(err);
+            if (statusRef.current === 'uploading') {
+                handleFailure(err);
+            }
             return null;
+        } finally {
+            gate.confirming = false;
         }
     }, [clearError, handleFailure, handleSuccess]);
 
-    /**
-     * Failed dictations still hold the last streamed partial transcript.
-     * Accept it as-is instead of retrying the full transcription.
-     */
     const acceptPartialTranscript = useCallback((): string | null => {
         if (statusRef.current !== 'failed') {
             return null;
@@ -347,11 +398,6 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
         setStatus('idle');
         statusRef.current = 'idle';
         clearError();
-        try {
-            senderRef.current?.cancel();
-        } catch {
-            // no-op
-        }
         clearStreamingState();
         if (!text) {
             return null;
@@ -368,9 +414,6 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
         clearStreamingState();
     }, [clearError, clearStreamingState]);
 
-    // While recording without an open stream (e.g. the model is still
-    // downloading), retry the stream start so live partials kick in as soon
-    // as the provider becomes ready. Buffered segments replay on success.
     useEffect(() => {
         if (status !== 'recording' || errorReason !== 'model_download_in_progress') {
             return;
@@ -392,11 +435,18 @@ export function useDictation(options: UseDictationOptions = {}): UseDictationRes
         return () => {
             stopDurationTracking();
             void audioStopRef.current().catch(() => undefined);
-            senderRef.current?.cancel();
+            senderRef.current?.clearAll();
         };
     }, [stopDurationTracking]);
 
     return {
+        takeRecording: reuse => {
+            const stream = reuse ? audio.detachStream() : undefined;
+            void audio.stop().catch(() => {});
+            const chunks = senderRef.current?.recordedSegments() ?? [];
+            void cancelDictation();
+            return { chunks, stream };
+        },
         status,
         isRecording: status === 'recording',
         isProcessing: status === 'uploading',

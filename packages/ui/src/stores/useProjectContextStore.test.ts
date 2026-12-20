@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import type { ProjectTodoChange } from '@/lib/projectContextApi';
 
 interface NotePayload {
   id: string;
@@ -7,12 +8,16 @@ interface NotePayload {
   updatedAt: number;
   source: 'manual' | 'selection' | 'agent';
   pinned: boolean;
+  planId?: string;
 }
 
 interface ContextPayload {
   notes: NotePayload[];
-  todos: { id: string; text: string; completed: boolean; createdAt: number }[];
-  plans: { id: string; file: string; title: string; createdAt: number; pinned: boolean }[];
+  todos: { id: string; text: string; completed: boolean; createdAt: number; planId?: string; dependsOn?: string[] }[];
+  plans: { id: string; file: string; title: string; createdAt: number; pinned: boolean; source?: 'shared' | 'personal' }[];
+  notesTodosStore?: 'local' | 'repository';
+  sharedPlansDir?: string | null;
+  sharedPlansError?: string | null;
 }
 
 const emptyPayload = (): ContextPayload => ({ notes: [], todos: [], plans: [] });
@@ -51,6 +56,7 @@ const handlers = {
   }),
   updateNote: async (): Promise<NotePayload | null> => note(),
   deleteNote: async (): Promise<ContextPayload> => emptyPayload(),
+  writeTodo: async (_change: ProjectTodoChange): Promise<ContextPayload | null> => emptyPayload(),
   create: async (): Promise<{ plan: ContextPayload['plans'][number]; context: ContextPayload }> => ({
     plan: planLink(),
     context: { notes: [], todos: [], plans: [planLink()] },
@@ -63,16 +69,22 @@ const handlers = {
   remove: async (): Promise<ContextPayload> => emptyPayload(),
 };
 
-const calls = { fetch: 0, saveTodos: 0, createNote: 0, updateNote: 0, deleteNote: 0, create: 0, update: 0, pinPlan: 0, remove: 0 };
+const savedStores: (string | null)[] = [];
+const calls = { fetch: 0, saveTodos: 0, writeTodo: 0, createNote: 0, updateNote: 0, deleteNote: 0, create: 0, update: 0, pinPlan: 0, remove: 0 };
 
 mock.module('@/lib/projectContextApi', () => ({
   fetchProjectContext: () => {
     calls.fetch += 1;
     return handlers.fetch();
   },
-  saveProjectTodos: (_project: unknown, todos: ContextPayload['todos']) => {
+  saveProjectTodos: (_project: unknown, todos: ContextPayload['todos'], todosStore: string | null) => {
     calls.saveTodos += 1;
+    savedStores.push(todosStore);
     return handlers.saveTodos(todos);
+  },
+  writeProjectTodo: (_project: { path?: string }, change: ProjectTodoChange) => {
+    calls.writeTodo += 1;
+    return handlers.writeTodo(change);
   },
   createProjectNote: () => {
     calls.createNote += 1;
@@ -86,6 +98,9 @@ mock.module('@/lib/projectContextApi', () => ({
     calls.deleteNote += 1;
     return handlers.deleteNote();
   },
+  linkProjectPlanSession: async () => null,
+  shareProjectPlan: async () => null,
+  unshareProjectPlan: async () => null,
   setProjectPlanPinned: () => {
     calls.pinPlan += 1;
     return handlers.pinPlan();
@@ -115,8 +130,9 @@ const entry = () => store().getEntry(PROJECT);
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => { resolve = res; });
-  return { promise, resolve };
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
 };
 
 const failWith = (message: string) => async (): Promise<never> => {
@@ -125,8 +141,10 @@ const failWith = (message: string) => async (): Promise<never> => {
 
 beforeEach(() => {
   store().reset();
+  savedStores.length = 0;
   calls.fetch = 0;
   calls.saveTodos = 0;
+  calls.writeTodo = 0;
   calls.createNote = 0;
   calls.updateNote = 0;
   calls.deleteNote = 0;
@@ -140,6 +158,7 @@ beforeEach(() => {
   handlers.createNote = async () => ({ note: note(), context: { notes: [note()], todos: [], plans: [] } });
   handlers.updateNote = async () => note();
   handlers.deleteNote = async () => emptyPayload();
+  handlers.writeTodo = async () => emptyPayload();
   handlers.create = async () => ({ plan: planLink(), context: { notes: [], todos: [], plans: [planLink()] } });
   handlers.update = async () => ({ plan: planLink(), raw: '# A' });
   handlers.pinPlan = async () => planLink({ pinned: true });
@@ -148,7 +167,7 @@ beforeEach(() => {
 
 describe('getEntry', () => {
   test('returns a stable empty entry for an unknown project', () => {
-    expect(entry()).toEqual({ notes: [], todos: [], plans: [], loaded: false, loading: false, error: null });
+    expect(entry()).toEqual({ notes: [], todos: [], plans: [], sharedPlansDir: null, sharedPlansError: null, notesTodosStore: null, loaded: false, plansLoaded: false, loading: false, error: null });
   });
 
   test('returns the empty entry for a project without a path', () => {
@@ -171,6 +190,40 @@ describe('load', () => {
     expect(entry().plans).toHaveLength(1);
     expect(entry().loaded).toBe(true);
     expect(entry().error).toBeNull();
+  });
+
+  test('keeps the repository plans it had while the server cannot read them, and reports why', async () => {
+    const repositoryPlan = planLink({ id: 'shared:team.md', file: 'team.md', source: 'shared' });
+    const personalPlan = planLink({ id: 'p2', file: 'mine.md', source: 'personal' });
+    handlers.fetch = async () => ({ notes: [], todos: [], plans: [personalPlan, repositoryPlan], sharedPlansDir: '/repo/docs/plans' });
+    await store().load(PROJECT);
+
+    handlers.fetch = async () => ({ notes: [note()], todos: [], plans: [personalPlan], sharedPlansDir: null, sharedPlansError: 'project.json is invalid' });
+    await store().load(PROJECT, { force: true });
+    expect(entry().plans.map((plan) => plan.id)).toEqual(['p2', 'shared:team.md']);
+    expect(entry().sharedPlansDir).toBe('/repo/docs/plans');
+    expect(entry().sharedPlansError).toBe('project.json is invalid');
+    expect(entry().notes).toHaveLength(1);
+    expect(entry().error).toBeNull();
+
+    handlers.fetch = async () => ({ notes: [], todos: [], plans: [personalPlan], sharedPlansDir: '/repo/docs/plans' });
+    await store().load(PROJECT, { force: true });
+    expect(entry().plans.map((plan) => plan.id)).toEqual(['p2']);
+    expect(entry().sharedPlansError).toBeNull();
+  });
+
+  test('knows the plans only from a read that returned them whole', async () => {
+    await store().createNote(PROJECT, { body: 'first' });
+    expect(entry().loaded).toBe(true);
+    expect(entry().plansLoaded).toBe(false);
+
+    handlers.fetch = async () => ({ notes: [], todos: [], plans: [], sharedPlansDir: null, sharedPlansError: 'project.json is invalid' });
+    await store().load(PROJECT, { force: true });
+    expect(entry().plansLoaded).toBe(false);
+
+    handlers.fetch = async () => emptyPayload();
+    await store().load(PROJECT, { force: true });
+    expect(entry().plansLoaded).toBe(true);
   });
 
   test('does not refetch once loaded', async () => {
@@ -211,9 +264,116 @@ describe('load', () => {
     await Promise.all([store().load(PROJECT), store().load(PROJECT), store().load(PROJECT)]);
     expect(calls.fetch).toBe(1);
   });
+
+  test('coalesces refreshes requested during a load into one authoritative trailing read', async () => {
+    const gate = deferred<ContextPayload>();
+    handlers.fetch = () => calls.fetch === 1
+      ? gate.promise
+      : Promise.resolve({ notes: [note({ body: 'peer change' })], todos: [], plans: [] });
+
+    const initial = store().load(PROJECT);
+    await Promise.resolve();
+    const firstRefresh = store().load(PROJECT, { force: true });
+    const secondRefresh = store().load(PROJECT, { force: true });
+    gate.resolve(emptyPayload());
+    await Promise.all([initial, firstRefresh, secondRefresh]);
+
+    expect(entry().notes.map((item) => item.body)).toEqual(['peer change']);
+    expect(calls.fetch).toBe(2);
+  });
+
+  test('a refresh cannot undo a local write that completed after the read began', async () => {
+    handlers.fetch = async () => ({ notes: [note()], todos: [], plans: [] });
+    await store().load(PROJECT);
+    const gate = deferred<ContextPayload>();
+    handlers.fetch = () => gate.promise;
+    const refresh = store().load(PROJECT, { force: true });
+    await Promise.resolve();
+    handlers.updateNote = async () => note({ body: 'new local body', updatedAt: 2 });
+    await store().saveNoteBody(PROJECT, 'n1', 'new local body');
+    gate.resolve({ notes: [note()], todos: [], plans: [] });
+    await refresh;
+
+    expect(entry().notes[0].body).toBe('new local body');
+  });
+
+  test('a peer change during a local note save is read after that save settles', async () => {
+    handlers.fetch = async () => ({ notes: [note()], todos: [], plans: [] });
+    await store().load(PROJECT);
+    const gate = deferred<NotePayload | null>();
+    handlers.updateNote = () => gate.promise;
+    const saving = store().saveNoteBody(PROJECT, 'n1', 'local edit');
+    handlers.fetch = async () => ({
+      notes: [note({ body: 'local edit' }), note({ id: 'peer', body: 'peer note' })],
+      todos: [],
+      plans: [],
+    });
+    const refresh = store().load(PROJECT, { force: true });
+    await Promise.resolve();
+    gate.resolve(note({ body: 'local edit' }));
+    await Promise.all([saving, refresh]);
+
+    expect(entry().notes.map((item) => item.body)).toEqual(['local edit', 'peer note']);
+  });
+
+  for (const failureOrder of ['before the read', 'after the read']) {
+    test(`a local write failing ${failureOrder} cannot hide the peer snapshot`, async () => {
+      handlers.fetch = async () => ({ notes: [note()], todos: [], plans: [] });
+      await store().load(PROJECT);
+      const reading = deferred<ContextPayload>();
+      handlers.fetch = () => reading.promise;
+      const refresh = store().load(PROJECT, { force: true });
+      await Promise.resolve();
+      const writing = deferred<NotePayload | null>();
+      handlers.updateNote = () => writing.promise;
+      const saving = store().saveNoteBody(PROJECT, 'n1', 'rejected local edit');
+      await Promise.resolve();
+      const peer = { notes: [note(), note({ id: 'peer', body: 'peer note' })], todos: [], plans: [] };
+      handlers.fetch = async () => peer;
+      if (failureOrder === 'after the read') {
+        reading.resolve(peer);
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+      writing.reject(new Error('save failed'));
+      expect(await saving).toBe(false);
+      if (failureOrder === 'before the read') reading.resolve(peer);
+      await refresh;
+
+      expect(entry().notes.map((item) => item.body)).toEqual(['body', 'peer note']);
+    });
+  }
+
+  test('reset rejects an old runtime read even when the project id is reused', async () => {
+    const gate = deferred<ContextPayload>();
+    handlers.fetch = () => gate.promise;
+    const obsolete = store().load(PROJECT);
+    await Promise.resolve();
+    store().reset();
+    handlers.fetch = async () => ({ notes: [note({ body: 'new runtime' })], todos: [], plans: [] });
+    await store().load(PROJECT);
+    gate.resolve({ notes: [note({ body: 'old runtime' })], todos: [], plans: [] });
+    await obsolete;
+
+    expect(entry().notes[0].body).toBe('new runtime');
+  });
 });
 
 describe('saveTodos', () => {
+  test('a whole list names the store it was read from, and a refused one reloads the list', async () => {
+    const todo = { id: 'a', text: 'A', completed: false, createdAt: 1 };
+    handlers.fetch = async () => ({ notes: [], todos: [todo], plans: [], notesTodosStore: 'local' });
+    await store().load(PROJECT);
+    handlers.fetch = async () => ({ notes: [], todos: [{ ...todo, id: 'team' }, todo], plans: [], notesTodosStore: 'repository' });
+    handlers.saveTodos = failWith('Notes and todos moved to another store; reload the list');
+
+    expect(await store().saveTodos(PROJECT, [])).toBe(false);
+    expect(savedStores).toEqual(['local']);
+    await store().load(PROJECT);
+    expect(entry().todos.map((entry) => entry.id)).toEqual(['team', 'a']);
+    expect(entry().notesTodosStore).toBe('repository');
+  });
+
   test('applies optimistically before the request resolves', async () => {
     const gate = deferred<ContextPayload>();
     handlers.saveTodos = () => gate.promise;
@@ -226,13 +386,15 @@ describe('saveTodos', () => {
     expect(entry().todos).toHaveLength(1);
   });
 
-  test('rolls back and reports the error on failure', async () => {
-    await store().saveTodos(PROJECT, [{ id: 't1', text: 'original', completed: false, createdAt: 1 }]);
-    handlers.saveTodos = failWith('disk full');
+  test('a refused clear-completed restores every todo with its plan links and reports the error', async () => {
+    const done = { id: 'done', text: 'done', completed: true, createdAt: 1, planId: 'p1' };
+    const next = { id: 'next', text: 'next', completed: false, createdAt: 2, planId: 'p1', dependsOn: ['done'] };
+    await store().saveTodos(PROJECT, [next, done]);
+    handlers.saveTodos = failWith('A dependency must link two todos of the same plan');
 
-    expect(await store().saveTodos(PROJECT, [])).toBe(false);
-    expect(entry().todos.map((todo) => todo.text)).toEqual(['original']);
-    expect(entry().error).toBe('disk full');
+    expect(await store().saveTodos(PROJECT, [next])).toBe(false);
+    expect(entry().todos).toEqual([next, done]);
+    expect(entry().error).toBe('A dependency must link two todos of the same plan');
   });
 
   test('serializes concurrent writes in call order', async () => {
@@ -273,6 +435,54 @@ describe('saveTodos', () => {
     await pending;
   });
 
+  test('sends one todo when the change names it and shows the list the server committed', async () => {
+    const mine = { id: 'mine', text: 'mine', completed: false, createdAt: 1 };
+    const agents = { id: 'agent', text: 'from an agent', completed: false, createdAt: 2 };
+    await store().saveTodos(PROJECT, [mine]);
+    const sent: ProjectTodoChange[] = [];
+    const gate = deferred<ContextPayload>();
+    handlers.writeTodo = (change) => {
+      sent.push(change);
+      return gate.promise;
+    };
+
+    const pending = store().saveTodos(PROJECT, [{ ...mine, completed: true }], { kind: 'complete', id: 'mine', completed: true });
+    expect(entry().todos).toEqual([{ ...mine, completed: true }]);
+
+    gate.resolve({ notes: [], todos: [agents, { ...mine, completed: true }], plans: [] });
+    expect(await pending).toBe(true);
+    expect(sent).toEqual([{ kind: 'complete', id: 'mine', completed: true }]);
+    expect(calls.saveTodos).toBe(1);
+    expect(entry().todos.map((todo) => todo.id)).toEqual(['agent', 'mine']);
+  });
+
+  test('a todo someone already removed is no failure: the list is re-read', async () => {
+    const mine = { id: 'mine', text: 'mine', completed: false, createdAt: 1 };
+    await store().saveTodos(PROJECT, [mine]);
+    handlers.writeTodo = async () => null;
+    handlers.fetch = async () => emptyPayload();
+    const fetchesBefore = calls.fetch;
+
+    expect(await store().saveTodos(PROJECT, [{ ...mine, completed: true }], { kind: 'complete', id: 'mine', completed: true })).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await store().load(PROJECT);
+
+    expect(calls.fetch).toBeGreaterThan(fetchesBefore);
+    expect(entry().todos).toEqual([]);
+    expect(entry().error).toBeNull();
+  });
+
+  test('rolls a refused single-todo delete back like a whole-list one', async () => {
+    const mine = { id: 'mine', text: 'mine', completed: false, createdAt: 1, planId: 'p1' };
+    const later = { id: 'later', text: 'later', completed: false, createdAt: 2, planId: 'p1', dependsOn: ['mine'] };
+    await store().saveTodos(PROJECT, [mine, later]);
+    handlers.writeTodo = failWith('A dependency must link two todos of the same plan');
+
+    expect(await store().saveTodos(PROJECT, [later], { kind: 'delete', id: 'mine' })).toBe(false);
+    expect(entry().todos).toEqual([mine, later]);
+    expect(entry().error).toBe('A dependency must link two todos of the same plan');
+  });
+
   test('ignores a project without a resolvable path', async () => {
     expect(await store().saveTodos({ id: 'x', path: '' }, [])).toBe(false);
     expect(calls.saveTodos).toBe(0);
@@ -304,13 +514,19 @@ describe('notes', () => {
     expect(entry().error).toBe('no space');
   });
 
-  test('saveNoteBody applies optimistically and commits the server copy', async () => {
+  test('saveNoteBody applies optimistically, keeps the plan link and commits the server copy', async () => {
+    const linked = note({ planId: 'p1' });
+    handlers.createNote = async () => ({ note: linked, context: { notes: [linked], todos: [], plans: [] } });
     await store().createNote(PROJECT, { body: 'before' });
-    handlers.updateNote = async () => note({ body: 'after', updatedAt: 9 });
+    const gate = deferred<NotePayload | null>();
+    handlers.updateNote = () => gate.promise;
 
-    expect(await store().saveNoteBody(PROJECT, 'n1', 'after')).toBe(true);
-    expect(entry().notes[0].body).toBe('after');
-    expect(entry().notes[0].updatedAt).toBe(9);
+    const pending = store().saveNoteBody(PROJECT, 'n1', 'after');
+    expect(entry().notes[0]).toEqual({ ...linked, body: 'after' });
+
+    gate.resolve({ ...linked, body: 'after', updatedAt: 9 });
+    expect(await pending).toBe(true);
+    expect(entry().notes[0]).toEqual({ ...linked, body: 'after', updatedAt: 9 });
   });
 
   test('saveNoteBody rolls back on failure', async () => {
@@ -320,6 +536,37 @@ describe('notes', () => {
     expect(await store().saveNoteBody(PROJECT, 'n1', 'after')).toBe(false);
     expect(entry().notes[0].body).toBe('body');
     expect(entry().error).toBe('read only');
+  });
+
+  test('overlapping failed saves of one note restore the text the server holds', async () => {
+    await store().createNote(PROJECT, { body: 'before' });
+    handlers.updateNote = failWith('offline');
+
+    const saves = [store().saveNoteBody(PROJECT, 'n1', 'first'), store().saveNoteBody(PROJECT, 'n1', 'second')];
+    expect(await Promise.all(saves)).toEqual([false, false]);
+
+    expect(entry().notes[0].body).toBe('body');
+  });
+
+  test('a save finishing after a runtime reset leaves the new runtime\'s rollback intact', async () => {
+    await store().createNote(PROJECT, { body: 'before' });
+    const oldSave = deferred<NotePayload | null>();
+    handlers.updateNote = () => oldSave.promise;
+    const stale = store().saveNoteBody(PROJECT, 'n1', 'old typing');
+
+    store().reset();
+    await store().createNote(PROJECT, { body: 'before' });
+    const newSave = deferred<NotePayload | null>();
+    handlers.updateNote = () => newSave.promise;
+    const first = store().saveNoteBody(PROJECT, 'n1', 'first');
+    oldSave.resolve(note({ body: 'old runtime' }));
+    await stale;
+    handlers.updateNote = failWith('offline');
+    const second = store().saveNoteBody(PROJECT, 'n1', 'second');
+    newSave.reject(new Error('offline'));
+
+    expect(await Promise.all([first, second])).toEqual([false, false]);
+    expect(entry().notes[0].body).toBe('body');
   });
 
   test('saveNoteBody drops a note the server reports as gone', async () => {

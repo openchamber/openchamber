@@ -1,30 +1,20 @@
 import type { SidebarSection } from '@/constants/sidebar';
 
-/**
- * Represents the current route state derived from URL parameters.
- * All fields are nullable - null means "not specified in URL" (use app defaults).
- */
 export interface RouteState {
-  /** Session ID to navigate to */
   sessionId: string | null;
-  /** View selected through the legacy `tab` URL parameter. */
+  messageId: string | null;
   tab: RouteTab | null;
-  /** Settings section - when non-null, settings dialog should be open */
   settingsPath: string | null;
-  /** File path for diff view */
   diffFile: string | null;
+  trackerItem: { url: string; directory: string | null; newTab: boolean } | null;
+  workflowRunId: string | null;
+  workflowRunDirectory: string | null;
+  extensionId: string | null;
 }
 
-/**
- * Valid values for the legacy `tab` URL parameter. Non-chat tabs open the
- * matching context-panel surface; the chat always owns the main area.
- */
 export type RouteTab = 'chat' | 'git' | 'diff' | 'terminal' | 'files';
 export const VALID_TABS: readonly RouteTab[] = ['chat', 'git', 'diff', 'terminal', 'files'] as const;
 
-/**
- * Valid settings section values for URL routing.
- */
 export const VALID_SETTINGS_SECTIONS: readonly SidebarSection[] = [
   'settings',
   'agents',
@@ -35,12 +25,16 @@ export const VALID_SETTINGS_SECTIONS: readonly SidebarSection[] = [
   'git-identities',
 ] as const;
 
-/**
- * URL parameter names used for routing.
- */
 export const ROUTE_PARAMS = {
   SESSION: 'session',
+  MESSAGE: 'message',
+  WORKFLOW_RUN: 'workflowRun',
+  WORKFLOW_DIRECTORY: 'workflowDir',
   TAB: 'tab',
   SETTINGS: 'settings',
   FILE: 'file',
+  ITEM: 'item',
+  ITEM_DIRECTORY: 'itemDir',
+  ITEM_TAB: 'itemTab',
+  EXTENSION: 'extension',
 } as const;

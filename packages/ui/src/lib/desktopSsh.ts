@@ -1,4 +1,7 @@
-import { hasDesktopInvoke, invokeDesktop } from '@/lib/desktop';
+import { z } from 'zod';
+
+import { hasDesktopInvoke, invokeDesktop, isDesktopShell } from '@/lib/desktop';
+import { getRuntimeKey, isSshForwardedRuntime } from '@/lib/runtime-switch';
 
 type DesktopInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
@@ -44,7 +47,6 @@ export type DesktopSshInstance = {
     mode: DesktopSshRemoteMode;
     keepRunning: boolean;
     preferredPort?: number;
-    /** Interface the managed remote server listens on. '0.0.0.0' also exposes it to the remote machine's network. */
     bindHost: '127.0.0.1' | '0.0.0.0';
     installMethod: DesktopSshInstallMethod;
     uploadBundleOverSsh: boolean;
@@ -60,7 +62,7 @@ export type DesktopSshInstance = {
   portForwards: DesktopSshPortForward[];
 };
 
-export type DesktopSshInstancesConfig = {
+type DesktopSshInstancesConfig = {
   instances: DesktopSshInstance[];
 };
 
@@ -199,9 +201,6 @@ const parseInstance = (value: unknown): DesktopSshInstance | null => {
   const mode: DesktopSshRemoteMode = rawMode === 'external' ? 'external' : 'managed';
 
   const rawInstallMethod = readString(remoteRaw, 'installMethod') || readString(remoteRaw, 'install_method');
-  // Legacy 'download_release'/'upload_bundle' never had their own remote path:
-  // they fell through to the same bun-then-npm attempt as 'auto'. Read them as
-  // 'auto' so the stored value matches what actually happens.
   const installMethod: DesktopSshInstallMethod =
     rawInstallMethod === 'npm' || rawInstallMethod === 'bun' ? rawInstallMethod : 'auto';
 
@@ -387,10 +386,45 @@ export const desktopSshImportHosts = async (): Promise<DesktopSshImportCandidate
     .filter((item): item is DesktopSshImportCandidate => Boolean(item));
 };
 
+export const isDesktopSshRuntimeActive = (): boolean => isDesktopShell() && isSshForwardedRuntime();
+
+const sshEditorOpenResultSchema = z.discriminatedUnion('opened', [
+  z.object({ opened: z.literal(true) }),
+  z.object({
+    opened: z.literal(false),
+    reason: z.enum(['instance-changed', 'unsupported', 'unresolved', 'settings-mismatch', 'launch-failed']).catch('unresolved'),
+    settings: z.array(z.string()).catch([]),
+  }),
+]);
+
+export type SshEditorOpenResult = z.infer<typeof sshEditorOpenResultSchema>;
+
+export const openDesktopProjectInAppOverSsh = async (projectPath: string, appId: string): Promise<SshEditorOpenResult> => {
+  const invoke = getInvoke();
+  if (!invoke) return { opened: false, reason: 'unsupported', settings: [] };
+  try {
+    const raw = await invoke('desktop_open_in_app_over_ssh', { projectPath: projectPath.trim(), appId, runtimeKey: getRuntimeKey() });
+    const parsed = sshEditorOpenResultSchema.safeParse(raw);
+    return parsed.success ? parsed.data : { opened: false, reason: 'unresolved', settings: [] };
+  } catch (error) {
+    console.warn('Failed to open project over SSH', error);
+    return { opened: false, reason: 'unresolved', settings: [] };
+  }
+};
+
+export const SSH_CONNECT_CANCELLED_ERROR = 'SSH connection cancelled';
+const WHOLE_CANCELLED_CONNECT_INVOKE_ERROR = new RegExp(`^Error invoking remote method '[^']+': SshConnectCancelled: ${SSH_CONNECT_CANCELLED_ERROR}$`);
+
 export const desktopSshConnect = async (id: string): Promise<void> => {
   const invoke = getInvoke();
   if (!invoke) return;
-  await invoke('desktop_ssh_connect', { id });
+  try {
+    await invoke('desktop_ssh_connect', { id });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (WHOLE_CANCELLED_CONNECT_INVOKE_ERROR.test(message)) throw new Error(SSH_CONNECT_CANCELLED_ERROR);
+    throw error;
+  }
 };
 
 export const desktopSshDisconnect = async (id: string): Promise<void> => {

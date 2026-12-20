@@ -1,0 +1,5 @@
+/* The home-screen quick actions. Info.plist holds these keys, and iOS swaps in the phone's language. */
+"SHORTCUT_NEW_SESSION_TITLE" = "新增會話";
+"SHORTCUT_WAITING_TITLE" = "等我處理";
+"SHORTCUT_DICTATE_TITLE" = "語音輸入";
+"NSMicrophoneUsageDescription" = "OpenChamber 使用麥克風進行聽寫和語音對話。鎖定螢幕後對話仍會繼續。";

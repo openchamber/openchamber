@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { randomUUID } from 'node:crypto';
 import { scheduleCachedStateRetries } from './webviewCachedStateRetry';
 import { handleBridgeMessage, type BridgeRequest, type BridgeResponse } from './bridge';
 import { getThemeKindName } from './theme';
@@ -9,33 +10,72 @@ import { openSseProxy } from './sseProxy';
 import { resolveWebviewDevServerUrl } from './webviewDevServer';
 import { normalizeWindowsDriveLetter } from './pathUtils';
 import { resolveWorkspaceFolders } from './workspaceResolver';
+import { pickActivePanelId } from './activePanelRouting';
+import { broadcastRemoval, drainPending } from './inlineCommentSelection';
+import type { LineCommentMessage } from './InlineCommentThreads';
+import type { VSCodeSettingsNavigation } from '../../ui/src/lib/settings/vscodeNavigation';
+import type {
+  VSCodeSessionDraft,
+  VSCodeSessionEditorState,
+} from '../../ui/src/lib/vscodeSessionEditorState';
+import { SessionEditorTabs } from './SessionEditorTabs';
+import { ActiveEditorFileBroadcast } from './activeEditorFileBroadcast';
+import { clearSettingsShortcutFocus, handleSettingsShortcutFocus } from './settingsShortcutFocus';
+import {
+  commandEnvelopeSchema,
+  settingsReadyCommandSchema,
+  updateSessionEditorTitleCommandSchema,
+} from './bridge-vscode-policy';
 
 const t = vscode.l10n.t;
 
+type LineCommentPayload = {
+  draftId?: string;
+  filePath: string;
+  relativePath: string;
+  source: 'diff' | 'file';
+  side?: 'original' | 'modified';
+  startLine: number;
+  endLine: number;
+  code: string;
+  language: string;
+  comment: string;
+};
+
 type SessionPanelState = {
+  kind: 'session';
+  id: string;
+  sessionId: string | null;
+  resource?: vscode.Uri;
   panel: vscode.WebviewPanel;
   sseStreams: Map<string, AbortController>;
+  pendingLineComments: LineCommentPayload[];
+  pendingCommands: PanelCommand[];
+  pendingNavigation?: { sessionId: string; target: TabNavigation };
+  selectedSessionId?: string;
+  webviewReady?: boolean;
 };
 
-type ActiveEditorFilePayload = {
-  filePath: string;
-  fileName: string;
-  relativePath: string;
-  fileSize: number | null;
-  selection: { startLine: number; endLine: number; text: string } | null;
+type PanelCommand = {
+  type: 'command';
+  command: string;
+  payload?: SelectionAttachment | { prompt: string } | { files: FileAttachment[] } | { sessionId: string; messageId: string } | { runKey: string | null };
 };
 
-const isSameActiveEditorFilePayload = (a: ActiveEditorFilePayload | null, b: ActiveEditorFilePayload | null): boolean => {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.filePath === b.filePath
-    && a.fileName === b.fileName
-    && a.relativePath === b.relativePath
-    && a.fileSize === b.fileSize
-    && a.selection?.startLine === b.selection?.startLine
-    && a.selection?.endLine === b.selection?.endLine
-    && a.selection?.text === b.selection?.text;
+type TabNavigation = { messageId: string } | { runKey: string | null };
+
+type SelectionAttachment = { filePath: string; filename: string; text: string };
+type FileAttachment = { filePath: string; fileName: string; fileSize: number | null };
+
+type SettingsPanelState = {
+  kind: 'settings';
+  panel: vscode.WebviewPanel;
+  sseStreams: Map<string, AbortController>;
+  ready: boolean;
+  pendingNavigation: VSCodeSettingsNavigation | null;
 };
+
+type EditorPanelState = SessionPanelState | SettingsPanelState;
 
 export class SessionEditorPanelProvider {
   public static readonly viewType = 'openchamber.sessionEditor';
@@ -44,20 +84,17 @@ export class SessionEditorPanelProvider {
   private _cachedError?: string;
   private _sseCounter = 0;
   private _panels = new Map<string, SessionPanelState>();
+  private _settingsPanel: SettingsPanelState | null = null;
+  private readonly _tabs: SessionEditorTabs;
+  private readonly _openingSessionTabs = new Map<string, Promise<SessionPanelState | undefined>>();
   private _lastActivePanelId: string | null = null;
-  private _broadcastSelectionDebounce: ReturnType<typeof setTimeout> | undefined;
-  private _clearActiveEditorFileTimer: ReturnType<typeof setTimeout> | undefined;
-  private _lastActiveEditorFilePayload: ActiveEditorFilePayload | null = null;
+  private readonly _activeEditorFile: ActiveEditorFileBroadcast;
   private readonly _webviewDevServerUrl: string | null;
 
-  /**
-   * See webviewCachedStateRetry.ts — a single postMessage can be dropped
-   * before the webview bridge is ready, leaving the loading screen stuck.
-   */
-  private _scheduleCachedStateRetries(panelId: string, entry: SessionPanelState): void {
+  private _scheduleCachedStateRetries(entry: EditorPanelState): void {
     scheduleCachedStateRetries({
       target: entry.panel,
-      getCurrent: () => this._panels.get(panelId)?.panel,
+      getCurrent: () => entry.kind === 'settings' ? this._settingsPanel?.panel : this._panels.get(entry.id)?.panel,
       isConnected: () => this._cachedStatus === 'connected',
       send: () => this._sendCachedStateToPanel(entry),
     });
@@ -66,110 +103,339 @@ export class SessionEditorPanelProvider {
   constructor(
     private readonly _context: vscode.ExtensionContext,
     private readonly _extensionUri: vscode.Uri,
-    private readonly _openCodeManager?: OpenCodeManager
+    private readonly _openCodeManager?: OpenCodeManager,
+    private readonly _sessionTabs = false,
   ) {
     this._webviewDevServerUrl = resolveWebviewDevServerUrl(this._context);
+    this._tabs = new SessionEditorTabs(_context.workspaceState);
 
-    this._context.subscriptions.push(
-      vscode.window.onDidChangeActiveTextEditor(() => void this._broadcastActiveEditorFile()),
-      vscode.window.onDidChangeTextEditorSelection(() => this._scheduleBroadcast()),
+    this._activeEditorFile = new ActiveEditorFileBroadcast(
+      () => this._panels.size > 0,
+      (payload) => {
+        for (const entry of this._panels.values()) {
+          void entry.panel.webview.postMessage({ type: 'command', command: 'activeEditorFile', payload });
+        }
+      },
+    );
+    this._context.subscriptions.push(this._activeEditorFile);
+  }
+
+  public async createOrShowNewSession(directory?: string, draft?: VSCodeSessionDraft): Promise<void> {
+    await this._openDraftPanel(t('New Session'), { ...draft, directory });
+  }
+
+  public showSettings(navigation?: VSCodeSettingsNavigation): void {
+    const existing = this._settingsPanel;
+    if (existing) {
+      existing.panel.reveal(existing.panel.viewColumn ?? vscode.ViewColumn.One);
+      if (navigation) existing.pendingNavigation = navigation;
+      this._sendSettingsNavigation(existing);
+      return;
+    }
+
+    const panel = this._newPanel('openchamber.settings', t('Settings'), vscode.ViewColumn.One);
+    const state: SettingsPanelState = {
+      kind: 'settings', panel, sseStreams: new Map(), ready: false,
+      pendingNavigation: navigation ?? null,
+    };
+    this._settingsPanel = state;
+    this._bindPanel(state);
+    panel.webview.html = this._getHtmlForWebview(
+      panel.webview, null, undefined,
+      navigation?.directory ?? this._openCodeManager?.getWorkingDirectory(), 'settings',
     );
   }
 
-  public createOrShowNewSession(): void {
-    // Generate unique panel ID for new session drafts
-    const panelId = `new_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    this._createPanel(panelId, t('New Session'), null);
+  public closeSettings(): void {
+    this._settingsPanel?.panel.dispose();
   }
 
-  public createOrShow(sessionId: string, title?: string): void {
+  private _sendSettingsNavigation(state: SettingsPanelState): void {
+    if (!state.ready || !state.pendingNavigation) return;
+    void state.panel.webview.postMessage({
+      type: 'command', command: 'showSettings', payload: state.pendingNavigation,
+    });
+    state.pendingNavigation = null;
+  }
+
+  private _allPanels(): EditorPanelState[] {
+    const panels: EditorPanelState[] = [...this._panels.values()];
+    if (this._settingsPanel) panels.push(this._settingsPanel);
+    return panels;
+  }
+
+  private _postResponse(state: EditorPanelState, response: BridgeResponse): void {
+    const current = state.kind === 'settings' ? this._settingsPanel : this._panels.get(state.id);
+    if (current !== state) return;
+    void state.panel.webview.postMessage(response);
+  }
+
+  public async createOrShowParallelDraft(directory?: string): Promise<void> {
+    await this._openDraftPanel(t('Run on several models'), { directory }, 'parallel');
+  }
+
+  private async _openDraftPanel(title: string, draft: VSCodeSessionDraft, composer?: 'parallel'): Promise<SessionPanelState | undefined> {
+    const target: VSCodeSessionEditorState = { kind: 'draft', draft, composer };
+    return this._sessionTabs ? this._openNativeTab(target, title) : this._createPanel(title, target);
+  }
+
+  public registerSessionTabs(): vscode.Disposable {
+    return this._tabs.register((uri, target, panel) => {
+      panel.webview.options = this._webviewOptions();
+      this._setPanelIcon(panel);
+      if (target.kind === 'draft') {
+        panel.title = target.composer === 'parallel' ? t('Run on several models') : t('New Session');
+      }
+      this._attachSessionPanel(panel, target, uri);
+    });
+  }
+
+  public async createOrShow(sessionId: string, title?: string, navigation: TabNavigation = { runKey: null }): Promise<void> {
     if (!sessionId || typeof sessionId !== 'string') {
       return;
     }
 
-    const sessionTitle = title && title.trim().length > 0 ? title.trim() : t('Session');
+    const sessionTitle = title?.trim() ?? '';
 
-    const existing = this._panels.get(sessionId);
-    if (existing) {
-      existing.panel.title = sessionTitle;
-      existing.panel.reveal(existing.panel.viewColumn ?? vscode.ViewColumn.Active);
+    const nativeTab = this._tabs.findSession(sessionId);
+    if (!this._sessionTabs && !nativeTab) {
+      const existing = this._panels.get(sessionId);
+      if (existing) {
+        if (sessionTitle) existing.panel.title = sessionTitle;
+        existing.panel.reveal(existing.panel.viewColumn ?? vscode.ViewColumn.Active);
+      } else {
+        this._createPanel(sessionTitle || t('Session'), { kind: 'session', sessionId });
+      }
       return;
     }
 
-    this._createPanel(sessionId, sessionTitle, sessionId);
+    let opening = this._openingSessionTabs.get(sessionId);
+    if (!opening) {
+      opening = this._openNativeTab({ kind: 'session', sessionId }, sessionTitle || t('Session'), nativeTab)
+        .finally(() => this._openingSessionTabs.delete(sessionId));
+      this._openingSessionTabs.set(sessionId, opening);
+    }
+    const entry = await opening;
+    if (!entry) return;
+    if (sessionTitle) entry.panel.title = sessionTitle;
+    entry.pendingNavigation = { sessionId, target: navigation };
+    this._applyTabNavigation(entry);
   }
 
-  private _createPanel(panelId: string, title: string, initialSessionId: string | null): void {
-    const distUri = vscode.Uri.joinPath(this._extensionUri, 'dist');
+  private _applyTabNavigation(entry: SessionPanelState): void {
+    const pending = entry.pendingNavigation;
+    if (!pending || pending.sessionId !== entry.selectedSessionId) return;
+    entry.pendingNavigation = undefined;
+    if ('messageId' in pending.target) {
+      this._postSessionCommand(entry, 'openRunOverview', { runKey: null });
+      this._postSessionCommand(entry, 'focusSessionMessage', { sessionId: pending.sessionId, messageId: pending.target.messageId });
+    } else {
+      this._postSessionCommand(entry, 'openRunOverview', pending.target);
+    }
+  }
 
-    const panel = vscode.window.createWebviewPanel(
-      SessionEditorPanelProvider.viewType,
-      title,
-      vscode.ViewColumn.Beside,
-      {
-        enableScripts: true,
-        retainContextWhenHidden: true,
-        localResourceRoots: [this._extensionUri, distUri],
+  private async _openNativeTab(
+    target: VSCodeSessionEditorState,
+    title: string,
+    existing?: ReturnType<SessionEditorTabs['findSession']>,
+  ): Promise<SessionPanelState | undefined> {
+    if (existing) {
+      const entry = this._panels.get(existing.uri.toString());
+      if (entry) {
+        entry.panel.reveal(existing.column);
+        return entry;
       }
-    );
+      await this._tabs.reveal(existing.uri, existing.column);
+      return this._panels.get(existing.uri.toString());
+    }
+    const uri = await this._tabs.create(target, title);
+    return this._panels.get(uri.toString());
+  }
 
+  private _newPanel(viewType: string, title: string, column: vscode.ViewColumn): vscode.WebviewPanel {
+    const panel = vscode.window.createWebviewPanel(
+      viewType,
+      title,
+      column,
+      { ...this._webviewOptions(), retainContextWhenHidden: true },
+    );
+    this._setPanelIcon(panel);
+    return panel;
+  }
+
+  private _webviewOptions(): vscode.WebviewOptions {
+    return {
+      enableScripts: true,
+      localResourceRoots: [this._extensionUri, vscode.Uri.joinPath(this._extensionUri, 'dist')],
+    };
+  }
+
+  private _setPanelIcon(panel: vscode.WebviewPanel): void {
     panel.iconPath = {
       light: vscode.Uri.joinPath(this._extensionUri, 'assets', 'icon.svg'),
       dark: vscode.Uri.joinPath(this._extensionUri, 'assets', 'icon-titlebar.svg'),
     };
+  }
 
+  private _createPanel(title: string, target: VSCodeSessionEditorState): SessionPanelState {
+    const panel = this._newPanel(SessionEditorPanelProvider.viewType, title, vscode.ViewColumn.Beside);
+    return this._attachSessionPanel(panel, target);
+  }
+
+  private _attachSessionPanel(panel: vscode.WebviewPanel, target: VSCodeSessionEditorState, resource?: vscode.Uri): SessionPanelState {
+    const panelId = resource?.toString() ?? (target.kind === 'session' ? target.sessionId : randomUUID());
     const state: SessionPanelState = {
+      kind: 'session',
+      id: panelId,
+      sessionId: target.kind === 'session' ? target.sessionId : null,
+      resource,
       panel,
       sseStreams: new Map(),
+      pendingLineComments: [],
+      pendingCommands: [],
     };
 
     this._panels.set(panelId, state);
-    this._lastActivePanelId = panelId;
+    if (panel.active) this._lastActivePanelId = panelId;
 
-    panel.webview.html = this._getHtmlForWebview(panel.webview, initialSessionId);
+    this._bindPanel(state);
+    panel.webview.html = this._getHtmlForWebview(
+      panel.webview,
+      state.sessionId,
+      target.kind === 'draft' ? target.composer : undefined,
+      target.kind === 'draft' ? target.draft.directory : undefined,
+      'chat',
+      target.kind === 'draft' ? target.draft : undefined,
+      target.kind === 'draft' ? resource?.authority : undefined,
+    );
+    void this._activeEditorFile.refresh();
+    return state;
+  }
+
+  private _postSessionCommand(state: SessionPanelState, command: string, payload?: PanelCommand['payload']): void {
+    const message: PanelCommand = { type: 'command', command, payload };
+    if (state.resource && !state.webviewReady) {
+      state.pendingCommands.push(message);
+      return;
+    }
+    void state.panel.webview.postMessage(message);
+  }
+
+  private _bindPanel(state: EditorPanelState): void {
+    const panel = state.panel;
+    const webview = panel.webview;
 
     void this.updateTheme(vscode.window.activeColorTheme.kind);
     this._sendCachedStateToPanel(state);
-    // The webview bridge may not be ready yet; keep re-sending so a dropped
-    // `connectionStatus` can never leave the webview stuck on its loading screen.
-    this._scheduleCachedStateRetries(panelId, state);
-    void this._broadcastActiveEditorFile();
+    this._scheduleCachedStateRetries(state);
 
     panel.onDidDispose(() => {
-      this._disposePanel(panelId);
-    }, null, this._context.subscriptions);
-
-    panel.onDidChangeViewState((event) => {
-      if (event.webviewPanel.active) {
-        this._lastActivePanelId = panelId;
+      clearSettingsShortcutFocus(webview);
+      if (state.kind === 'session') {
+        this._disposePanel(state.id);
+      } else {
+        for (const controller of state.sseStreams.values()) controller.abort();
+        state.sseStreams.clear();
+        if (this._settingsPanel === state) this._settingsPanel = null;
       }
     }, null, this._context.subscriptions);
 
+    panel.onDidChangeViewState((event) => {
+      if (!event.webviewPanel.visible) clearSettingsShortcutFocus(webview);
+      if (state.kind === 'session' && event.webviewPanel.active) {
+        this._lastActivePanelId = state.id;
+      }
+      this._postViewerState(state);
+    }, null, this._context.subscriptions);
+
     panel.webview.onDidReceiveMessage(async (message: BridgeRequest) => {
+      if (state.kind === 'settings' && message.type === 'vscode:command') {
+        const envelope = commandEnvelopeSchema.safeParse(message.payload);
+        if (envelope.success && envelope.data.command === 'openchamber.settingsReady') {
+          if (this._settingsPanel !== state) return;
+          if (!settingsReadyCommandSchema.safeParse(message.payload).success) {
+            this._postResponse(state, { id: message.id, type: message.type, success: false, error: 'Invalid arguments for command: openchamber.settingsReady' });
+            return;
+          }
+          state.ready = true;
+          this._sendSettingsNavigation(state);
+          this._postResponse(state, { id: message.id, type: message.type, success: true, data: { result: true } });
+          return;
+        }
+      }
+      if (handleSettingsShortcutFocus(message, webview, state.kind === 'settings' ? 'settings' : 'chat')) return;
+      if (message.type === 'webview:ready') {
+        clearSettingsShortcutFocus(webview);
+        for (const controller of state.sseStreams.values()) {
+          controller.abort();
+        }
+        state.sseStreams.clear();
+        if (state.kind === 'settings') state.ready = false;
+        if (state.kind === 'session') state.selectedSessionId = undefined;
+        this._sendCachedStateToPanel(state);
+      }
+
+      if (state.kind === 'session') {
+        state.webviewReady = true;
+        for (const pending of state.pendingCommands.splice(0)) {
+          void webview.postMessage(pending);
+        }
+        for (const pending of drainPending(state.pendingLineComments)) {
+          void panel.webview.postMessage({
+            type: 'command',
+            command: 'addLineComment',
+            payload: { ...pending, targetSessionId: state.sessionId ?? undefined },
+          });
+        }
+      }
+
+      if (message.type === 'webview:ready') return;
+
+      if (state.kind === 'session' && message.type === 'inlineComments:sync') {
+        void vscode.commands.executeCommand('openchamber.internal.inlineCommentsSync', {
+          snapshot: message.payload,
+          surfaceId: state.id,
+        });
+        return;
+      }
+
       if (message.type === 'restartApi') {
         await this._openCodeManager?.restart();
         return;
       }
 
-      if (message.type === 'vscode:command') {
-        const { command, args } = (message.payload || {}) as { command?: unknown; args?: unknown[] };
-        if (command === 'openchamber.updateSessionEditorTitle') {
-          const title = typeof args?.[1] === 'string' && args[1].trim().length > 0 ? args[1].trim() : t('Session');
+      if (state.kind === 'session' && message.type === 'vscode:command') {
+        const envelope = commandEnvelopeSchema.safeParse(message.payload);
+        if (envelope.success && envelope.data.command === 'openchamber.updateSessionEditorTitle') {
+          if (this._panels.get(state.id) !== state) return;
+          const parsed = updateSessionEditorTitleCommandSchema.safeParse(message.payload);
+          if (!parsed.success) {
+            this._postResponse(state, { id: message.id, type: message.type, success: false, error: 'Invalid arguments for command: openchamber.updateSessionEditorTitle' });
+            return;
+          }
+          const [sessionId, rawTitle] = parsed.data.args;
+          const title = rawTitle && rawTitle.trim().length > 0 ? rawTitle.trim() : t('Session');
           state.panel.title = title;
-          state.panel.webview.postMessage({ id: message.id, type: message.type, success: true, data: { result: true } });
+          if (state.resource && state.sessionId !== sessionId) {
+            await this._tabs.update(state.resource, { kind: 'session', sessionId });
+            state.sessionId = sessionId;
+          }
+          state.selectedSessionId = sessionId;
+          this._applyTabNavigation(state);
+          this._postResponse(state, { id: message.id, type: message.type, success: true, data: { result: true } });
           return;
         }
       }
 
       if (message.type === 'api:sse:start') {
         const response = await this._startSseProxy(message, state);
-        state.panel.webview.postMessage(response);
+        this._postResponse(state, response);
         return;
       }
 
       if (message.type === 'api:sse:stop') {
         const response = await this._stopSseProxy(message, state);
-        state.panel.webview.postMessage(response);
+        this._postResponse(state, response);
         return;
       }
 
@@ -177,7 +443,7 @@ export class SessionEditorPanelProvider {
         manager: this._openCodeManager,
         context: this._context,
       });
-      state.panel.webview.postMessage(response);
+      this._postResponse(state, response);
 
       if (message.type === 'api:config/settings:save' && response.success) {
         void vscode.commands.executeCommand('openchamber.internal.settingsSynced', response.data);
@@ -188,7 +454,7 @@ export class SessionEditorPanelProvider {
   public updateTheme(kind: vscode.ColorThemeKind) {
     const themeKind = getThemeKindName(kind);
     void getWebviewShikiThemes().then((shikiThemes) => {
-      for (const entry of this._panels.values()) {
+      for (const entry of this._allPanels()) {
         entry.panel.webview.postMessage({
           type: 'themeChange',
           theme: { kind: themeKind, shikiThemes },
@@ -201,22 +467,19 @@ export class SessionEditorPanelProvider {
     this._cachedStatus = status;
     this._cachedError = error;
 
-    for (const entry of this._panels.values()) {
+    for (const entry of this._allPanels()) {
       this._sendCachedStateToPanel(entry);
     }
 
-    // When we become connected, keep re-sending at staggered delays so the
-    // webview cannot miss the transition (postMessage is dropped if the
-    // webview bridge is not ready yet).
     if (status === 'connected') {
-      for (const [panelId, entry] of this._panels.entries()) {
-        this._scheduleCachedStateRetries(panelId, entry);
+      for (const entry of this._allPanels()) {
+        this._scheduleCachedStateRetries(entry);
       }
     }
   }
 
   public notifySettingsSynced(settings: unknown): void {
-    for (const entry of this._panels.values()) {
+    for (const entry of this._allPanels()) {
       entry.panel.webview.postMessage({
         type: 'command',
         command: 'settingsSynced',
@@ -226,7 +489,7 @@ export class SessionEditorPanelProvider {
   }
 
   public notifyPermissionAutoAcceptSynced(snapshot: unknown): void {
-    for (const entry of this._panels.values()) {
+    for (const entry of this._allPanels()) {
       entry.panel.webview.postMessage({
         type: 'command',
         command: 'permissionAutoAcceptSynced',
@@ -235,183 +498,141 @@ export class SessionEditorPanelProvider {
     }
   }
 
-  public notifyWindowFocusChanged(focused: boolean): void {
+  public notifyViewerStateChanged(): void {
+    for (const entry of this._allPanels()) {
+      this._postViewerState(entry);
+    }
+  }
+
+  public hasVisiblePanel(): boolean {
     for (const entry of this._panels.values()) {
-      entry.panel.webview.postMessage({
-        type: 'command',
-        command: 'windowFocusChanged',
-        payload: { focused },
-      });
+      if (entry.panel.visible) return true;
     }
+    return false;
   }
 
-  private _getActivePanelEntry(): SessionPanelState | null {
-    const activeEntry = Array.from(this._panels.entries()).find(([, entry]) => entry.panel.active);
-    const panelId = activeEntry?.[0] ?? this._lastActivePanelId;
-    if (!panelId) {
-      return null;
-    }
-
-    return this._panels.get(panelId) ?? null;
+  private _postViewerState(entry: EditorPanelState): void {
+    entry.panel.webview.postMessage({
+      type: 'command',
+      command: 'viewerStateChanged',
+      payload: { windowFocused: vscode.window.state.focused, surfaceVisible: entry.panel.visible },
+    });
   }
 
-  public addContextSelectionToActivePanel(selection: { filePath: string; filename: string; text: string }): boolean {
+  private async _getActivePanelEntry(): Promise<SessionPanelState | undefined> {
+    const panelId = pickActivePanelId(
+      Array.from(this._panels.entries()).map(([id, entry]) => ({ id, active: entry.panel.active })),
+      this._lastActivePanelId,
+    );
+    if (panelId) return this._panels.get(panelId);
+    if (!this._sessionTabs) return undefined;
+
+    const document = vscode.window.activeTextEditor?.document;
+    const directory = document && vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath;
+    return this._openDraftPanel(t('New Session'), { directory });
+  }
+
+  public async focusChatInput(): Promise<void> {
+    const entry = await this._getActivePanelEntry();
+    if (!entry) return;
+    entry.panel.reveal(entry.panel.viewColumn ?? vscode.ViewColumn.Active);
+    this._postSessionCommand(entry, 'focusChatInput');
+  }
+
+  public async addContextSelectionToActivePanel(selection: SelectionAttachment): Promise<boolean> {
     if (!selection.filePath.trim() || !selection.filename.trim() || !selection.text.trim()) {
       return false;
     }
 
-    const entry = this._getActivePanelEntry();
+    const entry = await this._getActivePanelEntry();
     if (!entry) {
       return false;
     }
 
     entry.panel.reveal(entry.panel.viewColumn ?? vscode.ViewColumn.Active, true);
-    void entry.panel.webview.postMessage({
-      type: 'command',
-      command: 'addContextSelection',
-      payload: selection,
-    });
+    this._postSessionCommand(entry, 'addContextSelection', selection);
     return true;
   }
 
-  public createSessionWithPromptInActivePanel(prompt: string): boolean {
+  public async addLineCommentToActivePanel(payload: LineCommentMessage): Promise<string | null> {
+    if (!payload.relativePath.trim()) {
+      return null;
+    }
+
+    const entry = await this._getActivePanelEntry();
+    if (!entry) {
+      return null;
+    }
+
+    entry.panel.reveal(entry.panel.viewColumn ?? vscode.ViewColumn.Active, !payload.openInComposer);
+
+    if (!entry.webviewReady) {
+      entry.pendingLineComments.push(payload);
+      return entry.id;
+    }
+
+    void entry.panel.webview.postMessage({
+      type: 'command',
+      command: 'addLineComment',
+      payload: { ...payload, targetSessionId: entry.sessionId ?? undefined },
+    });
+    return entry.id;
+  }
+
+  public removeLineComment(draftId: string): void {
+    const targets = [...this._panels.values()].map((state) => ({
+      pendingLineComments: state.pendingLineComments,
+      notify: () => {
+        void state.panel.webview.postMessage({
+          type: 'command',
+          command: 'removeLineComment',
+          payload: { draftId },
+        });
+      },
+    }));
+
+    broadcastRemoval(targets, draftId);
+  }
+
+  public async createSessionWithPromptInActivePanel(prompt: string): Promise<boolean> {
     if (!prompt.trim()) {
       return false;
     }
 
-    const entry = this._getActivePanelEntry();
+    const entry = await this._getActivePanelEntry();
     if (!entry) {
       return false;
     }
 
     entry.panel.reveal(entry.panel.viewColumn ?? vscode.ViewColumn.Active, true);
-    void entry.panel.webview.postMessage({
-      type: 'command',
-      command: 'createSessionWithPrompt',
-      payload: { prompt },
-    });
+    this._postSessionCommand(entry, 'createSessionWithPrompt', { prompt });
     return true;
   }
 
-  public addFileAttachmentsToActivePanel(files: Array<{ filePath: string; fileName: string; fileSize: number | null }>): boolean {
+  public async addFileAttachmentsToActivePanel(files: FileAttachment[]): Promise<boolean> {
     const cleanedFiles = files.filter((entry) => entry.filePath.trim().length > 0 && entry.fileName.trim().length > 0);
 
     if (cleanedFiles.length === 0) {
       return false;
     }
 
-    const entry = this._getActivePanelEntry();
+    const entry = await this._getActivePanelEntry();
     if (!entry) {
       return false;
     }
 
     entry.panel.reveal(entry.panel.viewColumn ?? vscode.ViewColumn.Active, true);
-    void entry.panel.webview.postMessage({
-      type: 'command',
-      command: 'addFileAttachments',
-      payload: { files: cleanedFiles },
-    });
+    this._postSessionCommand(entry, 'addFileAttachments', { files: cleanedFiles });
     return true;
   }
 
-  private _sendCachedStateToPanel(entry: SessionPanelState) {
+  private _sendCachedStateToPanel(entry: EditorPanelState) {
     entry.panel.webview.postMessage({
       type: 'connectionStatus',
       status: this._cachedStatus,
       error: this._cachedError,
     });
-    entry.panel.webview.postMessage({
-      type: 'command',
-      command: 'windowFocusChanged',
-      payload: { focused: vscode.window.state.focused },
-    });
-  }
-
-  private _postCommandToPanels(command: string, payload: unknown): void {
-    for (const entry of this._panels.values()) {
-      entry.panel.webview.postMessage({
-        type: 'command',
-        command,
-        payload,
-      });
-    }
-  }
-
-  private _scheduleBroadcast(): void {
-    if (this._broadcastSelectionDebounce !== undefined) {
-      clearTimeout(this._broadcastSelectionDebounce);
-    }
-    this._broadcastSelectionDebounce = setTimeout(() => {
-      this._broadcastSelectionDebounce = undefined;
-      void this._broadcastActiveEditorFile();
-    }, 150);
-  }
-
-  private _scheduleClearActiveEditorFile(): void {
-    if (this._clearActiveEditorFileTimer !== undefined) {
-      clearTimeout(this._clearActiveEditorFileTimer);
-    }
-    this._clearActiveEditorFileTimer = setTimeout(() => {
-      this._clearActiveEditorFileTimer = undefined;
-      if (this._panels.size === 0 || this._lastActiveEditorFilePayload === null) {
-        return;
-      }
-      this._lastActiveEditorFilePayload = null;
-      this._postCommandToPanels('activeEditorFile', null);
-    }, 200);
-  }
-
-  private async _broadcastActiveEditorFile(): Promise<void> {
-    if (this._panels.size === 0) {
-      return;
-    }
-
-    const editor = vscode.window.activeTextEditor;
-    if (!editor || editor.document.uri.scheme !== 'file') {
-      this._scheduleClearActiveEditorFile();
-      return;
-    }
-
-    const editorUri = editor.document.uri;
-    const editorUriKey = editorUri.toString();
-
-    if (this._clearActiveEditorFileTimer !== undefined) {
-      clearTimeout(this._clearActiveEditorFileTimer);
-      this._clearActiveEditorFileTimer = undefined;
-    }
-
-    const filePath = normalizeWindowsDriveLetter(editorUri.fsPath);
-    const fileName = editorUri.fsPath.replace(/\\/g, '/').split('/').pop() || '';
-    const relativePath = vscode.workspace.asRelativePath(editorUri, false);
-
-    let fileSize: number | null = null;
-    try {
-      const stat = await vscode.workspace.fs.stat(editorUri);
-      fileSize = stat.size;
-    } catch {
-      // File may not be saved yet or inaccessible.
-    }
-
-    if (vscode.window.activeTextEditor?.document.uri.toString() !== editorUriKey) {
-      return;
-    }
-
-    let selection: ActiveEditorFilePayload['selection'] = null;
-    if (!editor.selection.isEmpty) {
-      selection = {
-        startLine: editor.selection.start.line + 1,
-        endLine: editor.selection.end.line + 1,
-        text: editor.document.getText(editor.selection),
-      };
-    }
-
-    const payload: ActiveEditorFilePayload = { filePath, fileName, relativePath, fileSize, selection };
-    if (isSameActiveEditorFilePayload(this._lastActiveEditorFilePayload, payload)) {
-      return;
-    }
-
-    this._lastActiveEditorFilePayload = payload;
-    this._postCommandToPanels('activeEditorFile', payload);
+    this._postViewerState(entry);
   }
 
   private _disposePanel(sessionId: string) {
@@ -438,7 +659,7 @@ export class SessionEditorPanelProvider {
     };
   }
 
-  private async _startSseProxy(message: BridgeRequest, entry: SessionPanelState): Promise<BridgeResponse> {
+  private async _startSseProxy(message: BridgeRequest, entry: EditorPanelState): Promise<BridgeResponse> {
     const { id, type, payload } = message;
 
     const { path, headers, streamId: requestedStreamId } = (payload || {}) as { path?: string; headers?: Record<string, string>; streamId?: string };
@@ -466,7 +687,6 @@ export class SessionEditorPanelProvider {
         headers: this._buildSseHeaders(headers),
         signal: controller.signal,
         onChunk: (chunk) => {
-          // Panel may be disposed before SSE callbacks fire.
           entry.panel?.webview?.postMessage({ type: 'api:sse:chunk', streamId, chunk });
         },
       });
@@ -507,7 +727,7 @@ export class SessionEditorPanelProvider {
     }
   }
 
-  private async _stopSseProxy(message: BridgeRequest, entry: SessionPanelState): Promise<BridgeResponse> {
+  private async _stopSseProxy(message: BridgeRequest, entry: EditorPanelState): Promise<BridgeResponse> {
     const { id, type, payload } = message;
     const { streamId } = (payload || {}) as { streamId?: string };
     if (typeof streamId === 'string' && streamId.length > 0) {
@@ -520,9 +740,17 @@ export class SessionEditorPanelProvider {
     return { id, type, success: true, data: { stopped: true } };
   }
 
-  private _getHtmlForWebview(webview: vscode.Webview, sessionId: string | null) {
+  private _getHtmlForWebview(
+    webview: vscode.Webview,
+    sessionId: string | null,
+    initialComposer?: 'parallel',
+    directory?: string,
+    panelType: 'chat' | 'settings' = 'chat',
+    initialDraft?: VSCodeSessionDraft,
+    editorDraftId?: string,
+  ) {
     const workspaceFolder = normalizeWindowsDriveLetter(
-      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || ''
+      directory ?? (vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '')
     );
     const workspaceFolders = resolveWorkspaceFolders(vscode.workspace.workspaceFolders ?? []);
     const initialStatus = this._cachedStatus;
@@ -535,9 +763,12 @@ export class SessionEditorPanelProvider {
       workspaceFolders,
       initialStatus,
       cliAvailable,
-      panelType: 'chat',
       initialSessionId: sessionId ?? undefined,
+      initialComposer,
+      initialDraft,
+      editorDraftId,
       viewMode: 'editor',
+      panelType,
       extensionVersion: String(this._context.extension?.packageJSON?.version || ''),
       devServerUrl: this._webviewDevServerUrl,
     });

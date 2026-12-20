@@ -1,15 +1,11 @@
 import React from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Icon } from "@/components/icon/Icon";
-import type { Session } from '@opencode-ai/sdk/v2';
+import type { Session } from '@/lib/opencode/model';
 import { useI18n } from '@/lib/i18n';
 
 export type DeleteSessionConfirmState = {
   session: Session;
-  descendantCount: number;
-  // Snapshot of the descendant IDs computed when the dialog opened, so the
-  // executed list matches the count shown to the user even if childrenMap
-  // changes while the dialog is open.
   descendantIds: string[];
   archivedBucket: boolean;
 } | null;
@@ -24,6 +20,7 @@ export function SessionDeleteConfirmDialog(props: {
   const { t } = useI18n();
   const { value, setValue, showDeletionDialog, setShowDeletionDialog, onConfirm } = props;
   const untitledSession = t('sessions.sidebar.session.untitled');
+  const descendantCount = value?.descendantIds.length ?? 0;
 
   return (
     <Dialog open={Boolean(value)} onOpenChange={(open) => { if (!open) setValue(null); }}>
@@ -33,25 +30,25 @@ export function SessionDeleteConfirmDialog(props: {
             ? t('sessions.sidebar.dialogs.deleteSession.title')
             : t('sessions.sidebar.dialogs.archiveSession.title')}</DialogTitle>
           <DialogDescription>
-            {value && value.descendantCount > 0
+            {value && descendantCount > 0
               ? value.archivedBucket
-                ? value.descendantCount === 1
+                ? descendantCount === 1
                   ? t('sessions.sidebar.dialogs.deleteSession.withOneSubtask', {
                     sessionTitle: value.session.title || untitledSession,
-                    count: value.descendantCount,
+                    count: descendantCount,
                   })
                   : t('sessions.sidebar.dialogs.deleteSession.withManySubtasks', {
                     sessionTitle: value.session.title || untitledSession,
-                    count: value.descendantCount,
+                    count: descendantCount,
                   })
-                : value.descendantCount === 1
+                : descendantCount === 1
                   ? t('sessions.sidebar.dialogs.archiveSession.withOneSubtask', {
                     sessionTitle: value.session.title || untitledSession,
-                    count: value.descendantCount,
+                    count: descendantCount,
                   })
                   : t('sessions.sidebar.dialogs.archiveSession.withManySubtasks', {
                   sessionTitle: value.session.title || untitledSession,
-                  count: value.descendantCount,
+                  count: descendantCount,
                 })
               : value?.archivedBucket
                 ? t('sessions.sidebar.dialogs.deleteSession.single', {
@@ -66,7 +63,7 @@ export function SessionDeleteConfirmDialog(props: {
           <button
             type="button"
             onClick={() => setShowDeletionDialog(!showDeletionDialog)}
-            className="inline-flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
+            className="inline-flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             aria-pressed={!showDeletionDialog}
           >
             {!showDeletionDialog ? <Icon name="checkbox" className="h-4 w-4 text-primary" /> : <Icon name="checkbox-blank" className="h-4 w-4" />}
@@ -76,7 +73,7 @@ export function SessionDeleteConfirmDialog(props: {
             <button
               type="button"
               onClick={() => setValue(null)}
-              className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 typography-ui-label text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 typography-ui-label text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t('sessions.sidebar.dialogs.cancel')}
             </button>
@@ -95,6 +92,7 @@ export function SessionDeleteConfirmDialog(props: {
 }
 
 export type BulkDeleteSessionsConfirmState = {
+  sessionIds: string[];
   sessionCount: number;
   archivedBucket: boolean;
 } | null;
@@ -136,7 +134,7 @@ export function BulkSessionDeleteConfirmDialog(props: {
           <button
             type="button"
             onClick={() => setShowDeletionDialog(!showDeletionDialog)}
-            className="inline-flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/50"
+            className="inline-flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             aria-pressed={!showDeletionDialog}
           >
             {!showDeletionDialog ? <Icon name="checkbox" className="h-4 w-4 text-primary" /> : <Icon name="checkbox-blank" className="h-4 w-4" />}
@@ -146,7 +144,7 @@ export function BulkSessionDeleteConfirmDialog(props: {
             <button
               type="button"
               onClick={() => setValue(null)}
-              className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 typography-ui-label text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 typography-ui-label text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {t('sessions.sidebar.dialogs.cancel')}
             </button>
@@ -209,7 +207,7 @@ export function FolderDeleteConfirmDialog(props: {
           <button
             type="button"
             onClick={() => setValue(null)}
-            className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 typography-ui-label text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 typography-ui-label text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {t('sessions.sidebar.dialogs.cancel')}
           </button>

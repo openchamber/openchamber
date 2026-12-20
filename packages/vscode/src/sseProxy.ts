@@ -20,9 +20,8 @@ const SSE_RESPONSE_HEADERS = {
   'cache-control': 'no-cache',
 } as const;
 
-// SSE reconnect configuration
 const MAX_RECONNECTS = 3;
-const BASE_RECONNECT_DELAY = 1000; // 1 second
+const BASE_RECONNECT_DELAY = 1000;
 const DEFAULT_UPSTREAM_STALL_TIMEOUT_MS = 20000;
 
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
@@ -44,40 +43,21 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
 
 const getAbortReason = (signal: AbortSignal) => signal.reason ?? new DOMException('Aborted', 'AbortError');
 
-const normalizeSsePath = (path: string): { pathname: '/event' | '/global/event'; searchParams: URLSearchParams; directory: string | null } => {
+const OPENCODE_EVENT_PATH = '/api/event';
+
+const normalizeSseSearchParams = (path: string): URLSearchParams => {
   const parsed = new URL(path, 'https://openchamber.invalid');
-  const pathname = parsed.pathname === '/global/event' ? '/global/event' : '/event';
-  const directory = parsed.searchParams.get('directory');
-  return {
-    pathname,
-    searchParams: new URLSearchParams(parsed.searchParams),
-    directory: typeof directory === 'string' && directory.trim().length > 0 ? directory.trim() : null,
-  };
+  return new URLSearchParams(parsed.searchParams);
 };
 
-const resolveDefaultDirectory = (manager: OpenCodeManager): string => {
-  return manager.getWorkingDirectory() || 'global';
-};
-
-const createSseUrl = (baseUrl: string, pathname: '/event' | '/global/event', searchParams: URLSearchParams, directory: string): URL => {
+const createSseUrl = (baseUrl: string, searchParams: URLSearchParams): URL => {
   const base = `${baseUrl.replace(/\/+$/, '')}/`;
-  const url = new URL(pathname.replace(/^\/+/, ''), base);
+  const url = new URL(OPENCODE_EVENT_PATH.replace(/^\/+/, ''), base);
   for (const [key, value] of searchParams) {
     url.searchParams.append(key, value);
   }
-  if (pathname === '/event' && !url.searchParams.has('directory')) {
-    url.searchParams.set('directory', directory);
-  }
   return url;
 };
-
-const createSseHeaders = (manager: OpenCodeManager, headers?: Record<string, string>): Record<string, string> => ({
-  Accept: 'text/event-stream',
-  'Cache-Control': 'no-cache',
-  Connection: 'keep-alive',
-  ...(headers || {}),
-  ...manager.getOpenCodeAuthHeaders(),
-});
 
 const createSseResponseHeaders = (response: Response): Record<string, string> => ({
   'content-type': response.headers.get('content-type') || SSE_RESPONSE_HEADERS['content-type'],
@@ -95,13 +75,17 @@ const fetchSseResponse = async (
     throw new Error('OpenCode API URL not available');
   }
 
-  const { pathname, searchParams, directory } = normalizeSsePath(path);
-  const resolvedDirectory = directory || resolveDefaultDirectory(manager);
-  const targetUrl = createSseUrl(baseUrl, pathname, searchParams, resolvedDirectory);
+  const targetUrl = createSseUrl(baseUrl, normalizeSseSearchParams(path));
 
   const response = await fetch(targetUrl.toString(), {
     method: 'GET',
-    headers: createSseHeaders(manager, headers),
+    headers: {
+      Accept: 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      ...headers,
+      ...manager.getOpenCodeAuthHeaders(baseUrl),
+    },
     signal,
   });
 
@@ -205,14 +189,16 @@ export const openSseProxy = async ({
   onChunk,
   stallTimeoutMs,
 }: OpenSseProxyOptions): Promise<OpenSseProxyResult> => {
-  // Reconnect logic with exponential backoff
   let reconnectAttempts = 0;
 
   const connect = async (): Promise<Response> => {
     try {
-      const { pathname } = normalizeSsePath(path);
-      console.log(`[SSE] Connecting to ${pathname} (attempt ${reconnectAttempts + 1}/${MAX_RECONNECTS + 1})`);
+      console.log(`[SSE] Connecting to ${OPENCODE_EVENT_PATH} (attempt ${reconnectAttempts + 1}/${MAX_RECONNECTS + 1})`);
 
+      if (reconnectAttempts > 0 && manager.getDebugInfo().mode === 'shared') {
+        await manager.probeHealth();
+        if (signal.aborted) throw getAbortReason(signal);
+      }
       const result = await fetchSseResponse(manager, path, headers, signal);
       reconnectAttempts = 0;
       return result;
@@ -221,10 +207,9 @@ export const openSseProxy = async ({
         throw error;
       }
 
-      // Implement reconnect logic
       if (!signal.aborted && reconnectAttempts < MAX_RECONNECTS) {
         reconnectAttempts++;
-        const delay = BASE_RECONNECT_DELAY * Math.pow(2, reconnectAttempts - 1); // Exponential backoff
+        const delay = BASE_RECONNECT_DELAY * Math.pow(2, reconnectAttempts - 1);
 
         console.warn(
           `[SSE] Connection failed (attempt ${reconnectAttempts}/${MAX_RECONNECTS}), ` +
@@ -236,7 +221,7 @@ export const openSseProxy = async ({
         if (signal.aborted) {
           throw getAbortReason(signal);
         }
-        return connect(); // Recursive retry
+        return connect();
       }
 
       console.error(`[SSE] Connection failed after ${reconnectAttempts} attempts`, error);
@@ -253,9 +238,8 @@ export const openSseProxy = async ({
     } catch (error: unknown) {
       const cause = (error as { cause?: { code?: string } } | null)?.cause;
 
-      // Attempt reconnect on socket errors
       if (!signal.aborted) {
-        if (cause?.code === 'UND_ERR_SOCKET' || cause?.code === 'ECONNRESET') {
+        if (manager.getDebugInfo().mode !== 'shared' && (cause?.code === 'UND_ERR_SOCKET' || cause?.code === 'ECONNRESET')) {
           console.warn('[SSE] Socket error detected, attempting reconnect...');
 
           if (reconnectAttempts < MAX_RECONNECTS) {
@@ -266,18 +250,16 @@ export const openSseProxy = async ({
               return;
             }
 
-            // Attempt to reconnect
             try {
               activeResponse = await connect();
               await pipeSseResponse(activeResponse, signal, onChunk, stallTimeoutMs);
-              return; // Successfully reconnected
+              return;
             } catch (reconnectError) {
               console.error('[SSE] Reconnect failed', reconnectError);
             }
           }
         }
 
-        // Re-throw if we couldn't recover
         throw error;
       }
     }

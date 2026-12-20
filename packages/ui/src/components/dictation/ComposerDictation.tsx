@@ -1,16 +1,3 @@
-/**
- * Composer dictation controls: a mic button for the composer footer plus a
- * full-composer overlay while dictation is active (recording, transcribing,
- * or failed). The overlay mirrors the composer's own layout — the transcript
- * area uses the same paddings/typography as the textarea and the action row
- * reuses the footer icon-button styling — so toggling dictation causes no
- * vertical shift.
- *
- * No text appears while recording. The server transcribes the audio once the
- * user stops, so the overlay shows the recording state and then Transcribing.
- * The only transcript rendered here is the salvage text of a failed dictation.
- */
-
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
@@ -19,12 +6,22 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { cn } from '@/lib/utils';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useDictation } from '@/hooks/useDictation';
+import { ConversationContext } from './ConversationContext';
+import { VoiceDestination } from '@/components/chat/column/BackgroundConversation';
+import { useComposerRecordingPublication } from '@/hooks/useComposerRecordingPublication';
+import { ComposerPromptReadOnlyContext, ComposerUnderMessageSelectionContext } from '@/lib/dictation/composerRecording';
+import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { DictationWaveform } from '@/components/dictation/DictationWaveform';
 import { isDictationCaptureSupported } from '@/lib/dictation/use-dictation-audio-source';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
+import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+
+let recordingOwner: HTMLSpanElement | null = null;
 
 interface ComposerDictationProps {
     radius?: number | string;
@@ -36,16 +33,11 @@ interface ComposerDictationProps {
     disabled?: boolean;
     onInsert: (text: string) => void;
     onInsertAndSend: (text: string) => void;
-    /** Reports whether dictation is active (recording/transcribing/failed overlay shown). */
+    onStart?: () => void;
+    onSendStart?: () => void;
     onActiveChange?: (active: boolean) => void;
-    /** Reports the height (px) the transcript needs, so the host can grow the
-        composer like typed text would; null when dictation is idle. */
     onContentHeightChange?: (height: number | null) => void;
-    /** Render the mic trigger button (default). Pass false when the host renders
-        its own trigger and only needs the overlay + recording engine. */
     renderTrigger?: boolean;
-    /** Rendered at the very top of the active overlay (e.g. the mobile composer
-        drag handle, so swipe-expand keeps working in Listening mode). */
     topAccessory?: React.ReactNode;
 }
 
@@ -55,10 +47,6 @@ const formatDuration = (seconds: number): string => {
     return `${mins}:${String(secs).padStart(2, '0')}`;
 };
 
-/**
- * Polls the dictation status route while the local model is downloading and
- * returns the download percent (null while unknown / not downloading).
- */
 const useModelDownloadProgress = (active: boolean): number | null => {
     const sttLocalModel = useConfigStore((state) => state.sttLocalModel);
     const [percent, setPercent] = React.useState<number | null>(null);
@@ -78,8 +66,9 @@ const useModelDownloadProgress = (active: boolean): number | null => {
                     return;
                 }
                 const data = await response.json();
+                const modelId = data?.activeModel ?? sttLocalModel;
                 const model = Array.isArray(data?.models)
-                    ? data.models.find((m: { id: string }) => m.id === sttLocalModel)
+                    ? data.models.find((m: { id: string }) => m.id === modelId)
                     : null;
                 if (!cancelled) {
                     setPercent(typeof model?.downloadProgress === 'number' ? model.downloadProgress : null);
@@ -111,6 +100,8 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     disabled,
     onInsert,
     onInsertAndSend,
+    onStart,
+    onSendStart,
     onActiveChange,
     onContentHeightChange,
     renderTrigger = true,
@@ -119,13 +110,16 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
     const { t } = useI18n();
     const { currentTheme } = useThemeSystem();
     const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
+    const dictationAutoSend = useConfigStore((state) => state.dictationAutoSend);
+    const promptReadOnly = React.useContext(ComposerPromptReadOnlyContext);
+    const selectingMessages = React.useContext(ComposerUnderMessageSelectionContext);
+    const keyConfirmAction = dictationAutoSend && !promptReadOnly && !selectingMessages ? 'send' : 'insert';
     const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
-    const dictationShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('toggle_dictation', shortcutOverrides));
-    // The dictation server (WebSocket + STT worker) lives in the OpenChamber
-    // web server; the VS Code bridge has no server process for it.
+    const dictationShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('toggle_dictation', shortcutOverrides), '');
     const [supported] = React.useState(() => !isVSCodeRuntime() && isDictationCaptureSupported());
 
     const pendingActionRef = React.useRef<'insert' | 'send' | null>(null);
+    const composerMarkerRef = React.useRef<HTMLSpanElement | null>(null);
     const onInsertRef = React.useRef(onInsert);
     const onInsertAndSendRef = React.useRef(onInsertAndSend);
     React.useEffect(() => {
@@ -145,105 +139,148 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
         },
     });
 
+    const voice = React.useContext(ConversationContext);
     const {
-        status,
+        status: dictationStatus,
         partialTranscript,
-        subscribeLevel,
-        duration,
+        subscribeLevel: dictationLevel,
+        duration: dictationDuration,
         error,
         errorReason,
         startDictation,
         confirmDictation,
-        cancelDictation,
+        cancelDictation: cancelRecording,
         retryFailedDictation,
         acceptPartialTranscript,
         discardFailedDictation,
     } = dictation;
+    const status = voice.phase ? 'recording' : dictationStatus;
+    const duration = voice.phase ? voice.duration : dictationDuration;
+    const subscribeLevel = voice.instance?.subscribeLevel ?? dictationLevel;
+    const conversation = voice.instance;
+    const cancelDictation = React.useCallback(() => conversation ? conversation.end() : cancelRecording(), [conversation, cancelRecording]);
+    const recordingBlink = useWaitingBlink(status === 'recording' && (!voice.phase || voice.running));
 
+    const shown = supported && (dictationEnabled || status !== 'idle');
     const isModelDownloading = status === 'recording' && errorReason === 'model_download_in_progress';
     const downloadPercent = useModelDownloadProgress(isModelDownloading);
 
     const statusRef = React.useRef(status);
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         statusRef.current = status;
+        if (status === 'idle' && recordingOwner === composerMarkerRef.current) {
+            recordingOwner = null;
+        }
+    });
+
+    const { allowed: conversationAllowed, start: startConversation, preferred } = voice;
+    const startRecording = React.useCallback(() => {
+        if (!supported || !dictationEnabled || disabled || recordingOwner || statusRef.current !== 'idle') return;
+        recordingOwner = composerMarkerRef.current;
+        if (conversationAllowed && preferred()) startConversation();
+        else void startDictation();
+    }, [supported, dictationEnabled, disabled, startDictation, conversationAllowed, startConversation, preferred]);
+
+    const onStartRef = React.useRef(onStart);
+    React.useEffect(() => {
+        onStartRef.current = onStart;
+    }, [onStart]);
+    const onSendStartRef = React.useRef(onSendStart);
+    React.useEffect(() => {
+        onSendStartRef.current = onSendStart;
+    }, [onSendStart]);
+
+    const confirmWith = React.useCallback((action: 'insert' | 'send') => {
+        if (conversation) return conversation.end();
+        void confirmDictation(() => {
+            pendingActionRef.current = action;
+            if (action === 'send') {
+                onSendStartRef.current?.();
+            }
+        });
+    }, [confirmDictation, conversation]);
+
+    const wasIdleRef = React.useRef(true);
+    React.useLayoutEffect(() => {
+        const idle = status === 'idle';
+        if (wasIdleRef.current && !idle) {
+            onStartRef.current?.();
+        }
+        wasIdleRef.current = idle;
     }, [status]);
 
-    // Layout effect on purpose: the host may expand/collapse the composer in
-    // response, and that state change must land in the same paint as the
-    // overlay (a plain effect painted one clipped frame of overlay content
-    // inside the still-collapsed pill before the morph started).
     React.useLayoutEffect(() => {
         onActiveChange?.(status !== 'idle');
     }, [status, onActiveChange]);
 
-    // Keyboard shortcut (toggle_dictation): idle -> start recording,
-    // recording -> confirm and insert. Dispatched by useKeyboardShortcuts.
     React.useEffect(() => {
-        const onToggle = () => {
+        if (!shown) return;
+        const marker = composerMarkerRef.current;
+        const onToggle = (event: Event) => {
+            const detail = (event as CustomEvent<{ composer?: HTMLFormElement; startOnly?: boolean }>).detail;
+            const requestedForm = detail?.composer;
+            if (requestedForm && (!marker || !requestedForm.contains(marker))) return;
+            const targetForm = requestedForm
+                ?? document.activeElement?.closest('form')
+                ?? Array.from(document.querySelectorAll('[data-composer-dictation]'))
+                    .find((element) => !element.closest('[data-chat-column="pinned"]'))?.closest('form');
+            if (recordingOwner ? recordingOwner !== marker : !marker || !targetForm?.contains(marker)) return;
+            event.stopImmediatePropagation();
             if (statusRef.current === 'idle') {
-                void startDictation();
-            } else if (statusRef.current === 'recording') {
-                pendingActionRef.current = 'insert';
-                void confirmDictation();
+                startRecording();
+            } else if (statusRef.current === 'recording' && !detail?.startOnly) {
+                confirmWith(keyConfirmAction);
             }
         };
         window.addEventListener('openchamber:dictation-toggle', onToggle);
         return () => window.removeEventListener('openchamber:dictation-toggle', onToggle);
-    }, [startDictation, confirmDictation]);
+    }, [shown, startRecording, confirmWith, keyConfirmAction]);
 
-    // While recording: Enter confirms (insert), Escape cancels. Capture-phase
-    // so the composer's own Enter-to-send never fires underneath the overlay.
     React.useEffect(() => {
-        if (status !== 'recording') {
+        const marker = composerMarkerRef.current;
+        return () => {
+            if (recordingOwner === marker) recordingOwner = null;
+        };
+    }, [shown]);
+
+    React.useEffect(() => {
+        if (status !== 'recording' || selectingMessages) {
             return;
         }
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.isComposing) {
+            if (event.isComposing || !composerMarkerRef.current || recordingOwner !== composerMarkerRef.current) {
                 return;
             }
             if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
                 event.preventDefault();
-                event.stopPropagation();
-                pendingActionRef.current = 'insert';
-                void confirmDictation();
+                event.stopImmediatePropagation();
+                confirmWith(keyConfirmAction);
                 return;
             }
             if (event.key === 'Escape') {
                 event.preventDefault();
-                event.stopPropagation();
+                event.stopImmediatePropagation();
                 void cancelDictation();
             }
         };
         window.addEventListener('keydown', onKeyDown, { capture: true });
         return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-    }, [status, confirmDictation, cancelDictation]);
+    }, [status, selectingMessages, confirmWith, cancelDictation, keyConfirmAction]);
 
-    // Pixel-parity with the composer: the real footer row is taller than our
-    // buttons (its height comes from the tallest control, e.g. the model
-    // picker), so measure it — it stays mounted underneath the overlay — and
-    // give our action row the same height so the icons line up exactly.
     const overlayRef = React.useRef<HTMLDivElement | null>(null);
     const transcriptAreaRef = React.useRef<HTMLDivElement | null>(null);
     const transcriptContentRef = React.useRef<HTMLDivElement | null>(null);
     const [footerHeight, setFooterHeight] = React.useState<number | null>(null);
     const isActiveStatus = status !== 'idle';
+    const hasSalvageText = status === 'failed' && Boolean(partialTranscript.trim());
 
-    // Grow the composer with the transcript, the way typing grows the
-    // textarea. The overlay is absolutely positioned over the composer, so it
-    // can't push the composer's height itself — measure how much room the
-    // transcript wants (scrollHeight ignores the clamped box) and report it to
-    // the host, which feeds it into the textarea autosize (same line cap, then
-    // the transcript area scrolls).
     const onContentHeightChangeRef = React.useRef(onContentHeightChange);
     React.useEffect(() => {
         onContentHeightChangeRef.current = onContentHeightChange;
     }, [onContentHeightChange]);
-    // Two instances can coexist (mobile footer + wrapper engine); only the one
-    // that actually reported a height may clear it, or an idle sibling
-    // mounting mid-recording would zero the active transcript's height.
     const hasReportedHeightRef = React.useRef(false);
     React.useLayoutEffect(() => {
-        if (!isActiveStatus) {
+        if (!hasSalvageText) {
             if (hasReportedHeightRef.current) {
                 hasReportedHeightRef.current = false;
                 onContentHeightChangeRef.current?.(null);
@@ -253,18 +290,55 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
         const area = transcriptAreaRef.current;
         const content = transcriptContentRef.current;
         if (!area || !content) return;
-        // Measure the text block, not the container: the container is flex-1
-        // inside the overlay, so its scrollHeight tracks the composer's own
-        // height — feeding that back would creep a few px on every transcript
-        // update instead of stepping per wrapped line.
-        const style = window.getComputedStyle(area);
-        const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-        hasReportedHeightRef.current = true;
-        onContentHeightChangeRef.current?.(content.offsetHeight + padding);
-        // Once the composer hits its line cap the transcript area starts
-        // scrolling — follow the newest words like a textarea caret would.
-        area.scrollTop = area.scrollHeight;
-    }, [isActiveStatus, partialTranscript, status, error]);
+        const firstReport = !hasReportedHeightRef.current;
+        let followEnd = firstReport
+            || area.scrollHeight - area.scrollTop - area.clientHeight <= 24;
+        const trackScroll = () => {
+            followEnd = area.scrollHeight - area.scrollTop - area.clientHeight <= 24;
+        };
+        area.addEventListener('scroll', trackScroll, { passive: true });
+        const reportHeight = () => {
+            const style = window.getComputedStyle(area);
+            const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+            hasReportedHeightRef.current = true;
+            onContentHeightChangeRef.current?.(content.offsetHeight + padding);
+            if (followEnd) {
+                area.scrollTop = area.scrollHeight;
+            }
+        };
+        reportHeight();
+        const initialFollowFrame = firstReport ? window.requestAnimationFrame(() => {
+            area.scrollTop = area.scrollHeight;
+            followEnd = true;
+        }) : null;
+        const cleanupScroll = () => {
+            area.removeEventListener('scroll', trackScroll);
+            if (initialFollowFrame !== null) window.cancelAnimationFrame(initialFollowFrame);
+        };
+        if (!window.ResizeObserver) return cleanupScroll;
+        const observer = new window.ResizeObserver(reportHeight);
+        observer.observe(content);
+        observer.observe(area);
+        return () => {
+            observer.disconnect();
+            cleanupScroll();
+        };
+    }, [hasSalvageText, partialTranscript]);
+    useComposerRecordingPublication({ status, duration, error, errorReason, partialTranscript }, {
+        finish: () => confirmWith('insert'),
+        cancel: () => { void cancelDictation(); },
+        retry: () => {
+            pendingActionRef.current = 'insert';
+            void retryFailedDictation();
+        },
+        discard: discardFailedDictation,
+        acceptPartial: () => {
+            pendingActionRef.current = 'insert';
+            acceptPartialTranscript();
+        },
+        subscribeLevel,
+    });
+
     React.useEffect(() => () => {
         if (hasReportedHeightRef.current) {
             hasReportedHeightRef.current = false;
@@ -275,24 +349,17 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
         if (!isActiveStatus) {
             return;
         }
-        // The overlay is rendered inside the composer footer itself, so the
-        // real footer is an ancestor, not a sibling.
         const realFooter = overlayRef.current?.closest<HTMLElement>('[data-chat-input-footer="true"]');
         if (realFooter && realFooter.offsetHeight > 0) {
             setFooterHeight(realFooter.offsetHeight);
         }
     }, [isActiveStatus]);
 
-    if (!supported || !dictationEnabled) {
+    if (!shown) {
         return null;
     }
 
     const isActive = status !== 'idle';
-
-    const confirmWith = (action: 'insert' | 'send') => {
-        pendingActionRef.current = action;
-        void confirmDictation();
-    };
 
     const retry = () => {
         pendingActionRef.current = 'insert';
@@ -314,9 +381,6 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
         return t('chat.dictation.listening');
     })();
 
-    // Dictation must not dismiss the soft keyboard: block the focus transfer
-    // iOS performs on tap for the mic and every overlay control (same pattern
-    // as PermissionAutoAcceptButton).
     const keepKeyboardFocusProps = {
         onMouseDown: (event: React.MouseEvent) => event.preventDefault(),
         onPointerDownCapture: (event: React.PointerEvent) => {
@@ -328,64 +392,82 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
 
     return (
         <>
+            <span ref={composerMarkerRef} data-composer-dictation hidden />
             {renderTrigger ? (
+                <Tooltip>
+                <TooltipTrigger asChild>
                 <button
                     type="button"
                     {...keepKeyboardFocusProps}
                     className={footerIconButtonClass}
-                    onClick={() => {
-                        void startDictation();
-                    }}
+                    onClick={startRecording}
                     disabled={disabled || isActive}
-                    title={dictationShortcut ? `${t('chat.dictation.start')} (${dictationShortcut})` : t('chat.dictation.start')}
                     aria-label={t('chat.dictation.start')}
                 >
                     <Icon name="mic" className={cn(iconSizeClass, 'text-current')} />
                 </button>
+                </TooltipTrigger>
+                <TooltipContent side="top" sideOffset={8}><TooltipLabelWithShortcut label={t('chat.dictation.start')} shortcut={dictationShortcut} /></TooltipContent>
+                </Tooltip>
             ) : null}
             {isActive ? (
                 <div
                     ref={overlayRef}
-                    // overflow-x/y split on purpose: mobile.css rewrites the
-                    // shorthand `.overflow-hidden` to overflow-y:auto on touch
-                    // devices, which painted a phantom scrollbar on Android.
                     className={cn(
-                        'absolute inset-0 z-50 flex flex-col overflow-x-hidden overflow-y-hidden',
-                        // Mobile: the overlay surface shows instantly (riding the
-                        // pill → voice morph), its content fades in only after the
-                        // shape has grown — otherwise the controls paint clipped
-                        // inside the still-small pill.
+                        'oc-dictation-overlay absolute inset-0 z-50 flex flex-col overflow-x-hidden overflow-y-hidden',
+                        isMobile && 'oc-surface-elevated border border-edge shadow-[0_4px_16px_-4px_rgb(0_0_0_/_0.12)]',
                         isMobile && 'oc-composer-morph-content-fade',
                     )}
-                    style={{
-                        borderRadius: radius,
-                        // Must match the composer box background exactly so the
-                        // overlay reads as the same surface, not a layer on top.
-                        backgroundColor: currentTheme.colors.surface.subtle,
-                    }}
+                    style={{ borderRadius: radius }}
                     role="dialog"
-                    aria-label={t('chat.dictation.overlayAria')}
+                    aria-label={voice.phase ? t('voice.chat.mode') : t('chat.dictation.overlayAria')}
                 >
+                    {isMobile ? (
+                        <div aria-hidden="true" data-dictation-glass="true" className="oc-surface-floating pointer-events-none absolute inset-0 -z-10" />
+                    ) : null}
                     {topAccessory}
-                    <div
+                    <ScrollableOverlay
                         ref={transcriptAreaRef}
+                        outerClassName="flex-1 min-h-0"
                         className={cn(
-                            // Text paddings match the composer textarea, plus the
-                            // 4px (pt-1) attachment-chips row that always renders
-                            // above it: desktop 16+4px, mobile 10+4px from the top.
-                            // min-h-0 (not a fixed min height): the mobile composer
-                            // is shorter than 52px of text area + footer, and a
-                            // fixed min pushed the action row 4px below the real
-                            // footer. The area must shrink to whatever space the
-                            // underlying composer actually has.
-                            'flex-1 min-h-0 overflow-y-auto px-3',
-                            isMobile ? 'pt-3.5 pb-2.5' : 'pt-5 pb-2',
+                            'px-3',
+                            voice.detached ? 'pt-2 pb-1' : isMobile ? 'pt-3.5 pb-2.5' : 'pt-5 pb-2',
                         )}
+                        disableHorizontal
                     >
-                        {/* Measured for the composer-growth report — keep all
-                            transcript/placeholder/error content inside. */}
                         <div ref={transcriptContentRef}>
-                            {status === 'failed' && partialTranscript ? (
+                            {voice.detached && conversation?.target.sessionId && (
+                                <VoiceDestination conversation={conversation} sessionId={conversation.target.sessionId} isMobile={isMobile} />
+                            )}
+                            {status === 'recording' && (voice.allowed || conversation) ? (
+                                <div className={cn('flex min-w-0 items-center gap-2', voice.detached ? 'typography-meta' : 'typography-ui-label')}>
+                                    <span role="status" className="min-w-0 flex-1 truncate text-muted-foreground">
+                                        {voice.phase ? t(voice.phase === 'transcribing' ? 'chat.dictation.processing'
+                                            : voice.phase === 'starting' ? 'voice.chat.starting'
+                                            : voice.phase === 'speaking' ? 'voice.chat.speaking'
+                                            : voice.phase === 'reading' ? 'voice.chat.reading'
+                                            : voice.phase === 'working' ? 'voice.chat.working'
+                                            : voice.phase === 'failed' ? 'voice.chat.failed'
+                                            : voice.phase === 'paused' ? 'voice.chat.paused' : 'voice.chat.listening') : placeholderText}
+                                    </span>
+                                    {conversation?.target.sessionId && voice.phase === 'working' ? (
+                                        <button type="button" {...keepKeyboardFocusProps} className="shrink-0 text-[var(--status-error-text)]"
+                                            onClick={() => conversation.stopAgent()}>
+                                            {t('voice.chat.stop')}
+                                        </button>
+                                    ) : voice.allowed && !voice.detached ? (
+                                        <button type="button" {...keepKeyboardFocusProps} className="shrink-0 text-foreground hover:text-primary"
+                                            onClick={() => {
+                                                if (conversation) {
+                                                    conversation.switchToDictation();
+                                                    void startDictation();
+                                                } else voice.start(dictation.takeRecording);
+                                            }}>
+                                            {conversation ? t('chat.dictation.overlayAria') : t('voice.chat.mode')}
+                                        </button>
+                                    ) : null}
+                                </div>
+                            ) : status === 'failed' && partialTranscript ? (
                                 <p className="typography-markdown md:typography-ui-label whitespace-pre-wrap" style={{ color: currentTheme.colors.surface.foreground }}>
                                     {partialTranscript}
                                 </p>
@@ -405,21 +487,17 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                 </p>
                             ) : null}
                         </div>
-                    </div>
+                    </ScrollableOverlay>
                     <div
                         className={cn('flex flex-shrink-0 items-center gap-x-3', footerPaddingClass)}
                         style={footerHeight ? { height: footerHeight } : undefined}
                     >
                         {status === 'recording' ? (
                             <>
-                                <span className="relative ml-1 flex h-2 w-2 flex-shrink-0" aria-hidden="true">
+                                <span className="relative ms-1 flex size-1.5 flex-shrink-0" aria-hidden="true">
                                     <span
-                                        className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-60"
-                                        style={{ backgroundColor: currentTheme.colors.status.error }}
-                                    />
-                                    <span
-                                        className="relative inline-flex h-2 w-2 rounded-full"
-                                        style={{ backgroundColor: currentTheme.colors.status.error }}
+                                        className={cn('relative inline-flex size-1.5 rounded-full', recordingBlink)}
+                                        style={{ backgroundColor: voice.phase && !voice.running ? 'transparent' : currentTheme.colors.status.error }}
                                     />
                                 </span>
                                 <DictationWaveform subscribeLevel={subscribeLevel} className="block h-4 min-w-0 flex-1" />
@@ -428,12 +506,26 @@ export const ComposerDictation: React.FC<ComposerDictationProps> = ({
                                 </span>
                             </>
                         ) : status === 'uploading' ? (
-                            <Icon name="loader-4" className="ml-1 h-4 w-4 animate-spin" style={{ color: currentTheme.colors.surface.mutedForeground }} />
+                            <Icon name="loader-4" className="ms-1 h-4 w-4 animate-spin" style={{ color: currentTheme.colors.surface.mutedForeground }} />
                         ) : null}
-                        {/* Same inter-control gap as the composer's right cluster:
-                            gap-x-1 on mobile, md:gap-x-3 on desktop. */}
-                        <div className={cn('ml-auto flex flex-shrink-0 items-center', isMobile ? 'gap-x-1' : 'gap-x-1.5 md:gap-x-3')}>
-                            {status === 'recording' ? (
+                        <div className={cn('ms-auto flex flex-shrink-0 items-center', isMobile ? 'gap-x-1' : 'gap-x-1.5 md:gap-x-3')}>
+                            {conversation ? (
+                                <>
+                                    <button type="button" {...keepKeyboardFocusProps} disabled={!voice.running && (voice.detached ? !conversation.canResume() : !voice.allowed)}
+                                        aria-label={voice.running ? t('voice.chat.mute') : t('voice.chat.resume')}
+                                        title={voice.running ? t('voice.chat.mute') : t('voice.chat.resume')}
+                                        className={cn(footerIconButtonClass, 'disabled:opacity-50', isMobile && 'size-9')}
+                                        onClick={() => voice.running ? conversation.pause() : conversation.resume()}>
+                                        <Icon name={voice.running ? 'pause' : 'play'} className={iconSizeClass} />
+                                    </button>
+                                    <button type="button" {...keepKeyboardFocusProps}
+                                        aria-label={t('voice.chat.end')} title={t('voice.chat.end')}
+                                        className={cn(footerIconButtonClass, 'text-[var(--status-error-text)]', isMobile && 'size-9')}
+                                        onClick={conversation.end}>
+                                        <Icon name="phone-hang-up" className={iconSizeClass} />
+                                    </button>
+                                </>
+                            ) : status === 'recording' ? (
                                 <>
                                     <button
                                         type="button"

@@ -1,12 +1,16 @@
-import { getRuntimeExtraHeadersSync, refreshLocalRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken, setRuntimeBearerToken, setRuntimeExtraHeaders } from '@openchamber/ui/lib/runtime-auth';
+import { getRuntimeExtraHeadersSync, refreshLocalRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken, setRuntimeAuthEndpoint, setRuntimeBearerToken, setRuntimeExtraHeaders } from '@openchamber/ui/lib/runtime-auth';
 import { installRuntimeFetchBridge } from '@openchamber/ui/lib/runtime-fetch';
-import { initializeRuntimeEndpoint, switchRuntimeEndpoint } from '@openchamber/ui/lib/runtime-switch';
+import { getRuntimeKey, initializeRuntimeEndpoint, subscribeRuntimeEndpointChanged } from '@openchamber/ui/lib/runtime-switch';
+import { warmDesktopHostStatuses } from '@openchamber/ui/lib/desktopHostStatus';
 import { restoreDesktopRelayRuntime } from '@openchamber/ui/lib/desktopRelayRestore';
 import { getInjectedBootOutcome } from '@openchamber/ui/lib/desktopBoot';
 import { configureRuntimeUrlResolver } from '@openchamber/ui/lib/runtime-url';
-import type { EmbeddedSessionRuntimeBootstrap } from '@openchamber/ui/components/layout/contextPanelEmbeddedChat';
 import { opencodeClient } from '@openchamber/ui/lib/opencode/client';
+import { useNodesStore } from '@openchamber/ui/lib/locations/nodes-store';
 import { createWebAPIs } from './api';
+
+
+const HOST_STATUS_WARMUP_DELAY_MS = 3_000;
 
 const sameOrigin = (left: string, right: string): boolean => {
   if (!left || !right) return false;
@@ -24,10 +28,44 @@ declare global {
     __OPENCHAMBER_RUNTIME_HEADERS__?: Record<string, string>;
     __OPENCHAMBER_LOCAL_ORIGIN__?: string;
     __OPENCHAMBER_RELAY_HOST_ID__?: string;
+    __OPENCHAMBER_EXPLICIT_RUNTIME__?: boolean;
+    __OPENCHAMBER_RUNTIME_KEY__?: string;
+    __OPENCHAMBER_WINDOW_RUNTIME__?: Omit<RuntimeBootstrapConfig, 'runtimeHeaders'> & { requestHeaders?: Record<string, string> };
+    __OPENCHAMBER_READ_RUNTIME_CONFIG__?: () => (Omit<RuntimeBootstrapConfig, 'runtimeHeaders'> & { requestHeaders?: Record<string, string> }) | null;
+
+    __OPENCHAMBER_DESKTOP__?: {
+      invoke?: (cmd: 'desktop_set_window_runtime_key', args: { runtimeKey: string; privateRelay: boolean }) => Promise<void>;
+    };
   }
 }
 
-export const readRuntimeBootstrapConfig = (): EmbeddedSessionRuntimeBootstrap => {
+type RuntimeBootstrapConfig = {
+  apiBaseUrl: string;
+  clientToken: string;
+  localOrigin: string;
+  runtimeHeaders?: Record<string, string>;
+  relayHostId: string;
+  explicitRuntime: boolean;
+  runtimeKey: string;
+};
+
+const readWindowRuntimeSnapshot = () => {
+  if (window.__OPENCHAMBER_WINDOW_RUNTIME__) return window.__OPENCHAMBER_WINDOW_RUNTIME__;
+  const reader = window.__OPENCHAMBER_READ_RUNTIME_CONFIG__;
+  if (!reader) return null;
+  try {
+    const snapshot = reader();
+    if (!snapshot) return null;
+    window.__OPENCHAMBER_WINDOW_RUNTIME__ = snapshot;
+    return snapshot;
+  } catch {
+    return null;
+  }
+};
+
+export const readRuntimeBootstrapConfig = (): RuntimeBootstrapConfig => {
+  const packaged = readWindowRuntimeSnapshot();
+  if (packaged) return { ...packaged, runtimeHeaders: packaged.requestHeaders };
   const readString = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
 
   return {
@@ -36,62 +74,93 @@ export const readRuntimeBootstrapConfig = (): EmbeddedSessionRuntimeBootstrap =>
     localOrigin: readString(window.__OPENCHAMBER_LOCAL_ORIGIN__),
     runtimeHeaders: window.__OPENCHAMBER_RUNTIME_HEADERS__,
     relayHostId: readString(window.__OPENCHAMBER_RELAY_HOST_ID__),
+    explicitRuntime: window.__OPENCHAMBER_EXPLICIT_RUNTIME__ === true,
+    runtimeKey: readString(window.__OPENCHAMBER_RUNTIME_KEY__),
   };
 };
 
-// Resolved once the desktop relay-host restore (if any) has picked a transport.
-// Immediately-resolved everywhere else. See createConfiguredWebAPIs.
+
+
 let desktopRelayRestoreReady: Promise<void> = Promise.resolve();
 export const getDesktopRelayRestoreReady = (): Promise<void> => desktopRelayRestoreReady;
 
-export const createConfiguredWebAPIs = (bootstrap?: EmbeddedSessionRuntimeBootstrap | null) => {
-  const { apiBaseUrl, clientToken, localOrigin, runtimeHeaders, relayHostId, relay } = bootstrap ?? readRuntimeBootstrapConfig();
-  const bootOutcome = bootstrap ? null : getInjectedBootOutcome();
+export const createConfiguredWebAPIs = () => {
+  const { apiBaseUrl, clientToken, localOrigin, runtimeHeaders, relayHostId, explicitRuntime, runtimeKey } = readRuntimeBootstrapConfig();
+  const bootOutcome = getInjectedBootOutcome();
   const desktopHostId = relayHostId || (bootOutcome?.target === 'remote' ? bootOutcome.hostId : '');
 
+  const effectiveApiBaseUrl = relayHostId ? '' : apiBaseUrl;
   const urls = configureRuntimeUrlResolver({
-    apiBaseUrl: apiBaseUrl || undefined,
-    realtimeBaseUrl: apiBaseUrl || undefined,
+    apiBaseUrl: relayHostId ? '' : (apiBaseUrl || undefined),
+    realtimeBaseUrl: relayHostId ? '' : (apiBaseUrl || undefined),
   });
+  const isLocal = !relayHostId && Boolean(localOrigin) && (!apiBaseUrl || sameOrigin(apiBaseUrl, localOrigin));
+  const before = getRuntimeKey();
   initializeRuntimeEndpoint({
-    apiBaseUrl,
-    runtimeKey: sameOrigin(apiBaseUrl, localOrigin) ? 'local' : (desktopHostId ? `host:${desktopHostId}` : null),
+    apiBaseUrl: effectiveApiBaseUrl,
+    runtimeKey: runtimeKey || (isLocal ? 'local' : (desktopHostId ? `host:${desktopHostId}` : null)),
   });
-  setRuntimeBearerToken(clientToken || null);
-  setRuntimeExtraHeaders(runtimeHeaders || null);
-  if (relay) {
-    switchRuntimeEndpoint({
-      apiBaseUrl,
-      clientToken: clientToken || null,
-      requestHeaders: runtimeHeaders || null,
-      runtimeKey: relayHostId ? `host:${relayHostId}` : null,
-      relay,
-    });
+  if (getRuntimeKey() !== before) useNodesStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+
+  const reportWindowRuntimeKey = (runtimeKey: string, privateRelay = false): void => {
+    const key = runtimeKey.trim();
+    const invoke = window.__OPENCHAMBER_DESKTOP__?.invoke;
+    if (!key || !invoke) return;
+    void invoke('desktop_set_window_runtime_key', { runtimeKey: key, privateRelay }).catch(() => {});
+  };
+  reportWindowRuntimeKey(getRuntimeKey(), Boolean(relayHostId));
+  subscribeRuntimeEndpointChanged((detail) => reportWindowRuntimeKey(detail.runtimeKey, detail.privateRelay));
+  if (window.__OPENCHAMBER_WINDOW_RUNTIME__ || relayHostId) {
+    const authEndpoint: Parameters<typeof setRuntimeAuthEndpoint>[0] = {
+      apiBaseUrl: effectiveApiBaseUrl,
+      clientToken: relayHostId ? '' : clientToken,
+      requestHeaders: relayHostId ? {} : runtimeHeaders,
+      runtimeChanged: false,
+    };
+    if (relayHostId) authEndpoint.relayPending = true;
+    setRuntimeAuthEndpoint(authEndpoint);
+  } else {
+    setRuntimeBearerToken(clientToken || null);
+    setRuntimeExtraHeaders(runtimeHeaders || null);
   }
-  // createWebAPIs imports UI stores, which instantiate the SDK singleton before
-  // an embedded frame's asynchronous parent bootstrap is available.
+
   opencodeClient.reconnectToRuntimeBaseUrl();
-  void refreshRuntimeUrlAuthToken(apiBaseUrl || undefined).catch(() => {});
-  if (localOrigin && !sameOrigin(apiBaseUrl, localOrigin) && Object.keys(getRuntimeExtraHeadersSync()).length > 0) {
-    void refreshLocalRuntimeUrlAuthToken(localOrigin).catch(() => {});
+  if (!relayHostId) {
+    void refreshRuntimeUrlAuthToken(effectiveApiBaseUrl || undefined).catch(() => {});
+    if (localOrigin && !sameOrigin(effectiveApiBaseUrl, localOrigin) && Object.keys(getRuntimeExtraHeadersSync()).length > 0) {
+      void refreshLocalRuntimeUrlAuthToken(localOrigin).catch(() => {});
+    }
   }
   installRuntimeFetchBridge();
-  // Desktop only: reconnect a relay-capable host now that the fetch bridge is
-  // installed — either the host this window was opened for (injected id) or the
-  // default host on relaunch. No-op elsewhere; resolves in milliseconds when no
-  // relay host is involved. main.tsx holds the app render on this promise so
-  // the user sees the splash instead of a transient auth screen against an
-  // endpoint that is still being selected.
-  desktopRelayRestoreReady = relay
-    ? Promise.resolve()
-    : Promise.race([
-        restoreDesktopRelayRuntime(relayHostId || undefined).catch(() => {}),
-        // Never hold the app hostage: a stuck probe/tunnel gives up to the UI.
-        new Promise<void>((resolve) => { window.setTimeout(resolve, 10_000); }),
-      ]).then(() => {
-        // Relay-capable windows may select a reachable direct leg before React
-        // subscribes to runtime-change events, so bind the SDK explicitly.
-        opencodeClient.reconnectToRuntimeBaseUrl();
-      });
+
+
+
+
+
+  const restoreRelayRuntime = (): Promise<void> => {
+
+
+    if (relayHostId) return restoreDesktopRelayRuntime(relayHostId, { reconnectActive: true });
+
+    if (explicitRuntime) return Promise.resolve();
+
+    return restoreDesktopRelayRuntime();
+  };
+  desktopRelayRestoreReady = Promise.race([
+    restoreRelayRuntime().catch(() => {}),
+
+    new Promise<void>((resolve) => { window.setTimeout(resolve, 10_000); }),
+  ]).then(() => {
+
+
+    opencodeClient.reconnectToRuntimeBaseUrl();
+  });
+
+
+
+
+  void desktopRelayRestoreReady.then(() => {
+    window.setTimeout(() => { void warmDesktopHostStatuses().catch(() => {}); }, HOST_STATUS_WARMUP_DELAY_MS);
+  });
   return createWebAPIs({ urls });
 };

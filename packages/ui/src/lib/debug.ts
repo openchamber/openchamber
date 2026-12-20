@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
+/* oxlint-disable typescript/no-explicit-any */
 import { useSessionUIStore, getRememberedSessionDirectory } from '@/sync/session-ui-store';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -6,7 +6,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { checkIsGitRepository } from '@/lib/gitApi';
 import { streamDebugEnabled } from '@/stores/utils/streamDebug';
 import { copyTextToClipboard as copyPlainTextToClipboard } from '@/lib/clipboard';
-import { getSyncSessions, getSyncMessages, getSyncParts, getAllSyncSessions, getSyncSessionDirectory } from '@/sync/sync-refs';
+import { getSyncSessions, getSyncMessages, getSyncParts, getAllSyncSessions, getSyncSessionDirectory, getDirectoryState } from '@/sync/sync-refs';
 import {
   describeSessionDirectorySources,
   resolveSessionDirectoryFromSources,
@@ -20,7 +20,7 @@ import { useStreamingStore } from '@/sync/streaming';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 
-export interface DebugMessageInfo {
+interface DebugMessageInfo {
   messageId: string;
   role: string;
   timestamp: number;
@@ -170,6 +170,11 @@ export const debugUtils = {
     }));
   },
 
+  getCachedMessageCount(sessionId: string, directory?: string) {
+    const state = getDirectoryState(directory);
+    return state?.message[sessionId]?.length ?? -1;
+  },
+
   getAllMessages(truncate: boolean = false) {
     const state = useSessionUIStore.getState();
     const currentSessionId = state.currentSessionId;
@@ -263,19 +268,13 @@ export const debugUtils = {
     let opencodeHealth: unknown = null;
 
     try {
-      const pathResult = await opencodeClient.getSdkClient().path.get(
-        currentDirectory ? { directory: currentDirectory } : undefined
-      );
-      pathInfo = pathResult.error ? { error: pathResult.error } : pathResult.data;
+      pathInfo = await opencodeClient.getLocation(currentDirectory);
     } catch (error) {
       pathInfo = { error: error instanceof Error ? error.message : String(error) };
     }
 
     try {
-      const projectResult = await opencodeClient.getSdkClient().project.current(
-        currentDirectory ? { directory: currentDirectory } : undefined
-      );
-      projectInfo = projectResult.error ? { error: projectResult.error } : projectResult.data;
+      projectInfo = await opencodeClient.getCurrentProject(currentDirectory);
     } catch (error) {
       projectInfo = { error: error instanceof Error ? error.message : String(error) };
     }
@@ -283,7 +282,7 @@ export const debugUtils = {
     settingsInfo = await safeFetchJson('/api/config/settings');
 
     try {
-      const resp = await runtimeFetch('/api/health');
+      const resp = await runtimeFetch('/health');
       const contentType = resp.headers.get('content-type') || '';
       const body = await safeText(resp);
       const isJson = contentType.toLowerCase().includes('application/json');
@@ -384,12 +383,7 @@ export const debugUtils = {
       openchamber: {
         settingsInfo,
       },
-      // Empty is a meaningful answer here: it means no prompt was rejected in
-      // this session, so a "my message disappeared" report is not a rejected
-      // send and needs a different explanation.
       recentSendFailures: getRecentSendFailures(),
-      // Same reasoning: empty means OpenCode reported no failed turn in this
-      // app session.
       recentSessionErrors: getRecentSessionErrors(),
       currentSessionDirectoryResolution: sessionState.currentSessionId
         ? this.diagnoseSessionDirectory(sessionState.currentSessionId)
@@ -400,20 +394,12 @@ export const debugUtils = {
     return report;
   },
 
-  /**
-   * The same text the status report dialog (Ctrl/Cmd+Shift+L) shows, for a
-   * console or remote session that cannot press the shortcut.
-   */
   async statusReport() {
     const text = await buildOpenCodeStatusReport();
     console.log(text);
     return text;
   },
 
-  /**
-   * Prompt sends that were rejected and rolled back in this app session.
-   * Newest first; empty means no send was rejected.
-   */
   getRecentSendFailures() {
     const failures = getRecentSendFailures();
     if (failures.length === 0) {
@@ -425,12 +411,6 @@ export const debugUtils = {
     return failures;
   },
 
-  /**
-   * Report how a session's directory is resolved, from every source, in
-   * precedence order. A send is routed by the winning value, so a disagreement
-   * here explains a prompt that vanishes without an error: it was posted
-   * against a directory that does not own the session.
-   */
   diagnoseSessionDirectory(sessionId?: string) {
     const sessionState = useSessionUIStore.getState();
     const targetSessionId = sessionId ?? sessionState.currentSessionId;
@@ -456,10 +436,6 @@ export const debugUtils = {
     const sources = {
       attachment,
       worktreeMetadata,
-      // Record first, matching the resolver: holding a session proves
-      // containment, not ownership, so the parent repository holds its
-      // worktrees' sessions too. Reporting membership first made this
-      // diagnostic contradict the routing it exists to explain.
       authoritative: recordDirectory ?? owningStoreDirectory,
       selected,
       remembered: remembered.runtime,

@@ -3,14 +3,27 @@ import type {
   PairingSessionCreateResult,
   PendingPairingRecord,
   RemoteClientCreateResult,
-  RemoteClientPurgeRevokedResult,
   RemoteClientRecord,
+  RelayHostStatus,
   RemoteClientRevokeResult,
 } from '@openchamber/ui/lib/api/types';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
+import { z } from 'zod';
 
 const jsonOrNull = async <T>(response: Response): Promise<T | null> => {
   return (await response.json().catch(() => null)) as T | null;
+};
+
+const relayHostStatusSchema = z.object({ identityConflict: z.boolean().catch(false) });
+
+const requestRelayHostStatus = async (path: string, method: 'GET' | 'POST'): Promise<RelayHostStatus> => {
+  const response = await runtimeFetch(path, { method, headers: { Accept: 'application/json' } });
+  const payload = await response.json().catch(() => null);
+  const parsed = relayHostStatusSchema.safeParse(payload);
+  if (!response.ok || !parsed.success) {
+    throw new Error(response.statusText || 'Failed to read relay status');
+  }
+  return parsed.data;
 };
 
 export const createWebClientAuthAPI = (): ClientAuthAPI => ({
@@ -45,6 +58,7 @@ export const createWebClientAuthAPI = (): ClientAuthAPI => ({
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
         label: input.label ?? '',
+        ...(input.clientName ? { clientName: input.clientName } : {}),
         ...(input.allowedClientKinds ? { allowedClientKinds: input.allowedClientKinds } : {}),
         ...(input.serverUrl ? { serverUrl: input.serverUrl } : {}),
         ...(typeof input.includeRelay === 'boolean' ? { includeRelay: input.includeRelay } : {}),
@@ -106,15 +120,19 @@ export const createWebClientAuthAPI = (): ClientAuthAPI => ({
     return payload;
   },
 
-  async purgeRevokedClients(): Promise<RemoteClientPurgeRevokedResult> {
-    const response = await runtimeFetch('/api/client-auth/clients', {
-      method: 'DELETE',
-      headers: { Accept: 'application/json' },
+  async setAgentsOff(id: string, agentsOff: boolean): Promise<void> {
+    const response = await runtimeFetch(`/api/client-auth/clients/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ agentsOff }),
     });
-    const payload = await jsonOrNull<RemoteClientPurgeRevokedResult & { error?: string }>(response);
-    if (!response.ok || !payload) {
-      throw new Error(payload?.error || response.statusText || 'Failed to clear revoked clients');
-    }
-    return payload;
+    if (response.ok) return;
+    const payload = await jsonOrNull<{ error?: string }>(response);
+    throw new Error(payload?.error || response.statusText || 'Failed to change what this computer may do');
   },
+
+  getRelayHostStatus: () => requestRelayHostStatus('/api/openchamber/relay/status', 'GET'),
+
+  resetRelayIdentity: () => requestRelayHostStatus('/api/openchamber/relay/reset-identity', 'POST'),
+
 });

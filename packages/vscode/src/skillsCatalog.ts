@@ -1,3 +1,4 @@
+import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -5,9 +6,20 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import yaml from 'yaml';
 
-import { discoverSkills } from './opencodeConfig';
+import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
+import { isInstalledFromSource, readInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
+import { removeDirectory, removeStaleCatalogFolders } from '../../web/server/lib/skills-catalog/remove-directory.js';
+import { isInstallableSkillDir, listedEntries, repeatedNames, retrySkillCheckouts, selectedSkillDir, skillDirRefusals, sparseFolderPattern } from '../../web/server/lib/skills-catalog/skill-dirs.js';
+import { literalPathspec } from '../../web/server/lib/git/directory-entry.js';
+import { baseGitEnv } from './bridge-git-process-runtime';
+import { getOutputChannel } from './outputChannel';
 
 const execFileAsync = promisify(execFile);
+
+const removeCatalogDirectory = (dir: string) =>
+  removeDirectory(dir, { warn: (message) => getOutputChannel().appendLine(message) });
+
+const installableDir = (dir: string) => isInstallableSkillDir(dir, process.platform === 'win32');
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BUFFER = 4 * 1024 * 1024;
@@ -61,7 +73,7 @@ type SkillsRepoScanResult =
   | { ok: false; error: SkillsRepoError };
 
 type SkillsInstallResult =
-  | { ok: true; installed: Array<{ skillName: string; scope: SkillScope; source?: SkillInstallSource }>; skipped: Array<{ skillName: string; reason: string }> }
+  | { ok: true; installed: Array<{ skillName: string; skillDir: string; scope: SkillScope; source?: SkillInstallSource }>; skipped: Array<{ skillName: string; reason: string }> }
   | { ok: false; error: SkillsRepoError };
 
 const CURATED_SOURCES: CuratedSource[] = [
@@ -108,16 +120,13 @@ function looksLikeAuthError(message: string): boolean {
   );
 }
 
-async function runGit(args: string[], options?: { cwd?: string; timeoutMs?: number }) {
+async function runGit(args: string[], options?: { cwd?: string; timeoutMs?: number; maxBuffer?: number }) {
   try {
     const { stdout, stderr } = await execFileAsync('git', args, {
       cwd: options?.cwd,
       timeout: options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      maxBuffer: DEFAULT_MAX_BUFFER,
-      env: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: '0',
-      },
+      maxBuffer: options?.maxBuffer ?? DEFAULT_MAX_BUFFER,
+      env: baseGitEnv(),
     });
     return { ok: true as const, stdout: stdout || '', stderr: stderr || '' };
   } catch (error) {
@@ -139,8 +148,16 @@ async function assertGitAvailable() {
   return { ok: true as const };
 }
 
+const GIT_REF_PATTERN = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]+$/;
+
 function parseSkillRepoSource(input: string, subpath?: string) {
-  const raw = (input || '').trim();
+  const trimmed = (input || '').trim();
+  const hashIndex = trimmed.lastIndexOf('#');
+  const raw = hashIndex >= 0 ? trimmed.slice(0, hashIndex).trim() : trimmed;
+  const ref = hashIndex >= 0 ? trimmed.slice(hashIndex + 1).trim() || null : null;
+  if (ref !== null && !GIT_REF_PATTERN.test(ref)) {
+    return { ok: false as const, error: { kind: 'invalidSource' as const, message: `Invalid branch or tag "${ref}"` } };
+  }
   if (!raw) {
     return { ok: false as const, error: { kind: 'invalidSource' as const, message: 'Repository source is required' } };
   }
@@ -165,7 +182,7 @@ function parseSkillRepoSource(input: string, subpath?: string) {
     ? pathSegments.slice(0, -1).join('/')
     : (pathSegments && pathSegments.length === 1 ? pathSegments[0] : null);
 
-  const explicitSubpath = subpath?.trim() ? subpath.trim() : null;
+  const explicitSubpath = subpath || null;
 
   if (urlFormat === 'ssh' || urlFormat === 'https') {
     const owner = (gitOwner || '').trim();
@@ -181,6 +198,7 @@ function parseSkillRepoSource(input: string, subpath?: string) {
       cloneUrlHttps: `https://${gitHost}/${owner}/${repo}.git`,
       cloneUrlSsh: `git@${gitHost}:${owner}/${repo}.git`,
       effectiveSubpath: explicitSubpath,
+      ref,
     }
   }
 
@@ -195,6 +213,7 @@ function parseSkillRepoSource(input: string, subpath?: string) {
       cloneUrlHttps: `https://github.com/${owner}/${repo}.git`,
       cloneUrlSsh: `git@github.com:${owner}/${repo}.git`,
       effectiveSubpath: explicitSubpath || shorthandSubpath,
+      ref,
     };
   }
 
@@ -222,17 +241,10 @@ function parseSkillMd(content: string): { frontmatter: SkillFrontmatter; warning
   }
 }
 
-async function safeRm(dir: string) {
-  try {
-    await fs.promises.rm(dir, { recursive: true, force: true });
-  } catch {
-    // ignore
-  }
-}
-
-async function cloneRepo(cloneUrl: string, targetDir: string) {
-  const preferred = ['clone', '--depth', '1', '--filter=blob:none', '--no-checkout', cloneUrl, targetDir];
-  const fallback = ['clone', '--depth', '1', '--no-checkout', cloneUrl, targetDir];
+async function cloneRepo(cloneUrl: string, targetDir: string, ref: string | null = null) {
+  const branch = ref ? ['--branch', ref] : [];
+  const preferred = ['clone', '--depth', '1', '--filter=blob:none', '--no-checkout', ...branch, cloneUrl, targetDir];
+  const fallback = ['clone', '--depth', '1', '--no-checkout', ...branch, cloneUrl, targetDir];
 
   const result = await runGit(preferred, { timeoutMs: 60_000 });
   if (result.ok) return { ok: true as const };
@@ -255,7 +267,7 @@ async function cloneRepo(cloneUrl: string, targetDir: string) {
   return { ok: false as const, error: { kind: 'networkError' as const, message: combined || 'Failed to clone repository' } };
 }
 
-export async function scanSkillsRepository(options: { source: string; subpath?: string; defaultSubpath?: string }): Promise<SkillsRepoScanResult> {
+export async function scanSkillsRepository(options: { source: string; subpath?: string }): Promise<SkillsRepoScanResult> {
   const gitCheck = await assertGitAvailable();
   if (!gitCheck.ok) {
     return { ok: false as const, error: gitCheck.error };
@@ -266,60 +278,63 @@ export async function scanSkillsRepository(options: { source: string; subpath?: 
     return { ok: false as const, error: parsed.error };
   }
 
-  const effectiveSubpath = parsed.effectiveSubpath || options.defaultSubpath || null;
-  const tempBase = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'openchamber-vscode-skills-scan-'));
+  const { effectiveSubpath } = parsed;
+  void removeStaleCatalogFolders();
+  const tempBase = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'openchamber-vscode-skills-scan-')));
 
   try {
-    const cloned = await cloneRepo(parsed.cloneUrlHttps, tempBase);
+    const cloned = await cloneRepo(parsed.cloneUrlHttps, tempBase, parsed.ref);
     if (!cloned.ok) {
       return { ok: false as const, error: cloned.error };
     }
 
     const toFsPath = (posixPath: string) => path.join(tempBase, ...posixPath.split('/').filter(Boolean));
 
-    const patterns = effectiveSubpath
-      ? [`${effectiveSubpath}/SKILL.md`, `${effectiveSubpath}/**/SKILL.md`]
+    const subpath = effectiveSubpath ? path.posix.normalize(effectiveSubpath.split(path.sep).join('/')).replace(/\/+$/, '').replace(/^\.$/, '') : '';
+    const patterns = subpath
+      ? [`${sparseFolderPattern(subpath)}SKILL.md`, `${sparseFolderPattern(subpath)}**/SKILL.md`]
       : ['SKILL.md', '**/SKILL.md'];
 
-    let skillMdPaths: string[] | null = null;
+    const skillMdEntries = (listing: string) => listedEntries(listing)
+      .filter((entry) => (entry.path.endsWith('/SKILL.md') || entry.path === 'SKILL.md') && (!subpath || `${entry.path}/`.startsWith(`${subpath}/`)));
+    let skillMds: ReturnType<typeof skillMdEntries> | null = null;
 
-    const sparseInit = await runGit(['-C', tempBase, 'sparse-checkout', 'init', '--no-cone'], { timeoutMs: 15_000 });
-    if (sparseInit.ok) {
+    const sparseInit = /[\r\n]/.test(subpath)
+      ? null
+      : await runGit(['-C', tempBase, 'sparse-checkout', 'init', '--no-cone'], { timeoutMs: 15_000 });
+    if (sparseInit?.ok) {
       const sparseSet = await runGit(['-C', tempBase, 'sparse-checkout', 'set', ...patterns], { timeoutMs: 30_000 });
       if (sparseSet.ok) {
         const checkout = await runGit(['-C', tempBase, 'checkout', '--force', 'HEAD'], { timeoutMs: 60_000 });
         if (checkout.ok) {
-          const lsFiles = await runGit(['-C', tempBase, 'ls-files'], { timeoutMs: 15_000 });
+          const lsFiles = await runGit(['-C', tempBase, 'ls-files', '-s', '-z', '--', ':(glob)**/SKILL.md'], { timeoutMs: 15_000 });
           if (lsFiles.ok) {
-            skillMdPaths = lsFiles.stdout
-              .split(/\r?\n/)
-              .map((line) => line.trim())
-              .filter(Boolean)
-              .filter((p) => p.endsWith('/SKILL.md') || p === 'SKILL.md');
+            skillMds = skillMdEntries(lsFiles.stdout);
           }
         }
       }
     }
 
-    if (!Array.isArray(skillMdPaths)) {
-      const listArgs = ['-C', tempBase, 'ls-tree', '-r', '--name-only', 'HEAD'];
-      if (effectiveSubpath) {
-        listArgs.push('--', effectiveSubpath);
+    const checkedOut = Array.isArray(skillMds);
+    let tree: { listing: string; subpath: string } | undefined;
+    if (!Array.isArray(skillMds)) {
+      const listArgs = ['-C', tempBase, 'ls-tree', '-r', '-z', 'HEAD'];
+      if (subpath) {
+        listArgs.push('--', literalPathspec(subpath));
       }
 
-      const list = await runGit(listArgs, { timeoutMs: 30_000 });
+      const list = await runGit(listArgs, { timeoutMs: 30_000, maxBuffer: 64 * 1024 * 1024 });
       if (!list.ok) {
         return { ok: true as const, items: [] as SkillsCatalogItem[] };
       }
 
-      skillMdPaths = list.stdout
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .filter((p) => p.endsWith('/SKILL.md') || p === 'SKILL.md');
+      tree = { listing: list.stdout, subpath };
+      skillMds = skillMdEntries(tree.listing);
     }
 
-    const skillDirs = Array.from(new Set(skillMdPaths.filter((p) => p !== 'SKILL.md').map((p) => path.posix.dirname(p))));
+    const regularSkillMds = new Set(skillMds.filter((entry) => /^100(?:644|755)$/.test(entry.mode)).map((entry) => entry.path));
+    const skillDirs = Array.from(new Set(skillMds.map((entry) => entry.path).filter((p) => p !== 'SKILL.md' && (path.sep === '/' || !p.includes('\\'))).map((p) => path.posix.dirname(p))));
+    const refusals = await skillDirRefusals(runGit, tempBase, skillDirs.filter(installableDir), tree);
 
     const items: SkillsCatalogItem[] = [];
 
@@ -330,16 +345,14 @@ export async function scanSkillsRepository(options: { source: string; subpath?: 
       const warnings: string[] = [];
       let content = '';
 
-      try {
-        content = await fs.promises.readFile(toFsPath(skillMdPath), 'utf8');
-      } catch {
-        const show = await runGit(['-C', tempBase, 'show', `HEAD:${skillMdPath}`], { timeoutMs: 15_000 });
-        if (!show.ok) {
-          warnings.push('Failed to read SKILL.md');
-        } else {
-          content = show.stdout;
-        }
-      }
+      const regular = regularSkillMds.has(skillMdPath);
+      const filePath = toFsPath(skillMdPath);
+      const real = regular && checkedOut && installableDir(skillDir) ? await fs.promises.realpath(filePath).catch(() => null) : null;
+      const onDisk = real === filePath ? await fs.promises.readFile(filePath, 'utf8').catch(() => null) : null;
+      const shown = !regular || onDisk !== null ? null : await runGit(['-C', tempBase, 'show', `HEAD:${skillMdPath}`], { timeoutMs: 15_000 });
+      if (onDisk !== null) content = onDisk;
+      else if (shown?.ok) content = shown.stdout;
+      else warnings.push('Failed to read SKILL.md');
 
       const parsedMd = parseSkillMd(content);
       warnings.push(...parsedMd.warnings);
@@ -347,10 +360,13 @@ export async function scanSkillsRepository(options: { source: string; subpath?: 
       const description = typeof parsedMd.frontmatter.description === 'string' ? parsedMd.frontmatter.description : undefined;
       const frontmatterName = typeof parsedMd.frontmatter.name === 'string' ? parsedMd.frontmatter.name : undefined;
 
-      const installable = validateSkillName(skillName);
-      if (!installable) {
+      const validName = validateSkillName(skillName);
+      if (!validName) {
         warnings.push('Skill directory name is not a valid OpenCode skill name');
       }
+      const refusal = installableDir(skillDir) ? refusals.get(skillDir) : 'Invalid skill repository path';
+      if (refusal) warnings.push(refusal);
+      const installable = validName && !refusal;
 
       items.push({
         repoSource: options.source,
@@ -368,16 +384,12 @@ export async function scanSkillsRepository(options: { source: string; subpath?: 
 
     return { ok: true as const, items };
   } finally {
-    await safeRm(tempBase);
+    await removeCatalogDirectory(tempBase);
   }
 }
 
 async function copyDirectoryNoSymlinks(srcDir: string, dstDir: string) {
   const srcReal = await fs.promises.realpath(srcDir);
-
-  const ensureDir = async (dirPath: string) => {
-    await fs.promises.mkdir(dirPath, { recursive: true });
-  };
 
   const walk = async (currentSrc: string, currentDst: string) => {
     const entries = await fs.promises.readdir(currentSrc, { withFileTypes: true });
@@ -396,14 +408,13 @@ async function copyDirectoryNoSymlinks(srcDir: string, dstDir: string) {
       }
 
       if (stat.isDirectory()) {
-        await ensureDir(nextDst);
+        await fs.promises.mkdir(nextDst);
         await walk(nextSrc, nextDst);
         continue;
       }
 
       if (stat.isFile()) {
-        await ensureDir(path.dirname(nextDst));
-        await fs.promises.copyFile(nextSrc, nextDst);
+        await fs.promises.copyFile(nextSrc, nextDst, fs.constants.COPYFILE_EXCL);
         try {
           await fs.promises.chmod(nextDst, stat.mode & 0o777);
         } catch {
@@ -413,20 +424,15 @@ async function copyDirectoryNoSymlinks(srcDir: string, dstDir: string) {
     }
   };
 
-  await ensureDir(dstDir);
+  await fs.promises.mkdir(dstDir, { recursive: true });
   await walk(srcDir, dstDir);
 }
 
 function getUserSkillBaseDir() {
-  const pluralPath = path.join(os.homedir(), '.config', 'opencode', 'skills');
-  const legacyPath = path.join(os.homedir(), '.config', 'opencode', 'skill');
+  const pluralPath = path.join(OPENCODE_CONFIG_DIR, 'skills');
+  const legacyPath = path.join(OPENCODE_CONFIG_DIR, 'skill');
   if (fs.existsSync(legacyPath) && !fs.existsSync(pluralPath)) return legacyPath;
   return pluralPath;
-}
-
-function toFsPath(repoDir: string, repoRelPosixPath: string) {
-  const parts = repoRelPosixPath.split('/').filter(Boolean);
-  return path.join(repoDir, ...parts);
 }
 
 export async function installSkillsFromRepository(options: {
@@ -453,9 +459,12 @@ export async function installSkillsFromRepository(options: {
     return { ok: false as const, error: parsed.error };
   }
 
-  const requestedDirs = options.selections.map((s) => String(s.skillDir || '').trim()).filter(Boolean);
+  const requestedDirs = [...new Set(options.selections.map((s) => String(s.skillDir || '')).filter(Boolean))];
   if (requestedDirs.length === 0) {
     return { ok: false as const, error: { kind: 'invalidSource' as const, message: 'No skills selected for installation' } };
+  }
+  if (!requestedDirs.every(installableDir)) {
+    return { ok: false as const, error: { kind: 'invalidSource' as const, message: 'Invalid skill repository path' } };
   }
 
   const userSkillDir = getUserSkillBaseDir();
@@ -465,10 +474,11 @@ export async function installSkillsFromRepository(options: {
     const skillName = path.posix.basename(dir);
     return { skillDirPosix: dir, skillName, installable: validateSkillName(skillName) };
   });
+  const repeated = repeatedNames(skillPlans.map((plan) => plan.skillName));
+  const checkedOutPlans = skillPlans.filter((plan) => plan.installable && !repeated.has(plan.skillName));
 
   const conflicts: Array<{ skillName: string; scope: SkillScope; source?: SkillInstallSource }> = [];
-  for (const plan of skillPlans) {
-    if (!plan.installable) continue;
+  for (const plan of checkedOutPlans) {
     const targetDir = options.scope === 'user'
       ? (targetSource === 'agents'
         ? path.join(os.homedir(), '.agents', 'skills', plan.skillName)
@@ -493,26 +503,29 @@ export async function installSkillsFromRepository(options: {
     };
   }
 
+  void removeStaleCatalogFolders();
   const tempBase = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'openchamber-vscode-skills-install-'));
 
   try {
-    const cloned = await cloneRepo(parsed.cloneUrlHttps, tempBase);
+    const cloned = await cloneRepo(parsed.cloneUrlHttps, tempBase, parsed.ref);
     if (!cloned.ok) {
       return { ok: false as const, error: cloned.error };
     }
 
-    await runGit(['-C', tempBase, 'sparse-checkout', 'init', '--cone'], { timeoutMs: 15_000 });
-    const setResult = await runGit(['-C', tempBase, 'sparse-checkout', 'set', ...requestedDirs], { timeoutMs: 30_000 });
+    const checkedOutDirs = checkedOutPlans.map((plan) => plan.skillDirPosix);
+    const asPatterns = checkedOutDirs.some((dir) => /^[!\s]|\s$|[\\*?[\]]/.test(dir));
+    await runGit(['-C', tempBase, 'sparse-checkout', 'init', asPatterns ? '--no-cone' : '--cone'], { timeoutMs: 15_000 });
+    const setResult = await runGit(['-C', tempBase, 'sparse-checkout', 'set', ...(asPatterns ? checkedOutDirs.map(sparseFolderPattern) : checkedOutDirs)], { timeoutMs: 30_000 });
     if (!setResult.ok) {
       return { ok: false as const, error: { kind: 'unknown' as const, message: setResult.stderr || setResult.message || 'Failed to configure sparse checkout' } };
     }
 
     const checkoutResult = await runGit(['-C', tempBase, 'checkout', '--force', 'HEAD'], { timeoutMs: 60_000 });
-    if (!checkoutResult.ok) {
-      return { ok: false as const, error: { kind: 'unknown' as const, message: checkoutResult.stderr || checkoutResult.message || 'Failed to checkout repository' } };
-    }
-
-    const installed: Array<{ skillName: string; scope: SkillScope; source?: SkillInstallSource }> = [];
+    const selectedDirs = skillPlans.filter((plan) => plan.installable).map((plan) => plan.skillDirPosix);
+    const refusals = checkoutResult.ok
+      ? await skillDirRefusals(runGit, tempBase, selectedDirs)
+      : await retrySkillCheckouts(runGit, tempBase, 'HEAD', selectedDirs, checkedOutDirs);
+    const installed: Array<{ skillName: string; skillDir: string; scope: SkillScope; source?: SkillInstallSource }> = [];
     const skipped: Array<{ skillName: string; reason: string }> = [];
 
     for (const plan of skillPlans) {
@@ -520,13 +533,26 @@ export async function installSkillsFromRepository(options: {
         skipped.push({ skillName: plan.skillName, reason: 'Invalid skill name (directory basename)' });
         continue;
       }
-
-      const srcDir = toFsPath(tempBase, plan.skillDirPosix);
-      const skillMdPath = path.join(srcDir, 'SKILL.md');
-      if (!fs.existsSync(skillMdPath)) {
-        skipped.push({ skillName: plan.skillName, reason: 'SKILL.md not found in selected directory' });
+      if (repeated.has(plan.skillName)) {
+        skipped.push({ skillName: plan.skillName, reason: refusals.get(plan.skillDirPosix) ?? 'Multiple selected folders have this skill name' });
         continue;
       }
+
+      const refusal = refusals.get(plan.skillDirPosix);
+      if (!checkoutResult.ok && refusal) {
+        skipped.push({ skillName: plan.skillName, reason: refusal });
+        continue;
+      }
+      const selected = await selectedSkillDir(tempBase, plan.skillDirPosix);
+      if (!('dir' in selected)) {
+        skipped.push({ skillName: plan.skillName, reason: selected.reason });
+        continue;
+      }
+      if (refusal) {
+        skipped.push({ skillName: plan.skillName, reason: refusal });
+        continue;
+      }
+      const srcDir = selected.dir;
 
       const targetDir = options.scope === 'user'
         ? (targetSource === 'agents'
@@ -549,83 +575,94 @@ export async function installSkillsFromRepository(options: {
         continue;
       }
 
-      if (exists && decision === 'overwrite') {
-        await safeRm(targetDir);
-      }
-
       await fs.promises.mkdir(path.dirname(targetDir), { recursive: true });
+      const staging = await fs.promises.mkdtemp(path.join(path.dirname(targetDir), '.skill-install-'));
+      const previous = path.join(staging, 'previous');
+      let replaced = false;
 
       try {
-        await copyDirectoryNoSymlinks(srcDir, targetDir);
-        installed.push({ skillName: plan.skillName, scope: options.scope, source: targetSource });
+        await copyDirectoryNoSymlinks(srcDir, path.join(staging, 'next'));
+        if (exists && decision === 'overwrite') await fs.promises.rename(targetDir, previous);
+        await fs.promises.rename(path.join(staging, 'next'), targetDir);
+        replaced = true;
+        installed.push({ skillName: plan.skillName, skillDir: plan.skillDirPosix, scope: options.scope, source: targetSource });
       } catch (error) {
-        await safeRm(targetDir);
-        skipped.push({
-          skillName: plan.skillName,
-          reason: error instanceof Error ? error.message : 'Failed to copy skill files',
-        });
+        const reason = error instanceof Error ? error.message : 'Failed to copy skill files';
+        const restored = !fs.lstatSync(previous, { throwIfNoEntry: false }) || await fs.promises.rename(previous, targetDir).then(() => true, () => false);
+        skipped.push({ skillName: plan.skillName, reason: restored ? reason : `${reason}. The installed skill could not be put back; it is kept in ${previous}` });
+      } finally {
+        if (replaced || !fs.lstatSync(previous, { throwIfNoEntry: false })) await removeCatalogDirectory(staging);
       }
     }
 
     return { ok: true as const, installed, skipped };
   } finally {
-    await safeRm(tempBase);
+    await removeCatalogDirectory(tempBase);
   }
 }
 
 const catalogCache = new Map<string, { expiresAt: number; items: SkillsCatalogItem[] }>();
+const catalogScansInFlight = new Map<string, Promise<SkillsRepoScanResult>>();
 const CATALOG_TTL_MS = 30 * 60 * 1000;
 
-export async function getSkillsCatalog(
-  workingDirectory?: string,
-  refresh?: boolean,
-  additionalSources?: SkillsCatalogSourceConfig[],
-  installedSkills?: Array<{ name: string; scope: SkillScope; source?: 'opencode' | 'agents' | 'claude' }>
-) {
-  const sources = [...CURATED_SOURCES, ...(Array.isArray(additionalSources) ? additionalSources : [])];
-  const discovered = Array.isArray(installedSkills) ? installedSkills : discoverSkills(workingDirectory);
-  const installedByName = new Map(discovered.map((s) => [s.name, s]));
+export function getSkillsCatalogSources(additionalSources: SkillsCatalogSourceConfig[] = []): SkillsCatalogSourceConfig[] {
+  const curated = readEnterprisePolicy().hideBuiltinSkillCatalogs ? [] : CURATED_SOURCES;
+  return [...curated, ...additionalSources];
+}
 
-  const itemsBySource: Record<string, SkillsCatalogItemWithBadge[]> = {};
-
-  for (const src of sources) {
-    const parsed = parseSkillRepoSource(src.source);
-    if (!parsed.ok) {
-      itemsBySource[src.id] = [];
-      continue;
-    }
-
-    const effectiveSubpath = src.defaultSubpath || parsed.effectiveSubpath || '';
-    const cacheKey = `${parsed.normalizedRepo}::${effectiveSubpath}`;
-
-    let cached = !refresh ? catalogCache.get(cacheKey) : null;
-    if (cached && Date.now() >= cached.expiresAt) {
-      catalogCache.delete(cacheKey);
-      cached = null;
-    }
-
-    let items: SkillsCatalogItem[] = [];
-    if (cached) {
-      items = cached.items;
-    } else {
-      const scanned = await scanSkillsRepository({ source: src.source, defaultSubpath: src.defaultSubpath });
-      if (!scanned.ok) {
-        itemsBySource[src.id] = [];
-        continue;
-      }
-      items = scanned.items || [];
-      catalogCache.set(cacheKey, { expiresAt: Date.now() + CATALOG_TTL_MS, items });
-    }
-
-    itemsBySource[src.id] = items.map((item) => {
-      const installed = installedByName.get(item.skillName);
-      return {
-        sourceId: src.id,
-        ...item,
-        installed: installed ? { isInstalled: true, scope: installed.scope, source: installed.source === 'agents' ? 'agents' : 'opencode' } : { isInstalled: false },
-      };
-    });
+function scanCatalogSource(cacheKey: string, options: Parameters<typeof scanSkillsRepository>[0], refresh: boolean): Promise<SkillsRepoScanResult> {
+  const cached = catalogCache.get(cacheKey);
+  if (cached && !refresh && Date.now() < cached.expiresAt) {
+    return Promise.resolve({ ok: true, items: cached.items });
   }
 
-  return { ok: true as const, sources, itemsBySource };
+  const running = catalogScansInFlight.get(cacheKey);
+  if (running) return running;
+
+  const scan = scanSkillsRepository(options)
+    .then((result) => {
+      if (result.ok) {
+        catalogCache.set(cacheKey, { expiresAt: Date.now() + CATALOG_TTL_MS, items: result.items });
+      }
+      return result;
+    })
+    .finally(() => catalogScansInFlight.delete(cacheKey));
+  catalogScansInFlight.set(cacheKey, scan);
+  return scan;
+}
+
+export async function getSkillsCatalogSourceItems(options: {
+  sourceId: string;
+  refresh?: boolean;
+  additionalSources?: SkillsCatalogSourceConfig[];
+  installedSkills: Array<{ name: string; scope: SkillScope; source?: 'opencode' | 'agents' | 'claude' }>;
+}): Promise<{ ok: true; items: SkillsCatalogItemWithBadge[] } | { ok: false; error: SkillsRepoError }> {
+  const src = getSkillsCatalogSources(options.additionalSources).find((entry) => entry.id === options.sourceId);
+  if (!src) {
+    return { ok: false, error: { kind: 'invalidSource', message: 'Unknown source' } };
+  }
+
+  const parsed = parseSkillRepoSource(src.source, src.defaultSubpath);
+  if (!parsed.ok) {
+    return { ok: false, error: parsed.error };
+  }
+
+  const subpath = parsed.effectiveSubpath ?? '';
+  const cacheKey = `${parsed.normalizedRepo}${parsed.ref ? `#${parsed.ref}` : ''}::${subpath}`;
+  const scanned = await scanCatalogSource(cacheKey, { source: src.source, subpath }, options.refresh === true);
+  if (!scanned.ok) {
+    return { ok: false, error: scanned.error };
+  }
+
+  const installedByName = new Map(options.installedSkills.map((s) => [s.name, s]));
+  const provenanceByName = readInstalledSources();
+  const items = scanned.items.map((item): SkillsCatalogItemWithBadge => {
+    const installed = installedByName.get(item.skillName);
+    return {
+      sourceId: src.id,
+      ...item,
+      installed: installed && isInstalledFromSource(provenanceByName, item.skillName, src.id, item.skillDir) ? { isInstalled: true, scope: installed.scope, source: installed.source === 'agents' ? 'agents' : 'opencode' } : { isInstalled: false },
+    };
+  });
+  return { ok: true, items };
 }

@@ -1,9 +1,9 @@
 import React from 'react';
 import { toast } from '@/components/ui';
-import { parseModelIdentifier } from '@/lib/modelIdentifier';
+import { parseModelIdentifier, type ParsedModelIdentifier } from '@/lib/modelIdentifier';
 import { useI18n } from '@/lib/i18n';
 import type { ProjectEntry } from '@/lib/api/types';
-import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useProjectsStore, resolveUploadMime } from '@/stores/useProjectsStore';
 
 const HEX_COLOR_PATTERN = /^#(?:[\da-fA-F]{3}|[\da-fA-F]{6})$/;
 
@@ -23,14 +23,47 @@ export type ProjectIdentitySaveData = {
   icon: string | null;
   color: string | null;
   iconBackground: string | null;
+  defaultAgent: string | null;
   defaultModel: string | null;
   defaultVariant: string | null;
 };
 
 type EditableProject = Pick<
   ProjectEntry,
-  'id' | 'label' | 'icon' | 'color' | 'iconBackground' | 'defaultModel' | 'defaultVariant' | 'iconImage' | 'path'
+  'id' | 'label' | 'icon' | 'color' | 'iconBackground' | 'defaultAgent' | 'defaultModel' | 'defaultVariant' | 'iconImage' | 'path'
 >;
+
+type ProjectIdentity = {
+  label: string;
+  icon: string | null;
+  color: string | null;
+  iconBackground: string | null;
+  defaultAgent: string | undefined;
+  defaultModel: string | undefined;
+  defaultVariant: string | undefined;
+};
+
+const EMPTY_IDENTITY: ProjectIdentity = { label: '', icon: null, color: null, iconBackground: null, defaultAgent: undefined, defaultModel: undefined, defaultVariant: undefined };
+
+const identityOf = (project: EditableProject): ProjectIdentity => ({
+  label: project.label ?? '',
+  icon: project.icon ?? null,
+  color: project.color ?? null,
+  iconBackground: project.iconBackground ?? null,
+  defaultAgent: project.defaultAgent,
+  defaultModel: project.defaultModel,
+  defaultVariant: project.defaultVariant,
+});
+
+const sameIdentity = (left: ProjectIdentity, right: ProjectIdentity): boolean => (
+  left.label === right.label
+  && left.icon === right.icon
+  && left.color === right.color
+  && left.iconBackground === right.iconBackground
+  && left.defaultAgent === right.defaultAgent
+  && left.defaultModel === right.defaultModel
+  && left.defaultVariant === right.defaultVariant
+);
 
 export const useProjectIdentityForm = (project: EditableProject | null) => {
   const { t } = useI18n();
@@ -45,6 +78,7 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
   const [icon, setIcon] = React.useState<string | null>(null);
   const [color, setColor] = React.useState<string | null>(null);
   const [iconBackground, setIconBackground] = React.useState<string | null>(null);
+  const [defaultAgent, setDefaultAgent] = React.useState<string | undefined>(undefined);
   const [defaultModel, setDefaultModel] = React.useState<string | undefined>(undefined);
   const [defaultVariant, setDefaultVariant] = React.useState<string | undefined>(undefined);
   const [isUploadingIcon, setIsUploadingIcon] = React.useState(false);
@@ -68,25 +102,47 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
 
   const projectId = project?.id ?? null;
 
+  const formIdentityRef = React.useRef<ProjectIdentity>(EMPTY_IDENTITY);
+  formIdentityRef.current = { label: name, icon, color, iconBackground, defaultAgent, defaultModel, defaultVariant };
+  const seededRef = React.useRef<{ projectId: string | null; identity: ProjectIdentity }>({ projectId: null, identity: EMPTY_IDENTITY });
+
   React.useEffect(() => {
     if (!project) {
+      seededRef.current = { projectId: null, identity: EMPTY_IDENTITY };
       setName('');
       setIcon(null);
       setColor(null);
       setIconBackground(null);
+      setDefaultAgent(undefined);
       setDefaultModel(undefined);
       setDefaultVariant(undefined);
       return;
     }
-    setName(project.label ?? '');
-    setIcon(project.icon ?? null);
-    setColor(project.color ?? null);
-    setIconBackground(project.iconBackground ?? null);
-    setDefaultModel(project.defaultModel);
-    setDefaultVariant(project.defaultVariant);
-    setPendingRemoveImageIcon(false);
-    clearPendingUploadIcon();
-    setPreviewImageFailed(false);
+    const incoming = identityOf(project);
+    const seeded = seededRef.current;
+    const switchedProject = seeded.projectId !== project.id;
+    if (!switchedProject) {
+      if (sameIdentity(formIdentityRef.current, incoming)) {
+        seededRef.current = { projectId: project.id, identity: incoming };
+        return;
+      }
+      if (!sameIdentity(formIdentityRef.current, seeded.identity)) {
+        return;
+      }
+    }
+    seededRef.current = { projectId: project.id, identity: incoming };
+    setName(incoming.label);
+    setIcon(incoming.icon);
+    setColor(incoming.color);
+    setIconBackground(incoming.iconBackground);
+    setDefaultAgent(incoming.defaultAgent);
+    setDefaultModel(incoming.defaultModel);
+    setDefaultVariant(incoming.defaultVariant);
+    if (switchedProject) {
+      setPendingRemoveImageIcon(false);
+      clearPendingUploadIcon();
+      setPreviewImageFailed(false);
+    }
   }, [project, clearPendingUploadIcon]);
 
   React.useEffect(() => {
@@ -95,7 +151,7 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
     };
   }, [clearPendingUploadIcon]);
 
-  const parsedDefaultModel = React.useMemo(() => {
+  const parsedDefaultModel = React.useMemo((): ParsedModelIdentifier => {
     const parsed = parseModelIdentifier(defaultModel);
     return parsed ?? { providerId: '', modelId: '' };
   }, [defaultModel]);
@@ -113,6 +169,7 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
     || icon !== (project?.icon ?? null)
     || color !== (project?.color ?? null)
     || iconBackground !== (project?.iconBackground ?? null)
+    || (defaultAgent ?? undefined) !== (project?.defaultAgent ?? undefined)
     || (defaultModel ?? undefined) !== (project?.defaultModel ?? undefined)
     || (defaultVariant ?? undefined) !== (project?.defaultVariant ?? undefined)
     || pendingRemoveImageIcon
@@ -121,8 +178,6 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
 
   const handleDefaultModelChange = React.useCallback((providerId: string, modelId: string) => {
     setDefaultModel(providerId && modelId ? `${providerId}/${modelId}` : undefined);
-    // Variants belong to a model. Carrying the old one over would pin a name
-    // the new model may not have.
     setDefaultVariant(undefined);
   }, []);
 
@@ -135,6 +190,20 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
       return;
     }
 
+    const mime = resolveUploadMime(file);
+    if (!mime) {
+      toast.error(t('settings.projects.page.toast.iconUnsupportedFormat'));
+      return;
+    }
+    if (!Number.isFinite(file.size) || file.size <= 0) {
+      toast.error(t('settings.projects.page.toast.iconEmpty'));
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error(t('settings.projects.page.toast.iconTooLarge'));
+      return;
+    }
+
     setPendingRemoveImageIcon(false);
     setPreviewImageFailed(false);
     setPendingUploadIconFile(file);
@@ -144,7 +213,7 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
       }
       return URL.createObjectURL(file);
     });
-  }, [isUploadingIcon, project]);
+  }, [isUploadingIcon, project, t]);
 
   const handleRemoveImageIcon = React.useCallback(() => {
     if (!project || !hasRemovableImageIcon || isRemovingCustomIcon) {
@@ -195,7 +264,7 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
     }
   }, [clearPendingUploadIcon, discoverProjectIcon, isDiscoveringIcon, project, t]);
 
-  const prepareSaveData = React.useCallback(async (options?: { silent?: boolean }): Promise<ProjectIdentitySaveData | null> => {
+  const prepareSaveData = React.useCallback(async (options?: { silent?: boolean; skipIconChanges?: boolean }): Promise<ProjectIdentitySaveData | null> => {
     const silent = options?.silent === true;
     if (!project) {
       return null;
@@ -206,7 +275,7 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
       return null;
     }
 
-    if (pendingUploadIconFile) {
+    if (pendingUploadIconFile && !options?.skipIconChanges) {
       setIsUploadingIcon(true);
       const uploadResult = await uploadProjectIcon(project.id, pendingUploadIconFile);
       setIsUploadingIcon(false);
@@ -223,7 +292,7 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
 
     const willRemoveImageIcon = pendingRemoveImageIcon && Boolean(project.iconImage);
 
-    if (willRemoveImageIcon) {
+    if (willRemoveImageIcon && !options?.skipIconChanges) {
       setIsRemovingCustomIcon(true);
       const removeResult = await removeProjectIcon(project.id);
       setIsRemovingCustomIcon(false);
@@ -243,12 +312,14 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
       icon,
       color,
       iconBackground: normalizeProjectIconBackground(willRemoveImageIcon ? null : iconBackground),
+      defaultAgent: defaultAgent ?? null,
       defaultModel: defaultModel ?? null,
       defaultVariant: defaultModel ? defaultVariant ?? null : null,
     };
   }, [
     clearPendingUploadIcon,
     color,
+    defaultAgent,
     defaultModel,
     defaultVariant,
     icon,
@@ -267,6 +338,7 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
   }, [projectId, currentIconImage?.updatedAt]);
 
   return {
+    projectId,
     name,
     setName,
     icon,
@@ -275,6 +347,8 @@ export const useProjectIdentityForm = (project: EditableProject | null) => {
     setColor,
     iconBackground,
     setIconBackground,
+    defaultAgent,
+    setDefaultAgent,
     defaultModel,
     defaultVariant,
     parsedDefaultModel,

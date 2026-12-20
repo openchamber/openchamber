@@ -34,8 +34,8 @@ describe('createGitIndexMutationQueue', () => {
       scheduleFlush: () => queue.flush(),
     });
 
-    queue.enqueue({ directory: '/repo', direction: 'stage', paths: new Set(['a.ts']) });
-    queue.enqueue({ directory: '/repo', direction: 'stage', paths: new Set(['b.ts', 'a.ts']) });
+    queue.enqueue({ directory: '/repo', direction: 'stage', paths: new Set(['a.ts']), readAt: 0 });
+    queue.enqueue({ directory: '/repo', direction: 'stage', paths: new Set(['b.ts', 'a.ts']), readAt: 0 });
     queue.flush();
     await waitMicrotask();
 
@@ -59,8 +59,8 @@ describe('createGitIndexMutationQueue', () => {
       scheduleFlush: () => queue.flush(),
     });
 
-    queue.enqueue({ directory: '/repo', direction: 'stage', paths: new Set(['a.ts']) });
-    queue.enqueue({ directory: '/repo', direction: 'unstage', paths: new Set(['a.ts']) });
+    queue.enqueue({ directory: '/repo', direction: 'stage', paths: new Set(['a.ts']), readAt: 0 });
+    queue.enqueue({ directory: '/repo', direction: 'unstage', paths: new Set(['a.ts']), readAt: 0 });
     queue.flush();
     queue.flush();
     await waitMicrotask();
@@ -103,8 +103,8 @@ describe('createGitIndexMutationQueue', () => {
       scheduleFlush: () => queue.flush(),
     });
 
-    queue.enqueue({ directory: '/repo', direction: 'stage', paths: new Set(['a.ts']) });
-    queue.enqueue({ directory: '/repo', direction: 'unstage', paths: new Set(['b.ts']) });
+    queue.enqueue({ directory: '/repo', direction: 'stage', paths: new Set(['a.ts']), readAt: 0 });
+    queue.enqueue({ directory: '/repo', direction: 'unstage', paths: new Set(['b.ts']), readAt: 0 });
     queue.flush();
     await waitMicrotask();
     await waitMicrotask();
@@ -132,6 +132,7 @@ describe('createGitIndexMutationQueue', () => {
       directory: '/repo',
       direction: 'stage',
       paths: new Set(['a.ts']),
+      readAt: 0,
       rollback: () => {
         rollbackCalled = true;
       },

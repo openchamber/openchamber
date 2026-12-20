@@ -1,0 +1,105 @@
+---
+title: Configurazione del repository
+description: Tieni azioni di progetto, comandi di preparazione dei worktree, starter e piani nel repository, così chiunque lo scarichi li riceve.
+---
+
+# Configurazione del repository
+
+Le azioni di progetto, i comandi di preparazione dei worktree e gli starter delle bozze vivono, per impostazione predefinita, nelle tue impostazioni di OpenChamber. Nessun altro li vede. Se vuoi che un collega che clona il repository riceva la stessa azione per il dev server e lo stesso `bun install` su ogni nuovo worktree, sposta questi elementi nel repository.
+
+OpenChamber li salva in `.openchamber/project.json`, nella radice del repository. Il file compare solo quando ci sposti il primo elemento e sparisce di nuovo quando ne sposti fuori l'ultimo. Fai il commit come per qualsiasi altro file.
+
+## Cosa va dove
+
+| Resta nelle tue impostazioni | Può andare nel repository |
+|---|---|
+| Note e attività | Azioni di progetto |
+| Attività pianificate | Comandi di preparazione dei worktree |
+| Quali azioni del repository hai nascosto | Starter delle bozze (comandi e skill fissati) |
+| La tua risposta sulla fiducia nei comandi del repository | Piani |
+
+Le attività pianificate sono tue e non finiscono mai nel repository. Anche note e attività restano nelle tue impostazioni, a meno che tu non attivi **Mantieni note e attività nel repository** per il progetto (vedi [Note, attività e piani del progetto](/it/notes-todos-plans/)).
+
+## Spostare un elemento
+
+Apri **Impostazioni → Progetti** e scegli il progetto. Ogni azione e ogni comando di preparazione ha un pulsante **Sposta nel repository**, e ogni elemento che arriva dal repository ha **Sposta nelle mie impostazioni**. Gli starter nella schermata della nuova sessione mostrano la stessa coppia al passaggio del mouse. I piani ce l'hanno su ogni riga della scheda Piani.
+
+Uno spostamento è solo questo: l'elemento lascia un posto e arriva nell'altro, senza duplicati.
+
+Gli elementi che arrivano dal repository mostrano il badge **Nel repository**. Puoi anche nascondere le azioni del repository dal tuo menu con **Nascondi per me**. Cambia solo il tuo menu, non il file.
+
+## Il file
+
+```json
+{
+  "version": 1,
+  "setupWorktree": [
+    "bun install"
+  ],
+  "setupWorktreeWait": true,
+  "teardownWorktree": [
+    "docker compose down"
+  ],
+  "projectActions": [
+    {
+      "id": "dev",
+      "name": "Dev server",
+      "command": "bun run dev",
+      "icon": "rocket",
+      "autoOpenUrl": true,
+      "platforms": ["macos", "linux"]
+    },
+    {
+      "id": "test",
+      "name": "Tests",
+      "command": "bun test"
+    }
+  ],
+  "draftStarters": [
+    { "type": "skill", "name": "triage-prs" }
+  ],
+  "plansDir": "docs/plans"
+}
+```
+
+Solo `version` è obbligatoria. Tutte le altre chiavi sono facoltative, e OpenChamber scrive solo quelle che contengono qualcosa.
+
+`setupWorktree` è l'elenco dei comandi shell che OpenChamber esegue, in ordine, dentro un nuovo worktree subito dopo averlo creato. Usa `$ROOT_PROJECT_PATH` per il percorso del checkout principale. Con `setupWorktreeWait: true` OpenChamber aspetta questi comandi prima di avviare una sessione nel worktree.
+
+`teardownWorktree` è l'elenco dei comandi shell che OpenChamber esegue, in ordine, dentro un worktree subito prima di eliminarlo o archiviarlo, per esempio `docker compose down` per uno stack avviato dal worktree. Se uno fallisce, il worktree resta e OpenChamber mostra l'errore del comando. I comandi di smontaggio del repository vengono eseguiti per primi, poi i tuoi, anche quando usi solo i tuoi comandi di preparazione. Passano per la stessa domanda di fiducia dei comandi di preparazione.
+
+`projectActions` è l'elenco delle azioni del progetto, quelle che esegui da Work Status, dalla finestra delle azioni di progetto e dalla palette dei comandi. `id`, `name` e `command` sono obbligatori. `icon` è facoltativa e, se manca, viene usata un'icona play; i nomi che OpenChamber conosce sono `play`, `build`, `lint`, `terminal`, `tools`, `bug`, `flask`, `rocket`, `code`, `server`, `branch`, `search`, `settings`, `brain`, `stack`, `robot`, `command` e `file`. `autoOpenUrl: true` apre l'indirizzo che il comando stampa, vedi [Anteprima e server di sviluppo](/it/preview/). `platforms` limita l'azione a `macos`, `linux` o `windows`. `runIn: "parent"` esegue l'azione nel checkout principale invece che nel worktree corrente.
+
+`draftStarters` fissa comandi e skill nella schermata della nuova sessione. Ogni voce è `{ "type": "command" | "skill", "name": "..." }`, e il comando o la skill deve esistere nella configurazione OpenCode del repository.
+
+`plansDir` è dove vivono i piani del repository. Omettila per usare `.openchamber/plans`. Vedi più sotto.
+
+Puoi scrivere questo file a mano. Una chiave con la forma sbagliata rende non valido l'intero file, e la pagina Progetti ti dice perché invece di ignorarlo in silenzio.
+
+## Come si combinano elementi del repository e personali
+
+I comandi di preparazione del repository vengono eseguiti per primi, poi i tuoi. Spunta **Usa solo i miei comandi di configurazione, ignora quelli del repository** nella sezione Worktree per saltare del tutto i comandi del repository.
+
+Le azioni vengono unite per `id`. Un'azione nelle tue impostazioni con lo stesso id di un'azione del repository la sostituisce. Gli starter vengono uniti per nome.
+
+Il flag di attesa viene dalle tue impostazioni se l'hai impostato, altrimenti dal repository.
+
+## Fiducia
+
+I comandi di preparazione e le azioni del repository girano sulla tua macchina, e un `git pull` può cambiarli. Per questo, la prima volta che uno di essi sta per essere eseguito, OpenChamber mostra i comandi esatti e ti chiede conferma. **Autorizza ed esegui** ricorda la tua risposta su questa istanza. **Non ora** esegue solo i tuoi comandi.
+
+La risposta è legata ai comandi stessi. Quando un pull cambia un comando del repository, la domanda torna per il nuovo testo. Puoi dimenticare la risposta con **Revoca** nella sezione Worktree delle impostazioni del progetto.
+
+Spostare un tuo comando nel repository vale come fidarsi di esso, dato che l'hai appena visto.
+
+## Piani nel repository
+
+Anche i piani della scheda Piani possono vivere nel repository, come file Markdown. La cartella predefinita è `.openchamber/plans`. Imposta **Cartella dei piani** nelle impostazioni del progetto per usare un'altra cartella dentro il repository, per esempio `docs/plans` se il tuo team tiene già lì i piani. Una cartella personalizzata sostituisce completamente quella predefinita: OpenChamber legge e scrive solo in quella cartella, quindi quando la cambi sposta tu i file esistenti.
+
+Ogni file `.md` in quella cartella compare nella scheda Piani, compresi i file scritti da altri strumenti. Modificarne uno in OpenChamber salva il file così come l'hai scritto. Un piano che sposti nel repository mantiene la sua identità, quindi le sessioni che lo avevano allegato lo trovano ancora.
+
+## Correlati
+
+- [Azioni del progetto](/it/project-actions/)
+- [Sessioni nei worktree](/it/worktrees/)
+- [Note, attività e piani del progetto](/it/notes-todos-plans/)

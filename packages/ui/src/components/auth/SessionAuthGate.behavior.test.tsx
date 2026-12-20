@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
+import type { AuthSessionState } from '@/lib/runtime-auth-expiry';
 
 type ComponentFn<P extends Record<string, unknown> = Record<string, unknown>> = (props: P) => unknown;
 
@@ -33,11 +34,19 @@ const resetHarness = () => {
   pendingEffects = [];
   runtimeApiBaseUrl = '';
   runtimeKey = 'local';
+  runtimeBearerToken = '';
   runtimeEndpointChangedListener = null;
   desktopInvoke = async () => null;
   desktopHostsGetCalls = 0;
   desktopHostsSetCalls = 0;
   runtimeSwitchCalls = 0;
+  sessionStatusOk = false;
+  homeReady = true;
+  ensureHomeCalls = 0;
+  homeResolutionHangs = false;
+  finishHomeResolution = () => undefined;
+  authSessionState = 'ok';
+  markAuthenticatedCalls = 0;
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
@@ -51,8 +60,14 @@ const resetHarness = () => {
         return 0;
       },
       clearTimeout: () => undefined,
+      addEventListener: () => undefined,
     },
   });
+};
+
+/** Timers the gate starts never fire, as when the test outruns them. */
+const holdTimers = () => {
+  Object.assign(window, { setTimeout: () => 0 });
 };
 
 const shallowEqualDeps = (left?: unknown[], right?: unknown[]): boolean => {
@@ -180,8 +195,14 @@ const reactJsxRuntime = {
 
 let desktopShell = false;
 let runtimeFetchRejects = true;
+let sessionStatusOk = false;
+let homeReady = true;
+let ensureHomeCalls = 0;
+let homeResolutionHangs = false;
+let finishHomeResolution: () => void = () => undefined;
 let runtimeApiBaseUrl = '';
 let runtimeKey = 'local';
+let runtimeBearerToken = '';
 let runtimeEndpointChangedListener: (() => void) | null = null;
 let desktopInvoke: () => Promise<unknown> = async () => null;
 let desktopHostsGetCalls = 0;
@@ -229,7 +250,7 @@ mock.module('@/components/icon/Icon', () => ({
   Icon: () => null,
 }));
 
-mock.module('@/components/desktop/DesktopHostSwitcher', () => ({
+mock.module('@/components/desktop/DesktopHostSwitcherInline', () => ({
   DesktopHostSwitcherInline: () => 'host-switcher',
 }));
 
@@ -239,6 +260,7 @@ mock.module('@/lib/i18n', () => ({
 
 mock.module('@/lib/desktop', () => ({
   invokeDesktop: () => desktopInvoke(),
+  isDesktopLocalOriginActive: () => desktopShell && runtimeKey === 'local',
   isDesktopShell: mock(() => desktopShell),
   isVSCodeRuntime: mock(() => false),
 }));
@@ -258,15 +280,32 @@ mock.module('@/lib/runtime-fetch', () => ({
       throw new Error('offline');
     }
 
-    return new Response(JSON.stringify({ authenticated: false }), {
-      status: 401,
+    return new Response(JSON.stringify({ authenticated: sessionStatusOk }), {
+      status: sessionStatusOk ? 200 : 401,
       headers: { 'content-type': 'application/json' },
     });
   }),
 }));
 
+mock.module('@/stores/useDirectoryStore', () => ({
+  ensureHomeDirectoryResolved: () => {
+    ensureHomeCalls += 1;
+    if (homeReady && !homeResolutionHangs) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      finishHomeResolution = () => {
+        homeReady = true;
+        resolve();
+      };
+    });
+  },
+  useDirectoryStore: { getState: () => ({ isHomeReady: homeReady }) },
+}));
+
 mock.module('@/lib/runtime-auth', () => ({
+  getRuntimeBearerTokenSync: () => runtimeBearerToken,
   getRuntimeExtraHeadersSync: mock(() => ({})),
+  isRuntimeRelayPending: () => false,
+  readInjectedRuntimeApiBaseUrl: () => '',
 }));
 
 mock.module('@/lib/runtime-switch', () => ({
@@ -303,9 +342,16 @@ mock.module('@/lib/passkeys', () => ({
   registerCurrentDevicePasskey: mock(() => Promise.resolve(null)),
 }));
 
+let authSessionState: AuthSessionState = 'ok';
+let markAuthenticatedCalls = 0;
 const authSessionStore = {
-  state: 'ok' as const,
-  markAuthenticated: mock(() => undefined),
+  get state() {
+    return authSessionState;
+  },
+  markAuthenticated: () => {
+    markAuthenticatedCalls += 1;
+    authSessionState = 'ok';
+  },
 };
 
 mock.module('@/lib/runtime-auth-expiry', () => ({
@@ -379,7 +425,7 @@ describe('SessionAuthGate status-check failure behavior', () => {
     expect(text).not.toContain('sessionAuth.locked.unlockTitle');
   });
 
-  test('keeps desktop-shell status-check rejection on the locked password prompt', async () => {
+  test('keeps desktop-shell status-check rejection on the error screen, never a guessed password prompt', async () => {
     resetHarness();
     desktopShell = true;
     runtimeFetchRejects = true;
@@ -387,8 +433,84 @@ describe('SessionAuthGate status-check failure behavior', () => {
     const tree = await renderGate();
     const text = collectText(tree);
 
-    expect(text).toContain('sessionAuth.locked.unlockTitle');
+    expect(text).toContain('sessionAuth.error.networkTitle');
+    expect(text).not.toContain('sessionAuth.locked.unlockTitle');
+    // A network failure says nothing about the server, so the desktop error
+    // screen keeps its real escape hatches: retry and the host switcher.
+    expect(text).toContain('host-switcher');
+  });
+
+  test('keeps a trusted local desktop window mounted when the status check fails', async () => {
+    resetHarness();
+    desktopShell = true;
+    runtimeBearerToken = 'test-local-token';
+    runtimeFetchRejects = true;
+
+    const text = collectText(await renderGate());
+    expect(text).toContain('child');
     expect(text).not.toContain('sessionAuth.error.networkTitle');
+  });
+
+  test('a login that finds the session alive releases the expired state', async () => {
+    // The user logged in from another tab, then pressed "Log in" on this tab's banner.
+    resetHarness();
+    desktopShell = false;
+    runtimeFetchRejects = false;
+    sessionStatusOk = true;
+
+    expect(collectText(await renderGate())).toContain('child');
+    expect(markAuthenticatedCalls).toBe(0);
+
+    authSessionState = 'reauthenticating';
+    expect(collectText(await renderGate())).toContain('child');
+
+    expect(markAuthenticatedCalls).toBe(1);
+    expect(authSessionState).toBe('ok');
+  });
+
+  test('keeps the app unmounted until the home directory is known after login', async () => {
+    // First visit to a password-protected server: the page-load attempt could
+    // not read the home directory, so it is still unknown at login.
+    resetHarness();
+    desktopShell = false;
+    runtimeFetchRejects = false;
+    sessionStatusOk = true;
+    homeReady = false;
+    holdTimers();
+
+    expect(collectText(await renderGate())).not.toContain('child');
+    expect(ensureHomeCalls).toBe(1);
+
+    finishHomeResolution();
+    await flushEffects();
+    expect(collectText(await renderGate())).toContain('child');
+    expect(ensureHomeCalls).toBe(1);
+  });
+
+  test('a home resolution that never settles holds the app back only until the wait runs out', async () => {
+    resetHarness();
+    desktopShell = false;
+    runtimeFetchRejects = false;
+    sessionStatusOk = true;
+    homeReady = false;
+    homeResolutionHangs = true;
+
+    await renderGate();
+    // The harness fires timers at once, so the wait has already run out.
+    await flushEffects();
+    expect(collectText(renderComponent(SessionAuthGate, { children: 'child' }))).toContain('child');
+    expect(ensureHomeCalls).toBe(1);
+  });
+
+  test('shows the app at once when the home directory is already known', async () => {
+    resetHarness();
+    desktopShell = false;
+    runtimeFetchRejects = false;
+    sessionStatusOk = true;
+    // Even a resolution that never settles must not hold back a known home.
+    homeResolutionHangs = true;
+
+    expect(collectText(await renderGate())).toContain('child');
   });
 
   test('discards a password completion after switching to another host', async () => {
@@ -405,12 +527,12 @@ describe('SessionAuthGate status-check failure behavior', () => {
     const lockedTree = await renderGate();
     const input = findElement(lockedTree, 'input');
     expect(input).not.toBeNull();
-    (input?.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: 'password-a' } });
+    (input?.props.onChange as ((event: { target: { value: string } }) => void) | undefined)?.({ target: { value: 'password-a' } });
 
     const passwordTree = await renderGate();
     const form = findElement(passwordTree, 'form');
     expect(form).not.toBeNull();
-    const pending = (form?.props.onSubmit as (event: { preventDefault: () => void }) => Promise<void>)({ preventDefault: () => undefined });
+    const pending = (form?.props.onSubmit as ((event: { preventDefault: () => void }) => Promise<void>) | undefined)?.({ preventDefault: () => undefined });
     await Promise.resolve();
 
     runtimeApiBaseUrl = 'https://host-b.example';

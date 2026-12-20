@@ -2,92 +2,145 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
+import { opensDiff, useOpenCommentSource } from '@/components/comments/useOpenCommentSource';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useI18n } from '@/lib/i18n';
+import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
+import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
 import type { ContextPartPayload } from '@/lib/messages/contextParts';
 import { cn } from '@/lib/utils';
+import { withAttachmentChips } from './attachmentCitationChips';
+import { legacyChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
+import { useChatQuoteHighlightApi } from '../../hooks/chatQuoteHighlightStore';
+import { fileWithDiffCommentOrigin } from '@/lib/diffCommentOrigin';
+import { isWholeFileComment } from '@/components/comments/wholeFileComment';
+import { ReceivedPageCard } from '../../sharePages/received/ReceivedPageCard';
+import { readBrowserAnnotationPrompt } from '@/lib/browser/annotationPrompt';
+import { chatQuoteExcerpt, quoteDisplayText } from '@/lib/messages/quoteDisplayText';
+import { ChatQuoteBody } from '../../ChatQuoteBody';
 
-/**
- * A context item attached to a user message: an inline code comment, a
- * terminal selection, a browser annotation, or GitHub PR context.
- *
- * The quoted material renders as a messenger-style reply: a source caption and
- * the quote behind a plain left bar, in muted text, clamped to a few lines
- * (click toggles the full quote). The user's comment follows below as regular
- * message text, so the pair reads as "a reply to this quote" instead of a
- * boxed widget inside the bubble.
- */
+
+const QUOTE_BAR_CLASS = 'border-s-3 border-primary/45 ps-3';
 
 const ContextCard: React.FC<{
     icon: IconName;
     summary: string;
-    /** Full untruncated context, shown on hover. */
     title?: string;
     body: string;
+    bodyContent?: React.ReactNode;
+    bodyDir?: 'ltr' | 'rtl' | 'auto';
     text: string;
-    /** Render the quote in the code font (code, terminal output, CI logs). */
     mono?: boolean;
-    /**
-     * Message-level collapse: with collapsible messages on, the whole user
-     * message (text parts and cards alike) shares one expanded state, so a
-     * collapsed card is a two-line preview and a click asks the message to
-     * expand instead of toggling anything of its own.
-     */
+    captionless?: boolean;
     collapsed?: boolean;
     onExpand?: () => void;
-}> = ({ icon, summary, title, body, text, mono, collapsed, onExpand }) => {
+    reveal?: { label: string; onReveal: () => void };
+    openSource?: { label: string; onOpen: () => void };
+    attachmentFilenames: readonly string[];
+}> = ({ icon, summary, title, body, bodyContent, bodyDir, text, mono, captionless, collapsed, onExpand, reveal, openSource, attachmentFilenames }) => {
     const [expanded, setExpanded] = React.useState(false);
     const hasBody = body.trim().length > 0;
     const hasText = text.trim().length > 0;
+    const showCaption = !captionless || !hasBody;
+    const caption = (
+        <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <Icon name={icon} className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{summary}</span>
+            {openSource && !collapsed ? (
+                <button
+                    type="button"
+                    className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+                    aria-label={openSource.label}
+                    title={openSource.label}
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        openSource.onOpen();
+                    }}
+                    onKeyDown={(event) => event.stopPropagation()}
+                >
+                    <Icon name="external-link" className="size-3.5" />
+                </button>
+            ) : null}
+        </div>
+    );
+    const comment = hasText ? (
+        <div
+            className={cn(
+                'mt-1.5 break-words font-sans text-sm text-[var(--surface-foreground)]',
+                collapsed ? 'truncate' : 'whitespace-pre-wrap'
+            )}
+        >
+            {withAttachmentChips(text.trim(), attachmentFilenames, 'comment')}
+        </div>
+    ) : null;
 
     if (collapsed) {
-        // One line per attachment: the source caption, and the user's comment
-        // after it when there is one ("Quoted from an earlier message: thanks,
-        // that settles it"). Attachments without a comment (terminal output
-        // and the like) collapse to the caption alone.
-        const comment = text.trim();
+        const handleKeyDown = (event: React.KeyboardEvent): void => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            onExpand?.();
+        };
         return (
             <div
-                className="my-1 flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 border-l-2 border-[var(--interactive-border)] pl-3 text-xs text-[var(--surface-mutedForeground)]"
+                className="my-3 min-w-0 max-w-full cursor-pointer"
+                role="button"
+                tabIndex={0}
                 onClick={onExpand}
+                onKeyDown={handleKeyDown}
                 title={title}
             >
-                <Icon name={icon} className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">
-                    {comment.length > 0 ? `${summary}: ` : summary}
-                    {comment.length > 0 ? (
-                        <span className="text-sm text-[var(--surface-foreground)]">{comment}</span>
-                    ) : null}
-                </span>
+                <div className={QUOTE_BAR_CLASS}>
+                    {showCaption ? caption : (
+                        <div className="truncate text-sm text-muted-foreground">
+                            <span className="sr-only">{summary}: </span>
+                            {body.trim().split('\n')[0]}
+                        </div>
+                    )}
+                </div>
+                {comment}
             </div>
         );
     }
 
+    const activateQuote = reveal ? reveal.onReveal : () => setExpanded((value) => !value);
+    const handleQuoteKeyDown = (event: React.KeyboardEvent): void => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        activateQuote();
+    };
+
     return (
-        <div className="my-1.5 min-w-0 max-w-full">
+        <div className="my-3 min-w-0 max-w-full">
             <div
-                className={cn('min-w-0 border-l-2 border-[var(--interactive-border)] pl-3', hasBody && 'cursor-pointer')}
-                onClick={hasBody ? () => setExpanded((value) => !value) : undefined}
-                title={title}
+                className={cn(
+                    'min-w-0',
+                    QUOTE_BAR_CLASS,
+                    hasBody && 'cursor-pointer',
+                    reveal && hasBody && 'text-muted-foreground transition-colors hover:text-foreground',
+                )}
+                role={hasBody ? 'button' : undefined}
+                tabIndex={hasBody ? 0 : undefined}
+                onClick={hasBody ? activateQuote : undefined}
+                onKeyDown={hasBody ? handleQuoteKeyDown : undefined}
+                title={reveal?.label ?? title}
             >
-                <div className="flex items-center gap-1.5 text-xs text-[var(--surface-mutedForeground)]">
-                    <Icon name={icon} className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{summary}</span>
-                </div>
+                {showCaption ? caption : <span className="sr-only">{summary}</span>}
                 {hasBody ? (
                     <div
+                        dir={bodyDir}
                         className={cn(
-                            'mt-1 whitespace-pre-wrap break-words text-[var(--surface-mutedForeground)]',
+                            'whitespace-pre-wrap break-words',
+                            !reveal && 'text-muted-foreground',
                             mono ? 'font-mono text-xs leading-5' : 'text-sm',
+                            showCaption && 'mt-1',
                             !expanded && 'line-clamp-4'
                         )}
                     >
-                        {body}
+                        {bodyContent ?? body}
                     </div>
                 ) : null}
             </div>
-            {hasText ? (
-                <div className="mt-1.5 whitespace-pre-wrap break-words font-sans text-sm text-[var(--surface-foreground)]">{text}</div>
-            ) : null}
+            {comment}
         </div>
     );
 };
@@ -99,23 +152,37 @@ const basename = (path: string): string => {
 
 const UserContextPart: React.FC<{
     payload: ContextPartPayload;
-    /** Message-level collapse state, shared with the text parts. */
     collapsed?: boolean;
     onExpand?: () => void;
-}> = ({ payload, collapsed, onExpand }) => {
+    attachmentFilenames: readonly string[];
+}> = ({ payload, collapsed, onExpand, attachmentFilenames }) => {
     const { t } = useI18n();
-    const shared = { collapsed, onExpand };
+    const quoteHighlights = useChatQuoteHighlightApi();
+    const openCommentSource = useOpenCommentSource(useEffectiveDirectory() ?? null);
+    const changeRequestTerm = useChangeRequestTerm(payload.kind === 'pr-comment' || payload.kind === 'pr-check' ? payload.provider : null);
+    const shared = { collapsed, onExpand, attachmentFilenames };
 
     switch (payload.kind) {
         case 'code-comment': {
-            const file = basename(payload.fileLabel);
-            const summary = payload.startLine === payload.endLine
+            const file = fileWithDiffCommentOrigin(basename(payload.fileLabel), payload.origin);
+            const fullFile = fileWithDiffCommentOrigin(payload.fileLabel, payload.origin);
+            const wholeFile = isWholeFileComment(payload);
+            const summary = wholeFile
+                ? t('chat.message.context.codeCommentFile', { file })
+                : payload.startLine === payload.endLine
                 ? t('chat.message.context.codeCommentLine', { file, line: payload.startLine })
                 : t('chat.message.context.codeComment', { file, start: payload.startLine, end: payload.endLine });
-            const fullTitle = payload.startLine === payload.endLine
-                ? t('chat.message.context.codeCommentLine', { file: payload.fileLabel, line: payload.startLine })
-                : t('chat.message.context.codeComment', { file: payload.fileLabel, start: payload.startLine, end: payload.endLine });
-            return <ContextCard icon="chat-1" summary={summary} title={fullTitle} body={payload.code} text={payload.text} mono {...shared} />;
+            const fullTitle = wholeFile
+                ? t('chat.message.context.codeCommentFile', { file: fullFile })
+                : payload.startLine === payload.endLine
+                ? t('chat.message.context.codeCommentLine', { file: fullFile, line: payload.startLine })
+                : t('chat.message.context.codeComment', { file: fullFile, start: payload.startLine, end: payload.endLine });
+            return <ContextCard icon="chat-1" summary={summary} title={fullTitle} body={payload.code} text={payload.text} mono openSource={openCommentSource.canOpen(payload)
+                ? {
+                    label: t(opensDiff(payload.origin) ? 'chat.toolPart.openFileDiff' : 'chat.toolPart.openFile'),
+                    onOpen: () => openCommentSource.open(payload),
+                }
+                : undefined} {...shared} />;
         }
         case 'terminal':
             return (
@@ -132,22 +199,24 @@ const UserContextPart: React.FC<{
                     {...shared}
                 />
             );
-        case 'browser-annotation':
+        case 'browser-annotation': {
+            const annotation = readBrowserAnnotationPrompt(payload.prompt);
             return (
                 <ContextCard
                     icon="global"
                     summary={t('chat.message.context.browserAnnotation', { page: payload.pageUrl })}
                     title={payload.pageUrl}
-                    body={payload.prompt}
-                    text={payload.text}
+                    body={annotation.texts.join('\n') || annotation.page || ''}
+                    text={payload.text || annotation.comment || ''}
                     {...shared}
                 />
             );
+        }
         case 'pr-comment':
             return (
                 <ContextCard
                     icon="git-pull-request"
-                    summary={t('chat.message.context.prComment', { label: payload.label })}
+                    summary={t(changeRequestCopy('chat.message.context.prComment', changeRequestTerm), { label: payload.label })}
                     body={payload.body}
                     text={payload.text}
                     {...shared}
@@ -157,7 +226,7 @@ const UserContextPart: React.FC<{
             return (
                 <ContextCard
                     icon="close-circle"
-                    summary={t('chat.message.context.prCheck', { label: payload.label })}
+                    summary={t(changeRequestCopy('chat.message.context.prCheck', changeRequestTerm), { label: payload.label })}
                     body={payload.output}
                     text={payload.text}
                     mono
@@ -171,22 +240,47 @@ const UserContextPart: React.FC<{
                     ? t('chat.message.context.codeCommentLine', { file, line: payload.startLine })
                     : t('chat.message.context.codeComment', { file, start: payload.startLine, end: payload.endLine }))
                 : t('chat.message.context.fileQuote', { file });
-            return <ContextCard icon="chat-1" summary={summary} title={payload.fileLabel} body={payload.quote} text={payload.text} {...shared} />;
+            return <ContextCard icon="chat-1" summary={summary} title={payload.fileLabel} body={payload.quote} text={payload.text} openSource={openCommentSource.canOpen({ source: 'file-quote' })
+                ? {
+                    label: t('chat.toolPart.openFile'),
+                    onOpen: () => openCommentSource.open({ fileLabel: payload.fileLabel, startLine: payload.startLine ?? 0 }),
+                }
+                : undefined} {...shared} />;
         }
-        case 'chat-quote':
+        case 'chat-quote': {
+            const sourceMessageId = payload.messageId;
+            const excerpt = chatQuoteExcerpt(payload.quote, payload.anchor);
             return (
                 <ContextCard
                     icon="chat-1"
                     summary={t('chat.message.context.chatQuote')}
-                    body={payload.quote}
+                    body={quoteDisplayText(payload.quote)}
+                    bodyContent={<ChatQuoteBody excerpt={excerpt} />}
+                    bodyDir={excerpt.dir ?? 'auto'}
                     text={payload.text}
+                    captionless
+                    reveal={quoteHighlights && sourceMessageId
+                        ? {
+                            label: t('chat.message.context.showQuoteSource'),
+                            onReveal: () => quoteHighlights.reveal(sourceMessageId, payload.anchor ?? legacyChatQuoteAnchor(payload.quote)),
+                        }
+                        : undefined}
                     {...shared}
                 />
             );
-        case 'github-issue':
-        case 'github-pr':
-            // Rendered as link attachments by normalizeUserDisplayParts.
+        }
+        case 'repository-issue':
+        case 'repository-discussion':
+        case 'change-request':
+        case 'tracker-item':
+        case 'guest-issue':
+        case 'guest-pr':
+        case 'session':
+        case 'session-message':
+        case 'lead-return':
             return null;
+        case 'shared-page':
+            return <ReceivedPageCard payload={payload} />;
     }
 };
 

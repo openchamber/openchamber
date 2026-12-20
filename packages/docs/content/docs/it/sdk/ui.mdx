@@ -1,0 +1,159 @@
+---
+title: Kit UI
+description: Pulsanti, campi, menu a discesa, schede, elenchi e altri elementi di base di @openchamber/sdk/ui che danno a un'estensione lo stesso aspetto del resto di OpenChamber.
+---
+
+# Kit UI
+
+`@openchamber/sdk/ui` è un insieme di controlli già pronti che usano i colori, i font e le spaziature dell'app, così la tua estensione ha lo stesso aspetto del resto di OpenChamber senza copiarne gli stili. Ogni controllo è una funzione: le passi un elemento che possiedi e le sue impostazioni, il controllo si disegna lì e restituisce `{ update, dispose }`. Tu componi i controlli in una schermata e gestisci i dati. Il kit non chiama mai il tuo provider né OpenChamber; `host.request`, `host.attach` e il resto continui a chiamarli tu. Per tutto ciò che manca al kit puoi scrivere HTML e CSS tuoi, ma parti sempre dal kit: i suoi controlli seguono automaticamente il tema, le spaziature e le abitudini di tastiera dell'utente, così un pannello costruito con essi sembra parte di OpenChamber e non un sito web al suo interno.
+
+## Chiama prima `applyHostReady`
+
+I controlli leggono i colori da variabili CSS che `applyHostReady` scrive nella pagina. Imposta anche il font e il colore del testo dell'app sulla radice della pagina, così anche l'HTML semplice che aggiungi tu ha l'aspetto giusto. Chiamalo dentro `host.onReady` prima del primo mount, e i colori seguono il tema dell'app quando l'utente lo cambia.
+
+```ts
+import { applyHostReady } from "@openchamber/sdk/ui";
+
+let mounted = false;
+host.onReady((ctx) => {
+  applyHostReady(ctx, document.documentElement);
+  if (mounted) return;
+  mounted = true;
+  // Mount controls and register listeners once here.
+});
+```
+
+Il kit usa colori del testo calcolati dall'host per pulsanti colorati, badge, titoli dei banner, messaggi di validazione e link. Non devi calcolare il contrasto da solo.
+
+Per il CSS personalizzato, `applyHostReady` fornisce `--primary-text`, `--success-text`, `--warning-text`, `--error-text` e `--info-text`, più gli alias corrispondenti `--oc-*-text`. Usali per il testo su sfondi neutri o leggermente colorati. Usa i colori di base per i riempimenti e `--oc-primary-fg` per il testo su un riempimento pieno `--oc-primary`. Applica ogni snapshot di `onReady` per mantenere i colori aggiornati.
+
+`onReady` può essere eseguito molte volte mentre il pannello è aperto, anche quando cambia il contesto della sessione. Applica il tema a ogni chiamata, ma monta i controlli e registra i listener una sola volta. Tieni i valori in bozza fuori dalle funzioni di rendering. Quando cambi scheda, nascondi i pannelli esistenti o ripristinane i valori dal tuo stato invece di svuotarli.
+
+## Cosa cambia quando OpenChamber si aggiorna
+
+Colori, bordi, raggi degli angoli e gli stati hover, selezionato e focus dei controlli del kit vengono dalla versione di OpenChamber che esegue la tua estensione, quindi seguono l'app dopo un aggiornamento senza ricompilare. Dimensioni e spaziature restano quelle con cui è stato compilato il tuo bundle, così il layout non si sposta; cambiano quando ricompili con un SDK più recente. OpenChamber aggiunge i suoi stili dopo il tuo documento, quindi per ridefinire lo stile di un controllo del kit usa un selettore più specifico di quello del kit, come `#root .oc-sdk-btn`.
+
+## Mantenere sincronizzati selezione e input
+
+`mountTabs`, `mountSelect`, `mountCheckbox` e `mountSwitch` segnalano le modifiche tramite `onChange`; non applicano da soli il nuovo `activeId`, `value` o `checked`. Salva il nuovo valore e ripassalo con `update`. I campi di testo e di ricerca mostrano subito il testo digitato, ma le loro props hanno comunque bisogno di `update({ value })`, altrimenti un aggiornamento successivo può ripristinare un valore vecchio. L'`onClick` di un pulsante non ne cambia la variante; per scegliere tra più modalità, preferisci `mountTabs`.
+
+Monta questi controlli una sola volta nel `root` esistente del pannello:
+
+```ts
+import { mountSelect, mountTabs } from "@openchamber/sdk/ui";
+
+let activeId = "convert";
+const tabs = mountTabs(root, {
+  items: [{ id: "convert", label: "Convert" }, { id: "format", label: "Format" }],
+  activeId,
+  onChange: (next) => {
+    activeId = next;
+    tabs.update({ activeId });
+    // Show the matching panel without discarding its draft values.
+  },
+});
+
+let format = "json";
+const select = mountSelect(root, {
+  options: [{ id: "json", label: "JSON" }, { id: "yaml", label: "YAML" }],
+  value: format,
+  onChange: (next) => {
+    format = next;
+    select.update({ value: format });
+  },
+});
+```
+
+Per un pulsante che scambia i formati, scambia entrambi i valori nel tuo stato e chiama `update({ value })` su entrambi gli handle dei select esistenti. Non montare controlli sostitutivi per cambiarne i valori. Chiama `dispose()` quando rimuovi un controllo.
+
+## Cosa puoi montare
+
+| Funzione | Cosa disegna |
+| --- | --- |
+| `mountButton` | Un pulsante. `variant` è `default`, `secondary`, `outline`, `ghost` o `destructive`; `size` è `default`, `sm` o `xs`. `loading` mostra uno spinner e blocca i clic. |
+| `mountTextField` | Un input con etichetta, o una textarea con `multiline`. Testo `helper` o `error` facoltativo, mascheramento `password` e `mono` per token e id. |
+| `mountSearchField` | Una casella di ricerca con lente d'ingrandimento e pulsante per svuotarla. Esc la svuota. |
+| `mountSelect` | Un menu a discesa. `searchable` aggiunge una casella di filtro in cima all'elenco. Le frecce spostano la selezione, Invio sceglie, Esc chiude. |
+| `mountCheckbox`, `mountSwitch` | Una casella di controllo o un interruttore con etichetta e una `description` facoltativa. |
+| `mountTabs` | Schede a pillola, ciascuna con un contatore facoltativo. Le frecce sinistra e destra spostano tra le schede. |
+| `mountBadge` | Una piccola pillola. `tone` è `neutral`, `primary`, `success`, `warning`, `error` o `info`. |
+| `mountList` | Un elenco comodo da tastiera. Ogni riga può avere una chiave iniziale, un titolo, un sottotitolo, un testo meta allineato a destra e un badge. |
+| `mountEmpty` | Uno stato vuoto centrato con titolo, una riga di testo e un pulsante facoltativo. |
+| `mountSpinner` | Un anello di caricamento con un'etichetta facoltativa. |
+| `mountBanner` | Un avviso colorato con titolo, testo e un'azione facoltativa. |
+| `mountSeparator` | Una linea sottile, facoltativamente con un'etichetta al centro. |
+| `mountProgress` | Una barra di avanzamento da 0 a 100. |
+| `mountMenu` | Un pulsante che apre un elenco di azioni. Le voci possono essere distruttive, disattivate o separatori. |
+| `mountText` | Testo dal tuo provider. Le immagini in stile Markdown e i link `http(s)` diventano immagini e link veri; tutto il resto resta testo semplice, quindi i contenuti non attendibili si possono mostrare in sicurezza. |
+
+Accanto ai controlli ci sono tre semplici funzioni di supporto. `filterSelectOptions(options, query)` è la corrispondenza usata da `mountSelect`. `splitTextMedia(text)` è ciò che `mountText` fa prima di disegnare. `moveListSelection` è il passo da tastiera condiviso da elenco, select e menu, nel caso tu voglia costruire un elenco tuo.
+
+## Un elenco con ricerca
+
+```ts
+import { applyHostReady, mountEmpty, mountList, mountSearchField } from "@openchamber/sdk/ui";
+
+let mounted = false;
+host.onReady((ctx) => {
+  applyHostReady(ctx, document.documentElement);
+  if (mounted) return;
+  mounted = true;
+  const root = document.querySelector("#root")!;
+  const searchRoot = root.appendChild(document.createElement("div"));
+  const listRoot = root.appendChild(document.createElement("div"));
+  const emptyRoot = root.appendChild(document.createElement("div"));
+
+  let query = "";
+  let empty: { dispose: () => void } | null = null;
+
+  const list = mountList(listRoot, {
+    items: [],
+    onSelect: (id) => {
+      const task = tasks.find((item) => item.id === id);
+      if (task) void host.attach({ providerId: "acme-hello", id, title: task.title, url: task.url });
+    },
+  });
+
+  const paint = () => {
+    const rows = tasks
+      .filter((task) => task.title.toLowerCase().includes(query.toLowerCase()))
+      .map((task) => ({ id: task.id, leading: task.key, title: task.title, meta: task.updated }));
+    list.update({ items: rows });
+    empty?.dispose();
+    empty = rows.length === 0
+      ? mountEmpty(emptyRoot, { title: "No tasks match", body: "Try a shorter search." })
+      : null;
+  };
+
+  const search = mountSearchField(searchRoot, {
+    value: query,
+    placeholder: "Search tasks",
+    onChange: (next) => {
+      query = next;
+      search.update({ value: next });
+      paint();
+    },
+  });
+  paint();
+});
+```
+
+`update` accetta solo le impostazioni cambiate. L'elenco mantiene la riga evidenziata tra un aggiornamento e l'altro, finché quella riga esiste ancora.
+
+## Link nel testo del provider
+
+La tua pagina gira in una sandbox e non può aprire una nuova scheda da sola. Quando usi `mountText`, passa `onOpenUrl` e affida il link a OpenChamber:
+
+```ts
+import { mountText } from "@openchamber/sdk/ui";
+
+mountText(root, {
+  text: comment.body,
+  onOpenUrl: (url) => void host.openUrl(url),
+});
+```
+
+## Pagine correlate
+
+- [Creare un'estensione](/it/sdk/) per la cartella, il manifest e l'installazione
+- [Host API](/it/sdk/host/) per `connectHost`, attach e i codici di errore

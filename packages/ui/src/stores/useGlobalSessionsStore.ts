@@ -1,14 +1,28 @@
 import { create } from 'zustand';
-import type { OpencodeClient, Session } from '@opencode-ai/sdk/v2';
+import { areChildSessionsWindowed, learnChildSessionsWindow } from './childSessionsWindow';
+export { areChildSessionsWindowed, learnChildSessionsWindow } from './childSessionsWindow';
+import { normalizeDirectorySet, replaceSessionsForDirectories, sortSessionsByUpdated } from './globalSessionsMerge';
+import type { Session } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
-import { filterManagedChatsForRuntime, listGlobalSessionPages, splitGlobalSessionsByArchived } from '@/stores/globalSessions';
+import { addUnlistedLiveSessions, applySpaceHeadMarks, filterManagedChatsForRuntime, listGlobalSessionPages, readClippedMachineHeads, readGlobalHead, reconcileGlobalList, sessionHeadMutations, splitGlobalSessionsByArchived, type SessionPageLister } from '@/stores/globalSessions';
+import type { NodeMark } from '@/lib/locations/nodes-store';
 import { getReviewTransferDirection, type ReviewTransferDirection } from '@/lib/reviewFlow';
 import { getOriginalSessionID, getReviewSessionID } from '@/lib/sessionReviewMetadata';
 import { normalizePath } from '@/lib/pathNormalization';
 import { raiseSessionOrderingBaselines } from '@/sync/session-ordering';
 import { mapWithConcurrency } from '@/lib/concurrency';
-import { persistManagedChatSessions, readManagedChatSessions } from '@/sync/persist-cache';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import {
+  persistGlobalSessionSnapshot,
+  persistManagedChatSessions,
+  readGlobalSessionSnapshot,
+  readManagedChatSessions,
+} from '@/sync/persist-cache';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
+import { spaceIdOfLocation } from '@/lib/locations/location';
+import { useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
+import { ensureChatsRootDirectory, hasConfirmedChatsRoot } from '@/lib/chatDirectories';
 import { countSyncPerformance } from '@/sync/performance-diagnostics';
 import {
   applyGlobalSessionStructureMutations,
@@ -42,55 +56,73 @@ type GlobalSessionsState = {
   mutationRevision: number;
   mutationRevisionBySessionId: Map<string, number>;
   hasLoaded: boolean;
+  authoritativeSessions: Session[] | null;
+  managedChatsHydrated: boolean;
   status: GlobalSessionsStatus;
+  rehydrateManagedChatSessions: () => void;
   loadSessions: (fallbackActive?: Session[]) => Promise<LoadResult>;
+  refreshSessionHead: (options?: { machineId: string }) => Promise<boolean>;
+  refreshRecentSessions: () => Promise<boolean>;
   refreshSessionsForDirectories: (directories: Iterable<string>, fallbackActive?: Session[]) => Promise<LoadResult>;
   applySnapshot: (activeSessions: Session[], archivedSessions: Session[], status?: GlobalSessionsStatus) => void;
   applySessionMutations: (mutations: readonly GlobalSessionMutation[]) => void;
+  noteDeferredSessionUpdate: (sessionId: string) => void;
   upsertSession: (session: Session) => void;
   upsertSessions: (sessions: Session[]) => void;
   removeSessions: (ids: Iterable<string>) => void;
   archiveSessions: (ids: Iterable<string>, archivedAt?: number) => void;
-  /** Drop every session from the previous runtime instance and go back to the
-      unloaded state, so a fresh load runs against the new endpoint. */
   resetForRuntimeSwitch: () => void;
 };
 
 const PAGE_SIZE = 500;
+const HEAD_PAGE_SIZE = 20;
+const RECENT_PAGE_SIZE = 50;
 const DIRECTORY_SESSION_REFRESH_CONCURRENCY = 2;
-let directorySessionRefreshActive = 0;
-const directorySessionRefreshWaiters: Array<() => void> = [];
+type DirectoryRefreshEpoch = {
+  isCurrent: () => boolean;
+  active: number;
+  waiters: Array<(admitted: boolean) => void>;
+};
+const createDirectoryRefreshEpoch = (): DirectoryRefreshEpoch => ({ isCurrent: captureRuntimeInstance(), active: 0, waiters: [] });
+let directoryRefreshEpoch = createDirectoryRefreshEpoch();
+
+const getDirectoryRefreshEpoch = (): DirectoryRefreshEpoch => {
+  if (!directoryRefreshEpoch.isCurrent()) {
+    const retired = directoryRefreshEpoch;
+    directoryRefreshEpoch = createDirectoryRefreshEpoch();
+    for (const waiter of retired.waiters) waiter(false);
+    retired.waiters.length = 0;
+  }
+  return directoryRefreshEpoch;
+};
 
 const withDirectorySessionRefreshSlot = async <T>(task: () => Promise<T>): Promise<T> => {
-  if (directorySessionRefreshActive >= DIRECTORY_SESSION_REFRESH_CONCURRENCY) {
-    await new Promise<void>((resolve) => directorySessionRefreshWaiters.push(resolve));
+  const epoch = getDirectoryRefreshEpoch();
+  if (epoch.active >= DIRECTORY_SESSION_REFRESH_CONCURRENCY) {
+    const admitted = await new Promise<boolean>((resolve) => epoch.waiters.push(resolve));
+    if (!admitted) throw new Error('Runtime instance changed');
   } else {
-    directorySessionRefreshActive += 1;
+    epoch.active += 1;
   }
   try {
-    return await task();
+    if (!epoch.isCurrent()) throw new Error('Runtime instance changed');
+    const result = await task();
+    if (!epoch.isCurrent()) throw new Error('Runtime instance changed');
+    return result;
   } finally {
-    const next = directorySessionRefreshWaiters.shift();
-    if (next) next();
-    else directorySessionRefreshActive = Math.max(0, directorySessionRefreshActive - 1);
+    const next = epoch.waiters.shift();
+    if (next) next(true);
+    else epoch.active -= 1;
   }
 };
 
 let inflightLoad: Promise<LoadResult> | null = null;
-// Bumped on runtime switch: an in-flight load from the previous instance must
-// not apply its (stale) snapshot after the reset.
+let firstGlobalPage: Promise<void> | null = null;
+let inflightHead: Promise<boolean> | null = null;
+let headMachine: string | undefined;
+let inflightRecent: Promise<boolean> | null = null;
+let mergingSessionPage = false;
 let loadGeneration = 0;
-
-export const mergeLiveSessionWithGlobalSession = (
-  liveSession: Session,
-  globalSession: Session,
-): Session => {
-  const merged = mergeSessionDirectoryMetadata(liveSession, globalSession);
-  if (merged.share !== globalSession.share) {
-    return { ...merged, share: globalSession.share };
-  }
-  return merged;
-};
 
 const buildSessionsByDirectory = (sessions: Session[]): Map<string, Session[]> => {
   const next = new Map<string, Session[]>();
@@ -109,42 +141,80 @@ const buildSessionsByDirectory = (sessions: Session[]): Map<string, Session[]> =
   return next;
 };
 
+const sessionUsageSignature = (session: Session): string => [
+  sessionSpendSignature(session),
+  sessionSelectionSignature(session),
+].join(':');
+
+const sessionSpendSignature = (session: Session): string => `${session.cost ?? 0}:${JSON.stringify(session.tokens ?? null)}`;
+
+const sessionSelectionSignature = (session: Session): string => [
+  JSON.stringify(session.model ?? null),
+  JSON.stringify(session.permissions ?? null),
+  JSON.stringify(session.outcome ?? null),
+  JSON.stringify(session.revert ?? null),
+  session.subpath ?? null,
+].join(':');
+
 const getSessionSignature = (session: Session): string => {
-  const record = session as Session & { parentID?: string | null; slug?: string | null };
   return [
     session.id,
     session.title ?? '',
-    record.parentID ?? '',
-    record.slug ?? '',
+    session.agent ?? '',
+    session.parentID ?? '',
     session.time?.created ?? 0,
     session.time?.updated ?? 0,
     session.time?.archived ?? 0,
-    session.share?.url ?? '',
-    JSON.stringify((session as Session & { metadata?: unknown }).metadata ?? null),
+    session.time?.idle ?? 0,
+    session.time?.viewed ?? 0,
+    JSON.stringify(session.metadata ?? null),
     resolveGlobalSessionDirectory(session) ?? '',
+    sessionUsageSignature(session),
   ].join(':');
 };
 
 const getSessionStructuralSignature = (session: Session): string => {
-  const record = session as Session & { parentID?: string | null; slug?: string | null };
   return [
     session.id,
     session.title ?? '',
-    record.parentID ?? '',
-    record.slug ?? '',
+    session.agent ?? '',
+    session.parentID ?? '',
     session.time?.created ?? 0,
     session.time?.archived ?? 0,
-    session.share?.url ?? '',
-    JSON.stringify((session as Session & { metadata?: unknown }).metadata ?? null),
+    session.time?.idle ?? 0,
+    session.time?.viewed ?? 0,
+    JSON.stringify(session.metadata ?? null),
     resolveGlobalSessionDirectory(session) ?? '',
+    sessionSelectionSignature(session),
   ].join(':');
 };
 
-export const isGlobalSessionRecencyOnlyUpdate = (existing: Session, incoming: Session): boolean => {
+export const isGlobalSessionDeferrableUpdate = (existing: Session, incoming: Session): boolean => {
   const merged = mergeSessionDirectoryMetadata(incoming, existing);
-  return existing.time?.updated !== merged.time?.updated
-    && getSessionStructuralSignature(existing) === getSessionStructuralSignature(merged);
+  const changed = existing.time?.updated !== merged.time?.updated
+    || sessionSpendSignature(existing) !== sessionSpendSignature(merged);
+  return changed && getSessionStructuralSignature(existing) === getSessionStructuralSignature(merged);
 };
+
+const persistedSeedRecords = new WeakSet<Session>();
+
+const markPersistedSeed = (sessions: Session[]): Session[] => {
+  for (const session of sessions) persistedSeedRecords.add(session);
+  return sessions;
+};
+
+const readPersistedSessionSeed = (): Session[] => {
+  const chats = readManagedChatSessions();
+  const chatIds = new Set(chats.map((session) => session.id));
+  const others = readGlobalSessionSnapshot().filter((session) => !chatIds.has(session.id));
+  return markPersistedSeed(sortSessionsByUpdated([...chats, ...others]));
+};
+
+const isSameSessionRecord = (existing: Session, incoming: Session): boolean => (
+  existing === incoming
+  || ((!persistedSeedRecords.has(existing) || persistedSeedRecords.has(incoming))
+    && getSessionSignature(existing) === getSessionSignature(incoming))
+);
 
 const sameSessionList = (prev: Session[], next: Session[]): boolean => {
   if (prev === next) {
@@ -154,63 +224,11 @@ const sameSessionList = (prev: Session[], next: Session[]): boolean => {
     return false;
   }
   for (let index = 0; index < prev.length; index += 1) {
-    if (getSessionSignature(prev[index]) !== getSessionSignature(next[index])) {
+    if (!isSameSessionRecord(prev[index], next[index])) {
       return false;
     }
   }
   return true;
-};
-
-const getSessionUpdatedAt = (session: Session): number => {
-  const updatedAt = session.time?.updated;
-  if (typeof updatedAt === 'number' && Number.isFinite(updatedAt)) {
-    return updatedAt;
-  }
-  const createdAt = session.time?.created;
-  return typeof createdAt === 'number' && Number.isFinite(createdAt) ? createdAt : 0;
-};
-
-const sortSessionsByUpdated = (sessions: Session[]): Session[] => {
-  return [...sessions].sort((left, right) => {
-    const timeDelta = getSessionUpdatedAt(right) - getSessionUpdatedAt(left);
-    if (timeDelta !== 0) return timeDelta;
-    return right.id.localeCompare(left.id);
-  });
-};
-
-const normalizeDirectorySet = (directories: Iterable<string>): Set<string> => {
-  const next = new Set<string>();
-  for (const directory of directories) {
-    const normalized = normalizePath(directory);
-    if (normalized) next.add(normalized);
-  }
-  return next;
-};
-
-const replaceSessionsForDirectories = (
-  existing: Session[],
-  incoming: Session[],
-  directories: Set<string>,
-): Session[] => {
-  if (directories.size === 0) {
-    return existing;
-  }
-
-  const existingById = new Map(existing.map((session) => [session.id, session]));
-  const incomingById = new Map<string, Session>();
-
-  for (const session of incoming) {
-    if (!session?.id) continue;
-    incomingById.set(session.id, mergeSessionDirectoryMetadata(session, existingById.get(session.id)));
-  }
-
-  const kept = existing.filter((session) => {
-    if (incomingById.has(session.id)) return false;
-    const directory = resolveGlobalSessionDirectory(session);
-    return !directory || !directories.has(directory);
-  });
-
-  return sortSessionsByUpdated([...incomingById.values(), ...kept]);
 };
 
 type DirectoryPageResult = {
@@ -219,10 +237,12 @@ type DirectoryPageResult = {
   errors: unknown[];
 };
 
+const listSessionPage: SessionPageLister = (options) => opencodeClient.listSessionsPage(options);
+
 const fetchDirectoryPages = async (
-  sdk: OpencodeClient,
   directories: Set<string>,
 ): Promise<DirectoryPageResult> => {
+  const isCurrent = captureRuntimeInstance();
   const currentDirectory = normalizePath(opencodeClient.getDirectory());
   const orderedDirectories = [...directories].sort((left, right) => {
     if (left === currentDirectory) return -1;
@@ -231,16 +251,15 @@ const fetchDirectoryPages = async (
   });
   const results = await mapWithConcurrency(orderedDirectories, DIRECTORY_SESSION_REFRESH_CONCURRENCY, async (directory) => {
     try {
+      if (!isCurrent()) throw new Error('Runtime instance changed');
       return {
         status: 'fulfilled' as const,
         value: {
           directory,
-          // One inclusive request per directory: the server has no filter that
-          // returns only active sessions including restored (`time.archived`
-          // falsy-but-present) rows, so fetch everything and split client-side.
-          sessions: await withDirectorySessionRefreshSlot(() => (
-            listGlobalSessionPages(sdk, { directory, archived: true, narrowToArchived: false, pageSize: PAGE_SIZE })
-          )),
+          sessions: await withDirectorySessionRefreshSlot(() => {
+            if (!isCurrent()) throw new Error('Runtime instance changed');
+            return listGlobalSessionPages(listSessionPage, { directory, pageSize: PAGE_SIZE, rootsOnly: areChildSessionsWindowed() });
+          }),
         },
       };
     } catch (reason) {
@@ -270,7 +289,7 @@ const upsertSessionIntoList = (sessions: Session[], session: Session): Session[]
     return [session, ...sessions];
   }
   const mergedSession = mergeSessionDirectoryMetadata(session, sessions[index]);
-  if (getSessionSignature(sessions[index]) === getSessionSignature(mergedSession)) {
+  if (isSameSessionRecord(sessions[index], mergedSession)) {
     return sessions;
   }
   const next = [...sessions];
@@ -323,8 +342,9 @@ const applySnapshot = (
   activeSessions: Session[],
   archivedSessions: Session[],
   status: GlobalSessionsStatus,
+  markLoaded = status === 'ready',
 ): Partial<GlobalSessionsState> | GlobalSessionsState => {
-  if (isVSCodeRuntime()) {
+  if (isVSCodeRuntime() && !isVSCodeWithoutWorkspace()) {
     activeSessions = filterManagedChatsForRuntime(activeSessions, true);
     archivedSessions = filterManagedChatsForRuntime(archivedSessions, true);
   }
@@ -354,22 +374,40 @@ const applySnapshot = (
     && nextArchivedSessions === state.archivedSessions
     && nextSessionsByDirectory === state.sessionsByDirectory
     && nextReviewTransferMap === state.reviewTransferBySessionId
-    && state.hasLoaded
     && state.status === status
+    && !markLoaded
   ) {
     return state;
   }
 
-  return {
+  const snapshot: Partial<GlobalSessionsState> = {
     activeSessions: nextActiveSessions,
     archivedSessions: nextArchivedSessions,
     entityById: nextEntityById,
     structure: nextStructure,
     sessionsByDirectory: nextSessionsByDirectory,
     reviewTransferBySessionId: nextReviewTransferMap,
-    hasLoaded: true,
+    hasLoaded: markLoaded ? true : state.hasLoaded,
     status,
   };
+  if (markLoaded) snapshot.authoritativeSessions = [...nextActiveSessions, ...nextArchivedSessions];
+  return snapshot;
+};
+
+const mergeSessionPage = (
+  state: GlobalSessionsState,
+  active: Session[],
+  archived: Session[],
+  baselineRevision: number,
+): Partial<GlobalSessionsState> | GlobalSessionsState => {
+  const incomingActiveIds = new Set(active.map((session) => session.id));
+  const incomingArchivedIds = new Set(archived.map((session) => session.id));
+  const mergedActive = mergeSessionLists(state.activeSessions, active)
+    .filter((session) => !incomingArchivedIds.has(session.id));
+  const mergedArchived = mergeSessionLists(state.archivedSessions, archived)
+    .filter((session) => !incomingActiveIds.has(session.id));
+  const reconciled = overlayMutationsSince(state, mergedActive, mergedArchived, baselineRevision);
+  return applySnapshot(state, reconciled.activeSessions, reconciled.archivedSessions, state.status, false);
 };
 
 const overlayMutationsSince = (
@@ -471,7 +509,7 @@ const applySessionMutations = (
   requestedMutations: readonly GlobalSessionMutation[],
 ): Partial<GlobalSessionsState> => {
   let mutations = requestedMutations;
-  if (isVSCodeRuntime()) {
+  if (isVSCodeRuntime() && !isVSCodeWithoutWorkspace()) {
     mutations = requestedMutations.filter((mutation) => (
       mutation.type === 'remove'
       || filterManagedChatsForRuntime([mutation.session], true).length > 0
@@ -520,7 +558,7 @@ const applySessionMutations = (
     }
 
     const sessionWithMetadata = mergeSessionDirectoryMetadata(mutation.session, existingSession);
-    if (existingSession && getSessionSignature(existingSession) === getSessionSignature(sessionWithMetadata)) continue;
+    if (existingSession && isSameSessionRecord(existingSession, sessionWithMetadata)) continue;
     nextEntityById ??= new Map(state.entityById);
     nextEntityById.set(sessionId, sessionWithMetadata);
     structureMutations.push({ sessionId, previous: existingSession, next: sessionWithMetadata });
@@ -586,26 +624,27 @@ const buildReviewTransferMap = (sessions: Session[]): Map<string, ReviewTransfer
   return next
 }
 
-const initialManagedChatSessions = readManagedChatSessions();
-const initialEntityById = new Map(initialManagedChatSessions.map((session) => [session.id, session]));
-const initialStructure = buildGlobalSessionStructure(initialManagedChatSessions);
+const buildManagedChatSessionsState = (sessions: Session[], archivedSessions: Session[] = []) => ({
+  activeSessions: sessions,
+  archivedSessions,
+  entityById: new Map([...sessions, ...archivedSessions].map((session) => [session.id, session])),
+  structure: buildGlobalSessionStructure(sessions),
+  sessionsByDirectory: buildSessionsByDirectory(sessions),
+  reviewTransferBySessionId: buildReviewTransferMap(sessions),
+});
+
+const initialState = buildManagedChatSessionsState(readPersistedSessionSeed());
 
 export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => ({
-  activeSessions: initialManagedChatSessions,
-  archivedSessions: [],
-  entityById: initialEntityById,
-  structure: initialStructure,
-  sessionsByDirectory: buildSessionsByDirectory(initialManagedChatSessions),
-  reviewTransferBySessionId: buildReviewTransferMap(initialManagedChatSessions),
+  ...initialState,
   mutationRevision: 0,
   mutationRevisionBySessionId: new Map(),
   hasLoaded: false,
+  authoritativeSessions: null,
+  managedChatsHydrated: false,
   status: 'idle',
 
   applySnapshot: (activeSessions, archivedSessions, status = 'ready') => {
-    // An authoritative snapshot may carry newer `updated` stamps for sessions
-    // whose active→settled cycle this client slept through — raise their
-    // ordering baselines so recent lists re-sort (see session-ordering).
     raiseSessionOrderingBaselines(activeSessions);
     set((state) => applySnapshot(state, activeSessions, archivedSessions, status));
   },
@@ -615,55 +654,91 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
     set((state) => applySessionMutations(state, mutations));
   },
 
+  noteDeferredSessionUpdate: (sessionId) => {
+    set((state) => mutationRevisionPatch(state, [sessionId]));
+  },
+
+  rehydrateManagedChatSessions: () => {
+    const state = get();
+    if (state.managedChatsHydrated || state.hasLoaded) return;
+    const hydrated = overlayMutationsSince(state, readPersistedSessionSeed(), state.archivedSessions, 0);
+    const unchanged = sameSessionList(hydrated.activeSessions, state.activeSessions)
+      && sameSessionList(hydrated.archivedSessions, state.archivedSessions);
+    set(unchanged
+      ? { managedChatsHydrated: true }
+      : { ...buildManagedChatSessionsState(hydrated.activeSessions, hydrated.archivedSessions), managedChatsHydrated: true });
+  },
+
   resetForRuntimeSwitch: () => {
     loadGeneration += 1;
     inflightLoad = null;
-    const managedChatSessions = readManagedChatSessions();
-    const entityById = new Map(managedChatSessions.map((session) => [session.id, session]));
+    firstGlobalPage = null;
+    inflightHead = null;
+    inflightRecent = null;
+    getDirectoryRefreshEpoch();
     set({
-      activeSessions: managedChatSessions,
-      archivedSessions: [],
-      entityById,
-      structure: buildGlobalSessionStructure(managedChatSessions),
-      sessionsByDirectory: buildSessionsByDirectory(managedChatSessions),
-      reviewTransferBySessionId: buildReviewTransferMap(managedChatSessions),
+      ...buildManagedChatSessionsState(readPersistedSessionSeed()),
       mutationRevision: 0,
       mutationRevisionBySessionId: new Map(),
       hasLoaded: false,
+      authoritativeSessions: null,
+      managedChatsHydrated: false,
       status: 'idle',
     });
   },
 
   loadSessions: async (fallbackActive) => {
+    const requestedGeneration = loadGeneration;
+    if (inflightHead) await inflightHead;
+    if (requestedGeneration !== loadGeneration) {
+      const state = get();
+      return { activeSessions: state.activeSessions, archivedSessions: state.archivedSessions };
+    }
     if (inflightLoad) {
       return inflightLoad;
     }
 
-    set((state) => (state.status === 'loading' ? state : { status: 'loading' }));
-
     const generation = loadGeneration;
     const baselineRevision = get().mutationRevision;
+    let releaseFirstPage = () => {};
+    firstGlobalPage = new Promise<void>((resolve) => { releaseFirstPage = resolve; });
     const loadPromise = (async () => {
+      let rootsReady = false;
       try {
-        const sdk = opencodeClient.getSdkClient();
-        // One inclusive fetch, split client-side. The server's
-        // `time_archived IS NULL` active filter would exclude restored
-        // sessions (`time.archived` falsy-but-present), so an
-        // `archived: false` request cannot produce a truthful active list.
-        const allSessions = await listGlobalSessionPages(sdk, {
-          archived: true,
-          narrowToArchived: false,
+        await ensureChatsRootDirectory();
+        if (generation !== loadGeneration) return { activeSessions: [], archivedSessions: [] };
+        rootsReady = true;
+        get().rehydrateManagedChatSessions();
+        const windowed = await learnChildSessionsWindow();
+        if (generation !== loadGeneration) return { activeSessions: [], archivedSessions: [] };
+        let firstPageMerged = false;
+        let spaceMarks: SpaceMark[] = [];
+        let nodeMarks: NodeMark[] | null = null;
+        const allSessions = await listGlobalSessionPages(listSessionPage, {
           pageSize: PAGE_SIZE,
+          rootsOnly: windowed,
+          onSpaces: (spaces) => { spaceMarks = spaces ?? []; },
+          onNodes: (nodes) => { nodeMarks = nodes; releaseFirstPage(); readClippedMachineHeads(nodes, get().refreshSessionHead); },
+          onPage: (page) => {
+            if (firstPageMerged || generation !== loadGeneration) return;
+            firstPageMerged = true;
+            const firstPage = splitGlobalSessionsByArchived(page);
+            mergingSessionPage = true;
+            try {
+              set((state) => mergeSessionPage(state, firstPage.active, firstPage.archived, baselineRevision));
+            } finally {
+              mergingSessionPage = false;
+            }
+          },
         });
 
         if (generation !== loadGeneration) {
-          // Runtime switched mid-load: this snapshot belongs to the previous
-          // instance — drop it.
           return { activeSessions: [], archivedSessions: [] };
         }
-        const { active, archived } = splitGlobalSessionsByArchived(allSessions);
+        useSpacesStore.getState().applyMarks(spaceMarks);
         set((state) => {
-          const reconciled = overlayMutationsSince(state, active, archived, baselineRevision);
+          const withChildren = reconcileGlobalList(allSessions, state, nodeMarks, windowed);
+          const reconciled = overlayMutationsSince(state, withChildren.active, withChildren.archived, baselineRevision);
           return applySnapshot(state, reconciled.activeSessions, reconciled.archivedSessions, 'ready');
         });
         const committed = get();
@@ -673,11 +748,16 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
         if (generation !== loadGeneration) {
           return { activeSessions: [], archivedSessions: [] };
         }
+        if (!rootsReady) {
+          set({ status: 'error' });
+          const state = get();
+          return { activeSessions: state.activeSessions, archivedSessions: state.archivedSessions };
+        }
         console.warn('[GlobalSessions] Failed to load sessions, using fallback snapshot:', error);
         set((state) => {
           const reconciled = overlayMutationsSince(
             state,
-            mergeSessionLists(state.activeSessions, fallbackActive),
+            addUnlistedLiveSessions(state.activeSessions, state.archivedSessions, fallbackActive),
             state.archivedSessions,
             baselineRevision,
           );
@@ -689,13 +769,106 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
     })();
 
     inflightLoad = loadPromise;
+    set({ status: 'loading' });
     const clearInflightLoad = () => {
+      releaseFirstPage();
       if (inflightLoad === loadPromise) {
         inflightLoad = null;
+        firstGlobalPage = null;
       }
     };
     void loadPromise.then(clearInflightLoad, clearInflightLoad);
     return loadPromise;
+  },
+
+  refreshSessionHead: async (options) => {
+    const generation = loadGeneration;
+    if (options && firstGlobalPage) await firstGlobalPage;
+    if (generation !== loadGeneration) return false;
+    if (!options && inflightLoad) {
+      await inflightLoad;
+      return get().status === 'ready';
+    }
+    if (inflightHead) {
+      if (!options && !headMachine) return inflightHead;
+      await inflightHead;
+      return generation === loadGeneration && get().refreshSessionHead(options);
+    }
+    if (!options && !get().hasLoaded) {
+      await get().loadSessions();
+      return generation === loadGeneration && get().status === 'ready';
+    }
+    const baselineRevision = get().mutationRevision;
+    const known = get().entityById;
+    const headPromise = (async () => {
+      try {
+        const { sessions, spaceMarks, completeNodes } = await readGlobalHead(listSessionPage, HEAD_PAGE_SIZE, areChildSessionsWindowed(), (session) => {
+          const existing = known.get(session.id);
+          return !!existing && isSameSessionRecord(existing, mergeSessionDirectoryMetadata(session, existing));
+        }, options?.machineId);
+        if (generation !== loadGeneration) return false;
+        if (!options) applySpaceHeadMarks(spaceMarks);
+        set((state) => {
+          const mutations = sessionHeadMutations(sessions, completeNodes, baselineRevision, state, isSameSessionRecord);
+          return mutations.length > 0 ? applySessionMutations(state, mutations) : state;
+        });
+        raiseSessionOrderingBaselines(sessions.flatMap((session) => {
+          const committed = get().entityById.get(session.id);
+          return committed && !committed.time?.archived ? [committed] : [];
+        }));
+        return true;
+      } catch (error) {
+        if (generation === loadGeneration) console.warn('[GlobalSessions] Failed to refresh session head:', error);
+        return false;
+      }
+    })();
+    inflightHead = headPromise;
+    headMachine = options?.machineId;
+    void headPromise.finally(() => { if (inflightHead === headPromise) inflightHead = null; });
+    return headPromise;
+  },
+
+  refreshRecentSessions: async () => {
+    if (get().hasLoaded || inflightLoad) return get().refreshSessionHead();
+    if (inflightRecent) return inflightRecent;
+    const generation = loadGeneration;
+    const baselineRevision = get().mutationRevision;
+    const recentPromise = (async () => {
+      try {
+        await ensureChatsRootDirectory();
+        if (generation !== loadGeneration) return false;
+        get().rehydrateManagedChatSessions();
+        let spaceMarks: SpaceMark[] = [];
+        const sessions = await listGlobalSessionPages(listSessionPage, {
+          pageSize: RECENT_PAGE_SIZE,
+          onNodes: (nodes) => readClippedMachineHeads(nodes, get().refreshSessionHead),
+          onSpaces: (spaces) => { spaceMarks = spaces ?? []; },
+          stopAfterPage: () => true,
+        });
+        if (generation !== loadGeneration) return false;
+        if (get().hasLoaded || inflightLoad) return true;
+        useSpacesStore.getState().applyMarks(spaceMarks);
+        const page = splitGlobalSessionsByArchived(sessions);
+        mergingSessionPage = true;
+        try {
+          set((state) => mergeSessionPage(state, page.active, page.archived, baselineRevision));
+        } finally {
+          mergingSessionPage = false;
+        }
+        const committed = get().entityById;
+        raiseSessionOrderingBaselines(page.active.flatMap((session) => {
+          const record = committed.get(session.id);
+          return record && !record.time?.archived ? [record] : [];
+        }));
+        return true;
+      } catch (error) {
+        if (generation === loadGeneration) console.warn('[GlobalSessions] Failed to read recent sessions:', error);
+        return false;
+      }
+    })();
+    inflightRecent = recentPromise;
+    void recentPromise.finally(() => { if (inflightRecent === recentPromise) inflightRecent = null; });
+    return recentPromise;
   },
 
   refreshSessionsForDirectories: async (directories, fallbackActive) => {
@@ -707,8 +880,18 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
 
     const generation = loadGeneration;
     const baselineRevision = get().mutationRevision;
-    const sdk = opencodeClient.getSdkClient();
-    const fetched = await fetchDirectoryPages(sdk, directorySet);
+    try {
+      await ensureChatsRootDirectory();
+    } catch {
+      const state = get();
+      return { activeSessions: state.activeSessions, archivedSessions: state.archivedSessions };
+    }
+    if (generation !== loadGeneration) {
+      const state = get();
+      return { activeSessions: state.activeSessions, archivedSessions: state.archivedSessions };
+    }
+    get().rehydrateManagedChatSessions();
+    const fetched = await fetchDirectoryPages(directorySet);
 
     if (generation !== loadGeneration) {
       const state = get();
@@ -718,20 +901,24 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
     if (fetched.errors.length > 0) {
       console.warn('[GlobalSessions] Failed to refresh sessions for some directories:', fetched.errors[0]);
     }
+    for (const directory of fetched.directories) {
+      const spaceId = spaceIdOfLocation(directory);
+      if (spaceId !== null) useSpacesStore.getState().noteReachable(spaceId);
+    }
 
     const { active, archived } = splitGlobalSessionsByArchived(fetched.sessions);
     const refreshedActiveIds = active.map((session) => session.id);
 
     set((state) => {
-      let nextActiveSessions = replaceSessionsForDirectories(state.activeSessions, active, fetched.directories);
-      nextActiveSessions = mergeSessionLists(nextActiveSessions, fallbackActive);
-      if (sameSessionList(state.activeSessions, nextActiveSessions)) {
-        nextActiveSessions = state.activeSessions;
-      }
-
       let nextArchivedSessions = replaceSessionsForDirectories(state.archivedSessions, archived, fetched.directories);
       if (sameSessionList(state.archivedSessions, nextArchivedSessions)) {
         nextArchivedSessions = state.archivedSessions;
+      }
+
+      let nextActiveSessions = replaceSessionsForDirectories(state.activeSessions, active, fetched.directories);
+      nextActiveSessions = addUnlistedLiveSessions(nextActiveSessions, nextArchivedSessions, fallbackActive);
+      if (sameSessionList(state.activeSessions, nextActiveSessions)) {
+        nextActiveSessions = state.activeSessions;
       }
 
       const reconciled = overlayMutationsSince(state, nextActiveSessions, nextArchivedSessions, baselineRevision);
@@ -831,14 +1018,32 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
   },
 }));
 
+const persistGlobalSnapshotFrom = (state: GlobalSessionsState, previous: GlobalSessionsState): void => {
+  if (state.hasLoaded) {
+    if (state.activeSessions !== previous.activeSessions || !previous.hasLoaded) {
+      persistGlobalSessionSnapshot(state.activeSessions);
+    }
+    return;
+  }
+  if (state.mutationRevision !== previous.mutationRevision) {
+    persistGlobalSessionSnapshot(overlayMutationsSince(state, readGlobalSessionSnapshot(), [], 0).activeSessions);
+  }
+};
+
 useGlobalSessionsStore.subscribe((state, previous) => {
   countSyncPerformance('globalSessionPublications');
+  if (mergingSessionPage || !hasConfirmedChatsRoot()) return;
   if (
     state.activeSessions !== previous.activeSessions
-    && (state.status !== 'idle' || state.activeSessions.length > 0)
+    || (!state.managedChatsHydrated && state.mutationRevision !== previous.mutationRevision)
+    || (state.hasLoaded && !previous.hasLoaded)
   ) {
-    persistManagedChatSessions(state.activeSessions);
+    const sessions = !state.hasLoaded && !state.managedChatsHydrated
+      ? overlayMutationsSince(state, readManagedChatSessions(), [], 0).activeSessions
+      : state.activeSessions;
+    persistManagedChatSessions(sessions);
   }
+  persistGlobalSnapshotFrom(state, previous);
 });
 
 export const ensureGlobalSessionsLoaded = async (fallbackActive?: Session[]): Promise<LoadResult> => {
@@ -855,6 +1060,23 @@ export const ensureGlobalSessionsLoaded = async (fallbackActive?: Session[]): Pr
 export const refreshGlobalSessions = async (fallbackActive?: Session[]): Promise<LoadResult> => {
   return useGlobalSessionsStore.getState().loadSessions(fallbackActive);
 };
+
+let completeLoadAt = 0;
+useGlobalSessionsStore.subscribe((state, previous) => {
+  if (state.authoritativeSessions === previous.authoritativeSessions) return;
+  completeLoadAt = state.authoritativeSessions ? Date.now() : 0;
+});
+
+export const refreshGlobalSessionsWhenShown = async (completeMaxAgeMs: number, fallbackActive?: Session[]): Promise<void> => {
+  const state = useGlobalSessionsStore.getState();
+  const fresh = completeLoadAt > 0 && state.status === 'ready' && Date.now() - completeLoadAt < completeMaxAgeMs;
+  if (fresh) await state.refreshSessionHead();
+  else await state.loadSessions(fallbackActive);
+};
+
+export const refreshRecentGlobalSessions = (): Promise<boolean> => (
+  useGlobalSessionsStore.getState().refreshRecentSessions()
+);
 
 export const refreshGlobalSessionsForDirectories = async (
   directories: Iterable<string>,

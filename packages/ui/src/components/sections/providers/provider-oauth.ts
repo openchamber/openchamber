@@ -1,63 +1,140 @@
-/**
- * Provider OAuth flow helpers.
- *
- * `POST /provider/{id}/oauth/authorize` answers with the completion method that
- * decides what the client has to do next:
- *
- * - `auto` — the client must call `oauth/callback` right away and hold that
- *   request open. Upstream blocks inside it (device-code polling, or waiting on
- *   a loopback redirect) until the user finishes signing in, and only then
- *   persists the credential. Nothing is stored if the client never calls it.
- * - `code` — the user copies a code out of the browser and hands it to
- *   `oauth/callback`.
- *
- * Every auth plugin shipped with OpenCode uses `auto`; `code` stays supported
- * for third-party auth plugins that still return it.
- */
 
+import type { FormField, FormValue, FormWhen } from '@/lib/opencode/model';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
+import { z } from 'zod';
+import { runtimeFetch } from '@/lib/runtime-fetch';
+import { remoteDirectoryHeaders } from '@/lib/locations/location';
 
-export type OAuthCompletionMethod = 'auto' | 'code';
+export type OAuthCompletionMode = 'auto' | 'code';
 
 export type ProviderOAuthTranslator = (key: I18nKey, params?: I18nParams) => string;
 
-export interface OAuthAuthorization {
-  method: OAuthCompletionMethod;
-  url?: string;
-  instructions?: string;
-  /** Device code surfaced separately so it can be copied on its own. */
-  userCode?: string;
+export interface OAuthAttempt {
+  attemptID: string;
+  mode: OAuthCompletionMode;
+  url: string;
+  instructions: string;
+  paste: boolean;
+  machineOnly?: boolean;
+  machineCallback?: boolean;
+}
+
+const remoteAttemptSchema = z.object({ data: z.object({
+  attemptID: z.string(), mode: z.enum(['auto', 'code']), url: z.string(), instructions: z.string(),
+  paste: z.boolean().optional(), machineCallback: z.boolean().optional(),
+}) });
+
+export async function startMachineSignIn(directory: string, integrationId: string, methodID: string, answer: Record<string, FormValue>) {
+  const response = await runtimeFetch(`/api/integration/${encodeURIComponent(integrationId)}/connect/oauth`, {
+    method: 'POST', headers: { ...remoteDirectoryHeaders(directory), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ methodID, answer: Object.keys(answer).length ? answer : undefined }),
+  });
+  if (!response.ok) throw new Error('The selected machine could not start sign-in.');
+  return remoteAttemptSchema.parse(await response.json());
+}
+
+export function loopbackCallbackMode(value: string): 'query' | 'fragment' | null {
+  const url = URL.parse(value);
+  const redirect = URL.parse(url?.searchParams.get('redirect_uri') ?? '');
+  if (!redirect || !['localhost', '127.0.0.1', '[::1]'].includes(redirect.hostname)) return null;
+  const mode = url?.searchParams.get('response_mode');
+  return mode === 'fragment' || (!mode && /(?:^|\s)(?:id_token|token)(?:$|\s)/.test(url?.searchParams.get('response_type') ?? '')) ? 'fragment' : 'query';
 }
 
 export const shouldOpenAuthorizationUrl = (providerId: string, url?: string): boolean =>
   Boolean(url) && providerId !== 'claude-code';
 
-export interface AuthPromptOption {
-  label: string;
-  value: string;
-  hint?: string;
-}
-
-export interface AuthPromptCondition {
-  key: string;
-  op: 'eq' | 'neq';
-  value: string;
-}
-
-export interface AuthPrompt {
-  type: 'text' | 'select';
-  key: string;
-  message: string;
-  placeholder?: string;
-  options: AuthPromptOption[];
-  when?: AuthPromptCondition;
-}
-
-/**
- * Device codes are only carried inside the human-readable instructions
- * (`Enter code: ABCD-1234`), so they are recovered by shape.
- */
 const DEVICE_CODE_PATTERN = /[A-Z0-9]{4}-[A-Z0-9]{4,5}/;
+
+export const extractUserCode = (instructions: string): string | undefined =>
+  DEVICE_CODE_PATTERN.exec(instructions)?.[0] ?? undefined;
+
+type AnswerableField = Exclude<FormField, { type: 'external' }>;
+
+export const isAnswerableField = (field: FormField): field is AnswerableField =>
+  field.type !== 'external';
+
+export const fieldLabel = (field: FormField): string => field.title ?? field.key;
+
+const matchesCondition = (condition: FormWhen, value: FormValue | undefined): boolean => {
+  if (value === undefined) return false;
+  const current = String(value);
+  const expected = String(condition.value);
+  return condition.op === 'eq' ? current === expected : current !== expected;
+};
+
+export const isFieldVisible = (field: FormField, activeValues: Record<string, FormValue>): boolean => {
+  if (!isAnswerableField(field)) return true;
+  return (field.when ?? []).every((condition) => matchesCondition(condition, activeValues[condition.key]));
+};
+
+export const visibleFields = (
+  fields: readonly FormField[],
+  values: Record<string, FormValue>,
+): FormField[] => {
+  const active: Record<string, FormValue> = {};
+  const shown: FormField[] = [];
+  for (const field of fields) {
+    if (!isFieldVisible(field, active)) continue;
+    shown.push(field);
+    const value = values[field.key];
+    if (isAnswerableField(field) && value !== undefined) active[field.key] = value;
+  }
+  return shown;
+};
+
+export const defaultFieldValues = (fields: readonly FormField[]): Record<string, FormValue> => {
+  const values: Record<string, FormValue> = {};
+  for (const field of fields) {
+    switch (field.type) {
+      case 'external':
+        break;
+      case 'boolean':
+        values[field.key] = field.default ?? false;
+        break;
+      case 'number':
+      case 'integer':
+        if (typeof field.default === 'number') values[field.key] = field.default;
+        break;
+      case 'multiselect':
+        values[field.key] = field.default ?? [];
+        break;
+      case 'string':
+        values[field.key] = field.default ?? field.options?.[0]?.value ?? '';
+        break;
+    }
+  }
+  return values;
+};
+
+const isBlank = (value: FormValue | undefined): boolean => {
+  if (value === undefined) return true;
+  if (typeof value === 'string') return value.trim().length === 0;
+  if (Array.isArray(value)) return value.length === 0;
+  return false;
+};
+
+export const firstUnansweredField = (
+  fields: readonly FormField[],
+  values: Record<string, FormValue>,
+): FormField | null =>
+  visibleFields(fields, values).find(
+    (field) => isAnswerableField(field) && field.required === true && isBlank(values[field.key]),
+  ) ?? null;
+
+export const collectFieldAnswer = (
+  fields: readonly FormField[],
+  values: Record<string, FormValue>,
+): Record<string, FormValue> => {
+  const answer: Record<string, FormValue> = {};
+  for (const field of visibleFields(fields, values)) {
+    if (!isAnswerableField(field)) continue;
+    const value = values[field.key];
+    if (isBlank(value) || value === undefined) continue;
+    answer[field.key] = typeof value === 'string' ? value.trim() : value;
+  }
+  return answer;
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -65,165 +142,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const asText = (value: unknown): string | undefined =>
   typeof value === 'string' && value.length > 0 ? value : undefined;
 
-const parsePromptOptions = (value: unknown): AuthPromptOption[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const options: AuthPromptOption[] = [];
-  for (const entry of value) {
-    if (!isRecord(entry)) {
-      continue;
-    }
-    const optionValue = asText(entry.value);
-    if (optionValue === undefined) {
-      continue;
-    }
-    options.push({
-      value: optionValue,
-      label: asText(entry.label) ?? optionValue,
-      ...(asText(entry.hint) ? { hint: asText(entry.hint)! } : {}),
-    });
-  }
-  return options;
-};
-
-const parsePromptCondition = (value: unknown): AuthPromptCondition | undefined => {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  const key = asText(value.key);
-  const op = value.op === 'eq' || value.op === 'neq' ? value.op : undefined;
-  if (!key || !op || typeof value.value !== 'string') {
-    return undefined;
-  }
-  return { key, op, value: value.value };
-};
-
-/** Parses the `prompts` an auth method wants answered before `authorize`. */
-export const parseAuthPrompts = (value: unknown): AuthPrompt[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const prompts: AuthPrompt[] = [];
-  for (const entry of value) {
-    if (!isRecord(entry)) {
-      continue;
-    }
-    const key = asText(entry.key);
-    if (!key) {
-      continue;
-    }
-    const type = entry.type === 'select' ? 'select' : 'text';
-    const options = type === 'select' ? parsePromptOptions(entry.options) : [];
-    // A select with no usable option can never be answered; skipping it would
-    // silently drop a required input, so treat the whole method as unusable.
-    if (type === 'select' && options.length === 0) {
-      continue;
-    }
-    const when = parsePromptCondition(entry.when);
-    prompts.push({
-      type,
-      key,
-      message: asText(entry.message) ?? key,
-      options,
-      ...(asText(entry.placeholder) ? { placeholder: asText(entry.placeholder)! } : {}),
-      ...(when ? { when } : {}),
-    });
-  }
-  return prompts;
-};
-
-/** True when a prompt's `when` condition is satisfied by the answers so far. */
-export const isPromptVisible = (prompt: AuthPrompt, values: Record<string, string>): boolean => {
-  if (!prompt.when) {
-    return true;
-  }
-  const current = values[prompt.when.key] ?? '';
-  return prompt.when.op === 'eq'
-    ? current === prompt.when.value
-    : current !== prompt.when.value;
-};
-
-export const visiblePrompts = (
-  prompts: AuthPrompt[],
-  values: Record<string, string>,
-): AuthPrompt[] => prompts.filter((prompt) => isPromptVisible(prompt, values));
-
-/** Selects preselect their first option so the form always starts answerable. */
-export const defaultPromptValues = (prompts: AuthPrompt[]): Record<string, string> => {
-  const values: Record<string, string> = {};
-  for (const prompt of prompts) {
-    values[prompt.key] = prompt.type === 'select' ? (prompt.options[0]?.value ?? '') : '';
-  }
-  return values;
-};
-
-/** First visible prompt still left blank, or `null` when the form is complete. */
-export const firstUnansweredPrompt = (
-  prompts: AuthPrompt[],
-  values: Record<string, string>,
-): AuthPrompt | null =>
-  visiblePrompts(prompts, values).find((prompt) => (values[prompt.key] ?? '').trim().length === 0) ?? null;
-
-/**
- * Builds the `inputs` payload for `authorize`. Hidden prompts are dropped so a
- * stale answer from a since-changed branch is never sent upstream.
- */
-export const collectPromptInputs = (
-  prompts: AuthPrompt[],
-  values: Record<string, string>,
-): Record<string, string> => {
-  const inputs: Record<string, string> = {};
-  for (const prompt of visiblePrompts(prompts, values)) {
-    inputs[prompt.key] = (values[prompt.key] ?? '').trim();
-  }
-  return inputs;
-};
-
-/**
- * Normalizes an `authorize` response.
- *
- * Anything that is not explicitly `code` is treated as `auto`: `auto` only
- * means "call back and wait", which is also the safe reading of an unknown
- * method, whereas guessing `code` would strand the user at a paste field no
- * provider can fill.
- *
- * Returns `null` when the response carries nothing the user can act on.
- */
-export const parseAuthorization = (payload: unknown): OAuthAuthorization | null => {
-  const outer: Record<string, unknown> = isRecord(payload) ? payload : {};
-  const record: Record<string, unknown> = isRecord(outer.data) ? outer.data : outer;
-
-  const url =
-    asText(record.url)
-    ?? asText(record.verification_uri_complete)
-    ?? asText(record.verification_uri);
-  const instructions = asText(record.instructions) ?? asText(record.message);
-
-  if (!url && !instructions) {
-    return null;
-  }
-
-  const userCode =
-    asText(record.user_code)
-    ?? asText(record.userCode)
-    ?? (instructions ? DEVICE_CODE_PATTERN.exec(instructions)?.[0] : undefined);
-
-  return {
-    method: record.method === 'code' ? 'code' : 'auto',
-    ...(url ? { url } : {}),
-    ...(instructions ? { instructions } : {}),
-    ...(userCode ? { userCode } : {}),
-  };
-};
-
-/**
- * Renders a `ProviderAuthApiError` as user-facing copy.
- *
- * Validation failures carry a message authored by the auth plugin (a field
- * rule such as "URL or domain is required"); it is shown verbatim because only
- * the plugin knows which input was rejected.
- */
 export const describeOAuthError = (
   error: unknown,
   t: ProviderOAuthTranslator,
@@ -233,15 +151,15 @@ export const describeOAuthError = (
   const data: Record<string, unknown> = isRecord(record.data) ? record.data : {};
 
   switch (record.name) {
-    case 'ProviderAuthOauthMissing':
+    case 'IntegrationOauthAttemptMissing':
       return t('settings.providers.page.auth.oauth.error.sessionExpired');
-    case 'ProviderAuthOauthCodeMissing':
+    case 'IntegrationOauthCodeMissing':
       return t('settings.providers.page.auth.oauth.error.codeRequired');
-    case 'ProviderAuthOauthCallbackFailed':
+    case 'IntegrationOauthFailed':
       return t('settings.providers.page.auth.oauth.error.declined');
-    case 'ProviderAuthValidationFailed':
+    case 'IntegrationValidationFailed':
       return asText(data.message) ?? t('settings.providers.page.auth.oauth.error.invalidInput');
     default:
-      return t(fallbackKey);
+      return asText(record.message) ?? t(fallbackKey);
   }
 };

@@ -1,29 +1,52 @@
 export const SEMANTIC_TYPOGRAPHY = {
-  markdown: '0.9375rem',
-  code: '0.8125rem',
-  uiHeader: '0.9375rem',
-  uiLabel: '0.8750rem',
-  meta: '0.875rem',
-  micro: '0.875rem',
-  /** Settings page / detail-pane title — larger than section headers */
-  settingsPageTitle: '1.125rem',
+  markdown: '0.875rem',
+  code: '0.75rem',
+  uiHeader: '0.875rem',
+  uiLabel: '0.84375rem',
+  meta: '0.78125rem',
+  micro: '0.75rem',
+  settingsPageTitle: '1.0625rem',
 } as const;
 
 export const VSCODE_TYPOGRAPHY = {
-  // Keep VS Code webview typography slightly tighter; VS Code UI chrome already provides density.
-  markdown: '0.9063rem',
-  code: '0.8750rem',
-  uiHeader: '0.9063rem',
-  uiLabel: '0.8438rem',
-  meta: '0.8438rem',
-  micro: '0.7813rem',
-  settingsPageTitle: '1.0625rem',
+  markdown: '0.8438rem',
+  code: '0.8125rem',
+  uiHeader: '0.8438rem',
+  uiLabel: '0.7813rem',
+  meta: '0.7813rem',
+  micro: '0.75rem',
+  settingsPageTitle: '1rem',
 } as const;
 
 export type SemanticTypographyKey = keyof typeof SEMANTIC_TYPOGRAPHY;
 
 export function getTypographyVariable(key: SemanticTypographyKey): string {
   return `--text-${key.replace(/([A-Z])/g, '-$1').toLowerCase()}`;
+}
+
+export const DEFAULT_CHAT_LINE_HEIGHT = 100;
+export const MIN_CHAT_LINE_HEIGHT = 75;
+export const MAX_CHAT_LINE_HEIGHT = 150;
+
+export function clampChatLineHeight(percent: number): number {
+  return Math.max(MIN_CHAT_LINE_HEIGHT, Math.min(MAX_CHAT_LINE_HEIGHT, Math.round(percent)));
+}
+
+export function getChatLineHeightStyle(percent: number): Record<string, string> | undefined {
+  const clamped = clampChatLineHeight(percent);
+  if (clamped === DEFAULT_CHAT_LINE_HEIGHT) return undefined;
+  return { '--chat-line-height-scale': String(clamped / 100) };
+}
+
+export function getScaledTypographyStyle(
+  percent: number,
+  base: Record<SemanticTypographyKey, string> = SEMANTIC_TYPOGRAPHY,
+): Record<string, string> | undefined {
+  if (percent === 100) return undefined;
+  const scale = percent / 100;
+  // SAFETY: base is typed by SemanticTypographyKey, so its own keys are those keys.
+  const entries = Object.entries(base) as Array<[SemanticTypographyKey, string]>;
+  return Object.fromEntries(entries.map(([key, size]) => [getTypographyVariable(key), `calc(${size} * ${scale})`]));
 }
 
 export const typography = {

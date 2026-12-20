@@ -1,5 +1,6 @@
 import React from 'react';
-import type { Agent } from '@opencode-ai/sdk/v2';
+import type { Agent } from '@/lib/opencode/model';
+import { agentLabel } from '@/lib/agentLabel';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -7,15 +8,19 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useAgentsStore, filterVisibleAgents } from '@/stores/useAgentsStore';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useDeviceInfo } from '@/lib/device';
 import { cn } from '@/lib/utils';
-import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
+import { dropdownTriggerVariants, INLINE_DROPDOWN_TRIGGER_CLASS } from '@/components/ui/dropdown-trigger';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
+import { MobileSheetRow } from '@/components/ui/MobileSheetList';
 import { Icon } from "@/components/icon/Icon";
+import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/lib/i18n';
 import { useOpenCodeReadiness } from '@/hooks/useOpenCodeReadiness';
+import { useAgentColors } from '@/hooks/useAgentColors';
+import { restingAgentColor } from '@/lib/agentColors';
 
 interface AgentSelectorProps {
     agentName: string;
@@ -23,6 +28,8 @@ interface AgentSelectorProps {
     className?: string;
     filter?: (agent: Agent) => boolean;
     dropdownPortalToBody?: boolean;
+    directory?: string | null;
+    loadFailed?: boolean;
 }
 
 export const AgentSelector: React.FC<AgentSelectorProps> = ({
@@ -31,17 +38,25 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
     className,
     filter,
     dropdownPortalToBody = false,
+    directory,
+    loadFailed = false,
 }) => {
     const { t } = useI18n();
-    const { isReady, isUnavailable } = useOpenCodeReadiness();
-    const configAgents = useConfigStore((state) => state.agents);
+    const getAgentColor = useAgentColors();
+    const readiness = useOpenCodeReadiness('agents', directory, true);
+    const isReady = readiness.isReady;
+    const isUnavailable = readiness.isUnavailable || loadFailed;
+    const configAgents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory));
     const agentsStoreAgents = useAgentsStore((state) => state.agents);
     const loadAgentsStore = useAgentsStore((state) => state.loadAgents);
     const loadConfigAgents = useConfigStore((state) => state.loadAgents);
     const rawAgents = React.useMemo(() => {
+        if (directory !== undefined) return configAgents;
         if (Array.isArray(configAgents) && configAgents.length > 0) return configAgents;
         return Array.isArray(agentsStoreAgents) ? agentsStoreAgents : [];
-    }, [configAgents, agentsStoreAgents]);
+    }, [configAgents, agentsStoreAgents, directory]);
+    const selectedAgent = rawAgents.find((agent) => agent.name === agentName);
+    const selectedAgentLabel = selectedAgent ? agentLabel(selectedAgent, t) : agentName;
     const agents = React.useMemo(() => {
         const visible = filterVisibleAgents(rawAgents);
         return filter ? visible.filter(filter) : visible;
@@ -53,10 +68,14 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
     const [isMobilePanelOpen, setIsMobilePanelOpen] = React.useState(false);
 
     React.useEffect(() => {
+        if (directory !== undefined) {
+            void loadConfigAgents({ directory });
+            return;
+        }
         if (rawAgents.length > 0) return;
         void loadConfigAgents();
         void loadAgentsStore();
-    }, [rawAgents.length, loadConfigAgents, loadAgentsStore]);
+    }, [directory, rawAgents.length, loadConfigAgents, loadAgentsStore]);
 
     const closeMobilePanel = () => setIsMobilePanelOpen(false);
 
@@ -73,54 +92,27 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                     onClose={closeMobilePanel}
                     title={t('settings.commands.agentSelector.title')}
                 >
-                <div className="space-y-1">
-                    <button
-                        type="button"
-                        className={cn(
-                            'flex w-full items-center justify-between rounded-lg border border-border/40 bg-background/95 px-2 py-1.5 text-left',
-                            !agentName ? 'bg-primary/10 text-primary' : 'text-foreground'
-                        )}
+                <MobileSheetRow
+                    selected={!agentName}
+                    onClick={() => {
+                        handleAgentChange('');
+                        closeMobilePanel();
+                    }}
+                >
+                    {t('settings.commands.agentSelector.notSelected')}
+                </MobileSheetRow>
+                {agents.map((agent) => (
+                    <MobileSheetRow
+                        key={agent.name}
+                        selected={agent.name === agentName}
                         onClick={() => {
-                            handleAgentChange('');
+                            handleAgentChange(agent.name);
                             closeMobilePanel();
                         }}
                     >
-                        <span className={cn('typography-meta', !agentName ? 'font-medium' : 'text-muted-foreground')}>
-                            {t('settings.commands.agentSelector.notSelected')}
-                        </span>
-                        {!agentName && <div className="h-2 w-2 rounded-full bg-primary" />}
-                    </button>
-                    {agents.map((agent) => {
-                        const isSelected = agent.name === agentName;
-
-                        return (
-                            <button
-                                key={agent.name}
-                                type="button"
-                                className={cn(
-                                    'flex w-full items-center justify-between rounded-lg border border-border/40 bg-background/95 px-2 py-1.5 text-left',
-                                    isSelected ? 'bg-primary/10 text-primary' : 'text-foreground'
-                                )}
-                                onClick={() => {
-                                    handleAgentChange(agent.name);
-                                    closeMobilePanel();
-                                }}
-                            >
-                                <div className="flex flex-col">
-                                    <span className="typography-meta font-medium">{agent.name}</span>
-                                    {agent.description && (
-                                        <span className="typography-micro text-muted-foreground">
-                                            {agent.description}
-                                        </span>
-                                    )}
-                                </div>
-                                {isSelected && (
-                                    <div className="h-2 w-2 rounded-full bg-primary" />
-                                )}
-                            </button>
-                        );
-                    })}
-                </div>
+                        {agentLabel(agent, t)}
+                    </MobileSheetRow>
+                ))}
             </MobileOverlayPanel>
         );
     };
@@ -133,22 +125,22 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                     onClick={isReady ? () => setIsMobilePanelOpen(true) : undefined}
                     disabled={!isReady}
                     className={cn(
-                        dropdownTriggerVariants(),
-                        'w-full',
+                        dropdownTriggerVariants({ size: 'mobile' }),
+                        'w-fit max-w-full',
                         className
                     )}
                 >
                     <div className="flex items-center gap-2">
-                        {!isReady ? (
+                        {!isReady && !agentName ? (
                             <>
-                                <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                                {isUnavailable ? <Icon name="error-warning" className="h-3.5 w-3.5 text-muted-foreground" /> : <Spinner className="h-3.5 w-3.5 text-muted-foreground" />}
                                 <span className="typography-meta text-muted-foreground">{isUnavailable ? t('common.unavailable') : t('common.loading')}</span>
                             </>
                         ) : (
                             <>
                                 <Icon name="robot-2" className="h-3.5 w-3.5 text-muted-foreground" />
                                 <span className="typography-meta font-medium text-foreground">
-                                    {agentName || t('settings.commands.agentSelector.selectAgentPlaceholder')}
+                                    {selectedAgentLabel || t('settings.commands.agentSelector.selectAgentPlaceholder')}
                                 </span>
                             </>
                         )}
@@ -157,29 +149,43 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                 </button>
             ) : !isReady ? (
                 <div className={cn(
-                    dropdownTriggerVariants({ size: 'sm' }),
-                    'w-fit opacity-60',
-                    className
+                    className,
+                    'flex h-8 w-max max-w-full min-w-0 items-center gap-1.5 rounded-md border-0 bg-transparent dark:bg-transparent px-1.5 -ms-1.5 shadow-none opacity-60',
                 )}>
-                    <Icon name="loader-4" className="h-3 w-3 animate-spin text-muted-foreground flex-shrink-0" />
-                    <span className="typography-micro font-medium whitespace-nowrap text-muted-foreground">
-                        {isUnavailable ? t('common.unavailable') : t('common.loading')}
+                    {agentName ? (
+                        <Icon
+                            name="ai-agent"
+                            className="size-4 flex-shrink-0"
+                            style={{ color: restingAgentColor(getAgentColor(agentName).color) }}
+                        />
+                    ) : isUnavailable ? (
+                        <Icon name="error-warning" className="size-4 text-muted-foreground flex-shrink-0" />
+                    ) : (
+                        <Spinner className="size-4 text-muted-foreground flex-shrink-0" />
+                    )}
+                    <span className="typography-meta font-medium whitespace-nowrap text-muted-foreground">
+                        {selectedAgentLabel || (isUnavailable ? t('common.unavailable') : t('common.loading'))}
                     </span>
+                    <Icon name="arrow-down-s" className="size-4 flex-shrink-0 text-muted-foreground" />
                 </div>
             ) : (
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                        <div className={cn(
-                            dropdownTriggerVariants({ size: 'sm' }),
-                            'w-fit cursor-pointer',
-                            className
+                        <button type="button" className={cn(
+                            className,
+                            INLINE_DROPDOWN_TRIGGER_CLASS,
+                            'gap-1.5 px-1.5 -ms-1.5 cursor-pointer hover:bg-interactive-hover/50',
                         )}>
-                            <Icon name="robot-2" className="h-3 w-3 flex-shrink-0 text-muted-foreground" />
-                            <span className="typography-micro min-w-0 flex-1 truncate text-left font-medium">
-                                {agentName || t('settings.commands.agentSelector.notSelected')}
+                            <Icon
+                                name="ai-agent"
+                                className={cn('size-4 flex-shrink-0', !agentName && 'text-muted-foreground')}
+                                style={agentName ? { color: restingAgentColor(getAgentColor(agentName).color) } : undefined}
+                            />
+                            <span className={cn('typography-meta max-w-[min(48vw,16rem)] truncate text-start font-medium', agentName ? 'text-foreground' : 'text-muted-foreground')}>
+                                {selectedAgentLabel || t('settings.commands.agentSelector.notSelected')}
                             </span>
-                            <Icon name="arrow-down-s" className="h-3 w-3 flex-shrink-0 text-muted-foreground" />
-                        </div>
+                            <Icon name="arrow-down-s" className="size-4 flex-shrink-0 text-muted-foreground" />
+                        </button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent className="max-w-[300px]" portalToBody={dropdownPortalToBody}>
                         <DropdownMenuItem
@@ -191,10 +197,12 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                         {agents.map((agent) => (
                             <DropdownMenuItem
                                 key={agent.name}
-                                className="typography-meta"
+                                className="typography-meta flex items-center gap-2"
                                 onSelect={() => handleAgentChange(agent.name)}
                             >
-                                <span className="font-medium">{agent.name}</span>
+                                 <span aria-hidden="true" className="h-1 w-1 flex-shrink-0 rounded-full" style={{ background: getAgentColor(agent.name).color }} />
+                                <span className="font-medium flex-1 truncate">{agentLabel(agent, t)}</span>
+                                {agent.name === agentName ? <Icon name="check" className="size-4 flex-shrink-0 text-inherit" /> : null}
                             </DropdownMenuItem>
                         ))}
                     </DropdownMenuContent>

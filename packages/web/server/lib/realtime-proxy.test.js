@@ -20,15 +20,15 @@ const closeServer = async (server) => {
   await new Promise((resolve) => server.close(() => resolve()));
 };
 
-const startProxyServer = async ({ apiBaseUrl, authToken = 'ui-token', originAllowed = true } = {}) => {
+const startProxyServer = async ({ apiBaseUrl, authToken = 'ui-token', originAllowed = true, requestHeaders = { 'X-Proxy-Auth': 'secret' }, runtimeConfig } = {}) => {
   const app = express();
   const server = http.createServer(app);
   const runtime = attachRealtimeProxy({
     app,
     server,
-    getDesktopRuntimeConfig: () => ({
+    getDesktopRuntimeConfig: () => runtimeConfig || ({
       apiBaseUrl,
-      requestHeaders: { 'X-Proxy-Auth': 'secret' },
+      requestHeaders,
     }),
     getUiAuthController: () => ({
       ensureSessionToken: async () => authToken,
@@ -102,6 +102,69 @@ describe('realtime proxy URL builders', () => {
 });
 
 describe('realtime proxy', () => {
+  it('reads the unchecked runtime URL once before validating it', async () => {
+    const upstream = await startSseUpstream();
+    let reads = 0;
+    const { origin, runtime } = await startProxyServer({
+      runtimeConfig: {
+        get apiBaseUrl() {
+          reads += 1;
+          return reads === 1 ? upstream.origin : '';
+        },
+        requestHeaders: { 'X-Proxy-Auth': 'secret' },
+      },
+    });
+    try {
+      const response = await fetch(buildRealtimeProxySseUrl(origin, `${upstream.origin}/api/global/event`));
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(reads).toBe(1);
+    } finally {
+      runtime.stop();
+    }
+  });
+
+  it('keeps runtime header validation for unchecked values and forbidden headers', async () => {
+    const upstream = await startSseUpstream();
+    const { origin, runtime } = await startProxyServer({
+      apiBaseUrl: upstream.origin,
+      requestHeaders: {
+        'X-Safe': ' trimmed ',
+        Authorization: 'discarded',
+        'X-Number': 42,
+        'X-Lines': 'first\r\nsecond',
+        'Bad:Name': 'discarded',
+      },
+    });
+    try {
+      const response = await fetch(buildRealtimeProxySseUrl(origin, `${upstream.origin}/api/global/event`));
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(upstream.requests[0].headers['x-safe']).toBe('trimmed');
+      for (const name of ['authorization', 'x-number', 'x-lines', 'bad:name']) {
+        expect(upstream.requests[0].headers[name]).toBeUndefined();
+      }
+    } finally {
+      runtime.stop();
+    }
+  });
+
+  it('retains enumerable string headers from arrays', async () => {
+    const upstream = await startSseUpstream();
+    const { origin, runtime } = await startProxyServer({
+      apiBaseUrl: upstream.origin,
+      requestHeaders: [' array-value '],
+    });
+    try {
+      const response = await fetch(buildRealtimeProxySseUrl(origin, `${upstream.origin}/api/global/event`));
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(upstream.requests[0].headers['0']).toBe('array-value');
+    } finally {
+      runtime.stop();
+    }
+  });
+
   it('streams SSE chunks and forwards safe SSE headers with configured runtime headers', async () => {
     const upstream = await startSseUpstream();
     const { origin, runtime } = await startProxyServer({ apiBaseUrl: upstream.origin });
@@ -228,6 +291,35 @@ describe('realtime proxy', () => {
     }
   });
 
+  it('proxies the sockets of an isolated space by path shape, and refuses another path under the prefix', async () => {
+    const seen = [];
+    const upstreamServer = http.createServer();
+    const upstreamWs = new WebSocketServer({ server: upstreamServer });
+    upstreamWs.on('connection', (socket, request) => {
+      seen.push(request.url);
+      socket.send('ready');
+    });
+    const upstreamOrigin = await listen(upstreamServer);
+    const { origin, runtime } = await startProxyServer({ apiBaseUrl: upstreamOrigin });
+    const attempt = (path) => new Promise((resolve, reject) => {
+      const client = new WebSocket(buildRealtimeProxyWsUrl(origin, `${upstreamOrigin.replace(/^http:/, 'ws:')}${path}`), { headers: { Origin: 'openchamber-ui://app' } });
+      client.once('message', (data) => { client.close(); resolve({ message: data.toString() }); });
+      client.once('close', (code) => resolve({ code }));
+      client.once('error', reject);
+    });
+
+    try {
+      expect(await attempt('/api/spaces/a1b2c3d4e5f6/terminal/ws')).toEqual({ message: 'ready' });
+      expect(await attempt('/api/spaces/a1b2c3d4e5f6/event/ws?directory=%2Fspaces%2Fa1b2c3d4e5f6%2Frepo')).toEqual({ message: 'ready' });
+      expect(await attempt('/api/spaces/a1b2c3d4e5f6/dictation/ws')).toEqual({ code: 1008 });
+      expect(await attempt('/api/spaces/A1B2C3D4E5F6/terminal/ws')).toEqual({ code: 1008 });
+      expect(seen).toEqual(['/api/spaces/a1b2c3d4e5f6/terminal/ws', '/api/spaces/a1b2c3d4e5f6/event/ws?directory=%2Fspaces%2Fa1b2c3d4e5f6%2Frepo']);
+      upstreamWs.close();
+    } finally {
+      runtime.stop();
+    }
+  });
+
   it('allows first passwordless WebSocket proxy upgrade without an existing cookie', async () => {
     const upstreamServer = http.createServer();
     const upstreamWs = new WebSocketServer({ server: upstreamServer });
@@ -254,6 +346,38 @@ describe('realtime proxy', () => {
     } finally {
       runtime.stop();
       uiAuthController.dispose?.();
+    }
+  });
+
+  it('closes the proxied client cleanly when upstream closes without a status code or drops abnormally', async () => {
+    for (const action of ['bare-close', 'terminate']) {
+      const upstreamServer = http.createServer();
+      const upstreamWs = new WebSocketServer({ server: upstreamServer });
+      upstreamWs.on('connection', (socket) => {
+        socket.on('message', () => {
+          if (action === 'bare-close') socket.close();
+          else socket.terminate();
+        });
+      });
+      const upstreamOrigin = await listen(upstreamServer);
+      const { origin, runtime } = await startProxyServer({ apiBaseUrl: upstreamOrigin });
+      let client;
+      try {
+        const target = `${upstreamOrigin.replace(/^http:/, 'ws:')}/api/global/event/ws`;
+        client = new WebSocket(buildRealtimeProxyWsUrl(origin, target), {
+          headers: { Origin: 'openchamber-ui://app' },
+        });
+        const closeCode = await new Promise((resolve, reject) => {
+          client.once('open', () => client.send('trigger'));
+          client.once('close', (code) => resolve(code));
+          client.once('error', reject);
+        });
+        expect(closeCode).toBe(1000);
+      } finally {
+        client?.terminate();
+        upstreamWs.close();
+        runtime.stop();
+      }
     }
   });
 });

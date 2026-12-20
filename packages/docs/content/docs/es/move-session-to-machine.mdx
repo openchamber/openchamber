@@ -1,0 +1,14 @@
+---
+title: Mover una sesión a otra máquina
+description: Continúa una sesión y sus cambios sin confirmar en otro ordenador.
+---
+
+# Mover una sesión a otra máquina
+
+1. Abre el menú de una sesión de proyecto que no esté ejecutándose y selecciona **Mover a ›**. Elige la [máquina](/es/remote-instances/) en **Otros equipos**. Si allí falta el proyecto, [prepáralo](/es/projects-on-machines/).
+2. Revisa la copia de trabajo de destino y los archivos que se copiarán. Si la rama aún no está en el remoto, marca en el diálogo **Haz primero push de … a origin**, que indica el nombre de la rama.
+3. Selecciona **Mover**. OpenChamber abre la sesión movida en la otra máquina y continúas allí.
+
+Se trasladan el historial y los cambios sin confirmar en archivos que Git ya sigue. Los archivos nuevos que Git aún no sigue solo se copian por HTTPS, SSH o [Private Relay](/es/private-relay/). Si la conexión no lo permite, el diálogo enumera los archivos y bloquea el traslado. Los archivos y los cambios también quedan en la máquina de origen.
+
+La sesión original sale de **En curso**. Si la abres más tarde, te lleva a la sesión en la otra máquina; cuando esa máquina no es accesible desde aquí, un aviso indica **Esta sesión se movió a** ella.

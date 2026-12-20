@@ -1,9 +1,18 @@
-import type { OpencodeClient, Session } from "@opencode-ai/sdk/v2";
-import { runBackgroundNetworkTask } from '@/lib/background-network';
+import type { Session } from "@/lib/opencode/model";
+import type { SessionListOptions, SessionPage } from "@/lib/opencode/client";
+import { useSpacesStore, type SpaceMark } from "@/lib/spaces/spaces-store";
+import { applyMachineHeadMark, applyNodeMarks, parseNodeMarks, type NodeMark } from "@/lib/locations/nodes-store";
+import { runSessionListNetworkTask } from '@/lib/background-network';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { retry } from "@/sync/retry";
 import { stripSessionListDetails } from "@/sync/sanitize";
+import { internSessionRecord } from "@/sync/session-record-intern";
 import { startSessionLoadPerformanceEvent } from "@/sync/session-load-performance";
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { keepHeldChildren } from './childSessionsWindow';
+import { mergeSessionDirectoryMetadata } from './globalSessionStructure';
+import type { GlobalSessionMutation } from './useGlobalSessionsStore';
 
 export type GlobalSessionRecord = Session & {
     project?: {
@@ -19,87 +28,19 @@ export const filterManagedChatsForRuntime = (sessions: Session[], vscode: boolea
         : sessions
 );
 
-const toNumber = (value: string | null): number | null => {
-    if (!value) {
-        return null;
-    }
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
-};
-
-const readResponseHeader = (response: unknown, header: string): string | null => {
-    if (!response || typeof response !== "object") {
-        return null;
-    }
-    const container = response as { headers?: unknown };
-    const headers = container.headers;
-    if (!headers || typeof headers !== "object") {
-        return null;
-    }
-
-    const maybeGet = headers as { get?: (name: string) => string | null };
-    if (typeof maybeGet.get === "function") {
-        return maybeGet.get(header);
-    }
-
-    const maybeRecord = headers as Record<string, unknown>;
-    const direct = maybeRecord[header] ?? maybeRecord[header.toLowerCase()];
-    return typeof direct === "string" ? direct : null;
-};
-
-const formatSdkError = (error: unknown): string => {
-    if (error instanceof Error) return error.message;
-    if (typeof error === "string") return error;
-    if (error && typeof error === "object" && "message" in error && typeof (error as { message?: unknown }).message === "string") {
-        return (error as { message: string }).message;
-    }
-    try {
-        return JSON.stringify(error);
-    } catch {
-        return String(error);
-    }
-};
-
-const unwrapSessionList = (
-    result: { data?: Session[]; error?: unknown; response?: { status?: number } },
-    operation: string,
-): GlobalSessionRecord[] => {
-    if (result.error) {
-        const status = result.response?.status;
-        const error = new Error(`${operation} failed${status ? ` (${status})` : ""}: ${formatSdkError(result.error)}`);
-        if (status !== undefined) {
-            (error as Error & { status?: number }).status = status;
-        }
-        throw error;
-    }
-
-    if (!Array.isArray(result.data)) {
-        const error = new Error(`${operation} returned no data`);
-        (error as Error & { status?: number }).status = 503;
-        throw error;
-    }
-
-    return result.data as GlobalSessionRecord[];
-};
-
-/**
- * OpenCode's `archived` query flag means "also include archived sessions", not
- * "return only archived sessions": the server simply drops its
- * `time_archived IS NULL` condition. Callers that ask for the archived list
- * expect archived-only records, so narrow the response here, at the data
- * boundary, instead of leaving every consumer to re-derive it.
- */
 const isArchivedSession = (session: GlobalSessionRecord): boolean => Boolean(session.time?.archived);
 
-/**
- * Split an inclusive (`archived: true`) session page stream into active and
- * archived buckets. Restored sessions carry `time.archived === 0` (see
- * `UNARCHIVED_TIMESTAMP` in `sync/session-actions.ts`); the truthiness check
- * classifies them as active even though the server's own
- * `time_archived IS NULL` filter would still exclude them, which is why the
- * global cache must split client-side instead of issuing an
- * `archived: false` request for its active list.
- */
+export const addUnlistedLiveSessions = (active: Session[], archived: readonly Session[], live?: readonly Session[]): Session[] => {
+  if (!live || live.length === 0) return active;
+  const listed = new Set([...active, ...archived].map((session) => session.id));
+  const unlisted = live.filter((session) => {
+    if (listed.has(session.id)) return false;
+    listed.add(session.id);
+    return true;
+  });
+  return unlisted.length > 0 ? [...active, ...unlisted] : active;
+};
+
 export const splitGlobalSessionsByArchived = <T extends GlobalSessionRecord>(
     sessions: T[],
 ): { active: T[]; archived: T[] } => {
@@ -112,79 +53,156 @@ export const splitGlobalSessionsByArchived = <T extends GlobalSessionRecord>(
     return { active, archived };
 };
 
+export type SessionPageLister = (options: SessionListOptions) => Promise<SessionPage>;
+
+export function readClippedMachineHeads(marks: NodeMark[] | null, refresh: (options: { machineId: string }) => Promise<boolean>) {
+    for (const mark of marks ?? []) if (mark.clipped) void refresh({ machineId: mark.id });
+}
+
+export function applySpaceHeadMarks(marks: SpaceMark[]) {
+    const state = useSpacesStore.getState();
+    if (state.spaces.size !== marks.length || marks.some((mark) => {
+        const previous = state.spaces.get(mark.id);
+        return !previous || previous.name !== mark.name || previous.state !== mark.state
+            || previous.projectDirectory !== mark.projectDirectory || previous.directory !== mark.directory;
+    })) state.applyMarks(marks);
+}
+
+export function reconcileGlobalList(
+    sessions: Session[],
+    previous: { activeSessions: Session[]; archivedSessions: Session[] },
+    marks: NodeMark[] | null,
+    windowed: boolean,
+) {
+    const loaded = splitGlobalSessionsByArchived(sessions);
+    const held = keepHeldChildren(loaded, previous, sessions, windowed);
+    const partial = marks && new Set(marks.filter((mark) => mark.state !== 'complete').map((mark) => mark.id));
+    if (partial?.size === 0) return held;
+    const listed = new Set(sessions.map((session) => session.id));
+    const retain = (record: Session) => {
+        const node = nodeIdOfLocation(record.directory);
+        return node && (!partial || partial.has(node)) && !listed.has(record.id);
+    };
+    return {
+        active: held.active.concat(previous.activeSessions.filter(retain)),
+        archived: held.archived.concat(previous.archivedSessions.filter(retain)),
+    };
+}
+
+export async function readGlobalHead(list: SessionPageLister, pageSize: number, rootsOnly: boolean, isKnown: (session: Session) => boolean, machineId?: string) {
+    let spaceMarks: SpaceMark[] = [];
+    const completeNodes = new Set<string>();
+    const sessions = await listGlobalSessionPages(list, {
+        pageSize: machineId ? 100 : pageSize, rootsOnly, machineId,
+        onSpaces: (spaces) => { spaceMarks = spaces ?? []; },
+        onNodes: (nodes) => { for (const node of nodes ?? []) if (node.state === 'complete') completeNodes.add(node.id); },
+        stopAfterPage: (page) => page.some(isKnown),
+    });
+    return { sessions, spaceMarks, completeNodes };
+}
+
+export function sessionHeadMutations(
+    sessions: Session[], completeNodes: Set<string>, baselineRevision: number,
+    state: { entityById: ReadonlyMap<string, Session>; mutationRevisionBySessionId: ReadonlyMap<string, number> },
+    sameRecord: (existing: Session, incoming: Session) => boolean,
+): GlobalSessionMutation[] {
+    const mutations: GlobalSessionMutation[] = [];
+    const unchangedSinceRead = (id: string) => (state.mutationRevisionBySessionId.get(id) ?? 0) <= baselineRevision;
+    if (completeNodes.size) {
+        const listed = new Set(sessions.map((session) => session.id));
+        for (const session of state.entityById.values()) {
+            if (completeNodes.has(nodeIdOfLocation(session.directory) ?? '') && !listed.has(session.id) && unchangedSinceRead(session.id)) {
+                mutations.push({ type: 'remove', sessionId: session.id });
+            }
+        }
+    }
+    for (const session of sessions) {
+        if (!unchangedSinceRead(session.id)) continue;
+        const existing = state.entityById.get(session.id);
+        if (existing && nodeIdOfLocation(session.directory) && (existing.time?.updated ?? 0) > (session.time?.updated ?? 0)) continue;
+        const merged = mergeSessionDirectoryMetadata(session, existing);
+        if (!existing || !sameRecord(existing, merged)) mutations.push({ type: 'upsert', session: merged });
+    }
+    return mutations;
+}
+
 export async function listGlobalSessionPages(
-    apiClient: OpencodeClient,
+    listPage: SessionPageLister,
     options: {
         directory?: string;
-        archived: boolean;
-        /**
-         * When `archived` is true, narrow results to records carrying a truthy
-         * `time.archived` (default true). Pass false to receive the inclusive
-         * server response unfiltered, e.g. to split active/archived locally.
-         */
-        narrowToArchived?: boolean;
-        roots?: boolean;
+        machineId?: string;
+        parentID?: string;
+        rootsOnly?: boolean;
         pageSize: number;
         onPage?: (sessions: GlobalSessionRecord[]) => void;
+        stopAfterPage?: (sessions: GlobalSessionRecord[]) => boolean;
+        onSpaces?: (spaces: SpaceMark[] | null) => void;
+        onNodes?: (nodes: NodeMark[] | null) => void;
     },
 ): Promise<GlobalSessionRecord[]> {
     const all: GlobalSessionRecord[] = [];
+    const isCurrent = captureRuntimeInstance();
+    const runtimeKey = getRuntimeKey();
     const seenIds = new Set<string>();
-    let cursor: number | undefined;
-    const narrowToArchived = options.narrowToArchived !== false;
-    let operation: string;
-    if (!options.directory) {
-        operation = `global-sessions.${options.archived ? (narrowToArchived ? "archived" : "all") : "active"}`;
-    } else if (options.roots === true) {
-        operation = "bootstrap.sessions.roots";
-    } else if (options.archived) {
-        operation = narrowToArchived ? "bootstrap.sessions.archived" : "bootstrap.sessions.all";
-    } else {
-        operation = "bootstrap.sessions.all";
-    }
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+    const operation = options.directory ? "bootstrap.sessions.all" : "global-sessions.all";
+
     while (true) {
         let attempts = 0;
         const finishPerformanceEvent = startSessionLoadPerformanceEvent({
             operation,
             caller: cursor === undefined ? "initial-page" : "pagination",
         });
-        const { response, payload } = await runBackgroundNetworkTask(() => retry(
-            async () => {
+        const page = await retry(
+            () => runSessionListNetworkTask(async () => {
+                if (!isCurrent()) throw new Error('Runtime instance changed');
                 attempts += 1;
-                const response = await apiClient.experimental.session.list({
-                    ...(options.directory ? { directory: options.directory } : {}),
-                    archived: options.archived,
-                    ...(options.roots !== undefined ? { roots: options.roots } : {}),
+                return await listPage({
+                    ...(options.directory ? { directory: options.directory } : { global: true }),
+                    ...(options.machineId && { machineId: options.machineId }),
+                    parentID: options.parentID,
+                    rootsOnly: options.rootsOnly,
                     limit: options.pageSize,
                     ...(cursor !== undefined ? { cursor } : {}),
                 });
-                const payload = unwrapSessionList(response, "experimental.session.list")
-                    .map((session) => stripSessionListDetails(session) as GlobalSessionRecord);
-                return { response, payload };
-            },
-            { attempts: 3, delay: 500, retryIf: () => true },
-        )).catch((error) => {
+            }),
+            { attempts: 3, delay: 500, retryIf: () => isCurrent() },
+        ).catch((error) => {
             finishPerformanceEvent("error", { retryCount: Math.max(0, attempts - 1) });
             throw error;
         });
 
+        if (page === undefined || !isCurrent()) {
+            finishPerformanceEvent("error", { retryCount: Math.max(0, attempts - 1) });
+            throw new Error('Runtime instance changed');
+        }
+        if (cursor === undefined) {
+            if (!options.machineId) options.onSpaces?.(page.spaces ?? null);
+            if (!options.directory) {
+                const nodes = parseNodeMarks(page.nodes);
+                if (options.machineId) {
+                    const target = nodes?.find((node) => node.id === options.machineId);
+                    if (target) applyMachineHeadMark(target);
+                    options.onNodes?.(target ? [target] : null);
+                } else {
+                    applyNodeMarks(nodes);
+                    options.onNodes?.(nodes);
+                }
+            }
+        }
+        const payload = page.sessions.map((session) => stripSessionListDetails(session) as GlobalSessionRecord);
         finishPerformanceEvent("complete", {
             retryCount: Math.max(0, attempts - 1),
             recordCount: payload.length,
         });
-        if (payload.length === 0) break;
 
-        // `appended` tracks pagination progress over the raw response, while
-        // `accepted` holds the records this call actually returns. Filtering
-        // must not feed the pagination guards below, otherwise a page that is
-        // full upstream but mostly non-archived would look like a last page.
-        let appended = 0;
         const accepted: GlobalSessionRecord[] = [];
-        for (const session of payload) {
-            if (!session?.id || seenIds.has(session.id)) continue;
-            seenIds.add(session.id);
-            appended += 1;
-            if (options.archived && narrowToArchived && !isArchivedSession(session)) continue;
+        for (const parsed of payload) {
+            if (!parsed?.id || seenIds.has(parsed.id)) continue;
+            if (options.machineId && nodeIdOfLocation(parsed.directory) !== options.machineId) continue;
+            seenIds.add(parsed.id);
+            const session = internSessionRecord(runtimeKey, parsed);
             all.push(session);
             accepted.push(session);
         }
@@ -192,23 +210,14 @@ export async function listGlobalSessionPages(
             options.onPage?.(accepted);
         }
 
-        // Stop on partial page — nothing more to fetch.
-        if (payload.length < options.pageSize) break;
-
-        // Prefer server header; fall back to last session's `time.updated`
-        // (cursor semantics on server = "updated strictly before this timestamp").
-        const headerCursor = toNumber(readResponseHeader(response, "x-next-cursor"));
-        const lastUpdated = payload[payload.length - 1]?.time?.updated;
-        const nextCursor = headerCursor
-            ?? (typeof lastUpdated === "number" && Number.isFinite(lastUpdated) ? lastUpdated : undefined);
-
-        if (nextCursor === undefined) break;
-        // Loop guard: cursor must move backwards in time.
-        if (cursor !== undefined && nextCursor >= cursor) break;
-        // Every id in this page already seen — stop to avoid spinning.
-        if (appended === 0) break;
-
-        cursor = nextCursor;
+        const next = page.cursor.next;
+        if (!next || options.machineId) break;
+        if (seenCursors.has(next) || (accepted.length === 0 && !options.rootsOnly)) {
+            throw new Error("Session pagination did not advance; retaining the previous snapshot");
+        }
+        seenCursors.add(next);
+        if (options.stopAfterPage?.(accepted)) break;
+        cursor = next;
     }
 
     return all;

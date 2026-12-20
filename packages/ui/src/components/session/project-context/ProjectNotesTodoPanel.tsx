@@ -1,11 +1,12 @@
 import React from 'react';
+import { PROJECT_KNOWLEDGE_TABS } from '@openchamber/sdk';
 
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
-import { Input } from '@/components/ui/input';
 import { useI18n } from '@/lib/i18n';
-import { resolveProjectContextId, type ProjectRef, type ProjectTodoItem } from '@/lib/projectContextApi';
+import { resolveProjectContextId, type ProjectRef, type ProjectTodoChange, type ProjectTodoItem } from '@/lib/projectContextApi';
+import { observeProjectContext } from '@/lib/projectContextSync';
 import { cn } from '@/lib/utils';
 import { selectProjectMemoryForPath, useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
 import { countHighlightedMemories, memoryViewKey } from '@/lib/agentMemoryBadges';
@@ -16,118 +17,65 @@ import { MemorySection } from './MemorySection';
 import { NotesSection } from './NotesSection';
 import { PlansSection } from './PlansSection';
 import { TodosSection } from './TodosSection';
+import { ContextPanelHeaderSlotProvider, ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
+import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
 import { useProjectTodoSend } from './useProjectTodoSend';
-import { fetchSessionKnowledgeSummary, setSessionProjectContextPin, type SessionProjectContextPins } from '@/lib/sessionKnowledgeApi';
-import { useSessionUIStore } from '@/sync/session-ui-store';
+import { sortTodosWithCompletedLast } from './todoList';
+import { KnowledgeSearchBar } from './KnowledgeSearchBar';
+import { KnowledgeBackButton } from './KnowledgeEntryView';
+import { KnowledgeSplit } from './KnowledgeSplit';
+import { Button } from '@/components/ui/button';
+import { DelegatedTooltip } from '@/components/ui/row-tooltip';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { memoryDeleteKey, noteDeleteKey, planDeleteKey, usePendingKnowledgeDeletes } from './pendingKnowledgeDeletes';
+import { matchesRankQuery } from '@/lib/search/fuzzySearch';
+import { useSessionKnowledgePins } from './useSessionKnowledgePins';
+import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
+import { useKnowledgeNoteRequest } from '@/hooks/useKnowledgeNoteRequest';
 
-/** Lazy: the plan editor is a large view, and most panel visits never open it. */
-const PlanView = React.lazy(() => import('@/components/views/PlanView').then((module) => ({ default: module.PlanView })));
+const ROW_TOOLTIP_CLASS = 'transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100';
+
+const PlanView = lazyWithChunkRecovery(() => import('@/components/views/PlanView').then((module) => ({ default: module.PlanView })));
 
 interface ProjectNotesTodoPanelProps {
+  executionDirectory?: string;
   projectRef: ProjectRef | null;
+  visible?: boolean;
   projectLabel?: string | null;
   canCreateWorktree?: boolean;
   onActionComplete?: () => void;
-  /** When provided, opening a plan calls this instead of the desktop context
-      panel tab — hosts without ContextPanel (mobile) render their own viewer.
-      The plan carries its owner so the host's viewer cannot guess wrong. */
+  onNavigatedToChat?: () => void;
   onOpenPlan?: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
   className?: string;
 }
 
-type ProjectContextTab = 'notes' | 'todos' | 'plans' | 'memory';
+const TAB_ORDER = [...PROJECT_KNOWLEDGE_TABS, 'memory'] as const;
+type ProjectContextTab = (typeof TAB_ORDER)[number];
 
-const TAB_ORDER: ProjectContextTab[] = ['notes', 'todos', 'plans', 'memory'];
+const SPLIT_MIN_WIDTH = 1040;
 
-/** Wide enough for the longest section label, narrow enough to leave the
-    content column usable in a half-width panel. */
-const SIDEBAR_MIN_WIDTH = 120;
-const SIDEBAR_MAX_WIDTH = 320;
-
-const clampSidebarWidth = (width: number): number => (
-  Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(width)))
-);
-
-const sortTodosWithCompletedLast = (items: ProjectTodoItem[]): ProjectTodoItem[] => [
-  ...items.filter((todo) => !todo.completed),
-  ...items.filter((todo) => todo.completed),
-];
-
-const matches = (haystack: string, needle: string): boolean => (
-  haystack.toLowerCase().includes(needle)
-);
-
-/**
- * Notes, todos, and plans for the active project.
- *
- * The three lists are tabs rather than one stacked column: stacking gave each
- * list its own scroller inside the panel's scroller, which only got worse as
- * lists grew and forced the todo list to carry a manual resize handle just to
- * stay usable.
- *
- * Search sits above the tabs and stays panel-wide. Tabs divide, and search is
- * the one thing that division would hurt — you do not always remember whether
- * something was written as a note or lives in a plan — so the tab bar doubles
- * as the result summary by showing per-tab match counts.
- *
- * Storage is server-owned and reached through `useProjectContextStore`.
- */
 export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   projectRef,
+  executionDirectory = projectRef?.path,
+  visible = true,
   projectLabel,
   canCreateWorktree = false,
   onActionComplete,
+  onNavigatedToChat,
   onOpenPlan,
   className,
 }) => {
+  const inPanelHeader = useInContextPanelHeader();
   const { t } = useI18n();
 
   const projectContextId = React.useMemo(() => resolveProjectContextId(projectRef), [projectRef]);
   const contextEntry = useProjectContextStore(
     (state) => (projectContextId ? state.entries[projectContextId] : undefined) ?? EMPTY_PROJECT_CONTEXT_ENTRY,
   );
-  const loadProjectContext = useProjectContextStore((state) => state.load);
   const saveTodos = useProjectContextStore((state) => state.saveTodos);
-  const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
-  const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
-  const newSessionDraft = useSessionUIStore((state) => state.newSessionDraft);
-  const setDraftProjectContextPin = useSessionUIStore((state) => state.setDraftProjectContextPin);
-  const [sessionPins, setSessionPins] = React.useState<SessionProjectContextPins>({ notes: [], plans: [] });
+  const { pinnedNoteIds, pinnedPlanIds, togglePin: toggleSessionPin } = useSessionKnowledgePins(projectRef);
 
-  React.useEffect(() => {
-    if (newSessionDraft.open) {
-      setSessionPins(newSessionDraft.projectContextPins ?? { notes: [], plans: [] });
-      return;
-    }
-    let cancelled = false;
-    void fetchSessionKnowledgeSummary(currentSessionDirectory, currentSessionId).then((summary) => {
-      if (!cancelled) {
-        setSessionPins({
-          notes: summary.notes.map((note) => note.id),
-          plans: summary.plans.map((plan) => plan.id),
-        });
-      }
-    });
-    return () => { cancelled = true; };
-  }, [currentSessionDirectory, currentSessionId, newSessionDraft.open, newSessionDraft.projectContextPins]);
-
-  const toggleSessionPin = React.useCallback(async (kind: 'note' | 'plan', id: string, pinned: boolean) => {
-    if (newSessionDraft.open) {
-      setDraftProjectContextPin(kind, id, pinned);
-      return true;
-    }
-    if (!currentSessionId || !currentSessionDirectory) return false;
-    const next = await setSessionProjectContextPin(currentSessionDirectory, currentSessionId, kind, id, pinned);
-    if (!next) return false;
-    setSessionPins(next);
-    return true;
-  }, [currentSessionDirectory, currentSessionId, newSessionDraft.open, setDraftProjectContextPin]);
-
-  const pinnedNoteIds = React.useMemo(() => new Set(sessionPins.notes), [sessionPins.notes]);
-  const pinnedPlanIds = React.useMemo(() => new Set(sessionPins.plans), [sessionPins.plans]);
-
-  // The whole feature is one switch: with memory off there is nothing for the
-  // agent to manage, so showing the user what is stored would be pointless.
   const memoryEnabled = useUIStore((state) => (
     state.agentMemoryFeatureAvailable && state.agentMemoryToolEnabled
   ));
@@ -139,60 +87,129 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   );
 
   const isMobile = useUIStore((state) => state.isMobile);
+  const [rootNode, setRootNode] = React.useState<HTMLDivElement | null>(null);
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const attachRoot = React.useCallback((node: HTMLDivElement | null) => {
+    rootRef.current = node;
+    setRootNode(node);
+  }, []);
+  const [panelWidth, setPanelWidth] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const root = rootNode;
+    if (!root) return;
+    setPanelWidth(root.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry) setPanelWidth(entry.contentRect.width);
+    });
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [rootNode]);
+  const wide = !isMobile && panelWidth >= SPLIT_MIN_WIDTH;
+  const [sectionsNode, setSectionsNode] = React.useState<HTMLElement | null>(null);
+  const [allLabelsMeasureNode, setAllLabelsMeasureNode] = React.useState<HTMLDivElement | null>(null);
+  const [activeLabelMeasureNode, setActiveLabelMeasureNode] = React.useState<HTMLDivElement | null>(null);
+  const [sectionLabels, setSectionLabels] = React.useState<'all' | 'active' | 'none'>('all');
+  React.useLayoutEffect(() => {
+    if (!sectionsNode || !allLabelsMeasureNode || !activeLabelMeasureNode) return;
+    const update = () => {
+      const available = sectionsNode.clientWidth;
+      setSectionLabels(
+        allLabelsMeasureNode.offsetWidth <= available ? 'all'
+          : activeLabelMeasureNode.offsetWidth <= available ? 'active'
+            : 'none',
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(sectionsNode);
+    observer.observe(allLabelsMeasureNode);
+    observer.observe(activeLabelMeasureNode);
+    return () => observer.disconnect();
+  }, [sectionsNode, allLabelsMeasureNode, activeLabelMeasureNode]);
   const storedTab = useUIStore((state) => state.projectContextTab);
   const setStoredTab = useUIStore((state) => state.setProjectContextTab);
   const requestedTab = TAB_ORDER.includes(storedTab as ProjectContextTab)
     ? storedTab as ProjectContextTab
     : 'notes';
-  // A persisted 'memory' must not survive the feature being turned off, or the
-  // panel would open on a tab that no longer exists.
   const activeTab: ProjectContextTab = requestedTab === 'memory' && !memoryVisible
     ? 'notes'
     : requestedTab;
+  const split = wide && activeTab !== 'todos';
 
   const [query, setQuery] = React.useState('');
-  /**
-   * The plan being read, shown in place of the list. Plans used to open as a
-   * separate context-panel tab, which pushed the user out of the panel they
-   * were browsing to read something that belongs to it.
-   */
-  const [openPlan, setOpenPlan] = React.useState<{ id: string; title: string } | null>(null);
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [searchFocusRequest, setSearchFocusRequest] = React.useState(0);
+  const closeSearch = React.useCallback(() => {
+    setSearchOpen(false);
+    setQuery('');
+  }, []);
+  const toggleSearch = React.useCallback(() => {
+    if (searchOpen) {
+      closeSearch();
+      return;
+    }
+    setSearchOpen(true);
+    setSearchFocusRequest((request) => request + 1);
+  }, [closeSearch, searchOpen]);
+  const [openEntry, setOpenEntry] = React.useState<{ section: ProjectContextTab; id: string } | null>(null);
+  const openIdIn = (section: ProjectContextTab): string | null => (
+    openEntry?.section === section && activeTab === section ? openEntry.id : null
+  );
+  const openPlanId = openIdIn('plans');
+  const listScrollerRef = React.useRef<HTMLDivElement | null>(null);
+  const returnPointRef = React.useRef<{ section: ProjectContextTab; id: string; scrollTop: number } | null>(null);
+  const openEntryIn = React.useCallback((section: ProjectContextTab, id: string | null) => {
+    if (id) {
+      returnPointRef.current = { section, id, scrollTop: listScrollerRef.current?.scrollTop ?? 0 };
+    }
+    setOpenEntry(id ? { section, id } : null);
+  }, []);
+  const openNote = React.useCallback((id: string | null) => openEntryIn('notes', id), [openEntryIn]);
+  const openMemory = React.useCallback((id: string | null) => openEntryIn('memory', id), [openEntryIn]);
+  const openPlan = React.useCallback((plan: { id: string }) => openEntryIn('plans', plan.id), [openEntryIn]);
+  const openPlanFromTodo = React.useCallback((planId: string) => {
+    const plan = contextEntry.plans.find((entry) => entry.id === planId);
+    if (!plan || !projectRef) return;
+    if (onOpenPlan) {
+      onOpenPlan({ id: plan.id, title: plan.title, projectRef });
+      return;
+    }
+    setStoredTab('plans');
+    openEntryIn('plans', plan.id);
+  }, [contextEntry.plans, onOpenPlan, openEntryIn, projectRef, setStoredTab]);
+  const [planViewGeneration, setPlanViewGeneration] = React.useState(0);
+  const openEntryRef = React.useRef({ entry: openEntry, projectContextId });
+  openEntryRef.current = { entry: openEntry, projectContextId };
+  const handlePlanMoved = React.useCallback((projectId: string, previousId: string, movedId: string) => {
+    const { entry: current, projectContextId: shownProjectId } = openEntryRef.current;
+    if (shownProjectId !== projectId || current?.section !== 'plans' || current.id !== previousId) return;
+    setOpenEntry({ section: 'plans', id: movedId });
+    setPlanViewGeneration((generation) => generation + 1);
+  }, []);
   const trimmedQuery = query.trim().toLowerCase();
 
-  // Completed items sink to the bottom in the list; storage order is untouched.
   const todos = React.useMemo(
     () => sortTodosWithCompletedLast(contextEntry.todos),
     [contextEntry.todos],
   );
   const isLoading = contextEntry.loading && !contextEntry.loaded;
 
-  const memoryEntries = React.useMemo(
-    () => [...globalMemory, ...projectMemory],
-    [globalMemory, projectMemory],
-  );
+  const pendingDeletes = usePendingKnowledgeDeletes();
+  const counts = React.useMemo(() => ({
+    notes: contextEntry.notes.filter((note) => (
+      !(projectRef && pendingDeletes.has(noteDeleteKey(projectRef, note.id))) && matchesRankQuery([note.body], query)
+    )).length,
+    todos: todos.filter((todo) => matchesRankQuery([todo.text], query)).length,
+    plans: contextEntry.plans.filter((plan) => (
+      !(projectRef && pendingDeletes.has(planDeleteKey(projectRef, plan.id))) && matchesRankQuery([plan.title], query)
+    )).length,
+    memory: [
+      ...globalMemory.filter((entry) => !pendingDeletes.has(memoryDeleteKey('global', entry.id))),
+      ...projectMemory.filter((entry) => !pendingDeletes.has(memoryDeleteKey('project', entry.id))),
+    ].filter((entry) => matchesRankQuery([entry.title, entry.body], query)).length,
+  }), [contextEntry.notes, contextEntry.plans, globalMemory, pendingDeletes, projectMemory, projectRef, query, todos]);
 
-  const counts = React.useMemo(() => {
-    if (!trimmedQuery) {
-      return {
-        notes: contextEntry.notes.length,
-        todos: todos.length,
-        plans: contextEntry.plans.length,
-        memory: memoryEntries.length,
-      };
-    }
-    return {
-      notes: contextEntry.notes.filter((note) => matches(note.body, trimmedQuery)).length,
-      todos: todos.filter((todo) => matches(todo.text, trimmedQuery)).length,
-      plans: contextEntry.plans.filter((plan) => matches(plan.title, trimmedQuery)).length,
-      memory: memoryEntries.filter((entry) => (
-        matches(entry.title, trimmedQuery) || matches(entry.body, trimmedQuery)
-      )).length,
-    };
-  }, [contextEntry.notes, contextEntry.plans, memoryEntries, todos, trimmedQuery]);
-
-  // Counted across both scopes against their own marks: a new global memory is
-  // the one the user most needs to see, and it would be invisible behind the
-  // project scope.
   const globalViewedAt = useUIStore((state) => state.agentMemoryViewedAt[memoryViewKey('global', null)] ?? 0);
   const projectViewedAt = useUIStore(
     (state) => state.agentMemoryViewedAt[memoryViewKey('project', projectRef?.path ?? null)] ?? 0,
@@ -203,56 +220,23 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     [globalMemory, globalViewedAt, projectMemory, projectViewedAt],
   );
 
-  const storedSidebarWidth = useUIStore((state) => state.projectContextSidebarWidth);
-  const setSidebarWidth = useUIStore((state) => state.setProjectContextSidebarWidth);
-  const [isResizing, setIsResizing] = React.useState(false);
-  // Held locally while dragging so every pointer move does not write through
-  // the persisted store, then committed once on release.
-  const [draggedWidth, setDraggedWidth] = React.useState<number | null>(null);
-  const sidebarWidth = clampSidebarWidth(draggedWidth ?? storedSidebarWidth);
-
-  const handleResizeStart = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setIsResizing(true);
-    setDraggedWidth(sidebarWidth);
-  }, [sidebarWidth]);
-
-  const handleResizeMove = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
-      return;
-    }
-    // The sidebar is on the right, so dragging its left edge leftwards widens
-    // it: the width is the distance from the pointer to the panel's edge.
-    const panelRight = event.currentTarget.closest('nav')?.getBoundingClientRect().right ?? 0;
-    setDraggedWidth(clampSidebarWidth(panelRight - event.clientX));
-  }, []);
-
-  const handleResizeEnd = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    setIsResizing(false);
-    setDraggedWidth((current) => {
-      if (current !== null) {
-        setSidebarWidth(clampSidebarWidth(current));
-      }
-      return null;
-    });
-  }, [setSidebarWidth]);
-
-  const send = useProjectTodoSend({ projectRef, canCreateWorktree, onActionComplete });
+  const send = useProjectTodoSend({ directory: executionDirectory, canCreateWorktree, onActionComplete });
 
   React.useEffect(() => {
-    if (!projectRef) {
+    if (!projectRef || !visible) {
       return;
     }
-    void loadProjectContext(projectRef);
-  }, [loadProjectContext, projectRef]);
+    return observeProjectContext(projectRef);
+  }, [projectRef, visible]);
 
-  // Surface a load failure once. The store keeps whatever it already had, so
-  // the panel never blanks out over an unreachable server.
   const reportedErrorRef = React.useRef<string | null>(null);
+  const reportedSharedPlansErrorRef = React.useRef<string | null>(null);
   React.useEffect(() => {
+    const sharedPlansError = contextEntry.sharedPlansError;
+    if (sharedPlansError && reportedSharedPlansErrorRef.current !== sharedPlansError) {
+      toast.error(t('rightSidebar.contextNotesTodo.toast.loadSharedPlansFailed'), { description: sharedPlansError });
+    }
+    reportedSharedPlansErrorRef.current = sharedPlansError;
     if (!contextEntry.error) {
       reportedErrorRef.current = null;
       return;
@@ -264,30 +248,55 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     if (!contextEntry.loaded) {
       toast.error(t('rightSidebar.contextNotesTodo.toast.loadNotesFailed'));
     }
-  }, [contextEntry.error, contextEntry.loaded, t]);
+  }, [contextEntry.error, contextEntry.loaded, contextEntry.sharedPlansError, t]);
 
-  // A plan belongs to its project and to its section; leaving either must not
-  // leave its editor open over a list it no longer matches.
+  const listShown = openEntry === null || openEntry.section !== activeTab;
+  React.useLayoutEffect(() => {
+    const point = returnPointRef.current;
+    if (!point || !listShown) return;
+    returnPointRef.current = null;
+    if (point.section !== activeTab) return;
+    const scroller = listScrollerRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = point.scrollTop;
+    const card = Array.from(scroller.querySelectorAll<HTMLElement>('[data-knowledge-entry-id]'))
+      .find((element) => element.dataset.knowledgeEntryId === point.id);
+    const target = card && card.tabIndex >= 0 ? card : card?.querySelector<HTMLElement>('button');
+    target?.focus({ preventScroll: true });
+  }, [activeTab, listShown]);
+
   React.useEffect(() => {
-    setOpenPlan(null);
+    setOpenEntry(null);
   }, [projectContextId]);
 
   React.useEffect(() => {
-    if (activeTab !== 'plans') {
-      setOpenPlan(null);
-    }
+    setOpenEntry((current) => (current && current.section !== activeTab ? null : current));
   }, [activeTab]);
 
-  // Reset the filter when the project changes: a query that matched the old
-  // project would silently hide everything in the new one.
-  React.useEffect(() => {
-    setQuery('');
-  }, [projectContextId]);
+  const heldNoteIds = React.useMemo(() => new Set(contextEntry.notes.map((note) => note.id)), [contextEntry.notes]);
+  const openRequestedNote = React.useCallback((noteId: string) => {
+    closeSearch();
+    openEntryIn('notes', noteId);
+  }, [closeSearch, openEntryIn]);
+  useKnowledgeNoteRequest({ projectRef, visible, notesShown: activeTab === 'notes', heldNoteIds, openNote: openRequestedNote });
 
-  // Follow the search to where the matches are. Without this, typing a query
-  // whose hits are all in another tab shows an empty list and the user has to
-  // guess which tab to try. Only moves off a tab that has nothing.
+  const planRequest = useUIStore((state) => state.projectKnowledgePlanRequest);
   React.useEffect(() => {
+    if (!planRequest || planRequest.projectContextId !== projectContextId || activeTab !== 'plans') return;
+    useUIStore.getState().clearProjectKnowledgePlanRequest();
+    openEntryIn('plans', planRequest.planId);
+  }, [activeTab, openEntryIn, planRequest, projectContextId]);
+
+  React.useEffect(() => {
+    closeSearch();
+  }, [closeSearch, projectContextId]);
+
+  const followedQueryRef = React.useRef('');
+  React.useEffect(() => {
+    if (trimmedQuery === followedQueryRef.current) {
+      return;
+    }
+    followedQueryRef.current = trimmedQuery;
     if (!trimmedQuery || counts[activeTab] > 0) {
       return;
     }
@@ -298,13 +307,11 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   }, [activeTab, counts, setStoredTab, trimmedQuery]);
 
   const handlePersistTodos = React.useCallback(
-    (nextTodos: ProjectTodoItem[]) => {
+    (nextTodos: ProjectTodoItem[], change?: ProjectTodoChange) => {
       if (!projectRef) {
         return;
       }
-      // The store owns per-project write serialization and rollback; the panel
-      // only decides what to persist and how to report a failure.
-      void saveTodos(projectRef, nextTodos).then((saved) => {
+      void saveTodos(projectRef, nextTodos, change).then((saved) => {
         if (!saved) {
           toast.error(t('rightSidebar.contextNotesTodo.toast.saveNotesFailed'));
         }
@@ -313,40 +320,17 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     [projectRef, saveTodos, t]
   );
 
-  /**
-   * The sidebar entries. Icons are worth their width here: a vertical list has
-   * the room a horizontal strip did not, and they make the sections scannable
-   * without reading.
-   */
-  const sections: Array<{ id: ProjectContextTab; icon: IconName; label: string; count: string }> = React.useMemo(() => ([
-    {
-      id: 'notes',
-      icon: 'sticky-note',
-      label: t('rightSidebar.contextNotesTodo.tabs.notes'),
-      count: String(counts.notes),
-    },
-    {
-      id: 'todos',
-      icon: 'checkbox-circle',
-      label: t('rightSidebar.contextNotesTodo.tabs.todos'),
-      count: String(counts.todos),
-    },
-    {
-      id: 'plans',
-      icon: 'file-text',
-      label: t('rightSidebar.contextNotesTodo.tabs.plans'),
-      count: String(counts.plans),
-    },
+  const sections: Array<{ id: ProjectContextTab; icon: IconName; label: string; tooltip: string; count: number; unseen: number }> = React.useMemo(() => ([
+    { id: 'notes', icon: 'sticky-note', label: t('rightSidebar.contextNotesTodo.tabs.notes'), tooltip: t('contextTooltips.workspace.section.notes'), count: counts.notes, unseen: 0 },
+    { id: 'todos', icon: 'checkbox-circle', label: t('rightSidebar.contextNotesTodo.tabs.todos'), tooltip: t('contextTooltips.workspace.section.todos'), count: counts.todos, unseen: 0 },
+    { id: 'plans', icon: 'file-text', label: t('rightSidebar.contextNotesTodo.tabs.plans'), tooltip: t('contextTooltips.workspace.section.plans'), count: counts.plans, unseen: 0 },
     ...(memoryVisible ? [{
       id: 'memory' as const,
       icon: 'brain-4' as IconName,
       label: t('rightSidebar.contextNotesTodo.tabs.memory'),
-      // The new/changed count replaces the total when there is anything the
-      // user has not seen: what the agent stored without asking is the number
-      // that deserves the glance.
-      count: highlightedMemoryCount > 0
-        ? `${highlightedMemoryCount}/${counts.memory}`
-        : String(counts.memory),
+      tooltip: t('contextTooltips.workspace.section.memory'),
+      count: counts.memory,
+      unseen: highlightedMemoryCount,
     }] : []),
   ]), [counts, highlightedMemoryCount, memoryVisible, t]);
 
@@ -360,106 +344,160 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     );
   }
 
+  const entryOpen = openIdIn(activeTab) !== null;
+  const showSearchBar = searchOpen && (split || !entryOpen);
+
   const projectTitle = projectLabel?.trim()
     || projectRef.path.split('/').filter(Boolean).pop()
     || projectRef.path;
+  const searchLabel = t('rightSidebar.contextNotesTodo.search.placeholderInProject', { project: projectTitle });
+  const nothingFound = trimmedQuery.length > 0 && sections.every((section) => section.count === 0);
+
+  const renderSectionTab = (section: typeof sections[number], showLabel: boolean, interactive: boolean) => {
+    const isActive = activeTab === section.id;
+    const unseenTitle = t('rightSidebar.contextNotesTodo.memory.unseenTitle', { count: section.unseen });
+    const tab = (
+      <button
+        key={section.id}
+        type="button"
+        tabIndex={interactive ? undefined : -1}
+        onClick={interactive ? () => setStoredTab(section.id) : undefined}
+        aria-current={isActive ? 'page' : undefined}
+        className={cn(
+          'flex h-7 flex-shrink-0 items-center gap-1.5 rounded-md px-2 transition-colors',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          isActive
+            ? 'bg-interactive-selection text-interactive-selection-foreground'
+            : 'text-muted-foreground hover:text-foreground',
+        )}
+      >
+        <Icon name={section.icon} className="h-3.5 w-3.5 flex-shrink-0" />
+        <span className={showLabel ? 'whitespace-nowrap typography-meta' : 'sr-only'}>{section.label}</span>
+        <span className="typography-micro opacity-70">{section.count}</span>
+        {section.unseen > 0 ? (
+          <span
+            className="rounded-full bg-[var(--status-success)]/15 px-1 typography-micro font-medium leading-4 text-[var(--status-success-text)]"
+            aria-label={unseenTitle}
+          >
+            {`+${section.unseen}`}
+          </span>
+        ) : null}
+      </button>
+    );
+    if (!interactive) return tab;
+    return (
+      <Tooltip key={section.id}>
+        <TooltipTrigger asChild>{tab}</TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={6}>
+          {section.tooltip}
+          {section.unseen > 0 ? <div className="text-muted-foreground">{unseenTitle}</div> : null}
+        </TooltipContent>
+      </Tooltip>
+    );
+  };
+
+  const toolbar = (
+    <div className="relative flex min-w-0 flex-1 items-center gap-1 pe-1">
+      <nav
+        ref={setSectionsNode}
+        className="scrollbar-none flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+        aria-label={t('rightSidebar.contextNotesTodo.sections.label')}
+      >
+        {sections.map((section) => renderSectionTab(
+          section,
+          activeTab === section.id
+            ? sectionLabels !== 'none'
+            : !isMobile && sectionLabels === 'all',
+          true,
+        ))}
+      </nav>
+      <div aria-hidden="true" className="pointer-events-none invisible absolute start-0 top-0 h-0 w-0 overflow-hidden">
+        <div ref={setAllLabelsMeasureNode} className="flex w-max items-center gap-1">
+          {sections.map((section) => renderSectionTab(section, true, false))}
+        </div>
+        <div ref={setActiveLabelMeasureNode} className="flex w-max items-center gap-1">
+          {sections.map((section) => renderSectionTab(section, activeTab === section.id, false))}
+        </div>
+      </div>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={toggleSearch}
+            aria-pressed={searchOpen}
+            className={cn('h-7 w-7 flex-shrink-0 p-0', searchOpen && 'bg-interactive-selection text-interactive-selection-foreground')}
+            aria-label={searchLabel}
+          >
+            <Icon name="search" className="h-3.5 w-3.5" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={6}>{searchOpen ? t('chat.search.close') : searchLabel}</TooltipContent>
+      </Tooltip>
+    </div>
+  );
+
+  const plansList = (
+    <PlansSection
+      projectRef={projectRef}
+      plans={contextEntry.plans}
+      query={query}
+      pinnedPlanIds={pinnedPlanIds}
+      onTogglePinned={(planId, pinned) => toggleSessionPin('plan', planId, pinned)}
+      selectedPlanId={split ? openPlanId : null}
+      onPlanMoved={handlePlanMoved}
+      onOpenPlan={onOpenPlan ?? openPlan}
+    />
+  );
+
+  const planView = (planId: string, withBack: boolean) => (
+    <React.Suspense fallback={null}>
+      <ContextPanelHeaderSlotProvider value={null}>
+        <PlanView
+          key={planViewGeneration}
+          visible={visible}
+          leading={withBack ? (
+            <KnowledgeBackButton
+              label={t('rightSidebar.contextNotesTodo.plans.actions.back')}
+              onClick={() => setOpenEntry(null)}
+            />
+          ) : null}
+          savedProjectPlan={{ projectRef, planId }}
+          onNavigatedToChat={() => setOpenEntry(null)}
+          onClose={() => setOpenEntry(null)}
+        />
+      </ContextPanelHeaderSlotProvider>
+    </React.Suspense>
+  );
 
   return (
-    <div className={cn('flex h-full min-h-0 w-full min-w-0 flex-col', className)}>
-      {/* Title and search share a row: search is a filter over what is already
-          on screen, not a heading, and a full-width field read as the panel's
-          primary control. */}
-      <div className="flex flex-shrink-0 items-center gap-2 p-3 pb-2">
-        {/* Back sits here, beside the project name, rather than above the
-            editor: PlanView already titles the plan, and a second title row
-            said the same thing twice. */}
-        {openPlan ? (
-          <button
-            type="button"
-            onClick={() => setOpenPlan(null)}
-            className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-            aria-label={t('rightSidebar.contextNotesTodo.plans.actions.back')}
-            title={t('rightSidebar.contextNotesTodo.plans.actions.back')}
-          >
-            <Icon name="arrow-left-s" className="h-4 w-4" />
-          </button>
-        ) : null}
-        <h3
-          className="min-w-0 flex-1 truncate typography-ui-label font-semibold text-foreground"
-          title={projectRef.path}
-        >
-          {projectTitle}
-        </h3>
+    <div ref={attachRoot} className={cn('flex h-full min-h-0 w-full min-w-0 flex-col', className)}>
+      {inPanelHeader ? (
+        <ContextPanelHeaderToolbar>{toolbar}</ContextPanelHeaderToolbar>
+      ) : (
+        <div className="flex flex-shrink-0 px-3 pt-2">{toolbar}</div>
+      )}
 
-        <div className="relative w-40 flex-shrink-0">
-          <Icon
-            name="search"
-            className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+      <div className="relative min-h-0 min-w-0 flex-1">
+      {showSearchBar ? (
+        <div className={cn('pointer-events-none absolute top-2 z-20', split ? 'inset-s-3' : 'inset-e-3')}>
+          <KnowledgeSearchBar
+            query={query}
+            onQueryChange={setQuery}
+            placeholder={searchLabel}
+            nothingFound={nothingFound}
+            focusRequest={searchFocusRequest}
+            onClose={closeSearch}
           />
-          <Input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('rightSidebar.contextNotesTodo.search.placeholder')}
-            className="h-8 pl-7 pr-7"
-          />
-          {query ? (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-              aria-label={t('rightSidebar.contextNotesTodo.search.clear')}
-              title={t('rightSidebar.contextNotesTodo.search.clear')}
-            >
-              <Icon name="close" className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
         </div>
-
-      </div>
-
-      {/* Mobile: a half-width panel has no room for a side column, so the
-          sections become the same pill strip the mobile drawer's surface
-          tabs use — the active pill carries the label, the rest collapse to
-          icon and count. */}
-      {isMobile ? (
-        <nav
-          className="flex flex-shrink-0 items-center gap-1.5 overflow-x-auto px-3 pb-2"
-          aria-label={t('rightSidebar.contextNotesTodo.sections.label')}
-        >
-          {sections.map((section) => {
-            const isActive = activeTab === section.id;
-            return (
-              <button
-                key={section.id}
-                type="button"
-                onClick={() => setStoredTab(section.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className={cn(
-                  'flex flex-shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 transition-colors',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
-                  isActive
-                    ? 'border-transparent bg-interactive-active text-foreground'
-                    : 'border-[var(--interactive-border)] text-muted-foreground',
-                )}
-              >
-                <Icon name={section.icon} className="h-4 w-4 flex-shrink-0" />
-                {isActive ? (
-                  <span className="whitespace-nowrap typography-meta">{section.label}</span>
-                ) : null}
-                <span className="typography-micro text-muted-foreground">{section.count}</span>
-              </button>
-            );
-          })}
-        </nav>
       ) : null}
-
-      {/* Content first, sidebar on the right — the same order and the same
-          drag-to-resize edge the files surface uses, so the two panels do not
-          disagree about where navigation lives. */}
-      <div className="flex min-h-0 flex-1">
-        {/* The plan editor scrolls itself; nesting it in this scroller would
-            give the panel two scrollbars for one document. */}
-        <div className={cn('min-h-0 min-w-0 flex-1 p-3', openPlan ? 'overflow-hidden' : 'overflow-y-auto')}>
+      <ScrollableOverlay
+        ref={listScrollerRef}
+        outerClassName="h-full min-w-0"
+        className={cn(split ? 'overflow-hidden' : cn('p-3', entryOpen && 'overflow-hidden'))}
+        disableHorizontal
+      >
         {activeTab === 'notes' ? (
           <NotesSection
             projectRef={projectRef}
@@ -468,95 +506,55 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
             query={query}
             pinnedNoteIds={pinnedNoteIds}
             onTogglePinned={(noteId, pinned) => toggleSessionPin('note', noteId, pinned)}
+            openNoteId={openIdIn('notes')}
+            onOpenNote={openNote}
+            split={split}
+            onNavigatedToChat={onNavigatedToChat}
           />
         ) : null}
 
         {activeTab === 'todos' ? (
-          <TodosSection
-            todos={todos}
-            query={query}
-            disabled={isLoading}
-            canCreateWorktree={canCreateWorktree}
-            sendingTodoId={send.sendingTodoId}
-            onPersistTodos={handlePersistTodos}
-            onSendToCurrentSession={send.sendToCurrentSession}
-            onSendToNewSession={send.sendToNewSession}
-            onSendToNewWorktreeSession={send.sendToNewWorktreeSession}
-          />
+          <div className={cn(wide && 'mx-auto max-w-3xl')}>
+            <TodosSection
+              projectPath={projectRef.path}
+              todos={todos}
+              plans={contextEntry.plans}
+              onOpenPlan={openPlanFromTodo}
+              query={query}
+              disabled={isLoading}
+              canCreateWorktree={canCreateWorktree}
+              sendingTodoId={send.sendingTodoId}
+              onPersistTodos={handlePersistTodos}
+              onSendToCurrentSession={send.sendToCurrentSession}
+              onSendToNewSession={send.sendToNewSession}
+              onSendToNewWorktreeSession={send.sendToNewWorktreeSession}
+            />
+          </div>
         ) : null}
 
         {activeTab === 'memory' && memoryVisible ? (
-          <MemorySection projectPath={projectRef.path} query={query} />
-        ) : null}
-
-        {activeTab === 'plans' && !openPlan ? (
-          <PlansSection
-            projectRef={projectRef}
-            plans={contextEntry.plans}
+          <MemorySection
+            projectPath={projectRef.path}
             query={query}
-            pinnedPlanIds={pinnedPlanIds}
-            onTogglePinned={(planId, pinned) => toggleSessionPin('plan', planId, pinned)}
-            // Hosts that own a fullscreen plan surface (mobile) keep it; on the
-            // desktop panel the plan opens here, in place of the list.
-            onOpenPlan={onOpenPlan ?? setOpenPlan}
+            openMemoryId={openIdIn('memory')}
+            onOpenMemory={openMemory}
+            split={split}
           />
         ) : null}
 
-        {activeTab === 'plans' && openPlan && projectRef ? (
-          <React.Suspense fallback={null}>
-            <PlanView
-              savedProjectPlan={{ projectRef, planId: openPlan.id }}
-              onNavigatedToChat={() => setOpenPlan(null)}
+        {activeTab === 'plans' ? (
+          split ? (
+            <KnowledgeSplit
+              list={plansList}
+              detail={openPlanId ? planView(openPlanId, false) : null}
+              emptyLabel={t('rightSidebar.contextNotesTodo.plans.selectHint')}
             />
-          </React.Suspense>
+          ) : openPlanId ? planView(openPlanId, true) : plansList
         ) : null}
-        </div>
-
-        {isMobile ? null : (
-        <nav
-          className="relative flex flex-shrink-0 flex-col gap-0.5 overflow-y-auto border-l border-[var(--interactive-border)] p-2"
-          style={{ width: `${sidebarWidth}px` }}
-          aria-label={t('rightSidebar.contextNotesTodo.sections.label')}
-        >
-          <div
-            className={cn(
-              'absolute left-0 top-0 z-20 h-full w-[3px] cursor-col-resize transition-colors hover:bg-[var(--interactive-border)]/80',
-              isResizing && 'bg-[var(--interactive-border)]',
-            )}
-            onPointerDown={handleResizeStart}
-            onPointerMove={handleResizeMove}
-            onPointerUp={handleResizeEnd}
-            onPointerCancel={handleResizeEnd}
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={t('rightSidebar.contextNotesTodo.sections.resize')}
-          />
-          {sections.map((section) => {
-            const isActive = activeTab === section.id;
-            return (
-              <button
-                key={section.id}
-                type="button"
-                onClick={() => setStoredTab(section.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className={cn(
-                  'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
-                  isActive
-                    ? 'bg-interactive-active text-foreground'
-                    : 'text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground',
-                )}
-                style={{ minHeight: 0 }}
-              >
-                <Icon name={section.icon} className="h-3.5 w-3.5 flex-shrink-0" />
-                <span className="min-w-0 flex-1 truncate typography-meta">{section.label}</span>
-                <span className="flex-shrink-0 typography-micro text-muted-foreground">{section.count}</span>
-              </button>
-            );
-          })}
-        </nav>
-        )}
+      </ScrollableOverlay>
       </div>
+
+      <DelegatedTooltip containerRef={rootRef} className={ROW_TOOLTIP_CLASS} />
 
       <TodoSendDialog
         open={send.pendingSendTarget !== null}
@@ -566,7 +564,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
           }
         }}
         target={send.pendingSendTarget?.kind ?? 'session'}
-        projectDirectory={projectRef.path}
+        projectDirectory={executionDirectory ?? projectRef.path}
         submitting={send.isSubmitting}
         onConfirm={send.confirmSend}
       />

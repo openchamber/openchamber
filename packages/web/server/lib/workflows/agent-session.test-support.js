@@ -1,0 +1,73 @@
+import { expect, vi } from 'vitest';
+
+/** An OpenCode answering only at the fetch boundary, with one worker session whose turns and jobs a test sets. */
+export const createFakeOpenCode = ({ sessionId = 'ses_worker', metadata } = {}) => {
+  const state = { active: false, records: [], jobs: [], jobReads: 0, deleted: false, usageFails: false, cancelFails: false, removeFails: false, interrupts: 0, prompts: 0, cancelled: [], removed: [], notes: [], children: {}, interrupted: [] };
+  const usage = { cost: 0.5, tokens: { input: 10, output: 5, reasoning: 1, cache: { read: 100, write: 4 } } };
+  let idles = 0;
+  const gone = () => Response.json({ _tag: 'SessionNotFoundError', sessionID: sessionId, message: 'Session not found' }, { status: 404 });
+  const fetchImpl = async (url, init = {}) => {
+    const { pathname } = new URL(String(url));
+    const method = init.method ?? 'GET';
+    if (pathname === '/api/session/active') return Response.json({
+      data: Object.fromEntries([...(state.active ? [sessionId] : []), ...Object.keys(state.children)].map((id) => [id, { type: 'running' }])),
+    });
+    if (pathname === '/api/experimental/job') {
+      state.jobReads += 1;
+      if (state.jobs === undefined) return new Response('Not found', { status: 404 });
+      if (state.jobs === null) return new Response('{}', { status: 500 });
+      return Response.json({ data: state.jobs });
+    }
+    const cancel = /^\/api\/experimental\/job\/([^/]+)\/cancel$/.exec(pathname);
+    const remove = method === 'DELETE' && /^\/api\/shell\/([^/]+)$/.exec(pathname);
+    if (cancel || remove) {
+      const [, id] = cancel || remove;
+      (cancel ? state.cancelled : state.removed).push(id);
+      if (cancel ? state.cancelFails : state.removeFails) return new Response('{}', { status: 500 });
+      state.jobs = state.jobs.filter((job) => job.id !== id);
+      return new Response(null, { status: 204 });
+    }
+    if (pathname.endsWith('/synthetic')) { state.notes.push(JSON.parse(init.body)); return Response.json({ data: {} }); }
+    if (pathname.endsWith('/message')) return state.deleted ? gone() : Response.json({ data: state.records, cursor: {} });
+    if (pathname.endsWith('/interrupt')) {
+      const id = pathname.split('/').at(-2);
+      state.interrupts += 1;
+      state.interrupted.push(id);
+      delete state.children[id];
+      return Response.json({ data: {} });
+    }
+    if (pathname.endsWith('/prompt')) { state.prompts += 1; return Response.json({ data: {} }); }
+    if (pathname === '/api/session' && method === 'POST') return Response.json({ data: { id: sessionId } });
+    if (/^\/api\/session\/[^/]+$/.test(pathname)) {
+      const id = pathname.split('/').at(-1);
+      if (id === sessionId && state.deleted) return gone();
+      if (id === sessionId && state.usageFails) return new Response('{}', { status: 500 });
+      return Response.json({ data: state.children[id] ? { id, parentID: state.children[id] } : { id, metadata, ...usage } });
+    }
+    return Response.json({ data: {} });
+  };
+  return {
+    state,
+    options: {
+      buildOpenCodeUrl: (route) => `http://localhost:4096${route}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      globalEventHub: { subscribeEvent: () => () => {} },
+      fetchImpl,
+    },
+    endTurn(text, outcome = 'succeeded') {
+      const created = Date.now();
+      state.active = false;
+      state.records.unshift(
+        { id: `idle_${++idles}`, type: 'idle', outcome, time: { created } },
+        { id: `msg_${idles}`, type: 'assistant', content: [{ type: 'text', text }], time: { created } },
+      );
+    },
+    async turnHeld() {
+      state.jobReads = 0;
+      await vi.waitFor(() => expect(state.jobReads).toBeGreaterThan(2));
+    },
+    job: () => ({ id: 'job_1', kind: 'shell', sessionID: sessionId, status: 'running', command: 'bun test', time: { started: Date.now() } }),
+  };
+};
+
+export const POOL_REPORT = JSON.stringify({ summary: 'Tests pass', evidence: ['bun test: 12 passed'] });

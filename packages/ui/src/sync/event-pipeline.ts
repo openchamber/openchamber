@@ -1,61 +1,58 @@
-/**
- * Event Pipeline — transport connection, event coalescing, and batched flush.
- *
- * This module must not make state-dependent decisions about event validity.
- * For example, deciding whether a delta is already represented by a full part
- * snapshot belongs in the reducer, which has access to the current state.
- *
- * Plain closure API:
- *   const { cleanup } = createEventPipeline({ sdk, onEvents })
- *
- * No class, no start/stop lifecycle. One pipeline per mount.
- * Abort controller created once at init, cleaned up via returned cleanup fn.
- */
 
-import type { Event, OpencodeClient, SessionStatus } from "@opencode-ai/sdk/v2/client"
+import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client"
+import { z } from "zod"
+import { openchamberNotificationSchema } from "@/lib/notifications/notificationShapes"
 import { opencodeClient } from "@/lib/opencode/client"
+import { GLOBAL_EVENT_DIRECTORY, hostTurnStart, routeWireEvent, syncEventSessionID, type SyncEvent } from "@/lib/opencode/events"
+import { createTurnBoundaryOrder, wireEventSchema, type StaleWireEventCheck } from "@/lib/opencode/wire-admission"
+import type { Metadata } from "@/lib/opencode/model"
 import { getRuntimeUrlResolver } from "@/lib/runtime-url"
-import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken } from "@/lib/runtime-auth"
+import { clearRuntimeUrlAuthToken } from "@/lib/runtime-auth"
+import { useAuthSessionStore, waitForAuthSession } from "@/lib/runtime-auth-expiry"
 import { type RelayTunnelWebSocket } from "@/lib/relay/tunnel-client"
 import { openRuntimeWebSocket } from "@/lib/relay/runtime-socket"
+import { isVSCodeRuntime } from "@/lib/desktop"
+import { isServerOffline } from "@/lib/server-offline"
+import { openchamberSpaceProgressSchema, openchamberSpaceSetupSchema, openchamberSpaceTaskTitleSchema, type SpaceProgress, type SpaceTaskTitle } from "@/lib/spaces/spaces-api"
+import { workflowRunSchema } from "@/lib/workflows/model"
 import { syncDebug } from "./debug"
+import { readUpstreamStream, type UpstreamStream } from "./upstream-stream"
 import { countSyncPerformance } from "./performance-diagnostics"
+import { createEventFlushClock } from "./event-flush-clock"
+import { coalesceKey, mergeCoalesced } from "./event-coalescing"
+import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
+import { acquireEventStreamWsAuthToken } from "./ws-auth-token"
 
-const FLUSH_FRAME_MS = 33
-const BACKPRESSURE_FLUSH_FRAME_MS = 200
 const BACKPRESSURE_MODE_MS = 10_000
 const STREAM_YIELD_MS = 8
 const DEFAULT_RECONNECT_DELAY_MS = 250
-const DEFAULT_HEARTBEAT_TIMEOUT_MS = 30_000
 const WS_FALLBACK_WINDOW_MS = 60_000
+const WS_PROVEN_OPEN_FAILURES_BEFORE_FALLBACK = 3
 const DEFAULT_WS_READY_TIMEOUT_MS = 2_000
-// Retry pacing. Visible+online tabs probe quickly so the user sees connection
-// recovery in under a second of real outage; hidden/offline tabs back off
-// further so a backgrounded PWA on a flaky link doesn't burn battery probing
-// a dead network every few seconds. The browser would throttle hidden-tab
-// timers anyway, but this keeps the intent explicit and shrinks server load
-// from idle tabs.
 const RETRY_BACKOFF_BASE_MS = 250
 const RETRY_BACKOFF_CAP_VISIBLE_MS = 5_000
 const RETRY_BACKOFF_CAP_HIDDEN_OR_OFFLINE_MS = 60_000
 const RETRY_BACKOFF_MAX_EXPONENT = 8
+
 type EventPipelineDelivery = {
-  onEvent: (directory: string, payload: Event) => void
+  onEvent: (directory: string, payload: SyncEvent) => void
   onEvents?: never
 } | {
   onEvent?: never
-  onEvents: (directory: string, payloads: readonly Event[]) => void
+  onEvents: (directory: string, payloads: readonly SyncEvent[]) => void
 }
 
 export type EventPipelineInput = {
-  sdk: OpencodeClient
-  routeDirectory?: (directory: string, payload: Event) => string
-  /** Called after stream reconnects (visibility restore or heartbeat timeout). */
-  onReconnect?: () => void
-  /** Called when the stream disconnects (heartbeat timeout, network error, or transport failure). */
+  sdk: OpenCodeClient
+  routeDirectory?: (directory: string, payload: SyncEvent) => string
+  onReconnect?: (details: { replayReset: boolean; replayed: boolean }) => void
   onDisconnect?: (reason: string) => void
-  /** Called when transport switches (e.g. WS timeout → SSE fallback) without actual disconnection. */
   onTransportSwitch?: () => void
+  onUpstreamStream?: (stream: UpstreamStream) => void
+  onSpaceProgress?: (details: SpaceProgress) => void
+  onSpaceTaskTitle?: (spaceId: string, taskTitle: SpaceTaskTitle | null) => void
+  onSpaceSetup?: (spaceId: string) => void
+  onStreamActivity?: () => void
   transport?: "auto" | "ws" | "sse"
   heartbeatTimeoutMs?: number
   reconnectDelayMs?: number
@@ -67,178 +64,215 @@ export type EventPipeline = {
   reconnect: (reason?: string) => void
 }
 
-type MessageStreamWsFrame = {
-  type: "ready" | "event" | "error" | "backpressure"
-  payload?: unknown
-  eventId?: string
-  directory?: string
-  message?: string
-  scope?: "global" | "directory"
-}
+const wsFrameSchema = z.object({
+  type: z.enum(["ready", "event", "error", "backpressure", "upstream-unavailable"]),
+  replayReset: z.boolean().optional(),
+  replayed: z.boolean().optional(),
+  cursor: z.string().optional(),
+  payload: z.unknown().optional(),
+  eventId: z.string().optional(),
+  directory: z.string().optional(),
+  message: z.string().optional(),
+})
 
-const normalizeOpenChamberSessionStatus = (payload: Event): Event | null => {
-  const record = payload as unknown as {
-    id?: unknown
-    type?: unknown
-    properties?: {
-      sessionID?: unknown
-      sessionId?: unknown
-      status?: unknown
-      metadata?: {
-        attempt?: unknown
-        message?: unknown
-        next?: unknown
-      }
+const openchamberStatusSchema = z.object({
+  type: z.literal("openchamber:session-status"),
+  properties: z.object({
+    sessionID: z.string().min(1).optional(),
+    sessionId: z.string().min(1).optional(),
+    status: z.enum(["idle", "busy", "retry"]),
+    metadata: z.object({ attempt: z.number(), message: z.string(), next: z.number() }).partial().optional(),
+    timestamp: z.number().optional(),
+    turnStartedAt: z.number().optional(),
+  }),
+})
+
+const openchamberArchivedSchema = z.object({
+  type: z.literal("openchamber:session-archived"),
+  properties: z.object({ sessionID: z.string().min(1), archivedAt: z.number().nullable() }),
+})
+
+const openchamberMetadataSchema = z.object({
+  type: z.literal("openchamber:session-metadata"),
+  properties: z.object({ sessionID: z.string().min(1), metadata: z.record(z.string(), z.unknown()) }),
+})
+
+const openchamberPageWaitingSchema = z.object({
+  type: z.literal("openchamber:page-waiting"),
+  properties: z.object({
+    sessionID: z.string().min(1),
+    directory: z.string().min(1).nullable().catch(null),
+    page: z.object({ id: z.string().min(1), title: z.string() }),
+  }),
+})
+
+const openchamberPageSettledSchema = z.object({
+  type: z.literal("openchamber:page-settled"),
+  properties: z.object({ sessionID: z.string().min(1), pageID: z.string().min(1) }),
+})
+
+const openchamberSessionAssistSchema = z.object({
+  type: z.literal("openchamber:session-assist"),
+  properties: z.object({
+    sessionID: z.string().min(1),
+    directory: z.string().min(1).nullable().catch(null),
+    pending: z.boolean(),
+  }),
+})
+
+const openchamberWorkflowRunSchema = z.object({
+  type: z.literal("openchamber:workflow-run"),
+  properties: z.object({ run: workflowRunSchema }),
+})
+
+const openchamberWorkflowRunRemovedSchema = z.object({
+  type: z.literal("openchamber:workflow-run-removed"),
+  properties: z.object({ runId: z.string().min(1), parentSessionId: z.string().min(1).nullable() }),
+})
+
+const payloadTypeSchema = z.object({ type: z.string() })
+
+const OPENCHAMBER_TYPE_PREFIX = "openchamber:"
+
+function translateOpenchamberStatus(payload: unknown): SyncEvent | null {
+  const parsed = openchamberStatusSchema.safeParse(payload)
+  if (!parsed.success) return null
+  const { sessionID, sessionId, status, metadata, timestamp, turnStartedAt } = parsed.data.properties
+  const id = sessionID ?? sessionId
+  if (!id) return null
+  const turnStart = status !== "idle" && timestamp !== undefined && turnStartedAt !== undefined
+    ? { turnStart: hostTurnStart(turnStartedAt, timestamp) }
+    : {}
+  if (status === "retry") {
+    if (metadata?.attempt === undefined || metadata.message === undefined || metadata.next === undefined) return null
+    return {
+      type: "session.status",
+      properties: { sessionID: id, status: { type: "retry", attempt: metadata.attempt, message: metadata.message, next: metadata.next }, ...turnStart },
     }
   }
+  return { type: "session.status", properties: { sessionID: id, status: { type: status }, ...turnStart } }
+}
 
-  if (record.type !== "openchamber:session-status") return null
+function translateOpenchamberEvent(type: string, payload: unknown): SyncEvent | null {
+  switch (type) {
+    case "openchamber:session-status":
+      return translateOpenchamberStatus(payload)
+    case "openchamber:session-archived": {
+      const parsed = openchamberArchivedSchema.safeParse(payload)
+      if (!parsed.success) return null
+      const { sessionID, archivedAt } = parsed.data.properties
+      return { type: "session.patched", properties: { sessionID, patch: { time: { archived: archivedAt } } } }
+    }
+    case "openchamber:session-metadata": {
+      const parsed = openchamberMetadataSchema.safeParse(payload)
+      if (!parsed.success) return null
+      const { sessionID } = parsed.data.properties
+      // SAFETY: the server serialises this object from JSON, so every value is a JsonValue.
+      const value = parsed.data.properties.metadata as Metadata
+      return { type: "session.patched", properties: { sessionID, patch: { metadata: value } } }
+    }
+    case "openchamber:notification": {
+      const parsed = openchamberNotificationSchema.safeParse(payload)
+      return parsed.success ? { type: "openchamber.notification", properties: parsed.data.properties } : null
+    }
+    case "openchamber:page-waiting": {
+      const parsed = openchamberPageWaitingSchema.safeParse(payload)
+      return parsed.success ? { type: "openchamber.page-waiting", properties: parsed.data.properties } : null
+    }
+    case "openchamber:page-settled": {
+      const parsed = openchamberPageSettledSchema.safeParse(payload)
+      return parsed.success ? { type: "openchamber.page-settled", properties: parsed.data.properties } : null
+    }
+    case "openchamber:session-assist": {
+      const parsed = openchamberSessionAssistSchema.safeParse(payload)
+      return parsed.success ? { type: "openchamber.session-assist", properties: parsed.data.properties } : null
+    }
+    case "openchamber:workflow-run": {
+      const parsed = openchamberWorkflowRunSchema.safeParse(payload)
+      return parsed.success ? { type: "openchamber.workflow-run", properties: parsed.data.properties } : null
+    }
+    case "openchamber:workflow-run-removed": {
+      const parsed = openchamberWorkflowRunRemovedSchema.safeParse(payload)
+      return parsed.success ? { type: "openchamber.workflow-run-removed", properties: parsed.data.properties } : null
+    }
+    default:
+      return null
+  }
+}
 
-  const sessionID = typeof record.properties?.sessionID === "string" && record.properties.sessionID.length > 0
-    ? record.properties.sessionID
-    : typeof record.properties?.sessionId === "string" && record.properties.sessionId.length > 0
-      ? record.properties.sessionId
-      : ""
-  const rawStatus = typeof record.properties?.status === "string" ? record.properties.status : ""
-  if (!sessionID || !rawStatus) return null
+function translateWirePayload(payload: unknown, frameDirectory: string | undefined, isStale?: StaleWireEventCheck): Array<{ directory: string; event: SyncEvent }> {
+  if (!wireEventSchema.safeParse(payload).success) return []
+  // SAFETY: the discriminator and location were validated above; the rest of
+  // the shape is the server's generated contract, narrowed per `type` by the
+  // translator.
+  const event = payload as OpenCodeEvent
+  if (isStale?.(event)) return []
+  const routed = routeWireEvent(event)
+  if (!frameDirectory) return routed
+  return routed.map((entry) => (entry.directory === GLOBAL_EVENT_DIRECTORY ? { ...entry, directory: frameDirectory } : entry))
+}
 
-  let status: SessionStatus | null = null
-  if (rawStatus === "idle" || rawStatus === "busy") {
-    status = { type: rawStatus }
-  } else if (rawStatus === "retry") {
-    const metadata = record.properties?.metadata
-    if (
-      typeof metadata?.attempt === "number"
-      && typeof metadata.message === "string"
-      && typeof metadata.next === "number"
-    ) {
-      status = {
-        type: "retry",
-        attempt: metadata.attempt,
-        message: metadata.message,
-        next: metadata.next,
-      }
+type ClassifiedStreamPayload =
+  | { kind: "upstream-stream"; stream: UpstreamStream }
+  | { kind: "space-progress"; properties: SpaceProgress }
+  | { kind: "space-task-title"; properties: z.infer<typeof openchamberSpaceTaskTitleSchema>["properties"] }
+  | { kind: "space-setup"; spaceId: string }
+  | { kind: "events"; events: Array<{ directory: string; event: SyncEvent }> }
+
+const NO_EVENTS: ClassifiedStreamPayload = { kind: "events", events: [] }
+
+export function classifyStreamPayload(payload: unknown, frameDirectory: string | undefined, isStale?: StaleWireEventCheck): ClassifiedStreamPayload {
+  const typed = payloadTypeSchema.safeParse(payload)
+  if (!typed.success) return NO_EVENTS
+  const { type } = typed.data
+  if (!type.startsWith(OPENCHAMBER_TYPE_PREFIX)) return { kind: "events", events: translateWirePayload(payload, frameDirectory, isStale) }
+
+  switch (type) {
+    case "openchamber:space-stream":
+    case "openchamber:node-stream": {
+      const stream = readUpstreamStream(payload)
+      return stream ? { kind: "upstream-stream", stream } : NO_EVENTS
+    }
+    case "openchamber:space-progress": {
+      const parsed = openchamberSpaceProgressSchema.safeParse(payload)
+      return parsed.success ? { kind: "space-progress", properties: parsed.data.properties } : NO_EVENTS
+    }
+    case "openchamber:space-task-title.updated": {
+      const parsed = openchamberSpaceTaskTitleSchema.safeParse(payload)
+      return parsed.success ? { kind: "space-task-title", properties: parsed.data.properties } : NO_EVENTS
+    }
+    case "openchamber:space-setup": {
+      const parsed = openchamberSpaceSetupSchema.safeParse(payload)
+      return parsed.success ? { kind: "space-setup", spaceId: parsed.data.properties.spaceId } : NO_EVENTS
     }
   }
-  if (!status) return null
-
-  return {
-    id: typeof record.id === "string" && record.id.length > 0
-      ? record.id
-      : `openchamber-status-${sessionID}-${Date.now()}`,
-    type: "session.status",
-    properties: {
-      sessionID,
-      status,
-    },
-  } as Event
-}
-
-const normalizeEventType = (payload: Event): Event => {
-  const normalizedOpenChamberStatus = normalizeOpenChamberSessionStatus(payload)
-  if (normalizedOpenChamberStatus) {
-    return normalizedOpenChamberStatus
-  }
-
-  const type = (payload as { type?: unknown }).type
-  if (typeof type !== "string") {
-    return payload
-  }
-
-  const match = /^(.*)\.(\d+)$/.exec(type)
-  if (!match || !match[1]) {
-    return payload
-  }
-
-  return {
-    ...payload,
-    type: match[1] as Event["type"],
-  } as unknown as Event
-}
-
-function resolveEventDirectory(event: unknown, payload: Event): string {
-  const directDirectory =
-    typeof event === "object" && event !== null && typeof (event as { directory?: unknown }).directory === "string"
-      ? (event as { directory: string }).directory
-      : null
-
-  if (directDirectory && directDirectory.length > 0) {
-    return directDirectory
-  }
-
-  const properties =
-    typeof payload.properties === "object" && payload.properties !== null
-      ? (payload.properties as Record<string, unknown>)
-      : null
-  const propertyDirectory = typeof properties?.directory === "string" ? properties.directory : null
-  if (propertyDirectory && propertyDirectory.length > 0) {
-    return propertyDirectory
-  }
-
-  // session.created / session.updated carry directory inside properties.info
-  const info =
-    typeof properties?.info === "object" && properties.info !== null
-      ? (properties.info as Record<string, unknown>)
-      : null
-  const infoDirectory = typeof info?.directory === "string" ? info.directory : null
-  if (infoDirectory && infoDirectory.length > 0) {
-    return infoDirectory
-  }
-
-  return "global"
-}
-
-function resolveEventPayload(payload: unknown): Event | null {
-  if (!payload || typeof payload !== "object") {
-    return null
-  }
-
-  const record = payload as { type?: unknown; payload?: unknown }
-  if (typeof record.type === "string") {
-    return payload as Event
-  }
-
-  if (record.payload && typeof record.payload === "object" && typeof (record.payload as { type?: unknown }).type === "string") {
-    return record.payload as Event
-  }
-
-  return null
+  const bridged = translateOpenchamberEvent(type, payload)
+  if (bridged) return { kind: "events", events: [{ directory: frameDirectory ?? GLOBAL_EVENT_DIRECTORY, event: bridged }] }
+  return { kind: "events", events: translateWirePayload(payload, frameDirectory, isStale) }
 }
 
 function buildGlobalEventWsUrl(lastEventId?: string): string {
   let baseUrl = "/api"
   try {
-    const client = opencodeClient as { getBaseUrl?: () => string }
-    if (typeof client.getBaseUrl === "function") {
-      baseUrl = client.getBaseUrl()
-    }
+    baseUrl = opencodeClient.getBaseUrl()
   } catch {
     baseUrl = "/api"
   }
   const normalizedBase = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`
-  return getRuntimeUrlResolver().websocket(
-    `${normalizedBase}global/event/ws`,
-    lastEventId && lastEventId.length > 0 ? { lastEventId } : undefined,
-  )
+  return getRuntimeUrlResolver().websocket(`${normalizedBase}global/event/ws`, globalEventWsQuery(lastEventId, messageStreamHeartbeatIntervalMs()))
 }
 
-// In relay mode the global-event WebSocket rides the E2EE tunnel instead of a
-// native network socket. The resolver still builds the authenticated URL (it
-// carries the oc_url_token the host replays to the loopback origin); we hand
-// its path+query to the tunnel, which returns a socket-like with the exact
-// on* handler surface this pipeline uses. Direct-URL runtimes keep the native
-// WebSocket path, wrapped to the same shape so the caller holds one type.
 function openGlobalEventSocket(lastEventId?: string): RelayTunnelWebSocket {
   const url = buildGlobalEventWsUrl(lastEventId)
   return openRuntimeWebSocket(url)
 }
 
 type DirectoryQueue = {
-  queue: Event[]
-  buffer: Event[]
+  queue: SyncEvent[]
+  buffer: SyncEvent[]
   coalesced: Map<string, number>
-  timer: ReturnType<typeof setTimeout> | undefined
-  last: number
+  deltaKeys: Map<string, Set<string>>
+  clock: ReturnType<typeof createEventFlushClock>
 }
 
 type AttemptAbortReason =
@@ -254,9 +288,14 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     onReconnect,
     onDisconnect,
     onTransportSwitch,
+    onUpstreamStream,
+    onSpaceProgress,
+    onSpaceTaskTitle,
+    onSpaceSetup,
+    onStreamActivity,
     routeDirectory,
     transport = "auto",
-    heartbeatTimeoutMs = DEFAULT_HEARTBEAT_TIMEOUT_MS,
+    heartbeatTimeoutMs = 2 * messageStreamHeartbeatIntervalMs(),
     reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS,
     wsReadyTimeoutMs = DEFAULT_WS_READY_TIMEOUT_MS,
   } = input
@@ -264,8 +303,11 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   let disconnected = false
   let lastEventId: string | undefined
   let wsFallbackUntil = 0
+  let wsEverReady = false
+  let wsOpenFailuresSinceReady = 0
 
   const directories = new Map<string, DirectoryQueue>()
+  const isStaleTurnBoundary = createTurnBoundaryOrder(syncDebug.pipeline.staleTurnBoundary)
 
   const getOrCreateDir = (directory: string): DirectoryQueue => {
     let d = directories.get(directory)
@@ -274,39 +316,16 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       queue: [],
       buffer: [],
       coalesced: new Map(),
-      timer: undefined,
-      last: 0,
+      deltaKeys: new Map(),
+      clock: createEventFlushClock(() => flushDir(directory)),
     }
     directories.set(directory, d)
     return d
   }
 
-  const key = (payload: Event): string | undefined => {
-    if (payload.type === "session.status") {
-      const props = payload.properties as { sessionID: string }
-      return `session.status:${props.sessionID}`
-    }
-    if (payload.type === "session.updated") {
-      const props = payload.properties as { info?: { id?: string } }
-      return props.info?.id ? `session.updated:${props.info.id}` : undefined
-    }
-    if (payload.type === "lsp.updated") {
-      return "lsp.updated"
-    }
-    if (payload.type === "message.part.delta") {
-      const props = payload.properties as { messageID: string; partID: string; field: string }
-      return `message.part.delta:${props.messageID}:${props.partID}:${props.field}`
-    }
-    return undefined
-  }
-
   const flushDir = (directory: string) => {
     const d = directories.get(directory)
     if (!d) return
-    if (d.timer) {
-      clearTimeout(d.timer)
-      d.timer = undefined
-    }
     if (d.queue.length === 0) return
 
     const events = d.queue
@@ -314,8 +333,9 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     d.buffer = events
     d.queue.length = 0
     d.coalesced.clear()
+    d.deltaKeys.clear()
 
-    d.last = Date.now()
+    d.clock.flushed()
     syncDebug.pipeline.flush(events.length)
     for (let index = 0; index < events.length; index += 1) {
       countSyncPerformance("pipelineDeliveredEvents")
@@ -335,56 +355,31 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     }
   }
 
-  const scheduleDir = (directory: string) => {
-    const d = getOrCreateDir(directory)
-    if (d.timer) return
-    const elapsed = Date.now() - d.last
-    const flushFrameMs = Date.now() < backpressureUntil ? BACKPRESSURE_FLUSH_FRAME_MS : FLUSH_FRAME_MS
-    d.timer = setTimeout(() => flushDir(directory), Math.max(0, flushFrameMs - elapsed))
-  }
-
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
   const isAbortError = (error: unknown): boolean =>
     error instanceof DOMException && error.name === "AbortError" ||
     (typeof error === "object" && error !== null && (error as { name?: string }).name === "AbortError")
 
-  const isOffline = (): boolean =>
-    typeof navigator === "object" && navigator !== null && navigator.onLine === false
-
   const isHidden = (): boolean =>
     typeof document !== "undefined" && document.visibilityState !== "visible"
 
-  // Extract an HTTP status code from anywhere it might be hiding on the
-  // error object. The SDK's unwrap pattern stashes it on `.status`; raw
-  // fetch failures may carry `.response.status`; some SDKs also use `.code`.
   const extractStatus = (error: unknown): number | undefined => {
     if (!error || typeof error !== "object") return undefined
     const direct = (error as { status?: unknown }).status
     if (typeof direct === "number") return direct
     const fromResponse = (error as { response?: { status?: unknown } }).response?.status
     if (typeof fromResponse === "number") return fromResponse
+    const fromCause = (error as { cause?: { status?: unknown } }).cause?.status
+    if (typeof fromCause === "number") return fromCause
     return undefined
   }
 
-  // 4xx errors don't recover from blind retry — wrong path, expired auth,
-  // bad request body. Keep retrying anyway (a remote reconfigure or reauth
-  // can fix the underlying problem) but at the long cap so we're not
-  // hammering the server at 5s intervals indefinitely. 408 (timeout) and
-  // 429 (rate limit) are retryable in spirit — let them through to the
-  // normal exponential path.
   const isPermanentHttpStatus = (status: number): boolean => {
     if (status < 400 || status >= 500) return false
     if (status === 408 || status === 429) return false
     return true
   }
 
-  /**
-   * Wait between reconnect attempts. Resolves early when:
-   *   - the browser fires `online` (network came back — probe immediately),
-   *   - the tab becomes visible (user came back — probe immediately),
-   *   - the pipeline is being torn down (cleanup aborts).
-   * Otherwise resolves after `ms` like a plain timer.
-   */
   const waitForRetry = (ms: number) => new Promise<void>((resolve) => {
     if (ms <= 0 || abort.signal.aborted) {
       resolve()
@@ -403,6 +398,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         document.removeEventListener("visibilitychange", onVisibilityInterrupt)
       }
       abort.signal.removeEventListener("abort", onInterrupt)
+      unsubscribeAuthSession()
     }
     const onInterrupt = () => {
       cleanup()
@@ -422,14 +418,14 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       document.addEventListener("visibilitychange", onVisibilityInterrupt)
     }
     abort.signal.addEventListener("abort", onInterrupt, { once: true })
+    const unsubscribeAuthSession = useAuthSessionStore.subscribe((store, previous) => {
+      if (store.state === "ok" && previous.state !== "ok") onInterrupt()
+    })
   })
 
   const computeRetryDelay = (failures: number): number => {
     if (failures <= 0) return 0
-    // Offline: don't spin probing a dead network. Use the long cap and rely on
-    // waitForRetry to resolve early when the `online` event fires. The cap is
-    // also a fallback for browsers that miss `online`.
-    if (isOffline()) return RETRY_BACKOFF_CAP_HIDDEN_OR_OFFLINE_MS
+    if (isServerOffline()) return RETRY_BACKOFF_CAP_HIDDEN_OR_OFFLINE_MS
     const cap = isHidden() ? RETRY_BACKOFF_CAP_HIDDEN_OR_OFFLINE_MS : RETRY_BACKOFF_CAP_VISIBLE_MS
     const exponent = Math.min(failures - 1, RETRY_BACKOFF_MAX_EXPONENT)
     return Math.min(cap, RETRY_BACKOFF_BASE_MS * 2 ** exponent)
@@ -452,91 +448,86 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     onDisconnect?.(reason)
   }
 
-  const markConnected = () => {
+  const markConnected = (replayReset = false, replayed = false) => {
     disconnected = false
     consecutiveFailures = 0
-    // Fire onReconnect on every successful connect — including the very
-    // first one. Consumer state (isConnected) starts at false and needs
-    // to be flipped positively; without this the send button throws
-    // "Connection lost" until something else (HTTP health check) happens
-    // to race a setState({isConnected: true}) through.
-    onReconnect?.()
+    onReconnect?.({ replayReset, replayed })
   }
 
-  const enqueueEvent = (directory: string, payload: Event) => {
+  const enqueueEvent = (directory: string, event: SyncEvent) => {
     countSyncPerformance("pipelineRawEvents")
-    const normalizedPayload = normalizeEventType(payload)
-    const routedDirectory = routeDirectory?.(directory, normalizedPayload) || directory
+    const routedDirectory = routeDirectory?.(directory, event) || directory
     const d = getOrCreateDir(routedDirectory)
 
-    // A full part snapshot is a coalescing barrier for that part's deltas:
-    // drop its pending delta coalescing keys so a delta arriving after the
-    // snapshot starts a fresh queue entry instead of merging into a delta
-    // queued before the snapshot, which the snapshot would then overwrite and
-    // drop the later delta's text. The already-queued delta event stays.
-    if (normalizedPayload.type === "message.part.updated") {
-      const part = (normalizedPayload.properties as { part?: { id?: unknown; messageID?: unknown } }).part
-      const messageID = typeof part?.messageID === "string" ? part.messageID : undefined
-      const partID = typeof part?.id === "string" ? part.id : undefined
-      if (messageID && partID) {
-        const deltaPrefix = `message.part.delta:${messageID}:${partID}:`
-        for (const coalesceKey of d.coalesced.keys()) {
-          if (coalesceKey.startsWith(deltaPrefix)) {
-            d.coalesced.delete(coalesceKey)
-          }
-        }
-      }
+    if (event.type === "message.part.updated") {
+      const deltaPrefix = `message.part.delta:${event.properties.part.messageID}:${event.properties.part.id}:`
+      const keys = d.deltaKeys.get(deltaPrefix)
+      if (keys) for (const key of keys) d.coalesced.delete(key)
+      d.deltaKeys.delete(deltaPrefix)
     }
 
     if (
-      normalizedPayload.type === "session.idle"
-      || normalizedPayload.type === "session.error"
-      || normalizedPayload.type === "session.created"
-      || normalizedPayload.type === "session.deleted"
+      event.type === "session.idle"
+      || event.type === "session.error"
+      || event.type === "session.created"
+      || event.type === "session.deleted"
     ) {
-      const properties = normalizedPayload.properties as {
-        sessionID?: unknown
-        info?: { id?: unknown }
-      }
-      const sessionID = typeof properties.sessionID === "string"
-        ? properties.sessionID
-        : typeof properties.info?.id === "string"
-          ? properties.info.id
-          : undefined
+      const sessionID = syncEventSessionID(event)
       if (sessionID) {
         d.coalesced.delete(`session.status:${sessionID}`)
-        if (normalizedPayload.type === "session.created" || normalizedPayload.type === "session.deleted") {
-          d.coalesced.delete(`session.updated:${sessionID}`)
+        if (event.type === "session.created" || event.type === "session.deleted") {
+          d.coalesced.delete(`session.patched:${sessionID}`)
         }
       }
     }
 
-    const k = key(normalizedPayload)
-    if (k) {
-      const i = d.coalesced.get(k)
-      if (i !== undefined) {
-        if (normalizedPayload.type === "message.part.delta") {
-          const prev = d.queue[i] as unknown as { properties: { delta: string } }
-          const inc = normalizedPayload.properties as { delta: string }
-          d.queue[i] = {
-            ...normalizedPayload,
-            properties: {
-              ...(normalizedPayload.properties as object),
-              delta: prev.properties.delta + inc.delta,
-            },
-          } as unknown as Event
-        } else {
-          d.queue[i] = normalizedPayload
-        }
+    if (event.type === "session.revert.committed") {
+      d.coalesced.delete(`session.patched:${event.properties.sessionID}`)
+    }
+
+    const key = coalesceKey(event)
+    if (key) {
+      const index = d.coalesced.get(key)
+      if (index !== undefined) {
+        d.queue[index] = mergeCoalesced(d.queue[index], event)
         countSyncPerformance("pipelineCoalescedEvents")
-        syncDebug.pipeline.coalesced(normalizedPayload.type, k)
+        syncDebug.pipeline.coalesced(event.type, key)
         return
       }
-      d.coalesced.set(k, d.queue.length)
+      d.coalesced.set(key, d.queue.length)
+      if (event.type === "message.part.delta") {
+        const prefix = `message.part.delta:${event.properties.messageID}:${event.properties.partID}:`
+        const keys = d.deltaKeys.get(prefix)
+        if (keys) keys.add(key)
+        else d.deltaKeys.set(prefix, new Set([key]))
+      }
     }
 
-    d.queue.push(normalizedPayload)
-    scheduleDir(routedDirectory)
+    d.queue.push(event)
+    d.clock.schedule(event.type === "message.part.delta", Date.now() < backpressureUntil)
+  }
+
+  const enqueuePayload = (payload: unknown, frameDirectory: string | undefined) => {
+    const classified = classifyStreamPayload(payload, frameDirectory, isStaleTurnBoundary)
+    if (classified.kind === "upstream-stream") {
+      onUpstreamStream?.(classified.stream)
+      return
+    }
+    if (classified.kind === "space-progress") {
+      onSpaceProgress?.(classified.properties)
+      return
+    }
+    if (classified.kind === "space-task-title") {
+      onSpaceTaskTitle?.(classified.properties.spaceId, classified.properties.taskTitle)
+      return
+    }
+    if (classified.kind === "space-setup") {
+      onSpaceSetup?.(classified.spaceId)
+      return
+    }
+    for (const { directory, event } of classified.events) {
+      enqueueEvent(directory, event)
+    }
   }
 
   const resetHeartbeat = () => {
@@ -554,39 +545,27 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     heartbeat = undefined
   }
 
+  const noteStreamActivity = () => {
+    resetHeartbeat()
+    onStreamActivity?.()
+  }
+
   const runSseAttempt = async (signal: AbortSignal) => {
-    const events = await sdk.global.event({
-      signal,
-      ...(lastEventId && lastEventId.length > 0 ? { headers: { "Last-Event-ID": lastEventId } } : {}),
-      onSseEvent: (event: { id?: unknown }) => {
-        resetHeartbeat()
-        if (typeof event.id === "string" && event.id.length > 0) {
-          lastEventId = event.id
-        }
-      },
-      onSseError: (error: unknown) => {
-        if (isAbortError(error)) return
-        if (streamErrorLogged) return
-        streamErrorLogged = true
-        console.error("[event-pipeline] SSE stream error", error)
-      },
-    })
+    const events = sdk.event.subscribe({ signal, onActivity: noteStreamActivity })
 
-    markConnected()
-
+    let connected = false
     let yielded = Date.now()
     resetHeartbeat()
 
-    for await (const event of events.stream) {
-      resetHeartbeat()
+    for await (const event of events) {
+      noteStreamActivity()
       streamErrorLogged = false
-
-      const payload = resolveEventPayload((event as { payload?: Event }).payload ?? event)
-      if (!payload) {
-        continue
+      if (!connected) {
+        connected = true
+        markConnected()
       }
-      const directory = resolveEventDirectory(event, payload)
-      enqueueEvent(directory, payload)
+
+      enqueuePayload(event, undefined)
 
       if (Date.now() - yielded < STREAM_YIELD_MS) continue
       yielded = Date.now()
@@ -594,39 +573,34 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     }
   }
 
+  const wsOpenFailureFallsBack = (): boolean => {
+    if (!wsEverReady) return true
+    if (isServerOffline()) return false
+    wsOpenFailuresSinceReady += 1
+    return wsOpenFailuresSinceReady >= WS_PROVEN_OPEN_FAILURES_BEFORE_FALLBACK
+  }
+
   const runWsAttempt = async (signal: AbortSignal) => {
-    // A WebSocket upgrade can't carry an Authorization header, so it
-    // authenticates purely via the oc_url_token query param. The sync token
-    // getter returns "" while the token is unminted or inside its expiry skew
-    // window, which would open the socket WITHOUT credentials — the server then
-    // rejects it ("HTTP Authentication failed; no valid credentials available")
-    // and the resulting reconnect storm churns the sync store (transient
-    // status-missing → idle flicker). Mint/await a valid token BEFORE
-    // connecting. (SSE avoids this: the SDK fetch sends the bearer header.)
-    try {
-      await refreshRuntimeUrlAuthToken()
-    } catch (error) {
-      const wrapped = error instanceof Error ? error : new Error("Message stream WebSocket auth token unavailable")
-      if (transport === "auto") {
-        wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS
-        ;(wrapped as Error & { code?: string }).code = "WS_FALLBACK"
-      }
-      ;(wrapped as Error & { reason?: string }).reason = "ws_auth_token_unavailable"
-      throw wrapped
-    }
-    if (signal.aborted) {
-      throw new DOMException("Aborted", "AbortError")
-    }
+    await acquireEventStreamWsAuthToken({
+      signal,
+      shouldFallbackToSse: () => transport === "auto" && wsOpenFailureFallsBack(),
+      onFallbackToSse: () => { wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS },
+      extractStatus,
+    })
     await new Promise<void>((resolve, reject) => {
       let settled = false
       let opened = false
       let readyAt = 0
       const socket: RelayTunnelWebSocket = openGlobalEventSocket(lastEventId)
+      let openFailureFallsBack: boolean | undefined
       const setFallbackCode = (error: Error, force = false) => {
-        if ((force || !opened) && transport === "auto") {
-          wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS
-          ;(error as Error & { code?: string }).code = "WS_FALLBACK"
+        if ((!force && opened) || transport !== "auto") return
+        if (!force) {
+          openFailureFallsBack ??= wsOpenFailureFallsBack()
+          if (!openFailureFallsBack) return
         }
+        wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS
+        ;(error as Error & { code?: string }).code = "WS_FALLBACK"
       }
 
       let readyTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
@@ -640,12 +614,12 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
           // ignore
         }
       }, wsReadyTimeoutMs)
-
+      const cancelReadyTimer = () => {
+        clearTimeout(readyTimer)
+        readyTimer = undefined
+      }
       const cleanup = () => {
-        if (readyTimer) {
-          clearTimeout(readyTimer)
-          readyTimer = undefined
-        }
+        cancelReadyTimer()
         socket.onopen = null
         socket.onmessage = null
         socket.onerror = null
@@ -685,30 +659,30 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       }
 
       socket.onmessage = (messageEvent) => {
-        resetHeartbeat()
+        noteStreamActivity()
         streamErrorLogged = false
 
-        let frame: MessageStreamWsFrame | null = null
+        let raw: unknown
         try {
-          frame = JSON.parse(String(messageEvent.data)) as MessageStreamWsFrame
+          raw = JSON.parse(String(messageEvent.data))
         } catch (error) {
           console.warn("[event-pipeline] Failed to parse WS frame", error)
           return
         }
-
-        if (!frame || typeof frame.type !== "string") {
-          return
-        }
+        const parsed = wsFrameSchema.safeParse(raw)
+        if (!parsed.success) return
+        const frame = parsed.data
 
         if (frame.type === "ready") {
+          if (frame.replayReset === true) lastEventId = undefined
+          if (frame.replayed !== true && frame.cursor) lastEventId = frame.cursor
           opened = true
+          wsEverReady = true
+          wsOpenFailuresSinceReady = 0
           readyAt = Date.now()
-          if (readyTimer) {
-            clearTimeout(readyTimer)
-            readyTimer = undefined
-          }
+          cancelReadyTimer()
           streamErrorLogged = false
-          markConnected()
+          markConnected(frame.replayReset === true, frame.replayed === true)
           return
         }
 
@@ -730,24 +704,16 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
           return
         }
 
-        if (frame.type !== "event") {
+        if (frame.type === "upstream-unavailable") {
+          cancelReadyTimer()
+          notifyDisconnected("ws_upstream_unavailable")
           return
         }
 
-        const payload = resolveEventPayload(frame.payload)
-        if (!payload) {
-          return
-        }
-
-        if (typeof frame.eventId === "string" && frame.eventId.length > 0) {
+        if (frame.eventId) {
           lastEventId = frame.eventId
         }
-
-        const directory = resolveEventDirectory(
-          { directory: frame.directory, payload },
-          payload,
-        )
-        enqueueEvent(directory, payload)
+        enqueuePayload(frame.payload, frame.directory)
       }
 
       socket.onerror = () => {
@@ -765,16 +731,10 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
           ? `ws_closed:code=${event?.code ?? "?"}`
           : "ws_closed_before_ready"
 
-        // Closed before the socket ever opened → the server rejected the
-        // upgrade, typically an auth failure on the oc_url_token. Drop the
-        // cached token so the next attempt mints a fresh one instead of
-        // replaying a token the server won't accept (which would loop).
         if (!opened) {
           clearRuntimeUrlAuthToken()
         }
 
-        // If the WS stream connects (ready) but then drops quickly, prefer SSE for a while.
-        // This avoids tight reconnect loops with repeated console spam.
         const livedMs = readyAt > 0 ? Date.now() - readyAt : 0
         const unstableAfterReady = opened && livedMs > 0 && livedMs < 2_000
         setFallbackCode(error, unstableAfterReady)
@@ -784,7 +744,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   }
 
   const resolveTransport = (): "ws" | "sse" => {
-    if (typeof WebSocket !== "function") {
+    if (typeof WebSocket !== "function" || isVSCodeRuntime()) {
       return "sse"
     }
     if (transport === "ws") {
@@ -798,6 +758,8 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
 
   void (async () => {
     while (!abort.signal.aborted) {
+      await waitForAuthSession(abort.signal)
+      if (abort.signal.aborted) return
       attempt = new AbortController()
       lastEventAt = Date.now()
       attemptAbortReason = null
@@ -820,9 +782,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined
         if (currentTransport === "ws" && code === "WS_FALLBACK") {
           retryDelayMs = 0
-          // Transport switch (WS → SSE fallback), not a real disconnection.
-          // The consumer still gets a hook so it can resync authoritative
-          // state; real networks can lose/buffer events around transport flips.
           onTransportSwitch?.()
         } else if (!isAbortError(error)) {
           consecutiveFailures += 1
@@ -830,10 +789,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
             streamErrorLogged = true
             console.error("[event-pipeline] stream failed", error)
           }
-          // Notify consumer that the stream has disconnected, so it can
-          // update connection state (e.g. set isConnected = false).
-          // Guard: only fire once per disconnection cycle to avoid repeated
-          // setState calls on every failed retry attempt.
           const taggedReason = typeof error === "object" && error !== null
             ? (error as { reason?: unknown }).reason
             : undefined
@@ -847,18 +802,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
               : `${currentTransport}_error:unknown`
           notifyDisconnected(reason)
 
-          // Exponential backoff so a hard-down server / dead network doesn't
-          // spin the event loop. Caps lower (5s) when the user is foreground
-          // and the browser thinks it's online; caps higher (60s) when hidden
-          // or offline so a backgrounded PWA on a flaky link doesn't burn
-          // battery. waitForRetry below resolves early on `online` or
-          // visibility-visible so recovery is still under a second.
-          //
-          // Override for permanent 4xx errors: stuck-path / bad-auth scenarios
-          // won't recover from blind retry. Use the long cap immediately so
-          // the client doesn't pound the server log at 12 reqs/min. The
-          // waitForRetry interrupters still apply, so a fix on the other end
-          // followed by `online`/visibility recovery probes promptly.
           const status = extractStatus(error)
           if (status !== undefined && isPermanentHttpStatus(status)) {
             retryDelayMs = RETRY_BACKOFF_CAP_HIDDEN_OR_OFFLINE_MS
@@ -896,28 +839,16 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     attempt?.abort()
   }
 
-  // OS wake-from-sleep (Electron powerMonitor.resume). The SSE connection
-  // is almost certainly dead after sleep — abort immediately so the
-  // reconnect loop fires on the next tick with retryDelayMs = 0.
   const onSystemResume = () => {
     attemptAbortReason = `${activeTransport}_system_resume`
     attempt?.abort()
   }
 
-  // Browser told us the network is back. If we're already in a disconnected
-  // cycle, abort the (stale) attempt and let the loop probe immediately;
-  // waitForRetry also resolves early on `online`, so any inter-attempt sleep
-  // ends now. Guard on `disconnected` so a spurious `online` from the browser
-  // doesn't disrupt a healthy connection.
   const onOnline = () => {
     if (!disconnected) return
     attempt?.abort()
   }
 
-  // Browser told us we're offline. Abort the current attempt — its socket /
-  // fetch will throw soon anyway, this just stops sooner. computeRetryDelay
-  // then returns the long cap so we wait for `online` instead of hammering
-  // a dead network.
   const onOffline = () => {
     attempt?.abort()
   }
@@ -932,8 +863,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     window.addEventListener("pageshow", onPageShow)
   }
 
-  // Use globalThis (not window) for the system-resume listener so that
-  // test environments can replace globalThis.window with a stub.
   if (typeof globalThis.window !== "undefined") {
     globalThis.window.addEventListener("openchamber:system-resume", onSystemResume)
     globalThis.window.addEventListener("online", onOnline)

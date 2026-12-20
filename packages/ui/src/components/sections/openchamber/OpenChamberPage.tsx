@@ -1,21 +1,29 @@
 import React from 'react';
 import { OpenChamberVisualSettings } from './OpenChamberVisualSettings';
-import { AboutSettings } from './AboutSettings';
 import { SessionRetentionSettings } from './SessionRetentionSettings';
+import { SessionCostSettings } from './SessionCostSettings';
+import { FinishedWorktreesSettings } from './FinishedWorktreesSettings';
+import { SessionWorkSettings } from './SessionWorkSettings';
 import { PasskeySettings } from './PasskeySettings';
 import { AppLinkSecuritySettings } from './AppLinkSecuritySettings';
-import { DefaultsSettings } from './DefaultsSettings';
+import { DefaultsSettings, SessionContextSettings } from './DefaultsSettings';
 import { GitSettings } from './GitSettings';
 import { NotificationSettings } from './NotificationSettings';
-import { GitHubSettings } from './GitHubSettings';
 import { VoiceSettings } from './VoiceSettings';
 import { TunnelSettings } from './TunnelSettings';
 import { OpenCodeCliSettings } from './OpenCodeCliSettings';
+import { OutboundProxySettings } from './OutboundProxySettings';
+import { EnvironmentVariablesSettings } from './EnvironmentVariablesSettings';
+import { IsolatedSpacesSettings } from './IsolatedSpacesSettings';
 import { OpenChamberToolsSettings } from './OpenChamberToolsSettings';
 import { DesktopNetworkSettings } from './DesktopNetworkSettings';
+import { DesktopAppSettings, DesktopQuickAccessSettings } from './DesktopAppSettings';
+import { ChatSettings } from './ChatSettings';
+import { GeneralConnectionAndPrivacySettings, GeneralFilesAndTerminalSettings, GeneralInterfaceSettings } from './GeneralWorkspaceSettings';
+import { MobileAppSettings } from './MobileAppSettings';
 import { KeyboardShortcutsSettings } from './KeyboardShortcutsSettings';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
-import { useDeviceInfo } from '@/lib/device';
+import { SettingsAnchorGate } from '@/components/sections/shared/SettingsSection';
 import { isDesktopLocalOriginActive, isDesktopShell, isVSCodeRuntime, isWebRuntime } from '@/lib/desktop';
 import { isCapacitorApp } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
@@ -33,37 +41,13 @@ const useRuntimeEndpointEpoch = (): number => {
 };
 
 interface OpenChamberPageProps {
-    /** Which section to display. If undefined, shows all sections (mobile/legacy behavior) */
-    section?: OpenChamberSection;
+    section: OpenChamberSection;
 }
 
 export const OpenChamberPage: React.FC<OpenChamberPageProps> = ({ section }) => {
     const { t } = useI18n();
-    const { isMobile } = useDeviceInfo();
     const runtimeEndpointEpoch = useRuntimeEndpointEpoch();
-    const showAbout = isMobile && isWebRuntime();
-    const isVSCode = isVSCodeRuntime();
-    void runtimeEndpointEpoch;
-    const showDesktopNetworkSettings = isDesktopShell() && isDesktopLocalOriginActive();
 
-    // If no section specified, show all (mobile/legacy behavior)
-    if (!section) {
-        return (
-            <SettingsPageLayout showSaveStatus className="openchamber-page-body space-y-3 sm:space-y-6">
-                <OpenChamberVisualSettings />
-                <DefaultsSettings />
-                {showDesktopNetworkSettings && <DesktopNetworkSettings />}
-                {!isVSCode && <OpenCodeCliSettings />}
-                {!isVSCode && <OpenChamberToolsSettings />}
-                <SessionRetentionSettings />
-                <AppLinkSecuritySettings />
-                {isWebRuntime() && !isDesktopShell() && !isVSCode && !isCapacitorApp() && <PasskeySettings />}
-                {showAbout && <AboutSettings />}
-            </SettingsPageLayout>
-        );
-    }
-
-    // Show specific section content
     const renderSectionContent = () => {
         switch (section) {
             case 'general':
@@ -73,19 +57,19 @@ export const OpenChamberPage: React.FC<OpenChamberPageProps> = ({ section }) => 
             case 'chat':
                 return <ChatSectionContent />;
             case 'sessions':
-                return <SessionsSectionContent />;
+                return <SessionsSectionContent runtimeEndpointEpoch={runtimeEndpointEpoch} />;
             case 'shortcuts':
                 return <ShortcutsSectionContent />;
             case 'git':
                 return <GitSectionContent />;
-            case 'github':
-                return <GitHubSectionContent />;
             case 'notifications':
                 return <NotificationSectionContent />;
             case 'voice':
                 return <VoiceSectionContent />;
             case 'tunnel':
                 return <TunnelSectionContent />;
+            case 'spaces':
+                return <SpacesSectionContent />;
             default:
                 return null;
         }
@@ -102,25 +86,13 @@ export const OpenChamberPage: React.FC<OpenChamberPageProps> = ({ section }) => 
         notifications: t('settings.page.notifications.title'),
         voice: t('settings.page.voice.title'),
         tunnel: t('settings.page.tunnel.title'),
-    }[section];
-
-    const pageDescription = {
-        general: t('settings.page.general.description'),
-        visual: t('settings.page.appearance.description'),
-        chat: t('settings.page.chat.description'),
-        sessions: t('settings.page.sessions.description'),
-        shortcuts: t('settings.page.shortcuts.description'),
-        git: undefined,
-        github: undefined,
-        notifications: t('settings.page.notifications.description'),
-        voice: t('settings.page.voice.description'),
-        tunnel: t('settings.page.tunnel.description'),
+        spaces: t('settings.openchamber.spaces.title'),
     }[section];
 
     return (
         <SettingsPageLayout
             title={pageTitle}
-            description={pageDescription}
+            namedBySidebar
             showSaveStatus
             className="openchamber-page-body"
         >
@@ -133,38 +105,32 @@ const ShortcutsSectionContent: React.FC = () => {
     return <KeyboardShortcutsSettings />;
 };
 
-// General section: app-level settings — startup/tray/network, access password,
-// passkeys, OpenCode CLI binary, message stream transport, privacy.
 const GeneralSectionContent: React.FC = () => {
     const isVSCode = isVSCodeRuntime();
     const runtimeEndpointEpoch = useRuntimeEndpointEpoch();
-    void runtimeEndpointEpoch;
-    const showDesktopNetworkSettings = isDesktopShell() && isDesktopLocalOriginActive();
-    // Passkeys only work against the browser's WebAuthn UI on the web surface —
-    // desktop shell, VS Code, and the Capacitor app never show the login screen.
+    const isLocalDesktop = isDesktopShell() && isDesktopLocalOriginActive();
     const showPasskeySettings = isWebRuntime() && !isDesktopShell() && !isVSCode && !isCapacitorApp();
     return (
         <>
-            {showDesktopNetworkSettings && <DesktopNetworkSettings />}
-            {showPasskeySettings && <PasskeySettings />}
-            <AppLinkSecuritySettings />
-            {!isVSCode && <OpenCodeCliSettings />}
+            {isDesktopShell() && <DesktopAppSettings />}
+            <MobileAppSettings />
             {!isVSCode && <OpenChamberToolsSettings />}
-            <OpenChamberVisualSettings visibleSettings={[
-                'fileEditorKeymap',
-                ...(!isVSCode ? ['sessionTabs' as const] : []),
-                'autoSaveEnabled',
-                ...(!isVSCode ? ['terminalQuickKeys' as const] : []),
-                ...(!isVSCode ? ['terminalShell' as const] : []),
-                ...(!isVSCode ? ['terminalLoginShell' as const] : []),
-                'messageTransport',
-                'reportUsage',
-            ]} />
+            {isLocalDesktop && <DesktopNetworkSettings />}
+            {showPasskeySettings && <PasskeySettings />}
+            <GeneralInterfaceSettings />
+            {isLocalDesktop && <DesktopQuickAccessSettings />}
+            {!isVSCode && <OpenCodeCliSettings />}
+            <SettingsAnchorGate id="general.outbound-proxy">
+                <OutboundProxySettings key={runtimeEndpointEpoch} />
+            </SettingsAnchorGate>
+            {!isVSCode && <EnvironmentVariablesSettings key={runtimeEndpointEpoch} />}
+            <GeneralFilesAndTerminalSettings />
+            <AppLinkSecuritySettings />
+            <GeneralConnectionAndPrivacySettings />
         </>
     );
 };
 
-// Visual section: Theme Mode, Font Size, Spacing, Input Bar Offset (mobile), Nav Rail
 const VisualSectionContent: React.FC = () => {
     const isVSCode = isVSCodeRuntime();
     return <OpenChamberVisualSettings visibleSettings={[
@@ -179,79 +145,47 @@ const VisualSectionContent: React.FC = () => {
         'terminalFontSize',
         'editorFontSize',
         'spacing',
+        'scrollbars',
         'inputBarOffset',
+        'animatedActivityIndicators',
     ]} />;
 };
 
-// Chat section: User message rendering, Diff layout, Mobile status bar, Show reasoning traces, Follow-up behavior, Persist draft
-const ChatSectionContent: React.FC = () => {
-    const isVSCode = isVSCodeRuntime();
-    return (
-        <OpenChamberVisualSettings
-            visibleSettings={[
-                'sessionGoal',
-                'sessionAssist',
-                'chatRenderMode',
-                'activityRenderMode',
-                'userMessageRendering',
-                'mermaidRendering',
-                'reasoning',
-                'showToolFileIcons',
-                'showTurnChangedFiles',
-                'expandedTools',
-                'collapsibleUserMessages',
-                'stickyUserHeader',
-                ...(!isVSCode ? ['promptNavigatorEnabled' as const] : []),
-                'wideChatLayout',
-                'codeBlockLineWrap',
-                'splitAssistantMessageActions',
-                'subagentReadOnlyBanner',
-                'diffLayout',
-                'dotfiles',
-                'fileViewerPreview',
-                'followUpBehavior',
-                'persistDraft',
-                'inputSpellcheck',
-                'largeTextPaste',
-            ]}
-        />
-    );
-};
+const ChatSectionContent: React.FC = () => <ChatSettings />;
 
-// Sessions section: Default model & agent, Session retention
-const SessionsSectionContent: React.FC = () => {
+const SessionsSectionContent: React.FC<{ runtimeEndpointEpoch: number }> = ({ runtimeEndpointEpoch }) => {
     return (
         <>
-            <DefaultsSettings />
+            <DefaultsSettings key={`defaults-${runtimeEndpointEpoch}`} />
+            <SessionWorkSettings />
+            <SessionCostSettings />
             <SessionRetentionSettings />
+            {!isVSCodeRuntime() && <FinishedWorktreesSettings />}
+            <SessionContextSettings key={`context-${runtimeEndpointEpoch}`} />
         </>
     );
 };
 
-// Git section: Commit message model, Worktree settings
 const GitSectionContent: React.FC = () => {
     return <GitSettings />;
 };
 
-// GitHub section: Connect account for PR/issue workflows
-const GitHubSectionContent: React.FC = () => {
-    if (isVSCodeRuntime()) {
-        return null;
-    }
-    return <GitHubSettings />;
-};
-
-// Notifications section: Native browser notifications
 const NotificationSectionContent: React.FC = () => {
     return <NotificationSettings />;
 };
 
-// Voice section: Language selection and continuous mode
 const VoiceSectionContent: React.FC = () => {
     if (isVSCodeRuntime()) {
         return null;
     }
     return <VoiceSettings />;
+};
+
+const SpacesSectionContent: React.FC = () => {
+    if (isVSCodeRuntime()) {
+        return null;
+    }
+    return <IsolatedSpacesSettings />;
 };
 
 const TunnelSectionContent: React.FC = () => {

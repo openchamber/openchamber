@@ -1,36 +1,45 @@
 import React from "react";
 import { cn } from "@/lib/utils";
+import { useUIStore } from "@/stores/useUIStore";
+import { isRightToLeft } from '@/lib/i18n';
 
-type OverlayScrollbarProps = {
-  /** The authoritative scrolling element. Its identity must stay stable while mounted. */
+export type OverlayScrollbarProps = {
   containerRef: React.RefObject<HTMLElement | null>;
-  /** Minimum thumb length in CSS pixels, capped to the available track. */
   minThumbSize?: number;
-  /** Time in milliseconds before an inactive thumb fades out. */
   hideDelayMs?: number;
   className?: string;
-  /** Skips horizontal geometry reads and keeps the horizontal thumb hidden. */
   disableHorizontal?: boolean;
-  /** Tracks direct-child replacement so newly mounted content remains size-observed. */
   observeMutations?: boolean;
-  /** Hides the scrollbar during programmatic motion, except while the user is dragging it. */
   suppressVisibility?: boolean;
-  /** Shows the scrollbar only after recent wheel, touch, keyboard, or thumb input. */
   userIntentOnly?: boolean;
+  verticalTrackStart?: number;
+  onThumbDragStart?: () => void;
 };
 
 type ScrollbarOptions = Required<Pick<
   OverlayScrollbarProps,
-  "minThumbSize" | "hideDelayMs" | "disableHorizontal" | "observeMutations" | "suppressVisibility" | "userIntentOnly"
->>;
+  "minThumbSize" | "hideDelayMs" | "disableHorizontal" | "observeMutations" | "suppressVisibility" | "userIntentOnly" | "verticalTrackStart"
+>> & { alwaysVisible: boolean };
 
-// The inset is part of both rendering and drag math; changing it must preserve that shared track.
 const TRACK_INSET = 8;
 const USER_INTENT_DURATION_MS = 1000;
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
-function calculateThumb(viewportLength: number, contentLength: number, minThumbSize: number) {
-  const trackLength = Math.max(viewportLength - TRACK_INSET * 2, 0);
+function setHidden(element: HTMLElement, hidden: boolean) {
+  if (element.hidden !== hidden) element.hidden = hidden;
+}
+
+function setStyle(element: HTMLElement, property: "height" | "width", value: string) {
+  if (element.style[property] !== value) element.style[property] = value;
+}
+
+function toDevicePixel(value: number): number {
+  const ratio = globalThis.devicePixelRatio || 1;
+  return Math.round(value * ratio) / ratio;
+}
+
+function calculateThumb(viewportLength: number, contentLength: number, minThumbSize: number, trackStart = 0) {
+  const trackLength = Math.max(viewportLength - TRACK_INSET * 2 - trackStart, 0);
   const scrollRange = Math.max(contentLength - viewportLength, 0);
   if (trackLength === 0 || scrollRange === 0) return null;
 
@@ -50,24 +59,23 @@ function bindScrollbar(
   verticalThumb: HTMLDivElement,
   horizontalThumb: HTMLDivElement,
   initialOptions: ScrollbarOptions,
+  onThumbDragStart: () => void,
 ) {
   let options = initialOptions;
 
-  // One frame coalesces scroll, resize, and mutation signals. Measurement is requested only when sizes may change.
   let frameId: number | null = null;
   let needsMeasurement = true;
 
-  // Cached unit conversions let steady scrolling avoid layout-dependent size reads.
   let verticalThumbPixelsPerScrollPixel = 0;
   let horizontalThumbPixelsPerScrollPixel = 0;
+  let horizontalScrollOrigin = 0;
 
-  // A single moving deadline avoids clearing and recreating a timer on every scroll event.
   let hideTimerId: ReturnType<typeof setTimeout> | null = null;
   let hideDeadlineMs = 0;
   let lastUserIntentTimeMs = Number.NEGATIVE_INFINITY;
   let pointerOverThumb = false;
+  let pointerOverContainer = false;
 
-  // Drag state is the minimum snapshot needed to convert pointer travel back into a scroll offset.
   let drag: {
     axis: "vertical" | "horizontal";
     pointerId: number;
@@ -75,19 +83,19 @@ function bindScrollbar(
     scrollStartPx: number;
   } | null = null;
 
-  // Visibility is an imperative presentation detail; no React consumer needs it as state.
-  // React owns the stable elements; this binding exclusively owns their dynamic attributes and styles.
+  let isVisible = false;
   const setVisible = (visible: boolean) => {
+    isVisible = visible;
     const value = String(visible);
     if (root.dataset.visible !== value) root.dataset.visible = value;
   };
 
   const scheduleHide = () => {
-    if (pointerOverThumb || drag || hideTimerId !== null) return;
+    if (options.alwaysVisible || pointerOverThumb || pointerOverContainer || drag || hideTimerId !== null) return;
 
     const hide = () => {
       hideTimerId = null;
-      if (pointerOverThumb || drag) return;
+      if (options.alwaysVisible || pointerOverThumb || pointerOverContainer || drag) return;
       const delay = hideDeadlineMs - performance.now();
       if (delay > 0) {
         hideTimerId = setTimeout(hide, delay);
@@ -99,43 +107,59 @@ function bindScrollbar(
     hideTimerId = setTimeout(hide, Math.max(hideDeadlineMs - performance.now(), 0));
   };
 
-  // Measurement is the cold path. Read every axis before writing either thumb to avoid forced layout.
+  const containerStyle = container.ownerDocument.defaultView?.getComputedStyle(container) ?? null;
+  const scrolls = (overflow: string | undefined) => !overflow || overflow === "auto" || overflow === "scroll";
+
   const measureThumbs = () => {
-    const clientHeight = container.clientHeight;
-    const scrollHeight = container.scrollHeight;
-    const clientWidth = options.disableHorizontal ? 0 : container.clientWidth;
-    const scrollWidth = options.disableHorizontal ? 0 : container.scrollWidth;
-    const vertical = calculateThumb(clientHeight, scrollHeight, options.minThumbSize);
-    const horizontal = options.disableHorizontal
-      ? null
-      : calculateThumb(clientWidth, scrollWidth, options.minThumbSize);
+    const scrollsVertically = scrolls(containerStyle?.overflowY);
+    const scrollsHorizontally = !options.disableHorizontal && scrolls(containerStyle?.overflowX);
+    const clientHeight = scrollsVertically ? container.clientHeight : 0;
+    const scrollHeight = scrollsVertically ? container.scrollHeight : 0;
+    const clientWidth = scrollsHorizontally ? container.clientWidth : 0;
+    const scrollWidth = scrollsHorizontally ? container.scrollWidth : 0;
+    const vertical = scrollsVertically
+      ? calculateThumb(clientHeight, scrollHeight, options.minThumbSize, options.verticalTrackStart)
+      : null;
+    const horizontal = scrollsHorizontally
+      ? calculateThumb(clientWidth, scrollWidth, options.minThumbSize)
+      : null;
 
     if (vertical) {
       verticalThumbPixelsPerScrollPixel = vertical.thumbPixelsPerScrollPixel;
-      verticalThumb.hidden = false;
-      verticalThumb.style.height = `${vertical.length}px`;
+      setHidden(verticalThumb, false);
+      setStyle(verticalThumb, "height", `${vertical.length}px`);
     } else {
       verticalThumbPixelsPerScrollPixel = 0;
-      verticalThumb.hidden = true;
+      setHidden(verticalThumb, true);
     }
 
     if (horizontal) {
       horizontalThumbPixelsPerScrollPixel = horizontal.thumbPixelsPerScrollPixel;
-      horizontalThumb.hidden = false;
-      horizontalThumb.style.width = `${horizontal.length}px`;
+      horizontalScrollOrigin = isRightToLeft(container) ? scrollWidth - clientWidth : 0;
+      setHidden(horizontalThumb, false);
+      setStyle(horizontalThumb, "width", `${horizontal.length}px`);
     } else {
       horizontalThumbPixelsPerScrollPixel = 0;
-      horizontalThumb.hidden = true;
+      setHidden(horizontalThumb, true);
     }
   };
 
+  let thumbY = Number.NaN;
+  let thumbX = Number.NaN;
   const positionThumbs = () => {
-    // This is the hot path: cached scales leave only scroll offsets to read and transforms to write.
     if (!verticalThumb.hidden) {
-      verticalThumb.style.transform = `translate3d(0, ${TRACK_INSET + container.scrollTop * verticalThumbPixelsPerScrollPixel}px, 0)`;
+      const y = toDevicePixel(TRACK_INSET + options.verticalTrackStart + container.scrollTop * verticalThumbPixelsPerScrollPixel);
+      if (y !== thumbY) {
+        thumbY = y;
+        verticalThumb.style.transform = `translate3d(0, ${y}px, 0)`;
+      }
     }
     if (!horizontalThumb.hidden) {
-      horizontalThumb.style.transform = `translate3d(${TRACK_INSET + container.scrollLeft * horizontalThumbPixelsPerScrollPixel}px, 0, 0)`;
+      const x = toDevicePixel(TRACK_INSET + (horizontalScrollOrigin + container.scrollLeft) * horizontalThumbPixelsPerScrollPixel);
+      if (x !== thumbX) {
+        thumbX = x;
+        horizontalThumb.style.transform = `translate3d(${x}px, 0, 0)`;
+      }
     }
   };
 
@@ -143,7 +167,6 @@ function bindScrollbar(
     needsMeasurement ||= measure;
     if (frameId !== null) return;
 
-    // All event sources share one read-before-write pass per frame.
     frameId = requestAnimationFrame(() => {
       frameId = null;
       if (needsMeasurement) {
@@ -158,11 +181,10 @@ function bindScrollbar(
     lastUserIntentTimeMs = performance.now();
   };
 
-  // Scroll visibility is separate from positioning so hidden programmatic scrolling does no DOM work.
   const onScroll = () => {
-    const shouldShow = drag
+    const shouldShow = options.alwaysVisible || drag
       || (!options.suppressVisibility
-        && (!options.userIntentOnly
+        && (pointerOverContainer || pointerOverThumb || !options.userIntentOnly
           || performance.now() - lastUserIntentTimeMs <= USER_INTENT_DURATION_MS));
 
     if (!shouldShow) {
@@ -188,7 +210,6 @@ function bindScrollbar(
     return null;
   };
 
-  // Both thumbs delegate pointer interaction through the stable overlay root.
   const onPointerDown = (event: PointerEvent) => {
     const axis = getThumbAxis(event.target);
     if (!axis) return;
@@ -200,6 +221,7 @@ function bindScrollbar(
       scrollStartPx: axis === "vertical" ? container.scrollTop : container.scrollLeft,
     };
     markUserIntent();
+    onThumbDragStart();
     hideDeadlineMs = Number.POSITIVE_INFINITY;
     if (hideTimerId !== null) {
       clearTimeout(hideTimerId);
@@ -207,6 +229,10 @@ function bindScrollbar(
     }
     setVisible(true);
     thumb.setPointerCapture(event.pointerId);
+  };
+
+  const keepFocusOnThumbPress = (event: MouseEvent) => {
+    if (getThumbAxis(event.target)) event.preventDefault();
   };
 
   const onPointerMove = (event: PointerEvent) => {
@@ -246,17 +272,46 @@ function bindScrollbar(
     scheduleHide();
   };
 
+  const onContainerPointerEnter = (event: PointerEvent) => {
+    if (event.pointerType === "touch") return;
+    pointerOverContainer = true;
+    if (options.suppressVisibility && !options.alwaysVisible) return;
+    hideDeadlineMs = performance.now() + options.hideDelayMs;
+    if (hideTimerId !== null) {
+      clearTimeout(hideTimerId);
+      hideTimerId = null;
+    }
+    setVisible(true);
+    scheduleUpdate(true);
+  };
+
+  const onContainerPointerLeave = (event: PointerEvent) => {
+    if (event.pointerType === "touch") return;
+    pointerOverContainer = false;
+    if (options.suppressVisibility) return;
+    hideDeadlineMs = performance.now() + options.hideDelayMs;
+    scheduleHide();
+  };
+
   container.addEventListener("scroll", onScroll, { passive: true });
+  container.addEventListener("pointerenter", onContainerPointerEnter);
+  container.addEventListener("pointerleave", onContainerPointerLeave);
   root.addEventListener("pointerdown", onPointerDown);
+  root.addEventListener("mousedown", keepFocusOnThumbPress);
   root.addEventListener("pointermove", onPointerMove);
   root.addEventListener("pointerup", onPointerEnd);
   root.addEventListener("pointercancel", onPointerEnd);
   root.addEventListener("pointerover", onPointerOver);
   root.addEventListener("pointerout", onPointerOut);
 
-  // ResizeObserver invalidates measurements; MutationObserver only keeps direct-child observation current.
   const resizeObserver = globalThis.ResizeObserver
-    ? new ResizeObserver(() => scheduleUpdate(true))
+    ? new ResizeObserver(() => {
+        if (!isVisible && !options.alwaysVisible && !drag) {
+          needsMeasurement = true;
+          return;
+        }
+        scheduleUpdate(true);
+      })
     : null;
 
   const observeSizes = () => {
@@ -298,14 +353,16 @@ function bindScrollbar(
 
   setMutationObservation(options.observeMutations);
   setUserIntentListeners(options.userIntentOnly);
-  root.dataset.visible = "false";
-  scheduleUpdate(true);
+  setVisible(options.alwaysVisible);
+  if (options.alwaysVisible) scheduleUpdate(true);
+  else needsMeasurement = true;
 
-  // Props update policy in place; only mounting and unmounting bind browser resources.
   return {
     update(nextOptions: ScrollbarOptions) {
+      const visibilityChanged = nextOptions.alwaysVisible !== options.alwaysVisible;
       const mustMeasure = nextOptions.disableHorizontal !== options.disableHorizontal
-        || nextOptions.minThumbSize !== options.minThumbSize;
+        || nextOptions.minThumbSize !== options.minThumbSize
+        || nextOptions.verticalTrackStart !== options.verticalTrackStart;
       if (nextOptions.observeMutations !== options.observeMutations) {
         setMutationObservation(nextOptions.observeMutations);
         if (nextOptions.observeMutations) observeSizes();
@@ -314,16 +371,39 @@ function bindScrollbar(
         setUserIntentListeners(nextOptions.userIntentOnly);
       }
       options = nextOptions;
-      if (mustMeasure) scheduleUpdate(true);
+      if (mustMeasure) {
+        if (isVisible || options.alwaysVisible || drag) scheduleUpdate(true);
+        else needsMeasurement = true;
+      }
       if (options.disableHorizontal) horizontalThumb.hidden = true;
-      if (options.suppressVisibility && !drag) setVisible(false);
+      if (options.alwaysVisible) {
+        if (hideTimerId !== null) {
+          clearTimeout(hideTimerId);
+          hideTimerId = null;
+        }
+        if (visibilityChanged) scheduleUpdate();
+        setVisible(true);
+      } else if (options.suppressVisibility && !drag) {
+        setVisible(false);
+      } else if (pointerOverContainer || pointerOverThumb) {
+        scheduleUpdate();
+        setVisible(true);
+      } else if (visibilityChanged) {
+        setVisible(Boolean(drag));
+      }
     },
     disconnect() {
       if (frameId !== null) cancelAnimationFrame(frameId);
       if (hideTimerId !== null) clearTimeout(hideTimerId);
+      setVisible(false);
+      verticalThumb.hidden = true;
+      horizontalThumb.hidden = true;
       container.removeEventListener("scroll", onScroll);
+      container.removeEventListener("pointerenter", onContainerPointerEnter);
+      container.removeEventListener("pointerleave", onContainerPointerLeave);
       setUserIntentListeners(false);
       root.removeEventListener("pointerdown", onPointerDown);
+      root.removeEventListener("mousedown", keepFocusOnThumbPress);
       root.removeEventListener("pointermove", onPointerMove);
       root.removeEventListener("pointerup", onPointerEnd);
       root.removeEventListener("pointercancel", onPointerEnd);
@@ -344,35 +424,38 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
   observeMutations = true,
   suppressVisibility = false,
   userIntentOnly = false,
+  verticalTrackStart = 0,
+  onThumbDragStart,
 }) => {
+  const onThumbDragStartRef = React.useRef(onThumbDragStart);
+  onThumbDragStartRef.current = onThumbDragStart;
+  const alwaysVisible = useUIStore((state) => state.alwaysShowScrollbars === true);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const verticalThumbRef = React.useRef<HTMLDivElement>(null);
   const horizontalThumbRef = React.useRef<HTMLDivElement>(null);
   const bindingRef = React.useRef<ReturnType<typeof bindScrollbar> | null>(null);
   const boundContainerRef = React.useRef<HTMLElement | null>(null);
   const optionsRef = React.useRef<ScrollbarOptions>({
+    alwaysVisible,
     minThumbSize,
     hideDelayMs,
     disableHorizontal,
     observeMutations,
     suppressVisibility,
     userIntentOnly,
+    verticalTrackStart,
   });
   optionsRef.current = {
+    alwaysVisible,
     minThumbSize,
     hideDelayMs,
     disableHorizontal,
     observeMutations,
     suppressVisibility,
     userIntentOnly,
+    verticalTrackStart,
   };
 
-  // Follow the LIVE container node, not the ref object: the chat timeline's
-  // scroll element is owned by the virtualized list and remounts on every
-  // session switch (key={sessionKey}), so a bind-once contract would leave
-  // the scrollbar attached to a dead element after the first switch. This
-  // effect runs on every commit and rebinds only when the node identity
-  // actually changed — steady renders are a single pointer comparison.
   React.useLayoutEffect(() => {
     const container = containerRef.current;
     if (container === boundContainerRef.current) return;
@@ -386,7 +469,7 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
     const horizontalThumb = horizontalThumbRef.current;
     if (!container || !root || !verticalThumb || !horizontalThumb) return;
 
-    bindingRef.current = bindScrollbar(container, root, verticalThumb, horizontalThumb, optionsRef.current);
+    bindingRef.current = bindScrollbar(container, root, verticalThumb, horizontalThumb, optionsRef.current, () => onThumbDragStartRef.current?.());
   });
 
   React.useLayoutEffect(() => () => {
@@ -397,14 +480,16 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
 
   React.useLayoutEffect(() => {
     bindingRef.current?.update({
+      alwaysVisible,
       minThumbSize,
       hideDelayMs,
       disableHorizontal,
       observeMutations,
       suppressVisibility,
       userIntentOnly,
+      verticalTrackStart,
     });
-  }, [disableHorizontal, hideDelayMs, minThumbSize, observeMutations, suppressVisibility, userIntentOnly]);
+  }, [alwaysVisible, disableHorizontal, hideDelayMs, minThumbSize, observeMutations, suppressVisibility, userIntentOnly, verticalTrackStart]);
 
   return (
     <div ref={rootRef} className={cn("overlay-scrollbar", className)} aria-hidden="true">
@@ -413,14 +498,14 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
         hidden
         className="overlay-scrollbar__thumb overlay-scrollbar__thumb--vertical"
         data-overlay-scrollbar-thumb="vertical"
-        style={{ right: `${TRACK_INSET / 2}px` }}
+        style={{ right: 0 }}
       />
       <div
         ref={horizontalThumbRef}
         hidden
         className="overlay-scrollbar__thumb overlay-scrollbar__thumb--horizontal"
         data-overlay-scrollbar-thumb="horizontal"
-        style={{ bottom: `${TRACK_INSET / 2}px` }}
+        style={{ bottom: 0, left: 0 }}
       />
     </div>
   );

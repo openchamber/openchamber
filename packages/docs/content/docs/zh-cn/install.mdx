@@ -1,33 +1,87 @@
 ---
 title: 安装
-description: 为桌面、Web 或 VS Code 安装 OpenChamber。
+description: 在桌面、Web、VS Code 或手机上安装 OpenChamber。
 ---
 
 # 安装
 
-运行 OpenChamber 有三种方式：
+选择适合你工作方式的应用：
 
-- 面向 macOS 的桌面应用
-- 由 CLI 托管的 Web 应用，可以像手机应用一样安装（即 PWA）
-- VS Code 扩展
+- 面向 macOS、Windows 和 Linux 的桌面应用
+- 由 CLI 运行的 Web 应用，可以像手机应用一样安装（即 PWA）
+- VS Code 扩展，也适用于 Cursor、Windsurf 和 Trae
+- 面向 iPhone 和 Android 的移动应用，处于公开测试阶段
 
-## 前提条件
+## 桌面
 
-请先安装 [OpenCode](https://opencode.ai)——OpenChamber 在它之上运行。
+从[下载页面](https://openchamber.dev/download/)或 [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest) 下载最新版本并打开。Linux 版本提供 `.deb`、`.rpm` 和 AppImage。
+
+在 macOS 上可以用 Homebrew 安装，在 Windows 上可以用 winget 安装：
+
+```bash
+brew install --cask openchamber
+winget install OpenChamber.OpenChamber
+```
+
+两者都会在 Stable 版本发布后几小时内更新。安装后，应用会像下载的版本一样自动更新。
+
+桌面应用自带一份 [OpenCode](https://opencode.ai)（OpenChamber 所基于的 AI 编程智能体），无需另外安装。
+
+### 退出之后
+
+在 macOS、Windows 以及 Linux 的 `.deb` 和 `.rpm` 版本上，服务器作为独立进程运行。退出应用后它会继续工作：智能体、计划任务、终端和远程访问不会中断，下次打开应用也会立即可用。
+
+- 如果希望服务器随应用一起停止，请关闭 **设置 → 通用 → 退出后继续工作**。旁边还有 **重启服务器**。
+- 如果只想停止这一次，请在应用菜单或托盘菜单中选择 **退出并停止服务器**。
+- 如果同时开启了 **登录时启动 OpenChamber**，登录时只启动服务器，不打开窗口，也没有托盘图标。macOS 会在系统设置的“登录项”中将其列为后台项目。
+- 在活动监视器或任务管理器中，它显示为 **OpenChamber Server**，旁边是 **OpenCode** 和 **OpenChamber Git**。
+
+AppImage 版本会在应用退出时停止服务器。管理员可以为所有人关闭后台服务器，参见[安全](/zh-cn/security/#禁止桌面服务器在后台运行)。
 
 ## Web + PWA
+
+Web 应用需要在运行它的机器上安装 Node.js 24.14 或更高版本。它已内置匹配的 [OpenCode](https://opencode.ai) 服务器，无需额外安装其他组件。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/openchamber/openchamber/main/scripts/install.sh | bash
 openchamber --ui-password be-creative-here
 ```
 
-打开 CLI 输出的 URL（通常是 `http://localhost:3000`）。你应该会看到 OpenChamber 会话列表。想随手取用，可以使用浏览器地址栏中的“安装”选项，把它添加为一个应用。
-
-## 桌面
-
-从 GitHub 发布页或 OpenChamber 下载页下载最新的桌面版本。打开它，并登录你常用的 OpenCode 工作流。
+打开 CLI 输出的 URL（通常是 `http://localhost:3000`），你应该能看到 OpenChamber 的会话列表。想随时打开的话，可以用浏览器地址栏里的“安装”选项把它添加为应用。
 
 ## VS Code
 
-从 VS Code Marketplace 安装，并登录你常用的 OpenCode 工作流。随后 OpenChamber 视图会在侧边栏中打开。
+从 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=fedaykindev.openchamber) 安装 OpenChamber。Cursor、Windsurf 和 Trae 从 [Open VSX](https://open-vsx.org/extension/FedaykinDev/openchamber) 安装。扩展需要已安装 [OpenCode](https://opencode.ai)，之后 OpenChamber 视图会出现在侧边栏中。
+
+## 移动应用
+
+通过 TestFlight 安装 iPhone 应用，或从最新版本下载 Android 应用，然后将它与你的电脑配对。[移动应用](/zh-cn/mobile/) 介绍了这两种方式。
+
+## Docker
+
+每个版本都会把 Web 应用发布为容器镜像 `ghcr.io/openchamber/openchamber`，支持 Linux x86_64 和 ARM64。镜像包含 OpenCode，并以非 root 用户运行。容器会在自身之外监听，因此需要设置界面密码：
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+打开 `http://localhost:3000`。替换容器时，这些卷会保留设置、会话、SSH 密钥和你的项目；请把项目克隆到 `/home/openchamber/workspaces`。`latest` 是最新版本。要固定某个版本，用它的版本号作为标签，例如 `:2.8.0`。
+
+## Nix
+
+在 NixOS 或任何装有 Nix 的 Linux 上，OpenChamber 仓库中的 flake 可以构建同样的应用：
+
+```bash
+nix run github:openchamber/openchamber        # web server on http://localhost:3000
+nix run github:openchamber/openchamber#gui    # desktop app
+```
+
+flake 还提供 `packages.openchamber` 和 `packages.openchamber-desktop`，以及一个 `nixosModules.openchamber` systemd 模块，支持 `host`、`port`、`openFirewall` 和 `uiPasswordFile`。密码文件通过 systemd 的 `LoadCredential` 读取，因此归 root 所有、权限为 0400 的密钥文件可以配合默认的动态用户使用。
+
+更新通过 flake 进行。打包的 OpenCode CLI 关闭了应用内更新，因为 Nix store 路径无法自行更新，所以要更新时请拉取 flake 并重新构建。

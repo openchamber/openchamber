@@ -1,154 +1,132 @@
-import type { Part } from '@opencode-ai/sdk/v2';
-import { readContextPart } from '@/lib/messages/contextParts';
 
-const GITHUB_ISSUE_CONTEXT_PREFIX = 'GitHub issue context (JSON)';
-const GITHUB_PR_CONTEXT_PREFIX = 'GitHub pull request context (JSON)';
+import type { FilePart, Part, TextPart } from '@/lib/opencode/model';
+import { readContextPart, type ContextPartPayload } from '@/lib/messages/contextParts';
+import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
+import type { SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
+import { decodeDataUrlText, repositoryIssueLinkMime, trackerItemLinkMime } from '@/lib/messages/attachmentPreview';
+import { attachmentBasename } from '@/lib/attachmentIdentity';
+import { isPathNoteDataUrl, savedFileNoteName, withRestoredPathNoteMarker } from '@/sync/attachment-files';
 
-type GitHubIssueContextPayload = {
-    issue?: {
-        number?: unknown;
-        title?: unknown;
-        url?: unknown;
-    };
-};
+const LEGACY_ISSUE_PROVIDER = 'github';
 
-type GitHubPrContextPayload = {
-    pr?: {
-        number?: unknown;
-        title?: unknown;
-        url?: unknown;
-    };
-};
+type CodeComment = Extract<ContextPartPayload, { kind: 'code-comment' }>;
 
-const isPositiveNumber = (value: unknown): value is number => {
-    return typeof value === 'number' && Number.isFinite(value) && value > 0;
-};
-
-const parseSyntheticJsonPayload = <T>(text: string, prefix: string): T | null => {
-    const normalizedText = text.trimStart();
-    if (!normalizedText.startsWith(prefix)) {
-        return null;
-    }
-
-    const jsonStart = normalizedText.indexOf('{');
-    if (jsonStart < 0) {
-        return null;
-    }
-
+const repeatsCodeComment = (url: string, comments: readonly CodeComment[]): boolean => {
+    if (comments.length === 0) return false;
+    const range = url.match(/[?&]start=(\d+)&end=(\d+)/);
+    if (!range) return false;
+    const encodedPath = url.replace(/^file:\/\//, '').split('?')[0];
+    let path = encodedPath;
     try {
-        return JSON.parse(normalizedText.slice(jsonStart)) as T;
+        path = decodeURIComponent(encodedPath);
     } catch {
-        return null;
+        // Keep the encoded path; malformed URLs must not break rendering.
     }
+    path = path.replace(/\\/g, '/');
+    return comments.some((comment) => {
+        const commentPath = comment.fileLabel.replace(/\\/g, '/');
+        return comment.startLine === Number(range[1])
+            && comment.endLine === Number(range[2])
+            && (path === commentPath || path.endsWith(`/${commentPath}`));
+    });
 };
 
-const buildGitHubAttachmentPart = (text: string): Part | null => {
-    const issuePayload = parseSyntheticJsonPayload<GitHubIssueContextPayload>(text, GITHUB_ISSUE_CONTEXT_PREFIX);
-    if (issuePayload) {
-        const issue = issuePayload.issue;
-        const number = issue?.number;
-        const title = issue?.title;
-        const url = issue?.url;
-        if (!isPositiveNumber(number) || typeof title !== 'string' || typeof url !== 'string') {
+const isNote = (part: Part): boolean => {
+    return part.type === 'file' && Boolean(part.filename) && (part.mime?.startsWith('text/plain') ?? false)
+        && isPathNoteDataUrl(withRestoredPathNoteMarker(part.url));
+};
+
+const savedCopyNotes = (parts: Part[]): Set<Part> => {
+    const notes = parts.filter((part): part is FilePart => isNote(part));
+    if (notes.length === 0) return new Set();
+    const carried = new Set(parts.flatMap((part) => (
+        part.type === 'file' && part.filename && !isNote(part) ? [attachmentBasename(part.filename)] : []
+    )));
+    return new Set(notes.filter((note) => {
+        const name = attachmentBasename(note.filename ?? '');
+        if (!carried.has(name)) return false;
+        const text = decodeDataUrlText(note.url);
+        return text !== null && savedFileNoteName(text) === name;
+    }));
+};
+
+export type InlineLinkedItem = Extract<ContextPartPayload, { kind: 'repository-issue' | 'repository-discussion' | 'change-request' | 'tracker-item' }>;
+
+const linkedItems = new WeakMap<Part, InlineLinkedItem>();
+
+export const linkedItemOfDisplayPart = (part: Part): InlineLinkedItem | null => linkedItems.get(part) ?? null;
+
+const linkAttachmentPart = (part: TextPart, descriptorOf: SourceControlDescriptorOf): FilePart | null => {
+    const payload = readContextPart(part);
+    if (!payload) return null;
+    const display = displayPartOf(part, payload, descriptorOf);
+    if (display && (payload.kind === 'repository-issue' || payload.kind === 'repository-discussion' || payload.kind === 'change-request' || payload.kind === 'tracker-item')) {
+        linkedItems.set(display, payload);
+    }
+    return display;
+};
+
+const displayPartOf = (part: TextPart, payload: ContextPartPayload, descriptorOf: SourceControlDescriptorOf): FilePart | null => {
+    const identity = { id: part.id, sessionID: part.sessionID, messageID: part.messageID };
+
+    switch (payload.kind) {
+        case 'repository-issue':
+            return {
+                ...identity,
+                type: 'file',
+                mime: repositoryIssueLinkMime(payload.provider ?? LEGACY_ISSUE_PROVIDER),
+                filename: `Issue #${payload.number}: ${payload.title}`,
+                url: payload.url,
+            };
+        case 'repository-discussion':
+            return {
+                ...identity,
+                type: 'file',
+                mime: repositoryIssueLinkMime(payload.provider),
+                filename: `Discussion #${payload.number}: ${payload.title}`,
+                url: payload.url,
+            };
+        case 'change-request':
+            return {
+                ...identity,
+                type: 'file',
+                mime: 'application/vnd.github.pull-request-link',
+                filename: `${formatChangeRequestLabel(descriptorOf(payload.provider), payload.number)}: ${payload.title}`,
+                url: payload.url,
+            };
+        case 'tracker-item':
+            return {
+                ...identity,
+                type: 'file',
+                mime: trackerItemLinkMime(payload.provider),
+                filename: `${payload.identifier}: ${payload.title}`,
+                url: payload.url,
+            };
+        case 'guest-issue':
+            return {
+                ...identity,
+                type: 'file',
+                mime: 'application/vnd.openchamber.guest-issue-link',
+                filename: payload.title === payload.id ? payload.id : `${payload.id}: ${payload.title}`,
+                url: payload.url,
+            };
+        case 'guest-pr':
+            return {
+                ...identity,
+                type: 'file',
+                mime: 'application/vnd.openchamber.guest-pr-link',
+                filename: `PR ${payload.id}: ${payload.title}`,
+                url: payload.url,
+            };
+        default:
             return null;
-        }
-
-        return {
-            type: 'file',
-            mime: 'application/vnd.github.issue-link',
-            filename: `Issue #${number}: ${title}`,
-            url,
-        } as Part;
     }
-
-    const prPayload = parseSyntheticJsonPayload<GitHubPrContextPayload>(text, GITHUB_PR_CONTEXT_PREFIX);
-    if (prPayload) {
-        const pr = prPayload.pr;
-        const number = pr?.number;
-        const title = pr?.title;
-        const url = pr?.url;
-        if (!isPositiveNumber(number) || typeof title !== 'string' || typeof url !== 'string') {
-            return null;
-        }
-
-        return {
-            type: 'file',
-            mime: 'application/vnd.github.pull-request-link',
-            filename: `PR #${number}: ${title}`,
-            url,
-        } as Part;
-    }
-
-    return null;
 };
 
-const shouldKeepSyntheticUserText = (text: string, planModeEnabled: boolean): boolean => {
-    const trimmed = text.trim();
-    if (planModeEnabled && trimmed.startsWith('User has requested to enter plan mode')) return true;
-    if (planModeEnabled && trimmed.startsWith('The plan at ')) return true;
-    if (trimmed.startsWith('The following tool was executed by the user')) return true;
-    return false;
-};
-
-export const normalizeUserDisplayParts = (parts: Part[], options?: { planModeEnabled?: boolean }): Part[] => {
-    const planModeEnabled = options?.planModeEnabled === true;
+export const normalizeUserDisplayParts = (parts: Part[], descriptorOf: SourceControlDescriptorOf): Part[] => {
+    const comments = parts.map(readContextPart).filter((payload) => payload?.kind === 'code-comment');
+    const copyNotes = savedCopyNotes(parts);
     return parts
-        .filter((part) => {
-            const synthetic = (part as { synthetic?: boolean }).synthetic === true;
-            if (!synthetic) return true;
-            if (part.type !== 'text') return false;
-            if (readContextPart(part)) return true;
-            const text = (part as { text?: unknown }).text;
-            if (typeof text !== 'string') {
-                return false;
-            }
-
-            const normalizedText = text.trimStart();
-            return shouldKeepSyntheticUserText(text, planModeEnabled)
-                || normalizedText.startsWith(GITHUB_ISSUE_CONTEXT_PREFIX)
-                || normalizedText.startsWith(GITHUB_PR_CONTEXT_PREFIX);
-        })
-        .map((part) => {
-            const rawPart = part as Record<string, unknown>;
-            if (rawPart.type === 'compaction') {
-                return { type: 'text', text: '/compact' } as Part;
-            }
-            if (rawPart.type === 'text') {
-                const text = typeof rawPart.text === 'string' ? rawPart.text.trim() : '';
-                const synthetic = rawPart.synthetic === true;
-
-                if (synthetic) {
-                    const contextPayload = readContextPart(part);
-                    if (contextPayload?.kind === 'github-issue' || contextPayload?.kind === 'github-pr') {
-                        // SAFETY: same display-only file-part shape the legacy
-                        // buildGitHubAttachmentPart produces; consumed by
-                        // FileAttachment, which matches on the mime type.
-                        return {
-                            type: 'file',
-                            mime: contextPayload.kind === 'github-issue'
-                                ? 'application/vnd.github.issue-link'
-                                : 'application/vnd.github.pull-request-link',
-                            filename: contextPayload.kind === 'github-issue'
-                                ? `Issue #${contextPayload.number}: ${contextPayload.title}`
-                                : `PR #${contextPayload.number}: ${contextPayload.title}`,
-                            url: contextPayload.url,
-                        } as Part;
-                    }
-                    if (contextPayload) {
-                        // Other context kinds render through UserContextPart.
-                        return part;
-                    }
-                    // Legacy messages: sniff the pre-metadata text format.
-                    const attachmentPart = buildGitHubAttachmentPart(text);
-                    if (attachmentPart) {
-                        return attachmentPart;
-                    }
-                }
-
-                if (text.startsWith('The following tool was executed by the user')) {
-                    return { type: 'text', text: '/shell' } as Part;
-                }
-            }
-            return part;
-        });
+        .filter((part) => !copyNotes.has(part) && !(part.type === 'file' && repeatsCodeComment(part.url, comments)))
+        .map((part) => (part.type === 'text' ? linkAttachmentPart(part, descriptorOf) ?? part : part));
 };

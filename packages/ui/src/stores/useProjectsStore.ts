@@ -1,24 +1,32 @@
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
 import { opencodeClient } from '@/lib/opencode/client';
+import { normalizePath } from '@/lib/pathNormalization';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import type { ProjectEntry } from '@/lib/api/types';
+import type { ProjectEntry, SettingsUpdatePayload } from '@/lib/api/types';
 import type { DesktopSettings } from '@/lib/desktop';
-import { type SettingsSyncedDetail, updateDesktopSettings } from '@/lib/persistence';
+import { loadDesktopSettings, type SettingsSyncedDetail, updateDesktopSettings } from '@/lib/persistence';
 import { createProjectIdFromPath } from '@/lib/projectId';
+import { parseNonEmptyTrimmedString } from '@/lib/settings/parsers';
 import { getDeferredSafeStorage } from './utils/safeStorage';
 import { useDirectoryStore } from './useDirectoryStore';
 import { streamDebugEnabled } from '@/stores/utils/streamDebug';
-import { PROJECT_COLORS } from '@/lib/projectMeta';
+import { COLOR_PRESETS } from '@/lib/colorPresets';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { getArchivedScopeKey } from '@/lib/sessionFolders/folderScopes';
+import { useSessionFoldersStore } from './useSessionFoldersStore';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
+import { getRuntimeApiBaseUrl, getRuntimeKey } from '@/lib/runtime-switch';
 import { getVSCodeBootstrapConfig } from '@/lib/vscodeBootstrap';
 import { isVSCodeRuntime } from './utils/vscodeRuntime';
+import { z } from 'zod';
+import { requestOpenCodeTrust } from '@/lib/opencodeTrust';
+import { requestSessionProjectRegistration } from './session-project-request';
+import { registerLocalProjects } from '@/lib/locations/localProjectRoots';
+import { normalizeDefaultModel, normalizeIconBackground, sanitizeProjectIconImage, sanitizeProjectRecords } from './project-records';
 
-/** Pick a color key that's least used among existing projects */
 const pickAutoColor = (projects: ProjectEntry[]): string => {
-  const colorKeys = PROJECT_COLORS.map((c) => c.key);
+  const colorKeys: string[] = [...COLOR_PRESETS];
   const usageCounts = new Map<string, number>();
   for (const key of colorKeys) {
     usageCounts.set(key, 0);
@@ -28,7 +36,6 @@ const pickAutoColor = (projects: ProjectEntry[]): string => {
       usageCounts.set(p.color, (usageCounts.get(p.color) ?? 0) + 1);
     }
   }
-  // Find minimum usage, then pick randomly among those with min usage
   const minUsage = Math.min(...usageCounts.values());
   const candidates = colorKeys.filter((k) => usageCounts.get(k) === minUsage);
   return candidates[Math.floor(Math.random() * candidates.length)];
@@ -46,11 +53,15 @@ interface VSCodeWorkspaceFolderConfig {
 }
 
 interface ProjectsStore {
+  hasServerSnapshot: boolean;
+  projectMembershipRevision: number;
+  serverSnapshotFailed: boolean;
   projects: ProjectEntry[];
   activeProjectId: string | null;
   manualProjectOrder: string[];
 
   addProject: (path: string, options?: { label?: string; id?: string }) => Promise<ProjectEntry | null>;
+  adoptSessionProject: (sessionId: string, directory: string, isCurrent: (directory: string) => boolean, deliberate?: boolean) => Promise<string | null>;
   addProjects: (paths: string[]) => Promise<ProjectEntry[]>;
   removeProject: (id: string) => void;
   setActiveProject: (id: string) => void;
@@ -61,6 +72,7 @@ interface ProjectsStore {
     icon?: string | null;
     color?: string | null;
     iconBackground?: string | null;
+    defaultAgent?: string | null;
     defaultModel?: string | null;
     defaultVariant?: string | null;
   }) => void;
@@ -125,34 +137,6 @@ const resolveTildePath = (value: string, homeDir?: string | null): string => {
   return trimmed;
 };
 
-const HEX_COLOR_PATTERN = /^#(?:[\da-fA-F]{3}|[\da-fA-F]{6})$/;
-
-const normalizeDefaultModel = (value: unknown): string | undefined => {
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return undefined;
-  }
-  const separatorIndex = trimmed.indexOf('/');
-  if (separatorIndex <= 0 || separatorIndex >= trimmed.length - 1) {
-    return undefined;
-  }
-  return trimmed;
-};
-
-const normalizeIconBackground = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  return HEX_COLOR_PATTERN.test(trimmed) ? trimmed.toLowerCase() : null;
-};
-
 const normalizeProjectPath = (value: string): string => {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -162,22 +146,9 @@ const normalizeProjectPath = (value: string): string => {
   const homeDirectory = safeStorage.getItem('homeDirectory') || useDirectoryStore.getState().homeDirectory || '';
   const expanded = resolveTildePath(trimmed, homeDirectory);
 
-  const normalized = expanded.replace(/\\/g, '/');
-  if (normalized === '/') {
-    return '/';
-  }
-  return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
+  return normalizePath(expanded) ?? '';
 };
 
-// VS Code workspace folder paths come from the extension host with uppercase
-// drive letters (see resolveWorkspaceFolders in packages/vscode), while paths
-// typed or browsed in the webview keep the lowercase drive of fsPath. Normalize
-// to the workspace form so dedupe and active-path matching agree on Windows.
-const normalizeVSCodeWorkspacePath = (value: string): string =>
-  value.replace(/^([a-z]):/, (_, letter: string) => letter.toUpperCase() + ':');
-
-// Folder names are shown verbatim: title-casing them turned `.ssh` into `.Ssh`
-// and made every project look like a name the user never chose.
 const deriveProjectLabel = (path: string): string => {
   const normalized = normalizeProjectPath(path);
   if (!normalized || normalized === '/') {
@@ -187,35 +158,7 @@ const deriveProjectLabel = (path: string): string => {
   return segments[segments.length - 1] || normalized;
 };
 
-// Labels auto-derived by older versions were title-cased and persisted. Drop
-// them back to the folder name; labels the user typed themselves are kept.
-const legacyAutoProjectLabel = (path: string): string => {
-  const derived = deriveProjectLabel(path);
-  return derived.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-};
-
-const sanitizeProjectIconImage = (value: unknown): ProjectEntry['iconImage'] | undefined => {
-  if (!value || typeof value !== 'object') {
-    return undefined;
-  }
-
-  const candidate = value as Record<string, unknown>;
-  const mime = typeof candidate.mime === 'string' ? candidate.mime.trim() : '';
-  const updatedAt = typeof candidate.updatedAt === 'number' && Number.isFinite(candidate.updatedAt)
-    ? Math.max(0, Math.round(candidate.updatedAt))
-    : 0;
-  const source = candidate.source === 'custom' || candidate.source === 'auto'
-    ? candidate.source
-    : null;
-
-  if (!mime || !updatedAt || !source) {
-    return undefined;
-  }
-
-  return { mime, updatedAt, source };
-};
-
-const resolveUploadMime = (file: File): 'image/png' | 'image/jpeg' | 'image/svg+xml' | null => {
+export const resolveUploadMime = (file: File): 'image/png' | 'image/jpeg' | 'image/svg+xml' | null => {
   const rawType = typeof file.type === 'string' ? file.type.trim().toLowerCase() : '';
   if (rawType === 'image/png' || rawType === 'image/jpeg' || rawType === 'image/svg+xml') {
     return rawType;
@@ -247,88 +190,6 @@ const readFileAsDataUrl = async (file: File): Promise<string> => {
   });
 };
 
-const sanitizeProjects = (value: unknown): ProjectEntry[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  const result: ProjectEntry[] = [];
-  const seenIds = new Set<string>();
-  const seenPaths = new Set<string>();
-
-  for (const entry of value) {
-    if (!entry || typeof entry !== 'object') continue;
-    const candidate = entry as Record<string, unknown>;
-
-    const rawPath = typeof candidate.path === 'string' ? candidate.path.trim() : '';
-    if (!rawPath) continue;
-
-    const normalizedPath = normalizeProjectPath(rawPath);
-    if (!normalizedPath) continue;
-
-    const id = createProjectIdFromPath(normalizedPath);
-    if (!id) continue;
-
-    if (seenIds.has(id) || seenPaths.has(normalizedPath)) continue;
-    seenIds.add(id);
-    seenPaths.add(normalizedPath);
-
-    const project: ProjectEntry = {
-      id,
-      path: normalizedPath,
-    };
-
-    if (typeof candidate.label === 'string' && candidate.label.trim().length > 0) {
-      const storedLabel = candidate.label.trim();
-      project.label = storedLabel === legacyAutoProjectLabel(normalizedPath)
-        ? deriveProjectLabel(normalizedPath)
-        : storedLabel;
-    }
-    if (typeof candidate.icon === 'string' && candidate.icon.trim().length > 0) {
-      project.icon = candidate.icon.trim();
-    }
-    if (candidate.iconImage === null) {
-      project.iconImage = null;
-    } else {
-      const iconImage = sanitizeProjectIconImage(candidate.iconImage);
-      if (iconImage) {
-        project.iconImage = iconImage;
-      }
-    }
-    if (typeof candidate.color === 'string' && candidate.color.trim().length > 0) {
-      project.color = candidate.color.trim();
-    }
-    const defaultModel = normalizeDefaultModel(candidate.defaultModel);
-    if (defaultModel) {
-      project.defaultModel = defaultModel;
-      // A variant only means something next to the model it belongs to.
-      if (typeof candidate.defaultVariant === 'string' && candidate.defaultVariant.trim().length > 0) {
-        project.defaultVariant = candidate.defaultVariant.trim();
-      }
-    }
-    if (candidate.iconBackground === null) {
-      project.iconBackground = null;
-    } else {
-      const iconBackground = normalizeIconBackground(candidate.iconBackground);
-      if (iconBackground) {
-        project.iconBackground = iconBackground;
-      }
-    }
-    if (typeof candidate.addedAt === 'number' && Number.isFinite(candidate.addedAt) && candidate.addedAt >= 0) {
-      project.addedAt = candidate.addedAt;
-    }
-    if (typeof candidate.lastOpenedAt === 'number' && Number.isFinite(candidate.lastOpenedAt) && candidate.lastOpenedAt >= 0) {
-      project.lastOpenedAt = candidate.lastOpenedAt;
-    }
-    if (typeof candidate.sidebarCollapsed === 'boolean') {
-      project.sidebarCollapsed = candidate.sidebarCollapsed;
-    }
-    result.push(project);
-  }
-
-  return result;
-};
-
 const readPersistedProjects = (): ProjectEntry[] => {
   try {
     const raw = safeStorage.getItem(getProjectsStorageKey())
@@ -336,7 +197,7 @@ const readPersistedProjects = (): ProjectEntry[] => {
     if (!raw) {
       return [];
     }
-    return sanitizeProjects(JSON.parse(raw));
+    return sanitizeProjectRecords(JSON.parse(raw), normalizeProjectPath, deriveProjectLabel);
   } catch {
     return [];
   }
@@ -388,12 +249,44 @@ const cacheProjects = (projects: ProjectEntry[], activeProjectId: string | null)
   cacheActiveProjectId(activeProjectId);
 };
 
-const persistProjects = (projects: ProjectEntry[], activeProjectId: string | null, manualOrder?: string[]) => {
+const persistProjects = (
+  projects: ProjectEntry[],
+  activeProjectId: string | null,
+  manualOrder?: string[],
+  removal?: { ids: string[]; version: number },
+) => {
   cacheProjects(projects, activeProjectId);
-  if (manualOrder) {
-    persistManualProjectOrder(manualOrder);
+  if (manualOrder) persistManualProjectOrder(manualOrder);
+  const update: SettingsUpdatePayload = { projects, activeProjectId: activeProjectId ?? undefined };
+  if (removal) {
+    update.removedProjectIds = removal.ids;
+    update.projectRemovals = Object.fromEntries(removal.ids.map((id) => [id, removal.version]));
   }
-  void updateDesktopSettings({ projects, activeProjectId: activeProjectId ?? undefined });
+  return updateDesktopSettings(update);
+};
+
+const discoverIconsOnceSaved = async (get: () => ProjectsStore, entries: ProjectEntry[], projectMembershipRevision: number) => {
+  const { projects } = get();
+  const projectAdditions = Object.fromEntries(entries.map(({ id }) => [id, projectMembershipRevision]));
+  const saved = await updateDesktopSettings({ projects, projectAdditions });
+  if (!saved.ok) return;
+  for (const entry of entries) {
+    await get().discoverProjectIcon(entry.id);
+  }
+};
+
+let pendingProjectRemovals = new Map<string, ReturnType<typeof persistProjects>>();
+
+const readProjectAdditionRevision = async (ids: string[], get: () => ProjectsStore): Promise<number | null> => {
+  const runtime = getRuntimeKey();
+  const pending = pendingProjectRemovals;
+  const isCurrent = () => pending === pendingProjectRemovals && getRuntimeKey() === runtime;
+  const removals = ids.map((id) => pending.get(id)).filter((save) => save !== undefined);
+  await Promise.all(removals);
+  if (!isCurrent()) return null;
+  const settings = await loadDesktopSettings({ fresh: true });
+  if (!isCurrent()) return null;
+  return settings?.projectMembershipRevision ?? get().projectMembershipRevision;
 };
 
 const persistManualProjectOrder = (manualOrder: string[]) => {
@@ -439,6 +332,7 @@ const createVSCodeWorkspaceProject = (
     id,
     path: normalizedPath,
     label: deriveProjectLabel(normalizedPath),
+    labelSource: 'auto',
     addedAt: existing?.addedAt ?? now,
     lastOpenedAt: isActive ? now : existing?.lastOpenedAt ?? now,
   };
@@ -534,9 +428,11 @@ const vscodeWorkspaceProjectsEqual = (left: ProjectEntry[], right: ProjectEntry[
     return leftProject.id === rightProject.id
       && leftProject.path === rightProject.path
       && leftProject.label === rightProject.label
+      && leftProject.labelSource === rightProject.labelSource
       && leftProject.icon === rightProject.icon
       && leftProject.color === rightProject.color
       && leftProject.iconBackground === rightProject.iconBackground
+      && leftProject.defaultAgent === rightProject.defaultAgent
       && leftProject.defaultModel === rightProject.defaultModel
       && leftProject.defaultVariant === rightProject.defaultVariant
       && leftProject.addedAt === rightProject.addedAt
@@ -558,8 +454,6 @@ const getVSCodeWorkspaceProject = (): { projects: ProjectEntry[]; activeProjectI
   return { projects: result.projects, activeProjectId: result.activeProjectId };
 };
 
-// VS Code runtime is scoped to the workspace folders opened in VS Code.
-// Always prefer the VS Code workspace projects over any persisted multi-project registry.
 const vscodeWorkspace = getVSCodeWorkspaceProject();
 const isVSCodeProjectsRuntime = (() => {
   return isVSCodeRuntime(getRegisteredRuntimeAPIs(), getVSCodeBootstrapConfig());
@@ -577,9 +471,11 @@ if (vscodeWorkspace) {
 export const useProjectsStore = create<ProjectsStore>()(
   devtools((set, get) => ({
     projects: effectiveInitialProjects,
+    hasServerSnapshot: false,
+    projectMembershipRevision: 0,
+    serverSnapshotFailed: false,
     activeProjectId: initialActiveProjectId,
     manualProjectOrder: readPersistedManualOrder(),
-
     validateProjectPath: (path: string): ProjectPathValidationResult => {
       if (typeof path !== 'string' || path.trim().length === 0) {
         return { ok: false, reason: 'Provide a directory path.' };
@@ -593,16 +489,46 @@ export const useProjectsStore = create<ProjectsStore>()(
       return { ok: true, normalizedPath: normalized };
     },
 
+    adoptSessionProject: async (sessionId, directory, isCurrent, deliberate = false) => {
+      if (!isCurrent(directory)) return null;
+      if (isVSCodeProjectsRuntime) {
+        const add = getRegisteredRuntimeAPIs()?.vscode?.addWorkspaceFolder;
+        if (!add) throw new Error('Adding workspace folders is unavailable');
+        const folders = await add(directory);
+        if (!isCurrent(directory)) return null;
+        get().syncVSCodeWorkspaceFolders(folders);
+        if (!get().projects.some((entry) => entry.path === directory)) throw new Error('The session workspace folder was not added');
+        return directory;
+      }
+      const response = await requestSessionProjectRegistration(sessionId, directory, () => isCurrent(directory), deliberate);
+      if (!response) return null;
+      if (!response.ok) throw new Error(`Session project registration answered ${response.status}`);
+      const { project, directory: answered } = z.object({
+        project: z.object({
+          id: z.string().min(1), path: z.string().min(1), label: z.string().optional(),
+          membershipVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+          addedAt: z.number().optional(), lastOpenedAt: z.number().optional(),
+        }),
+        directory: z.string().min(1).optional(),
+      }).parse(await response.json());
+      const confirmed = answered ?? directory;
+      if (!isCurrent(confirmed)) return null;
+      if (!get().projects.some((entry) => entry.id === project.id)) {
+        const projects = [...get().projects, project];
+        set({ projects });
+        cacheProjects(projects, get().activeProjectId);
+      }
+      void updateDesktopSettings({ projects: get().projects });
+      return confirmed;
+    },
+
     addProject: async (path: string, options?: { label?: string; id?: string }) => {
       if (isVSCodeProjectsRuntime) {
-        // Projects are scoped to VS Code workspace folders in this runtime.
-        // Adding a folder through the extension host makes the project appear
-        // in the workspace and the new folder is synced back as a project.
         const validation = get().validateProjectPath(path);
         if (!validation.ok || !validation.normalizedPath) {
           return null;
         }
-        const normalizedPath = normalizeVSCodeWorkspacePath(validation.normalizedPath);
+        const normalizedPath = validation.normalizedPath;
         const existing = get().projects.find((project) => project.path === normalizedPath);
         if (existing) {
           return existing;
@@ -610,6 +536,7 @@ export const useProjectsStore = create<ProjectsStore>()(
         const runtimeApis = getRegisteredRuntimeAPIs();
         if (runtimeApis?.vscode?.addWorkspaceFolder) {
           try {
+            if (!await requestOpenCodeTrust(normalizedPath, { deliberate: true })) return null;
             const folders = await runtimeApis.vscode.addWorkspaceFolder(normalizedPath);
             return get().syncVSCodeWorkspaceFolders(folders, normalizedPath);
           } catch {
@@ -632,12 +559,21 @@ export const useProjectsStore = create<ProjectsStore>()(
       }
 
       const now = Date.now();
-      const label = options?.label?.trim() || deriveProjectLabel(normalizedPath);
+      const requestedLabel = options?.label?.trim();
+      const label = requestedLabel || deriveProjectLabel(normalizedPath);
       const id = createProjectIdFromPath(normalizedPath);
+      const revision = await readProjectAdditionRevision([id], get);
+      if (revision === null) return null;
+      const concurrent = get().projects.find((project) => project.id === id);
+      if (concurrent) {
+        get().setActiveProject(concurrent.id);
+        return concurrent;
+      }
       const entry: ProjectEntry = {
         id,
         path: normalizedPath,
         label,
+        labelSource: requestedLabel ? 'manual' : 'auto',
         color: pickAutoColor(get().projects),
         addedAt: now,
         lastOpenedAt: now,
@@ -651,16 +587,12 @@ export const useProjectsStore = create<ProjectsStore>()(
       }
 
       get().setActiveProject(entry.id);
-      void get().discoverProjectIcon(entry.id);
+      void discoverIconsOnceSaved(get, [entry], revision);
       return entry;
     },
 
     addProjects: async (paths: string[]) => {
       if (isVSCodeProjectsRuntime) {
-        // VS Code paths are added via runtimeApis.vscode.addWorkspaceFolder,
-        // which is reached only by addProject. Iterate so valid selections
-        // succeed instead of silently returning []. Dedupe by path so the
-        // returned array mirrors the non-VS Code contract.
         const added: ProjectEntry[] = [];
         const seen = new Set<string>();
         for (const path of paths) {
@@ -693,6 +625,7 @@ export const useProjectsStore = create<ProjectsStore>()(
           id: createProjectIdFromPath(normalizedPath),
           path: normalizedPath,
           label: deriveProjectLabel(normalizedPath),
+          labelSource: 'auto',
           color: pickAutoColor([...current.projects, ...entries]),
           addedAt: now,
           lastOpenedAt: now,
@@ -703,19 +636,21 @@ export const useProjectsStore = create<ProjectsStore>()(
         return [];
       }
 
-      const nextProjects = [...current.projects, ...entries];
+      const revision = await readProjectAdditionRevision(entries.map(({ id }) => id), get);
+      if (revision === null) return [];
+      const latest = get().projects;
+      const added = entries.filter(({ id }) => !latest.some((project) => project.id === id));
+      if (!added.length) return [];
+      const nextProjects = [...latest, ...added];
       set({ projects: nextProjects });
 
       if (streamDebugEnabled()) {
         console.info('[ProjectsStore] Added projects', entries);
       }
 
-      // Mirror addProject: the first newly added project becomes active.
-      get().setActiveProject(entries[0].id);
-      for (const entry of entries) {
-        void get().discoverProjectIcon(entry.id);
-      }
-      return entries;
+      get().setActiveProject(added[0].id);
+      void discoverIconsOnceSaved(get, added, revision);
+      return added;
     },
 
     removeProject: (id: string) => {
@@ -733,16 +668,30 @@ export const useProjectsStore = create<ProjectsStore>()(
 
       const nextManualOrder = get().manualProjectOrder.filter((oid) => oid !== id);
       set({ projects: nextProjects, activeProjectId: nextActiveId, manualProjectOrder: nextManualOrder });
-      persistProjects(nextProjects, nextActiveId, nextManualOrder);
+      const removal = persistProjects(nextProjects, nextActiveId, nextManualOrder, {
+        ids: [...new Set(project ? [id, createProjectIdFromPath(project.path)] : [id])],
+        version: project?.membershipVersion ?? 0,
+      });
+      pendingProjectRemovals.set(id, removal);
+      void removal.finally(() => {
+        if (pendingProjectRemovals.get(id) === removal) pendingProjectRemovals.delete(id);
+      });
 
-      // Clean up worktree entries for the removed project
       if (project) {
         const normalizedPath = project.path.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
+        const folderRoot = normalizePath(project.path);
+        if (folderRoot) {
+          const worktreeScopes = (useSessionUIStore.getState().availableWorktreesByProject.get(normalizedPath) ?? [])
+            .flatMap((worktree) => normalizePath(worktree.path) ?? []);
+          useSessionFoldersStore.getState().forgetScopes([folderRoot, getArchivedScopeKey(folderRoot), ...worktreeScopes]);
+        }
         useSessionUIStore.setState((s) => {
           const next = new Map(s.availableWorktreesByProject);
           next.delete(normalizedPath);
           return { availableWorktreesByProject: next };
         });
+        const label = project.label?.trim() || project.path.split('/').pop() || project.path;
+        void import('@/lib/spaces/space-close').then(({ stopSpacesOfClosedProject }) => stopSpacesOfClosedProject(project.path, label));
       }
 
       if (nextActiveId) {
@@ -752,7 +701,7 @@ export const useProjectsStore = create<ProjectsStore>()(
           useDirectoryStore.getState().setDirectory(nextActive.path, { showOverlay: false });
         }
       } else {
-        void useDirectoryStore.getState().goHome();
+        void useDirectoryStore.getState().goToNoProjectDirectory();
       }
     },
 
@@ -808,8 +757,8 @@ export const useProjectsStore = create<ProjectsStore>()(
       }
 
       const { projects, activeProjectId } = get();
-      const nextProjects = projects.map((project) =>
-        project.id === id ? { ...project, label: trimmed } : project
+      const nextProjects = projects.map((project): ProjectEntry =>
+        project.id === id ? { ...project, label: trimmed, labelSource: 'manual' } : project
       );
       set({ projects: nextProjects });
       persistProjects(nextProjects, activeProjectId, get().manualProjectOrder);
@@ -820,6 +769,7 @@ export const useProjectsStore = create<ProjectsStore>()(
       icon?: string | null;
       color?: string | null;
       iconBackground?: string | null;
+      defaultAgent?: string | null;
       defaultModel?: string | null;
       defaultVariant?: string | null;
     }) => {
@@ -832,12 +782,23 @@ export const useProjectsStore = create<ProjectsStore>()(
         const updated = { ...project };
         if (meta.label !== undefined) {
           const trimmed = meta.label.trim();
-          if (trimmed) updated.label = trimmed;
+          if (trimmed) {
+            updated.label = trimmed;
+            updated.labelSource = 'manual';
+          }
         }
         if (meta.icon !== undefined) updated.icon = meta.icon;
         if (meta.color !== undefined) updated.color = meta.color;
         if (meta.iconBackground !== undefined) {
           updated.iconBackground = normalizeIconBackground(meta.iconBackground);
+        }
+        if (meta.defaultAgent !== undefined) {
+          const normalized = parseNonEmptyTrimmedString(meta.defaultAgent, {});
+          if (normalized) {
+            updated.defaultAgent = normalized;
+          } else {
+            delete updated.defaultAgent;
+          }
         }
         if (meta.defaultModel !== undefined) {
           const normalized = normalizeDefaultModel(meta.defaultModel);
@@ -855,8 +816,6 @@ export const useProjectsStore = create<ProjectsStore>()(
             delete updated.defaultVariant;
           }
         }
-        // A variant without its model is meaningless, and the model may have
-        // just been cleared in this same update.
         if (!updated.defaultModel) {
           delete updated.defaultVariant;
         }
@@ -945,6 +904,7 @@ export const useProjectsStore = create<ProjectsStore>()(
         return { ok: false, error: 'Custom icons are not supported in this runtime' };
       }
 
+      const runtime = getRuntimeKey();
       try {
         const response = await runtimeFetch(`/api/projects/${encodeURIComponent(id)}/icon/discover`, {
           method: 'POST',
@@ -959,15 +919,19 @@ export const useProjectsStore = create<ProjectsStore>()(
           error?: string;
           skipped?: boolean;
           reason?: string;
-          settings?: DesktopSettings;
+          project?: { iconImage?: unknown } | null;
         } | null;
 
         if (!response.ok) {
           return { ok: false, error: payload?.error || 'Failed to discover project icon' };
         }
 
-        if (payload?.settings) {
-          get().synchronizeFromSettings(payload.settings, { adoptActiveProject: false });
+        const iconImage = sanitizeProjectIconImage(payload?.project?.iconImage);
+        if (iconImage && runtime === getRuntimeKey() && get().projects.some((entry) => entry.id === id)) {
+          const projects = get().projects.map((entry) => (entry.id === id ? { ...entry, iconImage } : entry));
+          set({ projects });
+          cacheProjects(projects, get().activeProjectId);
+          void updateDesktopSettings({ projects });
         }
 
         return {
@@ -1006,6 +970,8 @@ export const useProjectsStore = create<ProjectsStore>()(
     },
 
     resetForRuntimeSwitch: () => {
+      pendingProjectRemovals = new Map();
+      set({ hasServerSnapshot: false, serverSnapshotFailed: false, projectMembershipRevision: 0 });
       if (isVSCodeProjectsRuntime) {
         return;
       }
@@ -1022,18 +988,18 @@ export const useProjectsStore = create<ProjectsStore>()(
         return;
       }
       const adoptActiveProject = options?.adoptActiveProject !== false;
-      const incomingProjects = sanitizeProjects(settings.projects ?? []);
+      const incomingProjects = sanitizeProjectRecords(settings.projects ?? [], normalizeProjectPath, deriveProjectLabel);
       const incomingActive = typeof settings.activeProjectId === 'string' && settings.activeProjectId.trim()
         ? settings.activeProjectId.trim()
         : null;
 
       const current = get();
       const incomingIds = new Set(incomingProjects.map((p) => p.id));
+      if (!current.hasServerSnapshot || current.serverSnapshotFailed) set({ hasServerSnapshot: true, serverSnapshotFailed: false });
+      if (current.projectMembershipRevision !== (settings.projectMembershipRevision ?? 0)) {
+        set({ projectMembershipRevision: settings.projectMembershipRevision ?? 0 });
+      }
 
-      // The settings document is shared by every window on this server, so
-      // outside a bootstrap sync the incoming active pointer is just another
-      // window's choice — the project LIST still reconciles, but this
-      // window's active project stays its own while it remains valid.
       const nextActive = adoptActiveProject
         ? incomingActive
         : (current.activeProjectId && incomingIds.has(current.activeProjectId)
@@ -1088,7 +1054,7 @@ export const useProjectsStore = create<ProjectsStore>()(
         cacheProjects(result.projects, result.activeProjectId);
       }
 
-      if (result.activeProject) {
+      if (result.activeProject && (activeChanged || activePath)) {
         opencodeClient.setDirectory(result.activeProject.path);
         useDirectoryStore.getState().setDirectory(result.activeProject.path, { showOverlay: false });
       }
@@ -1103,16 +1069,19 @@ export const useProjectsStore = create<ProjectsStore>()(
       }
       return projects.find((project) => project.id === activeProjectId) ?? null;
     },
-
   }), { name: 'projects-store' })
 );
+registerLocalProjects(() => useProjectsStore.getState().projects);
 
 if (typeof window !== 'undefined') {
+  window.addEventListener('openchamber:settings-sync-failed', () => {
+    useProjectsStore.setState({ serverSnapshotFailed: true });
+  });
   window.addEventListener('openchamber:settings-synced', (event: Event) => {
     const detail = (event as CustomEvent<SettingsSyncedDetail>).detail;
     if (detail && typeof detail === 'object' && detail.settings) {
       useProjectsStore.getState().synchronizeFromSettings(detail.settings, {
-        adoptActiveProject: detail.adoptWorkspace,
+        adoptActiveProject: detail.bootstrap,
       });
     }
   });

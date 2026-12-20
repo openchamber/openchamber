@@ -1,18 +1,28 @@
-import type { Agent } from '@opencode-ai/sdk/v2';
+import type { Agent } from '@/lib/opencode/model';
 import { getProviderModelDisplayName, type DisplayProvider } from '@/lib/modelDisplay';
 
 export type MobileControlsPanel = 'model' | 'agent' | 'variant' | null;
 
+type CyclableAgent = Pick<Agent, 'name' | 'mode'>;
+
 export const isPrimaryMode = (mode?: string) => mode === 'primary' || mode === 'all' || mode === undefined || mode === null;
 
-const getCyclablePrimaryAgents = (agents: Agent[]) => agents.filter((agent) => isPrimaryMode(agent.mode));
+const getCyclablePrimaryAgents = (agents: readonly CyclableAgent[]) => agents.filter((agent) => isPrimaryMode(agent.mode));
 
 export const getCycledPrimaryAgentName = (
-    agents: Agent[],
+    agents: readonly CyclableAgent[],
     currentAgentName: string | undefined,
     direction: 1 | -1 = 1,
+    favoriteAgentNames: readonly string[] = [],
 ) => {
     const primaryAgents = getCyclablePrimaryAgents(agents);
+    const favorites = primaryAgents.filter((agent) => favoriteAgentNames.includes(agent.name));
+    if (favorites.length > 0) {
+        const index = favorites.findIndex((agent) => agent.name === currentAgentName);
+        if (index < 0) return (direction === 1 ? favorites[0] : favorites[favorites.length - 1]).name;
+        if (favorites.length === 1) return null;
+        return favorites[(index + direction + favorites.length) % favorites.length].name;
+    }
     if (primaryAgents.length <= 1) {
         return null;
     }
@@ -43,6 +53,30 @@ export const getModelDisplayName = (
     fallbackLabel = '',
 ) => {
     return getProviderModelDisplayName(provider, modelId, { fallbackLabel });
+};
+
+const EFFORT_TONE_CLASS = {
+    default: 'text-muted-foreground',
+    info: 'text-[var(--status-info-text)] opacity-75',
+    warning: 'text-[var(--status-warning-text)] opacity-75',
+    error: 'text-[var(--status-error-text)] opacity-75',
+} as const;
+
+type EffortTone = keyof typeof EFFORT_TONE_CLASS;
+
+export const getEffortTone = (variant?: string): EffortTone => {
+    const name = variant?.trim().toLowerCase();
+    if (!name || name === 'default') return 'default';
+    if (name === 'medium' || name === 'high') return 'warning';
+    if (name === 'xhigh' || name === 'max') return 'error';
+    return 'info';
+};
+
+export const getEffortToneClass = (variant?: string) => EFFORT_TONE_CLASS[getEffortTone(variant)];
+
+export const shownEffortLabel = (variant?: string | null): string => {
+    const name = variant?.trim() || 'default';
+    return name[0].toLowerCase() + name.slice(1);
 };
 
 export const formatEffortLabel = (variant?: string) => {

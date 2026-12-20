@@ -1,5 +1,6 @@
 export type DisplayModel = Record<string, unknown> & {
   id?: unknown;
+  modelID?: unknown;
   name?: unknown;
 };
 
@@ -254,7 +255,8 @@ const getProviderModel = (provider: DisplayProvider, modelId: string): DisplayMo
   }
 
   if (Array.isArray(models)) {
-    return models.find((model) => normalizeString(model.id) === modelId);
+    return models.find((model) => normalizeString(model.id) === modelId)
+      ?? models.find((model) => normalizeString(model.modelID) === modelId);
   }
 
   return models[modelId];

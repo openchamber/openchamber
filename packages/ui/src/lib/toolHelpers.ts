@@ -1,3 +1,11 @@
+import { CANCEL_TOOL, CANCEL_TOOL_METADATA } from '@/lib/opencode/cancelTool';
+import { isEditTool, isPatchTool, isShellTool, isSubagentTool, isWriteTool, normalizeToolName, opencodeNamespaceTool } from '@/lib/opencode/tools';
+
+const readInputPath = (input: Record<string, unknown> | undefined): string | null => {
+  const value = input?.path ?? input?.filePath ?? input?.file_path ?? input?.sourcePath;
+  return typeof value === 'string' && value.length > 0 ? value : null;
+};
+
 export interface ToolMetadata {
   displayName: string;
   icon?: string;
@@ -11,6 +19,22 @@ export interface ToolMetadata {
   category: 'file' | 'search' | 'code' | 'system' | 'ai' | 'web';
 }
 
+const OPENCHAMBER_TOOL_NAMES: [string, string][] = [
+  ['openchamber', 'OpenChamber'],
+  ['openchamber_schedule', 'OpenChamber Schedule'],
+  ['openchamber_web', 'OpenChamber Web'],
+  ['openchamber_memory', 'OpenChamber Memory'],
+  ['openchamber_knowledge', 'OpenChamber Knowledge'],
+  ['openchamber_notify', 'OpenChamber Notify'],
+  ['openchamber_usage', 'OpenChamber Usage'],
+  ['openchamber_render', 'OpenChamber Render'],
+  ['openchamber_image', 'OpenChamber Image'],
+  ['openchamber_secret', 'OpenChamber Secret'],
+  ['openchamber_workflow', 'OpenChamber Workflow'],
+  ['openchamber_terminal', 'OpenChamber Terminal'],
+  ['openchamber_actions', 'OpenChamber Project Actions'],
+];
+
 const TOOL_METADATA: Record<string, ToolMetadata> = {
 
   read: {
@@ -18,7 +42,7 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
     category: 'file',
     outputLanguage: 'auto',
     inputFields: [
-      { key: 'filePath', label: 'File Path', type: 'file' },
+      { key: 'path', label: 'File Path', type: 'file' },
       { key: 'offset', label: 'Start Line', type: 'text' },
       { key: 'limit', label: 'Lines to Read', type: 'text' }
     ]
@@ -28,7 +52,7 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
     category: 'file',
     outputLanguage: 'auto',
     inputFields: [
-      { key: 'filePath', label: 'File Path', type: 'file' },
+      { key: 'path', label: 'File Path', type: 'file' },
       { key: 'content', label: 'Content', type: 'code' }
     ]
   },
@@ -37,22 +61,13 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
     category: 'file',
     outputLanguage: 'diff',
     inputFields: [
-      { key: 'filePath', label: 'File Path', type: 'file' },
+      { key: 'path', label: 'File Path', type: 'file' },
       { key: 'oldString', label: 'Find', type: 'code' },
       { key: 'newString', label: 'Replace', type: 'code' },
       { key: 'replaceAll', label: 'Replace All', type: 'text' }
     ]
   },
-  multiedit: {
-    displayName: 'Multi-Edit',
-    category: 'file',
-    outputLanguage: 'diff',
-    inputFields: [
-      { key: 'filePath', label: 'File Path', type: 'file' },
-      { key: 'edits', label: 'Edits', type: 'code', language: 'json' }
-    ]
-  },
-  apply_patch: {
+  patch: {
     displayName: 'Apply Patch',
     category: 'file',
     outputLanguage: 'diff',
@@ -61,14 +76,24 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
     ]
   },
 
-  bash: {
-    displayName: 'Shell Command',
+  execute: {
+    displayName: 'Script',
+    category: 'code',
+    outputLanguage: 'json',
+    inputFields: [
+      { key: 'code', label: 'Script', type: 'code', language: 'javascript' }
+    ]
+  },
+
+  shell: {
+    displayName: 'Shell',
     category: 'system',
     outputLanguage: 'text',
     inputFields: [
       { key: 'command', label: 'Command', type: 'command', language: 'bash' },
       { key: 'description', label: 'Description', type: 'text' },
-      { key: 'timeout', label: 'Timeout (ms)', type: 'text' }
+      { key: 'timeout', label: 'Timeout (ms)', type: 'text' },
+      { key: 'background', label: 'Background', type: 'text' }
     ]
   },
 
@@ -79,7 +104,9 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
     inputFields: [
       { key: 'pattern', label: 'Pattern', type: 'pattern' },
       { key: 'path', label: 'Directory', type: 'file' },
-      { key: 'include', label: 'Include Pattern', type: 'pattern' }
+      { key: 'include', label: 'Include Pattern', type: 'pattern' },
+      { key: 'literal', label: 'Literal Match', type: 'text' },
+      { key: 'caseSensitive', label: 'Case Sensitive', type: 'text' }
     ]
   },
   glob: {
@@ -91,26 +118,18 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
       { key: 'path', label: 'Directory', type: 'file' }
     ]
   },
-  list: {
-    displayName: 'List Directory',
-    category: 'file',
-    outputLanguage: 'text',
-    inputFields: [
-      { key: 'path', label: 'Directory', type: 'file' },
-      { key: 'ignore', label: 'Ignore Patterns', type: 'pattern' }
-    ]
-  },
-
-    task: {
+  subagent: {
     displayName: 'Agent Task',
     category: 'ai',
     outputLanguage: 'markdown',
     inputFields: [
       { key: 'description', label: 'Task', type: 'text' },
       { key: 'prompt', label: 'Instructions', type: 'text' },
-      { key: 'subagent_type', label: 'Agent Type', type: 'text' }
+      { key: 'agent', label: 'Agent', type: 'text' }
     ]
   },
+
+  [CANCEL_TOOL]: { ...CANCEL_TOOL_METADATA, inputFields: [...CANCEL_TOOL_METADATA.inputFields] },
 
   webfetch: {
     displayName: 'Fetch URL',
@@ -143,26 +162,12 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
      ]
    },
 
-   todowrite: {
-     displayName: 'Update Todo List',
-     category: 'system',
-     outputLanguage: 'json',
-     inputFields: [
-       { key: 'todos', label: 'Todo Items', type: 'code', language: 'json' }
-     ]
-   },
-   todoread: {
-     displayName: 'Read Todo List',
-     category: 'system',
-     outputLanguage: 'json',
-     inputFields: []
-   },
    skill: {
      displayName: 'Load Skill',
      category: 'ai',
      outputLanguage: 'markdown',
      inputFields: [
-       { key: 'name', label: 'Skill Name', type: 'text' }
+       { key: 'id', label: 'Skill', type: 'text' }
      ]
    },
     question: {
@@ -174,39 +179,14 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
        ]
      },
 
-    lsp: {
-      displayName: 'LSP',
-      category: 'code',
-      outputLanguage: 'json',
-      inputFields: [
-        { key: 'operation', label: 'Operation', type: 'text' },
-        { key: 'filePath', label: 'File Path', type: 'file' },
-        { key: 'line', label: 'Line', type: 'text' },
-        { key: 'character', label: 'Character', type: 'text' },
-        { key: 'query', label: 'Query', type: 'text' }
-      ]
-    },
-
-    openchamber: {
-      displayName: 'OpenChamber',
-      category: 'system',
-      outputLanguage: 'json',
+    todowrite: {
+      displayName: 'Tasks',
+      category: 'ai',
+      outputLanguage: 'text',
       inputFields: []
     },
 
-    openchamber_web: {
-      displayName: 'OpenChamber Web',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
-
-    openchamber_memory: {
-      displayName: 'OpenChamber Memory',
-      category: 'system',
-      outputLanguage: 'json',
-      inputFields: []
-    },
+    ...Object.fromEntries(OPENCHAMBER_TOOL_NAMES.map(([name, displayName]) => [name, { displayName, category: 'system', outputLanguage: 'json', inputFields: [] }])),
 
     plan_enter: {
       displayName: 'Plan Mode',
@@ -245,8 +225,16 @@ function formatUnknownToolDisplayName(toolName: string): string {
     .replace(/^./, (char) => char.toUpperCase());
 }
 
+const OPENCODE_NAMESPACE_METADATA: ToolMetadata = {
+  displayName: 'OpenCode',
+  category: 'system',
+  outputLanguage: 'json',
+  inputFields: []
+};
+
 export function getToolMetadata(toolName: string): ToolMetadata {
-  return TOOL_METADATA[toolName] || {
+  if (toolName === 'opencode' || opencodeNamespaceTool(toolName)) return OPENCODE_NAMESPACE_METADATA;
+  return TOOL_METADATA[toolName] || TOOL_METADATA[normalizeToolName(toolName)] || {
     displayName: formatUnknownToolDisplayName(toolName),
     category: 'system',
     outputLanguage: 'text',
@@ -263,8 +251,8 @@ export function detectToolOutputLanguage(
 
   if (metadata.outputLanguage === 'auto') {
 
-    if (input?.filePath || input?.file_path || input?.sourcePath) {
-      const filePath = (input.filePath || input.file_path || input.sourcePath) as string;
+    const filePath = readInputPath(input);
+    if (filePath) {
       const language = getLanguageFromExtension(filePath);
       if (language) return language;
     }
@@ -293,7 +281,6 @@ export function detectToolOutputLanguage(
 export function getLanguageFromExtension(filePath: string): string | null {
   const ext = filePath.split('.').pop()?.toLowerCase();
   
-  // Handle special filenames without extensions
   const filename = filePath.split('/').pop()?.toLowerCase() || '';
   const filenameMap: Record<string, string> = {
     'dockerfile': 'dockerfile',
@@ -331,7 +318,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
     '.env.test': 'bash',
     'procfile': 'yaml',
     'codeowners': 'text',
-    // Lock files
     'package-lock.json': 'json',
     'composer.lock': 'json',
     'yarn.lock': 'yaml',
@@ -350,7 +336,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
   }
 
   const languageMap: Record<string, string> = {
-    // JavaScript/TypeScript
     'js': 'javascript',
     'jsx': 'jsx',
     'ts': 'typescript',
@@ -360,7 +345,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'mts': 'typescript',
     'cts': 'typescript',
 
-    // Web markup/styling
     'html': 'html',
     'htm': 'html',
     'xhtml': 'html',
@@ -368,10 +352,18 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'svelte': 'html',
     'astro': 'html',
     'ejs': 'html',
+    'cshtml': 'html',
+    'razor': 'html',
+    'jsp': 'html',
+    'gohtml': 'html',
+    'tmpl': 'html',
     'hbs': 'handlebars',
     'handlebars': 'handlebars',
     'mustache': 'handlebars',
     'njk': 'twig',
+    'jinja': 'twig',
+    'jinja2': 'twig',
+    'j2': 'twig',
     'nunjucks': 'twig',
     'twig': 'twig',
     'liquid': 'liquid',
@@ -384,13 +376,19 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'pcss': 'css',
     'postcss': 'css',
 
-    // Data/config formats
     'json': 'json',
     'jsonc': 'json',
     'json5': 'json',
     'jsonl': 'json',
     'ndjson': 'json',
     'geojson': 'json',
+    'webmanifest': 'json',
+    'code-workspace': 'json',
+    'har': 'json',
+    'ipynb': 'json',
+    'gltf': 'json',
+    'tfstate': 'json',
+    'tsbuildinfo': 'json',
     'yaml': 'yaml',
     'yml': 'yaml',
     'toml': 'toml',
@@ -411,16 +409,20 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'targets': 'xml',
     'nuspec': 'xml',
     'resx': 'xml',
+    'wxs': 'xml',
+    'storyboard': 'xml',
+    'xib': 'xml',
     'ini': 'ini',
     'cfg': 'ini',
     'conf': 'ini',
     'config': 'ini',
     'properties': 'properties',
+    'service': 'ini',
+    'desktop': 'ini',
     'env': 'bash',
     'csv': 'text',
     'tsv': 'text',
 
-    // Python
     'py': 'python',
     'pyw': 'python',
     'pyx': 'python',
@@ -431,7 +433,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'gypi': 'python',
     'bzl': 'python',
 
-    // Ruby
     'rb': 'ruby',
     'erb': 'erb',
     'rake': 'ruby',
@@ -443,7 +444,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'rabl': 'ruby',
     'builder': 'ruby',
 
-    // PHP
     'php': 'php',
     'phtml': 'php',
     'php3': 'php',
@@ -451,10 +451,12 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'php5': 'php',
     'php7': 'php',
     'phps': 'php',
+    'tpl': 'php',
+    'ctp': 'php',
+    'phpt': 'php',
     'inc': 'php',
     'blade.php': 'php',
 
-    // Java/JVM
     'java': 'java',
     'kt': 'kotlin',
     'kts': 'kotlin',
@@ -466,7 +468,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'gy': 'groovy',
     'gsh': 'groovy',
 
-    // C/C++/Objective-C
     'c': 'c',
     'h': 'c',
     'cpp': 'cpp',
@@ -481,7 +482,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'm': 'objectivec',
     'mm': 'objectivec',
 
-    // C#/F#/.NET
     'cs': 'csharp',
     'csx': 'csharp',
     'cake': 'csharp',
@@ -490,43 +490,33 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'fsi': 'fsharp',
     'vb': 'vbnet',
 
-    // Go
     'go': 'go',
     'mod': 'go',
     'sum': 'text',
 
-    // Rust
     'rs': 'rust',
 
-    // Swift
     'swift': 'swift',
 
-    // Dart
     'dart': 'dart',
 
-    // Lua
     'lua': 'lua',
 
-    // Perl
     'pl': 'perl',
     'pm': 'perl',
     'pod': 'perl',
     't': 'perl',
 
-    // R
     'r': 'r',
     'R': 'r',
     'rmd': 'markdown',
     'rnw': 'r',
 
-    // Julia
     'jl': 'julia',
 
-    // Haskell
     'hs': 'haskell',
     'lhs': 'haskell',
 
-    // Elixir/Erlang
     'ex': 'elixir',
     'exs': 'elixir',
     'eex': 'html',
@@ -535,13 +525,11 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'erl': 'erlang',
     'hrl': 'erlang',
 
-    // Clojure
     'clj': 'clojure',
     'cljs': 'clojure',
     'cljc': 'clojure',
     'edn': 'clojure',
 
-    // Lisp/Scheme
     'lisp': 'lisp',
     'cl': 'lisp',
     'el': 'lisp',
@@ -549,32 +537,25 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'ss': 'scheme',
     'rkt': 'scheme',
 
-    // OCaml/ReasonML
     'ml': 'ocaml',
     'mli': 'ocaml',
     're': 'reason',
     'rei': 'reason',
 
-    // Nim
     'nim': 'nim',
     'nims': 'nim',
     'nimble': 'nim',
 
-    // Zig
     'zig': 'zig',
 
-    // V
     'v': 'v',
     'vsh': 'v',
 
-    // Crystal
     'cr': 'crystal',
 
-    // D
     'd': 'd',
     'di': 'd',
 
-    // Shell/Scripts
     'sh': 'bash',
     'bash': 'bash',
     'zsh': 'bash',
@@ -588,7 +569,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'bat': 'batch',
     'cmd': 'batch',
 
-    // SQL
     'sql': 'sql',
     'psql': 'sql',
     'plsql': 'sql',
@@ -596,33 +576,25 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'pgsql': 'sql',
     'sqlite': 'sql',
 
-    // GraphQL
     'graphql': 'graphql',
     'gql': 'graphql',
 
-    // Solidity
     'sol': 'solidity',
 
-    // Assembly
     'asm': 'nasm',
     's': 'nasm',
     'S': 'nasm',
 
-    // Nix
     'nix': 'nix',
 
-    // Terraform/HCL
     'tf': 'hcl',
     'tfvars': 'hcl',
     'hcl': 'hcl',
 
-    // Docker
     'dockerignore': 'text',
 
-    // Puppet
     'pp': 'puppet',
 
-    // LaTeX
     'tex': 'latex',
     'latex': 'latex',
     'sty': 'latex',
@@ -630,7 +602,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'bib': 'bibtex',
     'bst': 'bibtex',
 
-    // Markdown/docs
     'md': 'markdown',
     'mdx': 'markdown',
     'markdown': 'markdown',
@@ -644,38 +615,29 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'text': 'text',
     'rtf': 'text',
 
-    // Vim
     'vim': 'vim',
     'vimrc': 'vim',
 
-    // Makefile variants
     'mk': 'makefile',
 
-    // CMake
     'cmake': 'cmake',
 
-    // Diff/Patch
     'diff': 'diff',
     'patch': 'diff',
 
 
 
-    // Prisma
     'prisma': 'prisma',
 
-    // Protocol Buffers
     'proto': 'protobuf',
 
-    // Thrift
     'thrift': 'thrift',
 
-    // WASM
     'wat': 'wasm',
     'wast': 'wasm',
 
 
 
-    // GLSL/Shaders
     'glsl': 'glsl',
     'vert': 'glsl',
     'frag': 'glsl',
@@ -686,14 +648,11 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'cg': 'cg',
     'shader': 'glsl',
 
-    // Apache/Nginx config
     'htaccess': 'apacheconf',
     'nginx': 'nginx',
 
-    // Kubernetes
     'kubeconfig': 'yaml',
 
-    // Ansible
     'ansible': 'yaml',
   };
 
@@ -705,6 +664,11 @@ const DIAGRAM_EXTENSIONS = ['drawio', 'dio'];
 export function isDrawioFile(filePath: string): boolean {
   const ext = filePath.split('.').pop()?.toLowerCase();
   return DIAGRAM_EXTENSIONS.includes(ext || '');
+}
+
+export function isExcalidrawFile(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  return lower.endsWith('.excalidraw') || lower.endsWith('.excalidraw.md');
 }
 
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp', 'avif'];
@@ -723,22 +687,62 @@ export function isSvgFile(filePath: string): boolean {
   return filePath.toLowerCase().endsWith('.svg');
 }
 
-/** Known non-text extensions that must not be opened or saved as UTF-8 text. */
+const AUDIO_EXTENSIONS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'weba'];
+const VIDEO_EXTENSIONS = ['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv'];
+const FONT_EXTENSIONS = ['ttf', 'otf', 'woff', 'woff2'];
+
+export function isAudioFile(filePath: string): boolean {
+  return AUDIO_EXTENSIONS.includes(getFileExtension(filePath));
+}
+
+export function isVideoFile(filePath: string): boolean {
+  return VIDEO_EXTENSIONS.includes(getFileExtension(filePath));
+}
+
+export function isFontFile(filePath: string): boolean {
+  return FONT_EXTENSIONS.includes(getFileExtension(filePath));
+}
+
+export function isDelimitedTableFile(filePath: string): boolean {
+  const ext = getFileExtension(filePath);
+  return ext === 'csv' || ext === 'tsv';
+}
+
+const OFFICE_PREVIEW_EXTENSIONS = new Set(['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp']);
+
+export function isOfficePreviewFile(filePath: string): boolean {
+  return OFFICE_PREVIEW_EXTENSIONS.has(getFileExtension(filePath));
+}
+
+export function isNotebookFile(filePath: string): boolean {
+  return getFileExtension(filePath) === 'ipynb';
+}
+
+export function isArchiveFile(filePath: string): boolean {
+  return ['zip', 'jar', 'war'].includes(getFileExtension(filePath));
+}
+
+export function isDataFile(filePath: string): boolean {
+  return ['sqlite', 'sqlite3', 'db', 'parquet'].includes(getFileExtension(filePath));
+}
+
+export function hasFileVersionsDiff(filePath: string): boolean {
+  return isImageFile(filePath) || isOfficePreviewFile(filePath);
+}
+
+export function isMermaidFile(filePath: string): boolean {
+  const ext = getFileExtension(filePath);
+  return ext === 'mmd' || ext === 'mermaid';
+}
+
 const BINARY_FILE_EXTENSIONS = new Set([
-  // Documents / office
   'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
-  // Archives / packages
   'zip', 'rar', '7z', 'gz', 'tgz', 'tar', 'bz2', 'xz', 'jar', 'war', 'apk', 'dmg', 'iso',
   'deb', 'rpm', 'msi',
-  // Images (svg is text and is excluded via isSvgFile)
   ...IMAGE_EXTENSIONS.filter((ext) => ext !== 'svg'),
-  // Audio / video
-  'mp3', 'mp4', 'm4a', 'aac', 'flac', 'ogg', 'wav', 'wma', 'avi', 'mov', 'mkv', 'webm', 'wmv',
-  // Fonts
-  'ttf', 'otf', 'woff', 'woff2', 'eot',
-  // Native / bytecode
+  ...AUDIO_EXTENSIONS, ...VIDEO_EXTENSIONS, 'wma', 'avi', 'wmv',
+  ...FONT_EXTENSIONS, 'eot',
   'exe', 'dll', 'so', 'dylib', 'bin', 'class', 'o', 'a', 'lib', 'wasm', 'node',
-  // Databases / locks / misc binary
   'sqlite', 'sqlite3', 'db', 'dat', 'parquet', 'feather', 'pickle', 'pyc', 'pyo', 'lockb',
 ]);
 
@@ -751,7 +755,6 @@ export function getFileExtension(filePath: string): string {
   return base.slice(dot + 1).toLowerCase();
 }
 
-/** True for known binary extensions (including images/PDF). SVG is not binary. */
 export function isBinaryFile(filePath: string): boolean {
   if (isSvgFile(filePath)) {
     return false;
@@ -760,10 +763,6 @@ export function isBinaryFile(filePath: string): boolean {
   return BINARY_FILE_EXTENSIONS.has(ext);
 }
 
-/**
- * Heuristic for UTF-8 text that is actually binary (or was lossily decoded).
- * Used as defense-in-depth when extension checks miss a binary file.
- */
 export function looksLikeBinaryText(content: string): boolean {
   if (!content) {
     return false;
@@ -776,7 +775,6 @@ export function looksLikeBinaryText(content: string): boolean {
   if (sample.startsWith('%PDF')) {
     return true;
   }
-  // ZIP-based formats (docx/xlsx/pptx/jar/apk…) and raw ZIP.
   if (sample.startsWith('PK\u0003\u0004') || sample.startsWith('PK\u0005\u0006') || sample.startsWith('PK\u0007\u0008')) {
     return true;
   }
@@ -788,7 +786,6 @@ export function looksLikeBinaryText(content: string): boolean {
       suspicious += 1;
       continue;
     }
-    // C0 controls excluding common whitespace (TAB/LF/VT/FF/CR).
     if (code < 9 || (code > 13 && code < 32) || code === 127) {
       suspicious += 1;
     }
@@ -821,53 +818,33 @@ export function formatToolInput(input: Record<string, unknown>, toolName: string
     return typeof val === 'string' ? val : (typeof val === 'number' ? String(val) : null);
   };
 
-  if (toolName === 'bash') {
+  if (isShellTool(toolName)) {
     const cmd = getString('command');
     if (cmd) return cmd;
   }
 
-  if (toolName === 'lsp') {
-    const operation = getString('operation') || 'lsp';
-    const filePath = getString('filePath') || getString('file_path') || getString('path');
-    const line = getString('line');
-    const character = getString('character');
-    const query = getString('query');
-    const position = line && character ? ` (Line: ${line}; Character: ${character})` : '';
-
-    if (operation === 'workspaceSymbol') {
-      return query ? `Operation: ${operation} (Query: "${query}")` : `Operation: ${operation}`;
-    }
-
-    const summary = `Operation: ${operation}${position}`;
-    if (filePath) {
-      return `${summary}\n${filePath}`;
-    }
-
-    return summary;
-  }
-
-  if (toolName === 'task') {
+  if (isSubagentTool(toolName)) {
     const prompt = getString('prompt');
     if (prompt) return prompt;
     const desc = getString('description');
     if (desc) return desc;
   }
 
-  if (toolName === 'apply_patch' && typeof input === 'object') {
+  if (isPatchTool(toolName) && typeof input === 'object') {
     const patchText = getString('patchText') || getString('patch_text') || getString('patch');
     if (patchText) {
       return patchText;
     }
   }
 
-  if ((toolName === 'edit' || toolName === 'multiedit') && typeof input === 'object') {
-    const filePath = getString('filePath') || getString('file_path') || getString('path');
+  if (isEditTool(toolName) && typeof input === 'object') {
+    const filePath = readInputPath(input);
     if (filePath) {
       return `File path: ${filePath}`;
     }
   }
 
-  if (toolName === 'write' && typeof input === 'object') {
+  if (isWriteTool(toolName) && typeof input === 'object') {
 
     const content = getString('content');
     if (content) {
