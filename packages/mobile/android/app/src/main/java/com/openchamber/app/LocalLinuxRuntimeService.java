@@ -65,7 +65,7 @@ public final class LocalLinuxRuntimeService extends Service {
             return START_NOT_STICKY;
         }
 
-        startInForeground("Starting the local OpenChamber server…", true);
+        startInForeground("Starting the local OpenChamber server…", false);
         if (!STARTING.compareAndSet(false, true)) {
             return START_NOT_STICKY;
         }
@@ -178,7 +178,7 @@ public final class LocalLinuxRuntimeService extends Service {
             }
 
             setState(this, "running", null);
-            updateNotification("OpenChamber local server is running on this device");
+            updateNotification("OpenChamber local server is running on this device", true);
             while (!stopping && isRunning(process)) {
                 Thread.sleep(750L);
             }
@@ -245,12 +245,12 @@ public final class LocalLinuxRuntimeService extends Service {
 
     private void fail(String errorCode) {
         setState(this, "failed", errorCode);
-        updateNotification("Local runtime stopped: " + errorCode);
+        updateNotification("Local runtime stopped: " + errorCode, false);
     }
 
-    private void updateNotification(String text) {
+    private void updateNotification(String text, boolean canStop) {
         NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager != null) manager.notify(NOTIFICATION_ID, buildNotification(text, true, "OpenChamber local server is running on this device".equals(text)));
+        if (manager != null) manager.notify(NOTIFICATION_ID, buildNotification(text, true, canStop));
     }
 
     private Notification buildNotification(String text, boolean ongoing, boolean canStop) {
