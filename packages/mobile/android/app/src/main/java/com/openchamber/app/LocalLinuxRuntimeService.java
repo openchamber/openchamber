@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Owns the foreground lifetime of the local OpenChamber server process. */
 public final class LocalLinuxRuntimeService extends Service {
+    public static final String ACTION_SETUP = "com.openchamber.app.action.SETUP_LOCAL_LINUX";
     public static final String ACTION_START = "com.openchamber.app.action.START_LOCAL_LINUX";
     public static final String ACTION_STOP = "com.openchamber.app.action.STOP_LOCAL_LINUX";
     public static final int PORT = LocalServerCommandBuilder.PORT;
@@ -56,7 +57,15 @@ public final class LocalLinuxRuntimeService extends Service {
             return START_NOT_STICKY;
         }
 
-        startInForeground();
+        if (ACTION_SETUP.equals(action)) {
+            if (!"running".equals(readState(this))) {
+                startInForeground("Preparing Ubuntu and OpenChamber…");
+                setState(this, "preparing", null);
+            }
+            return START_NOT_STICKY;
+        }
+
+        startInForeground("Starting the local OpenChamber server…");
         if (!STARTING.compareAndSet(false, true)) {
             return START_NOT_STICKY;
         }
@@ -69,8 +78,8 @@ public final class LocalLinuxRuntimeService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void startInForeground() {
-        Notification notification = buildNotification("Starting local Ubuntu runtime…", true);
+    private void startInForeground(String text) {
+        Notification notification = buildNotification(text, true);
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(
                 NOTIFICATION_ID,
@@ -319,6 +328,15 @@ public final class LocalLinuxRuntimeService extends Service {
     static String readError(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_ERROR, null);
+    }
+
+    static void requestSetup(Context context) {
+        Intent intent = new Intent(context, LocalLinuxRuntimeService.class).setAction(ACTION_SETUP);
+        if (Build.VERSION.SDK_INT >= 26) {
+            context.startForegroundService(intent);
+        } else {
+            context.startService(intent);
+        }
     }
 
     static void requestStart(Context context) {
