@@ -388,13 +388,17 @@ The design, mount contract, current implementation and remaining gaps are tracke
 - A generated loopback-only server entry using the existing `startWebUiServer` API, a random
   private UI password, an Android `specialUse` foreground service, `/health` startup check,
   notification Stop action and one-tap setup flow from the mobile connection screen.
+- A provisioning-time native PTY smoke test: load `node-pty`, allocate an 80×24 PTY and run a
+  shell command before setting the runtime-ready marker. The marker revision was bumped so an
+  older install without this check is re-provisioned.
 - The existing mobile password-unlock flow is reused to issue/store the local server client
   token. The local listener binds only to `127.0.0.1`; it is not a LAN server.
 
 **Not yet verified:** no Gradle build, Bun test run, APK install, emulator test or Root-device
 test has been completed for this branch. The authored tests are not represented as passing.
-The local server process is wired, but a real OpenCode Agent tool invocation through PTY and
-shell still needs implementation and device validation. PRoot fallback is not implemented yet;
+The local server process and native PTY dependency check are wired, but a real OpenCode Agent
+tool invocation through the server (model request → tool call → shell execution → returned result)
+still needs device validation. PRoot fallback is not implemented yet;
 the existing remote-server connection remains available on non-Root devices. Android
 `specialUse` foreground service and `MANAGE_EXTERNAL_STORAGE` distribution policy need
 release-channel review.
