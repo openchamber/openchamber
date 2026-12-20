@@ -377,9 +377,12 @@ quality. Done in-repo vs. to-do at release time:
 The Root Chroot / PRoot design and Android storage mount contract are tracked in
 [`LOCAL_RUNTIME.md`](LOCAL_RUNTIME.md). The branch now contains the BusyBox-compatible Root Chroot command builder, the explicit
 Root/BusyBox capability probe, the pinned Ubuntu Base 24.04.5 ARM64 downloader and installer,
-and a smoke-check API that verifies the real Chroot and phone-storage/workspace mounts. The
-host workspace is app-owned at `filesDir/openchamber-workspace`. These APIs have no user-facing
-settings action yet. The app still connects to an existing server until the runtime lifecycle
-manager, foreground service, PTY integration, PRoot parity, and local OpenChamber/OpenCode
-server launcher are implemented. Focused Java/Bun tests have been added but have not yet been
-executed in a local Android/Gradle environment.
+a Chroot smoke check for phone storage/workspace mounts, and a Node 26.15.1 + Bun 1.4.5 +
+`@openchamber/web@2.11.0` provisioning path. Android's shared-storage grant is checked
+separately; Android 11+ uses the explicit all-files Settings screen. The host workspace is
+app-owned at `filesDir/openchamber-workspace`. npm install scripts execute as the Android App
+UID, not Root. The APIs are registered and exposed to TypeScript, but no user-facing setup
+screen has been added yet. The app still connects to an existing server until the runtime
+lifecycle manager, foreground service, PTY integration, PRoot parity, and local OpenChamber /
+OpenCode server launcher are implemented. Focused Java/Bun tests have been added but have not
+yet been executed in a local Android/Gradle environment.
