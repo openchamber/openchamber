@@ -183,8 +183,8 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
     let child = null;
     let spawnError = null;
     let exited = false;
-    const launch = () => {
-      child = spawnService();
+    const launch = async () => {
+      child = await spawnService();
       spawned = true;
       exited = false;
       child.once('error', (error) => {
@@ -194,12 +194,12 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
         exited = true;
       });
     };
-    launch();
+    await launch();
     for (;;) {
       if (await tryAttach()) return;
       if (spawnError) throw new Error(`could not start the OpenChamber server: ${spawnError.message}`);
       if (Date.now() > deadline) throw new Error('the OpenChamber server did not start in time');
-      if (exited) launch();
+      if (exited) await launch();
       await delay(CONNECT_POLL_MS);
     }
   };

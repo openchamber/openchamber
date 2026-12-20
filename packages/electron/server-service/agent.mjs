@@ -42,7 +42,7 @@ if (blocked || !readKeepRunning()) {
   process.exit(0);
 }
 
-const server = spawnServiceProcess({
+const server = await spawnServiceProcess({
   execPath: process.execPath,
   entryPath: launch.entryPath,
   env: buildServiceLaunchEnv(process.env, {
