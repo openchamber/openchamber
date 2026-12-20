@@ -238,6 +238,126 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         }
     }
 
+
+    /** Starts the loopback-only Ubuntu server and returns its one-time UI login secret. */
+    @PluginMethod
+    public void startLocalServer(PluginCall call) {
+        Context appContext = applicationContextOrNull();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
+        SharedPreferences preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String busyboxPath = preferences.getString(KEY_VERIFIED_BUSYBOX, null);
+        String rootfsPath = preferences.getString(
+            KEY_ROOTFS_PATH,
+            UbuntuRootfsInstaller.rootfsDirectory(appContext).getAbsolutePath()
+        );
+        java.io.File rootfs = new java.io.File(rootfsPath);
+        if (busyboxPath == null || busyboxPath.isEmpty()) {
+            resolveLocalServer(call, "root_capability_not_verified", null, null);
+            return;
+        }
+        if (!UbuntuRuntimeProvisioner.isReady(rootfs)) {
+            resolveLocalServer(call, "runtime_not_ready", null, null);
+            return;
+        }
+        if (!UbuntuRuntimeProvisioner.hasPhoneStorageAccess(appContext)) {
+            resolveLocalServer(call, "phone_storage_permission_required", null, null);
+            return;
+        }
+        if (!LocalServerCredentialStore.passwordFile(appContext).isFile()) {
+            try {
+                LocalServerCredentialStore.getOrCreate(appContext);
+            } catch (java.io.IOException failure) {
+                resolveLocalServer(call, "local_password_unavailable", null, null);
+                return;
+            }
+        }
+
+        WORKER.execute(() -> {
+            String password;
+            try {
+                password = LocalServerCredentialStore.getOrCreate(appContext);
+                LocalLinuxRuntimeService.requestStart(appContext);
+            } catch (RuntimeException | java.io.IOException failure) {
+                resolveLocalServer(call, "service_start_failed", null, null);
+                return;
+            }
+
+            long deadline = System.currentTimeMillis() + 70_000L;
+            while (System.currentTimeMillis() < deadline) {
+                String state = LocalLinuxRuntimeService.readState(appContext);
+                if ("running".equals(state)) {
+                    JSObject result = new JSObject();
+                    result.put("status", "running");
+                    result.put("url", "http://127.0.0.1:" + LocalLinuxRuntimeService.PORT);
+                    result.put("password", password);
+                    result.put("port", LocalLinuxRuntimeService.PORT);
+                    call.resolve(result);
+                    return;
+                }
+                if ("failed".equals(state)) {
+                    resolveLocalServer(call, "failed", LocalLinuxRuntimeService.readError(appContext), null);
+                    return;
+                }
+                try {
+                    Thread.sleep(250L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    resolveLocalServer(call, "cancelled", null, null);
+                    return;
+                }
+            }
+            resolveLocalServer(call, "start_timeout", LocalLinuxRuntimeService.readError(appContext), null);
+        });
+    }
+
+    @PluginMethod
+    public void getLocalServerStatus(PluginCall call) {
+        Context appContext = applicationContextOrNull();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
+        String state = LocalLinuxRuntimeService.readState(appContext);
+        JSObject result = new JSObject();
+        result.put("status", state);
+        result.put("error", LocalLinuxRuntimeService.readError(appContext));
+        result.put("url", "http://127.0.0.1:" + LocalLinuxRuntimeService.PORT);
+        result.put("port", LocalLinuxRuntimeService.PORT);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void stopLocalServer(PluginCall call) {
+        Context appContext = applicationContextOrNull();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
+        try {
+            LocalLinuxRuntimeService.requestStop(appContext);
+            call.resolve(new JSObject().put("status", "stopping"));
+        } catch (RuntimeException failure) {
+            call.reject("Could not stop the local server");
+        }
+    }
+
+    private static void resolveLocalServer(
+        PluginCall call,
+        String status,
+        String error,
+        String ignored
+    ) {
+        JSObject result = new JSObject();
+        result.put("status", status);
+        result.put("error", error);
+        result.put("url", "http://127.0.0.1:" + LocalLinuxRuntimeService.PORT);
+        result.put("port", LocalLinuxRuntimeService.PORT);
+        call.resolve(result);
+    }
+
     /** Verifies a real chroot launch and all three expected workspace/storage paths. */
     @PluginMethod
     public void verifyUbuntuRootfs(PluginCall call) {
