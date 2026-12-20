@@ -339,6 +339,12 @@ The countdown and the installer handoff exist only in the desktop app. The embed
 
 The tray has no page. One always-on-top window stays visible from there. Cancel, Escape, and closing that window drop the queue and leave the download in place.
 
+### Why the installer has its own copy of `setInstallModePerUser`
+
+When the registry names no earlier install folder, electron-builder 26.8.1 asks Windows for the per-user Programs folder and copies `NSIS_MAX_STRLEN` characters from an answer that is much shorter. When the memory after it is not mapped, the installer ends with an access violation (`0xC0000005`) before it shows a window or installs anything. The macro then restores its registers, so the answer was never used and new installs always went to `%LOCALAPPDATA%\Programs`. `installer-user-folder.nsh` is the same macro without that call.
+
+electron-builder 26.12.0 fixed the copy, but also starts to use the answer, so a redirected Programs folder changes where new installs go. Moving to that version also changes how every other platform is packaged, so it is a separate step. `windows-fresh-install.test.mjs` runs both macros with page heap on, which puts an unreadable page right after each allocation and makes the crash happen every time. Its check of electron-builder's own macro fails once the update arrives: delete `installer-user-folder.nsh` then.
+
 ### Why native menu refresh follows content signatures
 
 Tray live state belongs to the renderer and the native controller owns presentation. A signature of menu-affecting data avoids rebuilding native menus for unchanged snapshots without serializing images or handlers; native menu lifecycle events also cover keyboard opening for quota refresh.
