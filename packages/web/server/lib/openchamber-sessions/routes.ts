@@ -22,6 +22,7 @@ import {
 import { createWorktreeBootstrapWaiter } from './worktree-bootstrap-wait.js';
 import { expandSnippets } from '../snippets/snippets.js';
 import { AUTO_MODEL_REF, isAutoModel } from '../routing/defaults.js';
+import { readCommandPosition } from './command-position.js';
 import { parseScheduledCommandPrompt } from '../scheduled-tasks/runtime.js';
 import { CHATS_SCOPE_PUBLIC_ID, readChatsDefaults } from '../scheduled-tasks/chats-scope.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
@@ -904,13 +905,10 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
 
     let dispatchedAsCommand = false;
     let landedMessageID = null;
+    const commandPosition = parsedCommand ? await readCommandPosition(client, sessionID) : undefined;
     if (parsedCommand) {
       try {
-        await client.session.command({
-          sessionID,
-          name: parsedCommand.command,
-          text: parsedCommand.arguments || '',
-        });
+        await client.session.command({ sessionID, name: parsedCommand.command, text: parsedCommand.arguments || '' });
         dispatchedAsCommand = true;
       } catch (error) {
         if (!isCommandNotFoundError(error)) throw markGoalPartial(error);
@@ -951,7 +949,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     }
 
     return { model, agent, variant, promptDispatched: true, dispatchedAsCommand,
-      ...(landedMessageID && { assignmentId: landedMessageID }) };
+      ...(landedMessageID ? { assignmentId: landedMessageID } : commandPosition && { commandPosition }) };
   };
 
   const broadcastMetadata = (sessionID: string, metadata: SessionMetadata | undefined, directory = '') =>
@@ -1341,6 +1339,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       if (action === 'send' && dispatch.promptDispatched && await restoreAfterSend(client, sessionArchive, targetSessionID, senderSessionId)) {
         result.resumedOwnWork = true;
       }
+      if (action === 'send' && dispatch.commandPosition) result.commandPosition = dispatch.commandPosition;
       if (action === 'fork') result.sourceSessionId = sourceSessionID;
       const title = action === 'fork' ? asNonEmptyString(targetSession?.title) : await readSessionTitle(client, targetSessionID);
       if (title) result.title = title;

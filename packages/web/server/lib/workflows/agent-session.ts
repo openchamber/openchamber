@@ -1,7 +1,7 @@
 import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 
-import { readDispatchOutcome } from '../dispatch-results/runtime.js';
+import { readDispatchOutcome } from '../dispatch-results/turns.js';
 import type { DispatchOutcome, DispatchResultsOptions } from '../dispatch-results/runtime.js';
 import { createMessageId } from '../dispatch-results/message.js';
 import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';

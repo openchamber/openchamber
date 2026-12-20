@@ -233,17 +233,18 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     if (input.returnResult === true && action !== 'session.send') throw new OpenChamberControlError('returnResult on another machine works with session.send to a session you created there with ownWork', 400);
     if (input.returnResult === true && !owned) throw new OpenChamberControlError(`${sessionId} runs on another machine and was not created by you with ownWork, so its answer cannot come back here`, 400);
     const forwarded = withoutFields(input, ['returnResult', 'ownWork', 'target', 'directory', 'projectId']);
-    const startDelivery = input.returnResult === true && owned?.returnResult === false ? owned : null;
-    if (startDelivery) forwarded.remoteOwner = { sessionId: startDelivery.parentSessionId };
+    const startDelivery = input.returnResult === true && owned?.returnResult === false;
+    if (input.returnResult === true && owned) forwarded.remoteOwner = { sessionId: owned.parentSessionId };
+    else if (action === 'session.send' && owned && owned.returnResult !== false) forwarded.remoteOwner = { sessionId: owned.parentSessionId, returnResult: false };
     try {
       const answer = asKeyed(nodeId, await delegation.control(nodeId, action, forwarded, action === 'session.status' ? STATUS_TIMEOUT_MS : undefined));
       if (action === 'session.status') {
         const { session: _, ...status } = answer;
         return status;
       }
-      if (input.returnResult !== true) return answer;
-      const { remoteResultScheduled, baselineIdleRecordId: _idle, baselineAssistantMessageId: _assistant, ...sent } = answer;
-      const scheduled = sent.promptDispatched === true && (!startDelivery || remoteResultScheduled === true);
+      const { remoteResultScheduled, baselineIdleRecordId: _idle, baselineAssistantMessageId: _assistant, commandPosition: _position, ...sent } = answer;
+      if (input.returnResult !== true) return sent;
+      const scheduled = sent.promptDispatched === true && remoteResultScheduled === true;
       if (scheduled && startDelivery) await delegations.enableDelivery(nodeId, sessionId);
       if (!scheduled && sent.promptDispatched === true) return {
         ...sent, resultDelivery: { status: 'not-scheduled', note: 'The prompt was dispatched, but its result could not be scheduled.' },
