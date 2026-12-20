@@ -11,6 +11,7 @@ export const mobileAppSettingsI18n = {
     'mobile.connect.localRuntime.description': 'Start an Ubuntu runtime and OpenChamber server on this device.',
     'mobile.connect.localRuntime.starting': 'Starting local server…',
     'mobile.connect.localRuntime.failed': 'Local server could not start: {reason}',
+    'mobile.connect.localRuntime.permissionRequired': 'Allow OpenChamber to access phone storage in Android Settings, then tap again.',
   },
   nl: {
     'settings.layout.general.mobileApp.title': 'Mobiele app',
@@ -95,6 +96,7 @@ export const mobileAppSettingsI18n = {
     'mobile.connect.localRuntime.description': '在此设备启动 Ubuntu 运行环境和 OpenChamber 服务。',
     'mobile.connect.localRuntime.starting': '正在启动本地服务…',
     'mobile.connect.localRuntime.failed': '本地服务启动失败：{reason}',
+    'mobile.connect.localRuntime.permissionRequired': '请在 Android 设置中允许 OpenChamber 访问手机存储，然后再次点击。',
   },
   'zh-TW': {
     'settings.layout.general.mobileApp.title': '行動應用程式',
@@ -107,6 +109,7 @@ export const mobileAppSettingsI18n = {
     'mobile.connect.localRuntime.description': '在此裝置啟動 Ubuntu 執行環境和 OpenChamber 服務。',
     'mobile.connect.localRuntime.starting': '正在啟動本機服務…',
     'mobile.connect.localRuntime.failed': '本機服務啟動失敗：{reason}',
+    'mobile.connect.localRuntime.permissionRequired': '請在 Android 設定中允許 OpenChamber 存取手機儲存空間，然後再次點擊。',
   },
   tr: {
     'settings.layout.general.mobileApp.title': 'Mobil uygulama',
