@@ -51,16 +51,41 @@ const rootfsInstallResultSchema = z.object({
   downloadedBytes: z.number(),
 });
 
+const CHROOT_VERIFY_STATUSES = [
+  'ready',
+  'root_denied',
+  'busybox_missing',
+  'rootfs_not_ready',
+  'shared_storage_unavailable',
+  'workspace_unavailable',
+  'proc_mount_failed',
+  'dev_mount_failed',
+  'storage_mount_failed',
+  'sdcard_mount_failed',
+  'workspace_mount_failed',
+  'timeout',
+  'failed',
+] as const;
+
+const chrootVerifyResultSchema = z.object({
+  status: z.enum(CHROOT_VERIFY_STATUSES),
+  exitCode: z.number(),
+  output: z.string(),
+});
+
 export type RootProbeStatus = (typeof ROOT_PROBE_STATUSES)[number];
 export type RootProbeResult = z.infer<typeof rootProbeResultSchema>;
 export type RootInspection = z.infer<typeof rootInspectionSchema>;
 export type RootfsInstallStatus = (typeof ROOTFS_INSTALL_STATUSES)[number];
 export type RootfsInstallResult = z.infer<typeof rootfsInstallResultSchema>;
+export type ChrootVerifyStatus = (typeof CHROOT_VERIFY_STATUSES)[number];
+export type ChrootVerifyResult = z.infer<typeof chrootVerifyResultSchema>;
 
 interface LocalLinuxRuntimePlugin {
   inspectRoot(): Promise<unknown>;
   requestRootCapabilities(): Promise<unknown>;
   installUbuntuRootfs(): Promise<unknown>;
+  verifyUbuntuRootfs(): Promise<unknown>;
 }
 
 const LocalLinuxRuntime = registerPlugin<LocalLinuxRuntimePlugin>('LocalLinuxRuntime');
@@ -81,6 +106,11 @@ export const parseRootInspection = (value: unknown): RootInspection | null => {
 
 export const parseRootfsInstallResult = (value: unknown): RootfsInstallResult | null => {
   const parsed = rootfsInstallResultSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
+export const parseChrootVerifyResult = (value: unknown): ChrootVerifyResult | null => {
+  const parsed = chrootVerifyResultSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 };
 
@@ -153,6 +183,17 @@ export const installLocalUbuntuRootfs = async (): Promise<RootfsInstallResult> =
     return parseRootfsInstallResult(
       await LocalLinuxRuntime.installUbuntuRootfs(),
     ) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+/** Executes a non-interactive smoke check inside Ubuntu and verifies phone storage mounts. */
+export const verifyLocalUbuntuRootfs = async (): Promise<ChrootVerifyResult> => {
+  const fallback: ChrootVerifyResult = { status: 'failed', exitCode: -1, output: '' };
+  if (!pluginAvailable()) return fallback;
+  try {
+    return parseChrootVerifyResult(await LocalLinuxRuntime.verifyUbuntuRootfs()) ?? fallback;
   } catch {
     return fallback;
   }
