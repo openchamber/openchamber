@@ -396,6 +396,15 @@ export const stopLocalUbuntuServer = async (): Promise<boolean> => {
   }
 };
 
+export type LocalUbuntuSetupStage =
+  | 'checking_root'
+  | 'checking_storage'
+  | 'requesting_storage'
+  | 'installing_ubuntu'
+  | 'verifying_chroot'
+  | 'installing_runtime'
+  | 'starting_server';
+
 export type LocalUbuntuRuntimeSetupDependencies = {
   inspectRoot: typeof inspectLocalLinuxRoot;
   requestRoot: typeof requestLocalLinuxRootCapabilities;
@@ -414,6 +423,7 @@ export type LocalUbuntuRuntimeSetupDependencies = {
  */
 export const prepareAndStartLocalUbuntuServer = async (
   overrides: Partial<LocalUbuntuRuntimeSetupDependencies> = {},
+  onStage?: (stage: LocalUbuntuSetupStage) => void,
 ): Promise<LocalServerStartResult> => {
   const fallback: LocalServerStartResult = {
     status: 'failed',
@@ -438,6 +448,7 @@ export const prepareAndStartLocalUbuntuServer = async (
   };
 
   try {
+    onStage?.('checking_root');
     const rootInspection = await dependencies.inspectRoot();
     if (!rootInspection.suAvailable) {
       return { ...fallback, error: rootInspection.status };
@@ -451,8 +462,10 @@ export const prepareAndStartLocalUbuntuServer = async (
       return { ...fallback, error: 'root_probe:' + root.status + missing };
     }
 
+    onStage?.('checking_storage');
     const storage = await dependencies.inspectStorage();
     if (!storage.granted) {
+      onStage?.('requesting_storage');
       const requestStatus = await dependencies.requestStorage();
       return {
         ...fallback,
@@ -463,21 +476,25 @@ export const prepareAndStartLocalUbuntuServer = async (
       };
     }
 
+    onStage?.('installing_ubuntu');
     const rootfs = await dependencies.installRootfs();
     if (rootfs.status !== 'installed' && rootfs.status !== 'already_ready') {
       return { ...fallback, error: 'ubuntu_rootfs:' + rootfs.status };
     }
 
+    onStage?.('verifying_chroot');
     const chroot = await dependencies.verifyChroot();
     if (chroot.status !== 'ready') {
       return { ...fallback, error: 'ubuntu_chroot:' + chroot.status };
     }
 
+    onStage?.('installing_runtime');
     const runtime = await dependencies.provisionRuntime();
     if (runtime.status !== 'installed' && runtime.status !== 'already_ready') {
       return { ...fallback, error: 'runtime_provision:' + runtime.status };
     }
 
+    onStage?.('starting_server');
     return await dependencies.startServer();
   } catch (error) {
     return {
