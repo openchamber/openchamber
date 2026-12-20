@@ -18,6 +18,7 @@ const { ParityProviders } = await import('../engine/native/testing/ParityProvide
 const { PendingWorkflowApprovals } = await import('./PendingWorkflowApprovals');
 const { WorkflowLiveColumn } = await import('./WorkflowLiveColumn');
 const { WorkflowAgentsView } = await import('./WorkflowAgentsView');
+const { WorkflowQuestionBlock } = await import('./WorkflowQuestionBlock');
 const { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests } = await import('@/sync/global-blocking-requests');
 const { WorkflowsPanel } = await import('./WorkflowsPanel');
 const { useWorkflowAgentModel } = await import('./workflowRunPresentation');
@@ -441,6 +442,33 @@ test('the panel uses the decline endpoint and disables both buttons until it res
         finish();
         fetchSpy.mockRestore();
     }
+});
+
+test('an open workflow question renders its markdown and keeps its line breaks', async () => {
+    const { loadMarkdownRendererModule } = await import('@/components/chat/markdownRendererLoader');
+    await loadMarkdownRendererModule();
+    const run: WorkflowRun = {
+        ...runOf('markdown-question'),
+        state: 'waiting',
+        questions: [{
+            key: 'lines', phase: null, askedAt: 1, choices: null,
+            question: 'First line\nSecond line',
+        }, {
+            key: 'table', phase: null, askedAt: 2,
+            question: 'Pick **one**\n\n| Verdict | Reason |\n| --- | --- |\n| delete | old |\n| keep | new |',
+            choices: ['Run the report', 'Skip this round'],
+        }],
+    };
+    await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+        <WorkflowQuestionBlock run={run} />
+    </ParityProviders>));
+    const lines = [...host.querySelectorAll('p')].find((paragraph) => paragraph.textContent?.includes('First line'));
+    expect(lines?.querySelectorAll('br')).toHaveLength(1);
+    expect(lines?.textContent).toContain('Second line');
+    expect(host.querySelector('strong')?.textContent).toBe('one');
+    expect(host.querySelector('table')).not.toBeNull();
+    expect(host.querySelector('td')?.textContent).toBe('delete');
+    expect(host.textContent).not.toContain('| Verdict | Reason |');
 });
 
 test('opening a run brings the panel back to its question view, even on the run already shown', async () => {

@@ -9,6 +9,8 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { answerWorkflowQuestion } from '@/lib/workflows/api';
 import { openWorkflowQuestions, workflowQuestionPageId, type WorkflowQuestion, type WorkflowRun } from '@/lib/workflows/model';
+import { FormMarkdown } from '../FormMarkdown';
+import { applyHardLineBreaks } from '../markdown/hardLineBreaks';
 
 const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> = ({ run, question }) => {
   const { t } = useI18n();
@@ -30,10 +32,12 @@ const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> =
 
   return (
     <div data-waiting-page={workflowQuestionPageId(run, question.key)} className="oc-tile-inset mt-2 flex flex-col gap-1.5 rounded-lg px-2.5 py-2">
-      <p dir="auto" className="flex items-start gap-1.5 typography-meta font-medium text-foreground">
+      <div dir="auto" className="flex items-start gap-1.5 typography-meta font-medium text-foreground">
         <Icon name="question" className="mt-0.5 size-3.5 shrink-0" style={{ color: 'var(--status-warning)' }} />
-        <span className="min-w-0 whitespace-pre-wrap break-words">{question.question}</span>
-      </p>
+        <div className="min-w-0 flex-1">
+          <FormMarkdown content={applyHardLineBreaks(question.question)} size="meta" className="text-foreground" />
+        </div>
+      </div>
       {choices.length > 0 ? (
         <div role="group" aria-label={question.question} className="flex flex-col gap-0.5">
           {choices.map((option) => {

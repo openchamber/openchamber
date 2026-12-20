@@ -171,7 +171,9 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
 - A running, waiting or awaiting run is stopped or declined before it can be
   deleted; the run's menu hides delete while it is open.
 - A run's open questions show in its chat card and above its agents in the
-  panel, each with its choices, a note and a send button. Each question block
+  panel, each with its choices, a note and a send button. The question body
+  renders as markdown, so tables and emphasis written by the script show
+  formatted, and its single newlines stay line breaks. Each question block
   carries `data-waiting-page` with the id the question waits under in Needs
   you, so opening it from there scrolls to it. Sending holds the form until the
   server takes the answer; the run's next event removes the block.
