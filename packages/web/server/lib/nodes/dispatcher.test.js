@@ -762,6 +762,12 @@ describe('bodies', () => {
     expect(machine.seen[0].headers['x-openchamber-via-message']).toBeUndefined();
   });
 
+  it('translates the directory a permission mode change names', async () => {
+    const answer = await send(`/api/permission-auto-accept/sessions/ses_1?${directory}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'auto', directory: key('/Users/me/project') }) });
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(machine.seen[0].body.toString('utf8')).directory).toBe('/Users/me/project');
+  });
+
   it('translates the path of a file write and leaves its content as it is', async () => {
     const content = `const here = "${key('/Users/me/project')}";\n`;
     const answer = await send(`/api/fs/write?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: key('/Users/me/project/a.ts'), content }) });
