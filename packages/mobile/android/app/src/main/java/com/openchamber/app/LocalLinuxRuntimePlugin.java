@@ -56,6 +56,43 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         });
     }
 
+
+    /** Installs the fixed Ubuntu Base image after Root was granted and BusyBox was probed. */
+    @PluginMethod
+    public void installUbuntuRootfs(PluginCall call) {
+        String busyboxPath = call.getString("busyboxPath");
+        if (busyboxPath == null || busyboxPath.isEmpty()) {
+            call.reject("A verified BusyBox path is required");
+            return;
+        }
+        worker.execute(() -> {
+            UbuntuRootfsInstaller.Result install = UbuntuRootfsInstaller.install(
+                getActivity().getApplicationContext(),
+                busyboxPath
+            );
+            JSObject result = new JSObject();
+            result.put("status", installStatusName(install.status));
+            result.put("version", UbuntuRootfsInstaller.VERSION);
+            result.put("rootfsPath", install.rootfsPath);
+            result.put("downloadedBytes", install.downloadedBytes);
+            call.resolve(result);
+        });
+    }
+
+    private static String installStatusName(UbuntuRootfsInstaller.Status status) {
+        switch (status) {
+            case READY: return "installed";
+            case ALREADY_READY: return "already_ready";
+            case UNSUPPORTED_ABI: return "unsupported_abi";
+            case INSUFFICIENT_STORAGE: return "insufficient_storage";
+            case SU_UNAVAILABLE: return "su_unavailable";
+            case DOWNLOAD_FAILED: return "download_failed";
+            case CHECKSUM_FAILED: return "checksum_failed";
+            case TIMEOUT: return "timeout";
+            default: return "install_failed";
+        }
+    }
+
     private static String statusName(RootRuntimeProbe.Status status) {
         switch (status) {
             case READY: return "ready";
