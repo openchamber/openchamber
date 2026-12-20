@@ -49,7 +49,7 @@ public class LocalServerCommandBuilderTest {
     public void rejectsRootIdentityForAgentServerProcess() {
         LocalServerCommandBuilder.build(
             "/data/adb/busybox", "/rootfs", "/workspace",
-            "/data/user/0/app/no_backup/ui-password", 0, 0, 43821
+            "/data/user/0/app/no_backup/ui-password", 0, 0, Arrays.asList(1015, 1028), 43821
         );
     }
 
