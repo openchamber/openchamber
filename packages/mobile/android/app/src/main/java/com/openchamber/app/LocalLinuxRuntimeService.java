@@ -38,6 +38,7 @@ public final class LocalLinuxRuntimeService extends Service {
     private static final AtomicBoolean STARTING = new AtomicBoolean(false);
 
     private Thread processOutputReader;
+    private volatile Thread launcherThread;
     private volatile boolean stopping;
 
     @Override
@@ -63,6 +64,7 @@ public final class LocalLinuxRuntimeService extends Service {
         setState(this, "starting", null);
         Thread launcher = new Thread(this::launchAndMonitor, "openchamber-local-server");
         launcher.setDaemon(true);
+        launcherThread = launcher;
         launcher.start();
         return START_NOT_STICKY;
     }
@@ -187,6 +189,7 @@ public final class LocalLinuxRuntimeService extends Service {
             if (!stopping) fail("server_runtime_failed");
         } finally {
             if (stopping) setState(this, "stopped", null);
+            launcherThread = null;
             STARTING.set(false);
             if (stopping || !"running".equals(readState(this))) {
                 stopForeground(true);
@@ -222,6 +225,10 @@ public final class LocalLinuxRuntimeService extends Service {
         Process process = activeProcess;
         if (process != null && isRunning(process)) {
             process.destroy();
+        }
+        Thread launcher = launcherThread;
+        if (launcher != null && launcher != Thread.currentThread()) {
+            launcher.interrupt();
         }
         setState(this, "stopped", null);
         stopForeground(true);
@@ -334,6 +341,11 @@ public final class LocalLinuxRuntimeService extends Service {
         Process process = activeProcess;
         if (process != null && isRunning(process)) process.destroy();
         activeProcess = null;
+        Thread launcher = launcherThread;
+        if (launcher != null && launcher != Thread.currentThread()) launcher.interrupt();
+        launcherThread = null;
+        STARTING.set(false);
+        setState(this, "stopped", null);
         super.onDestroy();
     }
 
