@@ -135,7 +135,10 @@ final class RootRuntimeProbe {
         String uid = marker(output, "__OC_ROOT_UID__=");
         boolean rootGranted = "0".equals(uid);
         if (!rootGranted) {
-            if (uid == null && exitCode != 77) {\n                return result(Status.ERROR, false, null, emptySet(), emptyList(), false, exitCode);\n            }\n            return result(Status.ROOT_DENIED, false, null, emptySet(), emptyList(), false, exitCode);
+            if (uid == null && exitCode != 77) {
+                return result(Status.ERROR, false, null, emptySet(), emptyList(), false, exitCode);
+            }
+            return result(Status.ROOT_DENIED, false, null, emptySet(), emptyList(), false, exitCode);
         }
 
         String busyboxPath = marker(output, "__OC_BUSYBOX_PATH__=");
@@ -265,7 +268,16 @@ final class RootRuntimeProbe {
         return !isRunning(process);
     }
 
-    private static boolean isRunning(Process process) {\n        try {\n            process.exitValue();\n            return false;\n        } catch (IllegalThreadStateException stillRunning) {\n            return true;\n        }\n    }\n\n    private static void joinReader(Thread reader, long timeoutMs) throws InterruptedException {
+    private static boolean isRunning(Process process) {
+        try {
+            process.exitValue();
+            return false;
+        } catch (IllegalThreadStateException stillRunning) {
+            return true;
+        }
+    }
+
+    private static void joinReader(Thread reader, long timeoutMs) throws InterruptedException {
         reader.join(timeoutMs);
     }
 
