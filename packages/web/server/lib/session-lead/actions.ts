@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { parseGuestIconRef } from '@openchamber/sdk';
 import { BRIEF_MAX_LENGTH, briefFill, briefForDisplay, changeStrands, holdsStrandsSection, readBriefDocument, writeBriefDocument } from './brief-document.js';
-import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
+import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestForLead, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
 import type { AppliedDigest, LeadDigest } from './metadata.js';
 import type { createDirections } from './directions.js';
 import { createOneAtATime } from './one-at-a-time.js';
@@ -190,7 +190,7 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
         json_extract(body,'$.machineId') AS machineId,json_extract(body,'$.assignment.id') AS assignmentId,
         json_extract(body,'$.at') AS at FROM lead_facts WHERE owner=? AND json_extract(body,'$.source')='session'
         ORDER BY sequence DESC LIMIT 40`, [session.id]);
-      const result = { sessionId: session.id, empty: !open, digest: open ?? null };
+      const result = { sessionId: session.id, empty: !open, digest: open ? digestForLead(open) : null };
       return reports?.length ? { ...result, reports } : result;
     }
     if (await briefs.read(session.id) === null) {
@@ -318,9 +318,9 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
       return readTeam(session.id, readLead(session.metadata)?.digest);
     }
     if (action === 'lead.poolDetails') {
-      if (contextSessionId) throw createError('Only the user reads pool details by session', 403);
+      if (contextSessionId) throw createError('Only the user reads squad details by session', 403);
       const request = z.object({ sessionId: z.string().min(1), poolId: z.string().min(1), key: z.string().min(1).optional(), selectedKey: z.string().min(1).optional() }).safeParse(input);
-      if (!request.success) throw createError('Expected a lead and a pool', 400);
+      if (!request.success) throw createError('Expected a lead and a squad', 400);
       const session = await requireLead(request.data.sessionId);
       return readPool(session.id, request.data.poolId, request.data.key, request.data.selectedKey);
     }

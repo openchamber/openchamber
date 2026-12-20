@@ -411,9 +411,9 @@ constructor retains its existing `Object.assign` behavior.
 
 ## Invariants
 
-- `pool.*` uses the calling tool session only. The pool runtime resolves its
+- `squad.*` uses the calling tool session only. The squad runtime resolves its
   directory from OpenCode and checks ownership before reading or mutating a
-  team. See `../pools/DOCUMENTATION.md` for the durable execution contract.
+  squad. See `../pools/DOCUMENTATION.md` for the durable execution contract.
 
 - A directory whose OpenCode configuration runs untrusted code requires the
   user's approval in the app before the control service opens it. Agent-selected

@@ -39,12 +39,12 @@ entries (`../session-knowledge/`), the control service routes the actions
   a missing ancestor. Revisit that branch on a tree change. A full rebuild
   reconciles all paths. A ready, empty lead index skips activity recovery;
   adding the first lead must recover jobs and sessions already running.
-- Pool events carry one committed summary. Only a complete owner listing
-  can remove a missing pool. Reconcile reservations and remote members per
-  pool so one update cannot settle workers in its siblings.
+- Squad events carry one committed summary. Only a complete owner listing
+  can remove a missing squad. Reconcile reservations and remote members per
+  squad so one update cannot settle workers in its siblings.
 
 - `lead.poolDetails` is a user read, never an agent action. Validate the
-  lead before reading its pool. The overview carries only pool summaries
+  lead before reading its squad. The overview carries only squad summaries
   and revisions. See `../pools/DOCUMENTATION.md` for the two detail levels.
 
 - `journal.ts` owns the `lead_` tables in `<dataDir>/openchamber.sqlite`.
@@ -71,9 +71,9 @@ entries (`../session-knowledge/`), the control service routes the actions
 - `recordReport` receives the original report before Watch chooses delivery.
   Deduplication uses owner and original message ID on local and remote paths.
   Only quota events come back from Watch. Their cursor commits with each page.
-  A Pool revision contributes its goal and counts. Its questions stay with the
+  A Squad revision contributes its goal and counts. Its questions stay with the
   owner agent. A failed source marks the projection stale and keeps prior facts.
-  New reports and changes to the Pool snapshot emit `openchamber:lead-overview-changed`
+  New reports and changes to the Squad snapshot emit `openchamber:lead-overview-changed`
   with `properties.sessionId` after storage. Reading the panel never emits it.
 - Reading or paging `lead.overview` costs no model call. Only a visible panel
   requests `lead.refreshOverview`. New facts, direction changes, decisions and
@@ -90,13 +90,13 @@ entries (`../session-knowledge/`), the control service routes the actions
 `lead.team` (`team-status.ts`) answers only the calling lead, about itself. It
 is a projection over injected reads: `inventory` and `held` requests, the live
 roster, recorded reports and assignments, the dispatch entries and the open
-Pools. It writes nothing and calls no model.
+Squads. It writes nothing and calls no model.
 
 - A member is a direct child: a local, unarchived `operator-child` of the lead,
   or an open delegation. What runs below a member is summed into its `subtree`.
-  Pool and workflow workers are no members.
-- `totals` counts every session once, archived ones and Pool workers included,
-  and leaves the lead's own usage in `totals.lead`. A Pool's `tokens` and
+  Squad and workflow workers are no members.
+- `totals` counts every session once, archived ones and Squad workers included,
+  and leaves the lead's own usage in `totals.lead`. A Squad's `tokens` and
   `cost` are already in there: never add them.
 - The first matching state wins: `blocked` (a held request, or its wait needs
   an answer), `working`, `waiting`, then the latest report (`done`, `failed`,
@@ -117,7 +117,7 @@ Pools. It writes nothing and calls no model.
 - `lastProgressAt` is the last usage update this server saw. It is kept in
   memory, so after a restart it is the last report or idle time.
 - A remote member's `model` is null: the hub holds no record of that session.
-- Pools that are done or stopped are left out. `waiting` shows 20 tasks, and
+- Squads that are done or stopped are left out. `waiting` shows 20 tasks, and
   `waitingOmitted` counts the rest.
 
 Freshness: usage and live state are current. What a wait is bound to is
@@ -175,7 +175,7 @@ whether its own usage was contained in a measured window.
 Structure, ownership, assignment changes, index replacement, external database
 writes and reconnect invalidate historical inputs. Usage and idle changes use
 a dedicated index listener, never the session-list notification channel.
-Evidence pages deduplicate citations, assignments and Pool membership before
+Evidence pages deduplicate citations, assignments and Squad membership before
 applying the per-direction limit. An older client can still request every
 direction in one query batch. On restart SQLite supplies history and only
 new live observations supply activity.
@@ -200,7 +200,7 @@ Track IDs survive closure. Reusing one resumes that direction. Pass
 `directionId` with an owned create or a send with result delivery. The hub
 records the returned prompt message ID (`assignmentId`) against the caller,
 machine and worker. `lead.digest` accepts `assignmentIds` for previous work,
-`reportIds` for citations only and `poolIds` for complete pools. Reading it
+`reportIds` for citations only and `squadIds` for complete squads (stored as `poolIds`, see `../pools/DOCUMENTATION.md`). Reading it
 also lists recent report references. `sessionIds` are navigation only:
 sharing a session never imports its previous work. Decisions and questions
 use `directionId`.
@@ -252,7 +252,7 @@ with nonzero or unknown usage and no observed interval, not missing minutes.
 ### Strategic review
 
 - Team time is the union of active intervals from the lead, its descendants,
-  delegated workers and running Pool tasks. A pending permission or form
+  delegated workers and running Squad tasks. A pending permission or form
   suspends that participant. A disconnect checkpoints elapsed time and clears
   live membership. Reconnect reconciles active sessions with outstanding
   requests and the current index. Stored history cannot start a clock.
@@ -626,7 +626,7 @@ the design itself, go on without it, so a user with a small duty is not
 asked to choose models for work that uses none; models the user already
 named need no card. In live trials a lead that was only told to agree on
 models dispatched immediately, so the rule says no agent starts before the
-answer. Nothing here is enforced in code: a Pool checks its roles against a
+answer. Nothing here is enforced in code: a Squad checks its roles against a
 list the lead itself writes.
 
 ### Why authority comes first and constraints carry their scope
@@ -737,9 +737,9 @@ agents. For a duty with no end the rules name a scheduled task with a check
 command (`../scheduled-tasks/`): it costs no model call while the check
 finds nothing, which a wait that the lead re-arms each time would.
 
-### Why Pool is one of the lead's own means
+### Why Squad is one of the lead's own means
 
-Three texts said a Pool was only for an explicit request, so a lead with
+Three texts said a Squad was only for an explicit request, so a lead with
 many similar tasks over shared resources never weighed one and ran a dozen
 separate children instead. Choosing how to organize the work is the lead's
 technical call, like choosing between an owner and a subagent, so the rules

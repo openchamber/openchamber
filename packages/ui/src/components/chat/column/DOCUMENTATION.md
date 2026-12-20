@@ -5,7 +5,7 @@ by immutable message array. Only confirmed tail inserts and changes to unrelated
 roles carry that history forward. A replacement, prepend or rewind rebuilds it.
 Overview combines live signals in one read window. Brief listens to its own write
 event and reconnect. Compact directions keep navigation labels and machine IDs;
-only the selected direction loads its full records. Pool refresh includes the
+only the selected direction loads its full records. Squad refresh includes the
 selected task, while opening a task alone uses the single-key read.
 
 In direction details, `useAgentWaits` supplies the sidebar's activity indicator
@@ -19,9 +19,9 @@ The column binds one shown session to its transcript, composer, navigation, load
 
 ## Invariants
 
-- `LeadPool` uses the same summary in all directions and a linked direction.
+- `LeadPool` shows a squad. It uses the same summary in all directions and a linked direction.
   Only an expanded card requests its queue. Only an expanded task requests
-  its evidence. The pool revision from the live Overview drives both reads;
+  its evidence. The squad revision from the live Overview drives both reads;
   closing either disclosure cancels its request. Session links keep the
   machine ID of the worker that actually ran the task.
 
@@ -55,7 +55,7 @@ The column binds one shown session to its transcript, composer, navigation, load
   locale on Overview reads, refreshes and strategy updates. A locale change
   re-reads the panel so the server can mark a summary in the previous language
   outdated. Keep the last successful summary and its generation time first until a new one replaces it for the same lead. Pending updates, cooldowns and failures do not move it. Before the first summary, show the lead's active line or recent update. Accumulated results have no timestamps and belong in direction details. Keep completed rows folded and reports and news under Sources. `lead.refreshOverview` joins running work or starts when the server requests an update and the 15-minute cooldown has expired. The server owns that limit and the per-lead strategic review switch. Only decision history pages with `nextBefore`.
-- Overview, Brief, pool details, answers and appearance pass the lead's directory to `runtimeFetch`. It attaches a routing header for a lead on a paired machine or in an isolated space. Local leads and VS Code keep their existing request path.
+- Overview, Brief, squad details, answers and appearance pass the lead's directory to `runtimeFetch`. It attaches a routing header for a lead on a paired machine or in an isolated space. Local leads and VS Code keep their existing request path.
 - Choices stay local until the reply goes out as one synthetic input with `openchamberLeadAnswer` metadata, `{ answers: [{ id?, question, answer?, note? }], suggestions }`, where `question` is the card's title; messages from before notes hold `{ question, answer }` answers, and the oldest a single `{ question, answer }`. The reply wakes the lead and shows in the transcript as a notice. It goes out on the last choice (below) or on Send for whatever is staged, a typed note on an undecided card included; a typed note never sends by itself. The text tells the lead each answer by title, that accepted suggestions join its queue behind the work in progress, and that answered questions left the queue.
 - An answered question leaves the queue. Before the reply is sent, `sendLeadReply` asks the server to record the revisions it answers (`lead.answer` with `add`, keys `<id>@<at>`), and takes them back out (`remove`) when the send fails, so a failed reply leaves its cards in the queue; a failed record stops the send. `getLeadDigest` hides a question only when its own `<id>@<at>` is in `lead.answered`, on every client; a card the lead asks again gets a new `at` and shows. Each answer in the reply carries its card's `at`, so until the record reaches this client the revisions it sent and the loaded replies hide the same cards: by `<id>@<at>` for a reply with `at`, and by id or title only for older replies sent since the digest's `updatedAt`. Declined suggestions go into `lead.dismissed` as a merge patch of that key only, one write per session at a time (`patchLead`).
 - The draft (picks, notes, an open note field, what was sent) is kept per card revision (`<id>@<at>`) and per suggestion text (`leadDigestDraft.ts`). A digest write that leaves an item as it was, a news line for one, keeps what the user staged for it; an item that changes or leaves loses its part of the draft. While a reply is being sent the draft is not trimmed, because the recorded answers hide their cards before the send finishes and a failed send brings them back with their picks.
@@ -109,7 +109,7 @@ A cross-worktree worker can load its transcript through its parent's directory w
 
 ### How Overview keeps a direction selected
 
-`LeadScope` keeps the server's direction ID across width changes. The sidebar and inline list open the same detail. Only the server assigns descendants, pools, decisions and evidence. The footer reads the selected scope's live count; its disclosure shows the historical count. Missing measurements use a dash and partial measurements carry an asterisk. An unrelated machine's connection state never qualifies a value.
+`LeadScope` keeps the server's direction ID across width changes. The sidebar and inline list open the same detail. Only the server assigns descendants, squads, decisions and evidence. The footer reads the selected scope's live count; its disclosure shows the historical count. Missing measurements use a dash and partial measurements carry an asterisk. An unrelated machine's connection state never qualifies a value.
 
 `PanelViewHeader` shares the Workflows fit steps. Strategic review lives in the header popover. On Subagents the popover reads the setting without requesting a summary.
 

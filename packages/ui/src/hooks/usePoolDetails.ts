@@ -39,10 +39,10 @@ export function usePoolDetails<T extends PoolRequest & { key?: string }>(
         method: 'POST', signal, directory, headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'lead.poolDetails', input: { sessionId, poolId, key, selectedKey: selected.current } }),
       });
-      if (!response.ok) throw new Error(`Pool: ${response.status}`);
+      if (!response.ok) throw new Error(`Squad: ${response.status}`);
       const result = schema.parse(await response.json());
       if (result.sessionId !== sessionId || result.poolId !== poolId || result.key !== key || result.revision < revision) {
-        throw new Error('Unexpected pool response');
+        throw new Error('Unexpected squad response');
       }
       if (!signal.aborted) setData(result);
     };

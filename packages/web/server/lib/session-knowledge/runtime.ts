@@ -108,7 +108,7 @@ export const WAIT_GUIDANCE = 'Code Mode: JSON.parse openchamber results, check o
 
 export const DISPATCH_GUIDANCE = 'Small tasks: subagent tool. New chat for user interaction: session.create without ownWork. Delegate for your own result (even if user requested): nested ownership only from session.create with ownWork: true.'
   + ' Find existing sessions by title via session.list. For a result from session.send or session.fork, pass returnResult: true with the prompt.'
-  + ' Background subagents and ownWork results wake you. Keep immediate delivery unless noisy (watch.start childIds, minutes; watch.read for detail). Many similar tasks or a standing team sharing resources: weigh pool.create within the approved models, verify pool.result evidence.';
+  + ' Background subagents and ownWork results wake you. Keep immediate delivery unless noisy (watch.start childIds, minutes; watch.read for detail). Many similar tasks or a standing group sharing resources: weigh squad.create within the approved models, verify squad.result evidence.';
 
 export const WAKE_REPLY_GUIDANCE = 'After a background or session wake, say in your final reply what changed since your last one and repeat outstanding questions, decisions and user steps. Do not recap earlier findings.';
 

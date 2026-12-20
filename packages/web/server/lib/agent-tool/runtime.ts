@@ -55,8 +55,8 @@ import {
 import { keepResponseAlive } from './keep-alive.js';
 import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-tool.js';
 import { ACTIONS_PARAMETER_PROPERTIES, ACTIONS_TOOL_DESCRIPTION } from './actions-tool.js';
-import { ACTION_PARAMETER_NAMES, agentOnlyUsageError, LINK_PARAMETER, SECRET_RUN_FIELDS, unknownParameterError } from './action-parameters.js';
-import type { ParameterSchema } from './action-parameters.js';
+import { ACTION_PARAMETER_NAMES, agentOnlyUsageError, LINK_PARAMETER, SECRET_RUN_FIELDS, unknownParameterError, type ParameterSchema } from './action-parameters.js';
+import { POOL_CALL_NAMES_HELPER, POOL_CALL_NAMES_HOOK, readAgentCall } from './pool-call-names.js';
 import { createProjectActionsTool } from '../openchamber-control/project-actions.js';
 import type { ProjectActionsDependencies } from '../openchamber-control/project-actions.js';
 import { createCallbackAddress } from './callback-address.js';
@@ -684,7 +684,7 @@ const followUserPrompts = async (events) => {
     else if (event.data.delivery === "steer") endWaits(sessionID)
   }
 }
-` : ''}${includeKnowledge ? PLAN_SAVE_NOTE_HELPER : ''}
+` : ''}${includeKnowledge ? PLAN_SAVE_NOTE_HELPER : ''}${includeControl ? POOL_CALL_NAMES_HELPER : ''}
 export default {
   id: ${JSON.stringify(PLUGIN_ID)},
   setup: async (ctx) => {
@@ -702,13 +702,13 @@ ${entries.join('')}    })${includeRender || includeSecret ? `
       followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
         .catch((error) => console.warn("[openchamber-agent-tool] stopped following the user's prompts:", error?.message ?? error))
     }` : ''}${includeKnowledge ? `
-    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}
+    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? POOL_CALL_NAMES_HOOK + REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}
   },
 }
 `;
 };
 
-export const AGENT_TOOL_DYNAMIC_HELPERS = `${FETCH_WHEN_SERVER_ANSWERS}${PLAN_SAVE_NOTE_HELPER}const secretRunCommand = ${secretRunCommand.toString()}
+export const AGENT_TOOL_DYNAMIC_HELPERS = `${FETCH_WHEN_SERVER_ANSWERS}${PLAN_SAVE_NOTE_HELPER}${POOL_CALL_NAMES_HELPER}const secretRunCommand = ${secretRunCommand.toString()}
 const secretRunCommandLine = ${secretRunCommandLine.toString()}
 const pagesWaitingForChat = new Map()
 const isAgentPrompt = ${isAgentPrompt.toString()}
@@ -804,7 +804,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
   };
 
   const execute = async (payload: AgentToolPayload = {}, options: ControlOptions = {}) => {
-    const requested = asNonEmptyString(payload.input?.action);
+    const { given, requested } = readAgentCall(payload.input);
     const tool = asNonEmptyString(payload.tool);
     const resolution = resolveAgentToolAction(requested, tool);
     if (resolution.error !== undefined) {
@@ -815,7 +815,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     if (!names) {
       return createResult({ ok: false, action, error: { message: `Unsupported OpenChamber action: ${action}`, kind: 'usage' } });
     }
-    const input = { ...payload.input, action };
+    const input = { ...given, action };
     const allowed = action === 'wait.start' && asNonEmptyString(input.source) === 'pr' ? [...names, 'url'] : names;
     const usageError = agentOnlyUsageError(action, input)
       ?? leadFieldError(action, input)
@@ -836,7 +836,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
         .catch(() => undefined);
     }
     try {
-      const ownedAction = action === 'lead.publish' || action.startsWith('watch.') || action.startsWith('pool.') || OPENCHAMBER_SECRET_ACTIONS.includes(action) || OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action) || action === 'report.send';
+      const ownedAction = action === 'lead.publish' || action.startsWith('watch.') || action.startsWith('squad.') || OPENCHAMBER_SECRET_ACTIONS.includes(action) || OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action) || action === 'report.send';
       const contextSessionId = sessionBound || ownedAction || action.startsWith('memory.') ? sessionID : asNonEmptyString(payload.contextSessionId) ?? sessionID;
       const actionOptions = callContext(action, payload, contextSessionId, options);
       if (OPENCHAMBER_PROJECT_ACTIONS_ACTIONS.includes(action) && !projectActions) throw new Error('Project actions are not available on this server');

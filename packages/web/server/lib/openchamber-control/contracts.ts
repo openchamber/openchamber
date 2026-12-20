@@ -66,7 +66,8 @@ export interface SessionControlExecute {
 export interface ControlInput {
   poolId?: unknown;
   selectedKey?: unknown;
-  pool?: unknown;
+  squadId?: unknown;
+  squad?: unknown;
   name?: unknown;
   title?: unknown;
   model?: unknown;

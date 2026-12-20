@@ -15,7 +15,7 @@ Optimize outcomes, not activity. More parallelism is only relevant with an expli
 
 Use review_read to investigate evidence, reports, waits, decisions or earlier advice. Inspect early records as well as recent ones. You have at most five page reads. Use only the supplied facts. You cannot act on the team.
 
-Finish with review_submit in the user's language. Each recommendation needs a concrete optional change, why the cited evidence warrants it and an observable success check. Cite only supplied report or evidence IDs. For capacity include an exact objectiveQuote, a taskKey from a cited ready pool and a feasibilityQuote from a cited report. If the approach is sound or evidence insufficient, submit an empty list. No chat report or reply.`;
+Finish with review_submit in the user's language. Each recommendation needs a concrete optional change, why the cited evidence warrants it and an observable success check. Cite only supplied report or evidence IDs. For capacity include an exact objectiveQuote, a taskKey from a cited ready squad and a feasibilityQuote from a cited report. If the approach is sound or evidence insufficient, submit an empty list. No chat report or reply.`;
 export const reviewPermissions = [
   { action: '*', resource: '*', effect: 'deny' },
   { action: 'provider.use', resource: '*', effect: 'allow' },

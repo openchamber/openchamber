@@ -983,8 +983,8 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         }
         return result.body;
       }
-      if (action.startsWith('pool.')) {
-        if (!poolRuntime) throw new OpenChamberControlError('Pools are unavailable on this server', 503);
+      if (action.startsWith('squad.')) {
+        if (!poolRuntime) throw new OpenChamberControlError('Squads are unavailable on this server', 503);
         return poolRuntime.executeAction(action, input, asNonEmptyString(options.contextSessionId));
       }
       if (action.startsWith('workflow.')) {

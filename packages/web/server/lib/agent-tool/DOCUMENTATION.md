@@ -597,7 +597,7 @@ a card's progress to its row (`packages/web/opencode-server/DOCUMENTATION.md`).
 
 ## Security invariants
 
-- `pool.*` uses the calling `sessionID` even when a payload supplies another
+- `squad.*` uses the calling `sessionID` even when a payload supplies another
   context. Worker claims and outcomes belong to the server execution channel.
 
 - The callback accepts same-machine requests only and requires the current

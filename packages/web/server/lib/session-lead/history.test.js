@@ -331,10 +331,12 @@ describe('lead history', () => {
     const run = (goal, stale = false) => {
       store.transaction((save) => save(pool));
       const context = reviewContext(journal, owner, goal, { stale, pools: store.owned(owner),
-        evidence: [{ id: 'fact', source: 'session', text: 'Isolated runner available now' }] });
+        evidence: [{ id: 'fact', source: 'session', text: 'Isolated runner available now' },
+          { id: `pool:${pool.poolId}:1`, source: 'pool', text: '1/2 done' }] });
+      expect(context.prompt).not.toMatch(/pool/i);
       const experiment = { kind: 'capacity', action: 'Run verify', check: 'Compare validation latency', reason: 'Avoid delay',
         objectiveQuote: 'Verify in parallel', taskKey: 'verify', feasibilityQuote: 'Isolated runner available now',
-        evidenceIds: ['fact', `pool:${pool.poolId}:${pool.revision}`] };
+        evidenceIds: ['fact', `squad:${pool.poolId.replace('pool_', 'squad_')}:${pool.revision}`] };
       expect(context.accept({ recommendations: [] }).recommendations).toEqual([]);
       return context.accept({ recommendations: [experiment] }).recommendations;
     };

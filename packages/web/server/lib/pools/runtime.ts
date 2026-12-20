@@ -5,6 +5,7 @@ import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions } from '../
 import { agentTurnKey, createWorkflowAgentRouter, type MachineAgentPort } from '../workflows/machine-agents.js';
 import { createInput, knowledgeInput, type Attempt, type Item, type Pool, type Usage } from './contracts.js';
 import { claim, create, heldResources, mutate, projection, remember, settle } from './queue.js';
+import { shown, shownNote, storedId } from './names.js';
 import { poolStatus, type UsageOf } from './status.js';
 import { createPoolStore, type PoolPlan } from './store.js';
 
@@ -20,7 +21,7 @@ interface Options {
 }
 
 const USAGE_TIMEOUT_MS = 15_000;
-const reason = (cause: unknown) => cause instanceof Error ? cause.message : 'Pool operation failed';
+const reason = (cause: unknown) => cause instanceof Error ? cause.message : 'Squad operation failed';
 function elsewhere(pool: { pid?: number | undefined }) {
   if (!pool.pid || pool.pid === process.pid) return false;
   try {
@@ -63,7 +64,7 @@ export function createPoolRuntime(options: Options) {
     try {
       try {
         await options.postSynthetic(pool.owner, {
-          id: note.id, description: 'Pool', text: note.text, delivery: 'steer', resume: true,
+          id: note.id, description: 'Squad', text: shownNote(note.text), delivery: 'steer', resume: true,
           metadata: { source: 'openchamber-pool', poolId: pool.poolId, kind: note.kind },
         });
       } catch (error) {
@@ -133,7 +134,7 @@ export function createPoolRuntime(options: Options) {
         return agents.followUp({ ...request, admission, onPrompt, text: prompt });
       }
       const started = await agents.start({
-        ...common, directory, parentSessionId: owner, title: `Pool: ${item.key}`, agent: 'build',
+        ...common, directory, parentSessionId: owner, title: `Squad: ${item.key}`, agent: 'build',
         model: profile.model, target: profile.target, placement: attempt.placed, text: prompt, admission,
         onPlaced: async placed => checkpoint({ placed }),
         onSession: sessionId => checkpoint({ sessionId }), onPrompt,
@@ -211,7 +212,7 @@ export function createPoolRuntime(options: Options) {
   function wake() {
     if (closed || !store.exists()) return;
     void options.enabled().then(schedule).catch(error => {
-      console.warn('[pool] Could not schedule:', reason(error));
+      console.warn('[squad] Could not schedule:', reason(error));
       later();
     });
   }
@@ -225,9 +226,9 @@ export function createPoolRuntime(options: Options) {
           : !t.attempt.placed));
       const owner = !remote && pool?.owner === session;
       const open = pool?.state === 'running' || pool?.state === 'paused';
-      if (!pool || (!owner && (!task || !open))) throw new OpenChamberControlError('Pool knowledge requires the owner or a current claim', 403);
+      if (!pool || (!owner && (!task || !open))) throw new OpenChamberControlError('Squad knowledge requires the owner or a current claim', 403);
       if (input.knowledge.length) {
-        if (!open) throw new Error('This pool is closing or finished');
+        if (!open) throw new Error('This squad is closing or finished');
         remember(pool, input.knowledge, task);
         save(pool);
       }
@@ -235,33 +236,37 @@ export function createPoolRuntime(options: Options) {
     });
   }
 
-  async function executeAction(action: string, input: { pool?: unknown; poolId?: unknown }, owner?: string | null) {
-    if (!owner || !await options.enabled()) throw new OpenChamberControlError('Pool needs an enabled control tool and a calling session', 403);
-    if (action === 'pool.list') return list(owner);
-    if (action === 'pool.knowledge') return knowledge(owner, z.string().min(1).parse(input.poolId), knowledgeInput.parse(input.pool ?? {}));
+  async function executeAction(action: string, input: { squad?: unknown; squadId?: unknown }, owner?: string | null) {
+    if (!owner || !await options.enabled()) throw new OpenChamberControlError('A squad needs an enabled control tool and a calling session', 403);
+    if (action === 'squad.list') return list(owner).map(shown);
+    const id = () => storedId(z.string().min(1).parse(input.squadId));
+    if (action === 'squad.knowledge') return knowledge(owner, id(), knowledgeInput.parse(input.squad ?? {}));
     const directory = await options.ownerDirectory(owner);
+    const owned = () => {
+      const pool = store.get(id());
+      if (!pool || pool.owner !== owner) throw new OpenChamberControlError('Squad not found for this owner', 404);
+      return pool;
+    };
+    if (action === 'squad.status' || action === 'squad.result') return store.transaction(() => {
+      const pool = owned();
+      return { ...status(pool, store.plans()),
+        roles: pool.roles, approvedModels: pool.approvedModels, knowledge: store.latest(pool.poolId) };
+    });
     const result = store.transaction(save => {
-      if (action === 'pool.create') {
-        const pool = create(owner, directory, createInput.parse(input.pool));
+      if (action === 'squad.create') {
+        const pool = create(owner, directory, createInput.parse(input.squad));
         save(pool);
         return projection(pool);
       }
-      const pool = store.get(z.string().min(1).parse(input.poolId));
-      if (!pool || pool.owner !== owner) throw new OpenChamberControlError('Pool not found for this owner', 404);
-      if (action === 'pool.status' || action === 'pool.result') {
-        return { ...status(pool, store.plans()),
-          roles: pool.roles, approvedModels: pool.approvedModels, knowledge: store.latest(pool.poolId) };
-      }
-      if (elsewhere(pool)) throw new Error('Another running server owns this pool');
-      mutate(pool, action, z.json().optional().parse(input.pool));
+      const pool = owned();
+      if (elsewhere(pool)) throw new Error('Another running server owns this squad');
+      mutate(pool, action, z.json().optional().parse(input.squad));
       save(pool);
       return projection(pool);
     });
-    if (!['pool.status', 'pool.result'].includes(action)) {
-      options.changed(owner, result);
-      wake();
-    }
-    return result;
+    options.changed(owner, result);
+    wake();
+    return shown(result);
   }
 
   async function receiveAgentTurn(turn: DeliveredTurn) {

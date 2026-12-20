@@ -245,8 +245,8 @@ export const createWorkflowAgentSessions = ({
       noted.add(job.id);
       await postSynthetic(job.sessionID, {
         id: createMessageId(Date.now()),
-        text: `This pool task ended, and that stopped your background work ${job.command ? `\`${job.command}\` ` : ''}(ID: ${job.id}). Do not start it again.`,
-        description: 'Background work stopped with the pool task',
+        text: `This squad task ended, and that stopped your background work ${job.command ? `\`${job.command}\` ` : ''}(ID: ${job.id}). Do not start it again.`,
+        description: 'Background work stopped with the squad task',
         metadata: { source: 'openchamber-pool' },
         delivery: 'steer',
         resume: false,
@@ -258,7 +258,7 @@ export const createWorkflowAgentSessions = ({
         return client.shell.remove({ id: job.id });
       });
     } catch (error) {
-      console.warn(`[workflows] could not stop background job ${job.id} of ${job.sessionID}, so its pool claim stays held:`, hasErrorMessage(error) ? error.message ?? error : error);
+      console.warn(`[workflows] could not stop background job ${job.id} of ${job.sessionID}, so its squad claim stays held:`, hasErrorMessage(error) ? error.message ?? error : error);
     }
   };
 
@@ -275,7 +275,7 @@ export const createWorkflowAgentSessions = ({
     Promise.all(Object.keys(statuses).map(async (id) => {
       if (id === sessionId || !await descendsFrom(client, id, sessionId)) return;
       await client.session.interrupt({ sessionID: id }).catch((error) => {
-        console.warn(`[workflows] could not interrupt ${id}, so the pool claim of ${sessionId} stays held:`, hasErrorMessage(error) ? error.message ?? error : error);
+        console.warn(`[workflows] could not interrupt ${id}, so the squad claim of ${sessionId} stays held:`, hasErrorMessage(error) ? error.message ?? error : error);
       });
     }));
 

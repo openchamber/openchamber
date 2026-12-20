@@ -228,7 +228,7 @@ A child on another machine is read from the lead's team
 its newest report is older than the lead's newest prompt to it, otherwise by
 that report. Its open turn counts as working, because the hub hears a report
 only when the turn ends. A failed read of any part answers null and releases
-nothing; the batch then goes out at its own time. Pools, workflows and native
+nothing; the batch then goes out at its own time. Squads, workflows and native
 subagents are not part of this check. Watch asks `readTeam` again when it
 sends the batch, and `describeTeam` words the first line from that answer.
 

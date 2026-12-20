@@ -135,7 +135,7 @@ it('rejects a delayed reply from the previous attempt on the same machine', asyn
     const task = claim(pool, new Map());
     const old = task.attempt.fence;
     settle(pool, task, '', 'Choose a target');
-    mutate(pool, 'pool.answer', { key: task.key, answer: 'Use the same machine' });
+    mutate(pool, 'squad.answer', { key: task.key, answer: 'Use the same machine' });
     const { attempt } = claim(pool, new Map());
     attempt.placed = { nodeId: 'a1b2c3d4e5f6', name: 'worker', directory: '/nodes/a1b2c3d4e5f6/project' };
     attempt.sessionId = 'ses_worker';
@@ -169,7 +169,7 @@ it('keeps a committed reservation and model across reload and rolls back a rejec
       const draft = second.get(pool.poolId);
       remember(draft, ['Uncommitted']);
       save(draft);
-      mutate(draft, 'pool.enqueue', { tasks: [{ key: 'bad', brief: 'Cycle', dependsOn: ['bad'] }] });
+      mutate(draft, 'squad.enqueue', { tasks: [{ key: 'bad', brief: 'Cycle', dependsOn: ['bad'] }] });
     })).toThrow(/Circular/);
     first.close();
     const restored = second.get(pool.poolId);
@@ -179,7 +179,7 @@ it('keeps a committed reservation and model across reload and rolls back a rejec
     expect(restored.tasks[0].attempt.fence).toBe(attempt.fence);
     expect(claim(restored, new Map([["checkout", { poolId: pool.poolId, key: "a" }]]))).toBeUndefined();
     expect(projection(restored).running).toBe(1);
-    expect(() => mutate(restored, 'pool.configure', { roles: [{ name: 'execute', model: 'other/model' }] })).toThrow(/not approved/);
+    expect(() => mutate(restored, 'squad.configure', { roles: [{ name: 'execute', model: 'other/model' }] })).toThrow(/not approved/);
   } finally {
     first.close();
     second.close();
@@ -207,7 +207,7 @@ it('keeps the first claim, the latest queueing and the spend of every attempt ac
     settle(pool, a, '', 'Which version?', usage(0.5, 10));
     expect(a).toMatchObject({ state: 'blocked', finishedAt: 4000, spent: { tokens: 14, cost: 0.5, missing: false } });
     vi.setSystemTime(5000);
-    mutate(pool, 'pool.answer', { key: 'a', answer: 'Version 3' });
+    mutate(pool, 'squad.answer', { key: 'a', answer: 'Version 3' });
     expect(a).toMatchObject({ queuedAt: 5000, startedAt: 2000 });
     expect(a.finishedAt).toBeUndefined();
     claim(pool, new Map()).attempt.sessionId = 'ses_2';
@@ -219,7 +219,7 @@ it('keeps the first claim, the latest queueing and the spend of every attempt ac
     settle(pool, b, reported, undefined, null);
     expect(b).toMatchObject({ state: 'done', spent: { tokens: 0, cost: 0, missing: true } });
     vi.setSystemTime(7000);
-    mutate(pool, 'pool.stop');
+    mutate(pool, 'squad.stop');
     expect(a).toMatchObject({ state: 'cancelled', finishedAt: 7000 });
     expect(b.finishedAt).toBe(6000);
   } finally {
@@ -264,9 +264,9 @@ const runLocalPool = async (check) => {
     postSynthetic: async () => {}, ownerDirectory: async () => dir,
   });
   try {
-    const { poolId } = await runtime.executeAction('pool.create', { pool: { ...goal, tasks: [{ key: 'a', brief: 'Test', resources: ['checkout'] }] } }, 'ses_owner');
+    const { squadId } = await runtime.executeAction('squad.create', { squad: { ...goal, tasks: [{ key: 'a', brief: 'Test', resources: ['checkout'] }] } }, 'ses_owner');
     await vi.waitFor(() => expect(opencode.state.prompts).toBe(1));
-    await check({ opencode, open: (owner) => runtime.openStatuses(owner), act: (action) => runtime.executeAction(action, { poolId }, 'ses_owner') });
+    await check({ opencode, open: (owner) => runtime.openStatuses(owner), act: (action) => runtime.executeAction(action, { squadId }, 'ses_owner') });
   } finally {
     runtime.shutdown();
     local.stop();
@@ -278,22 +278,22 @@ it.each([[false, { tokens: 120, cost: 0.5, missing: false }], [true, { tokens: 0
   'settles a local worker with its spend, usage read failed=%s', (usageFails, spent) => runLocalPool(async ({ opencode, act }) => {
     opencode.state.usageFails = usageFails;
     opencode.endTurn(POOL_REPORT);
-    await vi.waitFor(async () => expect((await act('pool.status')).tasks[0]).toMatchObject({ state: 'done', spent }));
+    await vi.waitFor(async () => expect((await act('squad.status')).tasks[0]).toMatchObject({ state: 'done', spent }));
   }));
 
 it('holds the claim and its resources while the worker waits for its command, until the pool stops', () => runLocalPool(async ({ opencode, open, act }) => {
   opencode.state.jobs = [opencode.job()];
   opencode.endTurn('Waiting for the tests');
   await opencode.turnHeld();
-  expect(await act('pool.status')).toMatchObject({ running: 1, free: 1, tasks: [{ state: 'running', resources: ['checkout'] }] });
+  expect(await act('squad.status')).toMatchObject({ running: 1, free: 1, tasks: [{ state: 'running', resources: ['checkout'] }] });
   expect(open('ses_owner')).toMatchObject([{ running: 1, free: 1 }]);
   expect(open('ses_other')).toEqual([]);
   Object.assign(opencode.state, { cancelFails: true, removeFails: true });
-  await act('pool.stop');
+  await act('squad.stop');
   await vi.waitFor(() => expect(opencode.state.removed.length).toBeGreaterThan(1));
-  expect(await act('pool.status')).toMatchObject({ state: 'stopping', running: 1 });
+  expect(await act('squad.status')).toMatchObject({ state: 'stopping', running: 1 });
   opencode.state.cancelFails = false;
-  await vi.waitFor(async () => expect(await act('pool.status')).toMatchObject({ state: 'stopped', tasks: [{ state: 'cancelled' }] }));
+  await vi.waitFor(async () => expect(await act('squad.status')).toMatchObject({ state: 'stopped', tasks: [{ state: 'cancelled' }] }));
   expect(open('ses_owner')).toEqual([]);
   expect(opencode.state.interrupts).toBeGreaterThan(0);
 }));

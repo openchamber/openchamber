@@ -1,6 +1,6 @@
 # Machines (hub side)
 
-Pool knowledge requests in the workflow agent outbox are handled before
+Squad knowledge requests in the workflow agent outbox are handled before
 turn completion. The hub checks the machine and active claim before serving
 facts. `workflow-agent.pool-reply` requires agent access like a new prompt.
 

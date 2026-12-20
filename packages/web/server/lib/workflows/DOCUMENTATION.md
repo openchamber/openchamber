@@ -187,9 +187,9 @@ session proposed. `workflow.save` writes a script to
 
 ## Agents on other machines
 
-Pool uses the same agent sessions and machine admission protocol. Its
-`pool_` run ids route results to the pool runtime, never to script replay.
-Local pool workers inherit permissions from the owner but keep the pool's
+Squad uses the same agent sessions and machine admission protocol. Its
+`pool_` run ids route results to the squad runtime, never to script replay.
+Local squad workers inherit permissions from the owner but keep the squad's
 original checkout if the owner moves. Both local and machine workers carry
 `metadata.openchamber.poolId` so model failover respects the approved model.
 
@@ -721,7 +721,7 @@ delivery-id header of a `generic` sender.
   with the pruned run's parent session so its live list updates.
 - An agent waits for its session's idle event and falls back to a poll when an
   event is missed, such as across a reconnect of the event hub. An unknown
-  status is never taken as the turn being over. A pool worker's turn without a
+  status is never taken as the turn being over. A squad worker's turn without a
   report also waits for its running background jobs (`../pools/DOCUMENTATION.md`).
   A wait without a run id, such as a machine's attach, reads `poolId` from the
   session's metadata.
