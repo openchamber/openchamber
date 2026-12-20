@@ -257,6 +257,7 @@ final class UbuntuRuntimeProvisioner {
             "/bin/sh -c " + shellQuote("cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund --no-progress @openchamber/web@" + OPENCHAMBER_VERSION)
         );
 
+        String mobileServerScript = shellQuote(LocalServerCommandBuilder.serverEntryScript());
         String guestVerify = ShellStrings.joinLines(
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/server/index.js ]",
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/bin/cli.js ]",
@@ -264,6 +265,10 @@ final class UbuntuRuntimeProvisioner {
             "[ -x /usr/local/bin/node ]",
             "[ -x /usr/local/bin/bun ]",
             "node -e 'import(\"@openchamber/web/server/index.js\").then(m => { if (typeof m.startWebUiServer !== \"function\") process.exit(1) })' || { echo OPENCHAMBER_SERVER_VERIFY_FAILED >&2; exit 95; }",
+            "printf '%s' " + mobileServerScript + " > /opt/openchamber/mobile-server.mjs",
+            "chown " + appUid + ":" + appGid + " /opt/openchamber/mobile-server.mjs",
+            "chmod 0644 /opt/openchamber/mobile-server.mjs",
+            "[ -s /opt/openchamber/mobile-server.mjs ] || { echo OPENCHAMBER_SERVER_ENTRY_MISSING >&2; exit 95; }",
             "printf '%s\\n' 'node=" + NODE_VERSION + "' 'bun=" + BUN_VERSION + "' 'openchamber=" + OPENCHAMBER_VERSION + "' > /opt/openchamber/" + READY_MARKER,
             "chmod 0644 /opt/openchamber/" + READY_MARKER
         );
