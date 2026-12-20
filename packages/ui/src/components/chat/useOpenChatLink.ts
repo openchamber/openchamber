@@ -3,6 +3,7 @@ import React from 'react';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { useShowTrackerItem } from '@/components/sourceBoard/openTrackerItem';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { listNestedRepositories, openGuestCommit, readCurrentBranch } from '@/lib/guests/open-commit';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
@@ -21,8 +22,9 @@ export function useOpenChatLink(directory: string) {
   const openElsewhere = React.useCallback((url: string) => {
     const { openTrackerLinksOnBoard, openLinksInBrowserPanel, openContextPreview } = useUIStore.getState();
     if (inWorkspace && openTrackerLinksOnBoard && showTrackerItem(url, directory)) return;
-    if (inWorkspace && openLinksInBrowserPanel && !mobile && isDesktopShell() && directory) {
-      openContextPreview(directory, url);
+    const panelDirectory = directory || resolveEffectiveDirectory() || '';
+    if (inWorkspace && openLinksInBrowserPanel && !mobile && isDesktopShell() && panelDirectory) {
+      openContextPreview(panelDirectory, url);
       return;
     }
     void openExternalUrl(url);

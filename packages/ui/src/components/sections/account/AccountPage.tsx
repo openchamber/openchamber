@@ -70,7 +70,7 @@ const AccountRow: React.FC<{ account: AccountSummary; busy: boolean; showOwner: 
           {t('settings.account.actions.manage')}
           <Icon name="external-link" className="size-3.5" />
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => void openExternalUrl(accountDevicesUrl(account.siteUrl))}>
+        <Button size="sm" variant="ghost" onClick={() => void openExternalUrl(accountDevicesUrl(account.siteUrl), { system: true })}>
           {t('settings.account.machines.manageDevices')}
           <Icon name="external-link" className="size-3.5" />
         </Button>
@@ -114,7 +114,7 @@ export const AccountPage: React.FC = () => {
       toast.error(accountFailureMessage(t, result.reason));
       return;
     }
-    void openExternalUrl(result.value.verificationUriComplete ?? result.value.verificationUri);
+    void openExternalUrl(result.value.verificationUriComplete ?? result.value.verificationUri, { system: true });
   };
 
   const cancelSignIn = async () => {
@@ -202,7 +202,7 @@ export const AccountPage: React.FC = () => {
               code={waiting.userCode}
               description={t('settings.account.flow.description', { host: new URL(waiting.verificationUri).host })}
               openLabel={t('settings.account.actions.openBrowser')}
-              onOpen={() => void openExternalUrl(waiting.verificationUriComplete ?? waiting.verificationUri)}
+              onOpen={() => void openExternalUrl(waiting.verificationUriComplete ?? waiting.verificationUri, { system: true })}
               onCancel={() => void cancelSignIn()}
               disabled={busy === 'cancel'}
             />

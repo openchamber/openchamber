@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 import type { SkillsCatalogItem, SkillsCatalogSource } from '@/lib/api/types';
 import { readCatalogSettings, writeCatalogSettings } from './catalogSettings';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
+import { openExternalUrl } from '@/lib/url';
 
 import { AddCatalogDialog } from './AddCatalogDialog';
 import { InstallSkillDialog } from './InstallSkillDialog';
@@ -668,7 +669,7 @@ const CatalogContent: React.FC<SkillsCatalogPageProps> = ({ mode, onModeChange, 
                               variant="ghost"
                               size="xs"
                               className="!font-normal h-6 w-6 px-0"
-                              onClick={() => window.open(skillUrl, '_blank', 'noreferrer')}
+                              onClick={() => void openExternalUrl(skillUrl)}
                               title={t('settings.skills.catalog.page.skill.viewOnGithub')}
                             >
                               <Icon name="external-link" className="h-3.5 w-3.5" />

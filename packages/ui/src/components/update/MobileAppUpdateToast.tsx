@@ -43,7 +43,7 @@ export const MobileAppUpdateToast: React.FC = () => {
       action: {
         label: t('mobileUpdate.toast.actions.download'),
         onClick: () => {
-          void openExternalUrl(downloadUrl);
+          void openExternalUrl(downloadUrl, { system: true });
         },
       },
       // external: https://github.com/emilkowalski/sonner/blob/main/src/index.tsx Sonner calls onDismiss for programmatic dismissal as well as closing or swiping.

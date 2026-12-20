@@ -25,7 +25,7 @@ export const GitHubComAccountSection: React.FC = () => {
   const setStatus = useSourceControlAuthStore((state) => state.setStatus);
 
   const openExternal = React.useCallback(async (url: string) => {
-    await openExternalUrl(url);
+    await openExternalUrl(url, { system: true });
   }, []);
 
   const [isBusy, setIsBusy] = React.useState(false);
