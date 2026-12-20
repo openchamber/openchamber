@@ -14,6 +14,7 @@ final class LocalServerCommandBuilder {
         String rootfsPath,
         String workspacePath,
         String passwordFilePath,
+        String processGroupFilePath,
         int appUid,
         int appGid,
         java.util.List<Integer> supplementaryGroups,
@@ -23,6 +24,7 @@ final class LocalServerCommandBuilder {
         requirePath("rootfsPath", rootfsPath);
         requirePath("workspacePath", workspacePath);
         requirePath("passwordFilePath", passwordFilePath);
+        requirePath("processGroupFilePath", processGroupFilePath);
         if (appUid < 10_000 || appGid < 10_000) {
             throw new IllegalArgumentException("The local server must run as an unprivileged Android app UID/GID");
         }
@@ -34,6 +36,7 @@ final class LocalServerCommandBuilder {
         String rootfs = LinuxChrootCommandBuilder.shellQuote(rootfsPath);
         String workspace = LinuxChrootCommandBuilder.shellQuote(workspacePath);
         String passwordFile = LinuxChrootCommandBuilder.shellQuote(passwordFilePath);
+        String processGroupFile = LinuxChrootCommandBuilder.shellQuote(processGroupFilePath);
         String groupArguments = AndroidAppIdentity.setprivGroupArguments(supplementaryGroups);
 
         String inner = ShellStrings.joinLines(
@@ -66,7 +69,16 @@ final class LocalServerCommandBuilder {
             "\"$BB\" mount -o bind \"$WORKSPACE\" \"$ROOTFS/workspace\" || { echo OPENCHAMBER_MOUNT_WORKSPACE_FAILED >&2; exit 88; }",
             "exec \"$BB\" chroot \"$ROOTFS\" /usr/bin/setpriv --reuid \"$APP_UID\" --regid \"$APP_GID\" " + groupArguments + " --no-new-privs /usr/bin/env -i HOME=/home/openchamber USER=openchamber LOGNAME=openchamber SHELL=/bin/bash TERM=xterm-256color LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin OPENCHAMBER_HOST=127.0.0.1 OPENCHAMBER_RELAY_HOST=off OPENCHAMBER_PORT=\"$PORT\" OPENCHAMBER_UI_PASSWORD=\"$PASSWORD\" OPENCHAMBER_DATA_DIR=/home/openchamber/.openchamber /opt/node/bin/node /opt/openchamber/mobile-server.mjs"
         );
-        return busybox + " unshare -m --propagation private " + busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(inner);
+        String launcher = ShellStrings.joinLines(
+            "set -eu",
+            "BB=" + busybox,
+            "PID_FILE=" + processGroupFile,
+            "\"$BB\" rm -f \"$PID_FILE\"",
+            "printf '%s\\n' \"$\" > \"$PID_FILE\"",
+            "\"$BB\" chmod 0644 \"$PID_FILE\"",
+            "exec \"$BB\" unshare -m --propagation private \"$BB\" ash -c " + LinuxChrootCommandBuilder.shellQuote(inner)
+        );
+        return busybox + " setsid " + busybox + " ash -c " + LinuxChrootCommandBuilder.shellQuote(launcher);
     }
 
     static String serverEntryScript() {
