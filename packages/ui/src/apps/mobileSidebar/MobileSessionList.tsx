@@ -26,6 +26,7 @@ import { MobileShowControl } from './mobileRowParts';
 import { findCurrentRowIndex } from './mobileCurrentRow';
 import { MobileSidebarFocusChip } from './MobileSidebarFocusChip';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { ContextMenuGroup } from '@/components/ui/context-menu';
 import { RemoteSessionRow } from '@/components/session/sidebar/sessions/RemoteSessionRow';
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchShowMore, SidebarSearchMore } from '@/components/session/sidebar/SidebarConversationRow';
 
@@ -143,15 +144,17 @@ export const MobileSessionList: React.FC<SessionProjectListProps> = ({ model, vi
     <>
       <MobileSidebarFocusChip />
       <ScrollableOverlay ref={setScrollElement} outerClassName="min-h-0 flex-1" className="px-3 pb-4 [overflow-anchor:none]" useScrollShadow disableHorizontal>
-        <SessionSidebarRows
-          model={model.rowModel}
-          scrollElement={scrollElement}
-          pinnedRowIndexes={pinnedRowIndexes}
-          renderRow={renderRow}
-          onFirstVisibleIndexChange={NO_FIRST_VISIBLE}
-          guideSlotStartPx={geometry.base}
-          scrollRequest={scrollRequest}
-        />
+        <ContextMenuGroup>
+          <SessionSidebarRows
+            model={model.rowModel}
+            scrollElement={scrollElement}
+            pinnedRowIndexes={pinnedRowIndexes}
+            renderRow={renderRow}
+            onFirstVisibleIndexChange={NO_FIRST_VISIBLE}
+            guideSlotStartPx={geometry.base}
+            scrollRequest={scrollRequest}
+          />
+        </ContextMenuGroup>
       </ScrollableOverlay>
     </>
   );
