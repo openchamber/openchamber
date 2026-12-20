@@ -52,6 +52,7 @@ const createDependencies = () => {
   return {
     calls,
     deps: {
+      inspectServer: async () => { calls.push('inspectServer'); return null; },
       beginSetup: async () => { calls.push('beginSetup'); return true; },
       stopSetup: async () => { calls.push('stopSetup'); return true; },
       inspectRoot: async () => { calls.push('inspectRoot'); return { suAvailable: true, status: 'not_requested' as const }; },
@@ -77,6 +78,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
       password: 'OC-test-local-password',
     });
     expect(calls).toEqual([
+      'inspectServer',
       'beginSetup',
       'inspectRoot',
       'requestRoot',
@@ -102,6 +104,23 @@ describe('prepareAndStartLocalUbuntuServer', () => {
       'installing_runtime',
       'starting_server',
     ]);
+  });
+
+  test('reuses an already running local server without probing or reinstalling RootFS', async () => {
+    const { calls, deps } = createDependencies();
+    deps.inspectServer = async () => {
+      calls.push('inspectServer');
+      return {
+        status: 'running' as const,
+        error: null,
+        url: 'http://127.0.0.1:43821',
+        port: 43821,
+      };
+    };
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('running');
+    expect(calls).toEqual(['inspectServer', 'startServer']);
   });
 
   test('starts the foreground setup service before any Root probe', async () => {
@@ -130,7 +149,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('failed');
     expect(result.error).toBe('su_unavailable');
-    expect(calls).toEqual(['beginSetup', 'inspectRoot', 'stopSetup']);
+    expect(calls).toEqual(['inspectServer', 'beginSetup', 'inspectRoot', 'stopSetup']);
   });
 
   test('does not install Ubuntu when Root capability checks fail', async () => {
@@ -143,7 +162,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('failed');
     expect(result.error).toBe('mount_unavailable');
-    expect(calls).toEqual(['beginSetup', 'inspectRoot', 'requestRoot', 'stopSetup']);
+    expect(calls).toEqual(['inspectServer', 'beginSetup', 'inspectRoot', 'requestRoot', 'stopSetup']);
   });
 
   test('opens Android storage settings and pauses initialization until permission is granted', async () => {
@@ -160,7 +179,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('phone_storage_permission_required');
     expect(result.error).toBe('grant_phone_storage_and_tap_again');
-    expect(calls).toEqual(['beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'requestStorage', 'stopSetup']);
+    expect(calls).toEqual(['inspectServer', 'beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'requestStorage', 'stopSetup']);
   });
 
   test('does not provision or start when the phone storage grant is still missing', async () => {
@@ -173,7 +192,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('phone_storage_permission_required');
     expect(result.error).toBe('scoped_storage_limited');
-    expect(calls).toEqual(['beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'stopSetup']);
+    expect(calls).toEqual(['inspectServer', 'beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'stopSetup']);
   });
 
   test('stops before provisioning when the Chroot storage mount check fails', async () => {
@@ -187,7 +206,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     expect(result.status).toBe('failed');
     expect(result.error).toBe('ubuntu_chroot:storage_mount_failed');
     expect(calls).toEqual([
-      'beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'installRootfs', 'verifyChroot', 'stopSetup',
+      'inspectServer', 'beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'installRootfs', 'verifyChroot', 'stopSetup',
     ]);
   });
 
