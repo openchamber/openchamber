@@ -197,7 +197,7 @@ public final class LocalLinuxRuntimeService extends Service {
         } catch (RuntimeException failure) {
             if (!stopping) fail("server_runtime_failed");
         } finally {
-            if (stopping) setState(this, "stopped", null);
+            if (stopping && !"failed".equals(readState(this))) setState(this, "stopped", null);
             launcherThread = null;
             STARTING.set(false);
             if (stopping || !"running".equals(readState(this))) {
