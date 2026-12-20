@@ -65,6 +65,8 @@ public class LocalServerCommandBuilderTest {
     public void startsOnlyOnLoopbackAndUsesTheSharedServerEntry() {
         assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("host: '127.0.0.1'"));
         assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("uiPassword: password"));
+        assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("delete process.env.OPENCHAMBER_UI_PASSWORD"));
+        assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("await import('@openchamber/web/server/index.js')"));
         assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("startWebUiServer"));
         assertTrue(LocalServerCommandBuilder.serverEntryScript().contains("handle.stop({ exitProcess: false })"));
         assertFalse(LocalServerCommandBuilder.serverEntryScript().contains("0.0.0.0"));
