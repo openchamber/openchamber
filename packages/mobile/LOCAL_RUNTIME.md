@@ -26,7 +26,7 @@ The phone's shared internal storage is a first-class mount, not an optional conv
 | --- | --- | --- |
 | `/storage/emulated/0` | `/storage/emulated/0` | Main phone shared storage |
 | `/storage/emulated/0` | `/sdcard` | Conventional Android/Linux compatibility path |
-| OpenChamber's dedicated workspace directory | `/workspace` | Current project/workspace, kept separate from the whole phone storage |
+| App-owned `filesDir/openchamber-workspace` | `/workspace` | Current project/workspace, kept separate from the whole phone storage |
 
 The Root Chroot launcher must fail with a distinct diagnostic if shared storage is not present or its bind mount fails. It must not silently start a session where the user expects phone files to be visible but they are not.
 
@@ -37,7 +37,7 @@ The initial mount does not expose Android's entire `/data`, credential stores, o
 The Root launcher is responsible for:
 
 1. Requesting Root only after an explicit user action and reporting unavailable, denied, timed-out, and granted states separately.
-2. Locating a usable BusyBox and checking that it actually supports the required `unshare`, `mount`, and `chroot` applets. A visible `su` binary alone is not sufficient.
+2. Locating a usable BusyBox and checking the exact applets used by the scripts: `unshare`, `mount`, `umount`, `chroot`, `mkdir`, `rm`, `mv`, `chmod`, `tar`, `gzip`, `sha256sum`, and `ash`. A visible `su` binary alone is not sufficient.
 3. Verifying the installed rootfs marker and preparing the workspace before entering the namespace.
 4. Creating a private mount namespace so per-session bind mounts do not leak into Android's global mount table.
 5. Mounting `/proc`, `/dev`, and `/sys` only as required by the supported toolchain; keeping the phone-storage and workspace mounts explicit.
@@ -54,6 +54,7 @@ Chroot supplies a Linux userland; it is not a security sandbox. It does not by i
 - Shared phone storage and `/workspace` are separate mounts. The workspace must not be used as a substitute for the whole phone storage.
 - Rootfs archives must be version-pinned, SHA-256 verified, path/link validated during extraction, and installed atomically from a temporary directory.
 - The APK should contain the small bootstrap/runtime manager, not the full Ubuntu rootfs. Rootfs installation happens into app-managed storage with visible progress and free-space checks.
+- The host workspace is created by the Android app at `filesDir/openchamber-workspace` before Root is invoked, so it remains app-owned and writable by the app. The Chroot sees it at `/workspace`; it must not be created as a root-owned child of the rootfs directory.
 
 ## Current implementation slices
 
@@ -80,7 +81,13 @@ The third slice adds the pinned Ubuntu Base installer:
 - Swaps the new rootfs into place only after extraction/validation; an existing rootfs is restored if the rename fails.
 - Returns distinct ABI, free-space, download, checksum, Root, BusyBox, timeout, and extraction states.
 
-Focused Java and Bun tests cover the command contract and TypeScript result parsing. The Root probe and installer APIs are registered in Android and exposed to the UI layer, but no user-facing settings action has been added yet. The installer is not yet wired to a foreground service, PTY supervisor, PRoot rootfs path, or OpenChamber/OpenCode server launcher. The existing APK is not yet a self-contained local-server build.
+
+The fourth slice adds an initial Chroot smoke check:
+- It invokes the BusyBox-backed launcher inside the private mount namespace.
+- It checks that the Ubuntu shell starts, the guest reports `aarch64`, and the guest can see `/storage/emulated/0`, `/sdcard`, and `/workspace`.
+- It returns bounded output and distinct mount/Root/RootFS failure states instead of treating a successful `su` invocation as proof that Linux is usable.
+
+Focused Java and Bun tests cover command construction, probe/install result classification, and TypeScript result parsing. These are authored tests but have not yet been executed in a local Android/Gradle environment. The Root probe, installer, and smoke-check APIs are registered in Android and exposed to the UI layer, but no user-facing settings action has been added yet. The installer is not yet wired to a foreground service, PTY supervisor, PRoot rootfs path, or OpenChamber/OpenCode server launcher. The existing APK is not yet a self-contained local-server build.
 
 ## Reference and licensing
 
