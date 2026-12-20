@@ -132,7 +132,7 @@ export const resolveSettingsProviders = (input: {
   settingsOnlyProviders: ProviderWithModelList[];
   integrations: readonly IntegrationInfo[] | null;
   disabledIds: readonly string[];
-}): { providers: ProviderWithModelList[]; settingsOnlyIds: Set<string> } => {
+}) => {
   const manageable = input.settingsOnlyProviders.filter(
     (provider) => provider.models.length > 0 || providerHoldsStoredLogin(input.integrations, provider),
   );
