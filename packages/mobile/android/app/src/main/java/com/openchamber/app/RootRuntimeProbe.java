@@ -209,7 +209,7 @@ final class RootRuntimeProbe {
         );
     }
 
-    private static String findSuExecutable() {
+    static String findSuExecutable() {
         for (String candidate : suCandidates()) {
             File file = new File(candidate);
             if (file.isFile() && file.canExecute()) return candidate;
