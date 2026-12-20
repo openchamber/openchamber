@@ -16,8 +16,16 @@ final class LocalServerCredentialStore {
 
     private LocalServerCredentialStore() {}
 
+    static File credentialDirectory(Context context) {
+        return new File(context.getNoBackupFilesDir(), "local-linux");
+    }
+
     static File passwordFile(Context context) {
-        return new File(new File(context.getNoBackupFilesDir(), "local-linux"), "ui-password");
+        return new File(credentialDirectory(context), "ui-password");
+    }
+
+    static File processGroupFile(Context context) {
+        return new File(credentialDirectory(context), "server.pgid");
     }
 
     static synchronized String getOrCreate(Context context) throws IOException {
