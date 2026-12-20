@@ -16,6 +16,8 @@ Run the discrete scripts from the repository root:
 
    The script runs `pod install` twice and can re-resolve pods, which changes `packages/mobile/ios/App/Podfile.lock` (GoogleUtilities 8.1.4 → 8.1.5 once). Unless the change is about pods, copy the lockfile to a snapshot of its own before building (`snap=$(mktemp) && cp packages/mobile/ios/App/Podfile.lock "$snap"`; a fixed path would collide with another worktree's build), and afterwards, if the build changed the file, copy `"$snap"` back, then delete `"$snap"`. Never `git checkout` or `git restore` the file: it may hold another session's or the maintainer's uncommitted edits, and the snapshot keeps them.
 
+   The build also runs the web build, which leaves `packages/web/build`, `packages/web/dist` and `packages/mobile/dist` behind. With `packages/web/build` present, the dead-code step of `bun run check:changed` runs out of memory (`dead-code` ends with SIGABRT). Once the app is installed on the simulator, delete those three folders before running the checks.
+
 2. Boot if needed, install, and launch:
    ```sh
    bun run mobile:sim:run

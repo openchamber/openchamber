@@ -356,7 +356,12 @@ export const MobileWorkspaceDrawer: React.FC<{
         {visitedTabs.has('notes') ? (
           <div className={cn('h-full', tab !== 'notes' && 'hidden')}>
             <ErrorBoundary>
-              <ProjectContextPanel visible={open && tab === 'notes'} onActionComplete={onClose} onOpenPlan={onOpenPlan} />
+              <ProjectContextPanel
+                visible={open && tab === 'notes'}
+                onActionComplete={onClose}
+                onNavigatedToChat={variant === 'drawer' ? onClose : undefined}
+                onOpenPlan={onOpenPlan}
+              />
             </ErrorBoundary>
           </div>
         ) : null}

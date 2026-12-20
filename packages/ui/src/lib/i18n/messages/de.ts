@@ -95,6 +95,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -334,6 +335,7 @@ export const dict = {
   ...markdownGithubI18n['de'],
   ...autocompleteScopeI18n['de'],
   ...chatExchangeI18n['de'],
+  ...pinnedRowI18n['de'],
   ...integrateConflictI18n['de'],
   ...workflowsI18n['de'],
   ...workflowsPanelI18n['de'],

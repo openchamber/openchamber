@@ -387,7 +387,8 @@ its own read when requested.
 | Keep-warm switch | `useSessionWarmingStore`, mirrored from the server's `lib/session-warming` | on the Context row, shown only while Settings chose per-session warming and for a root session outside an isolated space; the tooltip's countdown ticks only while it is open |
 | Goal | `useSessionGoal` | respects the Settings toggle |
 | MCP | `useMcpStore` | the switch reuses `useMcpStore.setEnabled`; a failed toggle shows its error in a toast and leaves the switch usable |
-| Pinned messages | `getContextObligatoryMessages` + `state.part`, else one `getSessionMessage` read | see below |
+| Pinned messages | `getContextObligatoryMessages` + `state.part`, else one `getSessionMessage` read (`hooks/usePinnedMessageLabels.ts`, shared with the phone's pinned row) | see below |
+| Pinned notes and plans, memory counts | `useSessionKnowledge` over `useSessionKnowledgeStore`, the server's summary for the session | one store with the pin toggles in Project knowledge and the phone's pinned row; read again when the session's pins change, when the owning project's notes or plans change and when the stored memories change (`storedRevision` of `useAgentMemoryStore`, moved only after the server confirmed a delete, because a count read during it is the old one). A failed read keeps the last answer |
 | Tasks | `useSessionTodosStore`: the server's list for the session (`packages/web/server/lib/session-todos`), read once by `useLoadSessionTodos` in `WorkStatusPanel` and in the mobile Status pane (outside the section list, which the pane unmounts while an `off` Tasks leaves every section hidden) while the panel is visible and Tasks is enabled in its section layout, or while the Panel sections dialog is open (so a hidden Tasks section can still be discovered and turned back on), then kept current by `openchamber:session-todos` events | listed only once the server says OpenCode's experimental `todowrite` tool is on in the session's directory; while it is off nothing is read or shown. VS Code has no such route, so the loader never reads there and Tasks stays unlisted |
 
 ### Subagent rows
@@ -651,7 +652,11 @@ That read targets only the displayed session and never walks to a parent, and th
 row keeps only a text part whose session and message ids match the pin, so a
 parent's text cannot supply the label. No session is materialised for it, a loaded pin
 costs nothing, and a failed read leaves the placeholder until the section mounts
-again.
+again. The reads live in `hooks/usePinnedMessageLabels.ts`, keyed by host, session and
+message, and the phone's pinned row uses the same ones: a label either surface
+read is not read again by the other. A read the server answered with not found
+is kept as missing. The section still lists that pin, so it can be unpinned,
+while the row leaves it out.
 
 ### Why pin ownership filtering applies only to child sessions
 

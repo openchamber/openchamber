@@ -61,7 +61,7 @@ describe('session knowledge routes', () => {
     }
   });
 
-  test('selects the summary reader and keeps read failures empty', async () => {
+  test('selects the summary reader and answers a failed read as failed', async () => {
     const calls = [];
     const app = createApp({
       collectSummary: async (...args) => { calls.push(args); return summary; },
@@ -69,7 +69,9 @@ describe('session knowledge routes', () => {
     });
     expect((await request(app).get('/api/session-knowledge/summary')).body).toEqual(summary);
     expect((await request(app).get('/api/session-knowledge/summary').query({ directory: ' /project ' })).body).toEqual(summary);
-    expect((await request(app).get('/api/session-knowledge/summary').query({ directory: '/project', sessionId: ' session ' })).body).toEqual(summary);
+    const failed = await request(app).get('/api/session-knowledge/summary').query({ directory: '/project', sessionId: ' session ' });
+    expect(failed.status).toBe(500);
+    expect(failed.body).toEqual({ error: 'Unable to read session knowledge' });
     expect(calls).toEqual([['/project'], ['session', '/project']]);
   });
 

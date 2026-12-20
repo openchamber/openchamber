@@ -45,6 +45,12 @@ turn projection and scroll-follow policy.
 - Only one page selection is active. Dropping the tracked selection clears its
   frame highlight without echoing another selection report. A column removing
   its marks leaves every other column's marks intact.
+- A note saved from a selection ("Add to notes") records the session and the
+  message the selection is in, so the note can lead back to that message. A
+  selection in an assistant page records the message that drew the page. A
+  selection in the `/btw` panel records the session alone: that panel shows
+  another session's messages inside the column, and its message would not
+  belong to the session the note names (`noteOrigin` in `selectionOwner.ts`).
 - A selection spanning long-answer rows belongs to the row where it starts.
   Quote anchors count the entire message text across slices. Page anchors count
   the page's own text and retain the source message and render-part identity.

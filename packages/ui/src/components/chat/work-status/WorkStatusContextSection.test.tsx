@@ -14,6 +14,8 @@ import * as sessionActions from '@/sync/session-actions';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import type { Part } from '@/lib/opencode/model';
+import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
+import { resetSessionKnowledge } from '@/stores/useSessionKnowledgeStore';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -70,6 +72,8 @@ describe('agent-linked threads in the context section', () => {
     await act(async () => store.setState({ session: [sessionWith(linked)] }));
   };
   // The skills list answered for a `/api/config/skills` request URL.
+  let memories: string[] = [];
+  let deleteGate: Promise<void> = Promise.resolve();
   let skillsFor = (_url: string): Array<{ name: string; path: string; scope: string; source: string }> => [];
   const unlinkButtons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-label="Remove link"]'));
 
@@ -93,10 +97,21 @@ describe('agent-linked threads in the context section', () => {
       }
     };
     skillsFor = () => [];
-    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    memories = [];
+    resetSessionKnowledge();
+    useAgentMemoryStore.getState().reset();
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const target = String(input instanceof Request ? input.url : input);
       if (target.includes('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
-      if (target.includes('/session-knowledge/summary')) return Response.json({ notes: [], plans: [], memory: { global: 0, project: 0 } });
+      if (target.includes('/session-knowledge/summary')) return Response.json({ notes: [], plans: [], memory: { global: memories.length, project: 0 } });
+      if (target.includes('/agent-memory/')) {
+        if ((input instanceof Request ? input.method : init?.method) === 'DELETE') {
+          await deleteGate;
+          memories = memories.filter((id) => !target.includes(`/agent-memory/${id}?`));
+          return Response.json({ ok: true });
+        }
+        return Response.json({ global: memories.map((id) => ({ id, title: id, body: id })), project: [] });
+      }
       if (target.includes('/config/skills')) return Response.json({ skills: skillsFor(target) });
       if (target.includes('/frame-grant')) return Response.json({ grant: 'grant-test', expiresAt: Date.now() + 60_000 });
       if (target.includes('/auth/url-token')) return Response.json({ token: 'scoped-test', expiresAt: Date.now() + 60_000 });
@@ -132,6 +147,30 @@ describe('agent-linked threads in the context section', () => {
     expect(unlink.mock.calls[0]?.[2]).toMatchObject({ id: 'acme/app#12' });
     expect(unlink.mock.calls[0]?.[3]).toBe(false);
     unlink.mockRestore();
+  });
+
+  test('counts a memory added or deleted while the panel is open, inside the minute an answer is reused for', async () => {
+    const memoryCount = () => [...container.querySelectorAll('div')]
+      .map((element) => element.textContent?.trim().match(/^Agent memory(\d+)$/)?.[1]).find(Boolean) ?? null;
+    const settle = async () => { for (let round = 0; round < 20; round += 1) await act(async () => { await Promise.resolve(); }); };
+    const memory = useAgentMemoryStore.getState();
+    memories = ['mem_1'];
+    await act(async () => memory.load(null));
+    memories = ['mem_1', 'mem_2'];
+    await act(async () => memory.load(null));
+    await settle();
+    expect(memoryCount()).toBe('2');
+
+    // The list drops the entry before the server has; the count read then must not stick.
+    let release = () => {};
+    deleteGate = new Promise((resolve) => { release = resolve; });
+    let deleting: Promise<boolean> | undefined;
+    await act(async () => { deleting = memory.deleteEntry('global', 'mem_2'); });
+    await settle();
+    release();
+    await act(async () => { await deleting; });
+    await settle();
+    expect(memoryCount()).toBe('1');
   });
 
   test('names the repository of a link outside the project after its number', async () => {

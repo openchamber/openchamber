@@ -538,6 +538,7 @@ Examples:
 - `useGlobalSessionsStore.ts`
 - `useSessionFoldersStore.ts`
 - `useProjectContextStore.ts`
+- `useSessionKnowledgeStore.ts`
 - `messageQueueStore.ts`
 - `useRoutingStore.ts`
 - `useSessionWarmingStore.ts`
@@ -548,6 +549,27 @@ These stores coordinate persistent project/session metadata across multiple view
 `useProjectContextStore.ts` caches server-owned project notes, todos, and plan links, keyed by the path-derived project id. It replaced a pair of `window` CustomEvents that made every mounted notes panel re-read the whole project config. Writes are optimistic and roll back on failure; they are serialized per project, because the server's own store does a read-modify-write and two concurrent saves would otherwise race it. A load captures per-field mutation revisions and preserves fields changed by a newer write, even when that write finishes before the response arrives. A failed load sets `error` and preserves the cached snapshot. `loaded` also turns on after a note or todo write, which does not read plans; `plansLoaded` turns on only when the server returned the plan list complete (no `sharedPlansError`), so a reader that must know a project has no plan keys on it. Note and plan creation are deliberately not optimistic, since ids and timestamps are assigned by the server. Notes, todos, and plans are written through separate routes and tracked by separate in-flight flags, so a todo toggle cannot clobber a note edit in the same window. Pinned notes and plans are assembled into a synthetic context part by `lib/projectContextPinning.ts` at send time; that module tracks per-session what it already sent so an unchanged pinned set is not re-sent every turn.
 
 Ordinary loads still reuse a loaded entry. Visible-owner synchronization is owned by `lib/projectContextSync.ts`, as described in the panel's `DOCUMENTATION.md`. Forced loads wait for admitted local writes, so a notification sent before this client's save response cannot lose a peer change behind an in-flight flag. A write still pending when a forced read returns earns another read after it settles, including after rollback. Only a resolved write advances its field revision; a rejected attempt cannot hide authoritative peer data. Concurrent loads share one promise; refresh demand received during a read earns one trailing authoritative read. Runtime reset retires those promises and their generation, so an older success or failure cannot populate or alter a same-id entry on the new host.
+
+`useSessionKnowledgeStore.ts` holds what is pinned to a session: the server's
+summary (pinned notes with their origin, pinned plans, memory counts), keyed by
+host, directory and session, or by directory alone for a draft. Work status, the
+pin toggles in Project knowledge and the phone's pinned row all read it through
+`hooks/useSessionKnowledge.ts`, and every pin write goes through
+`writeSessionKnowledgePin`. Three copies used to hold this (Work status state, a
+private pins store, the API's cache), and an unpin in one left the others
+showing the pin. An entry is `loading`, `ready` or `failed`; a failed read keeps
+the last summary. A summary that names `unreadablePlans` (the shared plans folder
+could not be read) counts as failed too: its notes, readable plans and memory
+counts are taken, the named plans keep the titles last known, and the answer is
+not reused, so the next read asks again. Concurrent reads share one request, and a forced read during
+one earns one more after it. A pin write moves the key's revision, so a read
+that started before it is read again and cannot bring an unpinned entry back;
+an unpinned entry leaves at once and a newly pinned one earns a read for its
+text. The hook reads again when the pins on the session's record change (which
+bypasses the API's one-minute reuse of an answer, so a pin made by another
+client or an agent shows at once), when the owning project announces a change
+and after the event stream reconnects. A runtime reset drops every entry and
+retires the reads in flight.
 
 `useRoutingStore.ts` projects the server's Jev routing state (whether the Auto
 model may be offered, the config Settings → Routing edits, the last decision

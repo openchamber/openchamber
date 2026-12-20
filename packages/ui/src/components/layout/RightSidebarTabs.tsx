@@ -19,8 +19,9 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 export const ProjectContextPanel: React.FC<{
   visible?: boolean;
   onActionComplete?: () => void;
+  onNavigatedToChat?: () => void;
   onOpenPlan?: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
-}> = ({ visible = true, onActionComplete, onOpenPlan }) => {
+}> = ({ visible = true, onActionComplete, onNavigatedToChat, onOpenPlan }) => {
   const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
   const { t } = useI18n();
   const gitDirectories = useGitStore((state) => state.directories);
@@ -69,6 +70,7 @@ export const ProjectContextPanel: React.FC<{
         projectLabel={projectLabel}
         canCreateWorktree={canCreateWorktree}
         onActionComplete={onActionComplete}
+        onNavigatedToChat={onNavigatedToChat}
         onOpenPlan={onOpenPlan}
       />
     </div>

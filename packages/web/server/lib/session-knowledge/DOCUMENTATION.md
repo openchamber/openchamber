@@ -106,6 +106,15 @@ reads a plan body. The panel shows counts and names, and reading every pinned
 plan off disk to show a number would make opening the panel cost what sending a
 message costs.
 
+Each pinned note carries its `origin`, the chat it was taken from: `{ sessionId,
+messageId? }`, or `null` for a note with none. A text copy pinned for a session
+on another machine has no `origin` field, because its note lives in the other
+machine's project. The phone's pinned row shows a note only when its origin is
+none or its own session, so a client must be able to tell "no origin" from "the
+server did not say" (an older server), which is why none is an explicit `null`.
+
+A session with nothing pinned answers without reading the project.
+
 ## Failure behaviour
 
 Nothing here may fail a send. A message without its background costs the agent
@@ -140,8 +149,14 @@ session with nothing pinned clears the entry without reading the project, so an
 unpin still takes effect while the project cannot be read. A pinned plan whose
 markdown cannot be read stays in the block marked `(plan content unavailable)`
 rather than disappearing, so one broken attachment does not shrink the context
-silently. The summary route answers with empty counts when its read fails, so
-the panel shows nothing rather than an error.
+silently. The summary fails when the session's pins or its pinned notes and
+plans cannot be read, and its route answers 500. It used to answer empty lists,
+and a client could not tell "nothing pinned" from "could not read": the phone's
+pinned row would drop its notes on a failed read. A client keeps the last answer
+it had and shows nothing new. When only the shared plans cannot be read
+(`sharedPlansError` of the project context), the summary answers 200 with what
+was read and names the pinned plans it could not find in `unreadablePlans`, so a
+client keeps those and takes the rest. Memory counts that will not load still read as 0.
 
 Each of the pinned and memory entries is cut at 8,000 characters, and says so.
 The memory index is fitted to that budget before it is cut: whole titles, newest

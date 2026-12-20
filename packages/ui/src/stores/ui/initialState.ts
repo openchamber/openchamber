@@ -223,6 +223,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'agentMemoryViewedAt'
   | 'projectContextTab'
   | 'projectKnowledgePlanRequest'
+  | 'projectKnowledgeNoteRequest'
   | 'inputSpellcheckEnabled'
   | 'largeTextPasteBehavior'
   | 'documentAttachBehavior'
@@ -480,6 +481,7 @@ export const createInitialUIState = (): Pick<UIStore,
   agentMemoryViewedAt: {},
   projectContextTab: 'notes',
   projectKnowledgePlanRequest: null,
+  projectKnowledgeNoteRequest: null,
   inputSpellcheckEnabled: false,
   largeTextPasteBehavior: DEFAULT_LARGE_TEXT_PASTE_BEHAVIOR,
   documentAttachBehavior: DEFAULT_DOCUMENT_ATTACH_BEHAVIOR,
