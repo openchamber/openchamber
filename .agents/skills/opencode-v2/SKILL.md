@@ -367,12 +367,13 @@ and one real turn through the staged server
 (`packages/web/opencode-server/DOCUMENTATION.md`). A bump also runs the check in
 *Patches over OpenCode's bugs*.
 
-Two pieces of the staged server keep outbound requests on HTTP/1.1 and move
-with `@opencode/core`:
+Two pieces of the staged server keep outbound requests on HTTP/1.1 and need
+a check when `@opencode/core` moves:
 
-- `packages/web/package.json` pins `undici` exactly to the version
-  `@opencode/core` pins (8.12.3 for 2.5.1). Set it to the new core's pin, so
-  `bun.lock` keeps a single `undici` 8 copy. `opencode-server/http1-fetch.mjs`
+- `packages/web/package.json` pins the one `undici` the bundle carries, for
+  OpenCode's imports too (`undiciPlugin`). It may be newer than the version
+  `@opencode/core` pins and never older; bundling fails when it is. Keep the
+  newer of the two. `opencode-server/http1-fetch.mjs`
   branches on the runtime's undici major (`process.versions.undici`), so a new
   major needs those branches checked too.
 - `scripts/prepare-opencode-server.mjs` (`clientTlsHttp1Plugin`) patches
