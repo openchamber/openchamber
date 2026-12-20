@@ -22,6 +22,8 @@ export type SessionOpenOptions = {
   directory?: string | null;
   messageId?: string | null;
   requireKnownSession?: boolean;
+  showHiddenMessage?: boolean;
+  onArrive?: () => void;
 };
 
 type SessionOpenTarget = {
@@ -47,12 +49,14 @@ const targetFor = (
     : { sessionId: fallbackId, directory, btwParentId: null };
 };
 
-const selectTarget = (target: SessionOpenTarget, directoryHint: string | null): void => {
+const selectTarget = (target: SessionOpenTarget, directoryHint: string | null, onArrive?: () => void): void => {
   const state = useSessionUIStore.getState();
   const directory = directoryHint ?? state.getDirectoryForSession(target.sessionId) ?? target.directory;
   const directoryChanged = directory !== null && directory !== state.currentSessionDirectory;
   if (state.currentSessionId !== target.sessionId || directoryChanged) {
-    state.setCurrentSession(target.sessionId, directory);
+    state.setCurrentSession(target.sessionId, directory, onArrive && { onSelected: onArrive });
+  } else {
+    onArrive?.();
   }
   if (target.btwParentId) {
     useBtwStore.getState().setPanelState(target.btwParentId, { collapsed: false });
@@ -75,20 +79,22 @@ async function resolveMachineMove(requestedId: string) {
   return destination && { ...destination, key: null };
 }
 
-async function followMachineMove(requestedId: string, moveLookup: number, messageId: string | null) {
+async function followMachineMove(requestedId: string, moveLookup: number, messageId: string | null, options: SessionOpenOptions, navigation: { revision: number }) {
   const isCurrent = captureRuntimeInstance();
+  const startedFrom = useSessionUIStore.getState().currentSessionId;
   const destination = await resolveMachineMove(requestedId);
   if (!destination || !isCurrent() || moveLookup !== moveLookupRevision) return;
   const current = useSessionUIStore.getState().currentSessionId;
-  if (current !== null && current !== requestedId) return;
+  const stillWaiting = current === startedFrom && navigation.revision === getAdmissionNavigationRevision();
+  if (current !== null && current !== requestedId && !stillWaiting) return;
   if (!destination.key) {
     toast.info(formatMessage(useI18nStore.getState().dictionary, 'machineWork.moved.text', { machine: destination.machine }));
     return;
   }
-  if (messageId) requestMessageFocus(destination.sessionId, messageId);
+  if (messageId) requestMessageFocus(destination.sessionId, messageId, options.showHiddenMessage);
   redirecting = true;
   try {
-    await useSessionUIStore.getState().setCurrentSession(destination.sessionId, destination.key, { confirmedDirectory: true });
+    await useSessionUIStore.getState().setCurrentSession(destination.sessionId, destination.key, { confirmedDirectory: true, onSelected: options.onArrive });
   } finally {
     redirecting = false;
   }
@@ -98,11 +104,12 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
   const requestedId = sessionId.trim();
   if (!requestedId) return;
   const moveLookup = ++moveLookupRevision;
+  const navigation = { revision: getAdmissionNavigationRevision() };
   const messageId = options.messageId?.trim() || null;
   const listed = useGlobalSessionsStore.getState().entityById.get(requestedId);
   if (!isVSCodeBootstrapPresent() && /^ses_[A-Za-z0-9]{8,64}$/.test(requestedId)
     && (!listed || movedToOf(listed.metadata, requestedId) || options.directory == null)) {
-    void followMachineMove(requestedId, moveLookup, messageId);
+    void followMachineMove(requestedId, moveLookup, messageId, options, navigation);
   }
   if (options.requireKnownSession) {
     const selectedBeforeLoad = useSessionUIStore.getState().currentSessionId;
@@ -111,13 +118,14 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
     if (!snapshot || ![...snapshot.activeSessions, ...snapshot.archivedSessions].some((session) => session.id === requestedId)) return;
   }
 
-  if (messageId) requestMessageFocus(requestedId, messageId);
+  if (messageId) requestMessageFocus(requestedId, messageId, options.showHiddenMessage);
 
   const initialStore = useGlobalSessionsStore.getState();
   const initialTarget = messageId
     ? { sessionId: requestedId, directory: null, btwParentId: null }
     : targetFor(initialStore.entityById.get(requestedId), requestedId, (parentId) => initialStore.entityById.has(parentId));
-  selectTarget(initialTarget, options.directory?.trim() || null);
+  selectTarget(initialTarget, options.directory?.trim() || null, options.onArrive);
+  navigation.revision = getAdmissionNavigationRevision();
 
   const snapshot = await ensureGlobalSessionsLoaded().catch(() => null);
   if (!snapshot) return;
@@ -135,7 +143,7 @@ export async function openSession(sessionId: string, options: SessionOpenOptions
   if (target.sessionId !== latest.currentSessionId) {
     redirecting = true;
     try {
-      selectTarget(target, null);
+      selectTarget(target, null, options.onArrive);
     } finally {
       redirecting = false;
     }

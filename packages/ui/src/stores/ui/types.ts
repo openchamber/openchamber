@@ -348,6 +348,7 @@ export interface UIStore {
   agentMemoryViewedAt: Record<string, number>;
   projectContextTab: string;
   projectKnowledgePlanRequest: { projectContextId: string; planId: string } | null;
+  projectKnowledgeNoteRequest: { projectContextId: string; noteId: string; runtimeKey: string } | null;
   inputSpellcheckEnabled: boolean;
   largeTextPasteBehavior: LargeTextPasteBehavior;
   documentAttachBehavior: DocumentAttachBehavior;
@@ -645,6 +646,8 @@ export interface UIStore {
   openProjectKnowledgePlan: (directory: string, projectContextId: string, planId: string) => void | 'forwarded';
   openWorkflowRunInPanel: (directory: string, selectionKey: string, runId: string, scope: string, revalidate?: () => Promise<void>) => Promise<boolean | 'cancelled'>;
   clearProjectKnowledgePlanRequest: () => void;
+  requestProjectKnowledgeNote: (projectContextId: string, noteId: string) => void;
+  clearProjectKnowledgeNoteRequest: () => void;
   setInputSpellcheckEnabled: (value: boolean) => void;
   setLargeTextPasteBehavior: (value: LargeTextPasteBehavior) => void;
   setDocumentAttachBehavior: (value: DocumentAttachBehavior) => void;

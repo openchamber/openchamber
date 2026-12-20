@@ -67,6 +67,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - Cmd+P shows no session status dot; a separate overview view is the plan. No manual unread mark.
 - The agent's todo list is not editable from the UI until OpenCode has an API for the current list.
 - VS Code sessions enter In work only by hand.
+- The pinned row above the chat is in the phone and tablet app only: no row on desktop, in a narrow desktop window, in VS Code, Mini Chat or a secondary chat column. It holds the chat's pinned messages and the notes and plans pinned to it. A note taken from another chat never shows in it, even when pinned here, and stays in Work status. A session on another machine shows pinned messages only, since its notes and plans are text copies (decided in session, 2026-12-19). An open chat search bar is drawn over the end of the row, as over the lead strip; the row neither hides nor moves for it (decided in session, 2026-12-20).
 - In work lists only works that no shown section of the user's own lists (#6220); sections filtered by state and groups of projects take nothing, time filters do take. No per-section switch and no first-match order.
 - A pinned work stays out of In work unless "Also in work" on Pinned is on, off by default and one value for all devices. Done on a pinned worktree never archives it.
 - Notes and todos in project files are opt-in.

@@ -104,13 +104,75 @@ test('a summary read while a pin is written is not served from the cache afterwa
       return Response.json({ pins: { notes: [], plans: ['p1'] } });
     }
     summaryReads += 1;
-    return Response.json({ notes: [], plans: pinned ? [{ id: 'p1', title: 'Plan' }] : [] });
+    return Response.json({ notes: [], plans: pinned ? [{ id: 'p1', title: 'Plan' }] : [], memory: { global: 0, project: 0 } });
   });
 
   const write = setSessionProjectContextPin('/pin-cache', 'ses_1', 'plan', 'p1', true);
-  expect((await fetchSessionKnowledgeSummary('/pin-cache', 'ses_1')).plans).toEqual([]);
+  expect((await fetchSessionKnowledgeSummary('/pin-cache', 'ses_1'))?.plans).toEqual([]);
   releasePin();
   await write;
-  expect((await fetchSessionKnowledgeSummary('/pin-cache', 'ses_1')).plans.map((plan) => plan.id)).toEqual(['p1']);
+  expect((await fetchSessionKnowledgeSummary('/pin-cache', 'ses_1'))?.plans.map((plan) => plan.id)).toEqual(['p1']);
   expect(summaryReads).toBe(2);
+});
+
+describe('reading what is pinned to a session', () => {
+  const answerSummary = (answer: () => Response) => {
+    let reads = 0;
+    request = spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      reads += 1;
+      return answer();
+    });
+    return () => reads;
+  };
+  const memory = { global: 2, project: 1 };
+
+  test('a note keeps the origin the server reported: a chat, none, or not said', async () => {
+    const { fetchSessionKnowledgeSummary } = await import('./sessionKnowledgeApi');
+    answerSummary(() => Response.json({
+      notes: [
+        { id: 'n1', body: 'From a message', origin: { sessionId: 'ses_1', messageId: 'msg_1' } },
+        { id: 'n2', body: 'Written by hand', origin: null },
+        { id: 'n3', body: 'From an older server' },
+        { id: 'n4', body: 'Unreadable origin', origin: { sessionId: 7 } },
+      ],
+      plans: [{ id: 'p1', title: 'Plan' }],
+      memory,
+    }));
+
+    expect(await fetchSessionKnowledgeSummary('/origins', 'ses_1')).toEqual({
+      notes: [
+        { id: 'n1', body: 'From a message', origin: { sessionId: 'ses_1', messageId: 'msg_1' } },
+        { id: 'n2', body: 'Written by hand', origin: null },
+        { id: 'n3', body: 'From an older server' },
+        { id: 'n4', body: 'Unreadable origin' },
+      ],
+      plans: [{ id: 'p1', title: 'Plan' }],
+      memory,
+    });
+  });
+
+  test('a failed read is a failure, never an empty list, and the next read asks again', async () => {
+    const { fetchSessionKnowledgeSummary } = await import('./sessionKnowledgeApi');
+    let answer = () => Response.json({ error: 'Unable to read session knowledge' }, { status: 500 });
+    const reads = answerSummary(() => answer());
+
+    expect(await fetchSessionKnowledgeSummary('/failing', 'ses_1')).toBeNull();
+    answer = () => Response.json({ notes: 'nothing', plans: [], memory });
+    expect(await fetchSessionKnowledgeSummary('/failing', 'ses_1')).toBeNull();
+    answer = () => Response.json({ notes: [], plans: [], memory });
+    expect(await fetchSessionKnowledgeSummary('/failing', 'ses_1')).toEqual({ notes: [], plans: [], memory });
+    expect(reads()).toBe(3);
+  });
+
+  test('an answer is reused for a minute unless the caller asks the server again', async () => {
+    const { fetchSessionKnowledgeSummary } = await import('./sessionKnowledgeApi');
+    let plans = [{ id: 'p1', title: 'Plan' }];
+    const reads = answerSummary(() => Response.json({ notes: [], plans, memory }));
+
+    await fetchSessionKnowledgeSummary('/fresh', 'ses_1');
+    plans = [];
+    expect((await fetchSessionKnowledgeSummary('/fresh', 'ses_1'))?.plans).toHaveLength(1);
+    expect((await fetchSessionKnowledgeSummary('/fresh', 'ses_1', { force: true }))?.plans).toEqual([]);
+    expect(reads()).toBe(2);
+  });
 });

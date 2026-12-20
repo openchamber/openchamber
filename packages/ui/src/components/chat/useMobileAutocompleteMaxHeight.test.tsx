@@ -76,7 +76,7 @@ describe('useMobileAutocompleteMaxHeight', () => {
         void happyWindow.happyDOM.close();
     });
 
-    const mountPanel = async ({ chatViewportVisible = true, digestVisible = true, bodyBottom = BODY_BOTTOM, belowLeadDigest = true }: { chatViewportVisible?: boolean; digestVisible?: boolean; bodyBottom?: number; belowLeadDigest?: boolean } = {}) => {
+    const mountPanel = async ({ chatViewportVisible = true, digestVisible = true, pinnedVisible = false, bodyBottom = BODY_BOTTOM, belowLeadDigest = true }: { chatViewportVisible?: boolean; digestVisible?: boolean; pinnedVisible?: boolean; bodyBottom?: number; belowLeadDigest?: boolean } = {}) => {
         const { createRoot } = await import('react-dom/client');
         const { useMobileAutocompleteMaxHeight } = await import('./useMobileAutocompleteMaxHeight');
 
@@ -92,7 +92,9 @@ describe('useMobileAutocompleteMaxHeight', () => {
         chatViewport.setAttribute('data-scrollbar', 'chat');
         const composer = document.createElement('div');
         composer.setAttribute('data-composer-slot', 'floating');
-        column.append(titleRow, leadDigest, hiddenViewport, chatViewport, composer);
+        const pinnedRow = document.createElement('div');
+        pinnedRow.setAttribute('data-pinned-row', '');
+        column.append(titleRow, leadDigest, pinnedRow, hiddenViewport, chatViewport, composer);
         main.append(column);
         document.body.append(main);
 
@@ -118,24 +120,37 @@ describe('useMobileAutocompleteMaxHeight', () => {
         titleRow.getBoundingClientRect = () => new happyWindow.DOMRect(0, HEADER_BOTTOM, SCREEN.width, TITLE_ROW_BOTTOM - HEADER_BOTTOM);
         // The digest is a row in the column's flex flow, so showing it takes
         // its height from the transcript below it.
-        const setDigestVisible = (visible: boolean) => {
-            const digestHeight = visible ? DIGEST_BOTTOM - TITLE_ROW_BOTTOM : 0;
+        // The pinned row sits under the digest in the same flow, with the digest's height.
+        const strips = { digest: digestVisible, pinned: pinnedVisible };
+        const layOutStrips = () => {
+            const stripHeight = DIGEST_BOTTOM - TITLE_ROW_BOTTOM;
+            const digestHeight = strips.digest ? stripHeight : 0;
+            const pinnedHeight = strips.pinned ? stripHeight : 0;
             leadDigest.getBoundingClientRect = () => new happyWindow.DOMRect(0, TITLE_ROW_BOTTOM, SCREEN.width, digestHeight);
+            pinnedRow.getBoundingClientRect = () => new happyWindow.DOMRect(0, TITLE_ROW_BOTTOM + digestHeight, SCREEN.width, pinnedHeight);
             chatViewport.getBoundingClientRect = () => new happyWindow.DOMRect(
                 0,
-                TITLE_ROW_BOTTOM + digestHeight,
+                TITLE_ROW_BOTTOM + digestHeight + pinnedHeight,
                 SCREEN.width,
-                chatViewportVisible ? SCREEN.height - TITLE_ROW_BOTTOM - digestHeight : 0,
+                chatViewportVisible ? SCREEN.height - TITLE_ROW_BOTTOM - digestHeight - pinnedHeight : 0,
             );
         };
-        setDigestVisible(digestVisible);
+        const setDigestVisible = (visible: boolean) => {
+            strips.digest = visible;
+            layOutStrips();
+        };
+        const setPinnedVisible = (visible: boolean) => {
+            strips.pinned = visible;
+            layOutStrips();
+        };
+        layOutStrips();
         hiddenViewport.getBoundingClientRect = () => new happyWindow.DOMRect(0, 0, 0, 0);
         const setBodyBottom = (bottom: number) => {
             body.getBoundingClientRect = () => new happyWindow.DOMRect(0, bottom - 46, SCREEN.width, 46);
         };
         setBodyBottom(bodyBottom);
 
-        return { main, chatViewport, hiddenViewport, composer, body, setBodyBottom, showDigest: () => setDigestVisible(true) };
+        return { main, chatViewport, hiddenViewport, composer, body, setBodyBottom, showDigest: () => setDigestVisible(true), setPinnedVisible };
     };
 
     test('keeps the panel below the lead digest row', async () => {
@@ -177,6 +192,48 @@ describe('useMobileAutocompleteMaxHeight', () => {
             ResizeObserverStub.resize(chatViewport);
         });
 
+        expect(body.textContent).toBe('528');
+    });
+
+    test('keeps the panel below the pinned row, with the lead digest above it and without', async () => {
+        const stripHeight = DIGEST_BOTTOM - TITLE_ROW_BOTTOM;
+        const alone = await mountPanel({ digestVisible: false, pinnedVisible: true });
+        await act(async () => {
+            window.dispatchEvent(new Event('resize'));
+        });
+        // The pinned row alone ends where the digest would: 678 - 142 - 8 = 528.
+        expect(alone.body.textContent).toBe('528');
+        await act(async () => root?.unmount());
+        root = undefined;
+        document.body.innerHTML = '';
+
+        const both = await mountPanel({ digestVisible: true, pinnedVisible: true });
+        await act(async () => {
+            window.dispatchEvent(new Event('resize'));
+        });
+        // Two strips: the bound is the pinned row's bottom, one strip lower.
+        expect(both.body.textContent).toBe(String(528 - stripHeight));
+    });
+
+    test('re-measures when the pinned row appears and when it leaves while the panel is open', async () => {
+        const stripHeight = DIGEST_BOTTOM - TITLE_ROW_BOTTOM;
+        const { body, chatViewport, setPinnedVisible } = await mountPanel();
+        await act(async () => {
+            window.dispatchEvent(new Event('resize'));
+        });
+        expect(body.textContent).toBe('528');
+
+        // The row takes its height from the transcript, which is what the panel observes.
+        await act(async () => {
+            setPinnedVisible(true);
+            ResizeObserverStub.resize(chatViewport);
+        });
+        expect(body.textContent).toBe(String(528 - stripHeight));
+
+        await act(async () => {
+            setPinnedVisible(false);
+            ResizeObserverStub.resize(chatViewport);
+        });
         expect(body.textContent).toBe('528');
     });
 

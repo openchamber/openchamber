@@ -20,6 +20,8 @@ let writes: number;
 let listOffsets: number[];
 let loads: number;
 let missing: number;
+let offeredHidden: boolean[];
+let sessionId: string;
 let checkLinkedMessage: (() => Promise<'exists' | 'missing'>) | undefined;
 let loadLinkedHistory: NonNullable<Parameters<typeof useChatTimelineScroll>[0]['loadHistoryUntilMessage']>;
 let contentLength: number;
@@ -31,14 +33,17 @@ const descriptors = new Map<string, PropertyDescriptor | undefined>();
 
 function Harness() {
     scroll = useChatTimelineScroll({
-        currentSessionId: 'session', currentSessionKey: 'runtime\n/repo\nsession', composerOverlayHeight: 0,
+        currentSessionId: sessionId, currentSessionKey: `runtime\n/repo\n${sessionId}`, composerOverlayHeight: 0,
         messageListRef: { current: { alignViewportAnchor: (anchor) => alignAnchor(anchor) } }, sessionIsWorking: working,
         checkLinkedMessage,
         loadHistoryUntilMessage: (messageId, options) => {
             loads += 1;
             return loadLinkedHistory(messageId, options);
         },
-        onLinkedMessageMissing: () => { missing += 1; },
+        onLinkedMessageMissing: (_messageId, showHidden) => {
+            missing += 1;
+            offeredHidden.push(showHidden);
+        },
     });
     const { registerList } = scroll;
     React.useLayoutEffect(() => {
@@ -72,7 +77,7 @@ const frame = async () => {
 
 beforeEach(() => {
     dom = new Window({ url: 'https://app.test' });
-    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; alignAnchor = () => 'missing';
+    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; offeredHidden = []; sessionId = 'session'; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; alignAnchor = () => 'missing';
     loadLinkedHistory = async () => false;
     let nextFrame = 0;
     const request = (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; };
@@ -335,6 +340,21 @@ test('does not start a history search from a linked-message check completed afte
     await act(async () => complete('exists'));
     expect(loads).toBe(0);
     expect(missing).toBe(0);
+});
+
+test('a message the server has and the transcript never draws is offered to the hidden view only when the link asked for it', async () => {
+    checkLinkedMessage = async () => 'exists';
+    loadLinkedHistory = async () => false;
+    await render('visible'); await frame();
+    await act(async () => requestMessageFocus('session', 'hidden-by-the-view', true));
+    expect(offeredHidden).toEqual([true]);
+    await act(async () => requestMessageFocus('session', 'hidden-by-the-view'));
+    expect(offeredHidden).toEqual([true, false]);
+
+    checkLinkedMessage = async () => 'missing';
+    await render('visible'); await frame();
+    await act(async () => requestMessageFocus('session', 'gone', true));
+    expect(offeredHidden).toEqual([true, false, false]);
 });
 
 test('a missing extension anchor opens the end while an ordinary message link reports the miss', async () => {
@@ -651,6 +671,18 @@ test('an end the list reports mid-pass does not bring a released reader down', a
     });
     await frame();
     expect(scroll.userOwnsScroll).toBe(true);
+});
+
+test('a chat opened after one the reader had scrolled up in is held at its end', async () => {
+    working = false;
+    await render('visible'); await frame();
+    node.scrollTop = 600;
+    act(() => { node.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 })); });
+    expect([scroll.isPinned, scroll.userOwnsScroll]).toEqual([false, true]);
+
+    sessionId = 'another';
+    await render('visible'); await frame();
+    expect([scroll.isPinned, scroll.userOwnsScroll]).toEqual([true, false]);
 });
 
 test('a released reader who scrolls to the end is followed again', async () => {

@@ -27,6 +27,7 @@ import { ChatViewport } from './column/ChatViewport';
 import { ComposerSlot } from './column/ComposerSlot';
 import { ReturnToParentButton } from './column/ReturnToParentButton';
 import { LeadDigestRow } from './column/LeadDigestRow';
+import { PinnedRow } from './column/PinnedRow';
 import { resolveSessionPlaceholder } from './column/sessionPlaceholder';
 import { useAutoOpenDraft, useChatColumnSelection } from './column/useChatColumnSelection';
 import { useChatColumnScope } from './column/useChatColumnScope';
@@ -37,7 +38,8 @@ import { useConversationOwner } from '@/lib/voice/conversation';
 import { useConversationSpeech, useConversationSession } from '@/hooks/useConversation';
 import { ConversationProvider } from '@/components/dictation/ConversationProvider';
 import { useColumnHistory } from './column/useColumnHistory';
-import { useSeekLeadConversation } from '@/hooks/useLeadView';
+import { useLeadView, useSeekLeadConversation } from '@/hooks/useLeadView';
+import { requestMessageFocus } from '@/lib/router/messageFocus';
 import { LivePartsVisible } from '@/sync/session-message-hooks';
 import { MobileWorkspaceContext } from '@/lib/mobileWorkspaceTabs';
 import { useColumnMessages } from './column/useColumnMessages';
@@ -233,6 +235,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         currentSessionKeyRef,
         checkLinkedMessage,
         handleLinkedMessageMissing,
+        showUndrawnMessageRef,
     } = useColumnTimelineScroll({
         pinned,
         currentSessionId,
@@ -244,6 +247,23 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         revealGate,
     });
     const { chatRootRef, chatSearch, messageSearchEnabled, closeChatSearch } = useChatSearch({ active, currentSessionId });
+    const leadView = useLeadView(currentSessionId, effectiveSessionDirectory);
+    const revealPinnedRef = React.useRef<(messageId: string) => void>(() => {});
+    revealPinnedRef.current = (messageId) => {
+        if (!currentSessionId) return;
+        const hiddenByChatView = Boolean(projection)
+            && allMessages.some((record) => record.info.id === messageId)
+            && !projection?.messages.some((record) => record.info.id === messageId);
+        if (hiddenByChatView) leadView.toggle();
+        requestMessageFocus(currentSessionId, messageId, true);
+    };
+    const revealPinnedMessage = React.useCallback((messageId: string) => revealPinnedRef.current(messageId), []);
+    showUndrawnMessageRef.current = (messageId) => {
+        if (!currentSessionId || !leadView.conversation) return false;
+        leadView.toggle();
+        requestMessageFocus(currentSessionId, messageId);
+        return true;
+    };
     const {
         subagentHistory,
         timelineController,
@@ -448,6 +468,16 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         registerParentSessionBack={registerParentSessionBack}
                     />
                     {!pinned && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} visible={visible} sessionId={currentSessionId} directory={effectiveSessionDirectory} compact={useCompactDraftLayout} /> : null}
+                    {!pinned && workspace !== undefined ? (
+                        <PinnedRow
+                            draftOpen={draftOpen}
+                            sessionId={draftOpen ? null : currentSessionId}
+                            directory={effectiveSessionDirectory}
+                            carriesDraft={!draftOpen && currentSessionId !== null && currentSessionId === materializedDraftSessionId}
+                            canUnpin={!spaceArchive}
+                            onReveal={revealPinnedMessage}
+                        />
+                    ) : null}
                     <LivePartsVisible.Provider value={visible}>
                         <PauseClock paused={!onScreen}>{sessionSurface}</PauseClock>
                     </LivePartsVisible.Provider>

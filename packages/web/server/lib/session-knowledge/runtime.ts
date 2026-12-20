@@ -393,17 +393,19 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
 
     let notes: KnowledgeSummary['notes'] = [];
     let plans: KnowledgeSummary['plans'] = [];
-    try {
+    let unreadablePlans: string[] = [];
+    if (pins.notes.length > 0 || pins.plans.length > 0) {
       const context = await projectContextRuntime.readContext(projectId);
       const noteIds = new Set(pins.notes);
       const planIds = new Set(pins.plans);
       notes = (context.notes || []).filter((note) => noteIds.has(note.id))
-        .map((note) => ({ id: note.id, body: note.body }));
+        .map((note) => ({ id: note.id, body: note.body, origin: note.origin ?? null }));
       plans = (context.plans || []).filter((plan) => planIds.has(plan.id))
         .map((plan) => ({ id: plan.id, title: plan.title }));
-    } catch {
-      notes = [];
-      plans = [];
+      if (context.sharedPlansError) {
+        const readable = new Set(plans.map((plan) => plan.id));
+        unreadablePlans = pins.plans.filter((id) => !readable.has(id));
+      }
     }
 
     let memory = { global: 0, project: 0 };
@@ -422,12 +424,13 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       }
     }
 
-    return { notes, plans, memory };
+    const summary: KnowledgeSummary = { notes, plans, memory };
+    if (unreadablePlans.length > 0) summary.unreadablePlans = unreadablePlans;
+    return summary;
   };
 
   const collectSummaryForSession = async (sessionId: string, directory: string) => {
-    const session = await readStoredSession(sessionId).catch(() => null);
-    const pins = readPins(session);
+    const pins = readPins(readSessionMetadata ? await readStoredSession(sessionId) : null);
     const summary = await collectSummary(directory, pins);
     for (const copy of pins.copies ?? []) {
       if (copy.kind === 'note') summary.notes.push({ id: copy.id, body: copy.body });

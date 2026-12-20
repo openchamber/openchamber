@@ -12,6 +12,7 @@ import { disposeTerminalInputTransport } from '@/lib/terminalApi';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
+import { resetSessionKnowledge } from '@/stores/useSessionKnowledgeStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useAutoReviewStore } from '@/stores/useAutoReviewStore';
 import { resetPrWatchesForRuntimeSwitch } from '@/sync/pr-watch';
@@ -86,6 +87,7 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   });
   useProjectsStore.getState().resetForRuntimeSwitch();
   useProjectContextStore.getState().reset();
+  resetSessionKnowledge();
   useGlobalSessionsStore.getState().resetForRuntimeSwitch();
   useSpacesStore.getState().resetForRuntimeSwitch();
   useNodesStore.getState().resetForRuntimeSwitch(detail.runtimeKey);

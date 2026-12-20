@@ -57,6 +57,41 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - A remembered reading position is captured before the list is hidden, because ref cleanup can run after the hide when nothing measurable is left. A hidden container never overwrites it.
 - A message link is an explicit request: it loads history until the message is found or the history ends. A remembered position is a convenience and gives up after a few batches.
 
+### Pinned knowledge and the phone's pinned row
+
+`useSessionKnowledge` is the one reader of `useSessionKnowledgeStore`
+(`stores/DOCUMENTATION.md`). It reads when the store holds nothing for the
+session, when the pins on the session's record differ from the ones the held
+answer was read for, and when the last read failed. A new subscriber to the
+event stream is told at once that the stream is ready; the hook skips that
+replay, so only a later connection earns a read.
+
+`usePinnedMessageLabels` gives one label per pinned message. A message in the
+loaded transcript is read from there; any other is read from the server once,
+and the reads are shared by host, session and message, so Work status and the
+pinned row never read the same message twice. `last` reads only the last
+message the server still has, which is what the closed row shows. A new `retry`
+value reads failed labels once more: Work status passes one per mount, the row
+one per sheet opening. A failed read is never retried on its own, so a server
+that keeps failing gets one request per label.
+
+`usePinnedRowItems` builds what the row shows (`components/chat/column`). The
+pinned message ids are worked out once per metadata object, because a session
+record is replaced on every streamed step while its metadata object stays.
+The project its notes and plans open in comes from the directory of the chat it
+shows: during a switch the previous chat stays on screen while the app's
+selection already names the next one.
+While its instance was a draft it remembers what it showed, and shows that
+again for the session the draft became until that session's pins are known.
+
+`useKnowledgeNoteRequest` completes a note request in the Project knowledge
+panel (`components/session/project-context/DOCUMENTATION.md`). A request that
+arrives while the panel is hidden waits, because the drawer is about to show
+it; a panel that was visible and is hidden drops the request.
+
+`useTranscriptTopEdgeHold` keeps the reader's place when a strip above the
+transcript appears or leaves (`components/chat/lib/scroll/DOCUMENTATION.md`).
+
 ### Scroll hover pause
 
 - `useScrollHoverPause` marks the transcript scroller `data-scroll-paused` when the transcript itself scrolls within 100 ms of a `wheel` event (a mouse wheel or trackpad, momentum included; a wheel that starts inside a nested scroller such as a reasoning trace, a code block or a long sticky prompt, or a mostly sideways one, never counts, even when it chains on to the transcript) and clears it 150 ms after the last such scroll; `index.css` then takes pointer events off the content. Only `wheel` arms it, and never with a button held: a scroll the app makes itself (following a stream), a scrollbar drag, keys, touch and a drag selection past the edge never pause. Any pointer movement or press ends a pause at once. A press with the pointer perfectly still within that window still lands on the scroller rather than the content.

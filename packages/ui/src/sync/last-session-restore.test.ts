@@ -5,7 +5,8 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { clearLastActiveSession, persistLastActiveSession, readLastActiveSession } from './last-session-cache';
 import { beginLastSessionRestore, restoreLastActiveSession } from './last-session-restore';
-import { useSessionUIStore, type SetCurrentSessionOptions } from './session-ui-store';
+import type { SetCurrentSessionOptions } from './session-selection-options';
+import { useSessionUIStore } from './session-ui-store';
 
 const session = (id: string): Session => ({
     id,

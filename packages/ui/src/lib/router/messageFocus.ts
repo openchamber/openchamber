@@ -8,7 +8,7 @@ const LINK_IDENTIFIER_RE = /^[A-Za-z0-9_-]{1,128}$/;
 export const isLinkIdentifier = (value: string): boolean => LINK_IDENTIFIER_RE.test(value);
 
 type FocusTarget =
-    | { readonly source: 'link'; readonly messageId: string }
+    | { readonly source: 'link'; readonly messageId: string; readonly showHidden: boolean }
     | { readonly source: 'guest'; readonly messageId: string | null; readonly isCurrentRuntime: () => boolean };
 
 export type MessageFocusRequest = FocusTarget & {
@@ -41,9 +41,9 @@ const requestFocus = (sessionId: string, target: FocusTarget): void => {
     notifyStatus();
 };
 
-export const requestMessageFocus = (sessionId: string, messageId: string): void => {
+export const requestMessageFocus = (sessionId: string, messageId: string, showHidden = false): void => {
     if (!isLinkIdentifier(sessionId) || !isLinkIdentifier(messageId)) return;
-    requestFocus(sessionId, { source: 'link', messageId });
+    requestFocus(sessionId, { source: 'link', messageId, showHidden });
 };
 
 export const requestGuestSessionFocus = (sessionId: string, messageId?: string): void => {

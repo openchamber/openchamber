@@ -13,7 +13,7 @@ import { formatKnowledgeDate, splitNoteTitle } from './knowledgeFormat';
 import { noteDeleteKey, scheduleKnowledgeDelete, usePendingKnowledgeDeletes } from './pendingKnowledgeDeletes';
 import { useI18n } from '@/lib/i18n';
 import { PROJECT_NOTE_BODY_MAX_LENGTH, type ProjectNote, type ProjectRef } from '@/lib/projectContextApi';
-import { openSessionLink } from '@/lib/router/openSessionFromRoute';
+import { openSession } from '@/lib/router/openSessionFromRoute';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 
@@ -26,7 +26,7 @@ const PREVIEW_FADE_MIN_LINES = 4;
 const PREVIEW_FADE_MASK = 'linear-gradient(to bottom, black 55%, transparent)';
 const PREVIEW_FADE_STYLE: React.CSSProperties = { maskImage: PREVIEW_FADE_MASK, WebkitMaskImage: PREVIEW_FADE_MASK };
 
-const NoteMeta: React.FC<{ note: ProjectNote; pinned: boolean }> = ({ note, pinned }) => {
+const NoteMeta: React.FC<{ note: ProjectNote; pinned: boolean; onNavigatedToChat?: () => void }> = ({ note, pinned, onNavigatedToChat }) => {
   const { t } = useI18n();
   const sourceLabel = note.source === 'selection'
     ? t('rightSidebar.contextNotesTodo.notes.source.selection')
@@ -42,7 +42,11 @@ const NoteMeta: React.FC<{ note: ProjectNote; pinned: boolean }> = ({ note, pinn
           type="button"
           onClick={(event) => {
             event.stopPropagation();
-            void openSessionLink(origin.sessionId, origin.messageId ?? null);
+            void openSession(origin.sessionId, {
+              messageId: origin.messageId,
+              showHiddenMessage: true,
+              onArrive: onNavigatedToChat,
+            });
           }}
           className="text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={t('rightSidebar.contextNotesTodo.notes.source.open')}
@@ -75,7 +79,8 @@ const NoteCard: React.FC<{
   onTogglePinned: () => void;
   onDelete: () => void;
   selected: boolean;
-}> = ({ note, pinned, onOpen, onTogglePinned, onDelete , selected}) => {
+  onNavigatedToChat?: () => void;
+}> = ({ note, pinned, onOpen, onTogglePinned, onDelete, selected, onNavigatedToChat }) => {
   const { t } = useI18n();
   const { title, rest } = React.useMemo(() => splitNoteTitle(note.body), [note.body]);
   const fadePreview = rest.length > PREVIEW_FADE_MIN_CHARS || rest.split('\n').length > PREVIEW_FADE_MIN_LINES;
@@ -104,7 +109,7 @@ const NoteCard: React.FC<{
         </>
       )}
       menuItems={menuItems}
-      footer={<NoteMeta note={note} pinned={pinned} />}
+      footer={<NoteMeta note={note} pinned={pinned} onNavigatedToChat={onNavigatedToChat} />}
     >
       {rest ? (
         <div
@@ -129,7 +134,8 @@ const NoteView: React.FC<{
   onDelete: () => void;
   onClose: () => void;
   showBack: boolean;
-}> = ({ note, pinned, onSaveBody, onTogglePinned, onDelete, onClose , showBack}) => {
+  onNavigatedToChat?: () => void;
+}> = ({ note, pinned, onSaveBody, onTogglePinned, onDelete, onClose, showBack, onNavigatedToChat }) => {
   const { t } = useI18n();
   const [draft, setDraft] = React.useState(note.body);
   const lastSentRef = React.useRef(note.body);
@@ -210,7 +216,7 @@ const NoteView: React.FC<{
       showBack={showBack}
       backLabel={t('rightSidebar.contextNotesTodo.notes.actions.back')}
       onClose={onClose}
-      meta={<NoteMeta note={note} pinned={pinned} />}
+      meta={<NoteMeta note={note} pinned={pinned} onNavigatedToChat={onNavigatedToChat} />}
       actions={(
         <>
           <KnowledgePinToggle alwaysVisible pinned={pinned} onToggle={onTogglePinned} />
@@ -249,7 +255,8 @@ export const NotesSection: React.FC<{
   openNoteId: string | null;
   onOpenNote: (noteId: string | null) => void;
   split: boolean;
-}> = ({ projectRef, notes, disabled, query, pinnedNoteIds, onTogglePinned, openNoteId, onOpenNote, split }) => {
+  onNavigatedToChat?: () => void;
+}> = ({ projectRef, notes, disabled, query, pinnedNoteIds, onTogglePinned, openNoteId, onOpenNote, split, onNavigatedToChat }) => {
   const { t } = useI18n();
   const createNote = useProjectContextStore((state) => state.createNote);
   const saveNoteBody = useProjectContextStore((state) => state.saveNoteBody);
@@ -328,6 +335,7 @@ export const NotesSection: React.FC<{
       onDelete={() => handleDelete(openNote.id)}
       showBack={!split}
       onClose={() => onOpenNote(null)}
+      onNavigatedToChat={onNavigatedToChat}
     />
   ) : null;
 
@@ -361,6 +369,7 @@ export const NotesSection: React.FC<{
               onOpen={() => onOpenNote(note.id)}
               onTogglePinned={() => void handleTogglePinned(note.id, !pinnedNoteIds.has(note.id))}
               onDelete={() => handleDelete(note.id)}
+              onNavigatedToChat={onNavigatedToChat}
             />
           ))}
         </ul>

@@ -3,10 +3,16 @@ import type { PermissionRule } from '../opencode/permission-rules.js';
 
 type InstructionEntries = ReturnType<typeof createOpenCodeClient>['experimental']['session']['instructions']['entry'];
 
+export interface KnowledgeNoteOrigin {
+  sessionId: string;
+  messageId?: string;
+}
+
 export interface KnowledgeNote {
   id: string;
   body: string;
   createdAt: number;
+  origin?: KnowledgeNoteOrigin;
 }
 
 export interface KnowledgePlan {
@@ -85,9 +91,16 @@ export interface KnowledgeEntries {
   'openchamber.lead-brief'?: string;
 }
 
+export interface KnowledgeSummaryNote {
+  id: string;
+  body: string;
+  origin?: KnowledgeNoteOrigin | null;
+}
+
 export interface KnowledgeSummary {
-  notes: Pick<KnowledgeNote, 'id' | 'body'>[];
+  notes: KnowledgeSummaryNote[];
   plans: Pick<KnowledgePlan, 'id' | 'title'>[];
+  unreadablePlans?: string[];
   memory: { global: number; project: number };
 }
 
@@ -96,6 +109,7 @@ export interface SessionKnowledgeDependencies {
     readContext: (projectId: string) => Promise<{
       notes: KnowledgeNote[];
       plans: Pick<KnowledgePlan, 'id' | 'title'>[];
+      sharedPlansError?: string | undefined;
     }>;
     readPlan: (projectId: string, planId: string) => Promise<{ body: string } | null>;
   };

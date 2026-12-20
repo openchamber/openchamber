@@ -20,14 +20,17 @@ vi.mock('@openchamber/ui/stores/useGlobalSessionsStore', () => ({
 }));
 vi.mock('@openchamber/ui/sync/session-ui-store', async () => {
   const { create } = await import('zustand');
+  let navigationRevision = 0;
   return {
+    getAdmissionNavigationRevision: () => navigationRevision,
     useSessionUIStore: create((set) => ({
       currentSessionId: 'ses_A',
       currentSessionDirectory: '/project',
       getDirectoryForSession: () => '/project',
-      setCurrentSession: (id: string, directory: string) => set({
-        currentSessionId: id, currentSessionDirectory: directory,
-      }),
+      setCurrentSession: (id: string, directory: string) => {
+        navigationRevision += 1;
+        set({ currentSessionId: id, currentSessionDirectory: directory });
+      },
     })),
   };
 });

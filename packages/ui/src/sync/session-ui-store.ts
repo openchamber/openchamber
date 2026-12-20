@@ -114,6 +114,7 @@ import { useSelectionStore } from "./selection-store"
 import { getViewportSessionMemory, useViewportStore, viewportSessionKey } from "./viewport-store"
 import { useSessionWorktreeStore } from "./session-worktree-store"
 import { getAttachedSessionDirectory } from "./session-worktree-contract"
+import type { SetCurrentSessionOptions } from "./session-selection-options"
 import { captureRuntimeInstance, getRuntimeKey, isTransientRuntimeKey } from "@/lib/runtime-switch"
 import { clearLastActiveSession, persistLastActiveSession, readLastActiveSession } from "./last-session-cache"
 import { createSessionDraftId, useSessionDraftsStore } from "@/stores/useSessionDraftsStore"
@@ -305,12 +306,6 @@ export type NewSessionDraftState = {
   preparedChatDirectory?: string | null
   workDraftId?: string
   lead?: boolean
-}
-
-export type SetCurrentSessionOptions = {
-  transition?: "submitted-draft"
-  keepSingleProject?: boolean
-  confirmedDirectory?: boolean
 }
 
 export type SessionUIState = {
@@ -1249,6 +1244,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     } else {
       setActiveSession("", "")
     }
+    options?.onSelected?.()
   },
 
   clearMaterializedDraftSession: (sessionId) => {

@@ -127,6 +127,86 @@ test('a machine session includes the selected hub copies on send and drops them 
   expect(instructionEntries.held.get(PINNED)).not.toContain('Only on the hub');
 });
 
+describe('what the panel reads', () => {
+  const originStore = () => ({
+    ...pinnedStore(),
+    projectContextRuntime: {
+      readContext: async () => ({
+        notes: [
+          note({ id: 'n1', origin: { sessionId: 'ses_a', messageId: 'msg_1' } }),
+          note({ id: 'n2', body: 'Written by hand.' }),
+          note({ id: 'n3', body: 'Not pinned here.', origin: { sessionId: 'ses_b' } }),
+        ],
+        todos: [],
+        plans: [plan()],
+      }),
+    },
+  });
+
+  test('each pinned note carries its origin, and a note without one says so', async () => {
+    const store = originStore();
+    await store.persistSessionMetadata('ses_a', DIRECTORY, { openchamber: { project_context_pins: { notes: ['n1', 'n2'], plans: ['p1'] } } });
+    const summary = await createRuntime(store).collectSummaryForSession('ses_a', DIRECTORY);
+    expect(summary.notes).toEqual([
+      { id: 'n1', body: 'Pinned note body.', origin: { sessionId: 'ses_a', messageId: 'msg_1' } },
+      { id: 'n2', body: 'Written by hand.', origin: null },
+    ]);
+    expect(summary.plans).toEqual([{ id: 'p1', title: 'Migration plan' }]);
+  });
+
+  test('a text copy from another machine has no origin field', async () => {
+    const runtime = createRuntime(createMetadataStub());
+    await runtime.setPin('ses_a', DIRECTORY, 'note', 'hub:n1', true, { title: '', body: 'Hub note' });
+    expect((await runtime.collectSummaryForSession('ses_a', DIRECTORY)).notes).toEqual([{ id: 'hub:n1', body: 'Hub note' }]);
+  });
+
+  test('pinned notes that cannot be read fail the read, and so do pins that cannot be read', async () => {
+    const unreadableProject = createRuntime({
+      ...pinnedStore(),
+      projectContextRuntime: { readContext: async () => { throw new Error('unreadable'); } },
+    });
+    await expect(unreadableProject.collectSummaryForSession('ses_a', DIRECTORY)).rejects.toThrow('unreadable');
+
+    const unreadablePins = createRuntime({
+      ...pinnedStore(),
+      readSessionMetadata: async () => { throw new Error('session store down'); },
+    });
+    await expect(unreadablePins.collectSummaryForSession('ses_a', DIRECTORY)).rejects.toThrow('session store down');
+  });
+
+  test('shared plans that cannot be read are named beside what was read, and come back once they can be', async () => {
+    const shared = plan({ id: 'shared:team.md', title: 'Team plan' });
+    let broken = true;
+    const store = createMetadataStub({ ses_a: { openchamber: { project_context_pins: { notes: ['n1'], plans: ['p1', shared.id] } } } });
+    const runtime = createRuntime({
+      ...store,
+      projectContextRuntime: {
+        readContext: async () => (broken
+          ? { notes: [note()], todos: [], plans: [plan()], sharedPlansError: 'project.json is invalid' }
+          : { notes: [note()], todos: [], plans: [plan(), shared] }),
+      },
+    });
+
+    const partial = await runtime.collectSummaryForSession('ses_a', DIRECTORY);
+    expect(partial.notes.map((entry) => entry.id)).toEqual(['n1']);
+    expect(partial.plans).toEqual([{ id: 'p1', title: 'Migration plan' }]);
+    expect(partial.unreadablePlans).toEqual([shared.id]);
+
+    broken = false;
+    const whole = await runtime.collectSummaryForSession('ses_a', DIRECTORY);
+    expect(whole.plans.map((entry) => entry.id)).toEqual(['p1', shared.id]);
+    expect(whole.unreadablePlans).toBeUndefined();
+  });
+
+  test('a session with nothing pinned answers without reading the project', async () => {
+    const runtime = createRuntime({
+      ...createMetadataStub({ ses_a: { openchamber: { project_context_pins: NO_PINS } } }),
+      projectContextRuntime: { readContext: async () => { throw new Error('unreadable'); } },
+    });
+    expect(await runtime.collectSummaryForSession('ses_a', DIRECTORY)).toEqual({ notes: [], plans: [], memory: { global: 1, project: 0 } });
+  });
+});
+
 describe('writing the knowledge into a session', () => {
   test('only updates changed entries and repairs inherited values even after a failed list', async () => {
     const instructionEntries = createEntriesStub();

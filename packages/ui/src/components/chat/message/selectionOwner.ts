@@ -1,3 +1,5 @@
+import { isLinkIdentifier } from '@/lib/router/messageFocus';
+
 const QUOTE_ROOT_SELECTOR = '[data-chat-quote-root]';
 
 export const renderedDiffHost = (node: Node): Element | null => {
@@ -73,3 +75,7 @@ export const ownedSelectionRange = (container: HTMLElement, selected: Range, ans
   const owner = answerSelection ? answerRootOfSelection(selected) : ownsSelection(container, selected) ? container : null;
   return owner && container.contains(owner) ? rangeWithinOwner(owner, selected) : null;
 };
+
+export const noteOrigin = (sessionId: string, messageId: string | null): { sessionId: string; messageId?: string } => (
+  messageId && isLinkIdentifier(messageId) ? { sessionId, messageId } : { sessionId }
+);
