@@ -65,6 +65,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             case BUSYBOX_MISSING: return "busybox_missing";
             case BUSYBOX_INCOMPLETE: return "busybox_incomplete";
             case MOUNT_NAMESPACE_UNAVAILABLE: return "mount_namespace_unavailable";
+            case MOUNT_UNAVAILABLE: return "mount_unavailable";
             default: return "error";
         }
     }
