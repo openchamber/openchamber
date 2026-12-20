@@ -16,6 +16,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
     private static final String PREFS = "openchamber_local_linux_runtime";
     private static final String KEY_VERIFIED_BUSYBOX = "verified_busybox_path";
     private static final String KEY_ROOTFS_PATH = "ubuntu_rootfs_path";
+    private static final int STORAGE_PERMISSION_REQUEST = 0x4f43;
 
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "openchamber-local-linux-runtime");
@@ -75,6 +76,80 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         });
     }
 
+
+
+    /** Reports whether the app UID can access the primary shared-storage tree. */
+    @PluginMethod
+    public void inspectPhoneStorageAccess(PluginCall call) {
+        Context appContext = applicationContextOrNull();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
+        boolean granted = UbuntuRuntimeProvisioner.hasPhoneStorageAccess(appContext);
+        String status;
+        if (granted) {
+            status = "granted";
+        } else if (android.os.Build.VERSION.SDK_INT >= 30) {
+            status = "all_files_access_required";
+        } else if (android.os.Build.VERSION.SDK_INT <= 28) {
+            status = "legacy_storage_permission_required";
+        } else {
+            status = "scoped_storage_limited";
+        }
+        JSObject result = new JSObject();
+        result.put("status", status);
+        result.put("granted", granted);
+        result.put("storagePath", "/storage/emulated/0");
+        call.resolve(result);
+    }
+
+    /** Opens the Android settings or legacy runtime permission prompt only after explicit user action. */
+    @PluginMethod
+    public void requestPhoneStorageAccess(PluginCall call) {
+        android.app.Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Android activity is unavailable");
+            return;
+        }
+        int sdk = android.os.Build.VERSION.SDK_INT;
+        if (sdk >= 30) {
+            android.content.Intent intent = new android.content.Intent(
+                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                android.net.Uri.parse("package:" + activity.getPackageName())
+            );
+            try {
+                activity.startActivity(intent);
+                call.resolve(new JSObject().put("status", "settings_opened"));
+            } catch (android.content.ActivityNotFoundException missingAppSettings) {
+                try {
+                    activity.startActivity(new android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
+                    ));
+                    call.resolve(new JSObject().put("status", "settings_opened"));
+                } catch (android.content.ActivityNotFoundException missingSettings) {
+                    call.resolve(new JSObject().put("status", "settings_unavailable"));
+                }
+            }
+            return;
+        }
+        if (sdk <= 28) {
+            if (UbuntuRuntimeProvisioner.hasPhoneStorageAccess(activity)) {
+                call.resolve(new JSObject().put("status", "granted"));
+                return;
+            }
+            activity.requestPermissions(
+                new String[] {
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                },
+                STORAGE_PERMISSION_REQUEST
+            );
+            call.resolve(new JSObject().put("status", "permission_prompted"));
+            return;
+        }
+        call.resolve(new JSObject().put("status", "scoped_storage_limited"));
+    }
 
     /** Installs the fixed Ubuntu Base image after Root was granted and BusyBox was probed. */
     @PluginMethod
@@ -149,6 +224,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             case UNSUPPORTED_ABI: return "unsupported_abi";
             case ROOTFS_NOT_READY: return "rootfs_not_ready";
             case DNS_UNAVAILABLE: return "dns_unavailable";
+            case SHARED_STORAGE_PERMISSION_REQUIRED: return "shared_storage_permission_required";
             case INSUFFICIENT_STORAGE: return "insufficient_storage";
             case SU_UNAVAILABLE: return "su_unavailable";
             case ROOT_DENIED: return "root_denied";
