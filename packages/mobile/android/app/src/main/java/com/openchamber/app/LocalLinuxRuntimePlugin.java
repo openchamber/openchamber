@@ -39,7 +39,11 @@ public class LocalLinuxRuntimePlugin extends Plugin {
      */
     @PluginMethod
     public void requestRootCapabilities(PluginCall call) {
-        Context appContext = getContext().getApplicationContext();
+        Context appContext = applicationContextOrNull();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
         worker.execute(() -> {
             RootRuntimeProbe.Result probe = RootRuntimeProbe.requestCapabilities(
                 RootRuntimeProbe.DEFAULT_TIMEOUT_MS
@@ -75,10 +79,13 @@ public class LocalLinuxRuntimePlugin extends Plugin {
     /** Installs the fixed Ubuntu Base image after Root was granted and BusyBox was probed. */
     @PluginMethod
     public void installUbuntuRootfs(PluginCall call) {
-        Context appContext = getContext().getApplicationContext();
-        String busyboxPath = appContext == null ? null :
-            appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString(KEY_VERIFIED_BUSYBOX, null);
+        Context appContext = applicationContextOrNull();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
+        String busyboxPath = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_VERIFIED_BUSYBOX, null);
         if (busyboxPath == null || busyboxPath.isEmpty()) {
             call.reject("Run the Root capability check successfully before installing Ubuntu");
             return;
@@ -219,6 +226,11 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             case MOUNT_UNAVAILABLE: return "mount_unavailable";
             default: return "error";
         }
+    }
+
+    private Context applicationContextOrNull() {
+        android.app.Activity activity = getActivity();
+        return activity == null ? null : activity.getApplicationContext();
     }
 
     @Override
