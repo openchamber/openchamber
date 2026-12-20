@@ -137,7 +137,12 @@ operation contracts belong to the runtime APIs and source-control modules.
   already there, and the tab is rewritten only when its scope changes, so a
   pending changed-file chip cannot loop through tab updates.
 - A changed-file chip settles once the turn snapshot does: a listed file is
-  revealed and scrolled to. On a miss, a fresh Git status in the file's
+  revealed and scrolled to, even while the search for repositories is out. A
+  miss inside the project keeps the request pending until that search ends;
+  when it finds no repository for the file, the file opens in the editor and
+  the panel stays on the turn. The turn view renders in a folder that is no
+  repository, since its diff comes from the session, and a repository becoming
+  active leaves its open and selected files alone. Otherwise a fresh Git status in the file's
   repository decides whether to reveal a working change or open the file in
   the editor. A chip with a renamed file's previous path reveals its current
   row. Staged entries and collapsed untracked folders count as working

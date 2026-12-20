@@ -2068,3 +2068,102 @@ test('turning off Show all repositories keeps only the active repository in the 
   expect(view.container.querySelector('[data-git-header-repository]')?.textContent).toBe('project-single-mode');
   await act(async () => { useUIStore.getState().setGitShowAllRepositories(true); });
 }, 90_000);
+
+test('turn scope keeps its own surface in a directory that is not a repository', async () => {
+  const root = '/project-not-a-repository';
+  const view = await mountGitView({ root, complete: true, statuses: [] });
+  // Working scope in a non-repo directory still shows the repository empty state.
+  await view.until(() => view.container.textContent?.includes('This directory is not a Git repository') === true);
+
+  // A turn diff comes from the session's tool parts, not from git: the turn
+  // scope must render its own surface instead of the repository empty state.
+  await view.scope('turn');
+  await view.until(() => view.container.textContent?.includes('No last turn changes to display') === true);
+  expect(view.container.textContent?.includes('This directory is not a Git repository')).toBe(false);
+
+  // Other scopes keep the guard: back to working, the empty state returns.
+  await view.scope('working');
+  await view.until(() => view.container.textContent?.includes('This directory is not a Git repository') === true);
+}, 60_000);
+
+// A chip clicked in a project that is no repository, while the search for repositories inside it is still out.
+const clickTurnChip = async (root: string, diffs: Array<{ file: string; patch: string; status: 'modified'; additions: number; deletions: number }>, nested: string[] = []) => {
+  const { opencodeClient } = await import('@/lib/opencode/client');
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const turnRead = spyOn(opencodeClient, 'getSessionTurnDiff').mockImplementation(async () => diffs);
+  const before = useSessionUIStore.getState().currentSessionId;
+  cleanups.push(() => {
+    turnRead.mockRestore();
+    useSessionUIStore.setState({ currentSessionId: before });
+    useUIStore.setState({ pendingTurnDiffFile: null, pendingFileFocusPath: null });
+  });
+  useSessionUIStore.setState({ currentSessionId: 'chip-session' });
+  useUIStore.setState({ pendingFileFocusPath: null });
+  const view = await mountGitView({
+    root, nested, complete: true, statuses: nested.map((directory) => [directory, status('main')]), hold: ['/api/fs/git-dirs'],
+    routes: ({ url }) => {
+      if (url.pathname === '/api/fs/stat') return Response.json({ path: `${root}/src/b.ts`, isFile: true, size: 6 });
+      return url.pathname === '/api/fs/read' ? new Response('hello\n') : undefined;
+    },
+  });
+  await view.until(() => view.held('/api/fs/git-dirs') > 0);
+  await act(async () => useUIStore.getState().setPendingTurnDiffFile({
+    file: `${root}/src/b.ts`, sessionId: 'chip-session', turnId: 'turn-one', panelSessionId: 'chip-session',
+  }));
+  await view.until(() => turnRead.mock.calls.length > 0);
+  await view.frames(5);
+  return { view, pending: () => useUIStore.getState().pendingTurnDiffFile, openedFile: () => useUIStore.getState().pendingFileFocusPath };
+};
+const notARepository = 'This directory is not a Git repository';
+
+test('a chip reveals its file of the turn diff while the search for repositories is still out, and the file stays open when a repository is found', async () => {
+  const root = '/project-chip-listed';
+  const diffOf = (file: string) => ({
+    file, status: 'modified' as const, additions: 1, deletions: 0,
+    patch: `--- a/${file}\n+++ b/${file}\n@@ -1,1 +1,2 @@\n first line\n+added line\n`,
+  });
+  const { view, pending, openedFile } = await clickTurnChip(root, [diffOf('src/a.ts'), diffOf('src/b.ts')], [`${root}/api`]);
+  const expanded = () => [...view.container.querySelectorAll('[role="button"][aria-expanded="true"]')].map((header) => header.textContent ?? '');
+  await view.until(() => expanded().length > 0);
+
+  expect(expanded()).toHaveLength(1);
+  expect(expanded()[0]).toContain('b.ts');
+  expect(view.held('/api/fs/git-dirs')).toBeGreaterThan(0);
+  expect(pending()).toBeNull();
+  expect(openedFile()).toBeNull();
+
+  const { useGitStore } = await import('@/stores/useGitStore');
+  await act(async () => view.release('/api/fs/git-dirs'));
+  await view.until(() => useGitStore.getState().nestedRepoSelection.get(root) === `${root}/api`);
+  await view.frames(5);
+  expect(expanded()).toHaveLength(1);
+  expect(expanded()[0]).toContain('b.ts');
+}, 60_000);
+
+test('a chip whose turn diff is empty waits for the search for repositories, then opens its file', async () => {
+  const root = '/project-chip-unlisted';
+  const { view, pending, openedFile } = await clickTurnChip(root, []);
+  expect(pending()).not.toBeNull();
+  expect(openedFile()).toBeNull();
+  expect(view.container.textContent).toContain('No last turn changes to display');
+
+  await act(async () => view.release('/api/fs/git-dirs'));
+  await view.until(() => openedFile() === `${root}/src/b.ts`);
+  await view.until(() => pending() === null);
+  expect(view.container.textContent).toContain('No last turn changes to display');
+  expect(view.container.textContent).not.toContain(notARepository);
+
+  await view.scope('working');
+  await view.until(() => view.container.textContent?.includes(notARepository) === true);
+}, 60_000);
+
+test('a chip whose turn diff is empty goes to Changed when the search for repositories fails', async () => {
+  const { view, pending, openedFile } = await clickTurnChip('/project-chip-failed-search', []);
+  expect(pending()).not.toBeNull();
+
+  await act(async () => view.release('/api/fs/git-dirs', Response.json({ error: 'Permission denied' }, { status: 500 })));
+  await view.until(() => pending() === null);
+  await view.until(() => view.container.textContent?.includes('No last turn changes to display') === false);
+  expect(openedFile()).toBeNull();
+}, 60_000);

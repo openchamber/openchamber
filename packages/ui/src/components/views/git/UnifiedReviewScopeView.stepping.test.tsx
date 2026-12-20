@@ -137,7 +137,7 @@ test('Alt+Down in the narrow review accordion expands an offscreen file and brin
         <UnifiedReviewScopeView
           visible isWide={false} rootDirectory={DIRECTORY} effectiveDirectory={DIRECTORY} activeDiffScope="pr"
           onScopeChange={noop} totalWorkingFileCount={0} onCopyCommitHash={noop} onCommitConflict={noop}
-          onCommitActionSuccess={noop} rootIsGitRepo nestedRepos={undefined}
+          onCommitActionSuccess={noop} rootIsGitRepo repositoriesPending={false} nestedRepos={undefined}
         />
       </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
     });
