@@ -343,8 +343,7 @@ public final class LocalLinuxRuntimeService extends Service {
         activeProcess = null;
         Thread launcher = launcherThread;
         if (launcher != null && launcher != Thread.currentThread()) launcher.interrupt();
-        launcherThread = null;
-        STARTING.set(false);
+        // launchAndMonitor releases STARTING in its finally block after it has observed shutdown.
         setState(this, "stopped", null);
         super.onDestroy();
     }
