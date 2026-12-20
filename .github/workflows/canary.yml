@@ -242,7 +242,7 @@ jobs:
     name: Build Windows (${{ matrix.arch }})
     # windows-latest resolves to a runner with Visual Studio 18, which this
     # Electron/node-gyp stack does not detect correctly.
-    runs-on: windows-2022
+    runs-on: windows-2025
     strategy:
       fail-fast: true
       matrix:

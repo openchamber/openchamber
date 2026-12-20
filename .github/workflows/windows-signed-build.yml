@@ -38,7 +38,7 @@ jobs:
     name: Build Windows app for signing (${{ matrix.arch }})
     # windows-latest currently resolves to a runner with Visual Studio 18,
     # which this Electron/node-gyp stack does not detect correctly.
-    runs-on: windows-2022
+    runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
@@ -183,7 +183,7 @@ jobs:
   build-installer:
     needs: sign-app
     name: Build signed Windows installer (${{ matrix.arch }})
-    runs-on: windows-2022
+    runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
