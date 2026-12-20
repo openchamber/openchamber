@@ -121,7 +121,7 @@ Watched upstream issues, checked on every new tag (status with
 ## Patches over OpenCode's bugs
 
 The bundled server carries patches in `packages/web/scripts/prepare-opencode-server.mjs` and `packages/web/opencode-server/` (reasons in `packages/web/opencode-server/DOCUMENTATION.md`). On every new tag, read
-`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts packages/core/src/mcp/stdio.ts packages/core/src/mcp/pool.ts packages/cli/script/build.ts`
+`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts packages/core/src/mcp/stdio.ts packages/core/src/mcp/pool.ts packages/core/src/session/execution/subagent-report.ts packages/cli/script/build.ts`
 and say for each patch whether it stays:
 
 - **Deleted folder** (`fs.watch` wrapper in `windows-folder-watch.mjs`): goes when `watcher.ts` itself closes
@@ -161,6 +161,16 @@ and say for each patch whether it stays:
   Walkthrough and Small Model calls. Bundling fails if `GenerateHandler`'s
   `services` line or handler return statement changes: port the rewrite, or drop
   it when upstream OpenCode honors the request directory itself.
+- **Declared interim subagent notes** (`quietSubagentReportPlugin` in
+  `packages/web/scripts/prepare-opencode-server.mjs`, `packages/web/opencode-server/quiet-subagent-report.mjs`
+  and the `openchamber_interim` tool in `packages/web/server/lib/agent-tool/interim-note.ts`):
+  OpenCode wakes a parent each time its subagent goes idle, also when the
+  subagent only waits for its own background command. Under a parent another
+  agent runs (`operator-child`), a report the subagent declared interim stays
+  unread until something else wakes the parent, for 10 minutes at most.
+  Bundling fails when `deliverReport` changes: port the rewrite. Drop all three
+  once OpenCode stops waking a parent for such a note, or `subagent_join`
+  becomes the default.
 
 A patch is removed or ported only after its Windows scenario ran on the new
 tag's staged server: delete an open worktree and see idle CPU fall back to

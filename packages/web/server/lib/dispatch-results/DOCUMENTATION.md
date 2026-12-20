@@ -499,7 +499,11 @@ OpenCode and the server list: a shell or job whose job OpenCode lists as
 running, a subagent that is busy or owns a running job, itself or through a
 subagent of its own, a pending session result, a listed wait, a workflow run that has not ended. Once per
 connection to OpenCode (start and every hub reconnect) a bound shell is also
-asked of OpenCode's shell route itself. An item that ended is reported to the
+asked of OpenCode's shell route itself. A command a subagent runs is asked
+there on every read (`own-work.ts`): OpenCode goes on listing it as running after
+a restart that ended it, and the subagent would look at work forever. For the
+same reason a subagent's own subagent counts only while it is busy or owns
+running work. An item that ended is reported to the
 child once, after the same 30 seconds a wake gets to start a turn, counted
 per item (`ended` on
 the item, persisted), in a check-in that says per item what became of it:

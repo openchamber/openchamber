@@ -263,6 +263,19 @@ from the schema rather than leaving them visible. The plugin is injected only
 when OpenChamber launches and owns the OpenCode process, and not at all when
 both settings are `false`.
 
+- `openchamber_interim` (`interim-note.ts`) — how a subagent says the turn it
+  ends is only a pause for its own background work. It takes no input and
+  never calls the OpenChamber server: it marks the session in a registry that the bundled OpenCode
+  publishes as `globalThis[Symbol.for("openchamber.subagent.interim")]`, and
+  the bundle then leaves that report unread in the parent's inbox
+  (`packages/web/opencode-server/DOCUMENTATION.md`, *Why a declared interim note
+  waits in an agent-run parent's inbox*). An OpenCode without the registry gets
+  no such tool. Only a subagent whose parent is a top-level `ownWork` session
+  is offered it; a subagent copies its parent's metadata, so the check reads
+  the parent. Any other tool call or a new message clears the mark, so a
+  question or a result that follows is delivered at once. Models skipped the
+  tool when only its description named it, so the result of a shell command
+  that goes to the background reminds such a subagent of it.
 - `openchamber`, `openchamber_schedule`, `openchamber_web`,
   `openchamber_memory`, `openchamber_knowledge` and `openchamber_notify` are
   registered with `codemode: true`, behind OpenCode's Code Mode `execute`
@@ -278,8 +291,8 @@ both settings are `false`.
   All other actions of the four tools require a visible row before the
   callback. Only the host can mark a call as visible. The result
   adds saved image paths or the proposed run ID to the row; no secret value
-  or command output goes into card metadata. `openchamber_workflow_answer`
-  and `openchamber_report` stay direct for the reasons in their entries above.
+  or command output goes into card metadata. `openchamber_workflow_answer`,
+  `openchamber_report` and `openchamber_interim` stay direct for the reasons in their entries above.
 - Behind Code Mode each tool also registers a namespace of its own name with
   a one-line description (`toolNamespaces`). The catalog always
   lists namespaces with their descriptions but tools only within a small

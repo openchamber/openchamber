@@ -1521,6 +1521,41 @@ describe('dispatch results runtime', () => {
         pass(30);
         await reaches('ses_child', 1);
       });
+
+      it('wakes the child when an OpenCode restart lost the command its subagent waited on, though OpenCode still lists it running', async () => {
+        const subagent = { kind: 'subagent', id: 'ses_sub', label: 'review' };
+        const shell = { kind: 'shell', id: 'sh_1', sessionID: 'ses_sub', status: 'running', time: { started: 2 }, command: 'sleep 90' };
+        const { openCode, sentTo, reaches, pass } = await startBound(bound(subagent), { jobs: [shell] });
+        openCode.state.sessions.ses_sub = { id: 'ses_sub', parentID: 'ses_child', title: 'review', location: { directory: '/repo' } };
+        openCode.state.shells.sh_1 = { id: 'sh_1', status: 'running', file: '/data/shell/sh_1.out' };
+        pass(60_000);
+        await settle();
+        expect(sentTo('ses_child')).toEqual([]);
+        openCode.state.shells.sh_1 = 'gone';
+        pass(60_000);
+        await settle();
+        pass(30);
+        await reaches('ses_child', 1);
+        expect(sentTo('ses_child')[0].text).toContain('- subagent ses_sub (review) stopped: its background command sh_1 is gone, as after an OpenCode restart, and will not wake it.');
+      });
+
+      it('wakes the child when an OpenCode restart ended the subagent its own subagent waited on', async () => {
+        const subagent = { kind: 'subagent', id: 'ses_sub', label: 'review' };
+        const nested = { kind: 'subagent', id: 'ses_deep', sessionID: 'ses_sub', status: 'running', time: { started: 2 }, childSessionID: 'ses_deep', title: 'nested' };
+        const { openCode, sentTo, reaches, pass } = await startBound(bound(subagent), { jobs: [nested], active: { ses_deep: { type: 'running' } } });
+        openCode.state.sessions.ses_sub = { id: 'ses_sub', parentID: 'ses_child', title: 'review', location: { directory: '/repo' } };
+        openCode.state.sessions.ses_deep = { id: 'ses_deep', parentID: 'ses_sub', title: 'nested', location: { directory: '/repo' } };
+        openCode.state.active = { ses_deep: { type: 'running' } };
+        pass(60_000);
+        await settle();
+        expect(sentTo('ses_child')).toEqual([]);
+        openCode.state.active = {};
+        pass(60_000);
+        await settle();
+        pass(30);
+        await reaches('ses_child', 1);
+        expect(sentTo('ses_child')[0].text).toContain('- subagent ses_sub (review) stopped: its subagent ses_deep is gone, as after an OpenCode restart, and will not wake it.');
+      });
     });
 
     it('wakes the parent instead of a third check-in on one wait, then goes on following', async () => {

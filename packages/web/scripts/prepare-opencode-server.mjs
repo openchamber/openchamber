@@ -201,6 +201,34 @@ const headWatchPlugin = (rewritten) => ({
   },
 });
 
+const quietSubagentReportPlugin = (rewritten) => ({
+  name: 'opencode-quiet-subagent-report',
+  setup(build) {
+    build.onResolve({ filter: /^openchamber:quiet-subagent-report$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'quiet-subagent-report.mjs') }));
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      const start = code.indexOf('const deliverReport = Effect.fnUntraced(');
+      if (start === -1) return undefined;
+      const end = code.indexOf('const settleHeldReport = ', start);
+      let body = code.slice(start, end);
+      for (const [original, next] of [
+        ['const delivered = yield* ', `const quiet = __ocTakeQuietReport({ report, join, parent: yield* deps.store.get(parentID) });
+      const delivered = yield* `],
+        ['wake: true', 'wake: !quiet'],
+        ['yield* deps.poke(parentID);', 'yield* quiet ? __ocWakeAtLimit(Effect, { report, deps }) : deps.poke(parentID);'],
+      ]) {
+        if (end === -1 || body.split(original).length !== 2) throw new Error(`Cannot find the OpenCode subagent report wake: ${original}`);
+        body = body.replace(original, next);
+      }
+      rewritten.add(args.path);
+      return {
+        loader: 'js',
+        contents: `import { takeQuietReport as __ocTakeQuietReport, wakeAtLimit as __ocWakeAtLimit } from "openchamber:quiet-subagent-report";\n${code.slice(0, start)}${body}${code.slice(end)}`,
+      };
+    });
+  },
+});
+
 const mcpPoolCwdPlugin = (rewritten) => ({
   name: 'opencode-mcp-pool-cwd',
   setup(build) {
@@ -604,6 +632,7 @@ export const bundleOpenCodeServer = async ({
   const headWatches = new Set();
   const worktreeReleases = new Set();
   const chatCards = new Set();
+  const quietSubagentReports = new Set();
   const mcpPoolCwds = new Set();
   const generateLocations = new Set();
   const preserveRevertFiles = new Set();
@@ -631,6 +660,7 @@ export const bundleOpenCodeServer = async ({
       chatCardsPlugin(chatCards),
       headWatchPlugin(headWatches),
       worktreeReleasePlugin(worktreeReleases),
+      quietSubagentReportPlugin(quietSubagentReports),
       mcpPoolCwdPlugin(mcpPoolCwds),
       generateLocationPlugin(generateLocations),
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(webRoot, 'opencode-server', 'plugin-secrets.mjs')),
@@ -649,6 +679,7 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
+  if (!quietSubagentReports.size) throw new Error('Failed to hold interim subagent notes');
   if (!chatCards.size) throw new Error('Failed to bundle Code Mode chat cards');
   if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');

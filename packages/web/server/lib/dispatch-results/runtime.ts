@@ -351,6 +351,7 @@ export function createDispatchResultsRuntime({
     dispatched: (sessionId, active) => [...new Set(Array.from(entries.values())
       .filter((entry) => !entry.remoteOwner && entry.parentSessionId === sessionId && (!entry.follow || active.has(entry.sessionId) || entry.held || entry.watching || entry.waiting))
       .map((entry) => entry.sessionId).concat(watchReports?.pendingChildren(sessionId) ?? []))],
+    readShell: (shellId, directory) => readShell(shellId, directory),
   });
 
   const { readShell, readWork, boundWait } = createBoundWaitReads({

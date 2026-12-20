@@ -95,6 +95,18 @@ The bundle carries the JavaScript of `@parcel/watcher` and `@ff-labs/fff-node` f
 
 `ffi-rs`, FFF's binary finder, photon's wasm loader and Turndown look for files next to their own package at run time, which a bundle no longer has; `jsonc-parser`'s `main` is a UMD build that requires its parts at run time. The plugin in `prepare-opencode-server.mjs` makes the same rewrites as OpenCode's Node build (`packages/cli/vite.node.config.ts`) and takes `jsonc-parser`'s ESM entry, so each loader reads the staged file or bundled module instead.
 
+### Why a declared interim note waits in an agent-run parent's inbox
+
+OpenCode reports to the parent every time a subagent goes idle and wakes it for a model turn, also when the subagent only said "the build is running" and its own command will wake it again. The parent has nothing to act on, so that turn is wasted. `quietSubagentReportPlugin` changes `deliverReport` so that such a report is admitted to the parent's inbox without a wake; the parent reads it with whatever wakes it next, normally the subagent's final report.
+
+The report itself cannot say which kind it is: it carries the last text, the status and the list of running work, the same for a progress note, for a question asked while a command runs and for a finished task that leaves a dev server up. An earlier version held every report with running work and delivered questions and finished results up to 10 minutes late. Guessing from the text was rejected, since a wrong guess hides a question. So the subagent says it: it calls `openchamber_interim` (`server/lib/agent-tool/interim-note.ts`) before it ends a turn only to wait, and `quiet-subagent-report.mjs` holds only a report declared that way. A subagent that forgets costs its parent one turn, as upstream; nothing else is delayed.
+
+A declared note is still delivered at once when nothing is left running, when the report failed or was cancelled, under `subagent_join` (which holds reports itself), and for every parent that is not a top-level session another agent runs with `ownWork` (`metadata.openchamber.kind` `operator-child`). In an ordinary chat a user is watching, and workflow agents and Squad workers have their own stop rules.
+
+A held note has two limits. After 10 minutes the timer wakes the parent if the note is still unread and the work still runs; stopped work stays silent, like a stopped session. The timer is lost when OpenCode restarts, and `server.mjs` starts OpenCode without a `lifecycle`, so OpenCode does not recover sessions at boot. The wait check-ins of `server/lib/dispatch-results` cover that: the restart also ended the subagent's command, the check sees that and wakes the parent within about a minute, and the parent reads the note then.
+
+Bundling fails when one of the three rewritten places in `deliverReport` is gone. Drop the patch, the module and the tool once OpenCode stops waking a parent for such a note, or `subagent_join` becomes the default. External OpenCode binaries keep the upstream behavior and get no tool.
+
 ### Why the bundled server releases Windows worktrees after Git unregisters them
 
 OpenCode's `worktree_remove` and a terminal's `git worktree remove` bypass
