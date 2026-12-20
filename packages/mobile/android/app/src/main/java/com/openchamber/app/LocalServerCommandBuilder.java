@@ -67,7 +67,7 @@ final class LocalServerCommandBuilder {
     }
 
     static String serverEntryScript() {
-        return String.join("\n",
+        return ShellStrings.joinLines(
             "import { startWebUiServer } from '@openchamber/web/server/index.js';",
             "",
             "const port = Number(process.env.OPENCHAMBER_PORT || '" + PORT + "');",
