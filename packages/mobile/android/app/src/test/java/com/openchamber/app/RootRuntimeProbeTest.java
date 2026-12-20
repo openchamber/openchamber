@@ -8,7 +8,7 @@ import org.junit.Test;
 
 public class RootRuntimeProbeTest {
     private static final String COMPLETE_APPLETS =
-        "ash\nsh\nunshare\nmount\nchroot\nmkdir\ntar\nsha256sum\n";
+        "ash\nsh\nunshare\nmount\nchroot\nmkdir\ntar\nsha256sum\numount\n";
 
     @Test
     public void recognizesAWorkingRootAndCompleteBusyBox() {
@@ -17,7 +17,7 @@ public class RootRuntimeProbeTest {
             "__OC_ROOT_UID__=0\n" +
             "__OC_BUSYBOX_PATH__=/data/adb/ksu/bin/busybox\n" +
             "__OC_APPLETS_BEGIN__\n" + COMPLETE_APPLETS +
-            "__OC_APPLETS_END__\n__OC_UNSHARE_OK__=1\n"
+            "__OC_APPLETS_END__\n__OC_UNSHARE_OK__=1\n__OC_BIND_MOUNT_OK__=1\n"
         );
 
         assertEquals(RootRuntimeProbe.Status.READY, result.status);
@@ -72,6 +72,28 @@ public class RootRuntimeProbeTest {
 
         assertEquals(RootRuntimeProbe.Status.MOUNT_NAMESPACE_UNAVAILABLE, result.status);
         assertFalse(result.mountNamespaceSupported);
+    }
+
+    @Test
+    public void distinguishesMountNamespaceFromBindMountFailure() {
+        RootRuntimeProbe.Result namespaceUnavailable = RootRuntimeProbe.parse(
+            true, false, 0,
+            "__OC_ROOT_UID__=0\n" +
+            "__OC_BUSYBOX_PATH__=/data/adb/magisk/busybox\n" +
+            "__OC_APPLETS_BEGIN__\n" + COMPLETE_APPLETS +
+            "__OC_APPLETS_END__\n__OC_UNSHARE_OK__=0\n__OC_BIND_MOUNT_OK__=0\n"
+        );
+        RootRuntimeProbe.Result bindMountUnavailable = RootRuntimeProbe.parse(
+            true, false, 0,
+            "__OC_ROOT_UID__=0\n" +
+            "__OC_BUSYBOX_PATH__=/data/adb/magisk/busybox\n" +
+            "__OC_APPLETS_BEGIN__\n" + COMPLETE_APPLETS +
+            "__OC_APPLETS_END__\n__OC_UNSHARE_OK__=1\n__OC_BIND_MOUNT_OK__=0\n"
+        );
+
+        assertEquals(RootRuntimeProbe.Status.MOUNT_NAMESPACE_UNAVAILABLE, namespaceUnavailable.status);
+        assertEquals(RootRuntimeProbe.Status.MOUNT_UNAVAILABLE, bindMountUnavailable.status);
+        assertTrue(bindMountUnavailable.mountNamespaceSupported);
     }
 
     @Test
