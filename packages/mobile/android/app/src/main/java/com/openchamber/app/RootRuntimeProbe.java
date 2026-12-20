@@ -20,7 +20,7 @@ final class RootRuntimeProbe {
     static final long DEFAULT_TIMEOUT_MS = 60_000L;
     private static final int MAX_OUTPUT_BYTES = 16 * 1024;
     private static final List<String> REQUIRED_APPLETS = Collections.unmodifiableList(
-        Arrays.asList("unshare", "mount", "umount", "chroot", "mkdir", "tar", "sha256sum", "ash")
+        Arrays.asList("unshare", "mount", "umount", "chroot", "mkdir", "rm", "mv", "chmod", "tar", "gzip", "sha256sum", "ash")
     );
 
     enum Status {
