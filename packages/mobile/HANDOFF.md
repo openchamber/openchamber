@@ -375,6 +375,8 @@ quality. Done in-repo vs. to-do at release time:
 ## Local Linux runtime (in progress)
 
 The Root Chroot / PRoot design and Android storage mount contract are tracked in
-[`LOCAL_RUNTIME.md`](LOCAL_RUNTIME.md). The first isolated implementation slice adds a
-BusyBox-compatible Root Chroot command builder and unit tests. It is not yet connected to
-MainActivity or a Capacitor plugin; the current APK still connects to an existing server.
+[`LOCAL_RUNTIME.md`](LOCAL_RUNTIME.md). The branch now contains the BusyBox-compatible Root
+Chroot command builder, the explicit Root/BusyBox capability probe, its Capacitor plugin
+registration, and focused Java/Bun tests. The Root probe has no user-facing settings action yet,
+and the app still connects to an existing server until the rootfs installer, lifecycle manager,
+PTY integration, and local server launcher are implemented.
