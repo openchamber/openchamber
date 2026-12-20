@@ -26,7 +26,7 @@ vi.mock('@openchamber/ui/lib/runtime-url', () => ({ configureRuntimeUrlResolver:
 vi.mock('@openchamber/ui/lib/opencode/client', () => ({ opencodeClient: { reconnectToRuntimeBaseUrl: vi.fn() } }));
 vi.mock('./api', () => ({ createWebAPIs: vi.fn() }));
 
-import { setRuntimeAuthEndpoint } from '@openchamber/ui/lib/runtime-auth';
+import { refreshRuntimeUrlAuthToken, setRuntimeAuthEndpoint } from '@openchamber/ui/lib/runtime-auth';
 import { initializeRuntimeEndpoint } from '@openchamber/ui/lib/runtime-switch';
 import { restoreDesktopRelayRuntime } from '@openchamber/ui/lib/desktopRelayRestore';
 import { createConfiguredWebAPIs, readRuntimeBootstrapConfig } from './runtimeConfig';
@@ -137,16 +137,26 @@ describe('createConfiguredWebAPIs', () => {
     expect(restoreDesktopRelayRuntime).not.toHaveBeenCalled();
   });
 
-  test('a relay-capable explicit window still restores through its injected host id', () => {
+  test('a relay-capable explicit window still restores through its injected host id without refreshing URL auth against local', () => {
     const current = makeWindow();
     current.__OPENCHAMBER_API_BASE_URL__ = 'http://127.0.0.1:3901';
     current.__OPENCHAMBER_LOCAL_ORIGIN__ = 'http://127.0.0.1:3901';
+    current.__OPENCHAMBER_CLIENT_TOKEN__ = 'paired-secret';
+    current.__OPENCHAMBER_RUNTIME_HEADERS__ = { 'X-Paired': 'secret' };
     current.__OPENCHAMBER_RELAY_HOST_ID__ = 'relay-host';
     current.__OPENCHAMBER_EXPLICIT_RUNTIME__ = true;
     installWindow(current);
 
     createConfiguredWebAPIs();
 
+    expect(setRuntimeAuthEndpoint).toHaveBeenCalledWith({
+      apiBaseUrl: '',
+      clientToken: '',
+      requestHeaders: {},
+      runtimeChanged: false,
+      relayPending: true,
+    });
+    expect(refreshRuntimeUrlAuthToken).not.toHaveBeenCalled();
     expect(restoreDesktopRelayRuntime).toHaveBeenCalledWith('relay-host', { reconnectActive: true });
   });
 
