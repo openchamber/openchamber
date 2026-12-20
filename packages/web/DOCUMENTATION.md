@@ -75,6 +75,15 @@ They stay in place and never overwrite inferred declarations in `build`.
 `preserveSymlinks` keeps inferred dependency names portable with Bun's isolated
 install layout. JavaScript checking stays disabled during the build-only step.
 
+### Why the server type check maps `chai` and does not follow symlinks
+
+Vitest builds `expect(...).not` from Chai's global types. With
+`preserveSymlinks`, TypeScript looks for them beside the `packages/web` link and
+misses the copy Bun installs next to Vitest, so `.not` disappears from the type.
+`tsconfig.server-check.json` points `chai` at Bun's unversioned link to
+`@types/chai`. Turning `preserveSymlinks` off there also restores `.not`, but it
+changes how other dependencies' types resolve and fails in the GitHub modules.
+
 ### Why patched server dependencies are bundled and not left to the installer
 
 bun applies `patchedDependencies` only to installs of this repository. A user's
