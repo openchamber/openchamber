@@ -11,6 +11,7 @@ let dom: Window;
 let root: Root;
 let host: HTMLDivElement;
 let restoreGlobals: () => void;
+let restoreIndicators: () => void;
 let renderStrip: (renaming?: boolean) => Promise<void>;
 let setPending: (entries: Array<[string, Partial<PendingBlockingRequests>]>) => Promise<void>;
 let motion: ReturnType<Window['matchMedia']>;
@@ -30,7 +31,12 @@ beforeEach(async () => {
     getComputedStyle: dom.getComputedStyle.bind(dom),
     requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
     cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
-    fetch: async () => new Response('[]', { headers: { 'content-type': 'application/json' } }),
+    fetch: async (input: RequestInfo | URL) => {
+      const path = new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname;
+      if (path.endsWith('/location')) return Response.json({ directory: '/repo', project: { id: 'project', directory: '/repo' } });
+      if (path.endsWith('/session')) return Response.json({ data: [], cursor: {} });
+      return Response.json([]);
+    },
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   const previous = Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
@@ -51,6 +57,10 @@ beforeEach(async () => {
   const { I18nProvider } = await import('@/lib/i18n');
   const { SessionTabsStrip } = await import('./SessionTabsStrip');
   const { useSessionTabsStore } = await import('@/stores/useSessionTabsStore');
+  const { useSessionDisplayStore } = await import('@/stores/useSessionDisplayStore');
+  const { animatedActivityIndicators } = useSessionDisplayStore.getState();
+  restoreIndicators = () => useSessionDisplayStore.setState({ animatedActivityIndicators });
+  useSessionDisplayStore.setState({ animatedActivityIndicators: true });
   const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
   const { useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
   const { useSessionUIStore } = await import('@/sync/session-ui-store');
@@ -102,6 +112,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await setPending([]);
   await act(async () => root.unmount());
+  restoreIndicators();
   jest.useRealTimers();
   await dom.happyDOM.close();
   restoreGlobals();

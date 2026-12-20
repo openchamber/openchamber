@@ -64,7 +64,7 @@ let root: Root;
 let host: HTMLElement;
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 const originalProjects = useProjectsStore.getState();
-const originalShowSubagentSessions = useSessionDisplayStore.getState().showSubagentSessions;
+const { showSubagentSessions, animatedActivityIndicators } = useSessionDisplayStore.getState();
 const originalSessionUI = useSessionUIStore.getState();
 const originalMultiSelect = useSessionMultiSelectStore.getState();
 
@@ -116,7 +116,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   resetGlobalBlockingRequests();
   useProjectsStore.setState(originalProjects, true);
-  useSessionDisplayStore.setState({ showSubagentSessions: originalShowSubagentSessions });
+  useSessionDisplayStore.setState({ showSubagentSessions, animatedActivityIndicators });
   useSessionUIStore.setState(originalSessionUI, true);
   useSessionMultiSelectStore.setState(originalMultiSelect, true);
   takeWaitingPageReveal(null);
@@ -205,7 +205,7 @@ const click = async (element: HTMLElement | null): Promise<void> => {
 const PERMISSION_BADGE = '[data-pending-request-badge="permission"]';
 
 test('the badge of a one-line row opens the hidden subagent that asks, in its own worktree, and not the parent', async () => {
-  useSessionDisplayStore.setState({ showSubagentSessions: false });
+  useSessionDisplayStore.setState({ showSubagentSessions: false, animatedActivityIndicators: true });
   await askPermissionOn('/worktrees/checks', 'ses_subagent');
   const { selected, handleSessionSelect } = recordSelections();
   await render({ ...rowProps(), node: subagentParentNode('/worktrees/checks'), handleSessionSelect });
@@ -236,7 +236,7 @@ test('a one-line row keeps its badge out of what hides under the hover actions, 
 });
 
 test('the badge of a detailed row opens the waiting page of the hidden subagent and asks the chat to show it', async () => {
-  useSessionDisplayStore.setState({ showSubagentSessions: false });
+  useSessionDisplayStore.setState({ showSubagentSessions: false, animatedActivityIndicators: true });
   await act(async () => applyWaitingPageEvent(
     { type: 'openchamber.page-waiting', properties: { sessionID: 'ses_subagent', directory: '/project-a', page: { id: 'call-1', title: 'Pick a layout' } } },
     () => '/project-a',

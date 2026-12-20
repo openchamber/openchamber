@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { readChatDraft, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { I18nProvider, useI18n } from '@/lib/i18n';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { createComposerText } from '../state/composerText';
@@ -42,7 +43,7 @@ function Probe({ identity }: { identity: ChatDraftIdentity }) {
     });
     dictation = useComposerDictation({
         draftText: { composerText, setMessage },
-        i18n: { t: (key) => key },
+        i18n: useI18n(),
         dictationState,
         editorState: { composerRef },
         draftHistory: { restoreDraft },
@@ -55,7 +56,9 @@ function Probe({ identity }: { identity: ChatDraftIdentity }) {
     return null;
 }
 
-const render = (identity: ChatDraftIdentity) => act(() => { root.render(<Probe identity={identity} />); });
+const render = (identity: ChatDraftIdentity) => act(() => {
+    root.render(<I18nProvider><Probe identity={identity} /></I18nProvider>);
+});
 
 beforeEach(() => {
     getDeferredSafeStorage().removeItem('openchamber.chatDrafts.v2');
