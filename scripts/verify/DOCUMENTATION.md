@@ -311,7 +311,7 @@ Sessions created and prompts sent through `openchamber session` reach the app th
 
 ### Why waits are on conditions
 
-Every check polls until it holds or times out, and clicks and hovers wait until the target stops moving, stays the same node (a list or diff that re-renders its rows after opening replaces them in place), and is the topmost element at its centre. A fixed sleep either flakes on a slow machine or wastes time on a fast one; the few `pause` steps left are the behavior under test (a debounced draft save, the 1.2 s Git status cache).
+Every check polls until it holds or times out, and clicks and hovers wait until the target stops moving, stays the same node (a list or diff that re-renders its rows after opening replaces them in place), and is the topmost element at its centre. A click reads the target once more right before the press: a popup can re-place itself after the last sample, and a press at the sampled point would land on its backdrop. A target that got covered, or moved away from the mouse, is waited for again within the step's timeout; a tap goes straight to the new point, since a finger has no pointer to move. A fixed sleep either flakes on a slow machine or wastes time on a fast one; the few `pause` steps left are the behavior under test (a debounced draft save, the 1.2 s Git status cache).
 
 The phone switcher scenario sets the UI font size to 80 percent so the first title's centre falls inside the digest overlap. At the default size its centre is just below the covered part of the title.
 
