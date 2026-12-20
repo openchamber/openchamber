@@ -3,11 +3,11 @@ import type { Session } from '@/lib/opencode/model';
 
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { isBtwSession } from '@/lib/sessionBtwMetadata';
-import { isWorkflowAgentSession } from '@/lib/sessionWorkflowMetadata';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { useGitAllBranches } from '@/stores/useGitStore';
 import type { SessionNode } from '../types';
+import { listedChildren } from '../listedChildren';
 import { isPathWithinProject, normalizePath } from '../utils';
 import { buildWorktreeByPathIndex, findPrefixWorktreeEntry } from '../worktreeIndex';
 import { compareSessionsByLifecycleOrder, useSessionOrderingStore } from '@/sync/session-ordering';
@@ -51,7 +51,7 @@ const formatProjectLabel = (project: { label?: string | null; path: string } | n
 export const findSwitcherItemAncestorIds = (items: SwitcherItem[], sessionId: string): string[] | null => {
   const visit = (node: SessionNode, ancestors: string[]): string[] | null => {
     if (node.session.id === sessionId) return ancestors;
-    for (const child of node.children) {
+    for (const child of listedChildren(node)) {
       const result = visit(child, [...ancestors, node.session.id]);
       if (result) return result;
     }
@@ -109,6 +109,39 @@ export const selectSwitcherParents = (
   return parents.slice(0, maxParents);
 };
 
+export const collectSwitcherChildren = (
+  sessions: readonly Session[],
+  compare: (a: Session, b: Session) => number,
+): Map<string, Session[]> => {
+  const childrenByParent = new Map<string, Session[]>();
+  for (const session of sessions) {
+    // SAFETY: the SDK Session type omits parentID, but the server includes it on child sessions.
+    const parentId = (session as Session & { parentID?: string | null }).parentID;
+    if (!parentId || session.time?.archived) continue;
+    const bucket = childrenByParent.get(parentId);
+    if (bucket) {
+      bucket.push(session);
+    } else {
+      childrenByParent.set(parentId, [session]);
+    }
+  }
+  childrenByParent.forEach((list) => list.sort(compare));
+  return childrenByParent;
+};
+
+export const buildSwitcherNode = (
+  session: Session,
+  childrenByParent: ReadonlyMap<string, Session[]>,
+  isAdmitted: (session: Session) => boolean,
+): SessionNode => ({
+  session,
+  children: (childrenByParent.get(session.id) ?? []).map((child) => {
+    const node = buildSwitcherNode(child, childrenByParent, isAdmitted);
+    return isAdmitted(child) ? node : { ...node, unlisted: true };
+  }),
+  worktree: null,
+});
+
 export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions = {}): SwitcherItem[] => {
   const { scopeProjectId = null, currentSessionId = null, maxParents = MAX_PARENT_SESSIONS, ignorePins = false } = options;
   const activeSessions = useGlobalSessionsStore((state) => state.activeSessions);
@@ -151,23 +184,15 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
   const items = React.useMemo<SwitcherItem[]>(() => {
     if (!enabled) return [];
 
-    const childrenByParent = new Map<string, Session[]>();
-    for (const session of activeSessions) {
-      if (!isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(session), projects, availableWorktreesByProject)) continue;
-      const parentId = (session as Session & { parentID?: string | null }).parentID;
-      if (!parentId) continue;
-      if (session.time?.archived) continue;
-      if (isWorkflowAgentSession(session)) continue;
-      const bucket = childrenByParent.get(parentId);
-      if (bucket) {
-        bucket.push(session);
-      } else {
-        childrenByParent.set(parentId, [session]);
-      }
-    }
-    childrenByParent.forEach((list) => {
-      list.sort((a, b) => compareSessionsByLifecycleOrder(a, b, pinnedSessionIds, sessionOrderRanks));
-    });
+    const isAdmitted = (session: Session): boolean => isSessionDirectoryAdmitted(
+      resolveGlobalSessionDirectory(session),
+      projects,
+      availableWorktreesByProject,
+    );
+    const childrenByParent = collectSwitcherChildren(
+      activeSessions,
+      (a, b) => compareSessionsByLifecycleOrder(a, b, pinnedSessionIds, sessionOrderRanks),
+    );
 
     const parents = selectSwitcherParents(
       activeSessions,
@@ -181,15 +206,6 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
         || !isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(session), projects, availableWorktreesByProject),
     );
 
-    const buildNode = (session: Session): SessionNode => {
-      const childSessions = childrenByParent.get(session.id) ?? [];
-      return {
-        session,
-        children: childSessions.map((child) => buildNode(child)),
-        worktree: null,
-      };
-    };
-
     return parents.map((session) => {
       const directory = resolveGlobalSessionDirectory(session);
       const matchedProject = findProjectForDirectory(directory);
@@ -198,7 +214,7 @@ export const useSwitcherItems = (enabled: boolean, options: SwitcherItemsOptions
       const liveBranch = directory ? branchesByDirectory.get(directory) : undefined;
       const branchLabel = liveBranch ?? worktreeHit?.meta.branch?.trim() ?? null;
       return {
-        node: buildNode(session),
+        node: buildSwitcherNode(session, childrenByParent, isAdmitted),
         projectId: matchedProject?.id ?? null,
         groupDirectory: directory,
         secondaryMeta: {

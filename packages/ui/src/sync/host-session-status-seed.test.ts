@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
 import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import type { Session } from '@/lib/opencode/model';
-import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { learnChildSessionsWindow, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import {
   applyGlobalSessionStatusEvent,
   replaceGlobalSessionStatusById,
@@ -21,7 +21,12 @@ import {
   seedGlobalSessionStatusFromHost,
   seedHostStatusWhenSessionListLoads,
 } from './host-session-status-seed';
+import { getIndexedParentId, subscribeChildLinks } from './session-children-window';
 import { resetSessionOrdering } from './session-ordering';
+import { buildSwitcherNode, collectSwitcherChildren } from '@/components/session/sidebar/shell/useSwitcherItems';
+import { listedChildren } from '@/components/session/sidebar/listedChildren';
+import { findBlockingRequestTarget } from './session-request-hooks';
+import { selectBlockingBadgeSessions } from '@/components/session/sidebar/sessions/sessionNodeItemUtils';
 import { resetSessionActivityTiming, useSessionActivityTimingStore } from './session-activity-timing';
 import { applyPrWatches, resetPrWatchesForRuntimeSwitch } from './pr-watch';
 import { applyExtensionWaits, resetExtensionWaitsForRuntimeSwitch } from './extension-waits';
@@ -441,6 +446,102 @@ describe('seedGlobalSessionStatusFromHost', () => {
     } finally {
       stop();
     }
+  });
+
+  describe('a roots-only list whose unloaded child waits', () => {
+    const reads: string[] = [];
+    let answerIndex: () => void;
+    let restores: Array<() => void>;
+
+    const until = (done: () => boolean) => new Promise<void>((resolve) => {
+      const stops: Array<() => void> = [];
+      const check = () => {
+        if (!done()) return;
+        for (const stop of stops) stop();
+        resolve();
+      };
+      stops.push(useGlobalSessionsStore.subscribe(check), useGlobalBlockingRequestsStore.subscribe(check));
+      check();
+    });
+    const parentNode = () => {
+      const { activeSessions, entityById } = useGlobalSessionsStore.getState();
+      const parent = entityById.get('parent');
+      if (!parent) throw new Error('the parent is not loaded');
+      return buildSwitcherNode(parent, collectSwitcherChildren(activeSessions, (a, b) => a.id.localeCompare(b.id)), () => true);
+    };
+    const badge = () => findBlockingRequestTarget(selectBlockingBadgeSessions(parentNode(), false, '/repo'), 'permission');
+
+    beforeEach(async () => {
+      const previousKey = getRuntimeKey();
+      reads.length = 0;
+      useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+      switchRuntimeEndpoint({ apiBaseUrl: 'http://roots-only.test', runtimeKey: `roots-only-${Math.random()}` });
+      const indexAnswer = new Promise<void>((resolve) => { answerIndex = resolve; });
+      const realFetch = globalThis.fetch.bind(globalThis);
+      const link = { parentID: 'parent', directory: '/repo/worktree', kind: 'workflow-agent', archived: false };
+      const spies = [
+        spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+          if (!String(input instanceof Request ? input.url : input).includes('/session-index/children')) return realFetch(input, init);
+          await indexAnswer;
+          return Response.json({ children: { agent: link, sibling: link } });
+        }),
+        spyOn(opencodeClient, 'supportsSessionWindow').mockResolvedValue(true),
+        spyOn(opencodeClient, 'listSessionsPage').mockResolvedValue({ sessions: [], cursor: {} }),
+        spyOn(opencodeClient, 'getSessionUnscoped').mockImplementation(async (id) => {
+          reads.push(id);
+          return { ...session(id, '/repo/worktree'), parentID: 'parent', metadata: { openchamber: { kind: 'workflow-agent', parentID: 'parent' } } };
+        }),
+      ];
+      restores = [
+        ...spies.map((spy) => () => spy.mockRestore()),
+        () => switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: previousKey || 'local' }),
+      ];
+      await learnChildSessionsWindow();
+      snapshot = {
+        serverTime: NOW,
+        sessions: {},
+        pending: { agent: { permissions: [{ id: 'permission', sessionID: 'agent', action: 'bash', resources: [] }], forms: [], pages: [] } },
+      };
+      getIndexedParentId('agent');
+      useGlobalSessionsStore.getState().applySnapshot([session('parent', '/repo')], [], 'ready');
+    });
+
+    afterEach(() => {
+      for (const restore of restores) restore();
+    });
+
+    const expectParentBadge = async () => {
+      await until(() => useGlobalSessionsStore.getState().entityById.has('agent'));
+      expect(badge()).toEqual({ sessionID: 'agent', directory: '/repo/worktree', reveal: { kind: 'request', requestID: 'permission' } });
+      expect(listedChildren(parentNode())).toEqual([]);
+      expect(reads).toEqual(['agent']);
+    };
+
+    test('marks the parent once the child index arrives after the snapshot, and a live reply clears it for good', async () => {
+      await seedGlobalSessionStatusFromHost();
+      expect(badge()).toBeNull();
+      expect(requests).toBe(1);
+
+      answerIndex();
+      await expectParentBadge();
+      expect(requests).toBe(2);
+
+      applyGlobalBlockingRequestEvents('/repo/worktree', [{ type: 'permission.replied', properties: { sessionID: 'agent', requestID: 'permission' } }]);
+      expect(badge()).toBeNull();
+      await seedGlobalSessionStatusFromHost();
+      expect(badge()).toBeNull();
+      expect(requests).toBe(3);
+    });
+
+    test('marks the parent from the first snapshot when the child index is already loaded', async () => {
+      answerIndex();
+      await new Promise<void>((resolve) => {
+        const stop = subscribeChildLinks(() => { stop(); resolve(); });
+      });
+      await seedGlobalSessionStatusFromHost();
+      await expectParentBadge();
+      expect(requests).toBe(1);
+    });
   });
 
   test('a new server does not join the previous server\'s request', async () => {
