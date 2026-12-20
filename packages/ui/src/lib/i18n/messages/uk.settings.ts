@@ -13,6 +13,7 @@ import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
 import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
+import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode': 'Зберігати вкладення як файли',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Не зберігати',
@@ -3072,4 +3073,5 @@ export const settingsDict = {
   'settings.agents.sidebar.toast.enableFailed': 'Не вдалося увімкнути агента: не вийшло записати його конфіг',
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "Пошук в історії запитів",
 
+  ...sessionTitleModelSettingsI18n.uk,
 } as const;

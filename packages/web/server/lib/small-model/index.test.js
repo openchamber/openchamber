@@ -26,6 +26,8 @@ const state = {
   defaultResponse: undefined,
   // The model OpenCode's `title` agent carries from config, or null for none.
   titleModel: null,
+  // OpenCode's config documents, from lowest to highest priority.
+  configEntries: [],
   // OpenCode answers 404 for `title` while a cold location loads its agents.
   titleMissing: false,
   generate: () => ({ text: 'generated' }),
@@ -87,6 +89,7 @@ beforeAll(async () => {
     }
     if (url.pathname === '/api/model/default') return send(state.defaultResponse ?? { location: LOCATION, data: state.defaultModel });
     if (url.pathname === '/api/provider') return send({ location: LOCATION, data: state.providers });
+    if (url.pathname === '/api/config') return send(state.configEntries);
     if (url.pathname === '/api/agent/title') {
       if (state.titleMissing) {
         res.writeHead(404, { 'content-type': 'application/json' });
@@ -136,6 +139,7 @@ beforeEach(() => {
   state.defaultResponse = undefined;
   state.titleModel = null;
   state.titleMissing = false;
+  state.configEntries = [];
   state.generate = () => ({ text: 'generated' });
   state.requests = [];
   state.generateErrors = [];
@@ -1314,6 +1318,71 @@ describe('small model routes', () => {
   });
 });
 
+
+describe('session title model', () => {
+  const settingsPath = path.join(TEMP_DATA_DIR, 'settings.json');
+  const save = (settings) => fs.writeFileSync(settingsPath, JSON.stringify(settings));
+  const call = async (method, request) => {
+    const handlers = {};
+    registerSmallModelRoutes({ get(_path, handler) { handlers.get = handler; }, post(_path, handler) { handlers.post = handler; } }, {
+      getSmallModelService: async () => ({ generateSmallModelText, describeSmallModel, listAuthenticatedProviders }),
+    });
+    let payload;
+    const response = { status() { return response; }, json(value) { payload = value; } };
+    await handlers[method](request, response);
+    return payload;
+  };
+  const rename = () => call('post', { body: { prompt: 'name it', purpose: 'session-title', directory: '/proj' } });
+  const summarize = () => call('post', { body: { prompt: 'summarize', directory: '/proj' } });
+  const managedDocument = (model) => ({ type: 'document', path: '/data/run/instances/1/opencode.managed.json', info: { agents: { title: { model } } } });
+
+  beforeEach(() => {
+    state.models = [
+      MODEL(),
+      MODEL({ id: 'titles', modelID: 'titles', providerID: 'gateway', variants: [{ id: 'low' }] }),
+      MODEL({ id: 'summaries', modelID: 'summaries', providerID: 'gateway' }),
+    ];
+  });
+  afterEach(() => fs.rmSync(settingsPath, { force: true }));
+
+  it('names sessions on its own model while other helpers keep the explicit small model', async () => {
+    save({ smallModelUseDefault: false, smallModelOverride: 'gateway/summaries', titleModelOverride: 'gateway/titles', titleModelVariant: 'low' });
+
+    await rename();
+    expect(lastGenerate().body.model).toEqual({ id: 'titles', providerID: 'gateway', variant: 'low' });
+    await summarize();
+    expect(lastGenerate().body.model).toEqual({ id: 'summaries', providerID: 'gateway' });
+  });
+
+  it('names sessions on the small model while no title model is picked', async () => {
+    save({ smallModelUseDefault: false, smallModelOverride: 'gateway/summaries' });
+
+    await rename();
+    expect(lastGenerate().body.model).toEqual({ id: 'summaries', providerID: 'gateway' });
+  });
+
+  it('keeps the default small model on the user\'s own OpenCode choice, never on the title pick', async () => {
+    save({ titleModelOverride: 'gateway/titles' });
+    state.titleModel = { id: 'titles', providerID: 'gateway' };
+    state.configEntries = [
+      { type: 'document', path: '/home/me/.config/opencode/opencode.json', info: { agents: { title: { model: 'gateway/summaries' } } } },
+      managedDocument('gateway/titles'),
+    ];
+    await summarize();
+    expect(lastGenerate().body.model).toEqual({ id: 'summaries', providerID: 'gateway' });
+
+    state.configEntries = [managedDocument('gateway/titles')];
+    await summarize();
+    expect(lastGenerate().body.model).toEqual({ id: 'claude-haiku-4-5', providerID: 'anthropic' });
+  });
+
+  it('reports titles as available on the picked model when there is no small model', async () => {
+    state.defaultModel = null;
+    expect(await call('get', { query: {} })).toMatchObject({ available: false, titlesAvailable: false });
+    save({ titleModelOverride: 'gateway/titles' });
+    expect(await call('get', { query: {} })).toMatchObject({ available: false, titlesAvailable: true });
+  });
+});
 
 describe('small model failure response', () => {
   it('reports a folder trust refusal instead of blaming the model', async () => {

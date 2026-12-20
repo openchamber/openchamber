@@ -507,6 +507,8 @@ export const SETTINGS_REGISTRY = {
   smallModelVariant: field({ scope: 'profile', parse: parseNonEmptyString }),
   walkthroughModelOverride: field({ scope: 'profile', parse: parseNonEmptyString }),
   walkthroughModelVariant: field({ scope: 'profile', parse: parseNonEmptyString }),
+  titleModelOverride: field({ scope: 'profile', parse: parseNonEmptyString }),
+  titleModelVariant: field({ scope: 'profile', parse: parseNonEmptyString }),
   fallbackModel: field({ scope: 'profile', parse: parseNonEmptyString }),
   fallbackVariant: field({ scope: 'profile', parse: parseNonEmptyString }),
   accountSwitchProviders: field({ scope: 'profile', parse: parseStringSet }),

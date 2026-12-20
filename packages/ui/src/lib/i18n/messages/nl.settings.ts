@@ -13,6 +13,7 @@ import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
 import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
+import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode': 'Bijlagen als bestanden opslaan',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Niet opslaan',
@@ -3062,4 +3063,5 @@ export const settingsDict = {
   'settings.agents.sidebar.toast.enableFailed': 'De agent kon niet worden ingeschakeld: het configuratiebestand kon niet worden geschreven',
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "Promptgeschiedenis doorzoeken",
 
+  ...sessionTitleModelSettingsI18n.nl,
 } as const;

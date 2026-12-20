@@ -13,6 +13,7 @@ import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
 import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
+import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode': '첨부 항목을 파일로 저장',
   'settings.openchamber.visual.field.attachmentSaveMode.none': '저장하지 않음',
@@ -3072,4 +3073,5 @@ export const settingsDict = {
   'settings.agents.sidebar.toast.enableFailed': '에이전트를 활성화하지 못했습니다. 설정 파일에 쓸 수 없습니다',
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "프롬프트 기록 검색",
 
+  ...sessionTitleModelSettingsI18n.ko,
 } as const;

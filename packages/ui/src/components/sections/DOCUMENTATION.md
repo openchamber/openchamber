@@ -1291,6 +1291,7 @@ that deletes the tunnels the page never read.
 - Unavailable classification shows the server's effective safety-mode and goal-checker fallback without erasing the saved choice. Administrator-pinned endpoints remain read-only; empty custom-endpoint keys keep the saved key, including draft tests.
 - Server-persisted language survives lost browser storage and reaches other clients. Enterprise font previews show the effective system font where a stored font needs a CDN.
 - Session defaults preserve a chat's manual model and an explicitly selected agent's pinned model. Offered choices require verified credentials and the live catalog.
+- The Session title model is an OpenChamber setting (`titleModelOverride`, `titleModelVariant`), never a write to the user's OpenCode config. New sessions get it only from an OpenCode that reads OpenChamber's managed config, so with any other plugin delivery the row says the choice covers Rename with AI alone. VS Code has neither, so the row and its search entry are absent there.
 - Thinking levels belong to their model and reset on model change. Clearing the goal-model picker explicitly returns to the small model.
 - Walkthrough models exclude only an explicit lack of structured output; missing metadata keeps a model eligible because the catalog omits capabilities for working models.
 - A memory-organizing model missing from the catalog stays named. A removed browser-provider extension shows the built-in provider because the server already falls back to it.

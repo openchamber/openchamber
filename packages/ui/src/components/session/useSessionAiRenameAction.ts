@@ -4,7 +4,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { useIsSessionAiRenamePending, useSessionAiRename } from '@/sync/use-session-ai-rename';
-import { useSmallModelAvailability } from '@/hooks/useSmallModelAvailability';
+import { useTitleModelAvailability } from '@/hooks/useSmallModelAvailability';
 
 export function useSessionAiRenameAction(sessionID: string, directory: string | null | undefined, open: boolean) {
   const { t } = useI18n();
@@ -12,8 +12,7 @@ export function useSessionAiRenameAction(sessionID: string, directory: string | 
   const pending = useIsSessionAiRenamePending(sessionID, directory);
   const [availability, setAvailability] = useState<'checking' | 'ready' | 'empty' | 'error'>('checking');
   const unsupported = isVSCodeRuntime();
-  const smallModel = useSmallModelAvailability(directory, open && !unsupported);
-  const noSmallModel = smallModel === 'unavailable';
+  const noSmallModel = useTitleModelAvailability(directory, open && !unsupported) === 'unavailable';
 
   useEffect(() => {
     if (!open || !directory || unsupported || pending) return;

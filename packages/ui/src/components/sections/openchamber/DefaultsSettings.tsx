@@ -8,6 +8,7 @@ import {
   SETTINGS_HELPER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import { CompactionSettings } from './CompactionSettings';
+import { SessionTitleModelField } from './SessionTitleModelField';
 import { SessionWarmingCheckbox } from './SessionWarmingCheckbox';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { SessionWarmingModeField } from './SessionWarmingModeField';
@@ -485,6 +486,7 @@ export const DefaultsSettings: React.FC = () => {
               </SettingsFieldRow>
             </>
           ) : null}
+          {isVSCode ? null : <SessionTitleModelField allowedProviderIds={smallModelProviders} />}
           <SettingsFieldRow
             settingsItem="sessions.walkthrough-model"
             label={t('settings.openchamber.defaults.walkthroughModel.title')}

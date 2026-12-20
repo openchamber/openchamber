@@ -13,6 +13,7 @@ import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
 import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
+import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode': '將附件儲存為檔案',
   'settings.openchamber.visual.field.attachmentSaveMode.none': '不儲存',
@@ -3072,4 +3073,5 @@ export const settingsDict = {
   'settings.agents.sidebar.toast.enableFailed': '無法啟用代理：無法寫入其設定檔',
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "搜尋提示歷史記錄",
 
+  ...sessionTitleModelSettingsI18n['zh-TW'],
 } as const;

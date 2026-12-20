@@ -13,6 +13,7 @@ import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
 import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
+import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode': 'Anhänge als Dateien speichern',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'Nicht speichern',
@@ -3063,4 +3064,5 @@ export const settingsDict = {
   'settings.agents.sidebar.toast.enableFailed': 'Der Agent konnte nicht aktiviert werden: Die Konfigurationsdatei ließ sich nicht schreiben',
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "Prompt-Verlauf durchsuchen",
 
+  ...sessionTitleModelSettingsI18n.de,
 };

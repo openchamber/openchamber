@@ -13,6 +13,7 @@ import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
 import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
+import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode': 'حفظ المرفقات كملفات',
   'settings.openchamber.visual.field.attachmentSaveMode.none': 'عدم الحفظ',
@@ -3042,4 +3043,5 @@ export const settingsDict = {
   ...desktopServerSettingsI18n.ar,
   ...mobileAppSettingsI18n.ar,
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "البحث في سجل المطالبات",
+  ...sessionTitleModelSettingsI18n.ar,
 } as const;

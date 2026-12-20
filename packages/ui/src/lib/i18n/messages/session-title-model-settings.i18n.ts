@@ -1,0 +1,105 @@
+/** Session title model strings (Settings > Sessions), merged into each locale's settings dictionary. */
+export const sessionTitleModelSettingsI18n = {
+  en: {
+    'settings.openchamber.defaults.titleModel.title': 'Session title model',
+    'settings.openchamber.defaults.titleModel.description': 'Names new sessions and runs Rename with AI. With Default, OpenCode picks the model for new sessions and Rename with AI uses the small model. A title model set in a project\'s OpenCode config still wins for new sessions there.',
+    'settings.openchamber.defaults.titleModel.default': 'Default (OpenCode picks)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'This OpenCode doesn\'t read OpenChamber\'s config, so new sessions keep the title model OpenCode picks. Your choice applies only to Rename with AI.',
+  },
+  de: {
+    'settings.openchamber.defaults.titleModel.title': 'Modell für Sitzungstitel',
+    'settings.openchamber.defaults.titleModel.description': 'Benennt neue Sitzungen und führt „Mit KI umbenennen“ aus. Bei Standard wählt OpenCode das Modell für neue Sitzungen, und „Mit KI umbenennen“ nutzt das kleine Modell. Ein Titelmodell in der OpenCode-Konfiguration eines Projekts hat dort für neue Sitzungen weiterhin Vorrang.',
+    'settings.openchamber.defaults.titleModel.default': 'Standard (Wahl durch OpenCode)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'Dieses OpenCode liest die Konfiguration von OpenChamber nicht, daher behalten neue Sitzungen das von OpenCode gewählte Titelmodell. Deine Auswahl gilt nur für „Mit KI umbenennen“.',
+  },
+  fr: {
+    'settings.openchamber.defaults.titleModel.title': 'Modèle des titres de session',
+    'settings.openchamber.defaults.titleModel.description': 'Nomme les nouvelles sessions et sert à « Renommer avec l’IA ». Par défaut, OpenCode choisit le modèle des nouvelles sessions et « Renommer avec l’IA » utilise le petit modèle. Un modèle de titre défini dans la configuration OpenCode d’un projet reste prioritaire pour ses nouvelles sessions.',
+    'settings.openchamber.defaults.titleModel.default': 'Défaut (choix d’OpenCode)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'Cet OpenCode ne lit pas la configuration d’OpenChamber : les nouvelles sessions gardent le modèle de titre choisi par OpenCode. Votre choix s’applique uniquement à « Renommer avec l’IA ».',
+  },
+  nl: {
+    'settings.openchamber.defaults.titleModel.title': 'Sessietitelmodel',
+    'settings.openchamber.defaults.titleModel.description': 'Geeft nieuwe sessies een titel en voert Hernoemen met AI uit. Bij Standaard kiest OpenCode het model voor nieuwe sessies en gebruikt Hernoemen met AI het kleine model. Een titelmodel in de OpenCode-configuratie van een project gaat daar voor nieuwe sessies nog steeds voor.',
+    'settings.openchamber.defaults.titleModel.default': 'Standaard (OpenCode kiest)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'Deze OpenCode leest de configuratie van OpenChamber niet, dus nieuwe sessies houden het titelmodel dat OpenCode kiest. Je keuze geldt alleen voor Hernoemen met AI.',
+  },
+  es: {
+    'settings.openchamber.defaults.titleModel.title': 'Modelo de títulos de sesión',
+    'settings.openchamber.defaults.titleModel.description': 'Pone nombre a las sesiones nuevas y ejecuta Renombrar con IA. Con Predeterminado, OpenCode elige el modelo para las sesiones nuevas y Renombrar con IA usa el modelo pequeño. Un modelo de títulos definido en la configuración de OpenCode de un proyecto sigue teniendo prioridad en sus sesiones nuevas.',
+    'settings.openchamber.defaults.titleModel.default': 'Predeterminado (elige OpenCode)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'Este OpenCode no lee la configuración de OpenChamber, así que las sesiones nuevas conservan el modelo de títulos que elige OpenCode. Tu elección solo se aplica a Renombrar con IA.',
+  },
+  ja: {
+    'settings.openchamber.defaults.titleModel.title': 'セッションタイトルのモデル',
+    'settings.openchamber.defaults.titleModel.description': '新しいセッションの命名と「AIで名前を変更」に使うモデルです。デフォルトでは、新しいセッションのモデルは OpenCode が選び、「AIで名前を変更」は小型モデルを使います。プロジェクトの OpenCode 設定にタイトルモデルがある場合、そのプロジェクトの新しいセッションではそちらが優先されます。',
+    'settings.openchamber.defaults.titleModel.default': 'デフォルト（OpenCode が選択）',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'この OpenCode は OpenChamber の設定を読み込まないため、新しいセッションには OpenCode が選ぶタイトルモデルが使われます。ここでの選択は「AIで名前を変更」にのみ適用されます。',
+  },
+  'pt-BR': {
+    'settings.openchamber.defaults.titleModel.title': 'Modelo dos títulos de sessão',
+    'settings.openchamber.defaults.titleModel.description': 'Dá nome às novas sessões e executa Renomear com IA. Em Padrão, o OpenCode escolhe o modelo das novas sessões e Renomear com IA usa o modelo pequeno. Um modelo de títulos definido na configuração do OpenCode de um projeto continua valendo para as novas sessões dele.',
+    'settings.openchamber.defaults.titleModel.default': 'Padrão (OpenCode escolhe)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'Este OpenCode não lê a configuração do OpenChamber, então as novas sessões mantêm o modelo de títulos que o OpenCode escolhe. Sua escolha vale apenas para Renomear com IA.',
+  },
+  uk: {
+    'settings.openchamber.defaults.titleModel.title': 'Модель заголовків сесій',
+    'settings.openchamber.defaults.titleModel.description': 'Називає нові сесії та виконує «Перейменувати за допомогою ШІ». За замовчуванням модель для нових сесій обирає OpenCode, а «Перейменувати за допомогою ШІ» використовує малу модель. Модель заголовків із конфігурації OpenCode проєкту й далі має перевагу для нових сесій у ньому.',
+    'settings.openchamber.defaults.titleModel.default': 'За замовчуванням (обирає OpenCode)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'Цей OpenCode не читає конфігурацію OpenChamber, тому нові сесії називає модель, яку обирає OpenCode. Ваш вибір діє лише для «Перейменувати за допомогою ШІ».',
+  },
+  ko: {
+    'settings.openchamber.defaults.titleModel.title': '세션 제목 모델',
+    'settings.openchamber.defaults.titleModel.description': '새 세션의 이름을 짓고 \'AI로 이름 변경\'을 실행하는 모델입니다. 기본값에서는 새 세션의 모델을 OpenCode가 고르고, \'AI로 이름 변경\'은 소형 모델을 사용합니다. 프로젝트의 OpenCode 설정에 제목 모델이 있으면 그 프로젝트의 새 세션에는 그 모델이 우선합니다.',
+    'settings.openchamber.defaults.titleModel.default': '기본값(OpenCode가 선택)',
+    'settings.openchamber.defaults.titleModel.renameOnly': '이 OpenCode는 OpenChamber의 설정을 읽지 않으므로 새 세션에는 OpenCode가 고른 제목 모델이 그대로 쓰입니다. 선택한 모델은 \'AI로 이름 변경\'에만 적용됩니다.',
+  },
+  pl: {
+    'settings.openchamber.defaults.titleModel.title': 'Model tytułów sesji',
+    'settings.openchamber.defaults.titleModel.description': 'Nadaje nazwy nowym sesjom i obsługuje „Zmień nazwę z AI”. Przy ustawieniu domyślnym OpenCode wybiera model dla nowych sesji, a „Zmień nazwę z AI” używa małego modelu. Model tytułów z konfiguracji OpenCode projektu nadal ma pierwszeństwo dla nowych sesji w tym projekcie.',
+    'settings.openchamber.defaults.titleModel.default': 'Domyślne (wybiera OpenCode)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'Ten OpenCode nie czyta konfiguracji OpenChamber, więc nowe sesje zachowują model tytułów wybrany przez OpenCode. Twój wybór dotyczy tylko „Zmień nazwę z AI”.',
+  },
+  'zh-CN': {
+    'settings.openchamber.defaults.titleModel.title': '会话标题模型',
+    'settings.openchamber.defaults.titleModel.description': '用于为新会话命名，以及“使用 AI 重命名”。选择“默认”时，新会话的模型由 OpenCode 选择，“使用 AI 重命名”使用小模型。如果项目的 OpenCode 配置中设置了标题模型，该项目的新会话仍以其为准。',
+    'settings.openchamber.defaults.titleModel.default': '默认（由 OpenCode 选择）',
+    'settings.openchamber.defaults.titleModel.renameOnly': '此 OpenCode 不读取 OpenChamber 的配置，因此新会话仍使用 OpenCode 选择的标题模型。你的选择仅用于“使用 AI 重命名”。',
+  },
+  'zh-TW': {
+    'settings.openchamber.defaults.titleModel.title': '工作階段標題模型',
+    'settings.openchamber.defaults.titleModel.description': '用於為新工作階段命名，以及「使用 AI 重新命名」。選擇「預設」時，新工作階段的模型由 OpenCode 選擇，「使用 AI 重新命名」使用小模型。如果專案的 OpenCode 設定中設定了標題模型，該專案的新工作階段仍以其為準。',
+    'settings.openchamber.defaults.titleModel.default': '預設（由 OpenCode 選擇）',
+    'settings.openchamber.defaults.titleModel.renameOnly': '此 OpenCode 不會讀取 OpenChamber 的設定，因此新工作階段仍使用 OpenCode 選擇的標題模型。你的選擇僅用於「使用 AI 重新命名」。',
+  },
+  tr: {
+    'settings.openchamber.defaults.titleModel.title': 'Oturum başlığı modeli',
+    'settings.openchamber.defaults.titleModel.description': 'Yeni oturumları adlandırır ve “Yapay zekâ ile yeniden adlandır” işlemini çalıştırır. Varsayılan seçiliyken yeni oturumların modelini OpenCode seçer, “Yapay zekâ ile yeniden adlandır” ise küçük modeli kullanır. Bir projenin OpenCode yapılandırmasındaki başlık modeli, o projedeki yeni oturumlarda yine önceliklidir.',
+    'settings.openchamber.defaults.titleModel.default': 'Varsayılan (OpenCode seçer)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'Bu OpenCode, OpenChamber’ın yapılandırmasını okumaz; bu yüzden yeni oturumlar OpenCode’un seçtiği başlık modelini kullanır. Seçiminiz yalnızca “Yapay zekâ ile yeniden adlandır” için geçerlidir.',
+  },
+  ar: {
+    'settings.openchamber.defaults.titleModel.title': 'نموذج عناوين الجلسات',
+    'settings.openchamber.defaults.titleModel.description': 'يسمّي الجلسات الجديدة وينفّذ «إعادة التسمية بالذكاء الاصطناعي». مع الافتراضي يختار OpenCode نموذج الجلسات الجديدة، وتستخدم «إعادة التسمية بالذكاء الاصطناعي» النموذج الصغير. ويبقى لنموذج العناوين المحدد في إعدادات OpenCode الخاصة بمشروع الأولوية في جلساته الجديدة.',
+    'settings.openchamber.defaults.titleModel.default': 'افتراضي (يختار OpenCode)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'لا يقرأ OpenCode هذا إعدادات OpenChamber، لذا تحتفظ الجلسات الجديدة بنموذج العناوين الذي يختاره OpenCode. ينطبق اختيارك فقط على «إعادة التسمية بالذكاء الاصطناعي».',
+  },
+  he: {
+    'settings.openchamber.defaults.titleModel.title': 'מודל כותרות הפעלות',
+    'settings.openchamber.defaults.titleModel.description': 'נותן שם להפעלות חדשות ומריץ את "שנה שם בעזרת AI". בברירת המחדל OpenCode בוחר את המודל להפעלות חדשות, ו"שנה שם בעזרת AI" משתמש במודל הקטן. מודל כותרות שהוגדר בהגדרות OpenCode של פרויקט עדיין קודם בהפעלות החדשות שלו.',
+    'settings.openchamber.defaults.titleModel.default': 'ברירת מחדל (OpenCode בוחר)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'ה-OpenCode הזה לא קורא את ההגדרות של OpenChamber, ולכן הפעלות חדשות ממשיכות עם מודל הכותרות ש-OpenCode בוחר. הבחירה שלך חלה רק על "שנה שם בעזרת AI".',
+  },
+  it: {
+    'settings.openchamber.defaults.titleModel.title': 'Modello per i titoli delle sessioni',
+    'settings.openchamber.defaults.titleModel.description': 'Assegna un nome alle nuove sessioni ed esegue Rinomina con l’AI. Con Predefinito, OpenCode sceglie il modello per le nuove sessioni e Rinomina con l’AI usa il modello piccolo. Un modello per i titoli definito nella configurazione OpenCode di un progetto ha comunque la precedenza per le sue nuove sessioni.',
+    'settings.openchamber.defaults.titleModel.default': 'Predefinito (sceglie OpenCode)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'Questo OpenCode non legge la configurazione di OpenChamber, quindi le nuove sessioni mantengono il modello per i titoli scelto da OpenCode. La tua scelta vale solo per Rinomina con l’AI.',
+  },
+  gl: {
+    'settings.openchamber.defaults.titleModel.title': 'Modelo dos títulos das sesións',
+    'settings.openchamber.defaults.titleModel.description': 'Pon nome ás sesións novas e executa Renomear con IA. Con Predeterminado, OpenCode elixe o modelo das sesións novas e Renomear con IA usa o modelo pequeno. Un modelo de títulos definido na configuración de OpenCode dun proxecto segue tendo prioridade nas súas sesións novas.',
+    'settings.openchamber.defaults.titleModel.default': 'Predeterminado (elixe OpenCode)',
+    'settings.openchamber.defaults.titleModel.renameOnly': 'Este OpenCode non le a configuración de OpenChamber, así que as sesións novas conservan o modelo de títulos que elixe OpenCode. A túa elección só se aplica a Renomear con IA.',
+  },
+} as const;

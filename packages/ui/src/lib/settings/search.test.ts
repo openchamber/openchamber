@@ -301,6 +301,18 @@ describe('settings search', () => {
     expect(acme.some((result) => result.id.startsWith('integrations.acme'))).toBe(false);
   });
 
+  test('finds the session title model setting by title and naming keywords', () => {
+    for (const query of ['session title model', 'title agent', 'rename model']) {
+      const results = buildSettingsSearchResults({
+        query,
+        runtimeCtx,
+        t,
+        getPageTitle: (page) => page,
+      });
+      expect(results.some((result) => result.id === 'sessions.title-model')).toBe(true);
+    }
+  });
+
   test('finds the small model effort setting by thinking and reasoning keywords', () => {
     for (const query of ['small model effort', 'small model thinking', 'small model variant']) {
       const results = buildSettingsSearchResults({

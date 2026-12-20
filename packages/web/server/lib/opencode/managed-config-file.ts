@@ -4,6 +4,9 @@ import { managedPermissionRules } from '../agent-tool/runtime.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { materializeSessionTitlePlugin } from './session-title-plugin.js';
+import { formatModelSelection } from './config-v2.js';
+import { MANAGED_CONFIG_FILE_NAME } from './instance-dir.js';
+import { titleModelOf, type TitleModelSettings } from '../small-model/title-model.js';
 import { materializePermissionHookPlugin } from '../permission-auto-accept/hook.js';
 import { policyFilePaths } from '../enterprise-mode.js';
 import { materializeAgentShellPlugin } from '../environment/agent-shell.js';
@@ -18,7 +21,7 @@ import type { Application } from '../shared/http-contracts.js';
 import type { createAgentToolRuntime } from '../agent-tool/runtime.js';
 import type { LimitFailoverConfigurationInput } from '../limit-failover/policy.js';
 
-export interface ManagedConfigSettings extends LimitFailoverConfigurationInput {
+export interface ManagedConfigSettings extends LimitFailoverConfigurationInput, TitleModelSettings {
   agentControlToolEnabled?: unknown;
   agentScheduleToolEnabled?: unknown;
   agentWebToolEnabled?: unknown;
@@ -57,11 +60,12 @@ interface ManagedConfigFile {
   plugins: ManagedPluginEntry[];
   skills: string[];
   commands: Record<string, { description: string; template: string }>;
+  agents?: { title: { model: string } };
   permissions?: ReturnType<typeof managedPermissionRules>;
   policies?: Parameters<typeof appendManagedPolicies>[1];
 }
 
-export const MANAGED_CONFIG_FILE_NAME = 'opencode.managed.json';
+export { MANAGED_CONFIG_FILE_NAME };
 
 const DISABLED_BUILTIN_PLUGINS = ['-opencode.browser', '-opencode.tool.codemode-agents'];
 
@@ -124,10 +128,11 @@ export const createManagedConfigRuntime = ({
 
   const ownsConfigFile = () => (env.OPENCODE_CONFIG ?? '').trim().length === 0;
 
-  const writeConfigFile = async (targetDir: string, { disabled, directories, extensionPlugins, permissions, policies, skills, commands }: Awaited<ReturnType<typeof materializeEnabledPlugins>>) => {
+  const writeConfigFile = async (targetDir: string, { disabled, directories, extensionPlugins, permissions, policies, skills, commands, titleModel }: Awaited<ReturnType<typeof materializeEnabledPlugins>>) => {
     const filePath = path.join(targetDir, MANAGED_CONFIG_FILE_NAME);
     await fsPromises.mkdir(targetDir, { recursive: true });
     const config: ManagedConfigFile = { plugins: [...disabled, ...directories, ...extensionPlugins], skills, commands };
+    if (titleModel) config.agents = { title: { model: titleModel } };
     if (policies.length > 0) config.policies = policies;
     if (permissions.length > 0) config.permissions = permissions;
     const text = `${JSON.stringify(config, null, 2)}\n`;
@@ -184,7 +189,7 @@ export const createManagedConfigRuntime = ({
     const extensionPlugins = getOpenCodePluginSecretSupport?.() === false
       ? withoutPluginSecretMarkers(listedExtensionPlugins)
       : listedExtensionPlugins;
-    return { disabled, directories, extensionPlugins, permissions, policies: readPluginDenials(), skills, commands: authoring.commands };
+    return { disabled, directories, extensionPlugins, permissions, policies: readPluginDenials(), skills, commands: authoring.commands, titleModel: formatModelSelection(titleModelOf(settings)) };
   };
 
   let writing: Promise<void> | null = null;

@@ -23,6 +23,14 @@ export const SESSION_DEFAULTS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['agent', 'new sessions'],
   },
   {
+    id: 'sessions.title-model',
+    page: 'sessions',
+    titleKey: 'settings.openchamber.defaults.titleModel.title',
+    descriptionKey: 'settings.openchamber.defaults.titleModel.description',
+    keywords: ['title', 'session title', 'title agent', 'naming', 'name', 'rename', 'model', 'override'],
+    isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
     id: 'sessions.chats-default-model',
     page: 'sessions',
     titleKey: 'settings.openchamber.defaults.field.chatsDefaultModel',
