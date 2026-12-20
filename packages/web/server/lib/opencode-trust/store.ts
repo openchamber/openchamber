@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { writeFileAtomic } from '../opencode/atomic-write.js';
 import type { TrustFileSystem } from './contracts.js';
 
-const FINGERPRINTS_PER_REPOSITORY = 20;
+const FINGERPRINTS_PER_REPOSITORY = 100;
 
 const documentSchema = z.object({
   version: z.literal(1),
