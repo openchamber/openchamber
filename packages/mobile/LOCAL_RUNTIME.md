@@ -50,16 +50,24 @@ Chroot supplies a Linux userland; it is not a security sandbox. It does not by i
 - Rootfs archives must be version-pinned, SHA-256 verified, path/link validated during extraction, and installed atomically from a temporary directory.
 - The APK should contain the small bootstrap/runtime manager, not the full Ubuntu rootfs. Rootfs installation happens into app-managed storage with visible progress and free-space checks.
 
-## Current implementation slice
+## Current implementation slices
 
-The first code slice adds a pure Java command builder and unit tests for:
+The first code slice adds a pure Java Chroot command builder and unit tests for:
 
 - private mount namespace setup before chroot;
 - required shared-storage bind mounts at both `/storage/emulated/0` and `/sdcard`;
 - the separate `/workspace` bind mount;
 - absolute-path validation and nested shell quoting.
 
-This slice is not yet wired to a Capacitor plugin, foreground service, Root permission UI, rootfs downloader, PTY supervisor, or the OpenChamber/OpenCode server launcher. Those are the next implementation stages; the existing APK is not yet a self-contained local-server build.
+The second slice adds an Android Root capability probe:
+
+- `inspectRoot()` only checks for a discoverable `su` executable; it never invokes `su` and never opens a Root authorization prompt.
+- `requestRootCapabilities()` is the explicit authorization path. The UI must invoke it only after a user action.
+- The probe checks the effective UID, discovers known Magisk / KernelSU / APatch and PATH BusyBox locations, validates required applets, executes a private mount namespace probe, and tests an actual bind mount plus unmount in a temporary directory.
+- Result states distinguish missing `su`, Root denial, timeout, missing/incomplete BusyBox, unavailable mount namespaces, and bind-mount failure.
+- A Capacitor plugin exposes these operations to the UI, with TypeScript schema validation at the boundary.
+
+Both slices have focused Java and Bun tests in the branch. The probe API is registered in Android, but no user-facing settings action has been added yet. Neither slice is wired to the rootfs downloader, foreground service, PTY supervisor, or OpenChamber/OpenCode server launcher. The existing APK is not yet a self-contained local-server build.
 
 ## Reference and licensing
 
