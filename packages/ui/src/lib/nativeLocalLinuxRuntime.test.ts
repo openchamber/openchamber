@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 
 import { parseRootInspection, parseRootProbeResult } from './nativeLocalLinuxRuntime';
 
@@ -40,6 +40,21 @@ describe('nativeLocalLinuxRuntime', () => {
       applets: 'unshare mount chroot',
       missingApplets: [],
     })).toBeNull();
+  });
+
+  test('keeps mount syscall failures distinct from namespace failures', () => {
+    const result = parseRootProbeResult({
+      status: 'mount_unavailable',
+      rootGranted: true,
+      busyboxPath: '/data/adb/magisk/busybox',
+      mountNamespaceSupported: true,
+      exitCode: 0,
+      applets: ['unshare', 'mount', 'umount', 'chroot', 'mkdir', 'tar', 'sha256sum', 'sh'],
+      missingApplets: [],
+    });
+
+    expect(result?.status).toBe('mount_unavailable');
+    expect(result?.mountNamespaceSupported).toBe(true);
   });
 
   test('preserves explicit BusyBox and namespace failures', () => {
