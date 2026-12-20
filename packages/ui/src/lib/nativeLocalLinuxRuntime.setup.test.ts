@@ -1,0 +1,169 @@
+import { describe, expect, test } from 'bun:test';
+
+import { prepareAndStartLocalUbuntuServer } from './nativeLocalLinuxRuntime';
+
+const readyProbe = {
+  status: 'ready' as const,
+  rootGranted: true,
+  busyboxPath: '/data/adb/ksu/bin/busybox',
+  mountNamespaceSupported: true,
+  exitCode: 0,
+  applets: ['ash', 'unshare', 'mount', 'umount', 'chroot', 'mkdir', 'rm', 'mv', 'chmod', 'tar', 'gzip', 'sha256sum'],
+  missingApplets: [],
+};
+
+const readyStorage = {
+  status: 'granted' as const,
+  granted: true,
+  storagePath: '/storage/emulated/0',
+};
+
+const readyInstall = {
+  status: 'already_ready' as const,
+  version: '24.04.5',
+  rootfsPath: '/data/user/0/app/files/local-linux/rootfs',
+  downloadedBytes: 0,
+};
+
+const readyVerify = { status: 'ready' as const, exitCode: 0, output: 'OPENCHAMBER_CHROOT_OK' };
+
+const readyProvision = {
+  status: 'already_ready' as const,
+  nodeVersion: '26.15.1',
+  bunVersion: '1.4.5',
+  openchamberVersion: '2.11.0',
+  installDirectory: '/opt/openchamber',
+  downloadedBytes: 0,
+};
+
+const readyServer = {
+  status: 'running' as const,
+  url: 'http://127.0.0.1:43821',
+  password: 'OC-test-local-password',
+  port: 43821,
+  error: null,
+};
+
+const createDependencies = () => {
+  const calls: string[] = [];
+  return {
+    calls,
+    deps: {
+      inspectRoot: async () => { calls.push('inspectRoot'); return { suAvailable: true, status: 'not_requested' as const }; },
+      requestRoot: async () => { calls.push('requestRoot'); return readyProbe; },
+      inspectStorage: async () => { calls.push('inspectStorage'); return readyStorage; },
+      requestStorage: async () => { calls.push('requestStorage'); return { status: 'settings_opened' as const }; },
+      installRootfs: async () => { calls.push('installRootfs'); return readyInstall; },
+      verifyChroot: async () => { calls.push('verifyChroot'); return readyVerify; },
+      provisionRuntime: async () => { calls.push('provisionRuntime'); return readyProvision; },
+      startServer: async () => { calls.push('startServer'); return readyServer; },
+    },
+  };
+};
+
+describe('prepareAndStartLocalUbuntuServer', () => {
+  test('runs every setup stage in order and starts the local server only after verification', async () => {
+    const { calls, deps } = createDependencies();
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+
+    expect(result).toMatchObject({
+      status: 'running',
+      url: 'http://127.0.0.1:43821',
+      password: 'OC-test-local-password',
+    });
+    expect(calls).toEqual([
+      'inspectRoot',
+      'requestRoot',
+      'inspectStorage',
+      'installRootfs',
+      'verifyChroot',
+      'provisionRuntime',
+      'startServer',
+    ]);
+  });
+
+  test('does not request Root when su is not available', async () => {
+    const { calls, deps } = createDependencies();
+    deps.inspectRoot = async () => {
+      calls.push('inspectRoot');
+      return { suAvailable: false, status: 'su_unavailable' as const };
+    };
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe('su_unavailable');
+    expect(calls).toEqual(['inspectRoot']);
+  });
+
+  test('does not install Ubuntu when Root capability checks fail', async () => {
+    const { calls, deps } = createDependencies();
+    deps.requestRoot = async () => {
+      calls.push('requestRoot');
+      return { ...readyProbe, status: 'mount_unavailable' as const, mountNamespaceSupported: true };
+    };
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe('mount_unavailable');
+    expect(calls).toEqual(['inspectRoot', 'requestRoot']);
+  });
+
+  test('opens Android storage settings and pauses initialization until permission is granted', async () => {
+    const { calls, deps } = createDependencies();
+    deps.inspectStorage = async () => {
+      calls.push('inspectStorage');
+      return { status: 'all_files_access_required' as const, granted: false, storagePath: '/storage/emulated/0' };
+    };
+    deps.requestStorage = async () => {
+      calls.push('requestStorage');
+      return { status: 'settings_opened' as const };
+    };
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('phone_storage_permission_required');
+    expect(result.error).toBe('settings_opened');
+    expect(calls).toEqual(['inspectRoot', 'requestRoot', 'inspectStorage', 'requestStorage']);
+  });
+
+  test('does not provision or start when the phone storage grant is still missing', async () => {
+    const { calls, deps } = createDependencies();
+    deps.inspectStorage = async () => {
+      calls.push('inspectStorage');
+      return { status: 'scoped_storage_limited' as const, granted: false, storagePath: '/storage/emulated/0' };
+    };
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('phone_storage_permission_required');
+    expect(result.error).toBe('scoped_storage_limited');
+    expect(calls).toEqual(['inspectRoot', 'requestRoot', 'inspectStorage']);
+  });
+
+  test('stops before provisioning when the Chroot storage mount check fails', async () => {
+    const { calls, deps } = createDependencies();
+    deps.verifyChroot = async () => {
+      calls.push('verifyChroot');
+      return { status: 'storage_mount_failed' as const, exitCode: 84, output: '' };
+    };
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe('ubuntu_chroot:storage_mount_failed');
+    expect(calls).toEqual([
+      'inspectRoot', 'requestRoot', 'inspectStorage', 'installRootfs', 'verifyChroot',
+    ]);
+  });
+
+  test('does not start the server when Node/Bun/OpenChamber provisioning fails', async () => {
+    const { calls, deps } = createDependencies();
+    deps.provisionRuntime = async () => {
+      calls.push('provisionRuntime');
+      return { ...readyProvision, status: 'npm_failed' as const };
+    };
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe('runtime_provision:npm_failed');
+    expect(calls[calls.length - 1]).toBe('provisionRuntime');
+    expect(calls).not.toContain('startServer');
+  });
+});
