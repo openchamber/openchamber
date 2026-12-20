@@ -17,7 +17,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
     private static final String KEY_VERIFIED_BUSYBOX = "verified_busybox_path";
     private static final String KEY_ROOTFS_PATH = "ubuntu_rootfs_path";
 
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "openchamber-local-linux-runtime");
         thread.setDaemon(true);
         return thread;
@@ -44,7 +44,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             call.reject("Android application context is unavailable");
             return;
         }
-        worker.execute(() -> {
+        WORKER.execute(() -> {
             RootRuntimeProbe.Result probe = RootRuntimeProbe.requestCapabilities(
                 RootRuntimeProbe.DEFAULT_TIMEOUT_MS
             );
@@ -90,7 +90,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             call.reject("Run the Root capability check successfully before installing Ubuntu");
             return;
         }
-        worker.execute(() -> {
+        WORKER.execute(() -> {
             UbuntuRootfsInstaller.Result install = UbuntuRootfsInstaller.install(
                 appContext,
                 busyboxPath
@@ -111,10 +111,61 @@ public class LocalLinuxRuntimePlugin extends Plugin {
     }
 
 
+
+    /** Installs pinned Linux runtimes and the published OpenChamber server as the App UID. */
+    @PluginMethod
+    public void provisionUbuntuRuntime(PluginCall call) {
+        Context appContext = applicationContextOrNull();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
+        String busyboxPath = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_VERIFIED_BUSYBOX, null);
+        if (busyboxPath == null || busyboxPath.isEmpty()) {
+            call.reject("Run the Root capability check successfully before provisioning the runtime");
+            return;
+        }
+        WORKER.execute(() -> {
+            int appUid = android.os.Process.myUid();
+            UbuntuRuntimeProvisioner.Result provision = UbuntuRuntimeProvisioner.install(
+                appContext, busyboxPath, appUid, appUid
+            );
+            JSObject result = new JSObject();
+            result.put("status", provisionStatusName(provision.status));
+            result.put("nodeVersion", UbuntuRuntimeProvisioner.NODE_VERSION);
+            result.put("bunVersion", UbuntuRuntimeProvisioner.BUN_VERSION);
+            result.put("openchamberVersion", UbuntuRuntimeProvisioner.OPENCHAMBER_VERSION);
+            result.put("installDirectory", provision.installDirectory);
+            result.put("downloadedBytes", provision.downloadedBytes);
+            call.resolve(result);
+        });
+    }
+
+    private static String provisionStatusName(UbuntuRuntimeProvisioner.Status status) {
+        switch (status) {
+            case READY: return "installed";
+            case ALREADY_READY: return "already_ready";
+            case UNSUPPORTED_ABI: return "unsupported_abi";
+            case ROOTFS_NOT_READY: return "rootfs_not_ready";
+            case DNS_UNAVAILABLE: return "dns_unavailable";
+            case INSUFFICIENT_STORAGE: return "insufficient_storage";
+            case SU_UNAVAILABLE: return "su_unavailable";
+            case ROOT_DENIED: return "root_denied";
+            case BUSYBOX_MISSING: return "busybox_missing";
+            case DOWNLOAD_FAILED: return "download_failed";
+            case CHECKSUM_FAILED: return "checksum_failed";
+            case APT_FAILED: return "apt_failed";
+            case NPM_FAILED: return "npm_failed";
+            case TIMEOUT: return "timeout";
+            default: return "install_failed";
+        }
+    }
+
     /** Verifies a real chroot launch and all three expected workspace/storage paths. */
     @PluginMethod
     public void verifyUbuntuRootfs(PluginCall call) {
-        Context appContext = getActivity() == null ? null : getActivity().getApplicationContext();
+        Context appContext = applicationContextOrNull();
         if (appContext == null) {
             call.reject("Android application context is unavailable");
             return;
@@ -142,7 +193,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             return;
         }
 
-        worker.execute(() -> {
+        WORKER.execute(() -> {
             String suPath = RootRuntimeProbe.findSuExecutable();
             if (suPath == null) {
                 resolveVerification(call, RootChrootCommandRunner.Status.ROOT_DENIED, -1, "");
@@ -236,6 +287,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        worker.shutdownNow();
+        // Runtime provisioning and Root installation may outlive an Activity recreation.
+        // The process-scoped worker intentionally remains available for the next bridge instance.
     }
 }
