@@ -52,6 +52,8 @@ const createDependencies = () => {
   return {
     calls,
     deps: {
+      beginSetup: async () => { calls.push('beginSetup'); return true; },
+      stopSetup: async () => { calls.push('stopSetup'); return true; },
       inspectRoot: async () => { calls.push('inspectRoot'); return { suAvailable: true, status: 'not_requested' as const }; },
       requestRoot: async () => { calls.push('requestRoot'); return readyProbe; },
       inspectStorage: async () => { calls.push('inspectStorage'); return readyStorage; },
@@ -75,6 +77,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
       password: 'OC-test-local-password',
     });
     expect(calls).toEqual([
+      'beginSetup',
       'inspectRoot',
       'requestRoot',
       'inspectStorage',
@@ -101,6 +104,22 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     ]);
   });
 
+  test('starts the foreground setup service before any Root probe', async () => {
+    const { calls, deps } = createDependencies();
+    await prepareAndStartLocalUbuntuServer(deps);
+    expect(calls[0]).toBe('beginSetup');
+    expect(calls[calls.length - 1]).toBe('startServer');
+    expect(calls).not.toContain('stopSetup');
+  });
+
+  test('does not continue setup when the foreground service cannot start', async () => {
+    const { calls, deps } = createDependencies();
+    deps.beginSetup = async () => { calls.push('beginSetup'); return false; };
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe('setup_foreground_service_unavailable');
+    expect(calls).toEqual(['beginSetup']);
+  });
   test('does not request Root when su is not available', async () => {
     const { calls, deps } = createDependencies();
     deps.inspectRoot = async () => {
@@ -111,7 +130,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('failed');
     expect(result.error).toBe('su_unavailable');
-    expect(calls).toEqual(['inspectRoot']);
+    expect(calls).toEqual(['beginSetup', 'inspectRoot', 'stopSetup']);
   });
 
   test('does not install Ubuntu when Root capability checks fail', async () => {
@@ -124,7 +143,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('failed');
     expect(result.error).toBe('mount_unavailable');
-    expect(calls).toEqual(['inspectRoot', 'requestRoot']);
+    expect(calls).toEqual(['beginSetup', 'inspectRoot', 'requestRoot', 'stopSetup']);
   });
 
   test('opens Android storage settings and pauses initialization until permission is granted', async () => {
@@ -141,7 +160,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('phone_storage_permission_required');
     expect(result.error).toBe('grant_phone_storage_and_tap_again');
-    expect(calls).toEqual(['inspectRoot', 'requestRoot', 'inspectStorage', 'requestStorage']);
+    expect(calls).toEqual(['beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'requestStorage', 'stopSetup']);
   });
 
   test('does not provision or start when the phone storage grant is still missing', async () => {
@@ -154,7 +173,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('phone_storage_permission_required');
     expect(result.error).toBe('scoped_storage_limited');
-    expect(calls).toEqual(['inspectRoot', 'requestRoot', 'inspectStorage']);
+    expect(calls).toEqual(['beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'stopSetup']);
   });
 
   test('stops before provisioning when the Chroot storage mount check fails', async () => {
@@ -168,7 +187,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     expect(result.status).toBe('failed');
     expect(result.error).toBe('ubuntu_chroot:storage_mount_failed');
     expect(calls).toEqual([
-      'inspectRoot', 'requestRoot', 'inspectStorage', 'installRootfs', 'verifyChroot',
+      'beginSetup', 'inspectRoot', 'requestRoot', 'inspectStorage', 'installRootfs', 'verifyChroot', 'stopSetup',
     ]);
   });
 
@@ -182,7 +201,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('failed');
     expect(result.error).toBe('runtime_provision:npm_failed');
-    expect(calls[calls.length - 1]).toBe('provisionRuntime');
+    expect(calls[calls.length - 1]).toBe('stopSetup');
     expect(calls).not.toContain('startServer');
   });
 });
