@@ -387,7 +387,9 @@ The design, mount contract, current implementation and remaining gaps are tracke
   scripts run as the Android app UID/GID and its validated supplementary groups, not Root.
 - A generated loopback-only server entry using the existing `startWebUiServer` API, a random
   private UI password, an Android `specialUse` foreground service, `/health` startup check,
-  notification Stop action and one-tap setup flow from the mobile connection screen.
+  notification Stop action and one-tap setup flow from the mobile connection screen. The same
+  foreground service starts in a setup/keep-alive mode before long Ubuntu/npm work begins, then
+  transitions into server mode on success and is stopped when setup pauses or fails.
 - A provisioning-time native PTY smoke test: load `node-pty`, allocate an 80×24 PTY and run a
   shell command before setting the runtime-ready marker. The marker revision was bumped so an
   older install without this check is re-provisioned.
