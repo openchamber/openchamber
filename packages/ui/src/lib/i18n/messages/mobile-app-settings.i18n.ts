@@ -7,6 +7,10 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.off': 'Off',
     'settings.mobileApp.keepScreenAwake.option.working': 'While working',
     'settings.mobileApp.keepScreenAwake.option.always': 'Always',
+    'mobile.connect.localRuntime.title': 'Run on this phone',
+    'mobile.connect.localRuntime.description': 'Start an Ubuntu runtime and OpenChamber server on this device.',
+    'mobile.connect.localRuntime.starting': 'Starting local server…',
+    'mobile.connect.localRuntime.failed': 'Local server could not start: {reason}',
   },
   nl: {
     'settings.layout.general.mobileApp.title': 'Mobiele app',
@@ -87,6 +91,10 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.off': '关闭',
     'settings.mobileApp.keepScreenAwake.option.working': '工作时',
     'settings.mobileApp.keepScreenAwake.option.always': '始终',
+    'mobile.connect.localRuntime.title': '在此手机本机运行',
+    'mobile.connect.localRuntime.description': '在此设备启动 Ubuntu 运行环境和 OpenChamber 服务。',
+    'mobile.connect.localRuntime.starting': '正在启动本地服务…',
+    'mobile.connect.localRuntime.failed': '本地服务启动失败：{reason}',
   },
   'zh-TW': {
     'settings.layout.general.mobileApp.title': '行動應用程式',
@@ -95,6 +103,10 @@ export const mobileAppSettingsI18n = {
     'settings.mobileApp.keepScreenAwake.option.off': '關閉',
     'settings.mobileApp.keepScreenAwake.option.working': '工作時',
     'settings.mobileApp.keepScreenAwake.option.always': '始終',
+    'mobile.connect.localRuntime.title': '在此手機本機執行',
+    'mobile.connect.localRuntime.description': '在此裝置啟動 Ubuntu 執行環境和 OpenChamber 服務。',
+    'mobile.connect.localRuntime.starting': '正在啟動本機服務…',
+    'mobile.connect.localRuntime.failed': '本機服務啟動失敗：{reason}',
   },
   tr: {
     'settings.layout.general.mobileApp.title': 'Mobil uygulama',
