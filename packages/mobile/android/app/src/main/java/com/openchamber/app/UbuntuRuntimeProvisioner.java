@@ -58,6 +58,7 @@ final class UbuntuRuntimeProvisioner {
         UNSUPPORTED_ABI,
         ROOTFS_NOT_READY,
         DNS_UNAVAILABLE,
+        SHARED_STORAGE_PERMISSION_REQUIRED,
         INSUFFICIENT_STORAGE,
         SU_UNAVAILABLE,
         ROOT_DENIED,
@@ -104,6 +105,9 @@ final class UbuntuRuntimeProvisioner {
         }
         if (isReady(rootfs)) {
             return new Result(Status.ALREADY_READY, "/opt/openchamber", 0L);
+        }
+        if (!hasPhoneStorageAccess(context)) {
+            return new Result(Status.SHARED_STORAGE_PERMISSION_REQUIRED, null, 0L);
         }
 
         List<String> dnsServers = getDnsServers(context);
@@ -301,6 +305,21 @@ final class UbuntuRuntimeProvisioner {
         );
 
         return bb + " unshare -m --propagation private " + bb + " ash -c " + shellQuote(inner);
+    }
+
+
+    static boolean hasPhoneStorageAccess(Context context) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return android.os.Environment.isExternalStorageManager();
+        }
+        if (Build.VERSION.SDK_INT <= 28) {
+            return context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED
+                && context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        }
+        // Android 10 scoped storage does not provide the whole shared-storage tree to this app.
+        return false;
     }
 
     static boolean hasValidDnsServers(List<String> dnsServers) {
