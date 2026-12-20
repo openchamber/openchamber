@@ -101,7 +101,7 @@ afterEach(async () => {
 
 const textIn = (selector: string, index = 0): Text => {
   const node = scroller.querySelectorAll(selector)[index]?.firstChild;
-  if (!(node instanceof win.Text)) throw new Error(`No text in ${selector}`);
+  if (!(node instanceof Text)) throw new Error(`No text in ${selector}`);
   return node;
 };
 const select = (anchor: Text, anchorOffset: number, focus: Text, focusOffset: number) => act(async () => {
