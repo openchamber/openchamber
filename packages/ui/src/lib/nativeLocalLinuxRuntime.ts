@@ -36,6 +36,8 @@ const ROOTFS_INSTALL_STATUSES = [
   'unsupported_abi',
   'insufficient_storage',
   'su_unavailable',
+  'root_denied',
+  'busybox_missing',
   'download_failed',
   'checksum_failed',
   'timeout',
