@@ -40,6 +40,6 @@ public class AndroidAppIdentityTest {
     public void generatesSetprivArgumentsWithoutGrantingRootGroups() {
         assertEquals("--groups 1015,1028", AndroidAppIdentity.setprivGroupArguments(Arrays.asList(1015, 1028)));
         assertEquals("--clear-groups", AndroidAppIdentity.setprivGroupArguments(Collections.emptyList()));
-        assertTrue(!AndroidAppIdentity.setprivGroupArguments(Arrays.asList(1015, 1028)).contains("0"));
+        assertTrue(!AndroidAppIdentity.setprivGroupArguments(Arrays.asList(1015, 1028)).contains("--groups 0"));
     }
 }
