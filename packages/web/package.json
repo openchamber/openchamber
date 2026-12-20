@@ -78,7 +78,7 @@
     "reflect-metadata": "^0.2.2",
     "sherpa-onnx-node": "2.0.4",
     "simple-git": "^4.0.2",
-    "undici": "8.12.3",
+    "undici": "8.14.1",
     "web-push": "^3.6.7",
     "ws": "^8.18.3",
     "yaml": "^2.8.1",

@@ -501,6 +501,24 @@ const v1MigrationPlugin = (coreDir) => ({
   },
 });
 
+const undiciPlugin = {
+  name: 'opencode-undici',
+  setup(build) {
+    build.onResolve({ filter: /^undici(?:\/|$)/ }, (args) => ({
+      path: path.join(packageDir('undici', webRoot), args.path === 'undici' ? 'index.js' : args.path.slice('undici/'.length)),
+    }));
+  },
+};
+
+const assertUndiciNotOlder = (coreDir) => {
+  const pinned = readManifest(webRoot).dependencies?.undici;
+  const expected = readManifest(coreDir).dependencies?.undici;
+  if (!expected) throw new Error('@opencode/core no longer lists undici in dependencies');
+  if (Bun.semver.order(pinned, expected) < 0) {
+    throw new Error(`packages/web/package.json pins undici ${pinned}, older than the ${expected} @opencode/core names`);
+  }
+};
+
 const nativeLoaderPlugin = {
   name: 'opencode-native-loaders',
   setup(build) {
@@ -563,6 +581,8 @@ export const bundleOpenCodeServer = async ({
     throw new Error(`Installed @opencode/server ${serverVersion} does not match the pinned ${pinnedVersion}; run bun install.`);
   }
 
+  assertUndiciNotOlder(coreDir);
+
   const assetsDir = path.join(outputDir, 'assets');
   fs.rmSync(outputDir, { recursive: true, force: true });
   fs.mkdirSync(assetsDir, { recursive: true });
@@ -608,6 +628,7 @@ export const bundleOpenCodeServer = async ({
       preserveRevertFilesPlugin(preserveRevertFiles),
       workerUrlPlugin(workerUrls),
       clientTlsHttp1Plugin(clientTlsAgents),
+      undiciPlugin,
       sqliteStatementsPlugin(sqliteClients),
       pacoteGitFallbackPlugin(pacoteGitFallbacks),
       v1MigrationPlugin(coreDir),
