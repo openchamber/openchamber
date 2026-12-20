@@ -180,6 +180,23 @@ function loadSessionChildLinks(): Promise<boolean> {
 
 export const getIndexedParentId = (sessionId: string): string | null => current().links.parentOf(sessionId)
 
+export const getIndexedChildDirectory = (sessionId: string): string | null => {
+  const link = current().links.get(sessionId)
+  return link && !link.archived ? link.directory ?? null : null
+}
+
+export const onceChildLinksLoad = (listener: () => void): (() => void) | null => {
+  if (!areChildSessionsWindowed()) return null
+  const target = current()
+  if (target.links.ready && !target.linksStale) return null
+  const stop = subscribeChildLinks(() => {
+    if (state === target && (!target.links.ready || target.linksStale)) return
+    stop()
+    if (state === target) listener()
+  })
+  return stop
+}
+
 export const isChildPlacementPending = (): boolean => !current().links.ready && state.retryAttempt <= LINK_RETRY_MS.length && (!isChildSessionsWindowDecided() || areChildSessionsWindowed())
 
 const getIndexedChildIds = (parentId: string): readonly string[] => current().links.childrenOf(parentId)

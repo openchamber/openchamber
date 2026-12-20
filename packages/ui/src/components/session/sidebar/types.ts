@@ -6,6 +6,7 @@ export type SessionNode = {
   session: Session;
   children: SessionNode[];
   worktree: WorktreeMetadata | null;
+  unlisted?: boolean;
 };
 
 export type SessionGroupFolderScope = {
