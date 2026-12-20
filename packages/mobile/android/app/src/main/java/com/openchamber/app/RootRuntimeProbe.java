@@ -20,7 +20,7 @@ final class RootRuntimeProbe {
     static final long DEFAULT_TIMEOUT_MS = 60_000L;
     private static final int MAX_OUTPUT_BYTES = 16 * 1024;
     private static final List<String> REQUIRED_APPLETS = Collections.unmodifiableList(
-        Arrays.asList("unshare", "mount", "umount", "chroot", "mkdir", "tar", "sha256sum")
+        Arrays.asList("unshare", "mount", "umount", "chroot", "mkdir", "tar", "sha256sum", "ash")
     );
 
     enum Status {
@@ -155,9 +155,6 @@ final class RootRuntimeProbe {
         List<String> missing = new ArrayList<>();
         for (String required : REQUIRED_APPLETS) {
             if (!applets.contains(required)) missing.add(required);
-        }
-        if (!applets.contains("sh") && !applets.contains("ash")) {
-            missing.add("sh|ash");
         }
         if (!missing.isEmpty()) {
             return result(Status.BUSYBOX_INCOMPLETE, true, busyboxPath, applets, missing, false, exitCode);
