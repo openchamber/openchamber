@@ -101,6 +101,7 @@ const RUNTIME_PROVISION_STATUSES = [
   'already_ready',
   'unsupported_abi',
   'rootfs_not_ready',
+  'app_identity_unavailable',
   'dns_unavailable',
   'shared_storage_permission_required',
   'insufficient_storage',
