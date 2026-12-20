@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Message, Part, SessionStatus } from "@/lib/opencode/model";
 import { useGuestsStore } from "@/lib/guests/store";
 import { opencodeClient } from "@/lib/opencode/client";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { ChildStoreManager } from "./child-store";
 import { useGlobalSessionStatusStore } from "./global-session-status";
-import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { flushUiBlockRepairReports, startUiBlockRepairReports, uiBlockRepairReportId } from "./ui-block-repair-report";
 import { findInvalidReplyBlocks } from "@/components/chat/uiBlocks/replyBlocks";
 import { NO_EXTENSION_BLOCKS } from "@/components/chat/uiBlocks/catalog";
@@ -13,20 +13,21 @@ const DIRECTORY = "/work/project";
 const SESSION_ID = "ses_1";
 const MESSAGE_ID = "msg_1";
 
-const assistantMessage = (): Message => ({
-  id: MESSAGE_ID, sessionID: SESSION_ID, role: "assistant",
-  time: { created: 1, completed: 2 },
+const assistantMessage = (id = MESSAGE_ID, completed = false): Message => ({
+  id, sessionID: SESSION_ID, role: "assistant",
+  time: completed ? { created: 1, completed: 2 } : { created: 1 },
 }) as Message;
 
-const textPart = (text: string): Part => ({
-  id: "prt_1", sessionID: SESSION_ID, messageID: MESSAGE_ID, type: "text", text,
+const textPart = (text: string, messageID = MESSAGE_ID): Part => ({
+  id: `prt_${messageID}`, sessionID: SESSION_ID, messageID, type: "text", text,
 }) as Part;
 
 const fence = (program: string) => `Before.\n\n\`\`\`openui-lang\n${program}\n\`\`\`\n\nAfter.`;
+const INVALID = fence('root = Stack([missingThing])');
 
 describe("findInvalidReplyBlocks", () => {
   test("reports blocks that drew nothing and leaves drawn blocks alone", () => {
-    expect(findInvalidReplyBlocks(fence('root = Stack([missingThing])'), NO_EXTENSION_BLOCKS)
+    expect(findInvalidReplyBlocks(INVALID, NO_EXTENSION_BLOCKS)
       .map((block) => block.errors.join("; "))).toEqual(["Undefined names: missingThing"]);
     expect(findInvalidReplyBlocks(fence('root = Stack([Text("ok")])'), NO_EXTENSION_BLOCKS)).toEqual([]);
     expect(findInvalidReplyBlocks(fence('root = Stack([Text("ok"), Bogus(1)])'), NO_EXTENSION_BLOCKS)).toEqual([]);
@@ -39,9 +40,16 @@ describe("startUiBlockRepairReports", () => {
   let stop: (() => void) | null = null;
   let admitted: Array<Parameters<typeof opencodeClient.admitSyntheticNote>[0]>;
 
-  const seed = (text: string) => {
+  const seed = (entries: Array<{ message: Message; text: string }>) => {
     const store = manager.ensureChild(DIRECTORY, { bootstrap: false });
-    store.setState({ message: { [SESSION_ID]: [assistantMessage()] }, part: { [MESSAGE_ID]: [textPart(text)] } });
+    store.setState({
+      message: { [SESSION_ID]: entries.map((entry) => entry.message) },
+      part: Object.fromEntries(entries.map((entry) => [entry.message.id, [textPart(entry.text, entry.message.id)]])),
+    });
+    return store;
+  };
+
+  const activate = () => {
     useGlobalSessionStatusStore.setState({
       statusById: new Map([[SESSION_ID, { status: { type: "busy" } as SessionStatus, directory: DIRECTORY }]]),
       activeSessionIds: new Set([SESSION_ID]),
@@ -71,8 +79,10 @@ describe("startUiBlockRepairReports", () => {
   });
 
   test("records one no-wake report per invalid reply at turn end", async () => {
-    seed(fence('root = Stack([missingThing])'));
     stop = startUiBlockRepairReports(manager);
+    seed([{ message: assistantMessage(), text: INVALID }]);
+    activate();
+    seed([{ message: assistantMessage(MESSAGE_ID, true), text: INVALID }]);
     settle();
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(1);
@@ -81,76 +91,109 @@ describe("startUiBlockRepairReports", () => {
     expect(call.id).toBe(uiBlockRepairReportId(SESSION_ID, MESSAGE_ID));
     expect(call.text).toContain("Undefined names: missingThing");
     expect(call.metadata).toMatchObject({ source: "openchamber-ui-block-report", messageID: MESSAGE_ID });
+    expect(call.description).toBeUndefined();
 
-    useGlobalSessionStatusStore.setState({ activeSessionIds: new Set([SESSION_ID]) });
+    activate();
     settle();
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(1);
   });
 
-  test("resolves the directory from the global record when the status entry is gone", async () => {
-    seed(fence('root = Stack([missingThing])'));
-    const { useGlobalSessionsStore } = await import("@/stores/useGlobalSessionsStore");
-    useGlobalSessionsStore.getState().applySnapshot([
-      { id: SESSION_ID, directory: DIRECTORY } as never,
-    ], []);
-    useGlobalSessionStatusStore.setState({ statusById: new Map() });
+  test("does not report history that settled before the turn started", async () => {
+    seed([{ message: assistantMessage("msg_old", true), text: INVALID }]);
     stop = startUiBlockRepairReports(manager);
-    settle();
-    await flushUiBlockRepairReports();
-    expect(admitted).toHaveLength(1);
-  });
-
-  test("processes a settle whose message lands after the idle publish", async () => {
-    const store = manager.ensureChild(DIRECTORY, { bootstrap: false });
-    useGlobalSessionStatusStore.setState({
-      statusById: new Map([[SESSION_ID, { status: { type: "busy" } as SessionStatus, directory: DIRECTORY }]]),
-      activeSessionIds: new Set([SESSION_ID]),
-    });
-    stop = startUiBlockRepairReports(manager);
+    activate();
     settle();
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(0);
 
-    store.setState({ message: { [SESSION_ID]: [assistantMessage()] }, part: { [MESSAGE_ID]: [textPart(fence('root = Stack([missingThing])'))] } });
+    seed([
+      { message: assistantMessage("msg_old", true), text: INVALID },
+      { message: assistantMessage("msg_new"), text: INVALID },
+    ]);
+    activate();
+    seed([
+      { message: assistantMessage("msg_old", true), text: INVALID },
+      { message: assistantMessage("msg_new", true), text: INVALID },
+    ]);
+    settle();
+    await flushUiBlockRepairReports();
+    expect(admitted).toHaveLength(1);
+    expect(admitted[0].metadata).toMatchObject({ messageID: "msg_new" });
+  });
+
+  test("processes a settle whose message lands after the idle publish", async () => {
+    const store = manager.ensureChild(DIRECTORY, { bootstrap: false });
+    stop = startUiBlockRepairReports(manager);
+    activate();
+    settle();
+    await flushUiBlockRepairReports();
+    expect(admitted).toHaveLength(0);
+
+    store.setState({
+      message: { [SESSION_ID]: [assistantMessage(MESSAGE_ID, true)] },
+      part: { [MESSAGE_ID]: [textPart(INVALID)] },
+    });
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(1);
   });
 
   test("checks a late final step that lands after intermediate steps settled", async () => {
-    seed(fence('root = Stack([missingThing])'));
     stop = startUiBlockRepairReports(manager);
+    activate();
+    seed([{ message: assistantMessage(), text: INVALID }]);
+    seed([{ message: assistantMessage(MESSAGE_ID, true), text: INVALID }]);
     settle();
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(1);
 
-    const store = manager.getChild(DIRECTORY);
-    const second = { ...assistantMessage(), id: "msg_2" } as Message;
-    const secondPart = { ...textPart(fence('root = Stack([missingThing])')), id: "prt_2", messageID: "msg_2" } as Part;
-    store?.setState({
-      message: { [SESSION_ID]: [assistantMessage(), second] },
-      part: { [MESSAGE_ID]: [textPart(fence('root = Stack([missingThing])'))], msg_2: [secondPart] },
-    });
+    seed([
+      { message: assistantMessage(MESSAGE_ID, true), text: INVALID },
+      { message: assistantMessage("msg_2"), text: INVALID },
+    ]);
+    activate();
+    seed([
+      { message: assistantMessage(MESSAGE_ID, true), text: INVALID },
+      { message: assistantMessage("msg_2", true), text: INVALID },
+    ]);
+    settle();
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(2);
     expect(admitted[1].metadata).toMatchObject({ messageID: "msg_2" });
   });
 
+  test("resolves the directory from the global record when the status entry is gone", async () => {
+    stop = startUiBlockRepairReports(manager);
+    activate();
+    seed([{ message: assistantMessage(), text: INVALID }]);
+    useGlobalSessionsStore.getState().applySnapshot([
+      { id: SESSION_ID, directory: DIRECTORY } as never,
+    ], []);
+    useGlobalSessionStatusStore.setState({ statusById: new Map() });
+    seed([{ message: assistantMessage(MESSAGE_ID, true), text: INVALID }]);
+    settle();
+    await flushUiBlockRepairReports();
+    expect(admitted).toHaveLength(1);
+  });
+
   test("does not report into a subagent session", async () => {
-    seed(fence('root = Stack([missingThing])'));
-    const { useGlobalSessionsStore } = await import("@/stores/useGlobalSessionsStore");
+    stop = startUiBlockRepairReports(manager);
+    activate();
+    seed([{ message: assistantMessage(), text: INVALID }]);
     useGlobalSessionsStore.getState().applySnapshot([
       { id: SESSION_ID, directory: DIRECTORY, parentID: "ses_parent" } as never,
     ], []);
-    stop = startUiBlockRepairReports(manager);
+    seed([{ message: assistantMessage(MESSAGE_ID, true), text: INVALID }]);
     settle();
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(0);
   });
 
   test("records nothing for a reply that drew", async () => {
-    seed(fence('root = Stack([Text("ok")])'));
     stop = startUiBlockRepairReports(manager);
+    activate();
+    seed([{ message: assistantMessage(), text: fence('root = Stack([Text("ok")])') }]);
+    seed([{ message: assistantMessage(MESSAGE_ID, true), text: fence('root = Stack([Text("ok")])') }]);
     settle();
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(0);
@@ -158,8 +201,10 @@ describe("startUiBlockRepairReports", () => {
 
   test("waits for the extension catalog instead of reporting unknown names", async () => {
     useGuestsStore.setState({ status: "loading", guests: [] });
-    seed(fence('root = Stack([missingThing])'));
     stop = startUiBlockRepairReports(manager);
+    activate();
+    seed([{ message: assistantMessage(), text: INVALID }]);
+    seed([{ message: assistantMessage(MESSAGE_ID, true), text: INVALID }]);
     settle();
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(0);

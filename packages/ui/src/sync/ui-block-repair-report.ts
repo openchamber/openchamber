@@ -141,7 +141,6 @@ export function startUiBlockRepairReports(childStores: ChildStoreManager): () =>
                 directory: report.directory,
                 id: uiBlockRepairReportId(report.sessionID, report.messageID),
                 text: uiBlockRepairText(invalid),
-                description: "UI block could not be drawn",
                 metadata: {
                   source: "openchamber-ui-block-report",
                   messageID: report.messageID,
@@ -151,7 +150,7 @@ export function startUiBlockRepairReports(childStores: ChildStoreManager): () =>
               pending.delete(report.messageID);
               progressed = true;
             } catch (error) {
-              if (error instanceof OpencodeApiError && error.status === 409) {
+              if (error instanceof OpencodeApiError && error.tag === "LifecycleConflict") {
                 pending.delete(report.messageID);
                 progressed = true;
               } else {
@@ -176,27 +175,50 @@ export function startUiBlockRepairReports(childStores: ChildStoreManager): () =>
     return [...messages].reverse().find((candidate) => candidate.role === "assistant" && candidate.time?.completed)?.id ?? null;
   };
 
-  const processSettled = (sessionID: string): void => {
+  const resolveSessionStore = (sessionID: string) => {
     const entry = useGlobalSessionStatusStore.getState().statusById.get(sessionID);
     const owned = [...childStores.children.values()]
       .find((candidate) => candidate.getState().session.some((session) => session.id === sessionID));
     const directory = entry?.directory
       ?? useGlobalSessionsStore.getState().entityById.get(sessionID)?.directory
       ?? owned?.getState().project;
-    if (!directory) return;
+    if (!directory) return null;
+    const store = owned ?? childStores.getChild(directory);
+    if (!store) return null;
     const record = useGlobalSessionsStore.getState().entityById.get(sessionID)
       ?? owned?.getState().session.find((session) => session.id === sessionID);
+    return { directory, store, record };
+  };
+
+  const stampBaseline = (sessionID: string): void => {
+    if (baselineBySession.has(sessionID)) return;
+    const resolved = resolveSessionStore(sessionID);
+    if (!resolved) return;
+    const messages = resolved.store.getState().message[sessionID] ?? [];
+    const last = [...messages].reverse().find((candidate) => candidate.role === "assistant" && candidate.time?.completed);
+    baselineBySession.set(sessionID, last?.id ?? null);
+  };
+
+  const processSettled = (sessionID: string): void => {
+    if (!baselineBySession.has(sessionID)) stampBaseline(sessionID);
+    const resolved = resolveSessionStore(sessionID);
+    if (!resolved) return;
+    const { directory, store, record } = resolved;
     if (record && sessionParentID(record)) {
       settleAwaiting.delete(sessionID);
       return;
     }
-    const store = owned ?? childStores.getChild(directory);
-    if (!store) return;
     const state = store.getState();
     const messages = state.message[sessionID] ?? [];
     const completed = messages.filter((candidate) => candidate.role === "assistant" && candidate.time?.completed);
     const baseline = baselineBySession.get(sessionID) ?? null;
     const baselineIndex = baseline ? completed.findIndex((candidate) => candidate.id === baseline) : -1;
+    if (baseline && baselineIndex === -1 && completed.length > 0) {
+      baselineBySession.set(sessionID, completed[completed.length - 1].id);
+      settleAwaiting.delete(sessionID);
+      void flush();
+      return;
+    }
     const fresh = completed.slice(baselineIndex + 1);
     if (fresh.length === 0) {
       if (completed.length > 0) {
@@ -234,13 +256,18 @@ export function startUiBlockRepairReports(childStores: ChildStoreManager): () =>
     const next = state.activeSessionIds;
     if (next === previousActive) return;
     const settled = [...previousActive].filter((sessionID) => !next.has(sessionID));
-    for (const sessionID of next) settleAwaiting.delete(sessionID);
+    for (const sessionID of next) {
+      settleAwaiting.delete(sessionID);
+      if (!previousActive.has(sessionID)) stampBaseline(sessionID);
+    }
     previousActive = next;
     for (const sessionID of settled) queueSettled(sessionID);
   });
+  for (const sessionID of previousActive) stampBaseline(sessionID);
   const unsubscribeMessages = childStores.subscribeAllSelected(
     (state) => state.message,
     () => {
+      for (const sessionID of useGlobalSessionStatusStore.getState().activeSessionIds) stampBaseline(sessionID);
       for (const sessionID of [...settleAwaiting]) processSettled(sessionID);
     },
   );
