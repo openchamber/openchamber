@@ -3,8 +3,8 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Radio } from '@/components/ui/radio';
+import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { answerWorkflowQuestion } from '@/lib/workflows/api';
@@ -61,15 +61,19 @@ const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> =
           })}
         </div>
       ) : null}
-      <Input
+      <Textarea
+        simple
+        fillContainer={false}
+        rows={1}
         value={note}
         disabled={sending}
         dir="auto"
         aria-label={choices.length > 0 ? t('chat.workflow.question.note') : t('chat.workflow.question.answer')}
         placeholder={choices.length > 0 ? t('chat.workflow.question.note') : t('chat.workflow.question.answer')}
+        className="oc-surface-elevated oc-raised oc-field min-h-8 max-h-32 resize-none rounded-md bg-[var(--surface-elevated)] px-2.5 py-1 typography-markdown text-foreground placeholder:text-muted-foreground md:typography-ui-label"
         onChange={(event) => setNote(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
             send();
           }

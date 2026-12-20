@@ -401,6 +401,58 @@ test('an open workflow question renders its markdown', async () => {
     expect(host.textContent).not.toContain('| Verdict | Reason |');
 });
 
+test('a workflow question note keeps Shift+Enter as a newline and sends on Enter', async () => {
+    const requests: unknown[] = [];
+    const originalFetch = globalThis.fetch;
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        if (!String(input).endsWith('/answer')) return originalFetch(input, init);
+        requests.push(JSON.parse(String(init?.body ?? '{}')));
+        return Response.json({});
+    });
+    const run: WorkflowRun = {
+        ...runOf('note-question'),
+        state: 'waiting',
+        questions: [{ key: 'q', phase: null, askedAt: 1, question: 'Choose one', choices: ['Proceed', 'Skip'] }],
+    };
+    try {
+        await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+            <WorkflowQuestionBlock run={run} />
+        </ParityProviders>));
+        const note = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add a note (optional)"]');
+        if (!note) throw new Error('Expected a note textarea');
+        type NoteKeyEvent = {
+            key: string;
+            shiftKey: boolean;
+            nativeEvent: { isComposing: boolean };
+            preventDefault: () => void;
+        };
+        const handlers = () => {
+            const field = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add a note (optional)"]');
+            // SAFETY: React keeps a textarea's props under this key, onChange and onKeyDown among them.
+            return Object.entries(field ?? {}).find(([key]) => key.startsWith('__reactProps'))?.[1] as {
+                onChange: (event: { target: { value: string } }) => void;
+                onKeyDown: (event: NoteKeyEvent) => void;
+            };
+        };
+        await act(async () => handlers().onChange({ target: { value: 'line one\nline two' } }));
+        const key = async (shiftKey: boolean) => {
+            let prevented = false;
+            await act(async () => handlers().onKeyDown({
+                key: 'Enter', shiftKey, nativeEvent: { isComposing: false },
+                preventDefault: () => { prevented = true; },
+            }));
+            return prevented;
+        };
+        expect(await key(true)).toBe(false);
+        expect(requests).toHaveLength(0);
+        expect(await key(false)).toBe(true);
+        await act(async () => {});
+        expect(requests).toEqual([{ key: 'q', choice: null, note: 'line one\nline two' }]);
+    } finally {
+        fetchSpy.mockRestore();
+    }
+});
+
 test('opening a run brings the panel back to its question view, even on the run already shown', async () => {
     const { openWorkflowRunInPanel } = await import('@/lib/workflows/panel');
     seedRuns([{ ...runOf('asking'), state: 'waiting' }]);
