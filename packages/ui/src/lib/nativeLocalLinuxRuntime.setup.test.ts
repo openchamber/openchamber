@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
-import { prepareAndStartLocalUbuntuServer } from './nativeLocalLinuxRuntime';
+import {
+  prepareAndStartLocalUbuntuServer,
+  type LocalUbuntuRuntimeSetupDependencies,
+} from './nativeLocalLinuxRuntime';
 
 const readyProbe = {
   status: 'ready' as const,
@@ -57,7 +60,7 @@ const createDependencies = () => {
       verifyChroot: async () => { calls.push('verifyChroot'); return readyVerify; },
       provisionRuntime: async () => { calls.push('provisionRuntime'); return readyProvision; },
       startServer: async () => { calls.push('startServer'); return readyServer; },
-    },
+    } satisfies LocalUbuntuRuntimeSetupDependencies,
   };
 };
 
