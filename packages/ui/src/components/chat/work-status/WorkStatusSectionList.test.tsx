@@ -8,11 +8,12 @@ import type { GuestStatusView } from '@openchamber/sdk';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { I18nProvider } from '@/lib/i18n';
+import { opencodeClient } from '@/lib/opencode/client';
 import type { InstalledGuest } from '@/lib/guests/types';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from '@/lib/runtime-url';
 import { useUIStore } from '@/stores/useUIStore';
 import { SyncProvider } from '@/sync/sync-context';
-import { WORK_STATUS_SECTION_IDS, extensionSectionId } from './sections';
+import { WORK_STATUS_SECTION_IDS, extensionSectionId, sanitizeWorkStatusSectionOrder } from './sections';
 import { WorkStatusSectionList } from './WorkStatusSectionList';
 import type { WorkStatusSectionLayout } from './useWorkStatusSectionLayout';
 
@@ -69,6 +70,8 @@ test('a source section stays through the closing fade and resets at once on a se
 
   const held = new Map<string, ReturnType<typeof holdResponse>>();
   const reads: string[] = [];
+  const historyReads = spyOn(opencodeClient, 'getSessionMessages').mockResolvedValue({ items: [], cursor: {} });
+  const inboxReads = spyOn(opencodeClient, 'getSessionInbox').mockResolvedValue([]);
   const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const target = String(input instanceof Request ? input.url : input);
     if (target.includes('/api/session-warming')) return Response.json({ revision: 1, enabled: false, minutes: 60, sessions: [] });
@@ -95,8 +98,8 @@ test('a source section stays through the closing fade and resets at once on a se
   const id = extensionSectionId(guest.id);
   const layout: WorkStatusSectionLayout = {
     extensionSections: { ids: [id], byId: new Map([[id, guest]]) },
-    sectionOrder: [id],
-    hiddenSections: [...WORK_STATUS_SECTION_IDS],
+    sectionOrder: sanitizeWorkStatusSectionOrder([id, 'openDecisions']),
+    hiddenSections: WORK_STATUS_SECTION_IDS.filter((section: string) => section !== 'openDecisions'),
     allSectionsHidden: false,
   };
 
@@ -125,6 +128,9 @@ test('a source section stays through the closing fade and resets at once on a se
     await renderList('ses_a', true);
     await flush();
     expect(container.textContent).toContain('Rows of ses_a');
+    expect(historyReads).not.toHaveBeenCalled();
+    expect(inboxReads).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Open decisions');
 
     // An action for the old session is still pending while the user switches sessions.
     const refresh = headerControl('Refresh ses_a');
@@ -150,6 +156,8 @@ test('a source section stays through the closing fade and resets at once on a se
   } finally {
     await act(async () => root.unmount());
     fetch.mockRestore();
+    historyReads.mockRestore();
+    inboxReads.mockRestore();
     setRuntimeUrlResolver(previousResolver);
     useUIStore.setState({ workStatusExpandedSections: previousExpanded });
     await dom.happyDOM.close();
