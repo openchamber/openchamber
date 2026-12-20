@@ -49,6 +49,7 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("node-pty"));
         assertTrue(script.contains("OPENCHAMBER_PTY_OK"));
         assertTrue(script.contains("OPENCHAMBER_PTY_VERIFY_FAILED"));
+        assertTrue(script.contains("runtime_revision=2"));
         assertTrue(script.contains("@openchamber/web@2.11.0"));
         assertTrue(script.contains(UbuntuRuntimeProvisioner.READY_MARKER));
         assertTrue(script.contains("mount -o bind"));
