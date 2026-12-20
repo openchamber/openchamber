@@ -40,6 +40,9 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("unzip -oq"));
         assertTrue(script.contains("setpriv --reuid 10234 --regid 10234 --clear-groups --no-new-privs"));
         assertTrue(script.contains("npm install --omit=dev"));
+        assertTrue(script.contains("mobile-server.mjs"));
+        assertTrue(script.contains("startWebUiServer"));
+        assertTrue(script.contains("OPENCHAMBER_LOCAL_SERVER_READY"));
         assertTrue(script.contains("@openchamber/web@2.11.0"));
         assertTrue(script.contains(UbuntuRuntimeProvisioner.READY_MARKER));
         assertTrue(script.contains("mount -o bind"));
