@@ -431,6 +431,7 @@ export type LocalUbuntuSetupStage =
   | 'starting_server';
 
 export type LocalUbuntuRuntimeSetupDependencies = {
+  inspectServer: typeof getLocalUbuntuServerStatus;
   beginSetup: typeof beginLocalUbuntuSetup;
   stopSetup: typeof stopLocalUbuntuSetup;
   inspectRoot: typeof inspectLocalLinuxRoot;
@@ -463,6 +464,7 @@ export const prepareAndStartLocalUbuntuServer = async (
   if (!pluginAvailable() && Object.keys(overrides).length === 0) return fallback;
 
   const dependencies: LocalUbuntuRuntimeSetupDependencies = {
+    inspectServer: getLocalUbuntuServerStatus,
     beginSetup: beginLocalUbuntuSetup,
     stopSetup: stopLocalUbuntuSetup,
     inspectRoot: inspectLocalLinuxRoot,
@@ -479,6 +481,14 @@ export const prepareAndStartLocalUbuntuServer = async (
   let setupServiceStarted = false;
   let serverReachedRunning = false;
   try {
+    const existingServer = await dependencies.inspectServer();
+    if (existingServer?.status === 'running') {
+      onStage?.('starting_server');
+      const reused = await dependencies.startServer();
+      serverReachedRunning = reused.status === 'running';
+      return reused;
+    }
+
     setupServiceStarted = await dependencies.beginSetup();
     if (!setupServiceStarted) return { ...fallback, error: 'setup_foreground_service_unavailable' };
     onStage?.('checking_root');
