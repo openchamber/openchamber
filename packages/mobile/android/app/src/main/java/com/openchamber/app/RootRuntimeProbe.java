@@ -185,7 +185,7 @@ final class RootRuntimeProbe {
             "  [ -n \"$applets\" ] || continue",
             "  printf '__OC_BUSYBOX_PATH__=%s\\n' \"$candidate\"",
             "  printf '__OC_APPLETS_BEGIN__\\n%s\\n__OC_APPLETS_END__\\n' \"$applets\"",
-            "  probe_dir=\"/data/local/tmp/.openchamber-root-probe-$\"",
+            "  probe_dir=\"/data/local/tmp/.openchamber-root-probe-$$\"",
             "  \"$candidate\" mkdir -p \"$probe_dir/source\" \"$probe_dir/target\" 2>/dev/null || { printf '__OC_UNSHARE_OK__=0\\n__OC_BIND_MOUNT_OK__=0\\n'; exit 0; }",
             "  if \"$candidate\" unshare -m --propagation private \"$candidate\" sh -c ':' >/dev/null 2>&1 || \"$candidate\" unshare -m --propagation private \"$candidate\" ash -c ':' >/dev/null 2>&1; then",
             "    printf '__OC_UNSHARE_OK__=1\\n'",
