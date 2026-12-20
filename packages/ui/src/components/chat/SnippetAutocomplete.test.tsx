@@ -151,3 +151,30 @@ test('an empty draft offers only to create the typed name', async () => {
   expect(rowLabels()[0]).toBe('Create #brand-new');
   expect(rowLabels()).not.toContain('Save draft as #brand-new');
 });
+
+test('explicit directory isolates pinned side-chat suggestions from main chat snippets', async () => {
+  const loadedDirs: Array<string | null | undefined> = [];
+  useSnippetsStore.setState({
+    snippets: [snippet('main-only')],
+    loadSnippets: async (dir?: string | null) => {
+      loadedDirs.push(dir);
+      return true;
+    },
+    quickCreate: null,
+  });
+  const handle = React.createRef<SnippetAutocompleteHandle>();
+  await act(async () => root.render(
+    <I18nProvider>
+      <SnippetAutocomplete
+        ref={handle}
+        searchQuery=""
+        directory="/nodes/f0f00f5875a1/home/dev/side"
+        onClose={() => {}}
+        onSnippetSelect={() => {}}
+      />
+    </I18nProvider>,
+  ));
+
+  expect(loadedDirs).toEqual(['/nodes/f0f00f5875a1/home/dev/side']);
+  expect(rowLabels().some((label) => label?.includes('#main-only'))).toBe(false);
+});

@@ -8,7 +8,7 @@ import type { useComposerDraftText } from './useComposerDraftText';
 import type { useComposerColumn } from './useComposerColumn';
 import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import React from 'react';
-import { useSnippetsStore } from '@/stores/useSnippetsStore';
+import { selectSnippetsForDirectory, useSnippetsStore } from '@/stores/useSnippetsStore';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -121,7 +121,7 @@ const createPastedReferenceLinks = () => {
 
 type Dependencies = {
     selection: Pick<ReturnType<typeof useComposerSelection>, 'agents'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'activeRuntimeKey' | 'currentDirectory' | 'currentSessionId' | 'newSessionDraftOpen' | 'newSessionDraft' | 'attachedFiles' | 'chatDraftIdentity' | 'currentSessionDirectoryForSync' | 'inputMode'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'activeRuntimeKey' | 'currentDirectory' | 'currentSessionId' | 'newSessionDraftOpen' | 'newSessionDraft' | 'attachedFiles' | 'chatDraftIdentity' | 'currentSessionDirectoryForSync' | 'inputMode' | 'snippetDirectory'>;
     column: Pick<ReturnType<typeof useComposerColumn>, 'columnPinned'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'confirmedMentionsRef'>;
@@ -137,7 +137,7 @@ export function useComposerLanguage({
     const { agents } = selection;
     const {
         activeRuntimeKey, currentDirectory, currentSessionId, newSessionDraftOpen, newSessionDraft, attachedFiles,
-        chatDraftIdentity, currentSessionDirectoryForSync, inputMode,
+        chatDraftIdentity, currentSessionDirectoryForSync, inputMode, snippetDirectory,
     } = sessionScope;
     const { columnPinned } = column;
     const { t } = i18n;
@@ -195,7 +195,7 @@ export function useComposerLanguage({
         return names;
     }, [guestCommands, knownSlashNames]);
 
-    const availableSnippets = useSnippetsStore((s) => s.snippets);
+    const availableSnippets = useSnippetsStore((s) => selectSnippetsForDirectory(s, snippetDirectory));
 
     const knownSnippetTriggers = React.useMemo(() => {
         const triggers = new Set<string>();

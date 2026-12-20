@@ -573,11 +573,12 @@ test('desktop More opens one overlay and Escape or Tab returns focus to its anch
 
 test('native desktop actions send the prompt to history, snippets and selection', async () => {
     const { native, hub } = await mount(input([text('Keep my prompt')]));
-    const { forkFromMessage, revertToMessage } = useSessionUIStore.getState();
+    const { forkFromMessage, revertToMessage, getDirectoryForSession } = useSessionUIStore.getState();
     const history: unknown[][] = [];
     useSessionUIStore.setState({
         revertToMessage: async (...args) => { history.push(['revert', ...args]); return { filesUnchanged: true }; },
         forkFromMessage: async (...args) => { history.push(['fork', ...args]); },
+        getDirectoryForSession: (id: string) => (id === 'session' ? '/nodes/f0f00f5875a1/home/dev/pinned' : getDirectoryForSession(id)),
     });
     useSnippetsStore.getState().closeQuickCreate();
     useMessageSelectionStore.getState().end();
@@ -597,10 +598,14 @@ test('native desktop actions send the prompt to history, snippets and selection'
         expect(history).toEqual([['revert', 'session', 'prompt', { files: true }], ['fork', 'session', 'prompt']]);
         await choose('Save as snippet');
         expect(useSnippetsStore.getState().quickCreate?.content).toBe('Keep my prompt');
+        expect(useSnippetsStore.getState().quickCreate?.directory).toBe('/nodes/f0f00f5875a1/home/dev/pinned');
+        useSessionUIStore.setState({ getDirectoryForSession: () => null });
+        await choose('Save as snippet');
+        expect(useSnippetsStore.getState().quickCreate?.directory).toBe('/project');
         await choose('Select messages');
         expect(native.querySelector('[data-message-selection-mark]')?.getAttribute('data-message-selection-mark')).toBe('selected');
     } finally {
-        useSessionUIStore.setState({ forkFromMessage, revertToMessage });
+        useSessionUIStore.setState({ forkFromMessage, revertToMessage, getDirectoryForSession });
         useSnippetsStore.getState().closeQuickCreate();
     }
 });

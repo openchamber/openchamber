@@ -2,7 +2,8 @@ import * as React from 'react';
 
 import type { ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import type { InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
-import { useInputStore, type ComposerAddress } from '@/sync/input-store';
+import type { ComposerAddress } from '@/sync/composer-address';
+import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 const resolveInline = (

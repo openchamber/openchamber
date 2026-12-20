@@ -183,6 +183,7 @@ describe('composer pasted tracker link chips after account disconnect', () => {
                 sessionScope: {
                     activeRuntimeKey: runtimeKey,
                     currentDirectory: '/repo',
+                    snippetDirectory: '/repo',
                     currentSessionId: props.sessionId,
                     newSessionDraftOpen: props.sessionId === null,
                     newSessionDraft: useSessionUIStore.getState().newSessionDraft,
@@ -329,6 +330,7 @@ describe('composer pasted tracker link chips after account disconnect', () => {
                 sessionScope: {
                     activeRuntimeKey: runtimeKey,
                     currentDirectory: '/repo',
+                    snippetDirectory: '/repo',
                     currentSessionId: 'ses_reject',
                     newSessionDraftOpen: false,
                     newSessionDraft: useSessionUIStore.getState().newSessionDraft,
@@ -412,6 +414,7 @@ describe('composer pasted tracker link chips after account disconnect', () => {
                 sessionScope: {
                     activeRuntimeKey: runtimeKey,
                     currentDirectory: '/repo',
+                    snippetDirectory: '/repo',
                     currentSessionId: 'ses_inflight',
                     newSessionDraftOpen: false,
                     newSessionDraft: useSessionUIStore.getState().newSessionDraft,
@@ -488,6 +491,7 @@ describe('composer pasted tracker link chips after account disconnect', () => {
                 sessionScope: {
                     activeRuntimeKey: runtimeKey,
                     currentDirectory: '/repo',
+                    snippetDirectory: '/repo',
                     currentSessionId: 'ses_workspace',
                     newSessionDraftOpen: false,
                     newSessionDraft: useSessionUIStore.getState().newSessionDraft,

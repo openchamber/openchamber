@@ -191,6 +191,7 @@ const SnippetEditor: React.FC<{ snippet: Snippet | null; draft: SnippetDraft | n
         result = await createSnippet(name, form.content, { ...fields, scope: form.scope });
       }
       if (!result.ok) {
+        if (result.reason === 'stale') return;
         toast.error(result.reason === 'taken' ? t('snippets.name.taken', { name }) : t('settings.snippets.page.toast.saveFailed'));
         return;
       }
