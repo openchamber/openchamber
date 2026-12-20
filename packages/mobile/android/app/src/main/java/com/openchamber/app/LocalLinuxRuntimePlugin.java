@@ -129,7 +129,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             return;
         }
 
-        java.io.File workspace = new java.io.File(appContext.getFilesDir(), "local-linux/workspace");
+        java.io.File workspace = UbuntuRootfsInstaller.workspaceDirectory(appContext);
         if (!workspace.isDirectory() && !workspace.mkdirs()) {
             resolveVerification(call, RootChrootCommandRunner.Status.WORKSPACE_UNAVAILABLE, -1, "");
             return;
