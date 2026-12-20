@@ -215,8 +215,9 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         }
         WORKER.execute(() -> {
             int appUid = android.os.Process.myUid();
+            int appGid = android.os.Process.myGid();
             UbuntuRuntimeProvisioner.Result provision = UbuntuRuntimeProvisioner.install(
-                appContext, busyboxPath, appUid, appUid
+                appContext, busyboxPath, appUid, appGid
             );
             JSObject result = new JSObject();
             result.put("status", provisionStatusName(provision.status));
