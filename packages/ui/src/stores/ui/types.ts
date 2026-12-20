@@ -274,6 +274,7 @@ export interface UIStore {
   diffFileTreeWidth: number;
   walkthroughTocWidth: number;
   gitChangesViewMode: 'flat' | 'tree';
+  gitChangesViewModeExplicit: boolean;
   gitShowAllRepositories: boolean;
   lastGitPanelScope: Exclude<PendingDiffScope, 'staged'>;
   toolJsonViewMode: 'summary' | 'formatted' | 'raw';

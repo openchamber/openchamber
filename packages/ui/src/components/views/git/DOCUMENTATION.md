@@ -160,8 +160,11 @@ operation contracts belong to the runtime APIs and source-control modules.
   the match, so neither the match nor a later narrowing is pulled to a header.
 - The wide layout fetches only the selected file, even when no row is
   expanded; the narrow expansion set waits until the panel narrows again.
-- The wide layout's sidebar always shows files as a tree, folders expanded
-  until the user collapses one; the flat list is only the narrow layout's.
+- The wide layout's sidebar follows the Changes view setting: Tree view, the
+  default, shows the tree, folders expanded until the user collapses one, and Flat list shows
+  flat rows. The narrow layout shows its file accordions in both modes. The
+  phone's Changes list is flat until the user picks a view
+  (`stores/ui/changesViewMode.ts`), then follows the same pick.
   A newly selected file opens its collapsed group and folders, so the selected
   row is never hidden; the user can collapse them again afterwards.
   Every wide scope (working changes, commits, turn, branch, PR) shares one
@@ -180,7 +183,10 @@ operation contracts belong to the runtime APIs and source-control modules.
   stage and review buttons in an end lane that takes no width and fades in on
   hover. A reviewed file shows its check at rest at the row's very end, where
   the review button sits on hover. It shows no line counts; the open diff's
-  header has them.
+  header has them. With the Changes view setting on Flat list the wide
+  sidebar uses the flat change rows instead: full paths with line counts,
+  no directory rows, and no sideways scroll. The review button closes the row
+  there too, with the same review-and-advance action.
 - A diff header's stage button is its last control, after the "Reviewed" mark.
   In the sidebar tree the review button is last, so the reviewed check needs no
   empty column after it to stay where the button appears. The expand chevron and the click area that opens a diff

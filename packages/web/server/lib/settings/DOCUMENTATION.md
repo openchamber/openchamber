@@ -133,6 +133,16 @@ the schema. Its output includes undefined and keeps object fields optional;
 it does not claim an optional inner schema or an `unwrap` result the runtime
 does not provide.
 
+### Why the Changes view reset leaves a marker
+
+`settings-changes-view.ts` resets a stored `gitChangesViewMode: 'flat'` to
+`tree` on the first migrated read, because the old default cannot be told
+apart from a choice. It writes `gitChangesViewModeExplicit` in the same step,
+and a document that has the marker is never reset again. A save that carries
+the mode without the marker comes from an older client and is a pick, so the
+server marks it. The VS Code extension host applies the same reset when it
+reads the shared files.
+
 ### Why persistence readers keep unchecked field values
 
 Instance reads accept non-array objects and preserve legacy and unknown keys.

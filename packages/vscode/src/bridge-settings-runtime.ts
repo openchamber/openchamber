@@ -12,6 +12,7 @@ import { execGit } from './bridge-git-process-runtime';
 import { createMagicPromptService, repositoryOfGitResult, workspaceProjectsOf } from './magic-prompts';
 import { createWorktreeRegistry } from '../../web/server/lib/git/worktree-registry.js';
 import { withSettingsFileLock } from '../../web/server/lib/settings/settings-lock.js';
+import { resetUnmarkedChangesView } from '../../web/server/lib/settings/settings-changes-view.js';
 import { publishSettingsFile } from '../../web/server/lib/settings/settings-publication.js';
 import { resolveWorkspaceFolders } from './workspaceResolver';
 import { dropUnorderedSessionCostChanges } from './settings-session-cost';
@@ -310,9 +311,9 @@ const readSharedSettingsFromDisk = (ctx?: BridgeContext, recover = false) => {
   const settings = onDisk ?? (blankSettings ? instancePartOf(globalStateSettingsOf(ctx)) : {});
   const preferences = readPreferencesFromDisk(readText);
   const fields = preferences.status === 'ok' ? preferences.fields : seedPreferencesFrom(stripDerived(settings), Date.now());
-  const document = preferences.status === 'unreadable'
+  const { settings: document } = resetUnmarkedChangesView(preferences.status === 'unreadable'
     ? settings
-    : { ...instancePartOf(settings), ...flattenPreferences(fields, VSCODE_SETTINGS_SURFACE) };
+    : { ...instancePartOf(settings), ...flattenPreferences(fields, VSCODE_SETTINGS_SURFACE) });
   return { settings, preferences, fields, document, blankSettings, blankPreferences };
 };
 
@@ -352,9 +353,9 @@ const stripDerived = (source: Record<string, unknown>): Record<string, unknown> 
 let initializingSettings: Promise<void> | null = null;
 let pendingMigrationContext: BridgeContext | undefined;
 
-const globalStateSettingsOf = (ctx?: BridgeContext) => stripDerived(
+const globalStateSettingsOf = (ctx?: BridgeContext) => resetUnmarkedChangesView(stripDerived(
   ctx?.context?.globalState.get<Record<string, unknown>>(SETTINGS_KEY) || {},
-);
+)).settings;
 
 const missingGlobalStateSettings = (snapshot: ReturnType<typeof readSharedSettingsFromDisk>, ctx?: BridgeContext) =>
   migratedGlobalState || snapshot.blankSettings

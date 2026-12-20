@@ -122,19 +122,19 @@ test.skipIf(!settingsHome)('a VS Code read migrates the old attachment preferenc
 test.skipIf(!settingsHome)('a VS Code read retains contextual migration and reports later blank recovery', async () => {
   const file = path.join(settingsHome, '.config', 'openchamber', 'settings.json');
   const preferences = path.join(path.dirname(file), 'preferences.json');
-  let backup = { desktopLanAccessEnabled: true };
+  let backup = { desktopLanAccessEnabled: true, gitChangesViewMode: 'flat' };
   const ctx = { context: { globalState: {
     get: () => backup,
     update: async (_key, settings) => { backup = settings; },
   } } };
   await rm(preferences, { force: true });
-  await publishSettingsFile(file, '{}');
+  await publishSettingsFile(file, '{"gitChangesViewMode":"flat"}');
   let contextualRead;
   await withSettingsFileLock(file, async () => {
     readSettings();
     contextualRead = readSettingsForBridge(ctx);
   });
-  expect((await contextualRead).desktopLanAccessEnabled).toBe(true);
+  expect(await contextualRead).toMatchObject({ desktopLanAccessEnabled: true, gitChangesViewMode: 'tree', gitChangesViewModeExplicit: false });
   expect(JSON.parse(fs.readFileSync(file, 'utf8')).desktopLanAccessEnabled).toBe(true);
 
   await persistSettings({}, ctx);
@@ -178,6 +178,28 @@ test.skipIf(!settingsHome)('a VS Code read retains contextual migration and repo
     expect(fs.readFileSync(file, 'utf8')).toBe('\0');
   } finally {
     denyLock.mockRestore();
+  }
+});
+
+test.skipIf(!settingsHome)('a VS Code read resets the old Changes view default once and a save keeps a pick of Flat list', async () => {
+  const file = path.join(settingsHome, '.config', 'openchamber', 'settings.json');
+  const preferences = path.join(path.dirname(file), 'preferences.json');
+  try {
+    await publishSettingsFile(file, '{}');
+    await publishSettingsFile(preferences, JSON.stringify({ version: 1, fields: { gitChangesViewMode: { value: 'flat', updatedAt: 1 } } }));
+    const reset = { gitChangesViewMode: 'tree', gitChangesViewModeExplicit: false };
+    expect(await readSettingsForBridge()).toMatchObject(reset);
+    await persistSettings({ fontSize: 123 });
+    expect(readSettings()).toMatchObject(reset);
+
+    const pick = { gitChangesViewMode: 'flat', gitChangesViewModeExplicit: true };
+    await persistSettings(pick);
+    expect(readSettings()).toMatchObject(pick);
+    const { fields } = JSON.parse(fs.readFileSync(preferences, 'utf8'));
+    expect(fields.gitChangesViewMode.value).toBe('flat');
+    expect(fields.gitChangesViewModeExplicit.value).toBe(true);
+  } finally {
+    await rm(path.join(settingsHome, '.config'), { recursive: true, force: true });
   }
 });
 

@@ -70,6 +70,14 @@ The chat has one activity view, so no setting chooses a mode. `activityRenderMod
 
 ## Decisions
 
+### Why an unmarked Flat list is ignored
+
+`gitChangesViewMode: 'flat'` without `gitChangesViewModeExplicit` is the old
+default, so the parser drops it and the store keeps its own value. Servers
+from before the marker return it for every user and discard the marker on a
+save. Reading it as Tree view instead would undo a Flat list pick on every
+sync with such a server. An unmarked `tree` was always a choice and reads as one.
+
 ### Why the old approval prompt stays readable
 
 `selectionApprovalText` supplies the single thumbs-up reply for profiles and

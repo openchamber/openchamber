@@ -11,6 +11,7 @@ import { describeChange } from './changeStatus';
 import { changedPathName } from './changesTree';
 import { ChangedPathLabel } from './ChangedPathLabel';
 import { DiffCount } from '@/components/ui/diff-count';
+import { FileReviewedButton } from '../FileReviewedButton';
 
 export const ChangeStats: React.FC<{ insertions: number; deletions: number; hideZero?: boolean }> = ({ insertions, deletions, hideZero = false }) => (
   <DiffCount added={insertions} removed={deletions} hideZero={hideZero} className="typography-micro" />
@@ -31,6 +32,7 @@ interface ChangeRowProps {
   nameOnly?: boolean;
   showRevert?: boolean;
   isSelected?: boolean;
+  review?: { reviewed: boolean; onToggle: () => void };
 }
 
 export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
@@ -48,6 +50,7 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
   nameOnly = false,
   showRevert = true,
   isSelected = false,
+  review,
 }) {
   const descriptor = useMemo(() => describeChange(file), [file]);
   const { t } = useI18n();
@@ -195,6 +198,15 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
             </span>
           </span>
         )}
+        {review ? (
+          <FileReviewedButton
+            reviewed={review.reviewed}
+            onToggle={review.onToggle}
+            compact
+            rowTooltip
+            className={cn('size-5', !review.reviewed && 'md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100')}
+          />
+        ) : null}
     </div>
   );
 });

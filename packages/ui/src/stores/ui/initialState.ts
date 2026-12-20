@@ -162,6 +162,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'diffFileTreeWidth'
   | 'walkthroughTocWidth'
   | 'gitChangesViewMode'
+  | 'gitChangesViewModeExplicit'
   | 'gitShowAllRepositories'
   | 'lastGitPanelScope'
   | 'toolJsonViewMode'
@@ -411,7 +412,8 @@ export const createInitialUIState = (): Pick<UIStore,
   diffFileListMode: 'flat',
   diffFileTreeWidth: 240,
   walkthroughTocWidth: 224,
-  gitChangesViewMode: 'flat',
+  gitChangesViewMode: 'tree',
+  gitChangesViewModeExplicit: false,
   gitShowAllRepositories: true,
   lastGitPanelScope: 'working',
   toolJsonViewMode: 'summary',

@@ -33,6 +33,7 @@ import { ProgressiveRows } from './ProgressiveRows';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useUIStore } from '@/stores/useUIStore';
 
 type GitStatusFile = GitStatus['files'][number];
 
@@ -140,6 +141,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
   onChangeUnreviewedOnly,
 }) => {
   const { t } = useI18n();
+  const gitChangesViewMode = useUIStore((state) => state.gitChangesViewMode);
   const [collapsedGroups, setCollapsedGroups] = React.useState<ReadonlySet<string>>(NO_COLLAPSED);
   const [collapsedRepositories, setCollapsedRepositories] = React.useState<ReadonlySet<string>>(NO_COLLAPSED);
   const confirmDialog = useConfirmDialog();
@@ -578,7 +580,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
             memoryKey={`changes:${getRuntimeKey()}:${scopeDirectory}`}
             memoryReady
             selectedKey={resolvedSelection ? workingEntryKey(resolvedSelection) : null}
-            alwaysTree
+            alwaysTree={gitChangesViewMode === 'tree'}
             nestedInRepositories={Boolean(repositories)}
             headerBackgroundClassName="bg-background"
             scrollSurface="var(--background)"

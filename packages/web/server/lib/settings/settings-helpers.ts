@@ -18,6 +18,7 @@ import { sanitizeSelectionQuickReplies } from './settings-selection-quick-replie
 import { sanitizeOutboundProxySettings } from './settings-outbound-proxy.js';
 import { sanitizeDictationSettings } from './settings-dictation.js';
 import { sanitizeChatEnumSettings, type ChatEnumSettings } from './settings-chat-enums.js';
+import { sanitizeChangesViewSettings, type ChangesViewSettings } from './settings-changes-view.js';
 import { sanitizeMachineSettings } from './settings-machines.js';
 import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSettings, type SidebarSection } from './settings-sidebar.js';
 import { sanitizeUsageDisplaySettings, type UsageDisplaySettings } from '../quota/usage-display-settings.js';
@@ -179,7 +180,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
   & Partial<Record<NumberSettingsKey, number>>
   & Partial<Record<StringArraySettingsKey, string[]>>
   & UsageDisplaySettings & AttachmentSettings
-  & ChatEnumSettings
+  & ChatEnumSettings & ChangesViewSettings
   & SessionGoalLimitSettings
   & {
     themeVariant?: 'light' | 'dark';
@@ -223,7 +224,6 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     recentEfforts?: Record<string, string[]>;
     lastUsedEfforts?: Record<string, string | null>;
     diffLayoutPreference?: 'dynamic' | 'inline' | 'side-by-side';
-    gitChangesViewMode?: 'flat' | 'tree';
     toolJsonViewMode?: 'summary' | 'formatted' | 'raw';
     skillCatalogs?: NonNullable<ReturnType<Normalization['sanitizeSkillCatalogs']>>;
     usageSelectedModels?: Record<string, string[]>;
@@ -1108,12 +1108,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
         result.diffLayoutPreference = mode;
       }
     }
-    if (isString(candidate.gitChangesViewMode)) {
-      const mode = candidate.gitChangesViewMode.trim();
-      if (mode === 'flat' || mode === 'tree') {
-        result.gitChangesViewMode = mode;
-      }
-    }
+    Object.assign(result, sanitizeChangesViewSettings(candidate));
     if (isString(candidate.toolJsonViewMode)) {
       const mode = candidate.toolJsonViewMode.trim();
       if (mode === 'summary' || mode === 'formatted' || mode === 'raw') {

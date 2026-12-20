@@ -2,6 +2,7 @@ import React from 'react';
 import type { GitComparisonFile } from '@/hooks/useGitComparison';
 import { LIST_ROUTE, type ChangesMode, type ChangesRoute } from '@/hooks/useMobileChangesNavigation';
 import { useUIStore } from '@/stores/useUIStore';
+import { phoneChangesViewMode } from '@/stores/ui/changesViewMode';
 import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
 import { statusToGitCode, type TurnSnapshotDiff } from '@/components/views/turnSnapshotDiff';
 import type { DiffData } from '@/components/views/diffView/types';
@@ -56,7 +57,7 @@ export function useMobileChangesReview({
   clearCommentTargets: () => void;
 }) {
   const [unreviewedOnly, setUnreviewedOnly] = React.useState(false);
-  const changesInTreeOrder = useUIStore((state) => state.gitChangesViewMode === 'tree');
+  const changesInTreeOrder = useUIStore((state) => phoneChangesViewMode(state) === 'tree');
   const working = useWorkingReviewedFiles({ runtimeKey, groups });
   const comparisonReviewFiles = React.useMemo(
     () => (comparison.files ?? []).map((file) => ({ ...file, index: '', working_dir: file.status, isNew: file.status === 'A' })),

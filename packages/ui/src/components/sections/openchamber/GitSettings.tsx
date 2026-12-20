@@ -2,6 +2,8 @@ import React from 'react';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { phoneChangesViewMode } from '@/stores/ui/changesViewMode';
+import { getSettingsSurface } from '@/lib/settings/surface';
 import { setFilesViewShowGitignored, useFilesViewShowGitignored } from '@/lib/filesViewShowGitignored';
 import { useI18n } from '@/lib/i18n';
 import {
@@ -18,7 +20,9 @@ export const GitSettings: React.FC = () => {
   const settingsGitmojiEnabled = useConfigStore((state) => state.settingsGitmojiEnabled);
   const setSettingsGitmojiEnabled = useConfigStore((state) => state.setSettingsGitmojiEnabled);
   const showGitignored = useFilesViewShowGitignored();
-  const gitChangesViewMode = useUIStore((state) => state.gitChangesViewMode);
+  const gitChangesViewMode = useUIStore((state) => (
+    getSettingsSurface() === 'mobile' ? phoneChangesViewMode(state) : state.gitChangesViewMode
+  ));
   const setGitChangesViewMode = useUIStore((state) => state.setGitChangesViewMode);
 
   const [isLoading, setIsLoading] = React.useState(true);
@@ -39,7 +43,10 @@ export const GitSettings: React.FC = () => {
             setSettingsGitmojiEnabled(data.gitmojiEnabled);
           }
           if (data.gitChangesViewMode !== undefined) {
-            setGitChangesViewMode(data.gitChangesViewMode);
+            useUIStore.setState({
+              gitChangesViewMode: data.gitChangesViewMode,
+              gitChangesViewModeExplicit: data.gitChangesViewModeExplicit === true,
+            });
           }
         }
 
@@ -50,7 +57,7 @@ export const GitSettings: React.FC = () => {
       }
     };
     loadSettings();
-  }, [setGitChangesViewMode, setSettingsGitmojiEnabled]);
+  }, [setSettingsGitmojiEnabled]);
 
   const handleGitmojiChange = React.useCallback(async (enabled: boolean) => {
     setSettingsGitmojiEnabled(enabled);
@@ -69,7 +76,7 @@ export const GitSettings: React.FC = () => {
     }
 
     setGitChangesViewMode(mode);
-    void updateDesktopSettings({ gitChangesViewMode: mode });
+    void updateDesktopSettings({ gitChangesViewMode: mode, gitChangesViewModeExplicit: true });
   }, [gitChangesViewMode, setGitChangesViewMode]);
 
   if (isLoading) {
