@@ -4,6 +4,7 @@ import {
   parseRootInspection,
   parseRootProbeResult,
   parseRootfsInstallResult,
+  parseChrootVerifyResult,
 } from './nativeLocalLinuxRuntime';
 
 describe('nativeLocalLinuxRuntime', () => {
@@ -64,6 +65,33 @@ describe('nativeLocalLinuxRuntime', () => {
       status: 'success',
       version: 'latest',
       downloadedBytes: 1,
+    })).toBeNull();
+  });
+
+  test('parses a successful Ubuntu chroot and phone storage mount check', () => {
+    expect(parseChrootVerifyResult({
+      status: 'ready',
+      exitCode: 0,
+      output: 'OPENCHAMBER_CHROOT_OK\\naarch64\\n0\\n/workspace\\n',
+    })).toMatchObject({
+      status: 'ready',
+      exitCode: 0,
+    });
+  });
+
+  test('keeps phone storage mount failures visible to the caller', () => {
+    expect(parseChrootVerifyResult({
+      status: 'storage_mount_failed',
+      exitCode: 84,
+      output: 'OPENCHAMBER_MOUNT_STORAGE_FAILED',
+    })?.status).toBe('storage_mount_failed');
+  });
+
+  test('rejects an unknown Chroot verification response', () => {
+    expect(parseChrootVerifyResult({
+      status: 'success',
+      exitCode: 0,
+      output: '',
     })).toBeNull();
   });
 
