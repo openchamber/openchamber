@@ -77,6 +77,11 @@ export const parseRootInspection = (value: unknown): RootInspection | null => {
   return parsed.success ? parsed.data : null;
 };
 
+export const parseRootfsInstallResult = (value: unknown): RootfsInstallResult | null => {
+  const parsed = rootfsInstallResultSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
 /** Checks for a su executable without invoking it or showing a Root permission prompt. */
 export const inspectLocalLinuxRoot = async (): Promise<RootInspection> => {
   if (!pluginAvailable()) return { suAvailable: false, status: 'su_unavailable' };
@@ -143,10 +148,9 @@ export const installLocalUbuntuRootfs = async (busyboxPath: string): Promise<Roo
     return { ...fallback, status: 'su_unavailable' };
   }
   try {
-    const parsed = rootfsInstallResultSchema.safeParse(
+    return parseRootfsInstallResult(
       await LocalLinuxRuntime.installUbuntuRootfs({ busyboxPath }),
-    );
-    return parsed.success ? parsed.data : fallback;
+    ) ?? fallback;
   } catch {
     return fallback;
   }
