@@ -47,6 +47,7 @@ export const BODY_PATH_FIELDS: readonly BodyPathRoute[] = Object.freeze([
   route('POST', /^\/api\/git\/(?:status\/batch|projects|project-worktrees)$/, Object.freeze(['directories'])),
   route('POST', /^\/api\/git\/integrate\/[a-z-]+$/, INTEGRATE_FIELDS),
   route('POST', /^\/api\/walkthrough\/(?:generate|cancel)$/, DIRECTORY_FIELD),
+  route('PUT', /^\/api\/permission-auto-accept\/sessions\/[^/]+$/, DIRECTORY_FIELD),
 ]);
 
 export const bodyRouteOf = (method: string, pathname: string) => BODY_PATH_FIELDS
