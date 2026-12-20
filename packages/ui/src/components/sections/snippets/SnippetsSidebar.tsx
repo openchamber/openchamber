@@ -69,8 +69,9 @@ export const SnippetsSidebar: React.FC<SnippetsSidebarProps> = ({ onItemSelect }
 
   const handleDelete = async () => {
     if (!confirmDeleteSnippet) return;
-    const success = await deleteSnippet(confirmDeleteSnippet.name);
-    if (success) {
+    const result = await deleteSnippet(confirmDeleteSnippet.name);
+    if (result === 'stale') return;
+    if (result === 'deleted') {
       toast.success(t('settings.snippets.sidebar.toast.deleted'));
       setConfirmDeleteSnippet(null);
     } else {

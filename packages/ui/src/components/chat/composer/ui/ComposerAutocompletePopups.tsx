@@ -47,6 +47,7 @@ interface ComposerAutocompletePopupsProps {
     onCommandSelect: (command: CommandInfo) => void;
     onSkillSelect: (skillName: string) => void;
     onSnippetSelect: (snippet: unknown, trigger: string) => void;
+    snippetDirectory?: string | null;
     snippetDraftText?: string;
     onSnippetDraftSaved?: (name: string) => void;
     onFileSelect: (file: { name: string; path: string; relativePath?: string }) => void;
@@ -103,6 +104,7 @@ function AutocompletePopup(props: ComposerAutocompletePopupsProps & { open: Auto
                     ref={props.snippetRef}
                     searchQuery={query}
                     onSnippetSelect={props.onSnippetSelect}
+                    directory={props.snippetDirectory}
                     draftText={props.snippetDraftText}
                     onDraftSaved={props.onSnippetDraftSaved}
                     onClose={onClose}

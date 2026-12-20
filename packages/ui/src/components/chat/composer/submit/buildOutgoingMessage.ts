@@ -241,3 +241,18 @@ export async function expandCommentSnippets(
         return text === draft.text ? draft : { ...draft, text };
     }));
 }
+
+export async function expandOutgoingPartSnippets(
+    primaryText: string,
+    additionalParts: OutgoingPart[],
+    expandText: (text: string) => Promise<string>,
+    isCurrentRuntime: () => boolean,
+): Promise<string> {
+    if (!isCurrentRuntime()) return primaryText;
+    const expandedPrimary = await expandText(primaryText);
+    for (const part of additionalParts) {
+        if (!isCurrentRuntime()) return expandedPrimary;
+        if (!part.synthetic) part.text = await expandText(part.text);
+    }
+    return expandedPrimary;
+}

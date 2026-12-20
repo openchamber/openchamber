@@ -48,6 +48,7 @@ function Probe({ text, attachedFiles = [], sessionPhase = 'busy' }: ProbeProps) 
         newSessionDraftOpen: false,
         currentSessionDirectoryForSync: DIR,
         currentDirectory: DIR,
+        snippetDirectory: DIR,
         attachedFiles,
         activeRuntimeKey: runtimeKey,
         chatDraftIdentity: identity,

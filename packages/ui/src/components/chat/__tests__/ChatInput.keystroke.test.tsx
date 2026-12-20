@@ -952,3 +952,64 @@ test('an outage blocks Enter and preserves the draft but the shared Stop path st
     useConfigStore.setState({ isConnected: config.isConnected, connectionPhase: config.connectionPhase, currentProviderId: config.currentProviderId, currentModelId: config.currentModelId });
   }
 });
+
+test('a /btw question and a pinned comment recognize the snippets of the directory they send from', async () => {
+  const { useSnippetsStore } = await import('@/stores/useSnippetsStore');
+  const { CommentTextEditor } = await import('@/components/comments/CommentTextEditor');
+  const { useCommentImagePaste } = await import('@/components/comments/useCommentImagePaste');
+  const { useInputStore } = await import('@/sync/input-store');
+  const snippetsOf = (name: string) => [{ name, content: 'body', aliases: [], description: '', filePath: '', source: 'project' as const }];
+  const lists = { '/workspace': snippetsOf('mainonly'), '/side': snippetsOf('sideonly') };
+  const previous = useSnippetsStore.getState();
+  useSnippetsStore.setState({
+    loadSnippets: async () => true,
+    snippets: lists['/workspace'],
+    snippetsByDirectory: Object.fromEntries(Object.entries(lists).map(([directory, list]) => [`${getRuntimeKey()}\0${directory}`, list])),
+  });
+  const text = '#mainonly #sideonly';
+  const CommentProbe = () => (
+    <CommentTextEditor value={text} onChange={() => undefined} onSubmit={() => undefined} onCancel={() => undefined}
+      enterSubmits imagePaste={useCommentImagePaste()} placeholder="Comment" />
+  );
+  const highlighted = (scope: ParentNode) => [...new Set(Array.from(scope.querySelectorAll('.cm-line span'), (mark) => mark.textContent))];
+
+  const composer = await mountComposer(text);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const commentRoot = createRoot(host);
+  try {
+    expect(highlighted(composer.container)).toEqual(['mainonly']);
+    const store = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
+    await act(async () => {
+      store.setState({ session: [
+        { ...streamedSession(1), id: SEARCH_SESSION_ID, metadata: { openchamber: { btwSessionID: 'ses_side' } } },
+        { ...streamedSession(1), id: 'ses_side', directory: '/side' },
+      ] });
+    });
+    await replaceComposerText(composer, text);
+    expect(highlighted(composer.container)).toEqual(['sideonly']);
+    expect(useInputStore.getState().composerAddress?.snippetDirectory).toBe('/side');
+
+    await act(async () => { store.setState({ session: [recordedAgent('build')] }); });
+    expect(useInputStore.getState().composerAddress?.snippetDirectory).toBe('/workspace');
+    await act(async () => {
+      commentRoot.render(
+        <I18nProvider>
+          <div id="main-comment"><CommentProbe /></div>
+          <ChatColumnSessionContext.Provider value={{ sessionId: PINNED_SESSION_ID, directory: '/side' }}>
+            <ChatColumnActionsContext.Provider value={{ pinned: true, openSession: () => {}, openTimelineDialog: () => {}, focusInput: () => {} }}>
+              <div id="pinned-comment"><CommentProbe /></div>
+            </ChatColumnActionsContext.Provider>
+          </ChatColumnSessionContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    expect(highlighted(host.querySelector('#main-comment')!)).toEqual(['mainonly']);
+    expect(highlighted(host.querySelector('#pinned-comment')!)).toEqual(['sideonly']);
+  } finally {
+    await act(async () => commentRoot.unmount());
+    host.remove();
+    await unmountComposer(composer);
+    useSnippetsStore.setState({ loadSnippets: previous.loadSnippets, snippets: previous.snippets, snippetsByDirectory: previous.snippetsByDirectory });
+  }
+});

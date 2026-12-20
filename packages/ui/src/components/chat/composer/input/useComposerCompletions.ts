@@ -1,3 +1,4 @@
+import React from 'react';
 import type { useI18n } from '@/lib/i18n';
 import type { useComposerSessionScope } from './useComposerSessionScope';
 import type { useComposerReferenceDrafts } from './useComposerReferenceDrafts';
@@ -132,9 +133,11 @@ export function useComposerCompletions({
         (text) => (openAutocomplete === 'snippet' ? withoutSnippetToken(text, autocompleteQuery) : undefined),
     );
 
-    const handleSnippetDraftSaved = useStableHandler((typedName: string) => {
+    const draftIdentityKey = JSON.stringify(currentChatDraftIdentityRef.current);
+    const handleSnippetDraftSaved = React.useCallback((typedName: string) => {
+        if (JSON.stringify(currentChatDraftIdentityRef.current) !== draftIdentityKey) return;
         setMessage(withoutSnippetToken(composerText.get(), typedName));
-    });
+    }, [composerText, currentChatDraftIdentityRef, draftIdentityKey, setMessage]);
 
     const handleEmojiSelect = useStableHandler((emoji: string) => {
         replaceTypedToken((text) => Math.max(0, text.length - autocompleteQuery.length - 1), `${emoji} `);

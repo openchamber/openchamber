@@ -63,6 +63,7 @@ import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore'
 export const reconnectAppForTransportSwitch = (): void => {
   disposeTerminalInputTransport();
   opencodeClient.reconnectToRuntimeBaseUrl();
+  useSnippetsStore.getState().invalidateRegistry();
   resetStreamingState();
 };
 
@@ -94,7 +95,12 @@ export const resetAppForRuntimeEndpointChange = (detail: RuntimeEndpointChangedD
   useMultiRunStore.getState().resetForRuntimeSwitch();
   useSessionMultiSelectStore.getState().disable();
   useCommandsStore.getState().resetForRuntimeSwitch();
-  useSnippetsStore.getState().resetForRuntimeSwitch();
+  if (detail.runtimeKey !== detail.previousRuntimeKey) {
+    useSnippetsStore.getState().resetForRuntimeSwitch();
+  } else {
+    useSnippetsStore.getState().invalidateRegistry();
+    useSnippetsStore.setState({ isLoading: false });
+  }
   useMcpConfigStore.getState().resetForRuntimeSwitch();
   useAgentsStore.getState().resetForRuntimeSwitch();
   replaceGlobalSessionStatusById(new Map());
