@@ -41,7 +41,7 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("setpriv --reuid 10234 --regid 10234 --clear-groups --no-new-privs"));
         assertTrue(script.contains("npm install --omit=dev"));
         assertTrue(script.contains("@openchamber/web@2.11.0"));
-        assertTrue(script.contains("OPENCHAMBER_RUNTIME_READY"));
+        assertTrue(script.contains(UbuntuRuntimeProvisioner.READY_MARKER));
         assertTrue(script.contains("mount -o bind"));
         assertTrue(script.contains("/storage/emulated/0"));
         assertTrue(script.contains("/sdcard"));
