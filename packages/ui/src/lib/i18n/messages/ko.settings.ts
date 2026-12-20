@@ -1497,6 +1497,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.toggle_context_panel_expanded.label': '패널 펼치기/접기',
   'settings.openchamber.keyboardShortcuts.action.add_selection_to_chat.label': '선택 내용을 채팅에 추가',
   'settings.openchamber.keyboardShortcuts.action.toggle_sidebar.label': '사이드바 토글',
+  'settings.openchamber.keyboardShortcuts.action.toggle_work_status.label': '작업 상태 패널 전환',
     'settings.openchamber.keyboardShortcuts.action.switch_session_tab.label': '세션 탭 전환',
   'settings.openchamber.keyboardShortcuts.action.switch_session_tab.suffix': ' + 1…9',
   'settings.openchamber.keyboardShortcuts.action.switch_context_surface.label': '컨텍스트 패널 서피스 전환',

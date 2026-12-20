@@ -1497,6 +1497,7 @@ export const settingsDict = {
   "settings.openchamber.keyboardShortcuts.action.toggle_context_panel_expanded.label": "Expandir ou recolher painel",
   "settings.openchamber.keyboardShortcuts.action.add_selection_to_chat.label": "Adicionar seleção ao chat",
   "settings.openchamber.keyboardShortcuts.action.toggle_sidebar.label": "Mostrar ou ocultar barra lateral",
+  "settings.openchamber.keyboardShortcuts.action.toggle_work_status.label": "Mostrar ou ocultar painel de status do trabalho",
     "settings.openchamber.keyboardShortcuts.action.switch_session_tab.label": "Alternar aba de sessão",
   "settings.openchamber.keyboardShortcuts.action.switch_session_tab.suffix": " + 1…9",
   "settings.openchamber.keyboardShortcuts.action.switch_context_surface.label": "Alternar superfície do painel de contexto",

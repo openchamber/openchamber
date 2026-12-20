@@ -1496,6 +1496,7 @@ export const settingsDict = {
   "settings.openchamber.keyboardShortcuts.action.toggle_context_panel_expanded.label": "Expandir ou contraer o panel",
   "settings.openchamber.keyboardShortcuts.action.add_selection_to_chat.label": "Engadir a selección ao chat",
   "settings.openchamber.keyboardShortcuts.action.toggle_sidebar.label": "Amosar ou ocultar a barra lateral",
+  "settings.openchamber.keyboardShortcuts.action.toggle_work_status.label": "Amosar ou ocultar o panel de estado do traballo",
   "settings.openchamber.keyboardShortcuts.action.switch_session_tab.label": "Cambiar de lapela de sesión",
   "settings.openchamber.keyboardShortcuts.action.switch_session_tab.suffix": " + 1…9",
   "settings.openchamber.keyboardShortcuts.action.switch_context_surface.label": "Cambiar a superficie do panel de contexto",

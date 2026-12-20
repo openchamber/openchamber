@@ -72,6 +72,12 @@ export const HelpDialog: React.FC = () => {
           keys: '',
         },
         {
+          id: 'toggle_work_status',
+          descriptionKey: "header.workStatusPanel.toggleAria",
+          icon: "panel-card",
+          keys: '',
+        },
+        {
           id: 'add_selection_to_chat',
           descriptionKey: "helpDialog.item.addSelectionToChat",
           icon: "add",

@@ -1529,6 +1529,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.toggle_context_panel_expanded.label': 'توسيع اللوحة أو تصغيرها',
   'settings.openchamber.keyboardShortcuts.action.add_selection_to_chat.label': 'إضافة التحديد إلى المحادثة',
   'settings.openchamber.keyboardShortcuts.action.toggle_sidebar.label': 'إظهار/إخفاء الشريط الجانبي',
+  'settings.openchamber.keyboardShortcuts.action.toggle_work_status.label': 'إظهار/إخفاء لوحة حالة العمل',
   'settings.openchamber.keyboardShortcuts.action.switch_session_tab.label': 'التبديل بين علامات تبويب الجلسات',
   'settings.openchamber.keyboardShortcuts.action.switch_session_tab.suffix': ' + 1…9',
   'settings.openchamber.keyboardShortcuts.action.switch_context_surface.label': 'تبديل محتوى لوحة السياق',

@@ -1502,6 +1502,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.toggle_context_panel_expanded.label': 'Paneli genişlet/daralt',
   'settings.openchamber.keyboardShortcuts.action.add_selection_to_chat.label': 'Seçimi sohbete ekle',
   'settings.openchamber.keyboardShortcuts.action.toggle_sidebar.label': 'Kenar çubuğunu aç/kapat',
+  'settings.openchamber.keyboardShortcuts.action.toggle_work_status.label': 'Çalışma durumu panelini aç/kapat',
   'settings.openchamber.keyboardShortcuts.action.switch_context_surface.label': 'Bağlam paneli yüzeyini değiştir',
   'settings.openchamber.keyboardShortcuts.action.switch_context_surface.suffix': ' + 1…0',
   'settings.openchamber.keyboardShortcuts.action.new_chat.label': 'Yeni session',

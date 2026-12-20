@@ -1103,6 +1103,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.next_project.label': 'Następny projekt',
   'settings.openchamber.keyboardShortcuts.action.add_selection_to_chat.label': 'Dodaj zaznaczenie do czatu',
   'settings.openchamber.keyboardShortcuts.action.toggle_sidebar.label': 'Przełącz pasek boczny',
+  'settings.openchamber.keyboardShortcuts.action.toggle_work_status.label': 'Przełącz panel stanu pracy',
   'settings.openchamber.keyboardShortcuts.action.toggle_terminal.label': 'Przełącz dokowanie terminala',
   'settings.openchamber.keyboardShortcuts.action.toggle_context_panel_expanded.label': 'Rozwiń lub zwiń panel',
   'settings.openchamber.keyboardShortcuts.actions.overwrite': 'Nadpisz',
