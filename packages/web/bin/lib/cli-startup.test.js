@@ -60,6 +60,10 @@ describe('buildSystemdUserService', () => {
     expect(unit).toMatch(/^SuccessExitStatus=143$/m);
   });
 
+  it('keeps the server running when the kernel kills a process in the unit', () => {
+    expect(buildSystemdUserService({ port: 3002 })).toMatch(/^OOMPolicy=continue$/m);
+  });
+
   it('starts a pnpm 11+ global install through the link that survives updates', () => {
     const pnpmHome = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-pnpm-'));
     const globalDir = join(pnpmHome, 'global', 'v11');

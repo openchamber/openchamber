@@ -7,6 +7,7 @@ import { PROCESS_TITLES, titleArg, titledExecutable } from '@openchamber/web/ser
 import { createServiceConnection } from './client.mjs';
 import { buildServiceLaunchEnv, launchKeyFor } from './launch.mjs';
 import { INHERITED_DESCRIPTORS_ENV, listInheritableDescriptors } from './inherited-descriptors.mjs';
+import { wrapInOwnScope } from './oom-scope.mjs';
 import { controlEndpoint, ensureRunDirectory } from './protocol.mjs';
 import { endpointAnswers } from './control-server.mjs';
 import { writeAgentLaunch } from './login-agent.mjs';
@@ -85,10 +86,15 @@ const openServerLog = (logsDir) => {
   return fs.openSync(logPath, 'a');
 };
 
-export const spawnServiceProcess = ({ execPath, entryPath, env, logsDir }) => {
+export const spawnServiceProcess = async ({ execPath, entryPath, env, logsDir }) => {
+  const launch = await wrapInOwnScope({
+    command: titledExecutable(PROCESS_TITLES.server, execPath),
+    args: [...SERVICE_NODE_ARGS, entryPath],
+    env,
+  });
   const logFd = openServerLog(logsDir);
   try {
-    const child = spawn(titledExecutable(PROCESS_TITLES.server, execPath), [...SERVICE_NODE_ARGS, entryPath], {
+    const child = spawn(launch.command, launch.args, {
       env: { ...env, [INHERITED_DESCRIPTORS_ENV]: listInheritableDescriptors().join(',') },
       detached: true,
       stdio: ['ignore', logFd, logFd],
