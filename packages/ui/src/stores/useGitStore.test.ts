@@ -590,6 +590,33 @@ describe('useGitStore', () => {
     }
   });
 
+  for (const starter of ['asked for errors', 'did not']) test(`a failed status read two callers share rejects only in the one that asked for errors, when the caller that started it ${starter}`, async () => {
+    setDirectoryStatus(createStatus());
+    const request = createDeferred<GitStatus>();
+    let statusCalls = 0;
+    const git = createGitApi(() => {
+      statusCalls += 1;
+      return request.promise;
+    });
+    const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const asks = {
+        strict: () => useGitStore.getState().fetchStatus('/repo', git, { silent: true, throwOnError: true }),
+        background: () => useGitStore.getState().ensureAll('/repo', git),
+      };
+      const order = starter === 'asked for errors' ? (['strict', 'background'] as const) : (['background', 'strict'] as const);
+      const settled = Promise.allSettled(order.map((name) => asks[name]()));
+      request.reject(new Error('offline'));
+      const results = new Map((await settled).map((result, index) => [order[index], result.status]));
+
+      expect(statusCalls).toBe(1);
+      expect(results.get('strict')).toBe('rejected');
+      expect(results.get('background')).toBe('fulfilled');
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   test('does not let an older status fetch undo an optimistic mutation', async () => {
     const initial = createStatus(undefined, [{ path: 'src/index.ts', index: ' ', working_dir: 'M' }]);
     setDirectoryStatus(initial);
