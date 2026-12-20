@@ -13,6 +13,7 @@ import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
 import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
+import { sessionTitleModelSettingsI18n } from './session-title-model-settings.i18n';
 export const settingsDict = {
   'settings.openchamber.visual.field.attachmentSaveMode': '添付ファイルを保存',
   'settings.openchamber.visual.field.attachmentSaveMode.none': '保存しない',
@@ -3075,4 +3076,5 @@ export const settingsDict = {
   'settings.agents.sidebar.toast.enableFailed': 'エージェントを有効にできませんでした。設定ファイルに書き込めませんでした',
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "プロンプト履歴を検索",
 
+  ...sessionTitleModelSettingsI18n.ja,
 } as const;

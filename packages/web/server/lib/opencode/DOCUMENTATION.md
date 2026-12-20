@@ -1852,6 +1852,9 @@ under a running child.
   goes: script waits run on OpenCode's automation engine over HTTP, which stays.
   The fallback path merges the same entries. Its layer sits above the user's
   global `opencode.json` and below their project config.
+- A session title model picked in Settings is the file's `agents.title.model`
+  (`../small-model/DOCUMENTATION.md`, *Session title model*). The fallback path
+  below leaves it out, and the Settings row says so.
 - `OPENCODE_CONFIG_CONTENT` is passed through untouched, so whatever the user
   put there still applies.
 - `OPENCHAMBER_AGENT_TOOL_URL` and a fresh `OPENCHAMBER_AGENT_TOOL_TOKEN` are

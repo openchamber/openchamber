@@ -1072,6 +1072,11 @@ describe('settings runtime', () => {
       await runtime.persistSettings({ fallbackModel: 'openai/gpt-5.6' });
       await runtime.persistSettings({ accountSwitchProviders: ['anthropic'] });
       expect(onManagedPluginSettingsChanged).toHaveBeenCalledTimes(3);
+
+      // The title model reaches OpenCode through the managed config.
+      await runtime.persistSettings({ titleModelOverride: 'openai/gpt-5.6-mini', titleModelVariant: '' });
+      await runtime.persistSettings({ titleModelVariant: 'low' });
+      expect(onManagedPluginSettingsChanged).toHaveBeenCalledTimes(5);
     } finally {
       await cleanup();
     }

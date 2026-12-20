@@ -4,6 +4,9 @@ import { OpenCode } from '@opencode/client';
 import type { ModelInfo, OpenCodeClient } from '@opencode/client';
 import type { SmallModelClient } from './contracts.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import { parseModelSelection } from '../opencode/config-v2.js';
+import { MANAGED_CONFIG_FILE_NAME } from '../opencode/instance-dir.js';
+import { readTitleModel } from './title-model.js';
 import { readLocationCatalog, waitForLocationPlugins } from '../opencode/location-plugins.js';
 import { fetchWithRequestTimeout } from '../shared/request-timeout.js';
 
@@ -156,10 +159,22 @@ export async function getDefaultModelInfo(client: OpenCodeClient) {
   }
 }
 
+const readUserTitleModelRef = async (client: OpenCodeClient): Promise<SmallModelRef | null> => {
+  const entries = await client.config.get();
+  for (const entry of entries.toReversed()) {
+    if (entry.type !== 'document' || (entry.path && path.basename(entry.path) === MANAGED_CONFIG_FILE_NAME)) continue;
+    const ref = parseModelSelection(entry.info.agents?.title?.model);
+    if (ref) return ref;
+  }
+  return null;
+};
+
 export async function getConfiguredSmallModelRef(client: OpenCodeClient) {
   try {
     const { model } = (await client.agent.get({ agentID: 'title' })).data;
     if (!model) return null;
+    const picked = readTitleModel();
+    if (picked?.providerID === model.providerID && picked.modelID === model.id) return await readUserTitleModelRef(client);
     const ref: SmallModelRef = { providerID: model.providerID, modelID: model.id };
     const variant = asNonEmptyString(model.variant);
     if (variant) ref.variant = variant;

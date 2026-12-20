@@ -1,3 +1,5 @@
+export const MANAGED_CONFIG_FILE_NAME = 'opencode.managed.json';
+
 export interface InstanceDirDependencies {
   fsPromises: Pick<typeof import('node:fs/promises'), 'readdir' | 'rm' | 'mkdir'>;
   path: Pick<typeof import('node:path'), 'join'>;

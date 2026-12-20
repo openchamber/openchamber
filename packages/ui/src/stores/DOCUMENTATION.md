@@ -303,7 +303,9 @@ on, for instance, a fresh install on OpenCode's free tier, where chat works but
 a stateless generation has nothing to run on. Session renaming, the session goal
 and the walkthrough depend on it, so their entry points read the store through
 `hooks/useSmallModelAvailability` and show a disabled control with the reason
-instead of failing after the click. Cached per runtime + directory for a
+instead of failing after the click. Session renaming reads `titlesAvailable`
+(`useTitleModelAvailability`), because a title model picked in Settings can run
+while no small model exists. Cached per runtime + directory for a
 minute, refetched only while the control that asks is open; a config change
 (provider login, settings save) or a runtime switch drops every answer. A failed
 or malformed fetch keeps the previous answer: an unreachable server is not
