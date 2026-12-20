@@ -49,7 +49,10 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, agen
       {rows.map((client) => {
         const name = client.authMethod === 'account-grant' ? client.deviceName || client.label : client.label;
         const hubs = active.filter((entry) => entry.agentsOff !== undefined && (entry.id === client.id || entry.issuedBy === client.id));
-        const isLocalDesktop = client.clientKind === 'desktop-local' || client.authMethod === 'desktop';
+        const isComputer = client.clientKind === 'hub'
+          || client.clientKind === 'desktop'
+          || client.clientKind === 'desktop-local'
+          || client.authMethod === 'desktop';
         const created = new Date(client.createdAt);
         const since = Number.isFinite(created.getTime()) && created.getTime() > 0
           ? created.toDateString() === now.toDateString()
@@ -59,7 +62,7 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, agen
         return (
           <li key={client.id} className="py-1.5">
             <div className="flex min-h-8 items-center gap-2">
-              <Icon name={isLocalDesktop ? 'server' : 'smartphone'} className="size-4 shrink-0 text-muted-foreground" />
+              <Icon name={isComputer ? 'server' : 'smartphone'} className="size-4 shrink-0 text-muted-foreground" />
               <span className="flex min-w-0 flex-1 items-baseline gap-2">
                 <span dir="auto" className="shrink-0 truncate typography-ui-label font-medium max-w-[60%]" title={name}>{name}</span>
                 <span id={`${descriptionId}-${client.id}`} className="min-w-0 truncate typography-meta text-muted-foreground">
