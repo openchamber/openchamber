@@ -374,15 +374,28 @@ quality. Done in-repo vs. to-do at release time:
 
 ## Local Linux runtime (in progress)
 
-The Root Chroot / PRoot design and Android storage mount contract are tracked in
-[`LOCAL_RUNTIME.md`](LOCAL_RUNTIME.md). The branch now contains the BusyBox-compatible Root Chroot command builder, the explicit
-Root/BusyBox capability probe, the pinned Ubuntu Base 24.04.5 ARM64 downloader and installer,
-a Chroot smoke check for phone storage/workspace mounts, and a Node 26.15.1 + Bun 1.4.5 +
-`@openchamber/web@2.11.0` provisioning path. Android's shared-storage grant is checked
-separately; Android 11+ uses the explicit all-files Settings screen. The host workspace is
-app-owned at `filesDir/openchamber-workspace`. npm install scripts execute as the Android App
-UID, not Root. The APIs are registered and exposed to TypeScript, but no user-facing setup
-screen has been added yet. The app still connects to an existing server until the runtime
-lifecycle manager, foreground service, PTY integration, PRoot parity, and local OpenChamber /
-OpenCode server launcher are implemented. Focused Java/Bun tests have been added but have not
-yet been executed in a local Android/Gradle environment.
+The design, mount contract, current implementation and remaining gaps are tracked in
+[`LOCAL_RUNTIME.md`](LOCAL_RUNTIME.md). The branch now includes:
+
+- Eta-style Root Chroot using BusyBox, a private mount namespace and a fixed Ubuntu Base
+  24.04.5 ARM64 rootfs.
+- Phone shared storage mounted at both `/storage/emulated/0` and `/sdcard`, with an
+  app-owned workspace mounted separately at `/workspace`.
+- Explicit Root capability probe (including an actual mount-namespace and bind-mount test),
+  storage-permission inspection, RootFS checksum verification and Chroot smoke check.
+- Pinned Node 26.15.1, Bun 1.4.5 and `@openchamber/web@2.11.0` provisioning. npm lifecycle
+  scripts run as the Android app UID/GID and its validated supplementary groups, not Root.
+- A generated loopback-only server entry using the existing `startWebUiServer` API, a random
+  private UI password, an Android `specialUse` foreground service, `/health` startup check,
+  notification Stop action and one-tap setup flow from the mobile connection screen.
+- The existing mobile password-unlock flow is reused to issue/store the local server client
+  token. The local listener binds only to `127.0.0.1`; it is not a LAN server.
+
+**Not yet verified:** no Gradle build, Bun test run, APK install, emulator test or Root-device
+test has been completed for this branch. The authored tests are not represented as passing.
+The local server process is wired, but a real OpenCode Agent tool invocation through PTY and
+shell still needs implementation and device validation. PRoot fallback is not implemented yet;
+the existing remote-server connection remains available on non-Root devices. Android
+`specialUse` foreground service and `MANAGE_EXTERNAL_STORAGE` distribution policy need
+release-channel review.
+
