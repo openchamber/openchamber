@@ -54,7 +54,7 @@ export const resolveOsNotificationSilent = (
   payload: { silent?: boolean } | undefined,
 ): boolean => payload?.silent === true;
 
-export type NotificationSoundContext = {
+type NotificationSoundContext = {
   focused: boolean;
   viewingSession?: boolean;
 };

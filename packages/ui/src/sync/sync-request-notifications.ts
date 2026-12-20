@@ -43,7 +43,7 @@ export const getFormToastKey = (sessionID?: string, requestID?: string) => {
   return `${sessionID}:${requestID}`
 }
 
-export const FORM_TOAST_DESCRIPTION = "Agent is waiting for your input"
+const FORM_TOAST_DESCRIPTION = "Agent is waiting for your input"
 
 export const openRequestFromToast = (sessionID: string, directory: string, requestID: string) => {
   openSessionFromToast(sessionID, directory)

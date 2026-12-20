@@ -1,4 +1,4 @@
-export const NOTIFICATION_INBOX_KIND_KEYS = [
+const NOTIFICATION_INBOX_KIND_KEYS = [
   'sessionFinished',
   'sessionError',
   'sessionSubtask',

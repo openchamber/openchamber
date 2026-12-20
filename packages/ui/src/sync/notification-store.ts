@@ -12,7 +12,7 @@ import {
   type NotificationRecord,
 } from './notification-record';
 
-export type { NotificationAction, NotificationRecord, NotificationSeverity, NotificationSource } from './notification-record';
+export type { NotificationAction, NotificationSeverity, NotificationSource } from './notification-record';
 
 export type ErrorNotification = {
   directory?: string;
@@ -290,16 +290,8 @@ export function appendErrorNotification(notification: ErrorNotification): void {
   useNotificationStore.getState().appendError(notification);
 }
 
-export function markSessionViewed(sessionId: string): void {
-  useNotificationStore.getState().markSessionViewed(sessionId);
-}
-
 export function activateNotificationRuntime(runtimeKey: string): void {
   useNotificationStore.getState().activateRuntime(runtimeKey);
-}
-
-export function useSessionUnseenCount(sessionId: string): number {
-  return useNotificationStore((state) => state.index.session.unseenCount[sessionId] ?? 0);
 }
 
 /** The newest error OpenCode reported for this session, viewed or not. */

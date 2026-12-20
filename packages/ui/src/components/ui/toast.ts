@@ -14,7 +14,7 @@ import {
   type NotificationSeverity,
 } from '@/sync/notification-store'
 
-export type OpenChamberToastOptions = ExternalToast & {
+type OpenChamberToastOptions = ExternalToast & {
   persist?: boolean
   session?: string
   directory?: string
