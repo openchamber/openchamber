@@ -371,3 +371,10 @@ quality. Done in-repo vs. to-do at release time:
 - **Share extension review note**: the extension opens nothing by itself; the app comes forward
   from the user's tap on its notification. Mention share-to-draft in the review notes with the
   other native features.
+
+## Local Linux runtime (in progress)
+
+The Root Chroot / PRoot design and Android storage mount contract are tracked in
+[`LOCAL_RUNTIME.md`](LOCAL_RUNTIME.md). The first isolated implementation slice adds a
+BusyBox-compatible Root Chroot command builder and unit tests. It is not yet connected to
+MainActivity or a Capacitor plugin; the current APK still connects to an existing server.
