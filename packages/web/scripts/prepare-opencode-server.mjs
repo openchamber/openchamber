@@ -134,16 +134,25 @@ import { Service as OCPty } from "./pty.js";\n${code}`
     });
     build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
-      const moved = 'Moved: (result) => drain(sessionID, result.at, promotable),';
-      const children = 'const children = yield* store.list({ directory: session.location.directory, parentID: session.id });';
-      if (code.includes(moved) || (code.includes('Effect.fn("SessionMove.move")') && code.includes(children))) {
+      const moved = 'Moved: (result) => drain(sessionID, result.at),';
+      const serialize = 'yield* admission.serialized(input.sessionID, Effect.gen(function* () {';
+      const committed = 'yield* bus.publishAll([first, ...cancellations.slice(1), moved]);\n          return;';
+      const poke = 'yield* execution.poke(input.sessionID);';
+      if (code.includes(moved) || code.includes('Effect.fn("SessionMove.move")')) {
         const release = 'afterWorktreeMove(Effect, bus, store, session)';
-        rewritten.add(code.includes(moved) ? 'active' : 'idle');
+        const active = code.includes(moved);
+        if (!active && ![serialize, committed, poke].every((anchor) => code.includes(anchor))) {
+          throw new Error('Cannot find OpenCode direct session move');
+        }
+        rewritten.add(active ? 'active' : 'idle');
+        const patched = active
+          ? code.replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at))),`)
+          : code.replace(serialize, `const movedDirectly = ${serialize}`)
+            .replace(committed, committed.replace('return;', 'return true;'))
+            .replace(poke, `${poke}\n      if (movedDirectly) yield* ${release};`);
         return {
           loader: 'js',
-          contents: `import { afterWorktreeMove } from "openchamber:windows-worktrees";\n${code}`
-            .replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at, promotable))),`)
-            .replace(children, `if (!admitted) yield* ${release};\n${children}`),
+          contents: `import { afterWorktreeMove } from "openchamber:windows-worktrees";\n${patched}`,
         };
       }
       const failure = 'function removeFailure(directory, error) {';
