@@ -11,6 +11,7 @@ const ROOT_PROBE_STATUSES = [
   'busybox_missing',
   'busybox_incomplete',
   'mount_namespace_unavailable',
+  'mount_unavailable',
   'error',
 ] as const;
 
