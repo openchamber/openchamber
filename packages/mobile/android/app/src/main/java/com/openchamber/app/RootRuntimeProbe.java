@@ -20,7 +20,7 @@ final class RootRuntimeProbe {
     static final long DEFAULT_TIMEOUT_MS = 60_000L;
     private static final int MAX_OUTPUT_BYTES = 16 * 1024;
     private static final List<String> REQUIRED_APPLETS = Collections.unmodifiableList(
-        Arrays.asList("unshare", "mount", "chroot", "mkdir", "tar", "sha256sum")
+        Arrays.asList("unshare", "mount", "umount", "chroot", "mkdir", "tar", "sha256sum")
     );
 
     enum Status {
@@ -31,6 +31,7 @@ final class RootRuntimeProbe {
         BUSYBOX_MISSING,
         BUSYBOX_INCOMPLETE,
         MOUNT_NAMESPACE_UNAVAILABLE,
+        MOUNT_UNAVAILABLE,
         ERROR
     }
 
@@ -162,6 +163,10 @@ final class RootRuntimeProbe {
         if (!namespaceSupported) {
             return result(Status.MOUNT_NAMESPACE_UNAVAILABLE, true, busyboxPath, applets, emptyList(), false, exitCode);
         }
+        boolean bindMountSupported = "1".equals(marker(output, "__OC_BIND_MOUNT_OK__="));
+        if (!bindMountSupported) {
+            return result(Status.MOUNT_UNAVAILABLE, true, busyboxPath, applets, emptyList(), true, exitCode);
+        }
         if (exitCode != 0) {
             return result(Status.ERROR, true, busyboxPath, applets, emptyList(), true, exitCode);
         }
@@ -180,11 +185,20 @@ final class RootRuntimeProbe {
             "  [ -n \"$applets\" ] || continue",
             "  printf '__OC_BUSYBOX_PATH__=%s\\n' \"$candidate\"",
             "  printf '__OC_APPLETS_BEGIN__\\n%s\\n__OC_APPLETS_END__\\n' \"$applets\"",
+            "  probe_dir=\"/data/local/tmp/.openchamber-root-probe-$\"",
+            "  \"$candidate\" mkdir -p \"$probe_dir/source\" \"$probe_dir/target\" 2>/dev/null || { printf '__OC_UNSHARE_OK__=0\\n__OC_BIND_MOUNT_OK__=0\\n'; exit 0; }",
             "  if \"$candidate\" unshare -m --propagation private \"$candidate\" sh -c ':' >/dev/null 2>&1 || \"$candidate\" unshare -m --propagation private \"$candidate\" ash -c ':' >/dev/null 2>&1; then",
             "    printf '__OC_UNSHARE_OK__=1\\n'",
             "  else",
             "    printf '__OC_UNSHARE_OK__=0\\n'",
             "  fi",
+            "  mount_test='\"$1\" mount -o bind \"$2/source\" \"$2/target\" && \"$1\" umount \"$2/target\"'",
+            "  if \"$candidate\" unshare -m --propagation private \"$candidate\" sh -c \"$mount_test\" probe \"$candidate\" \"$probe_dir\" >/dev/null 2>&1 || \"$candidate\" unshare -m --propagation private \"$candidate\" ash -c \"$mount_test\" probe \"$candidate\" \"$probe_dir\" >/dev/null 2>&1; then",
+            "    printf '__OC_BIND_MOUNT_OK__=1\\n'",
+            "  else",
+            "    printf '__OC_BIND_MOUNT_OK__=0\\n'",
+            "  fi",
+            "  \"$candidate\" rm -rf \"$probe_dir\" 2>/dev/null || true",
             "  exit 0",
             "done",
             "exit 78"
@@ -283,7 +297,6 @@ final class RootRuntimeProbe {
 
     private static final class BoundedOutput {
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        private boolean truncated;
 
         void read(InputStream input) {
             byte[] buffer = new byte[1024];
@@ -294,7 +307,6 @@ final class RootRuntimeProbe {
                     synchronized (bytes) {
                         int remaining = MAX_OUTPUT_BYTES - bytes.size();
                         if (remaining > 0) bytes.write(buffer, 0, Math.min(remaining, length));
-                        if (length > remaining) truncated = true;
                     }
                 }
             } catch (IOException ignored) {
