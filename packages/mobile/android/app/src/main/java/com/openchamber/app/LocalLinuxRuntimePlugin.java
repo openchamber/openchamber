@@ -267,6 +267,43 @@ public class LocalLinuxRuntimePlugin extends Plugin {
 
 
     /** Starts the loopback-only Ubuntu server and returns its one-time UI login secret. */
+
+    /** Starts the foreground keep-alive before long first-use downloads and installs begin. */
+    @PluginMethod
+    public void beginLocalSetup(PluginCall call) {
+        Context appContext = applicationContextOrNull();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
+        try {
+            LocalLinuxRuntimeService.requestSetup(appContext);
+            JSObject result = new JSObject();
+            result.put("status", "preparing");
+            call.resolve(result);
+        } catch (RuntimeException failure) {
+            call.reject("Could not start the local setup foreground service");
+        }
+    }
+
+    /** Releases the setup foreground service after an incomplete or cancelled setup. */
+    @PluginMethod
+    public void stopLocalSetup(PluginCall call) {
+        Context appContext = applicationContextOrNull();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
+        try {
+            LocalLinuxRuntimeService.requestStop(appContext);
+            JSObject result = new JSObject();
+            result.put("status", "stopping");
+            call.resolve(result);
+        } catch (RuntimeException failure) {
+            call.reject("Could not stop the local setup foreground service");
+        }
+    }
+
     @PluginMethod
     public void startLocalServer(PluginCall call) {
         Context appContext = applicationContextOrNull();
