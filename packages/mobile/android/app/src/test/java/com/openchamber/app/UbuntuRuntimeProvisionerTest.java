@@ -30,6 +30,7 @@ public class UbuntuRuntimeProvisionerTest {
             "/data/user/0/com.openchamber.app/cache/bun.zip",
             10234,
             10234,
+            Arrays.asList(1015, 1028),
             Arrays.asList("192.0.2.53", "2001:db8::53")
         );
 
@@ -40,7 +41,7 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("unzip -oq"));
         assertTrue(script.contains("bun-linux-aarch64/bun"));
         assertTrue(script.contains("OPENCHAMBER_BUN_BINARY_MISSING"));
-        assertTrue(script.contains("setpriv --reuid 10234 --regid 10234 --clear-groups --no-new-privs"));
+        assertTrue(script.contains("setpriv --reuid 10234 --regid 10234 --groups 1015,1028 --no-new-privs"));
         assertTrue(script.contains("npm install --omit=dev"));
         assertTrue(script.contains("mobile-server.mjs"));
         assertTrue(script.contains("startWebUiServer"));
@@ -65,7 +66,7 @@ public class UbuntuRuntimeProvisionerTest {
     public void rejectsUnsafeRuntimePaths() {
         UbuntuRuntimeProvisioner.buildProvisionScript(
             "busybox", "/rootfs", "/workspace", "/storage/emulated/0",
-            "/cache/node.tar.xz", "/cache/bun.zip", 10234, 10234, Arrays.asList("1.1.1.1")
+            "/cache/node.tar.xz", "/cache/bun.zip", 10234, 10234, Arrays.asList(1015, 1028), Arrays.asList("1.1.1.1")
         );
     }
 
@@ -73,7 +74,7 @@ public class UbuntuRuntimeProvisionerTest {
     public void rejectsRootOrSystemUidForAgentInstaller() {
         UbuntuRuntimeProvisioner.buildProvisionScript(
             "/data/adb/busybox", "/rootfs", "/workspace", "/storage/emulated/0",
-            "/cache/node.tar.xz", "/cache/bun.zip", 0, 0, Arrays.asList("1.1.1.1")
+            "/cache/node.tar.xz", "/cache/bun.zip", 0, 0, Arrays.asList(1015, 1028), Arrays.asList("1.1.1.1")
         );
     }
 }
