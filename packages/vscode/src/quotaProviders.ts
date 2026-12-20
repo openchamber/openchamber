@@ -1043,16 +1043,9 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
 
     const payload = await response.json() as Record<string, unknown>;
     const usage = buildClaudeUsage(payload);
-    claudeCachedUsage = { usage, fetchedAt: Date.now() };
-    return buildResult({
-      providerId: 'claude',
-      providerName: 'Claude',
-      ok: true,
-      configured: true,
-      usage,
-      accountLabel,
-      ...claudeAccountSource(credential),
-    });
+    const result = buildResult({ providerId: 'claude', providerName: 'Claude', ok: true, configured: true, usage, accountLabel, ...claudeAccountSource(credential) });
+    claudeCachedUsage = { usage, fetchedAt: result.fetchedAt };
+    return result;
   } catch (error) {
     const timedOut = isUsageTimeout(error);
     return buildResult({
