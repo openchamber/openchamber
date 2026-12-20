@@ -52,12 +52,40 @@ const rootfsInstallResultSchema = z.object({
   downloadedBytes: z.number(),
 });
 
+const PHONE_STORAGE_STATUSES = [
+  'granted',
+  'all_files_access_required',
+  'legacy_storage_permission_required',
+  'scoped_storage_limited',
+  'unavailable',
+] as const;
+
+const phoneStorageAccessSchema = z.object({
+  status: z.enum(PHONE_STORAGE_STATUSES),
+  granted: z.boolean(),
+  storagePath: z.string(),
+});
+
+const PHONE_STORAGE_REQUEST_STATUSES = [
+  'settings_opened',
+  'permission_prompted',
+  'granted',
+  'settings_unavailable',
+  'scoped_storage_limited',
+  'unavailable',
+] as const;
+
+const phoneStorageRequestSchema = z.object({
+  status: z.enum(PHONE_STORAGE_REQUEST_STATUSES),
+});
+
 const RUNTIME_PROVISION_STATUSES = [
   'installed',
   'already_ready',
   'unsupported_abi',
   'rootfs_not_ready',
   'dns_unavailable',
+  'shared_storage_permission_required',
   'insufficient_storage',
   'su_unavailable',
   'root_denied',
@@ -106,6 +134,8 @@ export type RootProbeResult = z.infer<typeof rootProbeResultSchema>;
 export type RootInspection = z.infer<typeof rootInspectionSchema>;
 export type RootfsInstallStatus = (typeof ROOTFS_INSTALL_STATUSES)[number];
 export type RootfsInstallResult = z.infer<typeof rootfsInstallResultSchema>;
+export type PhoneStorageAccess = z.infer<typeof phoneStorageAccessSchema>;
+export type PhoneStorageRequestStatus = (typeof PHONE_STORAGE_REQUEST_STATUSES)[number];
 export type RuntimeProvisionStatus = (typeof RUNTIME_PROVISION_STATUSES)[number];
 export type RuntimeProvisionResult = z.infer<typeof runtimeProvisionResultSchema>;
 export type ChrootVerifyStatus = (typeof CHROOT_VERIFY_STATUSES)[number];
@@ -117,6 +147,8 @@ interface LocalLinuxRuntimePlugin {
   installUbuntuRootfs(): Promise<unknown>;
   verifyUbuntuRootfs(): Promise<unknown>;
   provisionUbuntuRuntime(): Promise<unknown>;
+  inspectPhoneStorageAccess(): Promise<unknown>;
+  requestPhoneStorageAccess(): Promise<unknown>;
 }
 
 const LocalLinuxRuntime = registerPlugin<LocalLinuxRuntimePlugin>('LocalLinuxRuntime');
@@ -147,6 +179,16 @@ export const parseChrootVerifyResult = (value: unknown): ChrootVerifyResult | nu
 
 export const parseRuntimeProvisionResult = (value: unknown): RuntimeProvisionResult | null => {
   const parsed = runtimeProvisionResultSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
+export const parsePhoneStorageAccess = (value: unknown): PhoneStorageAccess | null => {
+  const parsed = phoneStorageAccessSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
+export const parsePhoneStorageRequest = (value: unknown): { status: PhoneStorageRequestStatus } | null => {
+  const parsed = phoneStorageRequestSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 };
 
@@ -252,5 +294,30 @@ export const provisionLocalUbuntuRuntime = async (): Promise<RuntimeProvisionRes
     ) ?? fallback;
   } catch {
     return fallback;
+  }
+};
+
+/** Checks actual Android shared-storage permission; this does not request access. */
+export const inspectLocalPhoneStorageAccess = async (): Promise<PhoneStorageAccess> => {
+  const fallback: PhoneStorageAccess = {
+    status: 'unavailable',
+    granted: false,
+    storagePath: '/storage/emulated/0',
+  };
+  if (!pluginAvailable()) return fallback;
+  try {
+    return parsePhoneStorageAccess(await LocalLinuxRuntime.inspectPhoneStorageAccess()) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+/** Opens Android's explicit permission surface after a user action. */
+export const requestLocalPhoneStorageAccess = async (): Promise<PhoneStorageRequestStatus> => {
+  if (!pluginAvailable()) return 'unavailable';
+  try {
+    return parsePhoneStorageRequest(await LocalLinuxRuntime.requestPhoneStorageAccess())?.status ?? 'unavailable';
+  } catch {
+    return 'unavailable';
   }
 };
