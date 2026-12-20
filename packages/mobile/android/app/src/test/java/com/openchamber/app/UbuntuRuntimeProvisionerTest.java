@@ -1,0 +1,74 @@
+package com.openchamber.app;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.util.Arrays;
+import org.junit.Test;
+
+public class UbuntuRuntimeProvisionerTest {
+    @Test
+    public void pinsNodeBunAndPublishedOpenChamberPackageVersions() {
+        assertEquals("26.15.1", UbuntuRuntimeProvisioner.NODE_VERSION);
+        assertEquals("1.4.5", UbuntuRuntimeProvisioner.BUN_VERSION);
+        assertEquals("2.11.0", UbuntuRuntimeProvisioner.OPENCHAMBER_VERSION);
+        assertTrue(UbuntuRuntimeProvisioner.NODE_SHA256.length() == 64);
+        assertTrue(UbuntuRuntimeProvisioner.BUN_SHA256.length() == 64);
+        assertTrue(UbuntuRuntimeProvisioner.NODE_URL.endsWith("node-v26.15.1-linux-arm64.tar.xz"));
+        assertTrue(UbuntuRuntimeProvisioner.BUN_URL.endsWith("bun-linux-aarch64.zip"));
+    }
+
+    @Test
+    public void provisionsSystemToolsThenNodeBunThenDropsToAppUidForNpmInstall() {
+        String script = UbuntuRuntimeProvisioner.buildProvisionScript(
+            "/data/adb/ksu/bin/busybox",
+            "/data/user/0/com.openchamber.app/files/local-linux/ubuntu-24.04.5/chroot/rootfs",
+            "/data/user/0/com.openchamber.app/files/openchamber-workspace",
+            "/storage/emulated/0",
+            "/data/user/0/com.openchamber.app/cache/node.tar.xz",
+            "/data/user/0/com.openchamber.app/cache/bun.zip",
+            10234,
+            10234,
+            Arrays.asList("192.0.2.53", "2001:db8::53")
+        );
+
+        assertTrue(script.contains("unshare -m --propagation private"));
+        assertTrue(script.contains("apt-get update"));
+        assertTrue(script.contains("build-essential"));
+        assertTrue(script.contains("tar -xJf"));
+        assertTrue(script.contains("unzip -oq"));
+        assertTrue(script.contains("setpriv --reuid 10234 --regid 10234 --clear-groups --no-new-privs"));
+        assertTrue(script.contains("npm install --omit=dev"));
+        assertTrue(script.contains("@openchamber/web@2.11.0"));
+        assertTrue(script.contains("OPENCHAMBER_RUNTIME_READY"));
+        assertTrue(script.contains("mount -o bind"));
+        assertTrue(script.contains("/storage/emulated/0"));
+        assertTrue(script.contains("/sdcard"));
+        assertTrue(script.contains("/workspace"));
+    }
+
+    @Test
+    public void rejectsMissingDnsAndInvalidIds() {
+        assertFalse(UbuntuRuntimeProvisioner.hasValidDnsServers(null));
+        assertFalse(UbuntuRuntimeProvisioner.hasValidDnsServers(Arrays.asList("not-an-ip")));
+        assertFalse(UbuntuRuntimeProvisioner.hasValidDnsServers(Arrays.asList("fe80::1%wlan0")));
+        assertTrue(UbuntuRuntimeProvisioner.hasValidDnsServers(Arrays.asList("1.1.1.1", "2001:4860:4860::8888")));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsUnsafeRuntimePaths() {
+        UbuntuRuntimeProvisioner.buildProvisionScript(
+            "busybox", "/rootfs", "/workspace", "/storage/emulated/0",
+            "/cache/node.tar.xz", "/cache/bun.zip", 10234, 10234, Arrays.asList("1.1.1.1")
+        );
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsRootOrSystemUidForAgentInstaller() {
+        UbuntuRuntimeProvisioner.buildProvisionScript(
+            "/data/adb/busybox", "/rootfs", "/workspace", "/storage/emulated/0",
+            "/cache/node.tar.xz", "/cache/bun.zip", 0, 0, Arrays.asList("1.1.1.1")
+        );
+    }
+}
