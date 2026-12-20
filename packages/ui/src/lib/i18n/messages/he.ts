@@ -1173,6 +1173,7 @@ export const dict = {
   'gitView.history.renderDiffAnyway': 'הצג בכל זאת',
   'gitView.history.title': 'היסטוריה',
   'gitView.history.refresh': 'רענן',
+  'gitView.list.title': 'רשימה',
   'gitView.graph.title': 'גרף',
   'gitView.integrate.checking': 'בודק…',
   'gitView.integrate.cherryPickAbortedToast': 'הבחירה הנקודתית בוטלה',

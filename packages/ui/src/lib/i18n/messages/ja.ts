@@ -1289,6 +1289,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.history.renderDiffAnyway': 'とにかくレンダリング',
   'gitView.history.title': '履歴',
   'gitView.history.refresh': '更新',
+  'gitView.list.title': 'リスト',
   'gitView.graph.title': 'グラフ',
   'gitView.integrate.checking': '確認中…',
   'gitView.integrate.cherryPickAbortedToast': 'チェリーピックを中止しました',

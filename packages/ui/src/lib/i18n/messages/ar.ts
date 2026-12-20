@@ -1174,6 +1174,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.history.renderDiffAnyway': 'العرض على أي حال',
   'gitView.history.title': 'السجل',
   'gitView.history.refresh': 'تحديث',
+  'gitView.list.title': 'قائمة',
   'gitView.graph.title': 'الرسم البياني',
   'gitView.integrate.checking': 'جارٍ التحقق…',
   'gitView.integrate.cherryPickAbortedToast': 'أُلغي الانتقاء (cherry-pick)',

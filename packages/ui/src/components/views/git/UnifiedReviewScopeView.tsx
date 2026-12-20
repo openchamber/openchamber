@@ -31,6 +31,8 @@ import { GitDiffFindBar } from './GitDiffFindBar';
 import { EMPTY_COMPARISON_DIFF } from '../diffView/diffData';
 import type { DiffData, DiffScope, FileEntry } from '../diffView/types';
 import { CommitListPanel } from './CommitListPanel';
+import { CommitViewSwitch } from './CommitViewSwitch';
+import { useCommitGraphMode } from './useCommitGraphMode';
 import { CommitDrillHeader } from './CommitDrillHeader';
 import { PullRequestDrillHeader } from './PullRequestDrillHeader';
 import { GitSidebarColumn } from './GitSidebarColumn';
@@ -135,6 +137,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   const [prDrilled, setPrDrilled] = React.useState(false);
   const [focusTarget, setFocusTarget] = React.useState<'drill' | 'list' | null>(null);
   const [commitLimit, setCommitLimit] = React.useState(COMMIT_PAGE_SIZE);
+  const [graphMode, setGraphMode] = useCommitGraphMode();
   const [liveRows, handleLiveRowChange] = useStackedLiveRows();
   const fetchPaths = React.useMemo(() => (isWide ? new Set(selectedFilePath ? [selectedFilePath] : []) : expandedFiles),
     [expandedFiles, isWide, selectedFilePath]);
@@ -183,6 +186,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     liveStackedFiles: isWide ? undefined : liveRows,
     t,
     commitLimit,
+    allRefs: graphMode,
     commentJump,
   });
 
@@ -598,6 +602,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
 
   const commitList = (
     <CommitListPanel
+      graphMode={graphMode}
       commits={commitsList}
       selectedHash={selectedCommitHash}
       loading={commitComparison.loading}
@@ -721,6 +726,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
             />
           ) : null}
           <div className="min-w-0 flex-1" />
+          {activeDiffScope === 'commit' && !commitDrilled && <CommitViewSwitch graph={graphMode} onChange={setGraphMode} />}
 
           {changeRequestReview && reviewProvider ? (
             <ReviewSubmitButton review={changeRequestReview} provider={reviewProvider} />

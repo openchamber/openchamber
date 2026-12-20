@@ -1312,6 +1312,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.history.renderDiffAnyway': '仍然渲染',
   'gitView.history.title': '歷史紀錄',
   'gitView.history.refresh': '重新整理',
+  'gitView.list.title': '清單',
   'gitView.graph.title': '圖譜',
   'gitView.integrate.checking': '檢查中…',
   'gitView.integrate.cherryPickAbortedToast': '已中止 cherry-pick',

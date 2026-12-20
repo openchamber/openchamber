@@ -1122,6 +1122,7 @@ export const dict: LocaleDictionary = {
   'gitView.history.renderDiffAnyway': 'Rendre quand même',
   'gitView.history.title': 'Historique',
   'gitView.history.refresh': 'Actualiser',
+  'gitView.list.title': 'Liste',
   'gitView.graph.title': 'Graphique',
   'gitView.integrate.checking': 'Vérification…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick annulé',

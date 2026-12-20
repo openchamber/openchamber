@@ -1196,6 +1196,7 @@ export const dict = {
   'gitView.history.renderDiffAnyway': 'Yine de render et',
   'gitView.history.title': 'Geçmiş',
   'gitView.history.refresh': 'Yenile',
+  'gitView.list.title': 'Liste',
   'gitView.graph.title': 'Graf',
   'gitView.integrate.checking': 'Kontrol ediliyor…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick iptal edildi',

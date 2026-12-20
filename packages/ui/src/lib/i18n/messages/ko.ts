@@ -1293,6 +1293,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.history.renderDiffAnyway': '그래도 렌더링',
   'gitView.history.title': '히스토리',
   'gitView.history.refresh': '새로고침',
+  'gitView.list.title': '목록',
   'gitView.graph.title': '그래프',
   'gitView.integrate.checking': '확인 중…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick이 중단되었습니다',
