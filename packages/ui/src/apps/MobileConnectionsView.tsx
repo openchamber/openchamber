@@ -10,6 +10,7 @@ import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
 import type { PairingConnectionPayload } from '@/lib/connectionPayload';
 import { mobileConnectLinkRefusalKey } from '@/lib/connectLinkHeadersConfirm';
+import { isLocalLinuxRuntimeAvailable, startLocalUbuntuServer } from './nativeLocalLinuxRuntime';
 import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { cn } from '@/lib/utils';
 
@@ -83,6 +84,10 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
 
   const [connectingId, setConnectingId] = React.useState<string | null>(null);
   const [password, setPassword] = React.useState('');
+  const [isStartingLocalServer, setIsStartingLocalServer] = React.useState(false);
+  const [localServerPassword, setLocalServerPassword] = React.useState<string | null>(null);
+  const localServerUrlRef = React.useRef<string | null>(null);
+  const localServerAvailable = mode === 'welcome' && isLocalLinuxRuntimeAvailable();
 
   const [isScanning, setIsScanning] = React.useState(false);
   const scanBlink = useWaitingBlink(isScanning);
@@ -174,6 +179,51 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     }).then((saved) => {
       if (saved) closeForm();
     }).finally(() => setIsSaving(false));
+  };
+
+
+  React.useEffect(() => {
+    if (!localServerPassword) return;
+    const expectedUrl = localServerUrlRef.current;
+    const matchesLocalServer = Boolean(expectedUrl && pendingConnection?.candidates.some(
+      (candidate) => candidate.kind === 'direct' && candidate.url === expectedUrl,
+    ));
+    if (matchesLocalServer) {
+      const secret = localServerPassword;
+      localServerUrlRef.current = null;
+      setLocalServerPassword(null);
+      setPassword(secret);
+      void submitPassword(secret).finally(() => setPassword(''));
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      localServerUrlRef.current = null;
+      setLocalServerPassword(null);
+    }, 15_000);
+    return () => window.clearTimeout(timeout);
+  }, [localServerPassword, pendingConnection, submitPassword]);
+
+  const startLocalServer = async () => {
+    if (isStartingLocalServer || isBusy) return;
+    setError(null);
+    setIsStartingLocalServer(true);
+    try {
+      const result = await startLocalUbuntuServer();
+      if (result.status !== 'running' || !result.url || !result.password) {
+        const reason = result.error || result.status;
+        setError(t('mobile.connect.localRuntime.failed', { reason }));
+        return;
+      }
+      localServerUrlRef.current = result.url;
+      setLocalServerPassword(result.password);
+      await connect({ url: result.url, label: t('mobile.connect.localRuntime.title') });
+    } catch {
+      localServerUrlRef.current = null;
+      setLocalServerPassword(null);
+      setError(t('mobile.connect.localRuntime.failed', { reason: 'unknown_error' }));
+    } finally {
+      setIsStartingLocalServer(false);
+    }
   };
 
   const handleScan = async () => {
@@ -333,6 +383,23 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
               <span className="typography-micro text-muted-foreground">{t('mobile.connect.firstRun.addressHint')}</span>
             </span>
           </button>
+
+          {localServerAvailable ? (
+            <button
+              type="button"
+              disabled={isStartingLocalServer || isBusy}
+              className="oc-tile col-span-full flex flex-col gap-5 rounded-xl p-3.5 text-start touch-manipulation focus:outline-none active:bg-interactive-hover disabled:opacity-60"
+              onClick={() => void startLocalServer()}
+            >
+              <Icon name="server" className={cn('size-5 text-muted-foreground', isStartingLocalServer && 'animate-pulse')} />
+              <span className="flex flex-col">
+                <span className="typography-ui-label font-medium text-foreground">
+                  {isStartingLocalServer ? t('mobile.connect.localRuntime.starting') : t('mobile.connect.localRuntime.title')}
+                </span>
+                <span className="typography-micro text-muted-foreground">{t('mobile.connect.localRuntime.description')}</span>
+              </span>
+            </button>
+          ) : null}
         </div>
       </div>
     </div>
@@ -399,6 +466,13 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   const addActions = (
     <div className="flex shrink-0 flex-col items-center gap-1 pt-3">
       {errorLine}
+
+      {mode === 'welcome' && localServerAvailable ? (
+        <Button type="button" variant="outline" disabled={isStartingLocalServer || isBusy} onClick={() => void startLocalServer()}>
+          <Icon name="server" className={cn('size-4', isStartingLocalServer && 'animate-pulse')} />
+          {isStartingLocalServer ? t('mobile.connect.localRuntime.starting') : t('mobile.connect.localRuntime.title')}
+        </Button>
+      ) : null}
       {qrScanSupported ? (
         <>
           <Button type="button" variant="outline" disabled={isScanning || isBusy} onClick={() => void handleScan()}>
