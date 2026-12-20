@@ -355,7 +355,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
                 />
               ))}
             </>
-        )}
+          )}
         </ContextMenuGroup>
         </ScrollableOverlay>
     </div>
