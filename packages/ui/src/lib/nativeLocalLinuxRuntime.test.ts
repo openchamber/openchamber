@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
-import { parseRootInspection, parseRootProbeResult } from './nativeLocalLinuxRuntime';
+import {
+  parseRootInspection,
+  parseRootProbeResult,
+  parseRootfsInstallResult,
+} from './nativeLocalLinuxRuntime';
 
 describe('nativeLocalLinuxRuntime', () => {
   test('parses non-invasive Root availability without implying authorization', () => {
@@ -39,6 +43,27 @@ describe('nativeLocalLinuxRuntime', () => {
       exitCode: 0,
       applets: 'unshare mount chroot',
       missingApplets: [],
+    })).toBeNull();
+  });
+
+  test('parses the pinned Ubuntu rootfs install result', () => {
+    expect(parseRootfsInstallResult({
+      status: 'installed',
+      version: '24.04.5',
+      rootfsPath: '/data/user/0/com.openchamber.app/files/local-linux/ubuntu-24.04.5/chroot/rootfs',
+      downloadedBytes: 29936675,
+    })).toMatchObject({
+      status: 'installed',
+      version: '24.04.5',
+      downloadedBytes: 29936675,
+    });
+  });
+
+  test('rejects unknown rootfs install status instead of claiming success', () => {
+    expect(parseRootfsInstallResult({
+      status: 'success',
+      version: 'latest',
+      downloadedBytes: 1,
     })).toBeNull();
   });
 
