@@ -65,6 +65,9 @@ final class UbuntuRootfsInstaller {
         if (suPath == null) return new Result(Status.SU_UNAVAILABLE, null, 0L);
         if (!isAbsoluteSafePath(busyboxPath)) return new Result(Status.INSTALL_FAILED, null, 0L);
 
+        if (!prepareWorkspaceDirectory(context)) {
+            return new Result(Status.INSUFFICIENT_STORAGE, null, 0L);
+        }
         File rootfs = rootfsDirectory(context);
         if (isReady(rootfs)) return new Result(Status.ALREADY_READY, rootfs.getAbsolutePath(), 0L);
 
@@ -121,6 +124,17 @@ final class UbuntuRootfsInstaller {
             new File(new File(context.getFilesDir(), "local-linux"), "ubuntu-" + VERSION + "/chroot"),
             "rootfs"
         );
+    }
+
+    /** The host workspace stays app-owned; Root must not create this directory for the app. */
+    static File workspaceDirectory(Context context) {
+        return new File(context.getFilesDir(), "openchamber-workspace");
+    }
+
+    private static boolean prepareWorkspaceDirectory(Context context) {
+        File workspace = workspaceDirectory(context);
+        if (!workspace.isDirectory() && !workspace.mkdirs()) return false;
+        return workspace.isDirectory() && workspace.canWrite();
     }
 
     static boolean isReady(File rootfs) {
