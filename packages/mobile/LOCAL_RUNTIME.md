@@ -30,7 +30,9 @@ The phone's shared internal storage is a first-class mount, not an optional conv
 
 The Root Chroot launcher must fail with a distinct diagnostic if shared storage is not present or its bind mount fails. It must not silently start a session where the user expects phone files to be visible but they are not.
 
-The initial mount does not expose Android's entire `/data`, credential stores, or the host root filesystem. Removable volumes can be added later as explicit, separately named mounts. Android's own storage/FUSE and SELinux policies still apply; mounting a path does not itself grant the app Android's all-files permission. The UI must make the access scope clear and use the appropriate Android permission or user-selected directory grant.
+The initial mount does not expose Android's entire `/data`, credential stores, or the host root filesystem. Removable volumes can be added later as explicit, separately named mounts. Android's own storage/FUSE and SELinux policies still apply; mounting a path does not itself grant the app permission to read its contents.
+
+On Android 11+ the app must explicitly obtain `MANAGE_EXTERNAL_STORAGE` ("Allow access to manage all files") before provisioning the full phone-storage runtime. The native plugin checks `Environment.isExternalStorageManager()` and opens the app-specific Settings page only after a user action. Android 7–9 use the legacy read/write storage permission; Android 10 scoped storage currently reports a limited/unsupported full-tree mode. A mount existing is not treated as proof that the unprivileged Agent UID can read files. The app must show this permission state and the scope before starting the Agent. Google Play distribution must also meet the Play policy for all-files access.
 
 ## Root Chroot launch contract
 
@@ -87,7 +89,16 @@ The fourth slice adds an initial Chroot smoke check:
 - It checks that the Ubuntu shell starts, the guest reports `aarch64`, and the guest can see `/storage/emulated/0`, `/sdcard`, and `/workspace`.
 - It returns bounded output and distinct mount/Root/RootFS failure states instead of treating a successful `su` invocation as proof that Linux is usable.
 
-Focused Java and Bun tests cover command construction, probe/install result classification, and TypeScript result parsing. These are authored tests but have not yet been executed in a local Android/Gradle environment. The Root probe, installer, and smoke-check APIs are registered in Android and exposed to the UI layer, but no user-facing settings action has been added yet. The installer is not yet wired to a foreground service, PTY supervisor, PRoot rootfs path, or OpenChamber/OpenCode server launcher. The existing APK is not yet a self-contained local-server build.
+
+The fifth slice adds runtime provisioning inside that Ubuntu RootFS:
+- Pins Node `26.15.1` ARM64 and Bun `1.4.5` ARM64, verifies both SHA-256 hashes before extraction, and checks the resulting executable versions.
+- Installs the published `@openchamber/web@2.11.0` package (the package already contains the built web server, OpenCode server bundle and CLI) instead of building the full monorepo on the phone.
+- Installs the required Ubuntu system toolchain and native runtime libraries through apt, using DNS servers from Android's active `LinkProperties` rather than hard-coded public DNS.
+- Runs npm installation and package lifecycle scripts through `setpriv --reuid <Android-app-uid> --regid <Android-app-gid> --clear-groups --no-new-privs`; Root is used for namespace/mount and OS-package setup, not for npm's third-party install scripts.
+- Verifies the installed server entry, CLI and bundled OpenCode server before writing `/opt/openchamber/.openchamber-runtime-ready`.
+- Requires 1.5 GiB free storage and the actual Android shared-storage permission. The server and Agent still have not been started by this slice.
+
+Focused Java and Bun tests cover command construction, Root/BusyBox probe and installer result classification, provisioning script contracts, and TypeScript result parsing. These are authored tests but have not yet been executed in a local Android/Gradle environment. The Root probe, Ubuntu installer, phone-storage permission check, Chroot smoke check, and Node/Bun/OpenChamber provisioning APIs are registered in Android and exposed to the UI layer, but no user-facing setup screen has been added yet. The provisioner is not yet wired to a foreground service, PTY supervisor, PRoot rootfs path, or local server launcher. The existing APK is not yet a self-contained local-server build.
 
 ## Reference and licensing
 
