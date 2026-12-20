@@ -17,7 +17,7 @@ public class LinuxChrootCommandBuilderTest {
         assertTrue(command.contains("unshare -m --propagation private"));
         assertTrue(command.contains("chroot \"$ROOTFS\""));
         assertTrue(command.contains("mount -t proc proc"));
-        assertTrue(command.contains("mount --rbind /dev"));
+        assertTrue(command.contains("mount -o rbind /dev"));
     }
 
     @Test
