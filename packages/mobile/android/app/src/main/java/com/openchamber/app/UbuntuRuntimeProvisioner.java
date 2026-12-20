@@ -1,0 +1,537 @@
+package com.openchamber.app;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.os.Build;
+import android.os.StatFs;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/**
+ * Installs Node, Bun and the published OpenChamber server inside the installed Ubuntu userland.
+ * Package lifecycle scripts run as the Android application UID, never as Android Root.
+ */
+final class UbuntuRuntimeProvisioner {
+    static final String NODE_VERSION = "26.15.1";
+    static final String BUN_VERSION = "1.4.5";
+    static final String OPENCHAMBER_VERSION = "2.11.0";
+
+    static final String NODE_URL =
+        "https://nodejs.org/dist/v" + NODE_VERSION + "/node-v" + NODE_VERSION + "-linux-arm64.tar.xz";
+    static final String NODE_SHA256 = "47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420";
+
+    static final String BUN_URL =
+        "https://github.com/oven-sh/bun/releases/download/bun-v" + BUN_VERSION + "/bun-linux-aarch64.zip";
+    static final String BUN_SHA256 = "18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84";
+
+    static final String READY_MARKER = ".openchamber-runtime-ready";
+    static final long MAX_NODE_BYTES = 96L * 1024L * 1024L;
+    static final long MAX_BUN_BYTES = 80L * 1024L * 1024L;
+    static final long MINIMUM_FREE_BYTES = 1_500L * 1024L * 1024L;
+    private static final long INSTALL_TIMEOUT_MS = 20L * 60L * 1000L;
+    private static final String NODE_ARCHIVE = "node-v" + NODE_VERSION + "-linux-arm64.tar.xz";
+    private static final String BUN_ARCHIVE = "bun-linux-aarch64.zip";
+
+    enum Status {
+        READY,
+        ALREADY_READY,
+        UNSUPPORTED_ABI,
+        ROOTFS_NOT_READY,
+        DNS_UNAVAILABLE,
+        INSUFFICIENT_STORAGE,
+        SU_UNAVAILABLE,
+        ROOT_DENIED,
+        BUSYBOX_MISSING,
+        DOWNLOAD_FAILED,
+        CHECKSUM_FAILED,
+        APT_FAILED,
+        NPM_FAILED,
+        TIMEOUT,
+        INSTALL_FAILED
+    }
+
+    static final class Result {
+        final Status status;
+        final String installDirectory;
+        final long downloadedBytes;
+
+        Result(Status status, String installDirectory, long downloadedBytes) {
+            this.status = status;
+            this.installDirectory = installDirectory;
+            this.downloadedBytes = downloadedBytes;
+        }
+    }
+
+    private UbuntuRuntimeProvisioner() {}
+
+    static Result install(Context context, String busyboxPath, int appUid, int appGid) {
+        if (!supportsArm64()) return new Result(Status.UNSUPPORTED_ABI, null, 0L);
+        if (!isSafeId(appUid) || !isSafeId(appGid)) {
+            return new Result(Status.INSTALL_FAILED, null, 0L);
+        }
+
+        String suPath = RootRuntimeProbe.findSuExecutable();
+        if (suPath == null) return new Result(Status.SU_UNAVAILABLE, null, 0L);
+        if (!isAbsoluteSafePath(busyboxPath)) return new Result(Status.BUSYBOX_MISSING, null, 0L);
+
+        File rootfs = UbuntuRootfsInstaller.rootfsDirectory(context);
+        if (!UbuntuRootfsInstaller.isReady(rootfs)) {
+            return new Result(Status.ROOTFS_NOT_READY, null, 0L);
+        }
+        File workspace = UbuntuRootfsInstaller.workspaceDirectory(context);
+        if (!workspace.isDirectory() || !workspace.canWrite()) {
+            return new Result(Status.INSTALL_FAILED, null, 0L);
+        }
+        if (isReady(rootfs)) {
+            return new Result(Status.ALREADY_READY, "/opt/openchamber", 0L);
+        }
+
+        List<String> dnsServers = getDnsServers(context);
+        if (!hasValidDnsServers(dnsServers)) return new Result(Status.DNS_UNAVAILABLE, null, 0L);
+
+        long availableBytes;
+        try {
+            availableBytes = new StatFs(context.getFilesDir().getAbsolutePath()).getAvailableBytes();
+        } catch (RuntimeException error) {
+            return new Result(Status.INSUFFICIENT_STORAGE, null, 0L);
+        }
+        if (availableBytes < MINIMUM_FREE_BYTES) {
+            return new Result(Status.INSUFFICIENT_STORAGE, null, 0L);
+        }
+
+        File nodeArchive = new File(context.getCacheDir(), NODE_ARCHIVE);
+        File bunArchive = new File(context.getCacheDir(), BUN_ARCHIVE);
+        long downloadedBytes = 0L;
+        try {
+            DownloadResult node = download(NODE_URL, NODE_SHA256, nodeArchive, MAX_NODE_BYTES);
+            downloadedBytes += node.bytes;
+            if (!node.success) {
+                return new Result(node.checksumFailure ? Status.CHECKSUM_FAILED : Status.DOWNLOAD_FAILED, null, downloadedBytes);
+            }
+
+            DownloadResult bun = download(BUN_URL, BUN_SHA256, bunArchive, MAX_BUN_BYTES);
+            downloadedBytes += bun.bytes;
+            if (!bun.success) {
+                return new Result(bun.checksumFailure ? Status.CHECKSUM_FAILED : Status.DOWNLOAD_FAILED, null, downloadedBytes);
+            }
+
+            String script = buildProvisionScript(
+                busyboxPath,
+                rootfs.getAbsolutePath(),
+                workspace.getAbsolutePath(),
+                "/storage/emulated/0",
+                nodeArchive.getAbsolutePath(),
+                bunArchive.getAbsolutePath(),
+                appUid,
+                appGid,
+                dnsServers
+            );
+            CommandResult command = runAsRoot(suPath, script, INSTALL_TIMEOUT_MS);
+            if (command.timedOut) return new Result(Status.TIMEOUT, null, downloadedBytes);
+            if (command.exitCode == 77) return new Result(Status.ROOT_DENIED, null, downloadedBytes);
+            if (command.exitCode == 78) return new Result(Status.BUSYBOX_MISSING, null, downloadedBytes);
+            if (command.exitCode == 91) return new Result(Status.APT_FAILED, null, downloadedBytes);
+            if (command.exitCode == 94) return new Result(Status.NPM_FAILED, null, downloadedBytes);
+            if (command.exitCode != 0 || !isReady(rootfs)) {
+                return new Result(Status.INSTALL_FAILED, null, downloadedBytes);
+            }
+            return new Result(Status.READY, "/opt/openchamber", downloadedBytes);
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException error) {
+            return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes);
+        } finally {
+            nodeArchive.delete();
+            bunArchive.delete();
+        }
+    }
+
+    static boolean isReady(File rootfs) {
+        File marker = new File(rootfs, READY_MARKER);
+        if (!marker.isFile()) return false;
+        try (InputStream input = new FileInputStream(marker)) {
+            byte[] bytes = new byte[512];
+            int count = input.read(bytes);
+            if (count <= 0) return false;
+            String value = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
+            return value.contains("node=" + NODE_VERSION)
+                && value.contains("bun=" + BUN_VERSION)
+                && value.contains("openchamber=" + OPENCHAMBER_VERSION);
+        } catch (IOException error) {
+            return false;
+        }
+    }
+
+    static String buildProvisionScript(
+        String busyboxPath,
+        String rootfsPath,
+        String workspacePath,
+        String androidStoragePath,
+        String nodeArchivePath,
+        String bunArchivePath,
+        int appUid,
+        int appGid,
+        List<String> dnsServers
+    ) {
+        requireAbsoluteSafePath("busyboxPath", busyboxPath);
+        requireAbsoluteSafePath("rootfsPath", rootfsPath);
+        requireAbsoluteSafePath("workspacePath", workspacePath);
+        requireAbsoluteSafePath("androidStoragePath", androidStoragePath);
+        requireAbsoluteSafePath("nodeArchivePath", nodeArchivePath);
+        requireAbsoluteSafePath("bunArchivePath", bunArchivePath);
+        if (!isSafeId(appUid) || !isSafeId(appGid)) {
+            throw new IllegalArgumentException("Agent identity must be an unprivileged Android app UID/GID");
+        }
+        if (!hasValidDnsServers(dnsServers)) throw new IllegalArgumentException("At least one literal DNS server is required");
+
+        String bb = shellQuote(busyboxPath);
+        String rootfs = shellQuote(rootfsPath);
+        String workspace = shellQuote(workspacePath);
+        String storage = shellQuote(androidStoragePath);
+        String nodeArchive = shellQuote(nodeArchivePath);
+        String bunArchive = shellQuote(bunArchivePath);
+
+        StringBuilder resolv = new StringBuilder();
+        for (String dns : dnsServers) {
+            resolv.append("nameserver ").append(dns).append("\\n");
+        }
+
+        String guestSetup = String.join("\n",
+            "set -eu",
+            "export DEBIAN_FRONTEND=noninteractive",
+            "apt-get update || { echo OPENCHAMBER_APT_UPDATE_FAILED >&2; exit 91; }",
+            "apt-get install -y --no-install-recommends bash ca-certificates curl git less libatomic1 openssh-client python3 build-essential xz-utils unzip util-linux ripgrep || { echo OPENCHAMBER_APT_INSTALL_FAILED >&2; exit 91; }",
+            "mkdir -p /opt /usr/local/bin /opt/openchamber /home/openchamber /home/openchamber/.npm-cache",
+            "tar -xJf /tmp/" + NODE_ARCHIVE + " -C /opt || { echo OPENCHAMBER_NODE_EXTRACT_FAILED >&2; exit 92; }",
+            "mv /opt/node-v" + NODE_VERSION + "-linux-arm64 /opt/node",
+            "ln -sf /opt/node/bin/node /usr/local/bin/node",
+            "ln -sf /opt/node/bin/npm /usr/local/bin/npm",
+            "ln -sf /opt/node/bin/npx /usr/local/bin/npx",
+            "unzip -oq /tmp/" + BUN_ARCHIVE + " -d /opt/bun || { echo OPENCHAMBER_BUN_EXTRACT_FAILED >&2; exit 93; }",
+            "chmod 0755 /opt/bun/bun",
+            "ln -sf /opt/bun/bun /usr/local/bin/bun",
+            "[ \"$(node --version)\" = \"v" + NODE_VERSION + "\" ] || { echo OPENCHAMBER_NODE_VERIFY_FAILED >&2; exit 93; }",
+            "[ \"$(bun --version)\" = \"" + BUN_VERSION + "\" ] || { echo OPENCHAMBER_BUN_VERIFY_FAILED >&2; exit 93; }",
+            "APP_UID=" + appUid,
+            "APP_GID=" + appGid,
+            "printf 'openchamber:x:%s:%s:OpenChamber:/home/openchamber:/bin/bash\\n' \"$APP_UID\" \"$APP_GID\" >> /etc/passwd",
+            "printf 'openchamber:x:%s:\\n' \"$APP_GID\" >> /etc/group",
+            "chown -R \"$APP_UID:$APP_GID\" /opt/openchamber /home/openchamber",
+            "printf '%s\\n' '{\"private\":true,\"type\":\"module\"}' > /opt/openchamber/package.json",
+            "chown \"$APP_UID:$APP_GID\" /opt/openchamber/package.json"
+        );
+
+        String guestNpm = String.join(" ",
+            "setpriv",
+            "--reuid", String.valueOf(appUid),
+            "--regid", String.valueOf(appGid),
+            "--clear-groups",
+            "--no-new-privs",
+            "/usr/bin/env",
+            "HOME=/home/openchamber",
+            "NPM_CONFIG_CACHE=/home/openchamber/.npm-cache",
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "/bin/sh -c " + shellQuote("cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund --no-progress @openchamber/web@" + OPENCHAMBER_VERSION)
+        );
+
+        String guestVerify = String.join("\n",
+            "[ -f /opt/openchamber/node_modules/@openchamber/web/build/server/index.js ]",
+            "[ -f /opt/openchamber/node_modules/@openchamber/web/build/bin/cli.js ]",
+            "[ -f /opt/openchamber/node_modules/@openchamber/web/build/opencode-server/serve.mjs ]",
+            "[ -x /usr/local/bin/node ]",
+            "[ -x /usr/local/bin/bun ]",
+            "node -e 'import(\"@openchamber/web/server/index.js\").then(m => { if (typeof m.startWebUiServer !== \"function\") process.exit(1) })' || { echo OPENCHAMBER_SERVER_VERIFY_FAILED >&2; exit 95; }",
+            "printf '%s\\n' 'node=" + NODE_VERSION + "' 'bun=" + BUN_VERSION + "' 'openchamber=" + OPENCHAMBER_VERSION + "' > /opt/openchamber/" + READY_MARKER,
+            "chmod 0644 /opt/openchamber/" + READY_MARKER
+        );
+
+        String inner = String.join("\n",
+            "set -eu",
+            "BB=" + bb,
+            "ROOTFS=" + rootfs,
+            "WORKSPACE=" + workspace,
+            "ANDROID_STORAGE=" + storage,
+            "NODE_ARCHIVE=" + nodeArchive,
+            "BUN_ARCHIVE=" + bunArchive,
+            "APP_UID=" + appUid,
+            "APP_GID=" + appGid,
+            "[ \"$(id -u)\" = 0 ] || { echo OPENCHAMBER_ROOT_REQUIRED >&2; exit 77; }",
+            "[ -x \"$BB\" ] || { echo OPENCHAMBER_BUSYBOX_MISSING >&2; exit 78; }",
+            "[ -f \"$ROOTFS/" + UbuntuRootfsInstaller.READY_MARKER + "\" ] || { echo OPENCHAMBER_ROOTFS_NOT_READY >&2; exit 79; }",
+            "[ -d \"$ANDROID_STORAGE\" ] || { echo OPENCHAMBER_SHARED_STORAGE_UNAVAILABLE >&2; exit 80; }",
+            "[ -d \"$WORKSPACE\" ] || { echo OPENCHAMBER_WORKSPACE_UNAVAILABLE >&2; exit 81; }",
+            "[ -f \"$NODE_ARCHIVE\" ] && [ -f \"$BUN_ARCHIVE\" ] || { echo OPENCHAMBER_RUNTIME_ARCHIVE_MISSING >&2; exit 82; }",
+            "\"$BB\" mkdir -p \"$ROOTFS/proc\" \"$ROOTFS/dev\" \"$ROOTFS/sys\" \"$ROOTFS/tmp\" \"$ROOTFS/storage/emulated/0\" \"$ROOTFS/sdcard\" \"$ROOTFS/workspace\"",
+            "\"$BB\" mkdir -p \"$ROOTFS/tmp/" + NODE_ARCHIVE + "\" \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\"",
+            "\"$BB\" mount -t proc proc \"$ROOTFS/proc\" || { echo OPENCHAMBER_MOUNT_PROC_FAILED >&2; exit 83; }",
+            "\"$BB\" mount -o rbind /dev \"$ROOTFS/dev\" || { echo OPENCHAMBER_MOUNT_DEV_FAILED >&2; exit 84; }",
+            "\"$BB\" mount -o rbind /sys \"$ROOTFS/sys\" 2>/dev/null || true",
+            "\"$BB\" mount -o bind \"$ANDROID_STORAGE\" \"$ROOTFS/storage/emulated/0\" || { echo OPENCHAMBER_MOUNT_STORAGE_FAILED >&2; exit 85; }",
+            "\"$BB\" mount -o bind \"$ANDROID_STORAGE\" \"$ROOTFS/sdcard\" || { echo OPENCHAMBER_MOUNT_SDCARD_FAILED >&2; exit 86; }",
+            "\"$BB\" mount -o bind \"$WORKSPACE\" \"$ROOTFS/workspace\" || { echo OPENCHAMBER_MOUNT_WORKSPACE_FAILED >&2; exit 87; }",
+            "\"$BB\" mount -o bind \"$NODE_ARCHIVE\" \"$ROOTFS/tmp/" + NODE_ARCHIVE + "\" || { echo OPENCHAMBER_NODE_ARCHIVE_MOUNT_FAILED >&2; exit 88; }",
+            "\"$BB\" mount -o bind \"$BUN_ARCHIVE\" \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\" || { echo OPENCHAMBER_BUN_ARCHIVE_MOUNT_FAILED >&2; exit 89; }",
+            "printf '%s\\n' " + shellQuote(resolv.toString()) + " > \"$ROOTFS/etc/resolv.conf\"",
+            "\"$BB\" chroot \"$ROOTFS\" /bin/sh -c " + shellQuote(guestSetup),
+            "\"$BB\" chroot \"$ROOTFS\" /bin/sh -c " + shellQuote(guestNpm) + " || { echo OPENCHAMBER_NPM_INSTALL_FAILED >&2; exit 94; }",
+            "\"$BB\" chroot \"$ROOTFS\" /bin/sh -c " + shellQuote(guestVerify),
+            "\"$BB\" umount \"$ROOTFS/tmp/" + NODE_ARCHIVE + "\" 2>/dev/null || true",
+            "\"$BB\" umount \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\" 2>/dev/null || true"
+        );
+
+        return bb + " unshare -m --propagation private " + bb + " ash -c " + shellQuote(inner);
+    }
+
+    static boolean hasValidDnsServers(List<String> dnsServers) {
+        if (dnsServers == null || dnsServers.isEmpty()) return false;
+        for (String value : dnsServers) {
+            if (value == null || value.isEmpty() || value.contains("%")) return false;
+            boolean ipv4 = value.matches("\\d{1,3}(?:\\.\\d{1,3}){3}");
+            boolean ipv6 = value.matches("[0-9a-fA-F:]+") && value.contains(":");
+            if (!ipv4 && !ipv6) return false;
+            try {
+                InetAddress.getByName(value);
+            } catch (Exception error) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static List<String> getDnsServers(Context context) {
+        try {
+            ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
+            if (manager == null) return Collections.emptyList();
+            Network active = manager.getActiveNetwork();
+            if (active == null) return Collections.emptyList();
+            LinkProperties properties = manager.getLinkProperties(active);
+            if (properties == null) return Collections.emptyList();
+            List<String> result = new ArrayList<>();
+            for (InetAddress server : properties.getDnsServers()) {
+                String address = server.getHostAddress();
+                if (address != null && !address.contains("%")) result.add(address);
+            }
+            return result;
+        } catch (RuntimeException error) {
+            return Collections.emptyList();
+        }
+    }
+
+    private static DownloadResult download(String url, String sha256, File archive, long maxBytes)
+        throws IOException, NoSuchAlgorithmException {
+        if (archive.exists() && !archive.delete()) return new DownloadResult(false, false, 0L);
+        OkHttpClient client = new OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(false)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.MINUTES)
+            .build();
+        Request request = new Request.Builder()
+            .url(url)
+            .header("User-Agent", "OpenChamber-Android/LocalLinuxRuntime")
+            .build();
+        try (Response response = client.newCall(request).execute()) {
+            if (!response.isSuccessful()) return new DownloadResult(false, false, 0L);
+            ResponseBody body = response.body();
+            if (body == null) return new DownloadResult(false, false, 0L);
+            long declaredLength = body.contentLength();
+            if (declaredLength > maxBytes) return new DownloadResult(false, false, 0L);
+
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            long total = 0L;
+            byte[] buffer = new byte[64 * 1024];
+            try (InputStream input = body.byteStream(); FileOutputStream output = new FileOutputStream(archive)) {
+                int count;
+                while ((count = input.read(buffer)) >= 0) {
+                    if (count == 0) continue;
+                    total += count;
+                    if (total > maxBytes) {
+                        output.close();
+                        archive.delete();
+                        return new DownloadResult(false, false, total);
+                    }
+                    digest.update(buffer, 0, count);
+                    output.write(buffer, 0, count);
+                }
+                output.getFD().sync();
+            }
+            if (declaredLength >= 0 && total != declaredLength) {
+                archive.delete();
+                return new DownloadResult(false, false, total);
+            }
+            String actual = toHex(digest.digest());
+            if (!sha256.equals(actual)) {
+                archive.delete();
+                return new DownloadResult(false, true, total);
+            }
+            return new DownloadResult(true, false, total);
+        }
+    }
+
+    private static CommandResult runAsRoot(String suPath, String command, long timeoutMs) {
+        Process process = null;
+        BoundedOutput output = new BoundedOutput();
+        Thread reader = null;
+        try {
+            process = new ProcessBuilder(suPath, "-c", command).redirectErrorStream(true).start();
+            Process running = process;
+            reader = new Thread(() -> output.read(running.getInputStream()), "openchamber-runtime-provision-output");
+            reader.setDaemon(true);
+            reader.start();
+            long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+            while (true) {
+                try {
+                    int exitCode = process.exitValue();
+                    reader.join(2_000L);
+                    return new CommandResult(exitCode, false, output.text());
+                } catch (IllegalThreadStateException stillRunning) {
+                    if (System.nanoTime() >= deadline) {
+                        process.destroy();
+                        waitForExit(process, 2_000L);
+                        return new CommandResult(-1, true, output.text());
+                    }
+                    Thread.sleep(100L);
+                }
+            }
+        } catch (IOException error) {
+            return new CommandResult(-1, false, output.text());
+        } catch (InterruptedException interrupted) {
+            if (process != null) process.destroy();
+            Thread.currentThread().interrupt();
+            return new CommandResult(-1, true, output.text());
+        } finally {
+            if (process != null && isRunning(process)) process.destroy();
+            if (reader != null && reader.isAlive()) reader.interrupt();
+        }
+    }
+
+    private static boolean supportsArm64() {
+        for (String abi : Build.SUPPORTED_ABIS) if (UbuntuRootfsInstaller.ABI.equals(abi)) return true;
+        return false;
+    }
+
+    private static boolean isReady(File rootfs) {
+        File marker = new File(rootfs, READY_MARKER);
+        if (!marker.isFile()) return false;
+        try (InputStream input = new FileInputStream(marker)) {
+            byte[] buffer = new byte[512];
+            int count = input.read(buffer);
+            if (count <= 0) return false;
+            String value = new String(buffer, 0, count, java.nio.charset.StandardCharsets.UTF_8);
+            return value.contains("node=" + NODE_VERSION)
+                && value.contains("bun=" + BUN_VERSION)
+                && value.contains("openchamber=" + OPENCHAMBER_VERSION);
+        } catch (IOException error) {
+            return false;
+        }
+    }
+
+    private static boolean isSafeId(int value) {
+        return value >= 10_000 && value <= 2_147_483_647;
+    }
+
+    private static boolean isAbsoluteSafePath(String value) {
+        return value != null && !value.isEmpty() && new File(value).isAbsolute()
+            && value.indexOf('\0') < 0 && value.indexOf('\n') < 0 && value.indexOf('\r') < 0;
+    }
+
+    private static void requireAbsoluteSafePath(String name, String value) {
+        if (!isAbsoluteSafePath(value)) throw new IllegalArgumentException(name + " must be an absolute safe path");
+    }
+
+    private static String shellQuote(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder result = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+        return result.toString();
+    }
+
+    private static boolean isRunning(Process process) {
+        try {
+            process.exitValue();
+            return false;
+        } catch (IllegalThreadStateException stillRunning) {
+            return true;
+        }
+    }
+
+    private static boolean waitForExit(Process process, long timeoutMs) throws InterruptedException {
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (System.nanoTime() < deadline) {
+            if (!isRunning(process)) return true;
+            Thread.sleep(25L);
+        }
+        return !isRunning(process);
+    }
+
+    private static final class DownloadResult {
+        final boolean success;
+        final boolean checksumFailure;
+        final long bytes;
+        DownloadResult(boolean success, boolean checksumFailure, long bytes) {
+            this.success = success;
+            this.checksumFailure = checksumFailure;
+            this.bytes = bytes;
+        }
+    }
+
+    private static final class CommandResult {
+        final int exitCode;
+        final boolean timedOut;
+        final String output;
+        CommandResult(int exitCode, boolean timedOut, String output) {
+            this.exitCode = exitCode;
+            this.timedOut = timedOut;
+            this.output = output;
+        }
+    }
+
+    private static final class BoundedOutput {
+        private static final int MAX_BYTES = 24 * 1024;
+        private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+
+        void read(InputStream input) {
+            byte[] chunk = new byte[1024];
+            try (InputStream stream = input) {
+                int count;
+                while ((count = stream.read(chunk)) >= 0) {
+                    if (count == 0) continue;
+                    synchronized (buffer) {
+                        int remaining = MAX_BYTES - buffer.size();
+                        if (remaining > 0) buffer.write(chunk, 0, Math.min(remaining, count));
+                    }
+                }
+            } catch (IOException ignored) {
+                // Process termination closes the stream.
+            }
+        }
+
+        String text() {
+            synchronized (buffer) {
+                return new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            }
+        }
+    }
+}
