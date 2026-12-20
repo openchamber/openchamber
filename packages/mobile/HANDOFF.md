@@ -389,7 +389,9 @@ The design, mount contract, current implementation and remaining gaps are tracke
   private UI password, an Android `specialUse` foreground service, `/health` startup check,
   notification Stop action and one-tap setup flow from the mobile connection screen. The same
   foreground service starts in a setup/keep-alive mode before long Ubuntu/npm work begins, then
-  transitions into server mode on success and is stopped when setup pauses or fails.
+  transitions into server mode on success and is stopped when setup pauses or fails. The server
+  launches under a dedicated BusyBox `setsid` process group; Stop captures its PGID and sends
+  TERM then KILL to the whole Chroot process group from a background thread.
 - A provisioning-time native PTY smoke test: load `node-pty`, allocate an 80×24 PTY and run a
   shell command before setting the runtime-ready marker. The marker revision was bumped so an
   older install without this check is re-provisioned.
