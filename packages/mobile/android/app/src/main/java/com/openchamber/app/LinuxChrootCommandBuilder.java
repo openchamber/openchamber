@@ -33,7 +33,7 @@ public final class LinuxChrootCommandBuilder {
         String androidStorage = shellQuote(ANDROID_SHARED_STORAGE);
         String payload = shellQuote(command);
 
-        String innerScript = String.join("\n",
+        String innerScript = ShellStrings.joinLines(
             "set -eu",
             "BB=" + busybox,
             "ROOTFS=" + rootfs,
