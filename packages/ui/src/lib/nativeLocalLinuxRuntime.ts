@@ -52,6 +52,33 @@ const rootfsInstallResultSchema = z.object({
   downloadedBytes: z.number(),
 });
 
+const RUNTIME_PROVISION_STATUSES = [
+  'installed',
+  'already_ready',
+  'unsupported_abi',
+  'rootfs_not_ready',
+  'dns_unavailable',
+  'insufficient_storage',
+  'su_unavailable',
+  'root_denied',
+  'busybox_missing',
+  'download_failed',
+  'checksum_failed',
+  'apt_failed',
+  'npm_failed',
+  'timeout',
+  'install_failed',
+] as const;
+
+const runtimeProvisionResultSchema = z.object({
+  status: z.enum(RUNTIME_PROVISION_STATUSES),
+  nodeVersion: z.string(),
+  bunVersion: z.string(),
+  openchamberVersion: z.string(),
+  installDirectory: z.string().nullable().optional(),
+  downloadedBytes: z.number(),
+});
+
 const CHROOT_VERIFY_STATUSES = [
   'ready',
   'root_denied',
@@ -79,6 +106,8 @@ export type RootProbeResult = z.infer<typeof rootProbeResultSchema>;
 export type RootInspection = z.infer<typeof rootInspectionSchema>;
 export type RootfsInstallStatus = (typeof ROOTFS_INSTALL_STATUSES)[number];
 export type RootfsInstallResult = z.infer<typeof rootfsInstallResultSchema>;
+export type RuntimeProvisionStatus = (typeof RUNTIME_PROVISION_STATUSES)[number];
+export type RuntimeProvisionResult = z.infer<typeof runtimeProvisionResultSchema>;
 export type ChrootVerifyStatus = (typeof CHROOT_VERIFY_STATUSES)[number];
 export type ChrootVerifyResult = z.infer<typeof chrootVerifyResultSchema>;
 
@@ -87,6 +116,7 @@ interface LocalLinuxRuntimePlugin {
   requestRootCapabilities(): Promise<unknown>;
   installUbuntuRootfs(): Promise<unknown>;
   verifyUbuntuRootfs(): Promise<unknown>;
+  provisionUbuntuRuntime(): Promise<unknown>;
 }
 
 const LocalLinuxRuntime = registerPlugin<LocalLinuxRuntimePlugin>('LocalLinuxRuntime');
@@ -112,6 +142,11 @@ export const parseRootfsInstallResult = (value: unknown): RootfsInstallResult | 
 
 export const parseChrootVerifyResult = (value: unknown): ChrootVerifyResult | null => {
   const parsed = chrootVerifyResultSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
+export const parseRuntimeProvisionResult = (value: unknown): RuntimeProvisionResult | null => {
+  const parsed = runtimeProvisionResultSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 };
 
@@ -195,6 +230,26 @@ export const verifyLocalUbuntuRootfs = async (): Promise<ChrootVerifyResult> => 
   if (!pluginAvailable()) return fallback;
   try {
     return parseChrootVerifyResult(await LocalLinuxRuntime.verifyUbuntuRootfs()) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+/** Installs Node, Bun and the published OpenChamber server inside Ubuntu after RootFS setup. */
+export const provisionLocalUbuntuRuntime = async (): Promise<RuntimeProvisionResult> => {
+  const fallback: RuntimeProvisionResult = {
+    status: 'install_failed',
+    nodeVersion: '26.15.1',
+    bunVersion: '1.4.5',
+    openchamberVersion: '2.11.0',
+    installDirectory: null,
+    downloadedBytes: 0,
+  };
+  if (!pluginAvailable()) return { ...fallback, status: 'su_unavailable' };
+  try {
+    return parseRuntimeProvisionResult(
+      await LocalLinuxRuntime.provisionUbuntuRuntime(),
+    ) ?? fallback;
   } catch {
     return fallback;
   }
