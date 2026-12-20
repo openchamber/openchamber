@@ -1,0 +1,68 @@
+# Android local Linux runtime
+
+Status: implementation in progress. The Android APK still uses its existing remote-server connection flow until the native runtime manager, rootfs installer, and server launcher are integrated.
+
+## Target architecture
+
+The Android app will support two local Linux execution backends over one runtime contract:
+
+- **Root Chroot**: on a device where the user explicitly grants Root and the kernel/SELinux policy permits the required operations, launch a Linux userland through a private mount namespace and the kernel `chroot(2)` syscall. This is the preferred performance path.
+- **PRoot**: on devices without Root, run the same supported userland through PRoot. It is a compatibility path, not a kernel-isolated container.
+
+The first supported root filesystem is Ubuntu 24.04 LTS on `arm64-v8a`. Ubuntu 26.04 LTS is a later compatibility target, not a floating `latest` dependency.
+
+The OpenChamber web server, OpenCode engine, Node/Bun runtime, Agent shell tools, Git, ripgrep, and PTY processes must run inside the same Linux userland. Starting the HTTP server alone is not a successful runtime milestone: an Agent tool call must execute a real command and return its output.
+
+## Android storage mount contract
+
+The phone's shared internal storage is a first-class mount, not an optional convenience:
+
+| Android host path | Ubuntu path | Purpose |
+| --- | --- | --- |
+| `/storage/emulated/0` | `/storage/emulated/0` | Main phone shared storage |
+| `/storage/emulated/0` | `/sdcard` | Conventional Android/Linux compatibility path |
+| OpenChamber's dedicated workspace directory | `/workspace` | Current project/workspace, kept separate from the whole phone storage |
+
+The Root Chroot launcher must fail with a distinct diagnostic if shared storage is not present or its bind mount fails. It must not silently start a session where the user expects phone files to be visible but they are not.
+
+The initial mount does not expose Android's entire `/data`, credential stores, or the host root filesystem. Removable volumes can be added later as explicit, separately named mounts. Android's own storage/FUSE and SELinux policies still apply; mounting a path does not itself grant the app Android's all-files permission. The UI must make the access scope clear and use the appropriate Android permission or user-selected directory grant.
+
+## Root Chroot launch contract
+
+The Root launcher is responsible for:
+
+1. Requesting Root only after an explicit user action and reporting unavailable, denied, timed-out, and granted states separately.
+2. Locating a usable BusyBox and checking that it actually supports the required `unshare`, `mount`, and `chroot` applets. A visible `su` binary alone is not sufficient.
+3. Verifying the installed rootfs marker and preparing the workspace before entering the namespace.
+4. Creating a private mount namespace so per-session bind mounts do not leak into Android's global mount table.
+5. Mounting `/proc`, `/dev`, and `/sys` only as required by the supported toolchain; keeping the phone-storage and workspace mounts explicit.
+6. Entering the Ubuntu rootfs with `chroot`, setting a deterministic Linux environment, and starting the requested process.
+7. Owning process groups, PTY resize/input/output, cancellation, logs, and cleanup for the complete process tree.
+
+Chroot supplies a Linux userland; it is not a security sandbox. It does not by itself provide PID/network namespaces, cgroups, seccomp policy, or protection from a privileged process escaping its filesystem view. The implementation must not describe it as Docker/LXC-equivalent isolation.
+
+## Storage and lifecycle rules
+
+- Root Chroot and PRoot use separate rootfs directories and separate readiness markers.
+- A running session is pinned to the backend and workspace selected at session creation. Root authorization changes must not silently migrate or replay an existing command.
+- Mounts are session-scoped in a private mount namespace and are released when the owning process tree exits.
+- Shared phone storage and `/workspace` are separate mounts. The workspace must not be used as a substitute for the whole phone storage.
+- Rootfs archives must be version-pinned, SHA-256 verified, path/link validated during extraction, and installed atomically from a temporary directory.
+- The APK should contain the small bootstrap/runtime manager, not the full Ubuntu rootfs. Rootfs installation happens into app-managed storage with visible progress and free-space checks.
+
+## Current implementation slice
+
+The first code slice adds a pure Java command builder and unit tests for:
+
+- private mount namespace setup before chroot;
+- required shared-storage bind mounts at both `/storage/emulated/0` and `/sdcard`;
+- the separate `/workspace` bind mount;
+- absolute-path validation and nested shell quoting.
+
+This slice is not yet wired to a Capacitor plugin, foreground service, Root permission UI, rootfs downloader, PTY supervisor, or the OpenChamber/OpenCode server launcher. Those are the next implementation stages; the existing APK is not yet a self-contained local-server build.
+
+## Reference and licensing
+
+Eta is a useful architectural reference for its Root/PRoot capability split, private mount namespace, chroot userland, storage/workspace mounts, and native PTY design: https://github.com/Mangi-11/Eta
+
+Eta is GPL-3.0 while OpenChamber is MIT-licensed. Use the architecture and public Linux interfaces as reference, but do not copy or port Eta source files into OpenChamber without a deliberate license review. This implementation is being written independently.
