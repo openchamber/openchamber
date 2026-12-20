@@ -381,6 +381,11 @@ with `@opencode/core`:
   text the build fails on purpose; find the `Agent` construction again and
   update the patch, or drop it when upstream already forces HTTP/1.1.
 
+A native wrapper package can be newer than `@opencode/core` names when the root
+`overrides` holds the same version as `packages/web/package.json`
+(`@parcel/watcher` today). Once the new core names that version or a later one,
+remove the override and pin the core's version.
+
 Set `opencode.url` in `flake.nix` to the same `vX.Y.Z` tag and run
 `nix flake update opencode` from the OpenChamber root. Include `flake.nix` and
 `flake.lock` in the bump. OpenChamber's Bun cache derives from `bun.lock` through

@@ -87,6 +87,10 @@ The bundle splits into chunks, and an entry's statically imported chunks run bef
 
 `bun install` installs the platform packages of the build host only. Fetching the target's packages by the versions their parent packages name gives a cross-architecture build the right binaries and a host build the same files a release gets.
 
+### Why a native wrapper newer than OpenCode's comes through a root override
+
+The bundle carries the JavaScript of `@parcel/watcher` and `@ff-labs/fff-node` from the copy `@opencode/core` resolves, while the web package's users get the binary of the version `packages/web/package.json` pins. The two halves talk over a private interface, so they must be one version. `@opencode/core` pins these packages exactly and can stay behind for a long time, and an entry in the root `overrides` moves its copy and ours together; the desktop's staging follows, because it reads the binary's version from the same installed copy. `assertWebNativeDependenciesMatch` compares the pin with the copy that went into the bundle and refuses an override older than the version OpenCode names. `@parcel/watcher` is held at 2.6.0 this way: it fixes a crash while loading and, on Linux, reading uninitialised memory for a file that vanished.
+
 ### Why some loaders are rewritten during bundling
 
 `ffi-rs`, FFF's binary finder, photon's wasm loader and Turndown look for files next to their own package at run time, which a bundle no longer has; `jsonc-parser`'s `main` is a UMD build that requires its parts at run time. The plugin in `prepare-opencode-server.mjs` makes the same rewrites as OpenCode's Node build (`packages/cli/vite.node.config.ts`) and takes `jsonc-parser`'s ESM entry, so each loader reads the staged file or bundled module instead.
