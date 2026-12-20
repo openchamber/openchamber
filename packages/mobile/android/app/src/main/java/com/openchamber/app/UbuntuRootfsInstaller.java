@@ -4,7 +4,6 @@ import android.content.Context;
 import android.os.Build;
 import android.os.StatFs;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -145,7 +144,6 @@ final class UbuntuRootfsInstaller {
         String parentPath = shellQuote(parent.getAbsolutePath());
         String temporary = shellQuote(new File(parent, "rootfs.installing").getAbsolutePath());
         String backup = shellQuote(new File(parent, "rootfs.previous").getAbsolutePath());
-        String marker = shellQuote(READY_MARKER);
 
         String inner = String.join("\n",
             "set -eu",
@@ -243,12 +241,11 @@ final class UbuntuRootfsInstaller {
 
     private static CommandResult runAsRoot(String suPath, String command, long timeoutMs) {
         Process process = null;
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
         Thread reader = null;
         try {
             process = new ProcessBuilder(suPath, "-c", command).redirectErrorStream(true).start();
             Process running = process;
-            reader = new Thread(() -> copyOutput(running.getInputStream(), output), "openchamber-rootfs-install-output");
+            reader = new Thread(() -> drainOutput(running.getInputStream()), "openchamber-rootfs-install-output");
             reader.setDaemon(true);
             reader.start();
 
@@ -278,7 +275,7 @@ final class UbuntuRootfsInstaller {
         }
     }
 
-    private static void copyOutput(InputStream input, ByteArrayOutputStream output) {
+    private static void drainOutput(InputStream input) {
         byte[] buffer = new byte[1024];
         try (InputStream stream = input) {
             while (stream.read(buffer) >= 0) {
