@@ -8,7 +8,7 @@ import org.junit.Test;
 
 public class RootRuntimeProbeTest {
     private static final String COMPLETE_APPLETS =
-        "ash\nsh\nunshare\nsetsid\nmount\nchroot\nmkdir\nrm\nmv\nchmod\ntar\ngzip\nsha256sum\numount\n";
+        "ash\nsh\nunshare\nsetsid\nmount\nchroot\nmkdir\nrm\nmv\nchmod\ntar\ngzip\nsha256sum\nsleep\numount\n";
 
     @Test
     public void recognizesAWorkingRootAndCompleteBusyBox() {
