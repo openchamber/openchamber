@@ -1057,6 +1057,17 @@ OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/chat-quote-popo
 
 It skips without Chrome and fails on an explicit invalid Chrome path, the same as the JSON tree test.
 
+## Chat line height regression
+
+`chat-line-height.browser.test.mjs` reads computed line heights from the UI stylesheet, the generated theme variables and the setting's own style helper in an isolated Vite fixture. At 100% and after Reset a plain prompt keeps 24 px and Markdown keeps 23 px, at 130% prompts and replies grow, and a Markdown preview outside the chat column never changes. It repeats the 130% check with the `@supports` rules removed, which is what an engine without CSS `round()` applies. It stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/chat-line-height.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/chat-line-height.browser.test.mjs
+```
+
+It skips without Chrome and fails on an explicit invalid Chrome path.
+
 ## Chat image preview regression
 
 `chat-image-preview.browser.test.mjs` renders the real `ToolOutputDialog` with the UI stylesheet in an isolated Vite fixture. At 1407×900 it opens a 64×64 image and an 88×24 badge, and checks that each keeps its natural size under a title row as wide as the card, that the row's six controls (zoom out, the percent, zoom in, Fit, download, close) stay inside it, that clicking the picture keeps the viewer open, that a completed click beside it dismisses it, and that a 2000×1000 image still fits the window. When `OPENCHAMBER_TEST_SCREENSHOT_DIR` is set, it also writes the 64×64 and badge screenshots there. Like the tests around it, it stays on loopback and stops what it started.

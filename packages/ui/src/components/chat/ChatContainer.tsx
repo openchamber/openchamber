@@ -17,7 +17,7 @@ import { useChatSurfaceMode } from './useChatSurfaceMode';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { SEMANTIC_TYPOGRAPHY, VSCODE_TYPOGRAPHY, getScaledTypographyStyle } from '@/lib/typography';
+import { SEMANTIC_TYPOGRAPHY, VSCODE_TYPOGRAPHY, getChatLineHeightStyle, getScaledTypographyStyle } from '@/lib/typography';
 import { ChatSearchBar } from './search/ChatSearchBar';
 import { WorkStatusPanel } from './work-status/WorkStatusPanel';
 import { TimelineDialog } from './TimelineDialog';
@@ -105,11 +105,17 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     const stickyUserHeader = useUIStore((state) => state.stickyUserHeader);
     const questionsInChat = useUIStore((state) => state.questionsInChat);
     const chatFontSize = useUIStore((state) => state.chatFontSize);
-    // SAFETY: CSS custom properties are valid inline styles; React's type lists only standard ones.
-    const chatTypographyStyle = React.useMemo(() => getScaledTypographyStyle(
-        chatFontSize,
-        isVSCodeRuntime() ? VSCODE_TYPOGRAPHY : SEMANTIC_TYPOGRAPHY,
-    ) as React.CSSProperties | undefined, [chatFontSize]);
+    const chatLineHeight = useUIStore((state) => state.chatLineHeight);
+    const chatTypographyStyle = React.useMemo(() => {
+        const scaled = getScaledTypographyStyle(
+            chatFontSize,
+            isVSCodeRuntime() ? VSCODE_TYPOGRAPHY : SEMANTIC_TYPOGRAPHY,
+        );
+        const lineHeight = getChatLineHeightStyle(chatLineHeight);
+        if (!scaled && !lineHeight) return undefined;
+        // SAFETY: CSS custom properties are valid inline styles; React's type lists only standard ones.
+        return { ...scaled, ...lineHeight } as React.CSSProperties;
+    }, [chatFontSize, chatLineHeight]);
     const { columnRootRef, columnActions, isTimelineDialogOpen, setTimelineDialogOpen } = useChatColumnControls({
         pinned,
         setPinnedSelection,
@@ -412,6 +418,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             data-chat-session-id={pinned ? currentSessionId ?? undefined : undefined}
             data-chat-working={pinned && sessionIsWorking ? 'true' : undefined}
             className="flex h-full min-h-0"
+            data-chat-line-height={getChatLineHeightStyle(chatLineHeight) ? chatLineHeight : undefined}
             style={chatTypographyStyle}
         >
             <ChatColumnProviders

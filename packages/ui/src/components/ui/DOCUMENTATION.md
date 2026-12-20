@@ -278,6 +278,8 @@ Uploaded and extension logos keep their own colours. Monochrome logos can follow
 
 Back-to-back steps can arrive before the parent renders the new value, so the committed-value ref is the next step's source. Controlled parents must accept those commits without rejection or debounce because the ref can otherwise lead the prop; touch handling swallows the follow-up click even after layout shifts, and the control matches the mobile button height floor to avoid clipping.
 
+The phone layout has no input to carry the caller's `aria-label`, so it names the group and both buttons add that name to their own ("Decrease value" + the setting). Without it a screen reader reads every stepper on a page the same.
+
 ### Why textareas measure their full minimum height
 
 The resize floor includes the rendered textarea minimum, caller overrides, footer row, gap and padding, and also clamps stored heights because a full-height inner column prevents CSS alone from enforcing that floor. Wrapper disabling depends specifically on the textarea, since a disabled footer action must not make the field unclickable or prevent that action from becoming enabled again.

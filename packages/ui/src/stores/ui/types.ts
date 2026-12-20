@@ -234,6 +234,7 @@ export interface UIStore {
   messageLimit: number;
   fontSize: number;
   chatFontSize: number;
+  chatLineHeight: number;
   globalDraftStarters: DraftStarterRef[] | null;
   draftStartersVisible: boolean;
   terminalFontSize: number;
@@ -527,6 +528,7 @@ export interface UIStore {
   setMessageLimit: (value: number) => void;
   setFontSize: (size: number) => void;
   setChatFontSize: (size: number) => void;
+  setChatLineHeight: (percent: number) => void;
   setGlobalDraftStarters: (refs: DraftStarterRef[]) => void;
   setDraftStartersVisible: (value: boolean) => void;
   setTerminalFontSize: (size: number) => void;

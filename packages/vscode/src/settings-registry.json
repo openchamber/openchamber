@@ -755,6 +755,10 @@
       "scope": "profile",
       "perSurface": true
     },
+    "chatLineHeight": {
+      "scope": "profile",
+      "perSurface": true
+    },
     "terminalFontSize": {
       "scope": "profile",
       "perSurface": true

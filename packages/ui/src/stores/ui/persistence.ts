@@ -384,6 +384,7 @@ const uiStorePersistOptions = {
     messageLimit: state.messageLimit,
     fontSize: state.fontSize,
     chatFontSize: state.chatFontSize,
+    chatLineHeight: state.chatLineHeight,
     globalDraftStarters: state.globalDraftStarters,
     terminalFontSize: state.terminalFontSize,
     terminalShell: state.terminalShell,

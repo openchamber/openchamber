@@ -6,6 +6,7 @@ import { LIVE_BROWSER_TABS_DEFAULT } from '@/lib/browser/liveTabs';
 import { sanitizeWorkStatusSectionOrder } from '@/components/chat/work-status/sections';
 import { DEFAULT_DOCUMENT_ATTACH_BEHAVIOR, DEFAULT_LARGE_TEXT_PASTE_BEHAVIOR, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_CONTEXT_EDITOR_TREE_WIDTH, DEFAULT_GIT_SIDEBAR_WIDTH, DEFAULT_WORKFLOWS_SIDEBAR_WIDTH } from './preferences';
 import { DEFAULT_SELECTION_QUICK_REPLIES } from '@/lib/selectionQuickReplies';
+import { DEFAULT_CHAT_LINE_HEIGHT } from '@/lib/typography';
 import type { UIStore } from './types';
 
 const LEFT_SIDEBAR_DEFAULT_WIDTH = 280;
@@ -125,6 +126,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'messageLimit'
   | 'fontSize'
   | 'chatFontSize'
+  | 'chatLineHeight'
   | 'globalDraftStarters'
   | 'terminalFontSize'
   | 'terminalShell'
@@ -375,6 +377,7 @@ export const createInitialUIState = (): Pick<UIStore,
   messageLimit: 200,
   fontSize: 100,
   chatFontSize: 100,
+  chatLineHeight: DEFAULT_CHAT_LINE_HEIGHT,
   globalDraftStarters: null,
   terminalFontSize: 14,
   terminalShell: 'auto',

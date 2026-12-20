@@ -1831,6 +1831,29 @@ diffs-container {
   line-height: round(1.625em, 1px);
 }
 
+/* Settings > Appearance > Chat line height. The chat column carries the
+   attribute only while the setting is not 100%, so the default keeps every rule
+   above as it is. Each text scales from its own default: 1.625em for replies
+   and Markdown, the fixed body line height for a plain prompt. Engines without
+   round() (VS Code 1.85 ships Chromium 118) use the unrounded value. */
+[data-chat-line-height] :is(.message-content-text.leading-relaxed, .message-content-text .leading-relaxed, .tool-prose-text, .markdown-content) {
+  line-height: calc(1.625em * var(--chat-line-height-scale));
+}
+
+[data-chat-line-height] [data-user-message-bubble] [data-user-text-part] {
+  line-height: calc(var(--markdown-body-line-height) * var(--chat-line-height-scale));
+}
+
+@supports (line-height: round(1px, 1px)) {
+  [data-chat-line-height] :is(.message-content-text.leading-relaxed, .message-content-text .leading-relaxed, .tool-prose-text, .markdown-content) {
+    line-height: round(calc(1.625em * var(--chat-line-height-scale)), 1px);
+  }
+
+  [data-chat-line-height] [data-user-message-bubble] [data-user-text-part] {
+    line-height: round(calc(var(--markdown-body-line-height) * var(--chat-line-height-scale)), 1px);
+  }
+}
+
 /* Prose sits one small step under the full text colour, so headings, which
    take it in full, read darker (lighter in dark themes) than the paragraphs
    they introduce. Muted grey stays for captions and paths. */
