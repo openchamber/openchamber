@@ -277,6 +277,7 @@ final class UbuntuRuntimeProvisioner {
             "[ -x /usr/local/bin/node ]",
             "[ -x /usr/local/bin/bun ]",
             "node -e 'import(\"@openchamber/web/server/index.js\").then(m => { if (typeof m.startWebUiServer !== \"function\") process.exit(1) })' || { echo OPENCHAMBER_SERVER_VERIFY_FAILED >&2; exit 95; }",
+            "node -e 'const pty = require(\"node-pty\"); const child = pty.spawn(\"/bin/sh\", [\"-lc\", \"printf OPENCHAMBER_PTY_OK\"], { name: \"xterm-256color\", cols: 80, rows: 24, cwd: \"/workspace\", env: process.env }); let output = \"\"; let done = false; const timer = setTimeout(() => { if (!done) { child.kill(); process.exit(1); } }, 10000); timer.unref(); child.onData((value) => { output += value; }); child.onExit(({ exitCode }) => { done = true; clearTimeout(timer); if (exitCode !== 0 || !output.includes(\"OPENCHAMBER_PTY_OK\")) process.exit(1); });' || { echo OPENCHAMBER_PTY_VERIFY_FAILED >&2; exit 96; }",
             "printf '%s' " + mobileServerScript + " > /opt/openchamber/mobile-server.mjs",
             "chown " + appUid + ":" + appGid + " /opt/openchamber/mobile-server.mjs",
             "chmod 0644 /opt/openchamber/mobile-server.mjs",
