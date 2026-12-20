@@ -344,6 +344,40 @@ describe('web notifications API', () => {
     expect(created).toHaveLength(0);
   });
 
+  it('passes a silent payload through to the service-worker notification', async () => {
+    installWindowMock();
+    installFocusedDocument();
+    const showNotification = vi.fn(async () => undefined);
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        serviceWorker: {
+          getRegistration: vi.fn(async () => ({
+            active: {},
+            showNotification,
+          })),
+        },
+      },
+    });
+    installNotificationMock(() => undefined);
+
+    const { createWebNotificationsAPI } = await import('./notifications');
+    const api = createWebNotificationsAPI();
+
+    await expect(api.notifyAgentCompletion({
+      title: 'Quiet',
+      body: 'Done',
+      tag: 'quiet-s1',
+      sessionId: 's1',
+      silent: true,
+    })).resolves.toBe(true);
+
+    expect(showNotification).toHaveBeenCalledWith('Quiet', expect.objectContaining({
+      silent: true,
+      data: { url: '/?session=s1', sessionId: 's1' },
+    }));
+  });
+
   it('opens the reply a notification is about, not just its session', async () => {
     installWindowMock();
     installFocusedDocument();

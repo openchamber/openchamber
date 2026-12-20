@@ -1156,6 +1156,7 @@ const maybeShowNativeNotification = (rawInput) => {
     ? payload.sessionId.trim()
     : null;
   const runtimeKey = readTrimmedString(payload.runtimeKey) || null;
+  const silent = payload.silent === true;
 
   const notificationId = globalThis.crypto.randomUUID();
   let notification = null;
@@ -1181,7 +1182,7 @@ const maybeShowNativeNotification = (rawInput) => {
     const tag = readTrimmedString(payload.tag) || null;
     const url = notificationTargetDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey))
       ?? notificationClicks.link(notificationId, onClick, { sessionId: sessionId ?? '', hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) });
-    helperNotifications.show({ title, body, sessionId, tag, id: notificationId, url, sound: 'Glass' });
+    helperNotifications.show({ title, body, sessionId, tag, id: notificationId, url, sound: silent ? null : 'Glass', silent });
     return;
   }
 
@@ -1189,8 +1190,8 @@ const maybeShowNativeNotification = (rawInput) => {
     id: notificationId,
     title,
     body,
-    silent: false,
-    ...(process.platform === 'darwin' ? { sound: 'Glass' } : {}),
+    silent,
+    ...(process.platform === 'darwin' && !silent ? { sound: 'Glass' } : {}),
   });
   if (process.platform === 'darwin' && sessionId) {
     const ids = deliveredNotificationIdsBySession.get(sessionId) ?? [];

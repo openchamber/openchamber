@@ -311,6 +311,10 @@ const uiStorePersistOptions = {
 
     state.contextSurfaceZones = zonePlacementSchema.parse(state.contextSurfaceZones);
 
+    if (typeof state.notificationInboxEnabled !== 'boolean') {
+      state.notificationInboxEnabled = true;
+    }
+
     return state;
   },
   partialize: (state) => ({
@@ -424,6 +428,8 @@ const uiStorePersistOptions = {
     lastGitPanelScope: state.lastGitPanelScope,
     toolJsonViewMode: state.toolJsonViewMode,
     nativeNotificationsEnabled: state.nativeNotificationsEnabled,
+    notificationSoundEnabled: state.notificationSoundEnabled,
+    notificationInboxEnabled: state.notificationInboxEnabled,
     notificationMode: state.notificationMode,
     showTerminalQuickKeysOnDesktop: state.showTerminalQuickKeysOnDesktop,
     sessionTabsEnabled: state.sessionTabsEnabled,
@@ -441,6 +447,7 @@ const uiStorePersistOptions = {
     notifyOnError: state.notifyOnError,
     notifyOnSubagentErrors: state.notifyOnSubagentErrors,
     notifyOnQuestion: state.notifyOnQuestion,
+    notificationInboxFilter: state.notificationInboxFilter,
     notificationTemplates: state.notificationTemplates,
     summarizeLastMessage: state.summarizeLastMessage,
     summaryThreshold: state.summaryThreshold,

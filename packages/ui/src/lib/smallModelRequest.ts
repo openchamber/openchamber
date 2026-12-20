@@ -1,4 +1,4 @@
-import { toast } from 'sonner';
+import { toast } from '@/components/ui/toast';
 import { z } from 'zod';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
 import { openCodeTrustRefusalDirectory } from '@/lib/opencodeTrust';

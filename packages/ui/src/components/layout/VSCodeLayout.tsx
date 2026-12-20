@@ -21,7 +21,6 @@ import { describeSessionActionError } from '@/components/session/sidebar/session
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useChatViewReveal } from '@/hooks/useChatViewReveal';
 import { getVSCodeBootstrapConfig, sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import { cn } from '@/lib/utils';
@@ -33,6 +32,8 @@ import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive
 import { useUpdatePolling } from '@/hooks/useUpdatePolling';
 import { useI18n } from '@/lib/i18n';
 import { toast } from '@/components/ui';
+import { NotificationCenter } from '@/components/notifications/NotificationCenter';
+import { VSCodeArchiveToggle } from './VSCodeArchiveToggle';
 import { Icon } from "@/components/icon/Icon";
 import type { Session } from '@/lib/opencode/model';
 import type { SessionContextUsage } from '@/stores/types/sessionTypes';
@@ -548,8 +549,6 @@ interface VSCodeHeaderProps {
 
 const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, onArchiveAll, showArchiveToggle = Boolean(onArchiveAll), onNewSession, onSettings, showWorkStatus, sessionsSidebarOpen = false, onToggleSessionsSidebar, showContextUsage, enableSessionSwitcher, hidden = false, borderless }) => {
   const { t } = useI18n();
-  const showArchivedSessions = useSessionDisplayStore((state) => state.showArchivedSessions);
-  const toggleArchivedSessions = useSessionDisplayStore((state) => state.toggleArchivedSessions);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
   const { totalCost: sessionTotalCost } = useSubagentCostRollup(currentSessionId ?? null);
@@ -739,21 +738,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
         <SessionsTabTitle title={title} />
       )}
       {isRenaming ? null : <div className="min-w-0 flex-1" />}
-      {showArchiveToggle && (
-        <button
-          type="button"
-          onClick={toggleArchivedSessions}
-          className={cn(
-            'inline-flex h-8 w-8 items-center justify-center p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            showArchivedSessions ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
-          )}
-          aria-label={t('sessions.sidebar.header.displayMode.showArchived')}
-          aria-pressed={showArchivedSessions}
-          title={t('sessions.sidebar.header.displayMode.showArchived')}
-        >
-          <Icon name="archive-stack" className="h-5 w-5" />
-        </button>
-      )}
+      {showArchiveToggle && <VSCodeArchiveToggle />}
       {onArchiveAll && <ArchiveAllDropdown onArchiveAll={onArchiveAll} />}
       {onNewSession && (
         <button
@@ -782,6 +767,15 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
           <Icon name="panel-card" className="h-4 w-4" />
         </button>
       )}
+      <NotificationCenter
+        variant="dropdown"
+        triggerClassName="inline-flex h-9 w-9 items-center justify-center p-2 text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        iconClassName="h-5 w-5"
+        onOpenSettings={() => {
+          useUIStore.getState().setSettingsPage('notifications');
+          window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'settings' } }));
+        }}
+      />
       {onSettings && (
         <button
           onClick={onSettings}

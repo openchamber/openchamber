@@ -250,7 +250,9 @@ test('a sign-in whose lookup keeps failing points at Settings instead of doing n
 
     expect(spies.list.mock.calls.length).toBe(9);
     expect(spies.oauthConnect.mock.calls.length).toBe(0);
-    expect(spies.toastMessage.mock.calls).toEqual([['Sign in to this MCP server from Settings → MCP.']]);
+    expect(spies.toastMessage.mock.calls).toHaveLength(1);
+    expect(spies.toastMessage.mock.calls[0]?.[0]).toBe('Sign in to this MCP server from Settings → MCP.');
+    expect(typeof (spies.toastMessage.mock.calls[0]?.[1] as { action?: { label?: unknown } } | undefined)?.action?.label).toBe('string');
   } finally {
     jest.useRealTimers();
     consoleError.mockRestore();

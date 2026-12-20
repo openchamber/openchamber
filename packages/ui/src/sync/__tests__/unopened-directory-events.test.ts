@@ -5,7 +5,7 @@ import { ChildStoreManager } from "../child-store"
 import { createEventRoutingIndex, handleEvent } from "../sync-context"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { replaceGlobalSessionStatusById, useGlobalSessionStatusStore } from "../global-session-status"
-import { useNotificationStore } from "../notification-store"
+import { emptyNotificationIndex, useNotificationStore } from "../notification-store"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 
 // Only the directory being worked in is bootstrapped, so every other project
@@ -23,7 +23,7 @@ const session = (id: string, directory: string, parentID?: string): Session => {
 }
 
 const resetNotifications = () => {
-  useNotificationStore.setState({ list: [] })
+  useNotificationStore.setState({ list: [], listsByRuntime: {}, index: emptyNotificationIndex(), errors: [] })
 }
 
 describe("events for directories without a store", () => {
@@ -58,19 +58,28 @@ describe("events for directories without a store", () => {
     handleEvent("/far", idle, childStores, routingIndex, getRuntimeKey())
     handleEvent("/far", error, childStores, routingIndex, getRuntimeKey())
 
-    const recorded = useNotificationStore.getState().list.map(({ session, directory, error }) => ({ session, directory, message: error?.message }))
-    expect(recorded).toEqual([{ session: "ses_far", directory: "/far", message: "boom" }])
+    const recorded = useNotificationStore.getState().list.map(({ session, directory, error, severity }) => ({ session, directory, message: error?.message, severity }))
+    expect(recorded).toEqual([
+      { session: "ses_far", directory: "/far", message: undefined, severity: "info" },
+      { session: "ses_far", directory: "/far", message: "boom", severity: "error" },
+    ])
+    expect(useNotificationStore.getState().errors.map(({ session, error }) => ({ session, message: error?.message })))
+      .toEqual([{ session: "ses_far", message: "boom" }])
     expect(childStores.getChild("/far")).toBeUndefined()
   })
 
-  test("a subtask failing in an unopened directory is not a notification", () => {
+  test("a subtask failing in an unopened directory keeps only a subtask history row", () => {
     const routingIndex = createEventRoutingIndex()
     handleEvent("/far", {
       type: "session.error",
       properties: { sessionID: "ses_far_child", error: { type: "UnknownError", message: "boom" } },
     }, childStores, routingIndex, getRuntimeKey())
 
-    expect(useNotificationStore.getState().list).toEqual([])
+    const state = useNotificationStore.getState()
+    expect(state.list.map(({ session, source }) => ({ session, source })))
+      .toEqual([{ session: "ses_far_child", source: "subtask" }])
+    expect(state.errors).toEqual([])
+    expect(state.index.session.unseenCount.ses_far_child).toBeUndefined()
   })
 
   test("a directory-less status event for a cached session is not filed into the only open store", () => {

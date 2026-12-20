@@ -8,12 +8,14 @@ import { pushDeliveryLocalOnlyHintKey, usePushDeliveryLocalOnly } from '@/hooks/
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { maybePlayNotificationSound, resolveOsNotificationSilent } from '@/lib/notificationSound';
 import { getClientPlatform } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
 import { JevAccessNote } from '@/components/sections/classification/JevAccessNote';
 import { useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
 import { useMachinesAllowed } from '@/components/session/sidebar/list/useMachineProjects';
 import { useExtensionNotificationSettings } from './useExtensionNotificationSettings';
+import { NotificationInboxSettings } from './NotificationInboxSettings';
 import {
   SettingsSection,
   SettingsTwoColumn,
@@ -344,10 +346,12 @@ export const NotificationSettings: React.FC = () => {
     }
 
     try {
+      maybePlayNotificationSound('test');
       const success = await apis.notifications.notifyAgentCompletion({
         title: t('settings.notifications.page.testNotification.title'),
         body: t('settings.notifications.page.testNotification.body'),
         tag: 'openchamber-test',
+        silent: resolveOsNotificationSilent({ silent: useUIStore.getState().notificationSoundEnabled === true }),
       });
 
       if (success) {
@@ -491,6 +495,7 @@ export const NotificationSettings: React.FC = () => {
         <SettingsSection
           settingsItem="notifications.delivery"
           title={t('settings.notifications.page.delivery.title')}
+          info={t('settings.notifications.page.delivery.info')}
         >
           <div className={SETTINGS_OPTION_STACK_CLASS}>
             <SettingsCheckboxRow
@@ -645,6 +650,8 @@ export const NotificationSettings: React.FC = () => {
             </div>
           </SettingsSection>
         )}
+
+        <NotificationInboxSettings />
 
         {notifyGuests.length > 0 && (
           <SettingsSection

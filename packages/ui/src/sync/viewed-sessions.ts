@@ -1,7 +1,7 @@
 import { isSurfaceAttended } from "@/lib/surfaceAttention"
 import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { markSessionViewed } from "./notification-store"
+import { markSessionViewed } from "./notification-reads"
 import { isSessionUnread } from "./session-unread"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
 

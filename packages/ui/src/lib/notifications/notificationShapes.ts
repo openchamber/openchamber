@@ -15,6 +15,7 @@ export interface NotificationPayload {
   runtimeKey?: string;
   requireHidden?: boolean;
   showWhenFocused?: boolean;
+  silent?: boolean;
 }
 
 export type OpenchamberNotification = {
@@ -30,6 +31,7 @@ export type OpenchamberNotification = {
   tag?: string
   requireHidden?: boolean
   showWhenFocused?: boolean
+  silent?: boolean
   toastOnly?: boolean
   desktopNotificationDelivered?: boolean
   desktopStdoutActive?: boolean
@@ -51,6 +53,7 @@ export const openchamberNotificationSchema = z.object({
       tag: z.string(),
       requireHidden: z.boolean(),
       showWhenFocused: z.boolean(),
+      silent: z.boolean(),
       toastOnly: z.boolean(),
       desktopNotificationDelivered: z.boolean(),
       desktopStdoutActive: z.boolean(),
@@ -71,5 +74,6 @@ export const notificationPropertiesSchema = z.object({
   guestId: z.string().optional(),
   requireHidden: z.boolean().optional(),
   showWhenFocused: z.boolean().optional(),
+  silent: z.boolean().optional(),
   toastOnly: z.boolean().optional(),
 });

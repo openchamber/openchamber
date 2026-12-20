@@ -14,6 +14,7 @@ import type { WorkStatusPanelSectionId } from '@/components/chat/work-status/sec
 import type { CommentLocationRequest } from '@/lib/commentLocation';
 import type { UpstreamKey } from '@/lib/locations/location';
 import type { SelectionQuickReply } from '@/lib/selectionQuickReplies';
+import type { NotificationInboxFilter } from '@/lib/notificationInboxFilter';
 import type { StateCreator } from 'zustand';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
@@ -284,6 +285,8 @@ export interface UIStore {
   isPromptNavigatorPanelOpen: boolean;
   isImagePreviewOpen: boolean;
   nativeNotificationsEnabled: boolean;
+  notificationSoundEnabled: boolean;
+  notificationInboxEnabled: boolean;
   notificationMode: 'always' | 'hidden-only';
   suppressMobilePushWhileDesktopActive: boolean;
   notifyOnSubtasks: boolean;
@@ -299,6 +302,7 @@ export interface UIStore {
   notifyOnError: boolean;
   notifyOnSubagentErrors: boolean;
   notifyOnQuestion: boolean;
+  notificationInboxFilter: NotificationInboxFilter;
 
   notificationTemplates: {
     completion: { title: string; message: string };
@@ -592,6 +596,8 @@ export interface UIStore {
   togglePromptNavigatorPanel: () => void;
   setImagePreviewOpen: (open: boolean) => void;
   setNativeNotificationsEnabled: (value: boolean) => void;
+  setNotificationSoundEnabled: (value: boolean) => void;
+  setNotificationInboxEnabled: (value: boolean) => void;
   setNotificationMode: (mode: 'always' | 'hidden-only') => void;
   setShowTerminalQuickKeysOnDesktop: (value: boolean) => void;
   setSessionTabsEnabled: (value: boolean) => void;
@@ -609,6 +615,7 @@ export interface UIStore {
   setNotifyOnError: (value: boolean) => void;
   setNotifyOnSubagentErrors: (value: boolean) => void;
   setNotifyOnQuestion: (value: boolean) => void;
+  setNotificationInboxFilter: (value: Partial<NotificationInboxFilter>) => void;
   setNotificationTemplates: (
     templates: UIStore['notificationTemplates'] | ((current: UIStore['notificationTemplates']) => UIStore['notificationTemplates']),
   ) => void;

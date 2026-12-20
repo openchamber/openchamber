@@ -69,7 +69,7 @@ storage.set('openchamber.mobile.connections.v1', JSON.stringify([
 const { initializeRuntimeEndpoint } = await import('@/lib/runtime-switch');
 initializeRuntimeEndpoint({ apiBaseUrl: 'https://a.example', runtimeKey: 'server:srv_a' });
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
-const { markSessionViewed } = await import('@/sync/notification-store');
+const { markSessionViewed } = await import('@/sync/notification-reads');
 
 afterAll(() => {
   globalThis.fetch = originalFetch;

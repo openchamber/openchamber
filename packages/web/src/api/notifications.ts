@@ -71,6 +71,7 @@ const withNotificationTarget = (
   const options: NotificationOptionsWithTarget = {
     body: payload?.body,
     tag: payload?.tag,
+    silent: payload?.silent === true,
   };
   if (payload?.tag) {
     options.renotify = true;
@@ -298,6 +299,7 @@ const notifyWithDesktop = async (payload?: NotificationPayload): Promise<boolean
         runtimeKey: payload?.runtimeKey,
         requireHidden: payload?.requireHidden,
         showWhenFocused: payload?.showWhenFocused,
+        silent: payload?.silent === true,
       },
     });
     return true;

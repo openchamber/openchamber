@@ -293,6 +293,7 @@ The VS Code queue gate and its live inputs are documented in
 | `input-store.ts` | Draft input state, attached files, synthetic parts, pending guest attach, destination-scoped fork replay handoff, the address the composer publishes (inline drafts and attachments), and what a native share or the Dictate quick action left for one new-session draft | Attachments and fork replay target runtime + directory + session; the published address is the composer's own session or `/btw` fork; share content and a dictation request are bound to the draft id they were requested for and are taken only by the composer rendering that draft; other pending input is app UI state |
 | `selection-store.ts` | Model/agent/variant selections of sessions and unsent drafts | App UI state, drafts by runtime + `workDraftId` |
 | `voice-store.ts` | Voice state | App UI state |
+| `notification-store.ts` | Durable in-app notification history, unread/read, runtime-partitioned persist, the session-attention index used by sidebar/tray badges, and the in-memory session error list behind `useLatestSessionError` | Visible list for the active runtime; persisted lists keyed by `runtimeKey`; recorded errors stay in memory with their response body |
 
 Pending text keeps column insertions and session-keyed restores in separate
 mailboxes, so a quote or plugin insertion cannot overwrite a waiting revert.
@@ -2738,6 +2739,14 @@ equal, so the form dock and the transcript beside a streaming reply do not
 re-render on each `part` change. `useSessionStartTimes` compares the new list
 with the last one position by position before building a map, since a streamed
 step keeps every id where it was.
+
+## Notification history
+
+`notification-store.ts` owns the in-app history. Session idle/error (top-level and child/subtask), permission and question/form toasts, and every call through `packages/ui/src/components/ui/toast.ts` append a sanitized record: plain title and body, truncated, with credentials and raw error objects dropped. Session error rows also keep the OpenCode error name and message. The in-memory `errors` list keeps the newest error per session with its response body for `useLatestSessionError`, which the chat shows under the last message; it is never persisted. Session rows store the session title and project label in the body, never a raw session id. The list rewrites an id-shaped stored title to the live session name, or untitled if the session still has no name. Subtask rows use `source === 'subtask'` and do not feed the sidebar/dock session-attention index. Records persist locally as `openchamber-notifications.v1` via deferred safe JSON storage, partitioned by `runtimeKey`. Switching runtime shows that runtime's list and leaves other namespaces on disk.
+
+A new row starts unread. Toast timeout leaves it unread. OK, Copy, a stored action, or swipe-dismiss marks that row read and keeps it. Clear all empties the current runtime's stored list, including kinds the inbox filter is hiding, and dismisses matching live toasts. Other runtime buckets stay. Mark-all-read also dismisses matching live toasts. Viewing a session marks its `source === 'session'` rows read through the same `markSessionViewed` that clears sidebar unread state and delivered banners. The header bell shows a dot when any unread row passes `notificationInboxFilter`. The accessible label still carries the unread count. `notificationInboxEnabled` defaults on. Turning it off hides the bell, the list, and the badge. Stored rows stay. Unchecking a kind hides it from the center and badge immediately; the stored rows stay. Subtasks start hidden in the inbox; the OS Events toggle for subtasks is separate. The in-app sound switch lives under In-app history and only controls the chime. It plays for those same events even when the window is in the background. It stays quiet when a system banner would also sound, and when the user is already watching that session in a focused window. System banners keep their own OS sound.
+
+Malformed persist JSON is missing at the storage layer, not an empty success. Individual malformed rows are dropped. An empty list is valid empty success. Retention is a 500-row cap and a 30-day TTL, with unread duplicates collapsed by `dedupeKey` inside a 60-second window. Record ids stay unique in a runtime bucket: a reused caller toast id after that window, or a colliding persisted id, gets a fresh id so mark-read and React keys touch one row.
 
 ## Store splitting pattern
 

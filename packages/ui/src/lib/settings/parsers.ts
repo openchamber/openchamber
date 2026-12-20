@@ -5,6 +5,7 @@ import { isCustomProviderIcon, type CustomProviderIcon } from '@/lib/customProvi
 import { customProviderLogoSchema, type CustomProviderLogo } from '@/lib/customProviderLogos';
 import { createProjectIdFromPath } from '@/lib/projectId';
 import { normalizePath } from '@/lib/pathNormalization';
+import type { NotificationInboxFilter } from '@/lib/notificationInboxFilter';
 
 export type SettingsParser<T> = (value: unknown, raw: SettingsRawDocument) => T | undefined;
 
@@ -230,6 +231,35 @@ export const parseNotificationTemplates = fromSchema(
       waitingOnYou: waitingOnYou ?? DEFAULT_NOTIFICATION_TEMPLATES.waitingOnYou,
     };
   }).pipe(z.custom<NotificationTemplates>((value) => value !== undefined)),
+);
+
+export const parseNotificationInboxFilterSetting = fromSchema(
+  looseObject.transform((record) => {
+    const readBoolean = (key: keyof NotificationInboxFilter): boolean | undefined => {
+      const parsed = z.boolean().safeParse(record[key]);
+      return parsed.success ? parsed.data : undefined;
+    };
+    const sessionFinished = readBoolean('sessionFinished');
+    const sessionError = readBoolean('sessionError');
+    const sessionSubtask = readBoolean('sessionSubtask');
+    const permissionQuestion = readBoolean('permissionQuestion');
+    const appErrorWarning = readBoolean('appErrorWarning');
+    const info = readBoolean('info');
+    const success = readBoolean('success');
+    if (
+      sessionFinished === undefined && sessionError === undefined && sessionSubtask === undefined
+      && permissionQuestion === undefined && appErrorWarning === undefined && info === undefined && success === undefined
+    ) return undefined;
+    return {
+      sessionFinished: sessionFinished ?? true,
+      sessionError: sessionError ?? true,
+      sessionSubtask: sessionSubtask ?? false,
+      permissionQuestion: permissionQuestion ?? true,
+      appErrorWarning: appErrorWarning ?? true,
+      info: info ?? false,
+      success: success ?? false,
+    };
+  }).pipe(z.custom<NotificationInboxFilter>((value) => value !== undefined)),
 );
 
 const stringMap = looseObject.transform((record) => Object.fromEntries(

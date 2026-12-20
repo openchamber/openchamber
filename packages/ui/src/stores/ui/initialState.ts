@@ -1,5 +1,6 @@
 import { DEFAULT_SESSION_GOAL_AUDIT_TIMEOUT_SECONDS, DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS } from '@/lib/sessionGoalTurnLimit';
 import { EMPTY_NOTIFICATION_TEMPLATES } from '../utils/notificationTemplates';
+import { DEFAULT_NOTIFICATION_INBOX_FILTER } from '@/lib/notificationInboxFilter';
 import { DEFAULT_MONO_FONT, DEFAULT_UI_FONT, DEFAULT_UI_FONT_WEIGHT } from '@/lib/fontOptions';
 import { getStoredMobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import { LIVE_BROWSER_TABS_DEFAULT } from '@/lib/browser/liveTabs';
@@ -173,6 +174,8 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'isPromptNavigatorPanelOpen'
   | 'isImagePreviewOpen'
   | 'nativeNotificationsEnabled'
+  | 'notificationSoundEnabled'
+  | 'notificationInboxEnabled'
   | 'notificationMode'
   | 'suppressMobilePushWhileDesktopActive'
   | 'notifyOnSubtasks'
@@ -187,6 +190,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'notifyOnError'
   | 'notifyOnSubagentErrors'
   | 'notifyOnQuestion'
+  | 'notificationInboxFilter'
   | 'notificationTemplates'
   | 'summarizeLastMessage'
   | 'summaryThreshold'
@@ -427,6 +431,8 @@ export const createInitialUIState = (): Pick<UIStore,
   isPromptNavigatorPanelOpen: false,
   isImagePreviewOpen: false,
   nativeNotificationsEnabled: false,
+  notificationSoundEnabled: true,
+  notificationInboxEnabled: true,
   notificationMode: 'hidden-only',
   suppressMobilePushWhileDesktopActive: false,
   notifyOnSubtasks: true,
@@ -441,6 +447,7 @@ export const createInitialUIState = (): Pick<UIStore,
   notifyOnError: true,
   notifyOnSubagentErrors: false,
   notifyOnQuestion: true,
+  notificationInboxFilter: { ...DEFAULT_NOTIFICATION_INBOX_FILTER },
   notificationTemplates: {
     completion: { ...EMPTY_NOTIFICATION_TEMPLATES.completion },
     error: { ...EMPTY_NOTIFICATION_TEMPLATES.error },

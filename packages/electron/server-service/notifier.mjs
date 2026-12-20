@@ -29,6 +29,7 @@ export const notifierLine = (payload) => `${JSON.stringify({
   id: payload.id ?? null,
   thread: payload.sessionId ?? payload.tag ?? null,
   sound: payload.sound ?? null,
+  silent: payload.silent === true,
 })}\n`;
 
 const HELPER_TURN_LIMIT_MS = 10_000;

@@ -5,13 +5,19 @@ import { ChildStoreManager } from "./child-store"
 import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { toast } from "@/components/ui"
-import { appendErrorNotification } from "./notification-store"
+import { appendErrorNotification, appendNotification } from "./notification-store"
+import { formatMessage, useI18nStore } from "@/lib/i18n"
+import { maybePlayNotificationSound } from "@/lib/notificationSound"
+import { getAllSyncSessionMap } from "./sync-refs"
+import { resolveNotificationProjectLabel, usableSessionNotificationTitle } from "./notification-session-context"
+import { useProjectsStore } from "@/stores/useProjectsStore"
+import { useUIStore } from "@/stores/useUIStore"
 import { recordSessionError, responseBodyOf, summarizeOpenCodeError } from "./session-error-log"
 import { extensionToastAction } from "@/lib/guests/extension-toast-action"
 import { openSessionFromToast } from "./session-navigation"
 import { revealPanelQuestion } from "@/lib/workflows/panel"
 import { revealRequest, revealWaitingPage } from "./request-reveal"
-import { getPermissionToastKey, showPermissionNeededToast } from "./permission-toast"
+import { getPermissionToastKey, permissionToastCopy, showPermissionNeededToast } from "./permission-toast"
 import { type DirectoryEventBatch, getDirectoryEventState } from "./directory-event-batch"
 import { isViewedInCurrentSession } from "./viewed-sessions"
 import { resolveCachedSessionDirectory } from "./event-routing-index"
@@ -37,7 +43,7 @@ export const getFormToastKey = (sessionID?: string, requestID?: string) => {
   return `${sessionID}:${requestID}`
 }
 
-export const FORM_TOAST_DESCRIPTION = "Agent is waiting for your input"
+const FORM_TOAST_DESCRIPTION = "Agent is waiting for your input"
 
 export const openRequestFromToast = (sessionID: string, directory: string, requestID: string) => {
   openSessionFromToast(sessionID, directory)
@@ -47,7 +53,10 @@ export const openRequestFromToast = (sessionID: string, directory: string, reque
 export const formToastAction = (sessionID: string, directory: string, formID: string) => (
   sessionID === LOCATION_SCOPED_FORM_SESSION_ID
     ? undefined
-    : { label: "Open session", onClick: () => openRequestFromToast(sessionID, directory, formID) }
+    : {
+        label: formatMessage(useI18nStore.getState().dictionary, "layout.notifications.openSession"),
+        onClick: () => openRequestFromToast(sessionID, directory, formID),
+      }
 )
 
 export const trimmedOrUndefined = (value: string | undefined): string | undefined => {
@@ -83,14 +92,18 @@ const isSubtaskSession = (
 }
 
 export const notifyPermissionAsked = (permission: PermissionRequest, directory: string): void => {
-  showPermissionNeededToast({
+  const isViewed = isViewedInCurrentSession(directory, permission.sessionID)
+  if (showPermissionNeededToast({
     permission,
     directory,
-    isViewed: isViewedInCurrentSession(directory, permission.sessionID),
+    isViewed,
     pendingIds: pendingPermissionToastIds,
+    ...permissionToastCopy(),
     show: (title, options) => toast.info(title, options),
     openSession: openRequestFromToast,
-  })
+  })) {
+    maybePlayNotificationSound("permission", { viewingSession: isViewed })
+  }
 }
 
 export const notifyFormCreated = (form: FormRequest, directory: string): void => {
@@ -100,9 +113,15 @@ export const notifyFormCreated = (form: FormRequest, directory: string): void =>
   pendingFormToastIds.add(toastKey)
   toast.info(form.title, {
     id: `form-${toastKey}`,
-    description: FORM_TOAST_DESCRIPTION,
+    description: formatMessage(useI18nStore.getState().dictionary, "layout.notifications.questionFallback"),
+    source: "question",
+    session: sessionID,
+    directory,
+    actionRecord: { type: "open-session", sessionId: sessionID, directory },
+    dedupeKey: `form:${toastKey}`,
     action: formToastAction(sessionID, directory, form.id),
   })
+  maybePlayNotificationSound("question", { viewingSession: false })
 }
 
 export const notifyWaitingPage = (event: Extract<SyncEvent, { type: "openchamber.page-waiting" }>): void => {
@@ -112,8 +131,13 @@ export const notifyWaitingPage = (event: Extract<SyncEvent, { type: "openchamber
   toast.info(page.title, {
     id: `page-${sessionID}:${page.id}`,
     description: FORM_TOAST_DESCRIPTION,
+    source: "question",
+    session: sessionID,
+    directory,
+    actionRecord: { type: "open-session", sessionId: sessionID, directory },
+    dedupeKey: `page:${sessionID}:${page.id}`,
     action: {
-      label: "Open session",
+      label: formatMessage(useI18nStore.getState().dictionary, "layout.notifications.openSession"),
       onClick: () => {
         revealWaitingPage(sessionID)
         openSessionFromToast(sessionID, directory)
@@ -121,6 +145,7 @@ export const notifyWaitingPage = (event: Extract<SyncEvent, { type: "openchamber
       },
     },
   })
+  maybePlayNotificationSound("question", { viewingSession: false })
 }
 
 export const notifyBlockingRequestWithoutStore = (payload: SyncEvent, directory: string): void => {
@@ -147,11 +172,44 @@ export const recordTurnOutcomeNotification = (
   if (errorSummary) {
     recordSessionError({ sessionId: sessionID, directory, ...errorSummary })
   }
-  if (!errorSummary || isSubtaskSession(sessionID, directory, childStores, batch)) return
-  appendErrorNotification({
+  const isSubtask = isSubtaskSession(sessionID, directory, childStores, batch)
+  const viewingSession = isViewedInCurrentSession(directory, sessionID)
+  const store = childStores.getChild(directory)
+  const storedSession = store ? getDirectoryEventState(store, batch).session.find((s) => s.id === sessionID) : undefined
+  const sessionTitle = usableSessionNotificationTitle(storedSession?.title, sessionID)
+    ?? usableSessionNotificationTitle(getAllSyncSessionMap().get(sessionID)?.title, sessionID)
+  appendNotification({
     directory,
     session: sessionID,
+    sessionTitle,
+    projectLabel: resolveNotificationProjectLabel(
+      directory,
+      useProjectsStore.getState().projects,
+    ),
+    subtask: isSubtask,
     time: Date.now(),
-    error: { ...errorSummary, responseBody },
+    viewed: viewingSession,
+    ...(errorSummary
+      ? { type: "error" as const, error: errorSummary }
+      : { type: "turn-complete" as const }),
   })
+  if (errorSummary && !isSubtask) {
+    appendErrorNotification({
+      directory,
+      session: sessionID,
+      time: Date.now(),
+      error: { ...errorSummary, responseBody },
+    })
+  }
+  if (payload.type === "session.error" && isSubtask && !useUIStore.getState().notifyOnSubagentErrors) {
+    return
+  }
+  maybePlayNotificationSound(
+    payload.type === "session.error"
+      ? "error"
+      : isSubtask
+        ? "subtask"
+        : "completion",
+    { viewingSession },
+  )
 }

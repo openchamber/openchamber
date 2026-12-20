@@ -41,7 +41,7 @@ describe('requestSmallModel', () => {
 
     expect(toastCalls).toHaveLength(1);
     expect(toastCalls[0].title).toBe(TRUST_MESSAGE);
-    expect(toastCalls[0].options.action).toBeUndefined();
+    expect(toastCalls[0].options.action?.label).toBe('Copy');
     expect(toastCalls[0].options.id).not.toBe('small-model-unavailable');
     // The caller can still read the refusal itself.
     expect(await response.json()).toEqual({ error: TRUST_MESSAGE, code: 'opencode_trust_required', directory: '/repo' });
@@ -54,7 +54,7 @@ describe('requestSmallModel', () => {
 
     expect(toastCalls).toHaveLength(1);
     expect(toastCalls[0].title).toContain('/repo');
-    expect(toastCalls[0].options.action).toBeUndefined();
+    expect(toastCalls[0].options.action?.label).toBe('Copy');
   });
 
   test('an unrelated 403 keeps the Small Model advice', async () => {

@@ -27,6 +27,7 @@ import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings, type Sessi
 import { mergePersistedProjects, withProjectMembership, type SettingsMergeOptions } from './settings-projects.js';
 import { removeMigratedAttachmentSettings, sanitizeAttachmentSaveMode, type AttachmentSettings } from './attachment-save-mode.js';
 import { sanitizeTypographySettings } from './settings-typography.js';
+import { isNotificationInboxFilterRecord, normalizeNotificationInboxFilter, type NotificationInboxFilter } from './notification-defaults.js';
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
@@ -120,7 +121,7 @@ type BooleanSettingsKey =
   | 'snippetPickerEnabled' | 'keepModelOnAgentSwitch' | 'showOpenCodeRestartConfirm' | 'sessionTabsEnabled' | 'sessionTabsPerWorkspace'
   | 'terminalCloseOnExit' | 'terminalOpenOnProjectAction' | 'sessionRecapEnabled' | 'sessionSuggestionEnabled'
   | 'sessionWorkEnabled' | 'sessionWorkIncludesPinned' | 'sessionDoneHintEnabled' | 'sessionReviewOfferEnabled' | 'sessionGoalEnabled' | 'sessionGoalDefaultBudgetEnabled' | 'sessionCostAlertsEnabled'
-  | 'collapsibleThinkingBlocks' | 'showTextJustificationActivity' | 'showDeletionDialog' | 'nativeNotificationsEnabled'
+  | 'collapsibleThinkingBlocks' | 'showTextJustificationActivity' | 'showDeletionDialog' | 'nativeNotificationsEnabled' | 'notificationSoundEnabled' | 'notificationInboxEnabled'
   | 'suppressMobilePushWhileDesktopActive'
   | 'notifyOnSubtasks' | 'notifyOnCompletion' | 'notifyOnWorkDone' | 'notifyOnWaitingOnYou' | 'notifyOnPullRequests' | 'notifyOnError' | 'notifyOnSubagentErrors' | 'notifyOnQuestion'
   | 'summarizeLastMessage' | 'autoDeleteEnabled' | 'sessionRetentionOnlyArchived' | 'sessionRetentionIncludeInWork'
@@ -200,6 +201,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     fileTreeSide?: 'left' | 'right';
     notificationMode?: 'always' | 'hidden-only';
     notificationTemplates?: object;
+    notificationInboxFilter?: NotificationInboxFilter;
     sessionRetentionAction?: 'archive' | 'delete';
     tunnelBootstrapTtlMs?: number | null;
     managedLocalTunnelConfigPath?: string | null | undefined;
@@ -743,6 +745,12 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.nativeNotificationsEnabled)) {
       result.nativeNotificationsEnabled = candidate.nativeNotificationsEnabled;
     }
+    if (isBoolean(candidate.notificationSoundEnabled)) {
+      result.notificationSoundEnabled = candidate.notificationSoundEnabled;
+    }
+    if (isBoolean(candidate.notificationInboxEnabled)) {
+      result.notificationInboxEnabled = candidate.notificationInboxEnabled;
+    }
     if (isString(candidate.notificationMode)) {
       const mode = candidate.notificationMode.trim();
       if (mode === 'always' || mode === 'hidden-only') {
@@ -764,6 +772,12 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     }
     if (hasSettingsFields(candidate.notificationTemplates)) {
       result.notificationTemplates = candidate.notificationTemplates;
+    }
+    const inboxFilter = isNotificationInboxFilterRecord(candidate.notificationInboxFilter)
+      ? normalizeNotificationInboxFilter(candidate.notificationInboxFilter)
+      : null;
+    if (inboxFilter) {
+      result.notificationInboxFilter = inboxFilter;
     }
     if (isBoolean(candidate.summarizeLastMessage)) {
       result.summarizeLastMessage = candidate.summarizeLastMessage;

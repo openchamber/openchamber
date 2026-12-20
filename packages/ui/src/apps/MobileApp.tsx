@@ -36,6 +36,7 @@ import { useRouter } from '@/hooks/useRouter';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useUpdatePolling } from '@/hooks/useUpdatePolling';
 import { useWindowTitle } from '@/hooks/useWindowTitle';
+import { useOpenSessionEvent } from '@/hooks/useOpenSessionEvent';
 import { useEnterprisePolicySync } from '@/hooks/useEnterprisePolicySync';
 import { useRoutingSync } from '@/hooks/useRoutingSync';
 import { useSourceControlProviderSync } from '@/hooks/useSourceControlProviderSync';
@@ -85,7 +86,7 @@ import { MobileInstancesSurface } from './MobileInstancesSurface';
 import { MobileSessionsSheet } from './MobileSessionsSheet';
 import { MobileFullscreenSurface } from './MobileFullscreenSurface';
 import { fileNameOf, sessionLineage } from './mobileFileRequest';
-import { connectMobileSettingsNavigation, MOBILE_SETTINGS_PAGES } from './mobileSettingsNavigation';
+import { MOBILE_SETTINGS_PAGES, useMobileSettingsNavigation } from './mobileSettingsNavigation';
 import { UsageStatsView } from '@/components/views/usage/UsageStatsView';
 import { ArchiveSessionsView } from '@/components/views/ArchiveView';
 import { MobileSourceBoard } from '@/components/sourceBoard/SourceBoardView';
@@ -156,7 +157,6 @@ const MobileShell: React.FC<{
   const [openPlan, setOpenPlan] = React.useState<MobilePlan | null>(null);
   const [openReceivedPage, setOpenReceivedPage] = React.useState<{ receivedId: string; title: string } | null>(null);
 
-  const [settingsInitialMobileStage, setSettingsInitialMobileStage] = React.useState<'nav' | 'page-content'>('nav');
   const [changesRequest, setChangesRequest] = React.useState<{ diff: MobileChangesInitialDiff } | { commit: MobileChangesCommitRequest } | null>(null);
   const pendingChangesDiff = changesRequest && 'diff' in changesRequest ? changesRequest.diff : null;
   const pendingChangesCommit = changesRequest && 'commit' in changesRequest ? changesRequest.commit : null;
@@ -183,15 +183,8 @@ const MobileShell: React.FC<{
     setWorkspaceOpen(false);
   }, []);
 
-  const openSettingsSurface = React.useCallback((stage: 'nav' | 'page-content') => {
-    setSettingsInitialMobileStage(stage);
-    openSurface('settings');
-  }, [openSurface]);
-
-  React.useEffect(
-    () => connectMobileSettingsNavigation(MOBILE_SETTINGS_PAGES, openSettingsSurface),
-    [openSettingsSurface],
-  );
+  const openSettings = React.useCallback(() => openSurface('settings'), [openSurface]);
+  const { openSettingsSurface, initialStage: settingsInitialMobileStage } = useMobileSettingsNavigation(openSettings);
 
   const { enabled: isTabletLayout, roomyForPanels, roomyForOnePanel } = useTabletLayout();
   const persistentSidebar = roomyForPanels || roomyForOnePanel;
@@ -1063,6 +1056,7 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
   usePushVisibilityBeacon({ enabled: true });
   useUpdatePolling();
   useWindowTitle();
+  useOpenSessionEvent();
   useRoutingSync();
   useEnterprisePolicySync();
   useSourceControlProviderSync(apis.sourceControl);

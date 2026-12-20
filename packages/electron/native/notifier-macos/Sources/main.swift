@@ -10,6 +10,7 @@ struct Notice: Decodable {
     let id: String?
     let thread: String?
     let sound: String?
+    let silent: Bool?
 }
 
 func report(_ message: String) {
@@ -101,7 +102,7 @@ final class NotifierDelegate: NSObject, NSApplicationDelegate, UNUserNotificatio
         let content = UNMutableNotificationContent()
         content.title = notice.title
         content.body = notice.body ?? ""
-        content.sound = notice.sound.map { UNNotificationSound(named: UNNotificationSoundName($0)) } ?? .default
+        content.sound = notice.silent == true ? nil : notice.sound.map { UNNotificationSound(named: UNNotificationSoundName($0)) } ?? .default
         if let url = notice.url { content.userInfo = ["url": url] }
         if let thread = notice.thread ?? notice.tag { content.threadIdentifier = thread }
         let identifier = notice.id ?? notice.tag.map { "\($0)-\(UUID().uuidString)" } ?? UUID().uuidString

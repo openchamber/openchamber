@@ -8,12 +8,14 @@ import { noteQuestionFormSnapshot, readLiveForms } from "./recoverable-questions
 import { opencodeClient } from "@/lib/opencode/client"
 import { processVSCodeReconciledPermissionAutoAccept } from "./vscode-permission-auto-accept"
 import { toast } from "@/components/ui"
-import { showPermissionNeededToast } from "./permission-toast"
+import { permissionToastCopy, showPermissionNeededToast } from "./permission-toast"
+import { formatMessage, useI18nStore } from "@/lib/i18n"
+import { maybePlayNotificationSound } from "@/lib/notificationSound"
 import { captureRuntimeInstance } from "@/lib/runtime-switch"
 import { isViewedInCurrentSession } from "./viewed-sessions"
 import { detachedChildDirectory } from "./detached-child"
 import { sessionReadDirectory } from "./session-read-directory"
-import { getFormToastKey, pendingFormToastIds, FORM_TOAST_DESCRIPTION, formToastAction, pendingPermissionToastIds, openRequestFromToast } from "./sync-request-notifications"
+import { getFormToastKey, pendingFormToastIds, formToastAction, pendingPermissionToastIds, openRequestFromToast } from "./sync-request-notifications"
 
 const requestSignature = (items: Array<{ id: string }> | undefined): string => {
   if (!items || items.length === 0) return ""
@@ -121,9 +123,15 @@ async function resyncListedRequests(
           pendingFormToastIds.add(toastKey)
           toast.info(form.title, {
             id: `form-${toastKey}`,
-            description: FORM_TOAST_DESCRIPTION,
+            description: formatMessage(useI18nStore.getState().dictionary, "layout.notifications.questionFallback"),
+            source: "question",
+            session: sessionId,
+            directory,
+            actionRecord: { type: "open-session", sessionId, directory },
+            dedupeKey: `form:${toastKey}`,
             action: formToastAction(sessionId, directory, form.id),
           })
+          maybePlayNotificationSound("question", { viewingSession: false })
         }
       }
 
@@ -199,14 +207,17 @@ async function resyncListedRequests(
       if (isViewed) continue
       for (const permission of permissions) {
         if (knownIds.has(permission.id)) continue
-        showPermissionNeededToast({
+        if (showPermissionNeededToast({
           permission,
           directory,
           isViewed,
           pendingIds: pendingPermissionToastIds,
+          ...permissionToastCopy(),
           show: (title, options) => toast.info(title, options),
           openSession: openRequestFromToast,
-        })
+        })) {
+          maybePlayNotificationSound("permission", { viewingSession: isViewed })
+        }
       }
     }
 
