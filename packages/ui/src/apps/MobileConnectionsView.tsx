@@ -10,7 +10,6 @@ import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
 import type { PairingConnectionPayload } from '@/lib/connectionPayload';
 import { mobileConnectLinkRefusalKey } from '@/lib/connectLinkHeadersConfirm';
-import { isLocalLinuxRuntimeAvailable, startLocalUbuntuServer } from './nativeLocalLinuxRuntime';
 import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { cn } from '@/lib/utils';
 
@@ -29,6 +28,7 @@ import {
   useMobileConnection,
   type MobileSavedConnection,
 } from './mobileConnections';
+import { isLocalLinuxRuntimeAvailable, prepareAndStartLocalUbuntuServer } from './nativeLocalLinuxRuntime';
 import { forgetPushTokenForConnection } from './mobilePushTokens';
 import { isQrScanSupported, parseConnectionPayload, scanConnectionQr } from './mobileQrScan';
 import { MobileQrConnectionLoading, MobileQrScannerOverlay } from './MobileQrScannerOverlay';
@@ -192,8 +192,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       const secret = localServerPassword;
       localServerUrlRef.current = null;
       setLocalServerPassword(null);
-      setPassword(secret);
-      void submitPassword(secret).finally(() => setPassword(''));
+      void submitPassword(secret);
       return;
     }
     const timeout = window.setTimeout(() => {
@@ -208,9 +207,11 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     setError(null);
     setIsStartingLocalServer(true);
     try {
-      const result = await startLocalUbuntuServer();
+      const result = await prepareAndStartLocalUbuntuServer();
       if (result.status !== 'running' || !result.url || !result.password) {
-        const reason = result.error || result.status;
+        const reason = result.status === 'phone_storage_permission_required'
+          ? t('mobile.connect.localRuntime.permissionRequired')
+          : result.error || result.status;
         setError(t('mobile.connect.localRuntime.failed', { reason }));
         return;
       }
