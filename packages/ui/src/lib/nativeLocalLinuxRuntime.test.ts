@@ -5,6 +5,7 @@ import {
   parseRootProbeResult,
   parseRootfsInstallResult,
   parseChrootVerifyResult,
+  parseRuntimeProvisionResult,
 } from './nativeLocalLinuxRuntime';
 
 describe('nativeLocalLinuxRuntime', () => {
@@ -64,6 +65,39 @@ describe('nativeLocalLinuxRuntime', () => {
     expect(parseRootfsInstallResult({
       status: 'success',
       version: 'latest',
+      downloadedBytes: 1,
+    })).toBeNull();
+  });
+
+  test('parses a completed Node, Bun and OpenChamber provisioning result', () => {
+    expect(parseRuntimeProvisionResult({
+      status: 'installed',
+      nodeVersion: '26.15.1',
+      bunVersion: '1.4.5',
+      openchamberVersion: '2.11.0',
+      installDirectory: '/opt/openchamber',
+      downloadedBytes: 88000000,
+    })).toMatchObject({
+      status: 'installed',
+      nodeVersion: '26.15.1',
+      bunVersion: '1.4.5',
+      openchamberVersion: '2.11.0',
+    });
+  });
+
+  test('does not treat incomplete package installation as a ready runtime', () => {
+    expect(parseRuntimeProvisionResult({
+      status: 'npm_failed',
+      nodeVersion: '26.15.1',
+      bunVersion: '1.4.5',
+      openchamberVersion: '2.11.0',
+      downloadedBytes: 88000000,
+    })?.status).toBe('npm_failed');
+    expect(parseRuntimeProvisionResult({
+      status: 'success',
+      nodeVersion: 'latest',
+      bunVersion: 'latest',
+      openchamberVersion: 'latest',
       downloadedBytes: 1,
     })).toBeNull();
   });
