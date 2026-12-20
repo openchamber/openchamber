@@ -6,6 +6,8 @@ import {
   parseRootfsInstallResult,
   parseChrootVerifyResult,
   parseRuntimeProvisionResult,
+  parsePhoneStorageAccess,
+  parsePhoneStorageRequest,
 } from './nativeLocalLinuxRuntime';
 
 describe('nativeLocalLinuxRuntime', () => {
@@ -67,6 +69,25 @@ describe('nativeLocalLinuxRuntime', () => {
       version: 'latest',
       downloadedBytes: 1,
     })).toBeNull();
+  });
+
+  test('distinguishes all-files access from a mounted storage path', () => {
+    expect(parsePhoneStorageAccess({
+      status: 'all_files_access_required',
+      granted: false,
+      storagePath: '/storage/emulated/0',
+    })?.status).toBe('all_files_access_required');
+    expect(parsePhoneStorageAccess({
+      status: 'granted',
+      granted: true,
+      storagePath: '/storage/emulated/0',
+    })?.granted).toBe(true);
+  });
+
+  test('parses explicit Android storage permission navigation states', () => {
+    expect(parsePhoneStorageRequest({ status: 'settings_opened' })?.status).toBe('settings_opened');
+    expect(parsePhoneStorageRequest({ status: 'scoped_storage_limited' })?.status).toBe('scoped_storage_limited');
+    expect(parsePhoneStorageRequest({ status: 'granted' })).toBeNull();
   });
 
   test('parses a completed Node, Bun and OpenChamber provisioning result', () => {
