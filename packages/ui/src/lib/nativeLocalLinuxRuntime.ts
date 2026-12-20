@@ -30,13 +30,35 @@ const rootInspectionSchema = z.object({
   status: z.enum(['not_requested', 'su_unavailable']),
 });
 
+const ROOTFS_INSTALL_STATUSES = [
+  'installed',
+  'already_ready',
+  'unsupported_abi',
+  'insufficient_storage',
+  'su_unavailable',
+  'download_failed',
+  'checksum_failed',
+  'timeout',
+  'install_failed',
+] as const;
+
+const rootfsInstallResultSchema = z.object({
+  status: z.enum(ROOTFS_INSTALL_STATUSES),
+  version: z.string(),
+  rootfsPath: z.string().nullable().optional(),
+  downloadedBytes: z.number(),
+});
+
 export type RootProbeStatus = (typeof ROOT_PROBE_STATUSES)[number];
 export type RootProbeResult = z.infer<typeof rootProbeResultSchema>;
 export type RootInspection = z.infer<typeof rootInspectionSchema>;
+export type RootfsInstallStatus = (typeof ROOTFS_INSTALL_STATUSES)[number];
+export type RootfsInstallResult = z.infer<typeof rootfsInstallResultSchema>;
 
 interface LocalLinuxRuntimePlugin {
   inspectRoot(): Promise<unknown>;
   requestRootCapabilities(): Promise<unknown>;
+  installUbuntuRootfs(options: { busyboxPath: string }): Promise<unknown>;
 }
 
 const LocalLinuxRuntime = registerPlugin<LocalLinuxRuntimePlugin>('LocalLinuxRuntime');
@@ -103,5 +125,29 @@ export const requestLocalLinuxRootCapabilities = async (): Promise<RootProbeResu
       applets: [],
       missingApplets: [],
     };
+  }
+};
+
+/**
+ * Downloads and installs the pinned Ubuntu 24.04 ARM64 rootfs. Call only after the user
+ * explicitly requested Root and the capability probe returned a usable BusyBox.
+ */
+export const installLocalUbuntuRootfs = async (busyboxPath: string): Promise<RootfsInstallResult> => {
+  const fallback: RootfsInstallResult = {
+    status: 'install_failed',
+    version: '24.04.5',
+    rootfsPath: null,
+    downloadedBytes: 0,
+  };
+  if (!pluginAvailable() || !busyboxPath.startsWith('/')) {
+    return { ...fallback, status: 'su_unavailable' };
+  }
+  try {
+    const parsed = rootfsInstallResultSchema.safeParse(
+      await LocalLinuxRuntime.installUbuntuRootfs({ busyboxPath }),
+    );
+    return parsed.success ? parsed.data : fallback;
+  } catch {
+    return fallback;
   }
 };
