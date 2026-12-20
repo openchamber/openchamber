@@ -52,7 +52,7 @@ const rootfsInstallResultSchema = z.object({
   downloadedBytes: z.number(),
 });
 
-const LOCAL_SERVER_STATES = ['starting', 'running', 'stopped', 'failed'] as const;
+const LOCAL_SERVER_STATES = ['preparing', 'starting', 'running', 'stopped', 'failed'] as const;
 
 const localServerResultSchema = z.object({
   status: z.enum(['running', 'root_capability_not_verified', 'runtime_not_ready', 'phone_storage_permission_required', 'local_password_unavailable', 'service_start_failed', 'failed', 'cancelled', 'start_timeout']),
@@ -173,6 +173,8 @@ interface LocalLinuxRuntimePlugin {
   startLocalServer(): Promise<unknown>;
   getLocalServerStatus(): Promise<unknown>;
   stopLocalServer(): Promise<unknown>;
+  beginLocalSetup(): Promise<unknown>;
+  stopLocalSetup(): Promise<unknown>;
 }
 
 const LocalLinuxRuntime = registerPlugin<LocalLinuxRuntimePlugin>('LocalLinuxRuntime');
@@ -397,6 +399,28 @@ export const stopLocalUbuntuServer = async (): Promise<boolean> => {
   }
 };
 
+/** Starts the foreground service before first-use downloads and installs begin. */
+export const beginLocalUbuntuSetup = async (): Promise<boolean> => {
+  if (!pluginAvailable()) return false;
+  try {
+    const value = await LocalLinuxRuntime.beginLocalSetup() as { status?: unknown };
+    return value?.status === 'preparing';
+  } catch {
+    return false;
+  }
+};
+
+/** Releases the setup foreground service if initialization did not reach the running server state. */
+export const stopLocalUbuntuSetup = async (): Promise<boolean> => {
+  if (!pluginAvailable()) return false;
+  try {
+    const value = await LocalLinuxRuntime.stopLocalSetup() as { status?: unknown };
+    return value?.status === 'stopping';
+  } catch {
+    return false;
+  }
+};
+
 export type LocalUbuntuSetupStage =
   | 'checking_root'
   | 'checking_storage'
@@ -407,6 +431,8 @@ export type LocalUbuntuSetupStage =
   | 'starting_server';
 
 export type LocalUbuntuRuntimeSetupDependencies = {
+  beginSetup: typeof beginLocalUbuntuSetup;
+  stopSetup: typeof stopLocalUbuntuSetup;
   inspectRoot: typeof inspectLocalLinuxRoot;
   requestRoot: typeof requestLocalLinuxRootCapabilities;
   inspectStorage: typeof inspectLocalPhoneStorageAccess;
@@ -437,6 +463,8 @@ export const prepareAndStartLocalUbuntuServer = async (
   if (!pluginAvailable() && Object.keys(overrides).length === 0) return fallback;
 
   const dependencies: LocalUbuntuRuntimeSetupDependencies = {
+    beginSetup: beginLocalUbuntuSetup,
+    stopSetup: stopLocalUbuntuSetup,
     inspectRoot: inspectLocalLinuxRoot,
     requestRoot: requestLocalLinuxRootCapabilities,
     inspectStorage: inspectLocalPhoneStorageAccess,
@@ -448,7 +476,11 @@ export const prepareAndStartLocalUbuntuServer = async (
     ...overrides,
   };
 
+  let setupServiceStarted = false;
+  let serverReachedRunning = false;
   try {
+    setupServiceStarted = await dependencies.beginSetup();
+    if (!setupServiceStarted) return { ...fallback, error: 'setup_foreground_service_unavailable' };
     onStage?.('checking_root');
     const rootInspection = await dependencies.inspectRoot();
     if (!rootInspection.suAvailable) {
@@ -496,11 +528,15 @@ export const prepareAndStartLocalUbuntuServer = async (
     }
 
     onStage?.('starting_server');
-    return await dependencies.startServer();
+    const started = await dependencies.startServer();
+    serverReachedRunning = started.status === 'running';
+    return started;
   } catch (error) {
     return {
       ...fallback,
       error: error instanceof Error ? error.message : 'local_runtime_setup_failed',
     };
+  } finally {
+    if (setupServiceStarted && !serverReachedRunning) await dependencies.stopSetup();
   }
 };
