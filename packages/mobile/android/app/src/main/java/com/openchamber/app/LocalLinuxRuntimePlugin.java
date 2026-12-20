@@ -11,6 +11,9 @@ import java.util.concurrent.Executors;
 
 @CapacitorPlugin(name = "LocalLinuxRuntime")
 public class LocalLinuxRuntimePlugin extends Plugin {
+    private static final String PREFS = "openchamber_local_linux_runtime";
+    private static final String KEY_VERIFIED_BUSYBOX = "verified_busybox_path";
+
     private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "openchamber-local-linux-runtime");
         thread.setDaemon(true);
@@ -37,6 +40,14 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             RootRuntimeProbe.Result probe = RootRuntimeProbe.requestCapabilities(
                 RootRuntimeProbe.DEFAULT_TIMEOUT_MS
             );
+            if (getActivity() != null) {
+                android.content.SharedPreferences preferences = getActivity().getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE);
+                if (probe.status == RootRuntimeProbe.Status.READY && probe.busyboxPath != null) {
+                    preferences.edit().putString(KEY_VERIFIED_BUSYBOX, probe.busyboxPath).apply();
+                } else {
+                    preferences.edit().remove(KEY_VERIFIED_BUSYBOX).apply();
+                }
+            }
             JSObject result = new JSObject();
             result.put("status", statusName(probe.status));
             result.put("rootGranted", probe.rootGranted);
@@ -60,9 +71,11 @@ public class LocalLinuxRuntimePlugin extends Plugin {
     /** Installs the fixed Ubuntu Base image after Root was granted and BusyBox was probed. */
     @PluginMethod
     public void installUbuntuRootfs(PluginCall call) {
-        String busyboxPath = call.getString("busyboxPath");
+        String busyboxPath = getActivity() == null ? null :
+            getActivity().getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                .getString(KEY_VERIFIED_BUSYBOX, null);
         if (busyboxPath == null || busyboxPath.isEmpty()) {
-            call.reject("A verified BusyBox path is required");
+            call.reject("Run the Root capability check successfully before installing Ubuntu");
             return;
         }
         worker.execute(() -> {
