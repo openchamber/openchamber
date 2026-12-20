@@ -36,6 +36,7 @@ final class UbuntuRootfsInstaller {
         ALREADY_READY,
         UNSUPPORTED_ABI,
         INSUFFICIENT_STORAGE,
+        WORKSPACE_UNAVAILABLE,
         SU_UNAVAILABLE,
         ROOT_DENIED,
         BUSYBOX_MISSING,
@@ -66,7 +67,7 @@ final class UbuntuRootfsInstaller {
         if (!isAbsoluteSafePath(busyboxPath)) return new Result(Status.INSTALL_FAILED, null, 0L);
 
         if (!prepareWorkspaceDirectory(context)) {
-            return new Result(Status.INSUFFICIENT_STORAGE, null, 0L);
+            return new Result(Status.WORKSPACE_UNAVAILABLE, null, 0L);
         }
         File rootfs = rootfsDirectory(context);
         if (isReady(rootfs)) return new Result(Status.ALREADY_READY, rootfs.getAbsolutePath(), 0L);
