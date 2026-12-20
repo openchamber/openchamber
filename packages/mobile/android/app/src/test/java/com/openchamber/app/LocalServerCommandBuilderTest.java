@@ -3,6 +3,7 @@ package com.openchamber.app;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Arrays;
 import org.junit.Test;
 
 public class LocalServerCommandBuilderTest {
@@ -15,12 +16,13 @@ public class LocalServerCommandBuilderTest {
             "/data/user/0/com.openchamber.app/no_backup/local-linux/ui-password",
             10234,
             10234,
+            Arrays.asList(1015, 1028),
             LocalServerCommandBuilder.PORT
         );
 
         assertTrue(command.contains("unshare -m --propagation private"));
         assertTrue(command.contains("chroot \"$ROOTFS\""));
-        assertTrue(command.contains("setpriv --reuid 10234 --regid 10234 --clear-groups --no-new-privs"));
+        assertTrue(command.contains("setpriv --reuid 10234 --regid 10234 --groups 1015,1028 --no-new-privs"));
         assertTrue(command.contains("OPENCHAMBER_HOST=127.0.0.1"));
         assertTrue(command.contains("OPENCHAMBER_RELAY_HOST=off"));
         assertTrue(command.contains("OPENCHAMBER_PORT=43821"));
@@ -35,7 +37,7 @@ public class LocalServerCommandBuilderTest {
     public void keepsPasswordContentsOutOfTheRootCommandLine() {
         String command = LocalServerCommandBuilder.build(
             "/data/adb/busybox", "/rootfs", "/workspace",
-            "/data/user/0/app/no_backup/ui-password", 10234, 10234, 43821
+            "/data/user/0/app/no_backup/ui-password", 10234, 10234, Arrays.asList(1015, 1028), 43821
         );
 
         assertTrue(command.contains("PASSWORD_FILE="));
@@ -55,7 +57,7 @@ public class LocalServerCommandBuilderTest {
     public void rejectsBrowserUnsafeOrOutOfRangePorts() {
         LocalServerCommandBuilder.build(
             "/data/adb/busybox", "/rootfs", "/workspace",
-            "/data/user/0/app/no_backup/ui-password", 10234, 10234, 22
+            "/data/user/0/app/no_backup/ui-password", 10234, 10234, Arrays.asList(1015, 1028), 22
         );
     }
 
