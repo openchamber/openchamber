@@ -6,7 +6,10 @@
 # bitmap, so the installer and the uninstaller look blurred at a display scale
 # factor above 100 percent. NSIS scales its own dialogs when the manifest
 # declares DPI awareness.
+!define USER_FOLDER_INCLUDE "${__FILEDIR__}\installer-user-folder.nsh"
+
 !macro customHeader
+  !include "${USER_FOLDER_INCLUDE}"
   ManifestDPIAware true
 
   # electron-builder includes this only when customCheckAppRunning, below, is
