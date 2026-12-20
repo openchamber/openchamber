@@ -60,6 +60,15 @@ export const rangeWithinOwner = (owner: HTMLElement, range: Range): Range => {
   return within;
 };
 
+export const rangeWithinContainer = (container: HTMLElement, range: Range): Range | null => {
+  if (!container.contains(elementOf(range.startContainer))) return null;
+  if (container.contains(renderedDiffHost(range.endContainer) ?? range.endContainer)) return range;
+  if (!addsNothingAfter(container, range)) return null;
+  const within = range.cloneRange();
+  within.setEnd(container, container.childNodes.length);
+  return within;
+};
+
 export const ownedSelectionRange = (container: HTMLElement, selected: Range, answerSelection: boolean): Range | null => {
   const owner = answerSelection ? answerRootOfSelection(selected) : ownsSelection(container, selected) ? container : null;
   return owner && container.contains(owner) ? rangeWithinOwner(owner, selected) : null;
