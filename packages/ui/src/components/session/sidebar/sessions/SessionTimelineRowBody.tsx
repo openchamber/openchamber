@@ -7,7 +7,7 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useZoneProjectNames } from './useZoneProjectNames';
 import { rowPlaceIcon, type RowPlaceMark } from './rowPlace';
 
-type TimelineRowProject = {
+export type TimelineRowProject = {
   id: string;
   label?: string | null;
   path?: string | null;

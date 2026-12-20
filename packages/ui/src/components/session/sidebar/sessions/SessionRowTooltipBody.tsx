@@ -9,12 +9,14 @@ import { SidebarRefLinks } from './SidebarRefLinks';
 import type { SessionRefLine } from './useSessionRefLines';
 import { rowPlaceIcon } from './rowPlace';
 import type { RowPlace } from '../types';
+import { TimelineProjectIcon, type TimelineRowProject } from './SessionTimelineRowBody';
 
 type SessionRowTooltipBodyProps = {
   sessionTitle: string;
   updatedLabel: string;
   compactUpdatedLabel: string;
   projectLabel: string | null;
+  project: TimelineRowProject | null;
   branchLabel: string | null;
   branchPlace: RowPlace | null;
   machineName: string | null;
@@ -30,6 +32,7 @@ export function SessionRowTooltipBody({
   updatedLabel,
   compactUpdatedLabel,
   projectLabel,
+  project,
   branchLabel,
   branchPlace,
   machineName,
@@ -48,7 +51,9 @@ export function SessionRowTooltipBody({
       </div>
       {projectLabel ? (
         <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-          <Icon name="folder" className="h-3 w-3 flex-shrink-0" />
+          {project
+            ? <TimelineProjectIcon project={project} label={null} />
+            : <Icon name="folder" className="h-3 w-3 flex-shrink-0" />}
           <span className="min-w-0 truncate">{projectLabel}</span>
         </div>
       ) : null}
