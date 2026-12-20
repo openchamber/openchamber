@@ -431,22 +431,6 @@ final class UbuntuRuntimeProvisioner {
         return false;
     }
 
-    private static boolean isReady(File rootfs) {
-        File marker = new File(rootfs, READY_MARKER);
-        if (!marker.isFile()) return false;
-        try (InputStream input = new FileInputStream(marker)) {
-            byte[] buffer = new byte[512];
-            int count = input.read(buffer);
-            if (count <= 0) return false;
-            String value = new String(buffer, 0, count, java.nio.charset.StandardCharsets.UTF_8);
-            return value.contains("node=" + NODE_VERSION)
-                && value.contains("bun=" + BUN_VERSION)
-                && value.contains("openchamber=" + OPENCHAMBER_VERSION);
-        } catch (IOException error) {
-            return false;
-        }
-    }
-
     private static boolean isSafeId(int value) {
         return value >= 10_000 && value <= 2_147_483_647;
     }
