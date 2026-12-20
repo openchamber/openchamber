@@ -362,7 +362,12 @@ public final class LocalLinuxRuntimeService extends Service {
         Thread launcher = launcherThread;
         if (launcher != null && launcher != Thread.currentThread()) launcher.interrupt();
         // launchAndMonitor releases STARTING in its finally block after it has observed shutdown.
-        setState(this, "stopped", null);
+        String state = readState(this);
+        if (stopping || "preparing".equals(state)) {
+            setState(this, "stopped", null);
+        } else if (!"failed".equals(state)) {
+            setState(this, "failed", "service_destroyed_unexpectedly");
+        }
         super.onDestroy();
     }
 
