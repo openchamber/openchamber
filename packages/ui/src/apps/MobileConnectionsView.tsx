@@ -28,7 +28,11 @@ import {
   useMobileConnection,
   type MobileSavedConnection,
 } from './mobileConnections';
-import { isLocalLinuxRuntimeAvailable, prepareAndStartLocalUbuntuServer } from './nativeLocalLinuxRuntime';
+import {
+  isLocalLinuxRuntimeAvailable,
+  prepareAndStartLocalUbuntuServer,
+  type LocalUbuntuSetupStage,
+} from './nativeLocalLinuxRuntime';
 import { forgetPushTokenForConnection } from './mobilePushTokens';
 import { isQrScanSupported, parseConnectionPayload, scanConnectionQr } from './mobileQrScan';
 import { MobileQrConnectionLoading, MobileQrScannerOverlay } from './MobileQrScannerOverlay';
@@ -85,6 +89,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   const [connectingId, setConnectingId] = React.useState<string | null>(null);
   const [password, setPassword] = React.useState('');
   const [isStartingLocalServer, setIsStartingLocalServer] = React.useState(false);
+  const [localServerStage, setLocalServerStage] = React.useState<LocalUbuntuSetupStage | null>(null);
   const [localServerPassword, setLocalServerPassword] = React.useState<string | null>(null);
   const localServerUrlRef = React.useRef<string | null>(null);
   const localServerAvailable = mode === 'welcome' && isLocalLinuxRuntimeAvailable();
@@ -207,7 +212,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     setError(null);
     setIsStartingLocalServer(true);
     try {
-      const result = await prepareAndStartLocalUbuntuServer();
+      const result = await prepareAndStartLocalUbuntuServer({}, setLocalServerStage);
       if (result.status !== 'running' || !result.url || !result.password) {
         const reason = result.status === 'phone_storage_permission_required'
           ? t('mobile.connect.localRuntime.permissionRequired')
@@ -224,6 +229,20 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       setError(t('mobile.connect.localRuntime.failed', { reason: 'unknown_error' }));
     } finally {
       setIsStartingLocalServer(false);
+      setLocalServerStage(null);
+    }
+  };
+
+  const localServerStageLabel = (): string => {
+    switch (localServerStage) {
+      case 'checking_root': return t('mobile.connect.localRuntime.stage.checkingRoot');
+      case 'checking_storage': return t('mobile.connect.localRuntime.stage.checkingStorage');
+      case 'requesting_storage': return t('mobile.connect.localRuntime.stage.requestingStorage');
+      case 'installing_ubuntu': return t('mobile.connect.localRuntime.stage.installingUbuntu');
+      case 'verifying_chroot': return t('mobile.connect.localRuntime.stage.verifyingChroot');
+      case 'installing_runtime': return t('mobile.connect.localRuntime.stage.installingRuntime');
+      case 'starting_server': return t('mobile.connect.localRuntime.stage.startingServer');
+      default: return t('mobile.connect.localRuntime.starting');
     }
   };
 
@@ -395,7 +414,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
               <Icon name="server" className={cn('size-5 text-muted-foreground', isStartingLocalServer && 'animate-pulse')} />
               <span className="flex flex-col">
                 <span className="typography-ui-label font-medium text-foreground">
-                  {isStartingLocalServer ? t('mobile.connect.localRuntime.starting') : t('mobile.connect.localRuntime.title')}
+                  {isStartingLocalServer ? localServerStageLabel() : t('mobile.connect.localRuntime.title')}
                 </span>
                 <span className="typography-micro text-muted-foreground">{t('mobile.connect.localRuntime.description')}</span>
               </span>
@@ -471,7 +490,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       {mode === 'welcome' && localServerAvailable ? (
         <Button type="button" variant="outline" disabled={isStartingLocalServer || isBusy} onClick={() => void startLocalServer()}>
           <Icon name="server" className={cn('size-4', isStartingLocalServer && 'animate-pulse')} />
-          {isStartingLocalServer ? t('mobile.connect.localRuntime.starting') : t('mobile.connect.localRuntime.title')}
+          {isStartingLocalServer ? localServerStageLabel() : t('mobile.connect.localRuntime.title')}
         </Button>
       ) : null}
       {qrScanSupported ? (
