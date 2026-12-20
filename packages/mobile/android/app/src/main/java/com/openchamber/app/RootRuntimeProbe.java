@@ -123,6 +123,9 @@ final class RootRuntimeProbe {
             if (process != null) process.destroy();
             Thread.currentThread().interrupt();
             return parse(true, true, -1, output.text());
+        } catch (RuntimeException failure) {
+            if (process != null) process.destroy();
+            return parse(true, false, -1, output.text());
         } finally {
             if (process != null && isRunning(process)) process.destroy();
             if (reader != null && reader.isAlive()) reader.interrupt();
@@ -137,7 +140,8 @@ final class RootRuntimeProbe {
         boolean rootGranted = "0".equals(uid);
         if (!rootGranted) {
             if (uid == null && exitCode != 77) {
-                return result(Status.ERROR, false, null, emptySet(), emptyList(), false, exitCode);
+                return result(exitCode >= 0 ? Status.ROOT_DENIED : Status.ERROR,
+                    false, null, emptySet(), emptyList(), false, exitCode);
             }
             return result(Status.ROOT_DENIED, false, null, emptySet(), emptyList(), false, exitCode);
         }
