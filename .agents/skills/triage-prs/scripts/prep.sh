@@ -5,7 +5,7 @@
 #
 # Works in $TRIAGE_WT (default /tmp/triage/wt), a throwaway worktree of this
 # repo, never the maintainer's checkout; $TRIAGE_STATE (default /tmp/triage)
-# holds the PR's head owner, branch and tip for finish.sh. When several PRs
+# holds the PR's head repository, branch and tip in cur.txt. When several PRs
 # are worked at once, give each its own pair, such as
 #   TRIAGE_WT=/tmp/triage/wt-<N> TRIAGE_STATE=/tmp/triage/st-<N>
 # A missing worktree is created detached at origin/main. Dependencies are
@@ -57,17 +57,28 @@ if [ "${TRIAGE_DISCARD:-}" != 1 ]; then
     exit 3
   fi
 fi
-read -r owner branch mcm < <(gh pr view "$n" -R "$REPO" --json headRepositoryOwner,headRefName,maintainerCanModify \
-  -q '.headRepositoryOwner.login+" "+.headRefName+" "+(.maintainerCanModify|tostring)')
-if [ "$mcm" != "true" ]; then echo "maintainerCanModify is false: we cannot push to $owner:$branch"; fi
+read -r repository branch mcm < <(gh api "repos/$REPO/pulls/$n" \
+  --jq '"\(.head.repo.full_name) \(.head.ref) \(.maintainer_can_modify)"')
+if [[ ! "$repository" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$ || -z "$branch" || ! "$mcm" =~ ^(true|false)$ ]]; then
+  echo "cannot read the head repository and branch of pr$n from GitHub (deleted fork?)" >&2
+  exit 1
+fi
+if [ "$repository" = "$REPO" ]; then
+  # GitHub reports maintainerCanModify=false for every branch of the repository itself.
+  access="same repository, pushing needs write permission"
+else
+  access="maintainerCanModify=$mcm"
+  if [ "$mcm" != true ]; then echo "maintainerCanModify is false: we cannot push to $repository:$branch"; fi
+fi
 git merge --abort 2>/dev/null
 git reset -q --hard
 git clean -fdq -e node_modules
 git fetch -q origin
-git fetch -q "https://github.com/$owner/openchamber.git" "$branch" || { echo "cannot fetch $owner:$branch" >&2; exit 1; }
+git fetch -q "https://github.com/$repository.git" "$branch" || { echo "cannot fetch $repository:$branch" >&2; exit 1; }
 git branch -f "pr${n}-head" FETCH_HEAD
 # finish.sh pushes with a lease on this head, so an author push made since is never overwritten.
-echo "$owner $branch $mcm $(git rev-parse FETCH_HEAD)" > "$STATE/cur.txt"
+# A bare owner stands for <owner>/openchamber; any other repository name is written in full.
+echo "${repository%/openchamber} $branch $mcm $(git rev-parse FETCH_HEAD)" > "$STATE/cur.txt"
 rm -f "$STATE/pushed.txt"
 git checkout -q -B "pr$n" origin/main
 if git merge --squash "pr${n}-head" > "$STATE/merge.log" 2>&1; then
@@ -81,7 +92,7 @@ if [ "${TRIAGE_SKIP_INSTALL:-}" != 1 ]; then
   bun install --frozen-lockfile > "$STATE/install.log" 2>&1 \
     || echo "INSTALL FAILED: see $STATE/install.log (rerun bun install after resolving bun.lock)"
 fi
-echo "$owner:$branch maintainerCanModify=$mcm"
+echo "$repository:$branch $access"
 if [ -n "${TRIAGE_PREPARATION:-}" ]; then
   set -eo pipefail
   base=$(git rev-parse HEAD)

@@ -485,6 +485,7 @@ test('the Activity summary keeps its file counts through settlement and reopenin
 });
 
 const runningShell = {
+    timers: 1,
     name: 'a running shell row that is not the live tail',
     row: (): RenderRow => {
         const message: ChatMessageEntry = {
@@ -501,6 +502,7 @@ const runningShell = {
 const liveScenarios = [
     {
         name: 'the live fold head',
+        timers: 0,
         row: (): RenderRow => {
             const fold = rowsOf(entryOf([step(0), step(1)]), undefined, true).find((row) => row.kind === 'turn-fold');
             if (!fold) throw new Error('Expected a live fold row');
@@ -510,6 +512,7 @@ const liveScenarios = [
     },
     {
         name: 'a streaming reasoning title',
+        timers: 1,
         row: (): RenderRow => {
             const message: ChatMessageEntry = {
                 info: { id: 'think', sessionID: sessionId, role: 'assistant', agent: 'build', providerID: 'provider', modelID: 'model', time: { created } },
@@ -557,13 +560,13 @@ for (const scenario of liveScenarios) {
                 live.renderer.commit();
             });
             expect(live.marks()).toBe(1);
-            expect(running()).toBe(1);
+            expect(running()).toBe(scenario.timers);
             await act(async () => live.renderer.setSuspended(true));
             expect(live.marks()).toBe(0);
             expect(running()).toBe(0);
             await act(async () => live.renderer.setSuspended(false));
             expect(live.marks()).toBe(1);
-            expect(running()).toBe(1);
+            expect(running()).toBe(scenario.timers);
         } finally {
             setInterval.mockRestore();
             clearInterval.mockRestore();

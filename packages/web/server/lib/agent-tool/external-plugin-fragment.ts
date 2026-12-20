@@ -1,6 +1,8 @@
+import { POOL_CALL_NAMES_HOOK } from './pool-call-names.js';
 import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { toolNamespaces } from './card-tools.js';
+import { INTERIM_NOTE_HOOK } from './interim-note.js';
 import { MODEL_REQUEST_HOOKS } from '../opencode/model-request-hooks.js';
 import {
   AGENT_TOOL_DYNAMIC_HELPERS,
@@ -106,7 +108,7 @@ ${allEntries.image}      }`,
         if (resolveConnection()?.tools.knowledge) notePlanSaves(draft)
       })
       await ctx.session.hook(name, gateControlTools)
-    }
+    }${INTERIM_NOTE_HOOK}
     await ctx.session.hook("prompt", (event) => {
       if (!resolveConnection()) return
       if (isAgentPrompt(event.metadata)) return
@@ -116,7 +118,7 @@ ${allEntries.image}      }`,
     if (ctx.event?.subscribe) {
       followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
         .catch((error) => console.warn("[openchamber] stopped following the user's prompts:", error?.message ?? error))
-    }${LEAD_COMPACTION_HOOK}`;
+    }${POOL_CALL_NAMES_HOOK}${LEAD_COMPACTION_HOOK}`;
 
   return {
     helpers: AGENT_TOOL_DYNAMIC_HELPERS,

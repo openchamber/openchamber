@@ -19,6 +19,26 @@ function recording() {
 }
 
 describe('conversation turns', () => {
+    test('streams more than five minutes as one utterance and drains the last samples once on End', () => {
+        let received = 0;
+        let finals = 0;
+        const accept = speechTurns(() => {}, (pcm, final) => {
+            expect(pcm.length).toBeLessThanOrEqual(938 * 512);
+            if (pcm.length) {
+                expect(pcm[0]).toBe(received / 512);
+                received += pcm.length;
+                expect(pcm[pcm.length - 1]).toBe(received / 512 - 1);
+            }
+            if (final) finals++;
+        });
+        for (let i = 0; i < 10000; i++) accept(new Int16Array(512).fill(i), 1);
+        expect(finals).toBe(0);
+        accept.finish();
+        accept.finish();
+        expect(finals).toBe(1);
+        expect(received).toBe(10000 * 512);
+    });
+
     test('keeps quiet opening words before the first confident speech detection', () => {
         const turns: Int16Array[] = [];
         const accept = speechTurns(() => {}, samples => turns.push(samples));

@@ -2703,25 +2703,96 @@ diffs-container {
   }
 }
 
-/* A label that shimmers while its session works. The highlight is a static
-   gradient three label widths wide; components/ui/shimmer.ts slides it with
-   background-position-x on the shared clock, so this rule has no animation.
-   The clock plays regardless of reduced motion, as the running spinner does. */
+/* A live label: the text takes the title color under an animated sweep mask
+   that the browser plays itself (scripts/activity-masks.mjs draws it). */
 [data-oc-shimmer] {
-  background-image: linear-gradient(100deg, var(--tools-description) 37%, var(--tools-title) 50%, var(--tools-description) 63%);
-  background-repeat: no-repeat;
-  background-size: 300% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  -webkit-text-fill-color: var(--tools-title);
+  mask: url('./assets/sweep.png?inline') center / 100% 100% no-repeat;
+}
+
+[data-oc-shimmer]:where(:dir(rtl)) {
+  mask-image: url('./assets/sweep-rtl.png?inline');
 }
 
 @media (forced-colors: active) {
   [data-oc-shimmer] {
-    background: none;
+    mask: none;
     -webkit-text-fill-color: currentColor;
   }
 }
+
+/* Activity glyphs (components/ui/progress-glyph.tsx). Each moving part animates
+   transform or opacity only, so the compositor draws the motion and the page
+   does no work per frame. Transforms are in the 24-unit icon space. Every
+   segment eases in and out like a sine. */
+[data-progress-glyph] * {
+  animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  animation-iteration-count: infinite;
+}
+
+[data-progress-glyph][data-paused] * {
+  animation-play-state: paused;
+}
+
+@keyframes oc-glyph-pulse {
+  0%, 100% { transform: scale(0.39); opacity: 0.54; }
+  48%, 55% { transform: scale(1); opacity: 1; }
+}
+.oc-glyph-pulse { transform-origin: 12px 12px; animation-name: oc-glyph-pulse; animation-duration: 1.65s; }
+
+@keyframes oc-glyph-node {
+  0%, 42%, 100% { opacity: 0; }
+  12%, 24% { opacity: 1; }
+}
+.oc-glyph-node { opacity: 0; animation-name: oc-glyph-node; animation-duration: 2.4s; }
+
+@keyframes oc-glyph-eyes {
+  0%, 12%, 80%, 86%, 100% { transform: translate(0, 13px) scale(1, 1); }
+  20%, 42% { transform: translate(1.55px, 13px) scale(1, 1); }
+  52%, 74% { transform: translate(-1.55px, 13px) scale(1, 1); }
+  83% { transform: translate(0, 13px) scale(1, 0.14); }
+}
+.oc-glyph-eyes { transform-origin: 0 0; animation-name: oc-glyph-eyes; animation-duration: 3.8s; }
+
+@keyframes oc-glyph-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.23; }
+}
+.oc-glyph-blink { animation-name: oc-glyph-blink; animation-duration: 2s; }
+[data-progress-glyph="shell"] .oc-glyph-blink { animation-duration: 1.25s; }
+
+@keyframes oc-glyph-hand {
+  to { transform: rotate(360deg); }
+}
+.oc-glyph-hand { transform-origin: 12px 13px; animation-name: oc-glyph-hand; animation-duration: 4s; animation-timing-function: linear; }
+
+@keyframes oc-glyph-beat {
+  0%, 18%, 55%, 100% { transform: scale(1, 0.66); opacity: 0.72; }
+  27% { transform: scale(1, 1.1); opacity: 1; }
+  35% { transform: scale(1, 0.82); opacity: 0.82; }
+  43% { transform: scale(1, 1); opacity: 0.94; }
+}
+.oc-glyph-beat { transform-origin: 12px 12px; animation-name: oc-glyph-beat; animation-duration: 2s; }
+
+@keyframes oc-glyph-sway {
+  0%, 54%, 100% { transform: rotate(0); }
+  12% { transform: rotate(-16deg); }
+  28% { transform: rotate(14deg); }
+  42% { transform: rotate(-7deg); }
+}
+.oc-glyph-sway { transform-origin: 12px 12px; animation-name: oc-glyph-sway; animation-duration: 2.4s; }
+
+@keyframes oc-glyph-fill {
+  0% { transform: scale(0.12); }
+  55%, 100% { transform: scale(1); }
+}
+@keyframes oc-glyph-fade {
+  0%, 100% { opacity: 0; }
+  35% { opacity: 0.8; }
+  55% { opacity: 0.65; }
+}
+.oc-glyph-fill { transform-origin: 12px 12px; animation-name: oc-glyph-fill; animation-duration: 2.4s; }
+.oc-glyph-fade { opacity: 0; animation-name: oc-glyph-fade; animation-duration: 2.4s; }
 
 .oc-sh-cmd { color: color-mix(in oklab, var(--syntax-function) 40%, var(--tools-title)); }
 .oc-sh-kw { color: color-mix(in oklab, var(--syntax-keyword) 40%, var(--tools-title)); }

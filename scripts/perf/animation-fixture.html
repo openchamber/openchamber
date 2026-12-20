@@ -189,6 +189,63 @@
   @keyframes shimmer-sweep { from { background-position-x: 100%; } to { background-position-x: 0%; } }
   .v-shimmer-css .shimmer-label { animation: shimmer-sweep 2.5s linear infinite; }
 
+  /*
+    Activity marks with motion. `sweep-apng` is the live label's animated PNG
+    mask (`packages/ui/src/assets/sweep.png`): every frame of the image
+    repaints the masked element. The `pulse-*` and
+    `sweep-layer-*` variants draw the same motion with transforms only: a dot
+    that scales inside a still ring, and a soft window that slides across the
+    label while the bright copy of the text inside it slides back by the same
+    amount, so the text stays put and nothing repaints. `-css` leaves the
+    timing to a keyframe animation, `-timer-<hz>` writes the transforms from
+    one clock at that rate.
+  */
+  .label-apng { -webkit-text-fill-color: #ebe7dc; mask: url('/assets/sweep.png') center / 100% 100% no-repeat; }
+  .ring { position: relative; display: inline-block; width: 12px; height: 12px; box-sizing: border-box; border: 1.5px solid #8ab; border-radius: 50%; }
+  .ring-dot { position: absolute; inset: 2.5px; border-radius: 50%; background: #8ab; transform: scale(0.35); }
+  @keyframes oc-pulse { 0%, 100% { transform: scale(0.35); } 50% { transform: scale(1); } }
+  .v-pulse-css .ring-dot { animation: oc-pulse 1.65s ease-in-out infinite; }
+  .sweep { position: relative; display: inline-block; color: #949187; white-space: nowrap; }
+  .sweep-window { position: absolute; inset: 0 auto 0 0; width: 40%; overflow: hidden; transform: translateX(-100%);
+    mask-image: linear-gradient(90deg, transparent, #000 50%, transparent); }
+  /* The window is 40% of the label wide, so its offset in label widths is 0.4 of its own percent. */
+  .sweep-bright { display: block; color: #ebe7dc; white-space: nowrap; transform: translateX(40%); }
+  @keyframes oc-sweep-window { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @keyframes oc-sweep-bright { from { transform: translateX(40%); } to { transform: translateX(-100%); } }
+  .v-sweep-layer-css .sweep-window { animation: oc-sweep-window 2.5s linear infinite; }
+  .v-sweep-layer-css .sweep-bright { animation: oc-sweep-bright 2.5s linear infinite; }
+  /* The same sweep with hard window edges, which needs no mask. */
+  .v-sweep-hard-css .sweep-window { mask-image: none; animation: oc-sweep-window 2.5s linear infinite; }
+  .v-sweep-hard-css .sweep-bright { animation: oc-sweep-bright 2.5s linear infinite; }
+  /* Soft edges from three hard-edged windows of falling width, each a third bright. */
+  .sweep-stack .sweep-window { mask-image: none; opacity: 0.4; }
+  .sweep-stack .sweep-window:nth-of-type(2) { width: 28%; }
+  .sweep-stack .sweep-window:nth-of-type(3) { width: 16%; }
+  @keyframes oc-sweep-window-28 { from { transform: translateX(-100%); } to { transform: translateX(357%); } }
+  @keyframes oc-sweep-bright-28 { from { transform: translateX(28%); } to { transform: translateX(-100%); } }
+  @keyframes oc-sweep-window-16 { from { transform: translateX(-100%); } to { transform: translateX(625%); } }
+  @keyframes oc-sweep-bright-16 { from { transform: translateX(16%); } to { transform: translateX(-100%); } }
+  .v-sweep-stack-css .sweep-window { animation: oc-sweep-window 2.5s linear infinite; }
+  .v-sweep-stack-css .sweep-bright { animation: oc-sweep-bright 2.5s linear infinite; }
+  .v-sweep-stack-css .sweep-window:nth-of-type(2) { animation-name: oc-sweep-window-28; }
+  .v-sweep-stack-css .sweep-window:nth-of-type(2) .sweep-bright { animation-name: oc-sweep-bright-28; }
+  .v-sweep-stack-css .sweep-window:nth-of-type(3) { animation-name: oc-sweep-window-16; }
+  .v-sweep-stack-css .sweep-window:nth-of-type(3) .sweep-bright { animation-name: oc-sweep-bright-16; }
+  /* One pseudo-element copy of the text, revealed through a moving clip-path. */
+  .sweep-clip::after { content: attr(data-text); position: absolute; inset: 0; color: #ebe7dc; clip-path: inset(0 100% 0 0); }
+  @keyframes oc-sweep-clip { from { clip-path: inset(0 100% 0 -40%); } to { clip-path: inset(0 -40% 0 100%); } }
+  .v-sweep-clip-css .sweep-clip::after { animation: oc-sweep-clip 2.5s linear infinite; }
+  /* A still bright copy under a still mask band; only its opacity animates. */
+  .sweep-glow { position: absolute; inset: 0; color: #ebe7dc; white-space: nowrap; opacity: 0;
+    mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%); }
+  @keyframes oc-glow { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+  .v-sweep-glow-css .sweep-glow { animation: oc-glow 2.5s ease-in-out infinite; }
+  /* The running mark drawn as one SVG whose dot animates, against pulse-css's HTML layer. */
+  .run-svg { width: 12px; height: 12px; }
+  @keyframes oc-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.23; } }
+  .v-run-svg-opacity-css .run-dot { animation: oc-blink 1.25s ease-in-out infinite; }
+  .v-run-svg-css .run-svg .run-dot { transform-box: fill-box; transform-origin: center; animation: oc-pulse 1.65s ease-in-out infinite; }
+
   .v-activity-static, .v-activity-collapse { display: block; }
   .v-activity-static .cell, .v-activity-collapse .cell { width: 680px; height: auto; overflow: hidden; }
   .activity-row { height: 18px; display: flex; gap: 12px; }
@@ -218,6 +275,7 @@
   const usesSpinner = variant.startsWith('spinner-');
   const usesGlyph = variant.startsWith('glyph-');
   const usesShimmer = variant.includes('shimmer');
+  const usesMotion = /^(sweep-apng|pulse-|sweep-layer-|sweep-hard-|sweep-stack-|sweep-clip-|run-svg-opacity-|sweep-glow-|run-svg-)/.test(variant);
   grid.classList.toggle('has-shimmer', usesShimmer);
   grid.classList.toggle('inline-cells', usesSpinner || usesGlyph || usesShimmer);
   for (let index = 0; index < count; index += 1) {
@@ -247,6 +305,17 @@
       cell.innerHTML = '<span>Working\u00A0<span class="busy-dots" aria-hidden="true">'
         + [0, 200, 400].map((delay) => '<span style="animation-delay:' + delay + 'ms">.</span>').join('')
         + '</span></span>';
+    }
+    else if (usesMotion) {
+      cell.style.width = 'auto';
+      const label = 'Claude Haiku 4.5 is reading a file';
+      cell.innerHTML = variant === 'sweep-apng' ? '<span class="label-apng">' + label + '</span>'
+        : variant.startsWith('pulse-') ? '<span class="ring"><span class="ring-dot"></span></span>'
+        : variant.startsWith('run-svg-') ? '<svg class="run-svg" viewBox="0 0 24 24" fill="#8ab"><circle cx="12" cy="12" r="9" fill="none" stroke="#8ab" stroke-width="2"/><circle class="run-dot" cx="12" cy="12" r="5.6"/></svg>'
+        : variant.startsWith('sweep-stack-') ? '<span class="sweep sweep-stack">' + label + ('<span class="sweep-window" aria-hidden="true"><span class="sweep-bright">' + label + '</span></span>').repeat(3) + '</span>'
+        : variant.startsWith('sweep-clip-') ? '<span class="sweep sweep-clip" data-text="' + label + '">' + label + '</span>'
+        : variant.startsWith('sweep-glow-') ? '<span class="sweep">' + label + '<span class="sweep-glow" aria-hidden="true">' + label + '</span></span>'
+        : '<span class="sweep">' + label + '<span class="sweep-window" aria-hidden="true"><span class="sweep-bright">' + label + '</span></span></span>';
     }
     else if (usesSpinner || usesGlyph || usesShimmer) {
       cell.innerHTML = (usesSpinner ? spinner : '') + (usesGlyph ? GLYPH : '')
@@ -314,6 +383,22 @@
         for (const lit of grid.querySelectorAll('.glyph-lit')) lit.setAttribute('d', GLYPH_LIT[tick / spinEvery % GLYPH_LIT.length]);
       }
       writeLabels();
+    }, 1000 / hz);
+  }
+
+  const motionTimer = /^(pulse|sweep-layer)-timer-(\d+)$/.exec(variant);
+  if (motionTimer) {
+    const hz = Number(motionTimer[2]);
+    const dots = grid.querySelectorAll('.ring-dot');
+    const windows = grid.querySelectorAll('.sweep-window');
+    const brights = grid.querySelectorAll('.sweep-bright');
+    setInterval(() => {
+      const now = performance.now();
+      const pulse = 0.35 + 0.65 * (0.5 - 0.5 * Math.cos((now % 1650) / 1650 * 2 * Math.PI));
+      for (const dot of dots) dot.style.transform = 'scale(' + pulse.toFixed(3) + ')';
+      const done = (now % 2500) / 2500;
+      for (const node of windows) node.style.transform = 'translateX(' + (-100 + 350 * done).toFixed(2) + '%)';
+      for (const node of brights) node.style.transform = 'translateX(' + (40 - 140 * done).toFixed(2) + '%)';
     }, 1000 / hz);
   }
 

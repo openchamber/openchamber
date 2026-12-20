@@ -1,7 +1,7 @@
 # Orchestrator storage
 
 `database.ts` owns `<dataDir>/openchamber.sqlite` on the server. Watch,
-lead history and Pool open separate connections lazily and close only their
+lead history and Squad open separate connections lazily and close only their
 own connection. `schema.ts` reserves `watch_`, `lead_`, `pools` and `pool_`.
 Search can rebuild `message-search.sqlite` independently. OpenCode owns
 its own database.
@@ -20,7 +20,7 @@ again under the lock, creates the schema and imports `watch/watch.sqlite`,
 `leads/history.sqlite` and `pools.sqlite` if present. Each source uses a
 query-only snapshot. SQLite can still open WAL sidecars on a clean shutdown.
 Keep row order, event and decision sequences, and their high-water marks:
-an old quota cursor must never hide a new event. Inline pool facts move
+an old quota cursor must never hide a new event. Inline squad facts move
 into `pool_facts` in order.
 
 The version commits with all three imports. Failure rolls back the schema
@@ -29,6 +29,6 @@ version commits, retained originals cannot repopulate deleted records on
 restart. Future schema changes belong here, never in a feature's opener.
 
 Version 8 splits each owner snapshot into one `lead_pool_rows` record per
-pool, preserving newest-first fallback order. The pool body stays canonical.
+squad, preserving newest-first fallback order. The squad body stays canonical.
 `pool_schedule` is a revision-matched projection, never an independent
 source of claims. Both migrations and regular writes commit atomically.

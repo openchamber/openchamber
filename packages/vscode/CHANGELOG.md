@@ -1,3 +1,35 @@
+## [2.11.1] - 2026-12-20
+
+### New
+
+- **Shell commands:** see what your agent is running in chat. Expand a command above the composer to follow live output from the agent or its subagents. (thanks to @William-AIdev)
+- Chat: choose Annotate in an image preview to draw arrows, add text or outline a problem. Add to chat puts a marked copy in the composer. (thanks to @Fanghj256)
+- Work status: toggle the panel with `Cmd+Option+B` on Mac or `Ctrl+Alt+B` on Windows and Linux.
+- Settings/Appearance: adjust Chat line height without changing the font size. (thanks to @ekisu)
+- Settings/MCP: make switches in Work status temporary. Restarting OpenCode restores the servers enabled in your config. (thanks to @ykakade)
+
+### Improvements
+
+- Chat: numbered comments match the passages you quoted. Sent comments leave the original passages underlined. (thanks to @William-AIdev)
+- Settings/Sessions: use Compact at to choose how full the context window gets before OpenCode summarizes the chat. (thanks to @Fanghj256)
+- Sessions: the switcher shows pending questions and permissions. Animated running indicators give different kinds of work their own icons. (thanks to @JeremyKennedy and @KonTy)
+- Notifications: subagent errors are muted by default. You can enable them separately in Settings > Notifications. (thanks to @a-monteiro)
+
+### Fixes
+
+- Usage: Claude limits now work with your Claude Code login. If access expires, the last reading stays visible and is marked Stale. (thanks to @yulia-ivashko)
+- Usage: Kimi's five-hour usage could incorrectly show zero. (thanks to @lx3133584)
+- Chat: pressing Send twice while a file loads sends one message. Removing the last attachment disables Send on an empty draft. (thanks to @HewJhong and @40960)
+- Chat: the parent session shows questions and permission requests from subagents working in other folders. (thanks to @foundryseven)
+- Chat: a fork opens at the fork point. Switching back to a running session between tool calls keeps the latest message in view. (thanks to @Shivamku19)
+- Chat: unsent drafts remember the selected model. Snippets follow the active chat, and Quick Create keeps your draft across reconnects. (thanks to @40960)
+- Chat: `/compact` respects Queue mode, and conversation-only rewind is hidden on servers that don't support it. (thanks to @40960)
+- Chat: search reveals matches inside wide code blocks and tables. Triple-clicking a paragraph brings up the selection menu. (thanks to @Cachey4467 and @gaojunran)
+- Chat: quoted diffs keep the selected text. Edit previews count lines starting with `++` or `--` correctly. (thanks to @dancvv and @Mattbusel)
+- Providers: editing a custom provider preserves model mappings and limits. Saving a custom OpenAI image model now lets it generate images. (thanks to @mv2sa and @Juupeee)
+- Settings/Agents: removing the last customization restores the built-in agent and leaves custom agents' names intact. (thanks to @Hayston1001)
+- Settings: hid the session recap and next-message suggestion switches, which had no effect in the extension. (thanks to @dancvv)
+
 ## [2.11.0] - 2026-12-18
 
 ### New

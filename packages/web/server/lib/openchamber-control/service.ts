@@ -49,6 +49,7 @@ import type { createUsageReadAction as usageAction } from './usage-read.js';
 import type { createFileOpenRequester } from './file-open.js';
 import type { createSessionLinker } from '../openchamber-sessions/session-link.js';
 import type { createLaterPages } from './later-pages.js';
+import { createResultReturns } from './result-returns.js';
 import type { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
 import type { createWatchRuntime } from '../watch/runtime.js';
 import type { createBrowserControlRouter } from '../browser-control/provider.js';
@@ -599,46 +600,8 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     }
   };
 
-  const assertReturnResult = (action: string, input: ControlInput, parentSessionID: string | null) => {
-    if (input.wait === true) throw new OpenChamberControlError('returnResult cannot be combined with wait', 400);
-    if (!dispatchResults) throw new OpenChamberControlError('Returning a session result is not available on this server', 503);
-    if (!parentSessionID) throw new OpenChamberControlError('returnResult needs a calling session to deliver the result to', 400);
-    if (!asNonEmptyString(input.prompt)) throw new OpenChamberControlError('returnResult requires prompt', 400);
-    if (action === 'session.send' && asNonEmptyString(input.sessionId) === parentSessionID) {
-      throw new OpenChamberControlError('returnResult cannot deliver a session\'s result to itself', 400);
-    }
-    return { dispatchResults, parentSessionID };
-  };
-
-  const RESULT_PENDING_NOTE = 'The session runs in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; a session you run with ownWork keeps sending each later answer the same way until it is archived, or until it sits idle after answering while 200 sessions report back and gives its place to a newer one; then read its later answers with session.messages. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
-
-  const scheduleResultDelivery = async (result: SessionActionResult, delivery: ReturnType<typeof assertReturnResult>, dispatchedAt: number, chosenByAuto?: true) => {
-    const { dispatchResults, parentSessionID } = delivery;
-    const afterIdleId = result.baselineIdleRecordId;
-    if (result.promptDispatched !== true) {
-      return { status: 'not-scheduled', reason: 'The prompt was not dispatched, so there is no result to return.' };
-    }
-    try {
-      const sentSession = 'action' in result && result.action === 'send'
-        ? await readSession(result.sessionId).catch(() => null)
-        : null;
-      const placement = sentSession?.metadata?.openchamber;
-      const registration: Parameters<typeof dispatchResults.register>[0] = {
-        parentSessionId: parentSessionID,
-        sessionId: result.sessionId,
-        dispatchedAt,
-      };
-      if (afterIdleId !== undefined) registration.afterIdleId = afterIdleId;
-      if (chosenByAuto || (isRecord(placement) && placement.chosenByAuto === true)) registration.chosenByAuto = true;
-      await dispatchResults.register(registration);
-      return { status: 'pending', note: RESULT_PENDING_NOTE };
-    } catch (error) {
-      return {
-        status: 'not-scheduled',
-        reason: `The session runs, but its result will not be delivered and nothing will wake you for it: ${error instanceof Error ? error.message : String(error)}. Do not wait for it: when you need its answer, read it yourself with session.messages.`,
-      };
-    }
-  };
+  const resultReturns = createResultReturns({ dispatchResults, readSession });
+  const { assertReturnResult, scheduleResultDelivery } = resultReturns;
 
   const executeSessionAction = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], signal: AbortSignal | undefined, contextSessionId: string | undefined, startedByExtension: string | undefined, remoteCreate: RemoteCreateOptions | null = null, chosenByAuto?: true) => {
     const lead = checkDispatchFlags(action, input);
@@ -721,8 +684,10 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     }
     const publicResult = { ...result };
     delete publicResult.baselineAssistantMessageId;
+    if (input.remoteOwner === undefined) delete publicResult.commandPosition;
     if (delivery || input.remoteOwner === undefined) delete publicResult.baselineIdleRecordId;
     if (delivery) return { ...publicResult, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt, chosenByAuto) };
+    if (action === 'session.send' && parentSessionID) await resultReturns.noteParentMessage(result, parentSessionID, startedAt);
     if (input.wait !== true) return publicResult;
     const client = await getClient(result.directory);
     const status = await waitForIdle({
@@ -932,6 +897,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   const remoteChildren = createRemoteChildren({
     reserveSlot: () => (machineWork ? machineWork.reserveSlot() : Promise.reject(new OpenChamberControlError('Agent slots are not kept on this server', 503))),
     register: (entry) => (dispatchResults ? dispatchResults.register(entry) : Promise.reject(new OpenChamberControlError('Returning a session result is not available on this server', 503))),
+    noteParentMessage: (message) => dispatchResults?.noteParentMessage(message) ?? Promise.resolve(),
     unregister: (id) => dispatchResults?.unregister(id) ?? Promise.resolve(),
     readSession: async (sessionID) => assertSessionExists(await getClient(), sessionID),
     archive: (sessionID) => sessionService.archive({ ids: [sessionID] }),
@@ -983,8 +949,8 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         }
         return result.body;
       }
-      if (action.startsWith('pool.')) {
-        if (!poolRuntime) throw new OpenChamberControlError('Pools are unavailable on this server', 503);
+      if (action.startsWith('squad.')) {
+        if (!poolRuntime) throw new OpenChamberControlError('Squads are unavailable on this server', 503);
         return poolRuntime.executeAction(action, input, asNonEmptyString(options.contextSessionId));
       }
       if (action.startsWith('workflow.')) {

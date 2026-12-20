@@ -16,6 +16,7 @@ import { createDesktopIdleUpdate } from './idle-update-window.mjs';
 import { createKeepAwake, createWindowsStayAwake, watchLocalWork } from './keep-awake.mjs';
 import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
 import { installDownloadedDesktopUpdate } from './update-install.mjs';
+import { makeAppImageInstallAtomic } from './appimage-install.mjs';
 import { z } from 'zod';
 import { ElectronSshManager } from './ssh-manager.mjs';
 import { createDesktopMachines } from './desktop-machines.mjs';
@@ -102,7 +103,7 @@ import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
-import { findReusableHostWindowIndex, hostReuseCandidate, normalizeNotificationInput, notificationOpenSessionPayload, notificationTargetDeepLink, readDeepLinkQueryParam, readTrimmedString, sessionDeepLinkTarget, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, hostReuseCandidate, normalizeNotificationInput, notificationOpenSessionPayload, notificationTargetDeepLink, readDeepLinkQueryParam, readTrimmedString, runtimeKeyForDeepLinkHost, sessionDeepLinkTarget, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 import { createTrackerItemClicks } from './notification-tracker-item.mjs';
 import { createDesktopTargetClicks } from './notification-extension.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
@@ -113,7 +114,7 @@ import { probeDirectHostWithRetry } from './host-probe-policy.mjs';
 import { probeElectronHostWithDeadline } from './electron-host-probe.mjs';
 import { requestRemoteHostUpdate } from './remote-host-update.mjs';
 import { assertUpdaterCapability, enableMacosDirectContentsUpdates, readLinuxPackageType } from './updater-capability.mjs';
-import { relaunchAfterExit } from './linux-relaunch.mjs';
+import { relaunchInstalledApp, runsFromAppImage } from './linux-relaunch.mjs';
 import { installLinuxPackage } from './linux-package-install.mjs';
 import { checkForDesktopUpdate, markDesktopUpdateDownloaded } from './updater-check.mjs';
 import { createSystemShutdownTracker, downloadDesktopUpdateWithProgress, handleDesktopUpdatePreferenceCommand, isAutoUpdateSupported, readAutoUpdateEnabled, startBackgroundDesktopUpdateDownload, tryInstallUpdateOnQuit } from './auto-update.mjs';
@@ -486,12 +487,7 @@ const isLinuxPackageInstall = () => process.platform === 'linux'
 
 const devRelaunchExitCode = Number(process.env.OPENCHAMBER_ELECTRON_DEV_RELAUNCH_EXIT_CODE) || null;
 
-const relaunchApp = () => {
-  if (devRelaunchExitCode) return devRelaunchExitCode;
-  if (isLinuxPackageInstall()) relaunchAfterExit();
-  else app.relaunch();
-  return 0;
-};
+const relaunchApp = () => devRelaunchExitCode || relaunchInstalledApp({ app, isLinuxPackageInstall });
 
 const systemShutdown = createSystemShutdownTracker({ log, onCommitted: () => { state.quitRequested = true; } });
 const unsavedPageGuard = createUnsavedPageGuard({
@@ -2533,7 +2529,7 @@ const openHostWindow = async (host, route = null, { reuseOpenWindow = false } = 
       requestHeaders: sanitizeRuntimeRequestHeaders(host.requestHeaders || {}),
     };
   }
-  const browserWindow = await createAdditionalWindow(withWindowRoute(windowUrl, route), { ...runtimeConfig, explicitRuntime: true, runtimeKey: `host:${host.id}` });
+  const browserWindow = await createAdditionalWindow(withWindowRoute(windowUrl, route), { ...runtimeConfig, explicitRuntime: true, runtimeKey: runtimeKeyForDeepLinkHost(host.id) });
   if (browserWindow) {
     browserWindow.__ocHostWindowId = host.id;
     browserWindow.__ocHostWindowBaseUrl = windowUrl;
@@ -2967,6 +2963,7 @@ const setupAutoUpdater = () => {
   autoUpdater.fullChangelog = true;
   autoUpdater.disableWebInstaller = false;
   autoUpdater.logger = log;
+  if (runsFromAppImage({ app, isLinuxPackageInstall })) makeAppImageInstallAtomic({ updater: autoUpdater, log });
   applyUpdaterChannel(readUpdateChannel());
 
   autoUpdater.on('download-progress', (progress) => {

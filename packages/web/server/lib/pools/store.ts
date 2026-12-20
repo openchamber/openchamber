@@ -90,7 +90,7 @@ export function createPoolStore(dataDir: string) {
       if (pool?.owner === sessionId) indexPool(open(), pool);
       return read();
     });
-    if (!found) throw new OpenChamberControlError('Pool not found for this lead', 404);
+    if (!found) throw new OpenChamberControlError('Squad not found for this lead', 404);
     const revision = z.number().parse(found.revision);
     const task = isString(found.task) ? itemSchema.parse(JSON.parse(found.task)) : undefined;
     const details = task && {
@@ -99,7 +99,7 @@ export function createPoolStore(dataDir: string) {
       summary: task.attempt ? undefined : task.summary, evidence: task.attempt ? undefined : task.evidence,
     };
     if (!key) return { sessionId, poolId, revision, tasks: queueSchema.parse(JSON.parse(z.string().parse(found.queue))), details };
-    if (!details) throw new OpenChamberControlError('Pool task not found', 404);
+    if (!details) throw new OpenChamberControlError('Squad task not found', 404);
     return details;
   }
   function transaction<T>(change: (save: (pool: Pool) => void) => T) {

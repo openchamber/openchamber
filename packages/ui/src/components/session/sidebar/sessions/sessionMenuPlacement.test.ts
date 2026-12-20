@@ -41,8 +41,8 @@ describe('resolveSessionMenuPlacement', () => {
     expect(placementOf(session('root', '/repo'))).toEqual({ projectId: 'project-a', folderOwnerKey: 'project-a', ownsWork: true });
   });
 
-  test('a session in a linked worktree files in the worktree and leaves Track / Done to it', () => {
-    expect(placementOf(session('wt', '/repo-wt'))).toEqual({ projectId: 'project-a', folderOwnerKey: 'work:/repo-wt', ownsWork: false });
+  test('a linked worktree session keeps its folder and has its own Track / Done', () => {
+    expect(placementOf(session('wt', '/repo-wt'))).toEqual({ projectId: 'project-a', folderOwnerKey: 'work:/repo-wt', ownsWork: true });
   });
 
   test('a review nested under its session belongs to that work', () => {

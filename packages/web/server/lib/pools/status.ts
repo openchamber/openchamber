@@ -1,5 +1,6 @@
 import type { Item, Pool, Spent } from './contracts.js';
 import { blockers, heldResources, projection, type Held } from './queue.js';
+import { shown } from './names.js';
 import type { PoolPlan } from './store.js';
 
 export interface LiveUsage { tokens?: number | undefined; cost?: number | undefined; updatedAt?: number | undefined }
@@ -38,7 +39,7 @@ export function poolStatus(pool: Pool, plans: PoolPlan[], usageOf: UsageOf, now:
   const tasks = pool.tasks.map(item => taskStatus(pool, item, held, usageOf, now));
   const queued = tasks.filter(task => task.state === 'queued');
   const times = queued.flatMap(task => task.queuedAt ?? []);
-  const summary = projection(pool);
+  const summary = shown(projection(pool));
   return {
     ...summary, now, limit: pool.limit,
     free: Math.max(0, pool.limit - pool.tasks.filter(task => task.attempt).length),

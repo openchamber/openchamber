@@ -62,7 +62,7 @@ const waitWithoutEstimate = (since: number | null, now: number) => ({
 const poolRow = (pool: PoolStatus) => {
   const waiting = pool.tasks.flatMap(({ key, waitingFor }) => (waitingFor?.length ? [{ key, reasons: waitingFor }] : []));
   return {
-    poolId: pool.poolId, goal: shorten(pool.goal), state: pool.state, total: pool.total, done: pool.done,
+    squadId: pool.squadId, goal: shorten(pool.goal), state: pool.state, total: pool.total, done: pool.done,
     running: pool.running, blocked: pool.blocked, queued: pool.queued, limit: pool.limit, free: pool.free,
     claimable: pool.claimable, oldestQueuedAt: pool.oldestQueuedAt ?? null,
     tokens: pool.tokens, cost: pool.cost, spendMissing: pool.spendMissing,
@@ -151,7 +151,7 @@ export const createTeamStatus = ({ journal, directions, roster, steps, isHeld, c
         missingTokens: missing(everyone, 'tokens'), missingCost: missing(everyone, 'cost'),
         lead: { tokens: lead?.tokens ?? null, cost: lead?.cost ?? null },
       },
-      members, pools: readPoolStatus(owner).map(poolRow),
+      members, squads: readPoolStatus(owner).map(poolRow),
     };
   };
 };

@@ -393,7 +393,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   );
   const showsEditor = hasOpenEditorFile && (contextEditorVisible || !contextEditorTreeVisible);
   const isTreeOnly = !isVertical && activeTab?.mode === 'file' && !showsEditor;
-  const isExpanded = Boolean(isOpen && zoneView.expanded && !isTreeOnly && !variant);
+  const isExpanded = useUIStore((state) => isOpen && state.expandedContextZone === zone && !isTreeOnly && !variant);
   const manualSize = useUIStore((state) => state.contextZoneSizes[zone]);
   const desiredSize = isTreeOnly
     ? contextEditorTreeWidth

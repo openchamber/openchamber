@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/electron",
-  "version": "2.11.0",
+  "version": "2.11.1",
   "private": true,
   "description": "Electron desktop runtime for OpenChamber",
   "author": "OpenChamber",
@@ -17,10 +17,10 @@
   "devDependencies": {
     "@effect/platform-node": "4.1.0",
     "@electron/rebuild": "^4.2.0",
-    "@opencode/plugin": "2.6.4",
-    "@opencode/schema": "2.6.4",
-    "@opencode/server": "2.6.4",
-    "@opencode/util": "2.6.4",
+    "@opencode/plugin": "2.6.6",
+    "@opencode/schema": "2.6.6",
+    "@opencode/server": "2.6.6",
+    "@opencode/util": "2.6.6",
     "effect": "4.1.0",
     "electron": "^45.6.1",
     "electron-builder": "^26.0.0",

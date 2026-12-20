@@ -134,16 +134,25 @@ import { Service as OCPty } from "./pty.js";\n${code}`
     });
     build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
-      const moved = 'Moved: (result) => drain(sessionID, result.at, promotable),';
-      const children = 'const children = yield* store.list({ directory: session.location.directory, parentID: session.id });';
-      if (code.includes(moved) || (code.includes('Effect.fn("SessionMove.move")') && code.includes(children))) {
+      const moved = 'Moved: (result) => drain(sessionID, result.at),';
+      const serialize = 'yield* admission.serialized(input.sessionID, Effect.gen(function* () {';
+      const committed = 'yield* bus.publishAll([first, ...cancellations.slice(1), moved]);\n          return;';
+      const poke = 'yield* execution.poke(input.sessionID);';
+      if (code.includes(moved) || code.includes('Effect.fn("SessionMove.move")')) {
         const release = 'afterWorktreeMove(Effect, bus, store, session)';
-        rewritten.add(code.includes(moved) ? 'active' : 'idle');
+        const active = code.includes(moved);
+        if (!active && ![serialize, committed, poke].every((anchor) => code.includes(anchor))) {
+          throw new Error('Cannot find OpenCode direct session move');
+        }
+        rewritten.add(active ? 'active' : 'idle');
+        const patched = active
+          ? code.replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at))),`)
+          : code.replace(serialize, `const movedDirectly = ${serialize}`)
+            .replace(committed, committed.replace('return;', 'return true;'))
+            .replace(poke, `${poke}\n      if (movedDirectly) yield* ${release};`);
         return {
           loader: 'js',
-          contents: `import { afterWorktreeMove } from "openchamber:windows-worktrees";\n${code}`
-            .replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at, promotable))),`)
-            .replace(children, `if (!admitted) yield* ${release};\n${children}`),
+          contents: `import { afterWorktreeMove } from "openchamber:windows-worktrees";\n${patched}`,
         };
       }
       const failure = 'function removeFailure(directory, error) {';
@@ -187,6 +196,34 @@ const headWatchPlugin = (rewritten) => ({
         contents: code
           .replace(names, `${names} const headUnchanged = globalThis.__openchamberHeadGuard?.(input);`)
           .replace(check, 'if (file && (!names.has(file) || headUnchanged?.()))'),
+      };
+    });
+  },
+});
+
+const quietSubagentReportPlugin = (rewritten) => ({
+  name: 'opencode-quiet-subagent-report',
+  setup(build) {
+    build.onResolve({ filter: /^openchamber:quiet-subagent-report$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'quiet-subagent-report.mjs') }));
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      const start = code.indexOf('const deliverReport = Effect.fnUntraced(');
+      if (start === -1) return undefined;
+      const end = code.indexOf('const settleHeldReport = ', start);
+      let body = code.slice(start, end);
+      for (const [original, next] of [
+        ['const delivered = yield* ', `const quiet = __ocTakeQuietReport({ report, join, parent: yield* deps.store.get(parentID) });
+      const delivered = yield* `],
+        ['wake: true', 'wake: !quiet'],
+        ['yield* deps.poke(parentID);', 'yield* quiet ? __ocWakeAtLimit(Effect, { report, deps }) : deps.poke(parentID);'],
+      ]) {
+        if (end === -1 || body.split(original).length !== 2) throw new Error(`Cannot find the OpenCode subagent report wake: ${original}`);
+        body = body.replace(original, next);
+      }
+      rewritten.add(args.path);
+      return {
+        loader: 'js',
+        contents: `import { takeQuietReport as __ocTakeQuietReport, wakeAtLimit as __ocWakeAtLimit } from "openchamber:quiet-subagent-report";\n${code.slice(0, start)}${body}${code.slice(end)}`,
       };
     });
   },
@@ -501,6 +538,24 @@ const v1MigrationPlugin = (coreDir) => ({
   },
 });
 
+const undiciPlugin = {
+  name: 'opencode-undici',
+  setup(build) {
+    build.onResolve({ filter: /^undici(?:\/|$)/ }, (args) => ({
+      path: path.join(packageDir('undici', webRoot), args.path === 'undici' ? 'index.js' : args.path.slice('undici/'.length)),
+    }));
+  },
+};
+
+const assertUndiciNotOlder = (coreDir) => {
+  const pinned = readManifest(webRoot).dependencies?.undici;
+  const expected = readManifest(coreDir).dependencies?.undici;
+  if (!expected) throw new Error('@opencode/core no longer lists undici in dependencies');
+  if (Bun.semver.order(pinned, expected) < 0) {
+    throw new Error(`packages/web/package.json pins undici ${pinned}, older than the ${expected} @opencode/core names`);
+  }
+};
+
 const nativeLoaderPlugin = {
   name: 'opencode-native-loaders',
   setup(build) {
@@ -563,6 +618,8 @@ export const bundleOpenCodeServer = async ({
     throw new Error(`Installed @opencode/server ${serverVersion} does not match the pinned ${pinnedVersion}; run bun install.`);
   }
 
+  assertUndiciNotOlder(coreDir);
+
   const assetsDir = path.join(outputDir, 'assets');
   fs.rmSync(outputDir, { recursive: true, force: true });
   fs.mkdirSync(assetsDir, { recursive: true });
@@ -575,6 +632,7 @@ export const bundleOpenCodeServer = async ({
   const headWatches = new Set();
   const worktreeReleases = new Set();
   const chatCards = new Set();
+  const quietSubagentReports = new Set();
   const mcpPoolCwds = new Set();
   const generateLocations = new Set();
   const preserveRevertFiles = new Set();
@@ -602,12 +660,14 @@ export const bundleOpenCodeServer = async ({
       chatCardsPlugin(chatCards),
       headWatchPlugin(headWatches),
       worktreeReleasePlugin(worktreeReleases),
+      quietSubagentReportPlugin(quietSubagentReports),
       mcpPoolCwdPlugin(mcpPoolCwds),
       generateLocationPlugin(generateLocations),
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(webRoot, 'opencode-server', 'plugin-secrets.mjs')),
       preserveRevertFilesPlugin(preserveRevertFiles),
       workerUrlPlugin(workerUrls),
       clientTlsHttp1Plugin(clientTlsAgents),
+      undiciPlugin,
       sqliteStatementsPlugin(sqliteClients),
       pacoteGitFallbackPlugin(pacoteGitFallbacks),
       v1MigrationPlugin(coreDir),
@@ -619,6 +679,7 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
+  if (!quietSubagentReports.size) throw new Error('Failed to hold interim subagent notes');
   if (!chatCards.size) throw new Error('Failed to bundle Code Mode chat cards');
   if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
@@ -672,11 +733,16 @@ const assertWebNativeDependenciesMatch = (coreDir) => {
   const webManifest = readManifest(webRoot);
   const coreManifest = readManifest(coreDir);
   for (const name of WEB_NATIVE_DEPENDENCIES) {
-    const expected = coreManifest.dependencies?.[name];
-    const actual = webManifest.dependencies?.[name];
-    if (!expected) throw new Error(`@opencode/core no longer lists ${name} in dependencies`);
-    if (actual !== expected) {
-      throw new Error(`packages/web/package.json must pin ${name} to ${expected} (matches @opencode/core), got ${actual ?? '(missing)'}`);
+    const named = coreManifest.dependencies?.[name];
+    const pinned = webManifest.dependencies?.[name];
+    if (!named) throw new Error(`@opencode/core no longer lists ${name} in dependencies`);
+    if (!pinned) throw new Error(`packages/web/package.json must list ${name} in dependencies`);
+    const bundled = readManifest(packageDir(name, coreDir)).version;
+    if (pinned !== bundled) {
+      throw new Error(`packages/web/package.json pins ${name} to ${pinned}, but the bundle takes its JavaScript from ${bundled}. Pin ${named}, which @opencode/core names, or set ${pinned} in the root package.json overrides too`);
+    }
+    if (Bun.semver.order(pinned, named) < 0) {
+      throw new Error(`The override holds ${name} at ${pinned}, older than the ${named} @opencode/core names. Remove it and pin ${named}`);
     }
   }
 };

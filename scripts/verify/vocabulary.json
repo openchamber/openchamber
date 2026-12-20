@@ -95,7 +95,6 @@
   "timeline.entry": {"selector": "[role=\"dialog\"] [data-timeline-message-id] > p", "means": "The prompt preview in the Conversation Timeline dialog; a click scrolls the chat to it."},
   "pinnedMessages.row": {"selector": "aside[aria-label=\"Work status\"] button[aria-label=\"Go to message\"]", "means": "A row of the Pinned messages section in the Work status card; a click jumps to the message."},
   "pinnedMessages.rowText": {"selector": "aside[aria-label=\"Work status\"] :has(> button[aria-label=\"Go to message\"])", "means": "A row of the Pinned messages section with its text; pair it with the text it shows."},
-  "openDecisions.row": {"selector": "aside[aria-label=\"Work status\"] [data-open-decision-row]", "means": "A row of the Open decisions section in the Work status card: an unanswered reply block or an open page; pair it with the row's text. A click on it jumps to the message."},
   "workStatus": {"selector": "aside[aria-label=\"Work status\"]", "means": "The Work status card beside the chat: session, context, project and branch."},
   "chat.table": {"selector": "[data-markdown-content] table", "means": "A Markdown table in an answer."},
   "chat.heading": {"selector": "[data-markdown-content] h1, [data-markdown-content] h2", "means": "A Markdown heading in an answer."},

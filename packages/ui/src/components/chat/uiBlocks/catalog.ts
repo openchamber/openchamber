@@ -608,17 +608,13 @@ export function answeringFrame(root: BlockValue, extensions: ExtensionBlocks): s
   return found;
 }
 
-export const asksSomethingOf = (root: BlockValue, extensions: ExtensionBlocks): boolean => (
-  blockFields(root).length > 0 || blockButtonCount(root) > 0 || answeringFrame(root, extensions) !== null
-);
-
-export function askingTitle(root: BlockValue, extensions: ExtensionBlocks): string | null {
+function askingTitle(root: BlockValue): string | null {
   let title: string | null = null;
   let found = false;
   eachNode(root, (node, cardTitle) => {
     if (found) return;
     const field = fieldOf(node);
-    if (!field && node.typeName !== 'Button' && !extensions.get(node.typeName)?.answers) return;
+    if (!field && node.typeName !== 'Button') return;
     found = true;
     title = cardTitle.trim() || (field ? (field.label !== field.name ? field.label : field.name) : null);
   });
@@ -649,11 +645,9 @@ function visibleText(root: BlockValue): string {
   return words.filter((word) => word !== undefined && word !== '').join(' ');
 }
 
-export const askedQuestion = (root: BlockValue, extensions: ExtensionBlocks): string | null => (
-  askingTitle(root, extensions) ?? blockQuestions(root)[0] ?? null
+export const blockSummary = (root: BlockValue): string => (
+  askingTitle(root) ?? blockQuestions(root)[0] ?? visibleText(root)
 );
-
-export const blockSummary = (root: BlockValue): string => askedQuestion(root, NO_EXTENSION_BLOCKS) ?? visibleText(root);
 
 export type BlockPath = string;
 export const blockPath = (parent: BlockPath, index: number): BlockPath => (parent ? `${parent}/${index}` : String(index));

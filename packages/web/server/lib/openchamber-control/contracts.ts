@@ -1,3 +1,4 @@
+import type { CommandPosition } from '../openchamber-sessions/command-position.js';
 import type { ControlOptions } from './service.js';
 import type { TextMessage } from './session-text-messages.js';
 import type { FolderRef } from './session-folders.js';
@@ -34,6 +35,8 @@ export interface SessionActionResult {
   folder?: FolderRef;
   folderError?: string;
   promptDispatched: boolean;
+  assignmentId?: string;
+  commandPosition?: CommandPosition;
   baselineAssistantMessageId?: string;
   baselineIdleRecordId?: string | null;
   lastAssistantMessage?: TextMessage | null;
@@ -66,7 +69,8 @@ export interface SessionControlExecute {
 export interface ControlInput {
   poolId?: unknown;
   selectedKey?: unknown;
-  pool?: unknown;
+  squadId?: unknown;
+  squad?: unknown;
   name?: unknown;
   title?: unknown;
   model?: unknown;

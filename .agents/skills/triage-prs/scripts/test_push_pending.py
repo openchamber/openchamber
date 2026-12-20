@@ -1,4 +1,4 @@
-"""Local regression fixtures; no GitHub requests or git remotes."""
+"""Local regression fixtures; no GitHub requests, and git remotes are local folders."""
 
 import importlib.util
 import json
@@ -64,14 +64,14 @@ class PendingTests(unittest.TestCase):
 
     def test_requires_canonical_pr_target(self):
         pr = self.live(self.commit)["pullRequest"]
-        pending.checked_pr(9, "example", "branch", {"pullRequest": pr})
+        pending.checked_pr(9, "example/openchamber", False, "branch", {"pullRequest": pr})
         for draft in (True, None):
             with self.assertRaisesRegex(ValueError, "draft"):
-                pending.checked_pr(9, "example", "branch", {"pullRequest": {**pr, "isDraft": draft}})
+                pending.checked_pr(9, "example/openchamber", False, "branch", {"pullRequest": {**pr, "isDraft": draft}})
         for ref, repo in (("other", pending.REPO), ("main", "example/openchamber")):
             pr["baseRef"] = {"name": ref, "repository": {"nameWithOwner": repo}}
             with self.assertRaisesRegex(ValueError, "no longer targets"):
-                pending.checked_pr(9, "example", "branch", {"pullRequest": pr})
+                pending.checked_pr(9, "example/openchamber", False, "branch", {"pullRequest": pr})
 
     def live(self, head, branch="branch", main=None):
         return {
@@ -79,7 +79,7 @@ class PendingTests(unittest.TestCase):
             "pullRequest": {
                 "number": 9, "state": "OPEN", "isDraft": False, "maintainerCanModify": True,
                 "headRefName": branch, "headRefOid": head,
-                "headRepository": {"nameWithOwner": "example/openchamber", "isArchived": False,
+                "headRepository": {"id": "fork", "nameWithOwner": "example/openchamber", "isArchived": False,
                                    "owner": {"__typename": "User"}},
                 "baseRef": {"name": "main", "repository": {"nameWithOwner": pending.REPO}},
             },
@@ -182,6 +182,158 @@ class PendingTests(unittest.TestCase):
                 self.assertIn("PR HEAD AND FORK BRANCH CONFIRMED",
                               pending.process(9, commit, False, confirm_only=True))
         self.assertEqual((self.state / "pushed.txt").read_text().strip(), commit)
+
+    def check(self, repository, *, source, head="example/openchamber", may_modify=True, **remote):
+        """Read-only check of a candidate prepared as `source` against a live head repository."""
+        (self.state / "cur.txt").write_text(f"{source} branch {str(may_modify).lower()} {self.commit}\n")
+        self.git("commit", "-q", "--amend", "-m", "Reviewed change", "--date=2001-01-01T00:00:00")
+        commit = self.git("rev-parse", "HEAD")
+        receipt = self.state / f"pending-ci-{commit}.json"
+        receipt.write_text(json.dumps({**self.receipt, "commit": commit,
+                                       "source": {**self.receipt["source"], "repository": repository}}))
+        before = receipt.read_bytes()
+        live = self.live(self.commit)
+        live["pullRequest"]["maintainerCanModify"] = may_modify
+        live["pullRequest"]["headRepository"].update(nameWithOwner=head, **remote)
+        urls = []
+
+        def local_git(*args):
+            self.assertNotEqual(args[0], "push")
+            if args[0] == "ls-remote":
+                urls.append(args[3])
+                return f"{self.commit}\trefs/heads/branch"
+            return self.git(*args)
+
+        with patch.object(pending, "ROOT", self.root), \
+                patch.object(pending, "worktree_git", return_value=local_git), \
+                patch.object(pending, "github", return_value=live):
+            result = pending.process(9, commit, False)
+        self.assertEqual(receipt.read_bytes(), before)
+        self.assertIn(f"-> {head}:branch", result)
+        self.assertEqual(urls, [f"https://github.com/{head}.git"])
+
+    def test_same_repository_branch_needs_write_permission_instead_of_maintainer_edits(self):
+        same = {"source": "openchamber", "head": pending.REPO, "may_modify": False,
+                "owner": {"__typename": "Organization"}}
+        for permission in ("WRITE", "MAINTAIN", "ADMIN"):
+            self.check(pending.REPO, **same, viewerPermission=permission)
+        for permission in ("READ", "TRIAGE", None):
+            with self.subTest(permission=permission), self.assertRaisesRegex(ValueError, "No write permission"):
+                self.check(pending.REPO, **same, viewerPermission=permission)
+        with self.assertRaisesRegex(ValueError, "read-only"):
+            self.check(pending.REPO, **same, viewerPermission="ADMIN", isArchived=True)
+
+    def test_fork_with_maintainer_edits_off_is_refused_whatever_our_permission(self):
+        for source, head in (("example", "example/openchamber"), ("example/renamed", "example/renamed"),
+                             ("openchamber/renamed", "openchamber/renamed")):
+            repository = source if "/" in source else f"{source}/openchamber"
+            with self.subTest(head=head), self.assertRaisesRegex(ValueError, "Maintainer edits"):
+                self.check(repository, source=source, head=head, may_modify=False, viewerPermission="ADMIN")
+
+    def test_recorded_fork_name_must_stay_the_live_one(self):
+        self.check("example/renamed", source="example/renamed", head="example/renamed")
+        with patch.object(pending, "resolves_to", return_value=True):
+            for head in ("example/other", "example/openchamber", "other/renamed", pending.REPO):
+                with self.subTest(head=head), self.assertRaisesRegex(ValueError, "repository differs"):
+                    self.check("example/renamed", source="example/renamed", head=head, viewerPermission="ADMIN")
+
+    def test_bare_owner_accepts_another_name_only_for_the_same_repository(self):
+        found = "fork"
+
+        def gh(*args, cwd=None):
+            if args[0] != "gh":
+                return actual(*args, cwd=cwd)
+            self.assertIn("name=openchamber", args)
+            return json.dumps({"data": {"repository": found and {"id": found}}})
+
+        actual = pending.run
+        with patch.object(pending, "run", side_effect=gh):
+            self.check("example/openchamber", source="example", head="example/renamed")
+            for found, head in (("another", "example/renamed"), (None, "example/renamed"), ("fork", "other/renamed")):
+                with self.subTest(found=found, head=head), self.assertRaisesRegex(ValueError, "repository differs"):
+                    self.check("example/openchamber", source="example", head=head)
+
+    @unittest.skipUnless(shutil.which("jq"), "requires jq to validate the producer")
+    def test_preparation_records_the_live_head_repository_in_state_and_receipt(self):
+        metadata = json.dumps({key: self.receipt[key] for key in
+                               ("reviewed", "subject", "authorComment", "closes", "notes", "declined")})
+        self.git("checkout", "-q", "--detach")
+        self.git("branch", "branch", self.commit)
+        self.git("branch", "-f", "main", self.base)
+        self.git("remote", "add", "origin", str(self.wt))
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        shim = bin_dir / "gh"
+        shim.write_text('#!/bin/sh\necho "$HEAD_REPOSITORY branch $MAY_MODIFY"\n')
+        shim.chmod(0o700)
+        for repository, recorded, may_modify in (("example/renamed", "example/renamed", "true"),
+                                                 ("example/openchamber", "example", "true"),
+                                                 (pending.REPO, "openchamber", "false"),
+                                                 ("null", None, "false")):
+            with self.subTest(repository=repository):
+                (self.root / repository).parent.mkdir(exist_ok=True)
+                (self.root / f"{repository}.git").symlink_to(self.wt)
+                (self.state / "cur.txt").unlink(missing_ok=True)
+                self.git("checkout", "-q", "--detach", self.base)
+                env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HEAD_REPOSITORY": repository,
+                       "MAY_MODIFY": may_modify, "TRIAGE_WT": str(self.wt), "TRIAGE_STATE": str(self.state),
+                       "TRIAGE_SKIP_INSTALL": "1", "TRIAGE_DISCARD": "1", "GIT_CONFIG_COUNT": "1",
+                       "GIT_CONFIG_KEY_0": f"url.{self.root}/.insteadOf", "GIT_CONFIG_VALUE_0": "https://github.com/"}
+                prep = subprocess.run(["bash", str(SCRIPTS / "prep.sh"), "9"], text=True, capture_output=True,
+                                      check=False, env=env)
+                if recorded is None:
+                    self.assertNotEqual(prep.returncode, 0)
+                    self.assertFalse((self.state / "cur.txt").exists())
+                    continue
+                self.assertEqual(prep.returncode, 0, prep.stderr)
+                self.assertNotIn("we cannot push", prep.stdout)
+                self.assertEqual((self.state / "cur.txt").read_text(),
+                                 f"{recorded} branch {may_modify} {self.commit}\n")
+                finish = subprocess.run(
+                    ["bash", str(SCRIPTS / "staged-finish.sh"), "commit", str(self.wt), str(self.state),
+                     "fresh", self.base, self.receipt["tree"], "9"],
+                    input=metadata, text=True, capture_output=True, check=False, env=env)
+                self.assertEqual(finish.returncode, 0, finish.stderr)
+                receipt = Path(finish.stdout.splitlines()[-1].removeprefix("receipt="))
+                self.assertEqual(json.loads(receipt.read_text())["source"],
+                                 {"repository": repository, "ref": "refs/heads/branch", "lease": self.commit})
+                receipt.unlink()
+
+    def test_finish_pushes_to_the_recorded_repository_under_the_lease(self):
+        self.git("checkout", "-q", "--detach")
+        self.git("branch", "-f", "main", self.base)
+        self.git("remote", "add", "origin", str(self.wt))
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        for name in ("gh", "sleep"):
+            (bin_dir / name).write_text("#!/bin/sh\nexit 0\n")
+            (bin_dir / name).chmod(0o700)
+        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TRIAGE_WT": str(self.wt),
+               "TRIAGE_STATE": str(self.state), "GIT_CONFIG_COUNT": "1",
+               "GIT_CONFIG_KEY_0": f"url.{self.root}/.insteadOf", "GIT_CONFIG_VALUE_0": "https://github.com/"}
+        # Only the expected repository exists, so a push anywhere else fails.
+        for source, repository, branch, tip, code in (
+                ("example/renamed", "example/renamed", "branch", self.commit, 0),
+                ("example", "example/openchamber", "branch", self.commit, 0),
+                ("openchamber", pending.REPO, "branch", self.commit, 0),
+                ("example/renamed", "example/renamed", "branch", self.base, 3),
+                ("openchamber", pending.REPO, "main", self.base, 1)):
+            with self.subTest(source=source, branch=branch, tip=tip):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.git("branch", "-f", branch, tip)
+                self.git("read-tree", "-u", "--reset", self.receipt["tree"])
+                (self.state / "pushed.txt").unlink(missing_ok=True)
+                (self.state / "cur.txt").write_text(f"{source} {branch} true {self.commit}\n")
+                link = self.root / f"{repository}.git"
+                link.parent.mkdir(exist_ok=True)
+                link.symlink_to(self.wt)
+                result = subprocess.run(["bash", str(SCRIPTS / "finish.sh"), "9", "Landed", "Thanks"], text=True,
+                                        capture_output=True, check=False, env=env)
+                link.unlink()
+                self.assertEqual(result.returncode, code, result.stderr)
+                landed = self.git("rev-parse", "HEAD") if code == 0 else tip
+                self.assertEqual(self.git("rev-parse", f"refs/heads/{branch}"), landed)
+                self.assertEqual((self.state / "pushed.txt").exists(), code == 0)
 
     def test_empty_delta_is_refused(self):
         self.git("commit", "-qm", "Empty", "--allow-empty")

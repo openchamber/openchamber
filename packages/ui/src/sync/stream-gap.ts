@@ -25,18 +25,3 @@ export function subscribeStreamGap(listener: StreamGapListener): () => void {
     listeners.delete(listener)
   }
 }
-
-type UpstreamGapListener = (owner: string) => void
-
-const upstreamListeners = new Set<UpstreamGapListener>()
-
-export function notifyUpstreamGap(owner: string): void {
-  for (const listener of upstreamListeners) listener(owner)
-}
-
-export function subscribeUpstreamGap(listener: UpstreamGapListener): () => void {
-  upstreamListeners.add(listener)
-  return () => {
-    upstreamListeners.delete(listener)
-  }
-}

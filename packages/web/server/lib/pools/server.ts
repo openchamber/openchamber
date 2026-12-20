@@ -9,6 +9,7 @@ import type { createWorkflowServices } from '../workflows/services.js';
 import { createPoolRuntime } from './runtime.js';
 import { createPoolMailbox, receivePoolKnowledge } from './mailbox.js';
 import { knowledgeInput } from './contracts.js';
+import { storedId } from './names.js';
 
 export function createPoolServer(
   dataDir: string,
@@ -30,7 +31,7 @@ export function createPoolServer(
     ownerDirectory: async (sessionID) => {
       const owner = await client().session.get({ sessionID });
       const link = owner.metadata?.openchamber;
-      if (owner.parentID || (isRecord(link) && link.kind === 'workflow-agent')) throw new Error('Only a primary session can own a pool');
+      if (owner.parentID || (isRecord(link) && link.kind === 'workflow-agent')) throw new Error('Only a primary session can own a squad');
       return owner.location.directory;
     },
   });
@@ -40,8 +41,8 @@ export function createPoolServer(
     ...pools, mailbox,
     async executeAction(...args: Parameters<typeof pools.executeAction>) {
       const [action, input, session] = args;
-      if (action === 'pool.knowledge' && session && mailbox.active(session) && await enabled()) {
-        return mailbox.exchange(session, z.string().min(1).parse(input.poolId), knowledgeInput.parse(input.pool ?? {}));
+      if (action === 'squad.knowledge' && session && mailbox.active(session) && await enabled()) {
+        return mailbox.exchange(session, storedId(z.string().min(1).parse(input.squadId)), knowledgeInput.parse(input.squad ?? {}));
       }
       return pools.executeAction(...args);
     },

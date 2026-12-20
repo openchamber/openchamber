@@ -7,7 +7,7 @@ import { createNativeNotifier, createPermissionRequest, notifierLine, requestPer
 test('a notification for a session opens that session when clicked', () => {
   const line = notifierLine({ title: ' Agent finished ', body: 'Release notes are ready', sessionId: 'ses_a/b' });
   assert.ok(line.endsWith('\n'));
-  assert.deepEqual(JSON.parse(line), { title: 'Agent finished', body: 'Release notes are ready', url: 'openchamber://session/ses_a%2Fb', tag: 'ses_a/b', id: null, thread: 'ses_a/b', sound: null, silent: false });
+  assert.deepEqual(JSON.parse(line), { title: 'Agent finished', body: 'Release notes are ready', url: 'openchamber://session/ses_a%2Fb?host=local', tag: 'ses_a/b', id: null, thread: 'ses_a/b', sound: null, silent: false });
 });
 
 test('a silent payload reaches the helper as silent and keeps no sound', () => {
@@ -85,7 +85,7 @@ test('a pull request notification shown without the app links by an id the serve
 });
 
 test('a reply notification shown without the app opens its session at that message', () => {
-  assert.equal(JSON.parse(notifierLine({ title: 'Reply', sessionId: 'ses_1', messageId: 'msg 9' })).url, 'openchamber://session/ses_1?message=msg%209');
+  assert.equal(JSON.parse(notifierLine({ title: 'Reply', sessionId: 'ses_1', messageId: 'msg 9' })).url, 'openchamber://session/ses_1?host=local&message=msg%209');
 });
 
 test('asking for notification permission reports what macOS answered, and an unreadable answer as unknown', { skip: process.platform === 'win32' }, async (t) => {

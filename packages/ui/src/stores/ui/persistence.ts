@@ -319,8 +319,8 @@ const uiStorePersistOptions = {
   },
   partialize: (state) => ({
     theme: state.theme,
-    isSidebarOpen: state.isSidebarOpen,
-    sidebarFoldedForExpandedZone: state.sidebarFoldedForExpandedZone,
+    isSidebarOpen: state.isSidebarOpen || state.sidebarFoldedForExpandedZone,
+    sidebarFoldedForExpandedZone: false,
     sidebarWidth: state.sidebarWidth,
     contextPanelByDirectory: withoutForeignComparisons(state.contextPanelByDirectory),
     contextRailOrder: state.contextRailOrder,

@@ -36,7 +36,7 @@ export function createPoolMailbox() {
   }
   async function exchange(session: string, poolId: string, input: z.infer<typeof knowledgeInput>) {
     const claim = claims.get(session);
-    if (!claim || claim.route.runId !== poolId) throw new Error('No current claim for this pool');
+    if (!claim || claim.route.runId !== poolId) throw new Error('No current claim for this squad');
     const { hub, runId, agentKey, requestId, directory } = claim.route;
     const store = claim.outbox();
     if (!store) throw new Error('The machine outbox is unavailable');
@@ -48,10 +48,10 @@ export function createPoolMailbox() {
       await store.write({
         id, hub, sessionId: session, recipient: { kind: 'workflow-agent', runId, agentKey },
         metadata: { source: 'openchamber-session', sessionID: session, state: 'completed', outcome },
-        text: '', description: 'Pool knowledge', wake: false, at: new Date().toISOString(), acked: false,
+        text: '', description: 'Squad knowledge', wake: false, at: new Date().toISOString(), acked: false,
       });
       const page = await response;
-      if (!page || claims.get(session) !== claim) throw new Error('No current pool answer from the hub. Check the claim and connection.');
+      if (!page || claims.get(session) !== claim) throw new Error('No current squad answer from the hub. Check the claim and connection.');
       return page;
     } finally {
       clearTimeout(timeout);

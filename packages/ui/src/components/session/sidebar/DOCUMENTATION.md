@@ -184,14 +184,16 @@ session's own run first, then the subagent, the command, the pull request), and
 a finished unseen turn is `checkbox-circle` (success color). Collapsed
 aggregates show only running or
 unread. The local Appearance preference `animatedActivityIndicators`
-is off by default. Enabling it swaps every running kind for a one-character
-progress glyph (`ProgressGlyph`: eight dots that fill one more every tenth of a
-second; the 8-bar `Spinner` elsewhere turns four times a second), even when the
-OS requests reduced motion; the unread icon stays. The
+is off by default. Each active state has its own
+animated glyph, including a pulsing dot inside the running circle and a
+heartbeat for directory actions. The icons animate even when the OS requests
+reduced motion. Failed and unread marks stay static. The
 same preference makes the live status text in the transcript shimmer
 (`components/ui/DOCUMENTATION.md`). A permission
 or a question waiting on the user is one warning-colored glyph (`shield`,
-`question`) with no tinted pad, on rows, aggregates and the phone. While one
+`question`) with no tinted pad, on rows, aggregates and the phone. The shield
+fills and fades, and the question mark rocks inside its circle. These two
+marks respect reduced motion and the animated indicators switch. While one
 waits, the row hides its running mark and elapsed counter: the session is
 stopped on the user, and blue beside blue hid the request (maintainer,
 2026-10-29). The counter reads the turn's start from the store, so it comes
@@ -770,15 +772,13 @@ works toggled since), which the collection folds into the row model's
 collapsed groups. A root session row is in work when it or any nested non-subagent
 session is, and Done marks all of those done (`collectSessionWorkInWork`).
 
-Only a row that is a work of its own offers Track / Done (`ownsWork` on the
-session row): a top-level session of the project root, a folder or a zone. A
-session nested under one, a lane of a run and every session of a worktree or
-a space work leave it to the work above them, on desktop, web and the phone.
-Btw sessions and auto-reviews carry their own work state, and with a
-Track / Done of their own one group mixed tracked and finished sessions that
-looked alike at rest (maintainer decision 2026-10-26). Their state still
-counts toward the work's, and the composer's Mark done still closes the open
-session alone.
+Root sessions in a linked worktree offer Track / Done alongside the worktree
+header on desktop, web and phone. Done on a root leaves sibling tasks and
+the worktree itself alone. In work hides completed roots unless a nested
+task is still open. Other sections and search retain the history. Nested
+sessions, parallel run lanes and sessions inside an isolated space still
+leave Track / Done to their parent. The composer's Mark done closes the
+open session alone.
 
 Work that is done or removed leaves the working set on every path (Done on a
 session row or a worktree row, Mark done in the composer, removing a

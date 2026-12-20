@@ -14,6 +14,7 @@ type PanelState = {
 };
 
 let panelByDirectory: Record<string, PanelState> = {};
+let expandedContextZone: 'right' | null = null;
 /** The store's surface placement, as far as these tests move anything. */
 type SurfacePlacement = { git?: 'left' };
 let surfaceZones: SurfacePlacement = {};
@@ -31,6 +32,7 @@ mock.module('@/stores/useUIStore', () => ({
   useUIStore: (selector: (state: unknown) => unknown) =>
     selector({
       contextPanelByDirectory: panelByDirectory,
+      expandedContextZone,
       contextSurfaceZones: surfaceZones,
       workStatusPanelEnabled: panelEnabled,
       isSidebarOpen: sidebarOpen,
@@ -165,6 +167,7 @@ const renderVisibility = (args: Args, rowWidth: number) => {
 
 beforeEach(() => {
   panelByDirectory = {};
+  expandedContextZone = null;
   panelEnabled = true;
   effectiveDirectory = '/repo';
   zoneSizes = {};
@@ -332,7 +335,8 @@ describe('useWorkStatusVisibility', () => {
   });
 
   test('yields to an expanded context panel however wide the chat area is', () => {
-    panelByDirectory['/repo'] = { isOpen: true, expanded: true, tabs: [{ id: 'tab-1', mode: 'git' }], activeTabId: 'tab-1' };
+    expandedContextZone = 'right';
+    panelByDirectory['/repo'] = { isOpen: true, tabs: [{ id: 'tab-1', mode: 'git' }], activeTabId: 'tab-1' };
     const { result, teardown } = renderVisibility({ isMobile: false, isVSCode: false }, REQUIRED * 4);
     expect(result.visible).toBe(false);
     expect(result.roomyBesidePanel).toBe(false);

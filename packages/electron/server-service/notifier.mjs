@@ -8,8 +8,8 @@ const guestExtensionIdSchema = z.string().trim().regex(GUEST_EXTENSION_ID);
 
 const notificationLink = (payload) => {
   if (payload.sessionId) {
-    const message = typeof payload.messageId === 'string' && payload.messageId ? `?message=${encodeURIComponent(payload.messageId)}` : '';
-    return `openchamber://session/${encodeURIComponent(payload.sessionId)}${message}`;
+    const message = typeof payload.messageId === 'string' && payload.messageId ? `&message=${encodeURIComponent(payload.messageId)}` : '';
+    return `openchamber://session/${encodeURIComponent(payload.sessionId)}?host=local${message}`;
   }
   if (payload.clickId) return `openchamber://notification/${encodeURIComponent(payload.clickId)}`;
   if (payload.workflowRunId && payload.directory) {

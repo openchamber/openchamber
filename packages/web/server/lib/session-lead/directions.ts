@@ -186,7 +186,7 @@ export function createDirections({ journal, entries, complete, listPools, create
     const pools = changes.tracks.flatMap((track) => track.poolIds ?? []);
     if (pools.length) {
       const owned = new Set(listPools(owner).map((pool) => pool.poolId));
-      if (pools.some((id) => !owned.has(id))) throw createError('Link only pools owned by this lead', 409);
+      if (pools.some((id) => !owned.has(id))) throw createError('Link only squads owned by this lead', 409);
     }
   };
   const prepare = (owner: string, digest: LeadDigest | undefined) => {

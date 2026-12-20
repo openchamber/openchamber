@@ -53,10 +53,12 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
   });
   const sessions = [];
   const registered = [];
+  const noted = [];
   const statusErrors = new Map();
   const children = createRemoteChildren({
     reserveSlot: status.reserveSlot,
     register: async (entry) => { registered.push(entry); return { id: entry.sessionId }; },
+    noteParentMessage: async (message) => { noted.push(message); },
     unregister: async () => {},
     readSession: async (id) => ({ metadata: { openchamber: { kind: 'operator-child', remoteOwner: sessions.find((session) => session.id === id)?.options.remoteOwner } } }),
     archive: async () => ({ failedIds: [] }),
@@ -77,7 +79,7 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
     }
     try {
       if (body.action === 'session.send') {
-        const send = async () => ({ sessionId: body.input.sessionId, directory: '/srv/app', promptDispatched: sendDispatched, baselineIdleRecordId: 'msg_idle' });
+        const send = async () => ({ sessionId: body.input.sessionId, directory: '/srv/app', promptDispatched: sendDispatched, assignmentId: 'msg_sent1', baselineIdleRecordId: 'msg_idle' });
         const result = body.input.remoteOwner
           ? await children.run(body.action, body.input, { hub: 'hub-server-id-0123456789', hubLabel: 'Laptop' }, send)
           : await send();
@@ -94,7 +96,7 @@ const createFakeMachine = ({ total = 1, promptDispatched = true, sendDispatched 
       return answer(error.statusCode ?? 500, { error: error.message, code: error.code });
     }
   };
-  return { status, sessions, controlCalls, handle, projects, registered, statusErrors };
+  return { status, sessions, controlCalls, handle, projects, registered, noted, statusErrors };
 };
 
 const LIVE_STATUS = { v: 1, serverId: 'x', name: 'x', version: '1', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 }, models: ['zai/glm'] };
@@ -432,6 +434,29 @@ describe('starting a session on a machine', () => {
     expect(sent.resultDelivery.status).toBe('pending');
     expect(machine.registered).toEqual([expect.objectContaining({ follow: true, afterIdleId: 'msg_idle' })]);
     expect(hub.delegations.openFor(ISLAND.id).map(({ sessionId }) => sessionId)).toEqual([silent.sessionId]);
+  });
+
+  it('names every later message to an owned child on its machine, with or without returnResult, and starts no delivery the parent turned off', async () => {
+    const machine = createFakeMachine({ sendDispatched: true });
+    const hub = await createHub({ machines: { [ISLAND.id]: machine } });
+    const create = (flags) => hub.work.route('session.create', { prompt: 'Fix it', ownWork: true, target: { kind: 'node', node: 'island' }, ...flags }, hub.context, hub.here);
+    const child = await create({});
+    expect(machine.registered[0]).not.toHaveProperty('prompt');
+    const send = (sessionId, flags) => hub.work.route('session.send', { sessionId, prompt: 'And this?', ...flags }, hub.context, hub.here);
+
+    const asked = await send(child.sessionId, { returnResult: true });
+    expect(asked.resultDelivery.status).toBe('pending');
+    expect(machine.registered[1]).toMatchObject({ sessionId: child.sessionId, prompt: { id: 'msg_sent1' } });
+
+    const plain = await send(child.sessionId, {});
+    expect(plain).not.toHaveProperty('resultDelivery');
+    expect(plain).not.toHaveProperty('baselineIdleRecordId');
+    expect(machine.noted).toEqual([expect.objectContaining({ parentSessionId: 'ses_parent', sessionId: child.sessionId, prompt: { id: 'msg_sent1' } })]);
+
+    const silent = await create({ returnResult: false });
+    await send(silent.sessionId, {});
+    expect(machine.registered).toHaveLength(2);
+    expect(machine.noted).toHaveLength(1);
   });
 
   it('closes a confirmed deletion and keeps a responding machine’s status failure distinct from unreachable', async () => {

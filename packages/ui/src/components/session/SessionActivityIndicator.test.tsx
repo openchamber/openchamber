@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -96,12 +96,12 @@ describe('SessionActivityIndicator', () => {
     expect(host.querySelector('svg')?.classList).not.toContain('pulse');
   });
 
-  test('the animated preference replaces every running kind with the progress glyph and keeps the unread icon', async () => {
+  test('a mounted indicator switches animations with its activity and keeps the unread icon', async () => {
     useSessionDisplayStore.setState({ animatedActivityIndicators: true });
 
-    for (const state of ['running', 'subagent', 'shell'] as const) {
+    for (const state of ['running', 'subagent', 'workflow', 'shell', 'image', 'pullRequest', 'extensionWait'] as const) {
       await renderIndicator({ state });
-      expect(host.querySelector(`[data-session-activity-indicator="${state}"] [data-progress-glyph]`)).not.toBeNull();
+      expect(host.querySelector('[data-progress-glyph]')?.getAttribute('data-progress-glyph')).toBe(state);
     }
     await renderIndicator({ state: 'unread' });
     expect(iconHref('unread')).toBe('#oc-checkbox-circle');
@@ -118,22 +118,15 @@ describe('SessionActivityIndicator', () => {
     expect(iconHref('running')).toBe('#oc-circle');
   });
 
-  test('the progress glyph fills one dot every tenth of a second and starts over once full', async () => {
+  test('a running mark needs no timer of its own', async () => {
     useSessionDisplayStore.setState({ animatedActivityIndicators: true });
-    jest.useFakeTimers();
+    const timer = spyOn(window, 'setInterval');
     try {
       await renderIndicator({ state: 'running' });
-      const lit = () => (host.querySelector('[data-progress-glyph] path:not([opacity])')?.getAttribute('d')?.match(/M/g) ?? []).length;
-      expect(lit()).toBe(0);
-
-      await act(async () => jest.advanceTimersByTime(100));
-      expect(lit()).toBe(1);
-      await act(async () => jest.advanceTimersByTime(700));
-      expect(lit()).toBe(8);
-      await act(async () => jest.advanceTimersByTime(100));
-      expect(lit()).toBe(0);
+      expect(host.querySelector('[data-progress-glyph]')).not.toBeNull();
+      expect(timer).not.toHaveBeenCalled();
     } finally {
-      jest.useRealTimers();
+      timer.mockRestore();
     }
   });
 });

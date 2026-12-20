@@ -4,6 +4,7 @@ import type { JsonValue } from '../shared/json-values.js';
 import { createMessageId } from '../dispatch-results/message.js';
 import { answerInput, changes, createInput, enqueueInput, readReport, type Item, type Pool, type Profile, type Task, type Usage } from './contracts.js';
 import type { latest } from './knowledge.js';
+import { shownId } from './names.js';
 
 export const totalTokens = (usage: Usage) => usage.input + usage.output + usage.reasoning + usage.cacheRead + usage.cacheWrite;
 
@@ -28,7 +29,7 @@ function validate(pool: Pool) {
     visiting.delete(id);
     complete.add(id);
   }
-  if (pool.tasks.length > 200 || pool.roles.length > 32) throw new Error('A pool holds 200 tasks and 32 roles');
+  if (pool.tasks.length > 200 || pool.roles.length > 32) throw new Error('A squad holds 200 tasks and 32 roles');
   for (const role of pool.roles) {
     if (!pool.approvedModels.includes(role.model)) throw new Error(`Model not approved: ${role.model}`);
   }
@@ -70,7 +71,7 @@ export function create(owner: string, directory: string, raw: z.input<typeof cre
   const pool: Pool = { ...input, version: 1, poolId: `pool_${randomUUID()}`, owner, directory, revision: 0, pid: process.pid,
     tasks: [], roles: [], state: 'running', knowledge: [], outbox: [] };
   const [model] = input.approvedModels;
-  if (!model) throw new Error('Approve a model before starting a pool');
+  if (!model) throw new Error('Approve a model before starting a squad');
   setRoles(pool, ['discover', 'execute', 'verify', 'integrate'].map(name => ({ name, model })));
   setRoles(pool, input.roles);
   enqueue(pool, input.tasks.length ? input.tasks : [{
@@ -89,11 +90,11 @@ export function remember(pool: Pool, values: string[], task?: Item) {
 }
 
 export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
-  if (pool.state !== 'running' && pool.state !== 'paused') throw new Error('This pool is closing or finished');
+  if (pool.state !== 'running' && pool.state !== 'paused') throw new Error('This squad is closing or finished');
   switch (action) {
-    case 'pool.configure': {
+    case 'squad.configure': {
       const input = changes.parse(raw);
-      if (input.expectedRevision !== undefined && pool.revision !== input.expectedRevision) throw new Error('Pool changed. Read pool.status again');
+      if (input.expectedRevision !== undefined && pool.revision !== input.expectedRevision) throw new Error('Squad changed. Read squad.status again');
       if (input.approvedModels) pool.approvedModels = input.approvedModels;
       if (input.roles) setRoles(pool, input.roles);
       if (input.removeRoles) pool.roles = pool.roles.filter(role => !input.removeRoles?.includes(role.name));
@@ -107,8 +108,8 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
       validate(pool);
       break;
     }
-    case 'pool.enqueue': enqueue(pool, enqueueInput.parse(raw).tasks); break;
-    case 'pool.answer': {
+    case 'squad.enqueue': enqueue(pool, enqueueInput.parse(raw).tasks); break;
+    case 'squad.answer': {
       const input = answerInput.parse(raw);
       const task = pool.tasks.find(t => t.key === input.key && t.state === 'blocked');
       if (!task) throw new Error('No pending question for this key');
@@ -118,9 +119,9 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
       pool.outbox = pool.outbox.filter(n => n.key !== task.key);
       break;
     }
-    case 'pool.pause': pool.state = 'paused'; break;
-    case 'pool.resume': pool.state = 'running'; break;
-    case 'pool.stop':
+    case 'squad.pause': pool.state = 'paused'; break;
+    case 'squad.resume': pool.state = 'running'; break;
+    case 'squad.stop':
       pool.state = 'stopping';
       pool.outbox = [];
       for (const task of pool.tasks) {
@@ -132,7 +133,7 @@ export function mutate(pool: Pool, action: string, raw: JsonValue | undefined) {
       }
       finish(pool);
       break;
-    default: throw new Error('Unknown pool action');
+    default: throw new Error('Unknown squad action');
   }
 }
 
@@ -142,7 +143,7 @@ function finish(pool: Pool) {
   else return;
   const summaries = pool.tasks.map(t => `${t.key}: ${t.summary ?? t.state}`).join('\n');
   pool.outbox.push({ id: createMessageId(Date.now()), kind: 'result',
-    text: `Pool ${pool.poolId} ${pool.state}. Read pool.result for evidence.\n${summaries.slice(-12000)}` });
+    text: `Squad ${shownId(pool.poolId)} ${pool.state}. Read squad.result for evidence.\n${summaries.slice(-12000)}` });
 }
 
 function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typeof latest>) {
@@ -150,7 +151,7 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
     key: t.key, summary: t.summary, evidence: t.evidence,
   }));
   return [
-    'You are a worker in a pool. Complete only the assignment below. Nobody answers in this session. Do not start sessions, pools or workflows.',
+    'You are a worker in a squad. Complete only the assignment below. Nobody answers in this session. Do not start sessions, squads or workflows.',
     'While your own background command runs you may end a turn in plain text; its result wakes you. The JSON report ends the task.',
     'End the task with ONLY a JSON object: {"summary":"what you found or did","evidence":["verified result or artifact"],"knowledge":["fact to share"],"tasks":[{"key":"unique-id","role":"execute","brief":"work","dependsOn":[],"resources":[]}]}',
     'Omit unused arrays. To ask for help include "question":"..." and optionally "target":"role-name" (default owner). Use task keys as dependencies and identical resource names for exclusive access. Do not repeat tasks already known.',
@@ -159,7 +160,7 @@ function prompt(pool: Pool, item: Item, profile: Profile, recent: ReturnType<typ
     `Task ${item.key}: ${item.brief}`, `Acceptance: ${item.acceptance ?? 'Report evidence of your result.'}`,
     `Owner answer: ${item.answer ?? ''}`, `Inputs: ${JSON.stringify(dependencies).slice(-32000)}`,
     `Shared facts: ${JSON.stringify(recent)}`,
-    `During this task use openchamber pool.knowledge with poolId "${pool.poolId}" and pool:{knowledge?:["fact"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:${recent.facts.at(-1)?.id ?? 0}. When hasMore use the returned after. No wake is sent.`,
+    `During this task use openchamber squad.knowledge with squadId "${shownId(pool.poolId)}" and squad:{knowledge?:["fact"],query?,after?,limit?}. Read omitted facts from after:0 or updates from after:${recent.facts.at(-1)?.id ?? 0}. When hasMore use the returned after. No wake is sent.`,
   ].join('\n');
 }
 
@@ -173,16 +174,16 @@ export function heldResources(plans: { id: string; workers: { key?: string | und
 
 export type Blocker =
   | { reason: 'paused' }
-  | { reason: 'pool-limit'; running: number; limit: number }
+  | { reason: 'squad-limit'; running: number; limit: number }
   | { reason: 'role-limit'; role: string; running: number; limit: number }
   | { reason: 'dependency'; key: string; state: Item['state'] | 'missing' }
-  | { reason: 'resource'; name: string; poolId: string; key?: string | undefined };
+  | { reason: 'resource'; name: string; squadId: string; key?: string | undefined };
 
 export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
   const found: Blocker[] = [];
   const running = pool.tasks.filter(t => t.attempt);
   if (pool.state !== 'running') found.push({ reason: 'paused' });
-  if (running.length >= pool.limit) found.push({ reason: 'pool-limit', running: running.length, limit: pool.limit });
+  if (running.length >= pool.limit) found.push({ reason: 'squad-limit', running: running.length, limit: pool.limit });
   const profile = pool.roles.find(r => r.name === item.role);
   const limit = profile ? profile.limit ?? pool.limit : 0;
   const inRole = running.filter(t => t.role === item.role).length;
@@ -193,7 +194,7 @@ export function blockers(pool: Pool, item: Item, held: Held): Blocker[] {
   }
   for (const name of item.resources) {
     const holder = held.get(name);
-    if (holder) found.push({ reason: 'resource', name, ...holder });
+    if (holder) found.push({ reason: 'resource', name, squadId: shownId(holder.poolId), key: holder.key });
   }
   return found;
 }
@@ -254,14 +255,14 @@ export function settle(pool: Pool, item: Item, text: string, failure?: string, u
       return;
     }
     failure = result.question;
-    if (!failure && item.key === 'discovery' && item.role === 'discover' && pool.tasks.length === 1) failure = 'Discovery returned no work. What should the team investigate?';
+    if (!failure && item.key === 'discovery' && item.role === 'discover' && pool.tasks.length === 1) failure = 'Discovery returned no work. What should the squad investigate?';
     if (!failure && !result.evidence.length && !result.tasks.length) failure = 'The worker returned no evidence. What proof should it provide?';
   }
   if (failure) {
     item.state = 'blocked';
     item.question = failure.slice(0, 8000);
     pool.outbox.push({ id: createMessageId(Date.now()), kind: 'question', key: item.key,
-      text: `Pool ${pool.poolId}, task ${item.key}: ${item.question}\nUse pool.answer with poolId and pool:{key,answer}.` });
+      text: `Squad ${shownId(pool.poolId)}, task ${item.key}: ${item.question}\nUse squad.answer with squadId and squad:{key,answer}.` });
   } else {
     item.state = 'done';
     finish(pool);

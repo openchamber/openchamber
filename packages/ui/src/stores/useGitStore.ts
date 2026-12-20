@@ -16,6 +16,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { GitDirectoriesUnsupportedError, listGitDirectories, type GitDirectoriesListing } from '@/lib/gitDirectories';
 import { beginDiffRead, dropIdleDiffReads, inFlightDiffReads } from './gitDiffReads';
 import { mergeGitStatus } from './gitStatusMerge';
+import { answerStatusRead, type StatusReadOutcome } from './gitStatusRead';
 import { selectAutoNestedRepoExclusions, selectNestedRepos, type NestedRepoDiscoveryEntry } from './nestedRepoDiscovery';
 import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations } from '@/lib/gitStatusInvalidation';
 import { GitRepositoryUnreadableError } from '@/lib/gitRepositoryUnreadable';
@@ -129,7 +130,7 @@ interface GitAPI {
 }
 
 const diffFetchGenerationByDirectory = new Map<string, number>();
-const inFlightStatusFetches = new Map<string, { promise: Promise<boolean>; statusMutationRevision: number }>();
+const inFlightStatusFetches = new Map<string, { promise: Promise<StatusReadOutcome>; statusMutationRevision: number }>();
 const inFlightEnsureAllByDirectory = new Map<string, Promise<void>>();
 const unreadableReadsInARow = new Map<string, number>();
 const directoriesAskingRemotes = new Set<string>();
@@ -739,12 +740,12 @@ export const useGitStore = create<GitStore>()(
           const existing = inFlightStatusFetches.get(statusFetchKey)
             ?? (statusFetchMode === 'light' ? inFlightStatusFetches.get(getStatusFetchKey(runtimeKey, directory, 'full')) : undefined);
           if (existing && existing.statusMutationRevision === statusMutationRevision) {
-            return existing.promise;
+            return answerStatusRead(existing.promise, options.throwOnError);
           }
         }
 
         const token = startRequest(directory, 'status', true);
-        const fetchPromise = (async () => {
+        const fetchPromise = (async (): Promise<StatusReadOutcome> => {
           const loadingToken = options.silent ? null : startRequest(directory, 'visible status');
           const { directories } = get();
           let dirState = directories.get(directory);
@@ -761,6 +762,7 @@ export const useGitStore = create<GitStore>()(
           }
 
           let statusChanged = false;
+          let failure: StatusReadOutcome['failure'];
 
           try {
             const now = Date.now();
@@ -772,7 +774,7 @@ export const useGitStore = create<GitStore>()(
             let isRepo = dirState.isGitRepo === true;
             if (shouldProbeRepository) {
               isRepo = await git.checkIsGitRepository(directory);
-              if (!isRequestCurrent(token, directory)) return false;
+              if (!isRequestCurrent(token, directory)) return { changed: false };
             }
 
             if (!isRepo) {
@@ -789,7 +791,7 @@ export const useGitStore = create<GitStore>()(
                 lastStatusFetch: now,
               });
               set({ directories: newDirectories });
-              return false;
+              return { changed: false };
             }
 
             let statusOptions: GitStatusRequestOptions | undefined;
@@ -800,8 +802,8 @@ export const useGitStore = create<GitStore>()(
             }
             const newStatus = await git.getGitStatus(directory, statusOptions);
             unreadableReadsInARow.delete(runtimeDirectoryKey(getRuntimeKey(), directory));
-            if (!isRequestCurrent(token, directory)) return false;
-            if (getWorktreeBootstrapState(directory)?.status === 'pending') return false;
+            if (!isRequestCurrent(token, directory)) return { changed: false };
+            if (getWorktreeBootstrapState(directory)?.status === 'pending') return { changed: false };
 
             const latestState = get().directories.get(directory) ?? createEmptyDirectoryState();
             const light = statusFetchMode === 'light';
@@ -877,9 +879,7 @@ export const useGitStore = create<GitStore>()(
                 set({ directories: newDirectories });
               }
             }
-            if (options.throwOnError) {
-              throw error;
-            }
+            failure = { error };
           } finally {
             if (loadingToken && isRequestCurrent(loadingToken, directory)) {
               const newDirectories = new Map(get().directories);
@@ -889,13 +889,13 @@ export const useGitStore = create<GitStore>()(
             }
           }
 
-          return statusChanged;
+          return { changed: statusChanged, failure };
         })();
 
         inFlightStatusFetches.set(statusFetchKey, { promise: fetchPromise, statusMutationRevision });
 
         try {
-          return await fetchPromise;
+          return await answerStatusRead(fetchPromise, options.throwOnError);
         } finally {
           if (inFlightStatusFetches.get(statusFetchKey)?.promise === fetchPromise) {
             inFlightStatusFetches.delete(statusFetchKey);

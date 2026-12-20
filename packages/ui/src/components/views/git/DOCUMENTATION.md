@@ -259,8 +259,10 @@ operation contracts belong to the runtime APIs and source-control modules.
   size was an inherited custom property) and 584 after, the same as a small
   surface; no main-thread task over 8 ms runs during the animation. The click
   itself costs 45 to 50 ms, the price of rendering the new layout up front.
-- Commits pages through the branch-scoped history (`useCommitComparison`'s
-  `maxCount`), the same source the list and its loading state read.
+- Commits pages through the current branch in List and Git's topological
+  history across all refs in Graph. Both use the same selection and actions.
+  The view mode is a local preference. The header collapses both labels with
+  the review labels and keeps the two icons visible.
 - Find in changes and Alt+Up/Down file stepping run on the standalone diff
   view's hooks (`useDiffViewFind`, `useDiffFindSurface`, `useChangedFileStepping`)
   in both bodies: working changes (`useWorkingDiffNavigation`) and the review
@@ -499,9 +501,14 @@ old folder reaches the new server.
 
 Git operations and inline diffs share the same working-tree loop: staging files or hunks, reviewing edits, and committing. Merging them into the retained `git` surface removes the tab-switch ping-pong, adapts automatically between narrow inline accordions and wide master-detail without a manual tree toggle, and keeps `DiffViewOptionsMenu` (`equalizer-2`) separate from repository operations in `···`.
 
-### Why inline Commits scope with right-click actions and not History/Graph dialogs
+### Why the graph shares the commit list
 
-The History modal duplicated the `commit` comparison scope, and the commit-graph canvas added maintenance without matching how people inspect history in the panel. Moving commit list browsing directly into the `commit` scope (with right-click context menu and header `···` actions for checkout, branch creation, cherry-pick, revert, and reset) removes both modals and the lane-assignment canvas.
+Each commit owns its section of the graph so wrapped refs and changes in row
+height keep the links aligned. A track has its own identity because unrelated
+branches can reuse a column. Hovering anywhere on a commit emphasizes its
+track and labels, even on a single branch. A line passing through the row
+takes precedence under the pointer. Graph search dims misses in place: sorting or
+removing rows would change the ancestry shown by the lines.
 
 ### Why a collapsible desktop commit dock
 

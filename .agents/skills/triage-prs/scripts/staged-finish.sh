@@ -76,11 +76,13 @@ case "$action" in
     fi
     number=$7
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || blocked "Expected a positive PR number."
-    read -r owner branch may_modify lease extra < "$state/cur.txt" \
+    read -r repository branch may_modify lease extra < "$state/cur.txt" \
       || blocked "Missing prepared PR source."
-    [[ "$owner" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}$ && "$lease" =~ ^[0-9a-f]{40}$ \
+    [[ "$repository" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}(/[A-Za-z0-9._-]{1,100})?$ && "$lease" =~ ^[0-9a-f]{40}$ \
       && ( "$may_modify" = true || "$may_modify" = false ) && -z "$extra" ]] \
       || blocked "Invalid prepared PR source."
+    # prep.sh writes a bare owner for <owner>/openchamber and any other repository in full.
+    [[ "$repository" = */* ]] || repository="$repository/openchamber"
     ref="refs/heads/$branch"
     git check-ref-format "$ref" || blocked "Invalid prepared PR branch."
     [ "$(git rev-parse --verify "refs/heads/pr${number}-head")" = "$lease" ] \
@@ -120,7 +122,7 @@ case "$action" in
     trap 'rm -f "$receipt"' EXIT
     jq -e --argjson number "$number" --arg base "$base" --arg tree "$tree" --arg commit "$commit" \
       --arg subject "$subject" --arg author "$author" \
-      --arg repository "$owner/openchamber" --arg ref "$ref" --arg lease "$lease" \
+      --arg repository "$repository" --arg ref "$ref" --arg lease "$lease" \
       '{reviewed, authorComment, closes, notes, declined} +
        {status: "PENDING_CI", number: $number, base: $base, tree: $tree, commit: $commit,
          subject: $subject, author: $author, source: {repository: $repository, ref: $ref, lease: $lease}}' \

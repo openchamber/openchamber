@@ -68,6 +68,7 @@ const loadTools = async (dataDir, tag, hooks = {}, removed = [], namespaces = []
   await pluginModule.default.setup({
     ...context,
     tool: {
+      ...context.tool,
       transform: (edit) => {
         edit({
           add: (tool) => { registered[tool.name] = tool; },
@@ -647,6 +648,60 @@ describe('managed agent tool runtime', () => {
 
     await prepareManagedEnv(runtime, { includeControl: false, includeWeb: true });
     expect((await loadTools(dataDir, 'report-tool-off')).openchamber_report).toBeUndefined();
+  });
+
+  it('lets only a subagent of a session another agent runs mark its turn as an interim note', async () => {
+    const registry = Symbol.for('openchamber.subagent.interim');
+    const { runtime, dataDir } = await createRuntime();
+    await prepareManagedEnv(runtime, { includeControl: true });
+    expect((await loadTools(dataDir, 'interim-off')).openchamber_interim).toBeUndefined();
+
+    const notes = new Set();
+    globalThis[registry] = notes;
+    try {
+      const operatorChild = { openchamber: { kind: 'operator-child', parentID: 'ses_lead' } };
+      const sessions = {
+        ses_chat: {}, ses_chat_sub: { parentID: 'ses_chat' },
+        ses_agent: { metadata: { openchamber: { kind: 'workflow-agent' } } }, ses_agent_sub: { parentID: 'ses_agent' },
+        ses_child: { metadata: operatorChild }, ses_sub: { parentID: 'ses_child', metadata: operatorChild }, ses_nested: { parentID: 'ses_sub' },
+      };
+      const hooks = {};
+      const toolHooks = {};
+      const { openchamber_interim: interim } = await loadTools(dataDir, 'interim-on', hooks, [], [], {
+        session: { get: async ({ sessionID }) => sessions[sessionID] },
+        tool: { hook: async (name, callback) => { toolHooks[name] = callback; } },
+      });
+      const offered = [];
+      for (const sessionID of Object.keys(sessions)) {
+        const draft = { sessionID, agent: 'build', messages: [], tools: { openchamber_interim: {} } };
+        await hooks.context(draft);
+        if (Object.hasOwn(draft.tools, 'openchamber_interim')) offered.push(sessionID);
+      }
+      expect(offered).toEqual(['ses_sub']);
+
+      const mark = async () => {
+        await toolHooks['execute.before']({ tool: 'openchamber_interim', sessionID: 'ses_sub' });
+        await interim.execute({}, { sessionID: 'ses_sub' });
+      };
+      await mark();
+      expect([...notes]).toEqual(['ses_sub']);
+      await toolHooks['execute.before']({ tool: 'read', sessionID: 'ses_sub' });
+      expect([...notes]).toEqual([]);
+      await mark();
+      await hooks.prompt({ sessionID: 'ses_sub' });
+      expect([...notes]).toEqual([]);
+
+      const shellResult = async (sessionID, status) => {
+        const event = { tool: 'shell', codemode: false, sessionID, result: { content: [{ type: 'text', text: 'out' }], metadata: { status } } };
+        await toolHooks['execute.after'](event);
+        return event.result.content.map(({ text }) => text.includes('openchamber_interim'));
+      };
+      expect(await shellResult('ses_sub', 'running')).toEqual([false, true]);
+      expect(await shellResult('ses_sub', 'exited')).toEqual([false]);
+      expect(await shellResult('ses_chat_sub', 'running')).toEqual([false]);
+    } finally {
+      delete globalThis[registry];
+    }
   });
 
   it('keeps sending a report until the server takes it, as when OpenCode wakes a session before the server listens', async () => {

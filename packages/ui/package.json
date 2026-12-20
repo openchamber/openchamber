@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/ui",
-  "version": "2.11.0",
+  "version": "2.11.1",
   "private": true,
   "type": "module",
   "main": "src/main.tsx",
@@ -51,8 +51,8 @@
     "@lezer/highlight": "^1.2.3",
     "@openchamber/account-core": "workspace:*",
     "@openchamber/sdk": "workspace:*",
-    "@opencode/client": "2.6.4",
-    "@opencode/schema": "2.6.4",
+    "@opencode/client": "2.6.6",
+    "@opencode/schema": "2.6.6",
     "@openuidev/lang-core": "1.3.1",
     "@pierre/diffs": "1.7.3",
     "@pierre/highlights": "0.7.0",

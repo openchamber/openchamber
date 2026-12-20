@@ -42,7 +42,7 @@ const failed = (turn: TurnRecord): boolean => {
 
 export const turnAnsweredAt = (turn: TurnRecord): number | undefined => {
     const info = turn.assistantMessages.at(-1)?.info;
-    return info?.role === 'assistant' ? info.time.completed : undefined;
+    return info?.role === 'assistant' && info.finish !== 'tool-calls' ? info.time.completed : undefined;
 };
 
 export const planExchanges = (entries: readonly TimelineEntry[], sessionPromptsAreOwn: boolean, startedCommands: ReadonlySet<string> = new Set()): ExchangePlan => {
