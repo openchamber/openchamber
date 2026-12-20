@@ -8,6 +8,8 @@ import {
   parseRuntimeProvisionResult,
   parsePhoneStorageAccess,
   parsePhoneStorageRequest,
+  parseLocalServerStartResult,
+  parseLocalServerStatus,
 } from './nativeLocalLinuxRuntime';
 
 describe('nativeLocalLinuxRuntime', () => {
@@ -69,6 +71,51 @@ describe('nativeLocalLinuxRuntime', () => {
       version: 'latest',
       downloadedBytes: 1,
     })).toBeNull();
+  });
+
+  test('parses a successful local server start with a loopback endpoint and password', () => {
+    expect(parseLocalServerStartResult({
+      status: 'running',
+      url: 'http://127.0.0.1:43821',
+      password: 'OC-test-local-password',
+      port: 43821,
+      error: null,
+    })).toMatchObject({
+      status: 'running',
+      url: 'http://127.0.0.1:43821',
+      port: 43821,
+    });
+  });
+
+  test('preserves local server startup failures and never assumes they are running', () => {
+    expect(parseLocalServerStartResult({
+      status: 'phone_storage_permission_required',
+      url: null,
+      password: null,
+      port: 43821,
+      error: null,
+    })?.status).toBe('phone_storage_permission_required');
+    expect(parseLocalServerStartResult({
+      status: 'ok',
+      url: 'http://0.0.0.0:43821',
+      password: 'x',
+      port: 43821,
+    })).toBeNull();
+  });
+
+  test('parses foreground service status without exposing the UI password', () => {
+    expect(parseLocalServerStatus({
+      status: 'running',
+      error: null,
+      url: 'http://127.0.0.1:43821',
+      port: 43821,
+    })).toMatchObject({ status: 'running', port: 43821 });
+    expect(parseLocalServerStatus({
+      status: 'failed',
+      error: 'server_start_timeout',
+      url: 'http://127.0.0.1:43821',
+      port: 43821,
+    })?.error).toBe('server_start_timeout');
   });
 
   test('distinguishes all-files access from a mounted storage path', () => {
