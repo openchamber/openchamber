@@ -9,7 +9,7 @@ export const ZoneFitArbiter: React.FC = () => {
 
   const sidebarFoldedByRef = React.useRef<SidebarFoldReason | null>(null);
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!directoryKey) return undefined;
     return watchZoneFit({
       directoryKey,

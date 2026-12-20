@@ -17,7 +17,7 @@ const getTerminalTab = (directory: string) => getContextPanelTabs(directory).fin
 const originalPersistOptions = useUIStore.persist.getOptions();
 
 beforeEach(() => {
-  useUIStore.setState({ contextPanelByDirectory: {}, contextZoneReturnStack: {}, contextRailOrder: [], contextZoneSizes: {} });
+  useUIStore.setState({ contextPanelByDirectory: {}, contextZoneReturnStack: {}, contextRailOrder: [], contextZoneSizes: {}, expandedContextZone: null });
   useFileDraftsStore.setState({ drafts: {}, pendingClose: null });
   useTerminalStore.getState().clearAll();
 });
@@ -1547,20 +1547,47 @@ describe('useUIStore workspace zones', () => {
     store.toggleContextPanelExpanded('/repo');
     store.toggleContextPanelExpanded('/repo', 'bottom');
 
-    expect(panel()?.expanded).toBe(false);
-    expect(panel()?.zones.bottom.expanded).toBe(true);
+    expect(useUIStore.getState().expandedContextZone).toBe('bottom');
   });
 
   test('a file opened expanded spreads the zone that shows files, and a second one keeps it spread', () => {
     const store = useUIStore.getState();
     store.openContextFile('/repo', '/repo/a.png', { expanded: true });
-    expect(panel()).toMatchObject({ isOpen: true, expanded: true });
+    expect(panel()?.isOpen).toBe(true);
+    expect(useUIStore.getState().expandedContextZone).toBe('right');
 
     store.moveContextSurfaceToZone('file', 'left');
     store.openContextFile('/repo', '/repo/b.png', { expanded: true });
     store.openContextFile('/repo', '/repo/c.png', { expanded: true });
-    expect(panel()?.zones.left).toMatchObject({ isOpen: true, expanded: true });
-    expect(panel()?.expanded).toBe(false);
+    expect(panel()?.zones.left.isOpen).toBe(true);
+    expect(useUIStore.getState().expandedContextZone).toBe('left');
+  });
+
+  test('a restart keeps panel visibility and sizes but releases expansion and its sidebar fold', async () => {
+    const store = useUIStore.getState();
+    store.openContextSurface('/repo', 'browser');
+    store.toggleContextPanelExpanded('/repo');
+    store.setSidebarOpen(false);
+    store.setSidebarFoldedForExpandedZone(true);
+    store.setContextZoneSize('right', 740);
+    store.setContextZoneExpandedChatSize('right', 360);
+    const saved = originalPersistOptions.partialize?.(useUIStore.getState());
+    useUIStore.persist.setOptions({ storage: {
+      getItem: () => ({ version: originalPersistOptions.version, state: saved }),
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    } });
+    try {
+      useUIStore.setState(useUIStore.getInitialState(), true);
+      await useUIStore.persist.rehydrate();
+      expect(useUIStore.getState()).toMatchObject({
+        expandedContextZone: null, isSidebarOpen: true, sidebarFoldedForExpandedZone: false,
+        contextZoneSizes: { right: 740 }, contextZoneExpandedChatSizes: { right: 360 },
+      });
+      expect(panel()?.isOpen).toBe(true);
+    } finally {
+      useUIStore.persist.setOptions(originalPersistOptions);
+    }
   });
 
   test('state saved before zones loads with every surface on the right', async () => {

@@ -317,7 +317,7 @@ export const createContextTabActions: UIStoreSlice<
     if (options?.expanded) {
       const zone = zoneOfMode(get().contextSurfaceZones, 'file');
       const panel = get().contextPanelByDirectory[normalizedDirectory];
-      if (panel && !getZoneView(panel, zone).expanded) {
+      if (panel && get().expandedContextZone !== zone) {
         get().toggleContextPanelExpanded(normalizedDirectory, zone);
       }
     }
