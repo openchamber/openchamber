@@ -26,14 +26,13 @@ import { ProviderPageActions } from './ProviderPageActions';
 import { ProviderConnectPicker } from './ProviderConnectPicker';
 import {
   providerHasCredentials,
-  providerHoldsStoredLogin,
+  resolveSettingsProviders,
   shouldShowApiKeyAuth,
   providerPageSections,
   shouldShowModelsSection,
   usesMachineCredentials,
   findIntegrationForProvider,
   getCredentialConnections,
-  getHiddenSharedSignInProviders,
   getKeyMethod,
   getSignInMethods,
   getProviderConnections,
@@ -149,30 +148,10 @@ export const ProvidersPage: React.FC = () => {
   const connectIntegrationKey = (request: IntegrationKeyRequest) => connectProviderKey(settingsDirectory, request);
   const integrations = catalog?.integrations ?? null;
   const { disabledProviders, updateDisabledProvider } = useDisabledProviders(settingsDirectory, runtimeKey);
-  const storedLoginIds = settingsOnlyProviders
-    .filter((provider) => providerHoldsStoredLogin(integrations, provider))
-    .map((provider) => provider.id)
-    .join('\n');
-  const { providers, settingsOnlyIds } = React.useMemo(() => {
-    const loginIds = new Set(storedLoginIds.split('\n'));
-    const manageable = settingsOnlyProviders.filter(
-      (provider) => provider.models.length > 0 || loginIds.has(provider.id),
-    );
-    const presentIds = new Set([
-      ...chatProviders.map((provider) => provider.id),
-      ...manageable.map((provider) => provider.id),
-      ...disabledProviders.ids,
-    ]);
-    const hiddenShared = getHiddenSharedSignInProviders(integrations, presentIds);
-    const listed = manageable.length > 0 || hiddenShared.length > 0
-      ? [...chatProviders, ...manageable, ...hiddenShared]
-      : chatProviders;
-    const onlyIds = new Set([
-      ...settingsOnlyProviders.map((provider) => provider.id),
-      ...hiddenShared.map((provider) => provider.id),
-    ]);
-    return { providers: listed, settingsOnlyIds: onlyIds };
-  }, [chatProviders, disabledProviders.ids, integrations, settingsOnlyProviders, storedLoginIds]);
+  const { providers, settingsOnlyIds } = React.useMemo(
+    () => resolveSettingsProviders({ chatProviders, settingsOnlyProviders, integrations, disabledIds: disabledProviders.ids }),
+    [chatProviders, disabledProviders.ids, integrations, settingsOnlyProviders],
+  );
   const handleProviderDisabled = React.useCallback(async (providerId: string, disabled: boolean) => {
     const isCurrentRuntime = captureRuntimeInstance();
     try {

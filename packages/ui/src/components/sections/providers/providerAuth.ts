@@ -127,6 +127,31 @@ export const getHiddenSharedSignInProviders = (
   return hidden;
 };
 
+export const resolveSettingsProviders = (input: {
+  chatProviders: ProviderWithModelList[];
+  settingsOnlyProviders: ProviderWithModelList[];
+  integrations: readonly IntegrationInfo[] | null;
+  disabledIds: readonly string[];
+}): { providers: ProviderWithModelList[]; settingsOnlyIds: Set<string> } => {
+  const manageable = input.settingsOnlyProviders.filter(
+    (provider) => provider.models.length > 0 || providerHoldsStoredLogin(input.integrations, provider),
+  );
+  const presentIds = new Set([
+    ...input.chatProviders.map((provider) => provider.id),
+    ...manageable.map((provider) => provider.id),
+    ...input.disabledIds,
+  ]);
+  const hiddenShared = getHiddenSharedSignInProviders(input.integrations, presentIds);
+  const providers = manageable.length > 0 || hiddenShared.length > 0
+    ? [...input.chatProviders, ...manageable, ...hiddenShared]
+    : input.chatProviders;
+  const settingsOnlyIds = new Set([
+    ...input.settingsOnlyProviders.map((provider) => provider.id),
+    ...hiddenShared.map((provider) => provider.id),
+  ]);
+  return { providers, settingsOnlyIds };
+};
+
 interface ProviderCredentialInput {
   connections?: readonly ConnectionInfo[];
   optionsApiKey?: string | null;
