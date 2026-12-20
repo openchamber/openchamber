@@ -1,4 +1,4 @@
-import { getLocalRuntimeUrlAuthTokenSync, getRuntimeExtraHeadersSync, getRuntimeUrlAuthTokenSync } from '@/lib/runtime-auth';
+import { getLocalRuntimeUrlAuthTokenSync, getRuntimeExtraHeadersSync, getRuntimeUrlAuthTokenSync, readInjectedRuntimeApiBaseUrl } from '@/lib/runtime-auth';
 
 type QueryValue = string | number | boolean | null | undefined;
 
@@ -35,11 +35,7 @@ const normalizeBaseUrl = (value: string | null | undefined): string => {
   return value.trim().replace(/\/+$/, '');
 };
 
-const readInjectedApiBaseUrl = (): string => {
-  if (typeof window === 'undefined') return '';
-  const injected = (window as typeof window & { __OPENCHAMBER_API_BASE_URL__?: string }).__OPENCHAMBER_API_BASE_URL__;
-  return normalizeBaseUrl(injected);
-};
+const readInjectedApiBaseUrl = (): string => normalizeBaseUrl(readInjectedRuntimeApiBaseUrl());
 
 const readInjectedLocalOrigin = (): string => {
   if (typeof window === 'undefined') return '';
@@ -175,9 +171,11 @@ const toRealtimeProxyUrl = (kind: 'sse' | 'ws', targetUrl: string, config: Runti
 export const createRuntimeUrlResolver = (config: RuntimeUrlConfig = {}): RuntimeUrlResolver & Required<Pick<RuntimeUrlResolver, 'sameOriginCookieWebSocket'>> => {
   const configuredApiBaseUrl = normalizeBaseUrl(config.apiBaseUrl);
   const configuredRealtimeBaseUrl = normalizeBaseUrl(config.realtimeBaseUrl);
+  const hasExplicitApiBaseUrl = config.apiBaseUrl !== undefined;
+  const hasExplicitRealtimeBaseUrl = config.realtimeBaseUrl !== undefined;
 
-  const apiBaseUrl = (): string => configuredApiBaseUrl || readInjectedApiBaseUrl();
-  const realtimeBaseUrl = (): string => configuredRealtimeBaseUrl || apiBaseUrl();
+  const apiBaseUrl = (): string => (hasExplicitApiBaseUrl ? configuredApiBaseUrl : readInjectedApiBaseUrl());
+  const realtimeBaseUrl = (): string => (hasExplicitRealtimeBaseUrl ? configuredRealtimeBaseUrl : apiBaseUrl());
 
   const http = (path: string, query?: RuntimeUrlQuery): string => buildHttpUrl(apiBaseUrl(), path, query);
   const realtime = (path: string, query?: RuntimeUrlQuery): string => buildHttpUrl(realtimeBaseUrl(), path, query);

@@ -1,8 +1,9 @@
 import { isElectronShell } from '@/lib/desktop';
 import { desktopHostProbe, desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl } from '@/lib/desktopHosts';
 import { desktopHostRelayWake } from '@/lib/desktopHostWake';
+import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
 const CANDIDATE_REFRESH_DELAY_MS = 5_000;
 
@@ -95,73 +96,91 @@ export const restoreDesktopRelayRuntime = async (
   options?: { reconnectActive?: boolean },
 ): Promise<void> => {
   if (!isElectronShell()) return;
-  const config = await desktopHostsGet().catch(() => null);
-  if (!config) return;
-  const hostId = targetHostId || (config.defaultHostId !== 'local' ? config.defaultHostId : null);
-  if (!hostId) return;
-  const host = config.hosts.find((entry) => entry.id === hostId);
-  if (!host?.relay) return;
-  const runtimeKey = `host:${host.id}`;
-  if (getRuntimeKey() === runtimeKey && !options?.reconnectActive) return;
+  const startingRuntimeKey = getRuntimeKey();
+  let superseded = false;
+  const unsubscribe = subscribeRuntimeEndpointChanged(() => {
+    superseded = true;
+  });
+  const isSuperseded = (): boolean => superseded || getRuntimeKey() !== startingRuntimeKey;
 
-  const switchToDirect = (url: string) => {
-    switchRuntimeEndpoint({
-      apiBaseUrl: url,
+  try {
+    const config = await desktopHostsGet().catch(() => null);
+    if (!config || isSuperseded()) return;
+    const hostId = targetHostId || (config.defaultHostId !== 'local' ? config.defaultHostId : null);
+    if (!hostId) return;
+    const host = config.hosts.find((entry) => entry.id === hostId);
+    if (!host?.relay) return;
+    const runtimeKey = `host:${host.id}`;
+    const alreadyConnected = getRuntimeKey() === runtimeKey && (Boolean(getRuntimeApiBaseUrl()) || isRelayModeActive());
+    if (alreadyConnected && !options?.reconnectActive) return;
+
+    const switchToDirect = (url: string) => {
+      switchRuntimeEndpoint({
+        apiBaseUrl: url,
+        clientToken: host.clientToken || null,
+        requestHeaders: host.requestHeaders || null,
+        runtimeKey,
+      });
+    };
+    const switchToRelay = () => {
+      switchRuntimeEndpoint({
+        apiBaseUrl: typeof window !== 'undefined' ? window.location.origin : '',
+        clientToken: host.clientToken || null,
+        runtimeKey,
+        relay: host.relay ?? undefined,
+      });
+      scheduleDesktopHostCandidateRefresh(host.id);
+    };
+
+    const wakeRelay = desktopHostRelayWake(host.instanceId);
+    const directUrl = host.apiUrl ? normalizeHostUrl(getDesktopHostApiUrl(host)) : null;
+    if (!directUrl) {
+      await wakeRelay?.();
+      if (isSuperseded()) return;
+      switchToRelay();
+      return;
+    }
+
+    const probeOk = (probe: { status: string }) =>
+      probe.status !== 'unreachable' && probe.status !== 'wrong-service' && probe.status !== 'incompatible';
+    const probePromise = desktopHostProbe(directUrl, {
       clientToken: host.clientToken || null,
       requestHeaders: host.requestHeaders || null,
-      runtimeKey,
-    });
-  };
-  const switchToRelay = () => {
-    switchRuntimeEndpoint({
-      apiBaseUrl: typeof window !== 'undefined' ? window.location.origin : '',
-      clientToken: host.clientToken || null,
-      runtimeKey,
-      relay: host.relay ?? undefined,
-    });
-    scheduleDesktopHostCandidateRefresh(host.id);
-  };
+      expectedServerId: host.relay.serverId,
+    }).catch(() => ({ status: 'unreachable' as const, latencyMs: 0 }));
 
-  const wakeRelay = desktopHostRelayWake(host.instanceId);
-  const directUrl = host.apiUrl ? normalizeHostUrl(getDesktopHostApiUrl(host)) : null;
-  if (!directUrl) {
+    const winner = await Promise.race([
+      probePromise,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), DIRECT_PROBE_HEADSTART_MS)),
+    ]);
+    if (isSuperseded()) return;
+    if (winner) {
+      if (probeOk(winner)) {
+        switchToDirect(directUrl);
+        return;
+      }
+      await wakeRelay?.();
+      if (isSuperseded()) return;
+      switchToRelay();
+      return;
+    }
+
     await wakeRelay?.();
-    switchToRelay();
-    return;
-  }
-
-  const probeOk = (probe: { status: string }) =>
-    probe.status !== 'unreachable' && probe.status !== 'wrong-service' && probe.status !== 'incompatible';
-  const probePromise = desktopHostProbe(directUrl, {
-    clientToken: host.clientToken || null,
-    requestHeaders: host.requestHeaders || null,
-    expectedServerId: host.relay.serverId,
-  }).catch(() => ({ status: 'unreachable' as const, latencyMs: 0 }));
-
-  const winner = await Promise.race([
-    probePromise,
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), DIRECT_PROBE_HEADSTART_MS)),
-  ]);
-  if (winner) {
-    if (probeOk(winner)) {
+    if (isSuperseded()) return;
+    const answeredWhileWaking = await Promise.race([probePromise, Promise.resolve(null)]);
+    if (isSuperseded()) return;
+    if (answeredWhileWaking && probeOk(answeredWhileWaking)) {
       switchToDirect(directUrl);
       return;
     }
-    await wakeRelay?.();
     switchToRelay();
-    return;
+    const isCurrentRelayInstance = captureRuntimeInstance();
+    void probePromise.then((probe) => {
+      if (!probeOk(probe)) return;
+      if (!isCurrentRelayInstance() || getRuntimeKey() !== runtimeKey) return;
+      switchToDirect(directUrl);
+    });
+  } finally {
+    unsubscribe();
   }
-
-  await wakeRelay?.();
-  const answeredWhileWaking = await Promise.race([probePromise, Promise.resolve(null)]);
-  if (answeredWhileWaking && probeOk(answeredWhileWaking)) {
-    switchToDirect(directUrl);
-    return;
-  }
-  switchToRelay();
-  void probePromise.then((probe) => {
-    if (!probeOk(probe)) return;
-    if (getRuntimeKey() !== runtimeKey) return;
-    switchToDirect(directUrl);
-  });
 };

@@ -26,6 +26,10 @@ let storageWriteFails = false;
 let setCalls = 0;
 let probeUrls: string[] = [];
 let switches: Array<{ apiBaseUrl: string; runtimeKey: string }> = [];
+let activeApiBaseUrl = '';
+let activeRuntimeKey = 'host:host-1';
+let pendingHostsGet: Promise<{ hosts: StoredHost[]; defaultHostId: string; initialHostChoiceCompleted: boolean }> | null = null;
+const endpointChangedListeners = new Set<(detail: { runtimeKey: string }) => void>();
 const scheduledCallbacks: Array<() => void> = [];
 
 // The refresh path only reads `window.setTimeout`; the shim records the
@@ -73,7 +77,7 @@ mock.module('@/lib/desktopHosts', () => ({
     probeUrls.push(url);
     return { status: 'ok' as const, latencyMs: 3 };
   },
-  desktopHostsGet: async () => ({
+  desktopHostsGet: async () => (pendingHostsGet ?? {
     hosts: storedHosts,
     defaultHostId: 'host-1',
     initialHostChoiceCompleted: true,
@@ -98,9 +102,17 @@ mock.module('@/lib/runtime-fetch', () => ({
 
 mock.module('@/lib/runtime-switch', () => ({
   ...actualRuntimeSwitch,
-  getRuntimeKey: () => 'host:host-1',
+  getRuntimeApiBaseUrl: () => activeApiBaseUrl,
+  getRuntimeKey: () => activeRuntimeKey,
+  subscribeRuntimeEndpointChanged: (callback: (detail: { runtimeKey: string }) => void) => {
+    endpointChangedListeners.add(callback);
+    return () => { endpointChangedListeners.delete(callback); };
+  },
   switchRuntimeEndpoint: (config: { apiBaseUrl: string; runtimeKey: string }) => {
     switches.push({ apiBaseUrl: config.apiBaseUrl, runtimeKey: config.runtimeKey });
+    activeApiBaseUrl = config.apiBaseUrl;
+    activeRuntimeKey = config.runtimeKey;
+    for (const listener of endpointChangedListeners) listener({ runtimeKey: config.runtimeKey });
   },
 }));
 
@@ -122,6 +134,9 @@ describe('desktop host candidate refresh', () => {
     setCalls = 0;
     probeUrls = [];
     switches = [];
+    activeApiBaseUrl = '';
+    activeRuntimeKey = 'host:host-1';
+    pendingHostsGet = null;
   });
 
   test('learns the slash-less LAN address, keeps it in storage, and hot-switches', async () => {
@@ -246,5 +261,52 @@ describe('reconnecting a relay host saved from an account', () => {
     } finally {
       windowShim.__OPENCHAMBER_LOCAL_ORIGIN__ = 'http://localhost:4100';
     }
+  });
+
+  test('restores the paired default host when startup had its runtimeKey without an active endpoint', async () => {
+    storedHosts = [{ id: 'host-1', url: 'relay://srv_123', relay: RELAY }];
+    switches = [];
+    activeApiBaseUrl = '';
+
+    await restoreDesktopRelayRuntime();
+
+    expect(switches).toEqual([{ apiBaseUrl: 'app://openchamber', runtimeKey: 'host:host-1' }]);
+
+    switches = [];
+    activeApiBaseUrl = 'https://paired.example';
+    activeRuntimeKey = 'host:host-1';
+
+    await restoreDesktopRelayRuntime();
+
+    expect(switches).toEqual([]);
+  });
+
+  test('bails out without overriding Local when the user switches to Local while restore is awaiting desktopHostsGet', async () => {
+    storedHosts = [{ id: 'host-1', url: 'relay://srv_123', relay: RELAY }];
+    switches = [];
+    activeApiBaseUrl = '';
+    activeRuntimeKey = 'host:host-1';
+
+    let releaseHostsGet!: (value: { hosts: StoredHost[]; defaultHostId: string; initialHostChoiceCompleted: boolean }) => void;
+    pendingHostsGet = new Promise((resolve) => { releaseHostsGet = resolve; });
+
+    const inFlightRestore = restoreDesktopRelayRuntime('host-1', { reconnectActive: true });
+    await Promise.resolve();
+
+    // User explicitly switches to Local while restore is still awaiting desktopHostsGet.
+    activeApiBaseUrl = 'http://localhost:4100';
+    activeRuntimeKey = 'local';
+    for (const listener of endpointChangedListeners) listener({ runtimeKey: 'local' });
+
+    releaseHostsGet({
+      hosts: storedHosts,
+      defaultHostId: 'host-1',
+      initialHostChoiceCompleted: true,
+    });
+    pendingHostsGet = null;
+    await inFlightRestore;
+
+    expect(switches).toEqual([]);
+    expect(activeRuntimeKey).toBe('local');
   });
 });
