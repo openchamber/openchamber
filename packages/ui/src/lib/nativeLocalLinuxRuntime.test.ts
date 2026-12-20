@@ -1,20 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 
 import { parseRootInspection, parseRootProbeResult } from './nativeLocalLinuxRuntime';
 
 describe('nativeLocalLinuxRuntime', () => {
-  it('parses non-invasive Root availability without implying authorization', () => {
+  test('parses non-invasive Root availability without implying authorization', () => {
     expect(parseRootInspection({ suAvailable: true, status: 'not_requested' })).toEqual({
       suAvailable: true,
       status: 'not_requested',
     });
   });
 
-  it('rejects an inspection response that confuses su presence with Root approval', () => {
+  test('rejects an inspection response that confuses su presence with Root approval', () => {
     expect(parseRootInspection({ suAvailable: true, status: 'ready' })).toBeNull();
   });
 
-  it('parses a fully validated Root and BusyBox capability result', () => {
+  test('parses a fully validated Root and BusyBox capability result', () => {
     expect(parseRootProbeResult({
       status: 'ready',
       rootGranted: true,
@@ -31,7 +31,7 @@ describe('nativeLocalLinuxRuntime', () => {
     });
   });
 
-  it('rejects malformed capability results instead of treating them as Root-ready', () => {
+  test('rejects malformed capability results instead of treating them as Root-ready', () => {
     expect(parseRootProbeResult({
       status: 'ready',
       rootGranted: true,
@@ -42,7 +42,7 @@ describe('nativeLocalLinuxRuntime', () => {
     })).toBeNull();
   });
 
-  it('preserves explicit BusyBox and namespace failures', () => {
+  test('preserves explicit BusyBox and namespace failures', () => {
     expect(parseRootProbeResult({
       status: 'busybox_incomplete',
       rootGranted: true,
