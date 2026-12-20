@@ -1,0 +1,106 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { z } from 'zod';
+
+import { getClientPlatform } from '@/lib/platform';
+
+const ROOT_PROBE_STATUSES = [
+  'ready',
+  'su_unavailable',
+  'root_denied',
+  'timeout',
+  'busybox_missing',
+  'busybox_incomplete',
+  'mount_namespace_unavailable',
+  'error',
+] as const;
+
+const rootProbeResultSchema = z.object({
+  status: z.enum(ROOT_PROBE_STATUSES),
+  rootGranted: z.boolean(),
+  busyboxPath: z.string().nullable().optional(),
+  mountNamespaceSupported: z.boolean(),
+  exitCode: z.number(),
+  applets: z.array(z.string()),
+  missingApplets: z.array(z.string()),
+});
+
+const rootInspectionSchema = z.object({
+  suAvailable: z.boolean(),
+  status: z.enum(['not_requested', 'su_unavailable']),
+});
+
+export type RootProbeStatus = (typeof ROOT_PROBE_STATUSES)[number];
+export type RootProbeResult = z.infer<typeof rootProbeResultSchema>;
+export type RootInspection = z.infer<typeof rootInspectionSchema>;
+
+interface LocalLinuxRuntimePlugin {
+  inspectRoot(): Promise<unknown>;
+  requestRootCapabilities(): Promise<unknown>;
+}
+
+const LocalLinuxRuntime = registerPlugin<LocalLinuxRuntimePlugin>('LocalLinuxRuntime');
+
+const pluginAvailable = (): boolean => (
+  getClientPlatform() === 'android' && Capacitor.isPluginAvailable('LocalLinuxRuntime')
+);
+
+export const parseRootProbeResult = (value: unknown): RootProbeResult | null => {
+  const parsed = rootProbeResultSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
+export const parseRootInspection = (value: unknown): RootInspection | null => {
+  const parsed = rootInspectionSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
+/** Checks for a su executable without invoking it or showing a Root permission prompt. */
+export const inspectLocalLinuxRoot = async (): Promise<RootInspection> => {
+  if (!pluginAvailable()) return { suAvailable: false, status: 'su_unavailable' };
+  try {
+    const result = parseRootInspection(await LocalLinuxRuntime.inspectRoot());
+    return result ?? { suAvailable: false, status: 'su_unavailable' };
+  } catch {
+    return { suAvailable: false, status: 'su_unavailable' };
+  }
+};
+
+/**
+ * Starts the su capability probe. Call this only in response to an explicit user action;
+ * the Root manager may display its authorization dialog.
+ */
+export const requestLocalLinuxRootCapabilities = async (): Promise<RootProbeResult> => {
+  if (!pluginAvailable()) {
+    return {
+      status: 'su_unavailable',
+      rootGranted: false,
+      busyboxPath: null,
+      mountNamespaceSupported: false,
+      exitCode: -1,
+      applets: [],
+      missingApplets: [],
+    };
+  }
+  try {
+    const result = parseRootProbeResult(await LocalLinuxRuntime.requestRootCapabilities());
+    return result ?? {
+      status: 'error',
+      rootGranted: false,
+      busyboxPath: null,
+      mountNamespaceSupported: false,
+      exitCode: -1,
+      applets: [],
+      missingApplets: [],
+    };
+  } catch {
+    return {
+      status: 'error',
+      rootGranted: false,
+      busyboxPath: null,
+      mountNamespaceSupported: false,
+      exitCode: -1,
+      applets: [],
+      missingApplets: [],
+    };
+  }
+};
