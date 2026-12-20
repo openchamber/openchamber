@@ -214,7 +214,7 @@ final class UbuntuRuntimeProvisioner {
             resolv.append("nameserver ").append(dns).append("\n");
         }
 
-        String guestSetup = String.join("\n",
+        String guestSetup = ShellStrings.joinLines(
             "set -eu",
             "export DEBIAN_FRONTEND=noninteractive",
             "apt-get update || { echo OPENCHAMBER_APT_UPDATE_FAILED >&2; exit 91; }",
@@ -239,7 +239,7 @@ final class UbuntuRuntimeProvisioner {
             "chown \"$APP_UID:$APP_GID\" /opt/openchamber/package.json"
         );
 
-        String guestNpm = String.join(" ",
+        String guestNpm = ShellStrings.joinWithSpaces(
             "setpriv",
             "--reuid", String.valueOf(appUid),
             "--regid", String.valueOf(appGid),
@@ -252,7 +252,7 @@ final class UbuntuRuntimeProvisioner {
             "/bin/sh -c " + shellQuote("cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund --no-progress @openchamber/web@" + OPENCHAMBER_VERSION)
         );
 
-        String guestVerify = String.join("\n",
+        String guestVerify = ShellStrings.joinLines(
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/server/index.js ]",
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/bin/cli.js ]",
             "[ -f /opt/openchamber/node_modules/@openchamber/web/build/opencode-server/serve.mjs ]",
@@ -263,7 +263,7 @@ final class UbuntuRuntimeProvisioner {
             "chmod 0644 /opt/openchamber/" + READY_MARKER
         );
 
-        String inner = String.join("\n",
+        String inner = ShellStrings.joinLines(
             "set -eu",
             "BB=" + bb,
             "ROOTFS=" + rootfs,
