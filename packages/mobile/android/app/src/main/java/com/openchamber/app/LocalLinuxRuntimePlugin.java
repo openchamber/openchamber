@@ -214,10 +214,24 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             return;
         }
         WORKER.execute(() -> {
-            int appUid = android.os.Process.myUid();
-            int appGid = android.os.Process.myGid();
+            int appUid = AndroidAppIdentity.uid();
+            int appGid = AndroidAppIdentity.gid();
+            java.util.List<Integer> supplementaryGroups;
+            try {
+                supplementaryGroups = AndroidAppIdentity.supplementaryGroups();
+            } catch (java.io.IOException identityUnavailable) {
+                JSObject unavailable = new JSObject();
+                unavailable.put("status", "app_identity_unavailable");
+                unavailable.put("nodeVersion", UbuntuRuntimeProvisioner.NODE_VERSION);
+                unavailable.put("bunVersion", UbuntuRuntimeProvisioner.BUN_VERSION);
+                unavailable.put("openchamberVersion", UbuntuRuntimeProvisioner.OPENCHAMBER_VERSION);
+                unavailable.put("installDirectory", (String) null);
+                unavailable.put("downloadedBytes", 0);
+                call.resolve(unavailable);
+                return;
+            }
             UbuntuRuntimeProvisioner.Result provision = UbuntuRuntimeProvisioner.install(
-                appContext, busyboxPath, appUid, appGid
+                appContext, busyboxPath, appUid, appGid, supplementaryGroups
             );
             JSObject result = new JSObject();
             result.put("status", provisionStatusName(provision.status));
