@@ -85,7 +85,13 @@ final class UbuntuRuntimeProvisioner {
 
     private UbuntuRuntimeProvisioner() {}
 
-    static Result install(Context context, String busyboxPath, int appUid, int appGid) {
+    static Result install(
+        Context context,
+        String busyboxPath,
+        int appUid,
+        int appGid,
+        List<Integer> supplementaryGroups
+    ) {
         if (!supportsArm64()) return new Result(Status.UNSUPPORTED_ABI, null, 0L);
         if (!isSafeId(appUid) || !isSafeId(appGid)) {
             return new Result(Status.INSTALL_FAILED, null, 0L);
@@ -148,6 +154,7 @@ final class UbuntuRuntimeProvisioner {
                 bunArchive.getAbsolutePath(),
                 appUid,
                 appGid,
+                supplementaryGroups,
                 dnsServers
             );
             CommandResult command = runAsRoot(suPath, script, INSTALL_TIMEOUT_MS);
@@ -193,6 +200,7 @@ final class UbuntuRuntimeProvisioner {
         String bunArchivePath,
         int appUid,
         int appGid,
+        List<Integer> supplementaryGroups,
         List<String> dnsServers
     ) {
         requireAbsoluteSafePath("busyboxPath", busyboxPath);
@@ -204,6 +212,7 @@ final class UbuntuRuntimeProvisioner {
         if (!isSafeId(appUid) || !isSafeId(appGid)) {
             throw new IllegalArgumentException("Agent identity must be an unprivileged Android app UID/GID");
         }
+        AndroidAppIdentity.setprivGroupArguments(supplementaryGroups);
         if (!hasValidDnsServers(dnsServers)) throw new IllegalArgumentException("At least one literal DNS server is required");
 
         String bb = shellQuote(busyboxPath);
@@ -251,7 +260,7 @@ final class UbuntuRuntimeProvisioner {
             "setpriv",
             "--reuid", String.valueOf(appUid),
             "--regid", String.valueOf(appGid),
-            "--clear-groups",
+            AndroidAppIdentity.setprivGroupArguments(supplementaryGroups),
             "--no-new-privs",
             "/usr/bin/env",
             "HOME=/home/openchamber",
