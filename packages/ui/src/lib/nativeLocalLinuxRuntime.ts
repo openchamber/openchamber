@@ -395,3 +395,93 @@ export const stopLocalUbuntuServer = async (): Promise<boolean> => {
     return false;
   }
 };
+
+export type LocalUbuntuRuntimeSetupDependencies = {
+  inspectRoot: typeof inspectLocalLinuxRoot;
+  requestRoot: typeof requestLocalLinuxRootCapabilities;
+  inspectStorage: typeof inspectLocalPhoneStorageAccess;
+  requestStorage: typeof requestLocalPhoneStorageAccess;
+  installRootfs: typeof installLocalUbuntuRootfs;
+  verifyChroot: typeof verifyLocalUbuntuRootfs;
+  provisionRuntime: typeof provisionLocalUbuntuRuntime;
+  startServer: typeof startLocalUbuntuServer;
+};
+
+/**
+ * Runs the first-use setup in strict order. This must only be called from a user gesture:
+ * requestRoot may show a Root manager prompt and requestStorage may open Android Settings.
+ * If Settings must be visited, setup pauses and the user presses the action again after granting.
+ */
+export const prepareAndStartLocalUbuntuServer = async (
+  overrides: Partial<LocalUbuntuRuntimeSetupDependencies> = {},
+): Promise<LocalServerStartResult> => {
+  const fallback: LocalServerStartResult = {
+    status: 'failed',
+    url: null,
+    password: null,
+    port: 43821,
+    error: 'local_runtime_unavailable',
+  };
+  if (!pluginAvailable()) return fallback;
+
+  const dependencies: LocalUbuntuRuntimeSetupDependencies = {
+    inspectRoot: inspectLocalLinuxRoot,
+    requestRoot: requestLocalLinuxRootCapabilities,
+    inspectStorage: inspectLocalPhoneStorageAccess,
+    requestStorage: requestLocalPhoneStorageAccess,
+    installRootfs: installLocalUbuntuRootfs,
+    verifyChroot: verifyLocalUbuntuRootfs,
+    provisionRuntime: provisionLocalUbuntuRuntime,
+    startServer: startLocalUbuntuServer,
+    ...overrides,
+  };
+
+  try {
+    const rootInspection = await dependencies.inspectRoot();
+    if (!rootInspection.suAvailable) {
+      return { ...fallback, error: rootInspection.status };
+    }
+
+    const root = await dependencies.requestRoot();
+    if (root.status !== 'ready' || !root.rootGranted || !root.busyboxPath) {
+      const missing = root.missingApplets.length > 0
+        ? ':' + root.missingApplets.join(',')
+        : '';
+      return { ...fallback, error: 'root_probe:' + root.status + missing };
+    }
+
+    const storage = await dependencies.inspectStorage();
+    if (!storage.granted) {
+      const requestStatus = await dependencies.requestStorage();
+      return {
+        ...fallback,
+        status: 'phone_storage_permission_required',
+        error: requestStatus === 'settings_opened' || requestStatus === 'permission_prompted'
+          ? 'grant_phone_storage_and_tap_again'
+          : storage.status + ':' + requestStatus,
+      };
+    }
+
+    const rootfs = await dependencies.installRootfs();
+    if (rootfs.status !== 'installed' && rootfs.status !== 'already_ready') {
+      return { ...fallback, error: 'ubuntu_rootfs:' + rootfs.status };
+    }
+
+    const chroot = await dependencies.verifyChroot();
+    if (chroot.status !== 'ready') {
+      return { ...fallback, error: 'ubuntu_chroot:' + chroot.status };
+    }
+
+    const runtime = await dependencies.provisionRuntime();
+    if (runtime.status !== 'installed' && runtime.status !== 'already_ready') {
+      return { ...fallback, error: 'runtime_provision:' + runtime.status };
+    }
+
+    return await dependencies.startServer();
+  } catch (error) {
+    return {
+      ...fallback,
+      error: error instanceof Error ? error.message : 'local_runtime_setup_failed',
+    };
+  }
+};
