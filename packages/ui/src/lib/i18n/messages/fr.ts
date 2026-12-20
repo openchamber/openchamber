@@ -4220,6 +4220,7 @@ export const dict: LocaleDictionary = {
   'sessions.scheduledTasks.editor.worktree.hint': 'Chaque exécution obtient son propre worktree et sa propre branche.',
   'sessions.scheduledTasks.editor.check.label': 'Exécuter seulement si',
   'sessions.scheduledTasks.editor.check.hint': 'Lance cette commande dans le dossier du projet avant chaque exécution. Si elle n\'affiche rien ou se termine avec le code 1, l\'exécution est ignorée. Sinon, sa sortie est ajoutée au prompt.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'Ignorer si la sortie n\'a pas changé depuis le dernier prompt envoyé',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Branche source',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Nettoyer le worktree après le run',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'Le worktree et sa branche sont supprimés à la fin du run.',

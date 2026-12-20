@@ -21,7 +21,7 @@ import type { createRoutingRuntime } from '../routing/runtime.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import { isString } from '../shared/object-guards.js';
 import type { createPermissionAutoAcceptRuntime } from '../permission-auto-accept/runtime.js';
-import { TaskCheckSkipped, checkBeforeNewSession, withCheckContext } from './run-check.js';
+import { TaskCheckSkipped, createNewSessionCheck, withCheckContext } from './run-check.js';
 import { assertMayStart, type MayStart } from './start-guard.js';
 import { createSessionRunWait } from './session-run-wait.js';
 import { createRunningTaskRecovery } from './running-recovery.js';
@@ -553,7 +553,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     })();
   };
 
-  const runTaskWithWatchdog = async (projectID: string, task: ScheduledTask, reason: RunReason, onSessionCreated?: (sessionID: string, isolation: ScheduledWorktree | null) => Promise<void>, mayStart?: MayStart) => {
+  const runTaskWithWatchdog = async (projectID: string, task: ScheduledTask, check: ReturnType<typeof createNewSessionCheck>, reason: RunReason, onSessionCreated?: (sessionID: string, isolation: ScheduledWorktree | null) => Promise<void>, mayStart?: MayStart) => {
     const startedAt = Date.now();
     const title = formatScheduledSessionTitle(task, startedAt);
     const projectPath = projectPathByID.get(projectID);
@@ -562,7 +562,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
 
     await assertLoopCheckApproved(projectID, task);
     await assertMayStart(mayStart);
-    const checkContext = await checkBeforeNewSession(runCheckCommand, task.execution.check, projectPath);
+    const checkContext = await check.run(task, projectPath);
 
     if (waitForOpenCodeReady) {
       await waitForOpenCodeReady(10_000, 250);
@@ -1019,6 +1019,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       let errorStatusCode;
       let runIsolation: RunIsolation | null = null;
       let createdSessionID;
+      const check = createNewSessionCheck(runCheckCommand);
       const recordCreatedSession = async (id: string, isolation: RunIsolation | null = null) => {
         createdSessionID = id;
         runIsolation = isolation;
@@ -1043,7 +1044,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       };
 
       try {
-        const runPromise = runTaskWithWatchdog(projectID, tasksByProject.get(projectID)?.get(taskID) || task, reason, recordCreatedSession, mayStart);
+        const runPromise = runTaskWithWatchdog(projectID, tasksByProject.get(projectID)?.get(taskID) || task, check, reason, recordCreatedSession, mayStart);
         let timeoutID: ReturnType<typeof setTimeout> | undefined;
         const timeoutPromise = new Promise<never>((_, reject) => {
           timeoutID = setTimeout(() => {
@@ -1095,9 +1096,8 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       const nextRunAt = computeNextRunAt(latestTask, finishedAt);
 
       const statePatch = {
-        lastStatus: status,
+        ...check.statePatch(status, errorMessage),
         lastDurationMs: durationMs,
-        lastError: status === 'sent' ? undefined : errorMessage,
         lastSessionId: sessionID ?? createdSessionID,
         lastRunIsolated: runIsolation ? true : undefined,
         lastRunBranch: runIsolation && task.cleanupWorktree === false && runIsolation.branch

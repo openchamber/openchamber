@@ -920,7 +920,7 @@ describe('lead', () => {
 
   test('tells a lead how to lead and what its brief says, and nobody else', () => {
     const lead = buildKnowledgeEntries({ ...base, linking: true, lead: { brief: '# Goal\nShip it' } });
-    expect(lead[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('You are a lead');
+    expect(lead[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('You run the work');
     const leadGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: { brief: null } })).join('\n');
     const plainGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: null })).join('\n');
     expect(leadGuidance).toContain(WAIT_GUIDANCE);
@@ -956,7 +956,7 @@ describe('lead', () => {
     expect(KNOWLEDGE_ENTRY_KEYS.lead in unknown).toBe(false);
     expect(KNOWLEDGE_ENTRY_KEYS.leadBrief in unknown).toBe(false);
     const unreadableBrief = buildKnowledgeEntries({ ...base, linking: true, lead: { brief: undefined } });
-    expect(unreadableBrief[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('You are a lead');
+    expect(unreadableBrief[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('You run the work');
     expect(KNOWLEDGE_ENTRY_KEYS.leadBrief in unreadableBrief).toBe(false);
   });
 });

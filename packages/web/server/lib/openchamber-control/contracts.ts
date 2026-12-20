@@ -83,6 +83,7 @@ export interface ControlInput {
   goalTokenBudget?: unknown;
   permissionAutoAccept?: unknown;
   check?: unknown;
+  checkOnChange?: unknown;
   runInWorktree?: unknown;
   cleanupWorktree?: unknown;
   baseBranch?: unknown;
@@ -104,10 +105,12 @@ export interface ControlInput {
   inWork?: unknown;
   busy?: unknown;
   mine?: unknown;
+  peers?: unknown;
   state?: unknown;
   summary?: unknown;
   waitingFor?: unknown;
   waitingOn?: unknown;
+  waitOver?: unknown;
   minutes?: unknown;
   question?: unknown;
   leads?: unknown;

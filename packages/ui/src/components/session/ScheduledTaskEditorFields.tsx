@@ -1,8 +1,11 @@
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
+import type { ScheduledTaskDraft } from './scheduledTaskEditorDraft';
 
 const CHECK_COMMAND_EXAMPLE = "gh issue list --label bug --state open --json number | jq -e 'length > 0'";
 
@@ -44,18 +47,21 @@ export const ScheduledTaskCatalogNotice: React.FC<{
   );
 };
 
+type CheckExecution = Pick<ScheduledTaskDraft['execution'], 'check' | 'checkOnChange'>;
+
 export const ScheduledTaskCheckField: React.FC<{
-  value: string;
-  onChange: (value: string) => void;
-}> = ({ value, onChange }) => {
+  execution: CheckExecution;
+  onChange: (patch: Partial<CheckExecution>) => void;
+}> = ({ execution: { check, checkOnChange }, onChange }) => {
   const { t } = useI18n();
+  const hasCheck = check.trim().length > 0;
   return (
     <div className="flex flex-col gap-1">
       <FieldLabel htmlFor="sched-check">{t('sessions.scheduledTasks.editor.check.label')}</FieldLabel>
       <Textarea
         id="sched-check"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
+        value={check}
+        onChange={(event) => onChange({ check: event.target.value })}
         rows={2}
         maxLength={4000}
         spellCheck={false}
@@ -65,6 +71,15 @@ export const ScheduledTaskCheckField: React.FC<{
         className="typography-meta min-h-[52px] max-h-[160px] resize-none overflow-y-auto font-mono"
       />
       <p className="typography-meta text-muted-foreground">{t('sessions.scheduledTasks.editor.check.hint')}</p>
+      <label className={cn('inline-flex w-fit items-center gap-2', hasCheck ? 'cursor-pointer' : 'cursor-not-allowed opacity-50')}>
+        <Checkbox
+          checked={hasCheck && checkOnChange}
+          onChange={(next) => onChange({ checkOnChange: next })}
+          disabled={!hasCheck}
+          ariaLabel={t('sessions.scheduledTasks.editor.checkOnChange.label')}
+        />
+        <span className="typography-meta">{t('sessions.scheduledTasks.editor.checkOnChange.label')}</span>
+      </label>
     </div>
   );
 };

@@ -139,6 +139,14 @@ describe('scheduledTaskEditorDraft.buildScheduledTaskPayload', () => {
     const payload = buildScheduledTaskPayload({ ...draft, execution: { ...draft.execution, check: '   ' } });
     expect(payload.execution && 'check' in payload.execution).toBe(false);
   });
+
+  test('a task saved from the editor keeps skipping unchanged output, until its check is removed', () => {
+    const draft = toDraft({ ...baseTask, execution: { ...baseTask.execution, check: 'df -h', checkOnChange: true } });
+    expect(buildScheduledTaskPayload(draft).execution?.checkOnChange).toBe(true);
+    expect('checkOnChange' in buildScheduledTaskPayload(toDraft(baseTask)).execution!).toBe(false);
+    const cleared = buildScheduledTaskPayload({ ...draft, execution: { ...draft.execution, check: '' } });
+    expect('checkOnChange' in cleared.execution!).toBe(false);
+  });
 });
 
 const choices = ({ execution }: ScheduledTaskDraft) => [execution.providerID, execution.modelID, execution.variant, execution.agent];

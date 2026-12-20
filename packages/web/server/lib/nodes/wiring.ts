@@ -248,8 +248,9 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, watchReports, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, extend }: {
+export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, extend }: {
   watchReports?: Parameters<typeof createResultDelivery>[0]['watchReports'];
+  onSessionReport?: Parameters<typeof createResultDelivery>[0]['onSessionReport'];
   pendingWorkflowNodes?: () => Promise<Set<string>>;
   updateSettings?: UpdateSettingsFromDisk;
   desktopForward?: DesktopForward | null;
@@ -375,7 +376,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     host,
     delegations,
     callJson: delegation.callJson,
-    deliver: createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, workflowAgents: () => workflowAgentResults }),
+    deliver: createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults }),
   });
   let onPending: ((node: string) => void) | undefined;
   const events = createNodeEventSources({
@@ -661,6 +662,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
   return {
     registerRoutes,
     teamDelegations: delegations.team,
+    loadTeam: delegations.load,
     observePending: (listener: (node: string) => void) => { onPending = listener; },
     teamParent: (nodeId: string, sessionId: string) => {
       const entry = delegations.find(nodeId, sessionId);

@@ -4079,6 +4079,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.worktree.hint': 'يحصل كل تشغيل على شجرة عمل وفرع خاصين به.',
   'sessions.scheduledTasks.editor.check.label': 'التشغيل فقط إذا',
   'sessions.scheduledTasks.editor.check.hint': 'يشغّل هذا الأمر في مجلد المشروع قبل كل تشغيل. إذا لم يطبع شيئًا أو انتهى برمز الخروج 1، يتم تخطي التشغيل. وإلا تُضاف مخرجاته إلى الطلب.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'التخطي إذا لم تتغير المخرجات منذ آخر طلب أُرسل',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'الفرع المصدر',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'تنظيف شجرة العمل بعد التشغيل',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'تُحذف شجرة العمل وفرعها عند انتهاء التشغيل.',

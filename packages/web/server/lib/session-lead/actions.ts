@@ -12,6 +12,7 @@ import { decisionInput, pageInput, replySchema, type LeadJournal } from './journ
 import { answeredKey } from './metadata.js';
 import type { createLeadOverview, OverviewLocale } from './overview.js';
 import type { createStrategy } from './strategy.js';
+import type { createTeamStatus } from './team-status.js';
 import type { createPoolStore } from '../pools/store.js';
 
 type Projection = ReturnType<ReturnType<typeof createLeadOverview>['overview']> & {
@@ -26,6 +27,7 @@ interface LeadSession {
 
 export interface LeadActionDependencies {
   readPool: ReturnType<typeof createPoolStore>['details'];
+  readTeam: ReturnType<typeof createTeamStatus>;
   journal: LeadJournal;
   directions: ReturnType<typeof createDirections>;
   changedOverview: (owner: string) => void;
@@ -125,7 +127,7 @@ const applyEdits = (body: string, edits: readonly z.infer<typeof editSchema>[]):
   return { body: result };
 };
 
-export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
+export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
   const oneBriefWriteAtATime = createOneAtATime();
   const requireLead = async (sessionId: string | null) => {
     if (!sessionId) throw createError('Call this from the lead session itself', 400);
@@ -310,6 +312,10 @@ export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon
       if (!lead) throw createError('This session is no longer a lead', 409);
       journal.stagePublication(session.id, anchor, lead.at);
       return { pending: true, instruction: 'Write the final answer now, without further tools.' };
+    }
+    if (action === 'lead.team') {
+      const session = await requireLead(contextSessionId);
+      return readTeam(session.id, readLead(session.metadata)?.digest);
     }
     if (action === 'lead.poolDetails') {
       if (contextSessionId) throw createError('Only the user reads pool details by session', 403);

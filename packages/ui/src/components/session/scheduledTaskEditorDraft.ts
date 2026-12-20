@@ -21,6 +21,7 @@ export type ScheduledTaskDraft = {
   execution: {
     prompt: string;
     check: string;
+    checkOnChange: boolean;
     providerID: string;
     modelID: string;
     variant: string;
@@ -148,6 +149,7 @@ export const toDraft = (task: ScheduledTask | null): ScheduledTaskDraft => {
       execution: {
         prompt: '',
         check: '',
+        checkOnChange: false,
         providerID: '',
         modelID: '',
         variant: '',
@@ -192,6 +194,7 @@ export const toDraft = (task: ScheduledTask | null): ScheduledTaskDraft => {
     execution: {
       prompt: task.execution.prompt,
       check: task.execution.check || '',
+      checkOnChange: task.execution.checkOnChange === true,
       providerID: task.execution.providerID || '',
       modelID: task.execution.modelID || '',
       variant: task.execution.variant || '',
@@ -277,6 +280,7 @@ export const buildScheduledTaskPayload = (draft: ScheduledTaskDraft): Partial<Sc
   };
   const check = draft.execution.check.trim();
   if (check) execution.check = check;
+  if (check && draft.execution.checkOnChange) execution.checkOnChange = true;
   const payload: Partial<ScheduledTask> = {
     ...(draft.id ? { id: draft.id } : {}),
     name: draft.name.trim(),

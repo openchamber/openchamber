@@ -4221,6 +4221,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.worktree.hint': 'Cada execução ganha seu próprio worktree e branch.',
   'sessions.scheduledTasks.editor.check.label': 'Executar só se',
   'sessions.scheduledTasks.editor.check.hint': 'Executa este comando na pasta do projeto antes de cada execução. Se ele não imprimir nada ou sair com código 1, a execução é pulada. Caso contrário, a saída dele é adicionada ao prompt.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'Pular se a saída não mudou desde o último prompt enviado',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Branch de origem',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Limpar o worktree após a execução',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'O worktree e seu branch são removidos quando a execução termina.',

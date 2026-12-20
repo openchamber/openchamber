@@ -35,6 +35,15 @@ Server-owned scheduled task runtime and routes for OpenChamber-only automation.
   chat folder, the worktree and the session for a new-session task, and before
   the prompt is queued for an existing-session task. A skipped run leaves
   `lastStatus: 'skipped'` with the reason in `lastError` and no session.
+- With `execution.checkOnChange`, a run whose check output equals the output of
+  the last run that sent the prompt is skipped. `state.lastCheckDigest` holds
+  that output as a hash, together with the check command and the target session.
+  It is server-owned and never taken from a client's save. A check that finds
+  nothing clears it, and so does a queued prompt that failed or was cancelled; a check
+  that errors leaves it.
+- A prompt sent to an existing session names its task. Its text starts with
+  `Scheduled task "<name>":` and its metadata is
+  `{ source: 'openchamber-schedule', schedule: { id, name } }`.
 
 ## The check before a run
 
@@ -80,6 +89,32 @@ opens. `counts` reads only the stored project configs, which hold the loops of
 the last sync too, so a project folder on an unreachable disk cannot hold the
 answer up. A project whose config fails to read is missing from the answer: 0
 would claim it has no tasks. Chats are counted under their public id.
+
+### Why skipping an unchanged finding is opt-in
+
+Many checks print the same text while there is still work: a list of open
+issues the task handles one at a time, a counter, `echo ready`. Skipping those
+by default would stop existing tasks after their first run. A standing duty
+("keep my disk free") turns `checkOnChange` on, and the author makes the check
+print only what should wake the session, without a timestamp or an exact byte
+count. Run now follows the same rule, because it shows what the next scheduled
+run would do.
+
+The state keeps a hash, since the output can be 64 KB, can hold private data,
+and the state goes to every client that lists tasks. The whole captured output
+is hashed, not the 8,000 characters the prompt gets. The check command and the
+target are part of the hash, so an edited check or another session starts
+fresh. The digest is written when the prompt enters the queue and compared with
+the stored task, so a second server does not repeat the finding.
+
+### Why the schedule is named in the text and in metadata
+
+OpenCode does not show prompt metadata to the model, so the first line of the
+text tells the session that nobody typed the message; the person reading the
+chat sees the same line. Metadata carries the `schedule: { id }` marker of
+OpenCode's own scheduler, which lead chats and waiting pages already read as a
+message the user did not write. A slash command has to start the text and its
+endpoint takes no metadata, so a hidden note before the command names the task.
 
 ### Why exit 1 skips and every other failure is an error
 

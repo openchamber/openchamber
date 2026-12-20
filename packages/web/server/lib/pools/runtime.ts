@@ -3,9 +3,10 @@ import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { WORKFLOW_PARKED } from '../workflows/agent-session.js';
 import type { DeliveredTurn, SyntheticMessage, WorkflowAgentSessions } from '../workflows/contracts.js';
 import { agentTurnKey, createWorkflowAgentRouter, type MachineAgentPort } from '../workflows/machine-agents.js';
-import { createInput, knowledgeInput, type Attempt, type Item, type Pool } from './contracts.js';
-import { claim, create, mutate, projection, remember, settle } from './queue.js';
-import { createPoolStore } from './store.js';
+import { createInput, knowledgeInput, type Attempt, type Item, type Pool, type Usage } from './contracts.js';
+import { claim, create, heldResources, mutate, projection, remember, settle } from './queue.js';
+import { poolStatus, type UsageOf } from './status.js';
+import { createPoolStore, type PoolPlan } from './store.js';
 
 interface Options {
   dataDir: string;
@@ -15,8 +16,10 @@ interface Options {
   enabled: () => Promise<boolean>;
   changed: (owner: string, pool: ReturnType<typeof projection>) => void;
   ownerDirectory: (session: string) => Promise<string>;
+  usageOf?: UsageOf | undefined;
 }
 
+const USAGE_TIMEOUT_MS = 15_000;
 const reason = (cause: unknown) => cause instanceof Error ? cause.message : 'Pool operation failed';
 function elsewhere(pool: { pid?: number | undefined }) {
   if (!pool.pid || pool.pid === process.pid) return false;
@@ -96,9 +99,21 @@ export function createPoolRuntime(options: Options) {
     const complete = (text: string, error?: string) => update(poolId, state => {
       const task = current(state);
       if (!task) return false;
-      settle(state, task, text, error);
+      const delivered = task.attempt?.delivered;
+      settle(state, task, text, error, delivered ? delivered.usage : usage);
       return true;
     });
+    let usage: Usage | null = null;
+    const readSpend = async () => {
+      const { sessionId, placed } = attempt;
+      const state = store.get(poolId);
+      if (!sessionId || !state || current(state)?.attempt?.delivered) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<null>(resolve => { timer = setTimeout(resolve, USAGE_TIMEOUT_MS, null); });
+      const read = agents.readUsage({ directory: placed?.directory ?? directory, sessionId }).catch(() => null);
+      usage = (await Promise.race([read, timeout]))?.usage ?? null;
+      clearTimeout(timer);
+    };
     const execute = async () => {
       if (pool.state === 'stopping' && !attempt.sessionId && !attempt.placed) throw new Error('Stopped before dispatch');
       const common = {
@@ -125,7 +140,8 @@ export function createPoolRuntime(options: Options) {
       });
       return started.outcome;
     };
-    void execute().then(result => {
+    const settled = execute().finally(() => closed ? undefined : readSpend().catch(() => undefined));
+    void settled.then(result => {
       if (closed) return;
       complete(result.text, result.state === 'completed' ? undefined : result.errorMessage || result.state);
     }).catch(error => {
@@ -136,11 +152,21 @@ export function createPoolRuntime(options: Options) {
     });
   }
 
+  const status = (pool: Pool, plans: PoolPlan[]) => poolStatus(pool, plans, options.usageOf ?? (() => null), Date.now());
+  function openStatuses(owner: string) {
+    const open = list(owner).filter(({ state }) => state !== 'done' && state !== 'stopped');
+    const plans = open.length ? store.plans() : [];
+    return open.flatMap(({ poolId }) => {
+      const pool = store.get(poolId);
+      return pool ? [status(pool, plans)] : [];
+    });
+  }
+
   function schedule(enabled: boolean) {
     if (closed) return;
     const active = store.transaction(save => {
       const plans = store.plans();
-      const held = new Set(plans.flatMap(p => p.workers.flatMap(worker => worker.resources)));
+      const held = heldResources(plans);
       const ours: Pool[] = [];
       for (const plan of plans) {
         if (elsewhere(plan)) {
@@ -157,7 +183,7 @@ export function createPoolRuntime(options: Options) {
         const recent = () => store.latest(pool.poolId);
         for (let item = enabled && claim(pool, held, recent); item; item = claim(pool, held, recent)) {
           changed = true;
-          for (const id of item.resources) held.add(id);
+          for (const id of item.resources) held.set(id, { poolId: pool.poolId, key: item.key });
         }
         if (changed) save(pool);
       }
@@ -223,10 +249,8 @@ export function createPoolRuntime(options: Options) {
       const pool = store.get(z.string().min(1).parse(input.poolId));
       if (!pool || pool.owner !== owner) throw new OpenChamberControlError('Pool not found for this owner', 404);
       if (action === 'pool.status' || action === 'pool.result') {
-        return { ...projection(pool), roles: pool.roles, limit: pool.limit, approvedModels: pool.approvedModels,
-          tasks: pool.tasks.map(({ attempt, machine, ...task }) => ({ ...task, sessionId: attempt ? attempt.sessionId : task.sessionId,
-            model: attempt?.profile.model ?? task.model, machine: attempt ? attempt.placed?.name : machine?.name })),
-          knowledge: store.latest(pool.poolId) };
+        return { ...status(pool, store.plans()),
+          roles: pool.roles, approvedModels: pool.approvedModels, knowledge: store.latest(pool.poolId) };
       }
       if (elsewhere(pool)) throw new Error('Another running server owns this pool');
       mutate(pool, action, z.json().optional().parse(input.pool));
@@ -245,7 +269,7 @@ export function createPoolRuntime(options: Options) {
       const attempt = pool.tasks.find(t => t.key === turn.agentKey)?.attempt;
       if (!attempt || attempt.placed?.nodeId !== turn.nodeId || attempt.fence !== turn.requestId) return false;
       if (attempt.sessionId && turn.turn !== agentTurnKey(attempt.sessionId, null)) return false;
-      attempt.delivered = { turn: turn.turn, outcome: turn.outcome };
+      attempt.delivered = { turn: turn.turn, outcome: turn.outcome, usage: turn.usage?.usage ?? null };
       return true;
     });
     if (accepted) agents.takeTurn?.(turn.nodeId, turn.turn);
@@ -267,5 +291,5 @@ export function createPoolRuntime(options: Options) {
   const nodes = () => store.plans().flatMap(p => p.workers.flatMap(worker => worker.machine?.nodeId ?? []));
   const executing = (poolId: string) => store.plans(poolId).flatMap(p => p.workers.flatMap(worker =>
     live.has(worker.fence) ? [{ sessionId: worker.sessionId, machine: worker.machine }] : []));
-  return { list, executeAction, receiveAgentTurn, wake, shutdown, nodes, knowledge, executing, details: store.details };
+  return { list, openStatuses, executeAction, receiveAgentTurn, wake, shutdown, nodes, knowledge, executing, details: store.details };
 }

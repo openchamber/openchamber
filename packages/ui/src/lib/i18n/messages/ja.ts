@@ -4220,6 +4220,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.worktree.hint': '各実行は専用のワークツリーとブランチを取得します。',
   'sessions.scheduledTasks.editor.check.label': '実行条件',
   'sessions.scheduledTasks.editor.check.hint': '各実行の前に、このコマンドをプロジェクトフォルダーで実行します。何も出力しないか終了コード 1 で終わった場合、その実行はスキップされます。それ以外の場合は、出力がプロンプトに追加されます。',
+  'sessions.scheduledTasks.editor.checkOnChange.label': '前回プロンプトを送信したときから出力が変わっていなければスキップ',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'ソースブランチ',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '実行後にワークツリーを削除',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '実行が終わるとワークツリーとブランチは削除されます。',

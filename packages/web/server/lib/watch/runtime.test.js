@@ -1,9 +1,10 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildDispatchResultMessage } from '../dispatch-results/message.js';
 import { createResultDelivery } from '../nodes/result-delivery.js';
+import { openOrchestrator } from '../orchestrator/database.js';
 import { createWatchRuntime } from './runtime.js';
 
 const owner = 'ses_parent';
@@ -11,8 +12,11 @@ let directory;
 let now;
 let runtime;
 let sent;
+let leads;
+let team;
+const lead = { known: (id) => leads.has(id), check: async (id) => leads.has(id) };
 const start = (send = async (batch) => sent.push(batch), onDeferred) => createWatchRuntime({
-  onDeferred,
+  onDeferred, lead, readTeam: async () => team,
   dataDir: directory, now: () => now, send, archiveState: async () => 'active',
   recordReport: async () => {}, readUsage: async () => null,
 });
@@ -20,22 +24,25 @@ beforeEach(async () => {
   directory = await mkdtemp(path.join(os.tmpdir(), 'oc-watch-'));
   now = Date.now();
   sent = [];
+  leads = new Set();
+  team = [{ sessionId: 'ses_child', state: 'stopped' }];
   runtime = start();
 });
 afterEach(async () => {
+  vi.useRealTimers();
   runtime.stop();
   await rm(directory, { recursive: true, force: true });
 });
 
-const report = (status, text = 'answer') => buildDispatchResultMessage({
-  sessionId: 'ses_child', title: 'Test', status, outcome: { state: 'completed', text, errorMessage: '' },
+const report = (status, text = 'answer', sessionId = 'ses_child') => buildDispatchResultMessage({
+  sessionId, title: 'Test', status, outcome: { state: 'completed', text, errorMessage: '' },
 });
 
 it('signals a committed deferred report once without sending a synthetic message', async () => {
   runtime.stop();
   const changes = [];
   runtime = start(undefined, (id) => changes.push([id, runtime.read(id, {}).events[0].id]));
-  await runtime.execute(owner, 'watch.start', { mode: 'intervention' });
+  await runtime.execute(owner, 'watch.start', { mode: 'batch', minutes: 1 });
   for (const id of ['a', 'a', 'b']) await runtime.reports.accept(owner, id, report(id === 'b' ? 'failed' : 'done'), true);
   expect(changes).toEqual([[owner, 'a']]);
   expect(sent).toEqual([]);
@@ -45,11 +52,11 @@ it('keeps the quota feed separate from scheduled reviews and continues after the
   runtime.stop();
   let remainingPercent = 80;
   runtime = createWatchRuntime({
-    dataDir: directory, now: () => now, archiveState: async () => 'active',
+    dataDir: directory, now: () => now, archiveState: async () => 'active', lead,
     send: async () => {}, recordReport: () => {},
     readUsage: async () => ({ ok: true, fetchedAt: now, usage: { windows: { day: { remainingPercent } } } }),
   });
-  await runtime.execute(owner, 'watch.start', { mode: 'overview', minutes: 1 });
+  await runtime.execute(owner, 'watch.start', { mode: 'batch', minutes: 1 });
   await runtime.execute(owner, 'watch.start', { mode: 'quota', providerId: 'p', window: 'day', minutes: 1, remainingPercent: 50 });
   await runtime.reconcile();
   for (remainingPercent of [45, 40, 85, 25]) {
@@ -108,4 +115,165 @@ it('keeps remote waiting notes out of the session and passes interventions throu
   await runtime.reconcile();
   expect(sent.map((entry) => entry.metadata.status)).toEqual(['needs-decision', 'failed', 'waiting']);
   expect(runtime.read(owner, {}).events[0]).toMatchObject({ machine: 'Worker', state: 'waiting' });
+});
+
+/** The second pass covers what the first, already under way, started too early to see. */
+const drained = async () => {
+  await runtime.reconcile();
+  await runtime.reconcile();
+};
+
+it('leaves a session that is not a lead with every report at once until it starts a watch', async () => {
+  expect(await runtime.reports.accept(owner, 'a', report('done'), true)).toBe(false);
+  expect(runtime.reports.matches(owner, 'ses_child')).toBe(false);
+  expect(runtime.subscriptions(owner)).toEqual([]);
+  await runtime.execute(owner, 'watch.start', { mode: 'batch', minutes: 5 });
+  expect(await runtime.reports.accept(owner, 'b', report(undefined), true)).toBe(true);
+  runtime.reports.flush(owner, { everyoneStopped: true });
+  await drained();
+  expect(sent).toEqual([]);
+});
+
+describe('a lead that started no watch', () => {
+  const MINUTE = 60_000;
+  const accept = (id, status = 'done', child, text) => runtime.reports.accept(owner, id, report(status, text, child), true);
+  const later = async (minutes) => {
+    now += minutes * MINUTE;
+    await drained();
+  };
+  beforeEach(() => leads.add(owner));
+
+  it('gets done reports together 20 minutes after the first, on its own timer, and has no timer while nothing pends', async () => {
+    vi.useFakeTimers();
+    runtime.stop();
+    runtime = createWatchRuntime({
+      dataDir: directory, lead, send: async (batch) => { sent.push(batch); }, archiveState: async () => 'active',
+      recordReport: () => {}, readUsage: async () => undefined,
+    });
+    expect(await accept('a')).toBe(true);
+    await vi.advanceTimersByTimeAsync(19 * MINUTE);
+    expect(await accept('b')).toBe(true);
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(sent.map((batch) => batch.metadata)).toEqual([expect.objectContaining({ watchId: 'lead-default', count: 2 })]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(runtime.subscriptions(owner)).toEqual([expect.objectContaining({ watchId: 'lead-default', nextDueAt: null })]);
+    await accept('note', 'waiting');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('hears a question, a failure, a stop, an escalation and a report without a status at once', async () => {
+    const escalated = report('waiting');
+    escalated.metadata.wakesLead = true;
+    const stopped = report('done');
+    stopped.metadata.state = 'cancelled';
+    const messages = [report('needs-decision'), report('failed'), stopped, escalated, report(undefined)];
+    for (const [id, message] of messages.entries()) {
+      expect(await runtime.reports.accept(owner, String(id), message, true)).toBe(false);
+    }
+    expect(runtime.subscriptions(owner)[0].nextDueAt).toBeNull();
+  });
+
+  it('holds a report until the server knows whether its owner is a lead', async () => {
+    runtime.stop();
+    const index = Promise.withResolvers();
+    runtime = createWatchRuntime({
+      dataDir: directory, now: () => now, lead: { known: () => false, check: () => index.promise }, send: async () => {},
+      archiveState: async () => 'active', recordReport: () => {}, readUsage: async () => undefined,
+    });
+    const admission = accept('a');
+    index.resolve(true);
+    expect(await admission).toBe(true);
+  });
+
+  it('gets one child at once, its pending report included, while the others stay batched', async () => {
+    await accept('a', 'done', 'ses_one');
+    await accept('b', 'done', 'ses_two');
+    await runtime.execute(owner, 'watch.start', { mode: 'immediate', childIds: ['ses_one'] });
+    await drained();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain('ses_one');
+    expect(sent[0].text).not.toContain('ses_two');
+    expect(await accept('c', 'done', 'ses_one')).toBe(false);
+    expect(await accept('d', 'done', 'ses_two')).toBe(true);
+    await later(20);
+    expect(sent.slice(1).map((batch) => batch.metadata.count)).toEqual([2]);
+  });
+
+  it('changes its cadence with minutes alone and returns to the default after watch.stop', async () => {
+    await accept('a');
+    const { watchId } = await runtime.execute(owner, 'watch.start', { minutes: 5 });
+    expect(runtime.subscriptions(owner)).toEqual([expect.objectContaining({ watchId, mode: 'batch', minutes: 5, nextDueAt: null })]);
+    await drained();
+    expect(sent).toHaveLength(1);
+    await accept('b');
+    await later(4);
+    expect(sent).toHaveLength(1);
+    await later(1);
+    expect(sent).toHaveLength(2);
+    await runtime.execute(owner, 'watch.stop', {});
+    expect(runtime.subscriptions(owner)).toEqual([]);
+    await accept('c');
+    expect(runtime.subscriptions(owner)).toEqual([expect.objectContaining({ watchId: 'lead-default', minutes: 20 })]);
+  });
+
+  it('keeps its default id for the watch over every session', async () => {
+    await expect(runtime.execute(owner, 'watch.start', { watchId: 'lead-default', mode: 'batch', minutes: 5, childIds: ['ses_one'] }))
+      .rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('reads one long report whole and shares the message between several', async () => {
+    await accept('a', 'done', 'ses_one', 'x'.repeat(7000));
+    await later(20);
+    expect(sent[0].text).toContain('x'.repeat(7000));
+    for (const child of ['ses_one', 'ses_two', 'ses_three']) await accept(child, 'done', child, child === 'ses_three' ? 'short' : child.repeat(2000));
+    await later(20);
+    expect(sent[1].text.length).toBeLessThanOrEqual(8000);
+    const [, , ...lines] = sent[1].text.split('\n');
+    expect(lines[0]).toBe('ses_three (done): short');
+    expect(lines[1].length).toBeGreaterThan(3500);
+    expect(Math.abs(lines[1].length - lines[2].length)).toBeLessThan(5);
+  });
+
+  it('gets what pends when every session stopped', async () => {
+    await accept('a');
+    runtime.reports.flush(owner, { everyoneStopped: true });
+    await drained();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toMatch(/^Every agent this session runs has stopped\.\n/);
+    expect(runtime.subscriptions(owner)[0].nextDueAt).toBeNull();
+  });
+});
+
+it('reads stored overview and intervention watches as batch, and an unreadable one holds up nobody', async () => {
+  runtime.stop();
+  const db = openOrchestrator(directory);
+  const store = (id, sub, due) => db.run('INSERT INTO watch_subscriptions VALUES(?,?,?,?)', [id, 'w', due, JSON.stringify(sub)]);
+  const stored = (id, config, due) => store(id, { owner: id, watchId: 'w', config, revision: 'r', due, sample: null, unavailable: false }, due);
+  const event = (id, seen) => db.run('INSERT INTO watch_events(owner,id,watch,child,deferred,pending,payload) VALUES(?,?,?,?,1,1,?)',
+    [id, seen, 'w', 'ses_child', JSON.stringify({ id: seen, at: now, watchId: 'w', source: 'session', sessionId: 'ses_child', state: 'done', text: 'stored answer' })]);
+  store('ses_broken', { config: { mode: 'unknown' } }, now - 1);
+  event('ses_broken', 'broken');
+  stored('ses_overview', { mode: 'overview', minutes: 7 }, now);
+  event('ses_overview', 'seen');
+  stored('ses_intervention', { mode: 'intervention', childIds: ['ses_child'] }, null);
+  db.run('INSERT INTO watch_events(owner,id,watch,child,deferred,pending,payload) VALUES(?,?,?,?,0,0,?)',
+    ['ses_overview', 'old', 'w', null, JSON.stringify({ id: 'old', at: now, watchId: 'w', source: 'overview', state: 'overview', text: 'Scheduled overview' })]);
+  db.run('INSERT INTO watch_deliveries VALUES(?,?,?)', ['queued', 'ses_overview', JSON.stringify({ sessionID: 'ses_overview', id: 'queued', text: 'Queued', description: 'Watch: overview',
+    metadata: { source: 'openchamber-watch', watchId: 'w', batchId: 'queued', count: 0, kind: 'overview' } })]);
+  db.close();
+  runtime = start();
+  await drained();
+  expect(sent.map((batch) => batch.sessionID).sort()).toEqual(['ses_broken', 'ses_overview', 'ses_overview']);
+  expect(sent.filter((batch) => batch.text.includes('stored answer'))).toHaveLength(2);
+  expect(runtime.subscriptions('ses_overview')).toEqual([expect.objectContaining({ mode: 'batch', minutes: 7, nextDueAt: null })]);
+  expect(runtime.read('ses_overview', {}).events).toContainEqual(expect.objectContaining({ id: 'old', source: 'overview' }));
+  expect(runtime.subscriptions('ses_intervention')).toEqual([expect.objectContaining({ mode: 'batch', minutes: 20, childIds: ['ses_child'] })]);
+  expect(await runtime.reports.accept('ses_intervention', 'new', report('done'), true)).toBe(true);
+  now += 20 * 60_000;
+  await drained();
+  expect(sent.at(-1)).toMatchObject({ sessionID: 'ses_intervention', metadata: { count: 1, kind: 'batch' } });
+  await expect(runtime.execute(owner, 'watch.start', { mode: 'overview', minutes: 5 })).rejects.toMatchObject({ statusCode: 400 });
 });

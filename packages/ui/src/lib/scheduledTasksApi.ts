@@ -24,6 +24,7 @@ export type ScheduledTask = {
   execution: {
     prompt: string;
     check?: string;
+    checkOnChange?: boolean;
     providerID?: string;
     modelID?: string;
     useDefaults?: boolean;

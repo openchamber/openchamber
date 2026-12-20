@@ -21,7 +21,7 @@ it('routes a worker control call to its hub and refuses the same worker after it
   const node = { id: 'aaaabbbbcccc', agents: true };
   const session = 'ses_worker';
   const pool = create('owner', dir, { goal: 'Find an answer', approvedModels: ['provider/approved'] });
-  const task = claim(pool, new Set());
+  const task = claim(pool, new Map());
   task.attempt.sessionId = session;
   task.attempt.placed = { nodeId: node.id, name: 'machine', directory: `/nodes/${node.id}/repo` };
   store.transaction(save => save(pool));

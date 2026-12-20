@@ -622,7 +622,7 @@ describe('managed agent tool runtime', () => {
     const { openchamber_report: report } = await loadTools(dataDir, 'report-tool');
     expect(report.options).toEqual({ codemode: false });
     const parameters = report.input.properties.parameters.properties;
-    expect(Object.keys(parameters)).toEqual(['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question']);
+    expect(Object.keys(parameters)).toEqual(['state', 'summary', 'waitingFor', 'waitingOn', 'minutes', 'question', 'waitOver']);
     expect(parameters.state.enum).toEqual(['done', 'waiting', 'needs-decision', 'failed']);
     expect(managedPermissionRules({ includeControl: true, includeWorkflow: true })).toEqual([
       { action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' },

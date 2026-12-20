@@ -12,7 +12,7 @@ import type { createChatsScope } from './chats-scope.js';
 import type { resolvePrimaryWorktreeRoot } from '../git/service.js';
 import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
 import { retryNote } from './once-delivery.js';
-import { isCommandPrompt, runTaskCheck, withCheckContext, type RunCheckCommand } from './run-check.js';
+import { checkDigestOf, forgetCheckDigest, isCommandPrompt, runTaskCheck, skipUnchanged, withCheckContext, type RunCheckCommand } from './run-check.js';
 import { assertAgentAvailable } from './session-defaults.js';
 import type { MayStart } from './start-guard.js';
 
@@ -42,6 +42,7 @@ export interface ExistingSessionTaskRunEvent {
 export interface ScheduledTaskProvenance {
   projectId: string;
   taskId: string;
+  taskName?: string;
   scheduled?: true;
 }
 
@@ -56,6 +57,13 @@ const hasReadableError = (value: unknown): value is {
   statusCode?: unknown;
   message?: unknown;
 } => value !== null && value !== undefined;
+
+const withOrigin = (name: string, prompt: string, checkContext: string | null) => {
+  const origin = `Scheduled task "${name}":`;
+  return isCommandPrompt(prompt)
+    ? { text: prompt, context: [{ kind: 'instruction', text: `${origin} it sent the next message, the user did not type it.` }] }
+    : { text: `${origin}\n\n${withCheckContext(prompt, checkContext)}` };
+};
 
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 const isTargetCandidate = (value: unknown): value is { sessionId?: unknown; directory?: unknown } => value !== null && value !== undefined;
@@ -131,9 +139,9 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
     return eligible;
   };
 
-  const record = async (projectId: string, taskId: string, status: ScheduledTaskStatus, cause?: unknown, lastRunAt?: number) => {
+  const record = async (projectId: string, taskId: string, status: ScheduledTaskStatus, cause?: unknown, lastRunAt?: number, extra: ScheduledTaskStatePatch = {}) => {
     const patch: ScheduledTaskStatePatch = {
-      lastStatus: status, lastError: cause || undefined, updatedAt: Date.now(),
+      lastStatus: status, lastError: cause || undefined, updatedAt: Date.now(), ...extra,
     };
     if (lastRunAt !== undefined) patch.lastRunAt = lastRunAt;
     const result = await projectConfigRuntime.updateScheduledTaskState(projectId, taskId, patch);
@@ -157,10 +165,10 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
     const scheduled = reason === 'scheduled';
     const canAdmit = (candidate: ScheduledTask) => !admission.cancelled
       && candidate.targetSessionId === task.targetSessionId && (!scheduled || candidate.enabled);
-    const stillCurrent = async () => {
-      if (mayStart && !await mayStart()) return false;
+    const readCurrent = async () => {
+      if (mayStart && !await mayStart()) return null;
       const current = await readTask(projectId, task.id);
-      return current !== undefined && canAdmit(current);
+      return current !== undefined && canAdmit(current) ? current : null;
     };
     let admitted = false;
     try {
@@ -175,36 +183,40 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
       }
       if (admission.cancelled) return { ok: false, skipped: true };
       const { directory } = await validateTarget(projectId, task.targetSessionId);
-      if (!await stillCurrent()) return { ok: false, skipped: true };
+      if (!await readCurrent()) return { ok: false, skipped: true };
       let checkContext: string | null = null;
+      let lastCheckDigest: string | undefined;
       if (task.execution.check) {
         if (!runCheckCommand) throw new OpenChamberControlError('Scheduled task checks are unavailable on this server', 503);
         await assertCheckAllowed?.(projectId, task);
         if (admission.cancelled) return { ok: false, skipped: true };
-        const check = await runTaskCheck(runCheckCommand, task.execution.check, directory);
-        if (!await stillCurrent()) return { ok: false, skipped: true };
+        const found = await runTaskCheck(runCheckCommand, task.execution.check, directory);
+        const current = await readCurrent();
+        if (!current) return { ok: false, skipped: true };
+        const check = skipUnchanged(found, task, current.state.lastCheckDigest);
         if (check.kind === 'skip') {
-          const updated = await record(projectId, task.id, 'skipped', check.reason, triggeredAt);
+          const updated = await record(projectId, task.id, 'skipped', check.reason, triggeredAt, forgetCheckDigest(check));
           return { ok: false, status: 'skipped' as const, error: check.reason, task: updated };
         }
         if (check.kind === 'error') throw new OpenChamberControlError(check.reason, 422);
         checkContext = check.context;
+        lastCheckDigest = checkDigestOf(task, check.output);
       }
       const sendConfig = task.execution.useDefaults ? {} : {
         providerID: task.execution.providerID, modelID: task.execution.modelID,
         agent: task.execution.agent, variant: task.execution.variant,
       };
-      const scheduledTask: ScheduledTaskProvenance = { projectId, taskId: task.id };
+      const scheduledTask: ScheduledTaskProvenance = { projectId, taskId: task.id, taskName: task.name };
       if (scheduled) scheduledTask.scheduled = true;
       const expanded = expandSnippets(task.execution.prompt, directory);
       await messageQueueRuntime.enqueue(task.targetSessionId, directory, {
         content: task.execution.prompt,
-        text: withCheckContext(expanded, isCommandPrompt(expanded) ? null : checkContext),
+        ...withOrigin(task.name, expanded, checkContext),
         sendConfig, scheduledTask,
       });
       admitted = true;
       const admittedState: ScheduledTaskStatePatch = {
-        lastRunAt: triggeredAt, lastStatus: 'queued', lastError: undefined, sendRetry: undefined,
+        lastRunAt: triggeredAt, lastStatus: 'queued', lastError: undefined, sendRetry: undefined, lastCheckDigest,
         lastSessionId: task.targetSessionId, updatedAt: Date.now(),
       };
       if (claimed.sendRetry) admittedState.nextRunAt = undefined;
@@ -259,7 +271,8 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
   return {
     validateTarget, listEligibleTargets, run, beforeSend,
     pendingAdmissions: () => admissions.size,
-    result: ({ projectId, taskId }: ScheduledTaskProvenance, status: ScheduledTaskStatus, cause?: unknown) => record(projectId, taskId, status, status === 'queued' && cause ? retryNote(String(cause)) : cause),
+    result: ({ projectId, taskId }: ScheduledTaskProvenance, status: ScheduledTaskStatus, cause?: unknown) => record(projectId, taskId, status, status === 'queued' && cause ? retryNote(String(cause)) : cause, undefined,
+      status === 'failed' || status === 'cancelled' ? { lastCheckDigest: undefined } : {}),
     cancel: (projectId: string, taskId: ScheduledTaskInput['id']) => {
       const admission = isString(taskId) ? admissions.get(`${projectId}:${taskId}`) : undefined;
       if (admission) admission.cancelled = true;

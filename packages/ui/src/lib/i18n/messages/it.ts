@@ -4212,6 +4212,7 @@ export const dict = {
   'sessions.scheduledTasks.editor.worktree.hint': "Ogni esecuzione ha il proprio worktree e branch.",
   'sessions.scheduledTasks.editor.check.label': "Esegui solo se",
   'sessions.scheduledTasks.editor.check.hint': "Esegue questo comando nella cartella del progetto prima di ogni esecuzione. Se non stampa nulla o esce con codice 1, l'esecuzione viene saltata. Altrimenti il suo output viene aggiunto al prompt.",
+  'sessions.scheduledTasks.editor.checkOnChange.label': "Salta se l'output non è cambiato dall'ultimo prompt inviato",
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': "Branch di origine",
   'sessions.scheduledTasks.editor.worktree.cleanup.label': "Pulisci il worktree dopo l'esecuzione",
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': "Il worktree e il suo branch vengono rimossi al termine dell'esecuzione.",

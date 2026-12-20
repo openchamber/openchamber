@@ -908,7 +908,7 @@ export function ScheduledTaskEditorDialog(props: {
           </>
           )}
 
-          <ScheduledTaskCheckField value={draft.execution.check} onChange={(check) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, check } }))} />
+          <ScheduledTaskCheckField execution={draft.execution} onChange={(patch) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, ...patch } }))} />
 
           <div className="flex flex-col gap-1">
             <FieldLabel htmlFor="sched-prompt" required>{t('sessions.scheduledTasks.editor.prompt.label')}</FieldLabel>

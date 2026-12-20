@@ -20,6 +20,8 @@ const owesNothing = (entry: DispatchEntry) => Boolean(entry.follow)
   && !entry.awaitingTurn && !entry.messageId && !entry.targetIdleId && !entry.held && !entry.outgoing
   && !entry.watching && !entry.waiting && !entry.checkIn;
 
+export const hasSettled = (entry: DispatchEntry) => owesNothing({ ...entry, waiting: undefined });
+
 const longestIdleFirst = (left: DispatchEntry, right: DispatchEntry) => {
   const leftCursor = left.afterIdleId ?? '';
   const rightCursor = right.afterIdleId ?? '';
@@ -148,8 +150,9 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
       throw new Error(`too many saved result subscriptions (limit: ${maxEntries} across all parent sessions). OpenChamber could not find an idle session that had answered and could give up its place, or could not read which sessions were active`);
     }
     const local = entries.get(registered.id);
-    if (local && !local.awaitingTurn) {
+    if (local && local.id !== entry.id) {
       local.awaitingTurn = true;
+      local.promptedAt = entry.dispatchedAt;
       await persist([registered.id]).catch((cause: unknown) => {
         console.warn(`[dispatch-results] could not mark ${entry.sessionId} as owing ${entry.parentSessionId} an answer; it may give its place before that answer:`, cause instanceof Error ? cause.message : cause);
       });

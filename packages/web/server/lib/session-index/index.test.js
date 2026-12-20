@@ -53,11 +53,12 @@ const makeIndex = ({ pages, records = {}, overlay = null, failPage = false, fail
 describe('session index', () => {
   it('holds every session of a complete walk with the sidebar fields', async () => {
     const { index } = makeIndex({
-      pages: [[record('a', { metadata: { openchamber: { pinned: { at: 5 }, work: { state: 'open' } } } })], [record('b', { parentID: 'a', time: { idle: 9 } }), record('h', { metadata: { hidden: true } })]],
+      pages: [[record('a', { metadata: { openchamber: { pinned: { at: 5 }, work: { state: 'open' } } }, model: { providerID: 'p', id: 'm', variant: 'high' } })], [record('b', { parentID: 'a', time: { idle: 9 } }), record('h', { metadata: { hidden: true } })]],
     });
     expect(await index.rebuild()).toBe(true);
     expect(index.state()).toBe('ready');
     expect(index.get('a')).toMatchObject({ directory: '/repo', pinned: true, inWork: true, parentID: null, archived: null });
+    expect(index.get('a').model).toBe('p/m#high');
     expect(index.get('b')).toMatchObject({ parentID: 'a', idle: 9 });
     expect(index.get('h').hidden).toBe(true);
     expect(activityTime(index.get('b'))).toBe(9);

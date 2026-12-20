@@ -1533,6 +1533,19 @@ describe('OpenChamber control service', () => {
       expect(client.session.list.mock.calls.at(-1)[0]).not.toHaveProperty('directory');
     });
 
+    it('lists a child its peers: the other sessions of the agent that runs it', async () => {
+      const { service, client } = createService();
+      const child = (id, parentID) => session(id, { metadata: { openchamber: { kind: 'operator-child', parentID } } });
+      const records = [child('me', 'ses_lead'), child('sibling', 'ses_lead'), child('theirs', 'ses_other'), session('plain')];
+      client.session.list.mockResolvedValue({ data: records });
+      client.session.get.mockImplementation(async ({ sessionID }) => records.find((record) => record.id === sessionID));
+
+      const result = await service.execute('session.list', { peers: true }, '/repo', { contextSessionId: 'me' });
+      expect(result.sessions.map(({ id }) => id)).toEqual(['sibling']);
+      await expect(service.execute('session.list', { peers: true }, '/repo', { contextSessionId: 'plain' })).rejects.toMatchObject({ statusCode: 400 });
+      await expect(service.execute('session.list', { peers: true, mine: true }, '/repo', { contextSessionId: 'me' })).rejects.toMatchObject({ statusCode: 400 });
+    });
+
     it('lists the sessions the caller created with ownWork, with their status, and archives only those', async () => {
       const archive = vi.fn(async () => ({ archived: [], failedIds: [] }));
       const { service, client } = createService();

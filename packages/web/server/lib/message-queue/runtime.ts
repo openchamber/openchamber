@@ -16,6 +16,7 @@ import { attachmentHint } from '../routing/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import { parseAttachment, toPublicAttachment, type PublicQueuedAttachment, type QueuedAttachment } from './attachments.js';
 import { createQueuedSkills, parseQueuedSkills, parseSkillInstructions, type SkillInstruction } from './skills.js';
+import { parseScheduledProvenance, scheduledPromptMetadata } from './scheduled-provenance.js';
 import { resolveQueuedSlashCommand } from './slash-command.js';
 import { parseSendConfig, switchesQueuedModel, type QueueSendConfig } from './send-config.js';
 import { createEnqueueCancels, isClientKey, parseClientKey } from './enqueue-cancels.js';
@@ -186,12 +187,9 @@ const queuedItemInputSchema = z.unknown().transform((value): QueuedItemInput => 
   const context = (asList(raw.context) ?? []).map((entry) => parseContextPart(entry));
   if (!context.every((part) => part !== null)) throw new TypeError('invalid context part');
   const sendConfig = parseSendConfig(raw.sendConfig);
-  const provenance = asRecord(raw.scheduledTask);
+  const provenance = parseScheduledProvenance(raw.scheduledTask);
   const compactAction = parseQueuedCompact(asText(raw.action), asText(raw.actionSelection), sendConfig, attachments.length > 0 || context.length > 0 || Boolean(provenance) || raw.goal !== undefined);
   if (!text.trim() && attachments.length === 0 && context.length === 0 && !compactAction.action) throw new TypeError('item needs text, attachments, or context');
-  const projectId = asNonEmptyString(provenance?.projectId);
-  const taskId = asNonEmptyString(provenance?.taskId);
-  if (provenance && (!projectId || !taskId)) throw new TypeError('invalid scheduledTask provenance');
   if (!sendConfig && !provenance && !compactAction.action) throw new TypeError('item sendConfig with providerID and modelID is required');
   const goal = parseGoal(raw.goal);
   if (goal && !text.trim()) throw new TypeError('a goal needs message text');
@@ -207,7 +205,7 @@ const queuedItemInputSchema = z.unknown().transform((value): QueuedItemInput => 
   item.sendConfig = sendConfig ?? {};
   if (goal) item.goal = goal;
   if (provenance) {
-    item.scheduledTask = provenance.scheduled === true ? { projectId, taskId, scheduled: true } : { projectId, taskId };
+    item.scheduledTask = provenance;
     const agent = asNonEmptyString(hasReadableFields(raw.sendConfig) ? raw.sendConfig.agent : undefined);
     if (agent) item.sendConfig.agent = agent;
   }
@@ -616,7 +614,7 @@ export function createMessageQueueRuntime({
         body,
       });
     } else {
-      await skills.sendPrompt(item.text, promptFiles, item.agentMention);
+      await skills.sendPrompt(item.text, promptFiles, item.agentMention, item.scheduledTask && scheduledPromptMetadata(item.scheduledTask));
     }
   };
 

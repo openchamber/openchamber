@@ -5,7 +5,8 @@
 The index holds one compact entry for every session OpenCode has, archived and
 hidden ones included: id, parent, link kind (`metadata.openchamber.kind`),
 directory, title, the creation, update, idle and archive times, the pin (time and
-list), whether the session is in work or hidden, and its own permission mode
+list), whether the session is in work or hidden, its model
+(`provider/model#variant`) and its own permission mode
 (`metadata.permissions.mode`). Eligible leads also have their directory
 in a lead-only lookup. The index never
 holds a session record. It owns the answers that need the complete set and

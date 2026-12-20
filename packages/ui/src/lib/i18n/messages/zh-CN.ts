@@ -4221,6 +4221,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.worktree.hint': '每次执行都会创建自己的 worktree 和分支。',
   'sessions.scheduledTasks.editor.check.label': '仅在以下条件下运行',
   'sessions.scheduledTasks.editor.check.hint': '每次执行前先在项目文件夹中运行此命令。如果它没有任何输出或以退出码 1 结束，则跳过本次执行；否则将其输出附加到提示词中。',
+  'sessions.scheduledTasks.editor.checkOnChange.label': '如果输出与上次发送提示词时相同，则跳过',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '源分支',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '运行结束后清理 worktree',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '运行结束后会移除 worktree 及其分支。',

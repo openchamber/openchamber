@@ -233,7 +233,8 @@ context text. This optional field needs no queue-file migration.
 ## Scheduled items
 
 Scheduled tasks use the same items with an optional `scheduledTask` field
-containing `projectId` and `taskId`. Reuse does not change the target's goal or
+containing `projectId`, `taskId` and `taskName`. The prompt goes out with
+metadata `{ source: 'openchamber-schedule', schedule: { id, name } }`. Reuse does not change the target's goal or
 auto-accept policy. The queue file also records `scheduled: true` for items
 admitted by a timer. Their send guard refuses a paused task. Run now items and
 older queue entries without that marker retain their previous behavior.

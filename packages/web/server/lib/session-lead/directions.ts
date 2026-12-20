@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { assignmentHistory } from './assignments.js';
 import type { trackBackground } from './background.js';
 import { trackSchema, type LeadDigest, type TrackChange, type DigestChanges } from './metadata.js';
-import type { LeadPool } from './overview.js';
+import { evidenceSchema, type LeadPool } from './overview.js';
+import type { AgentStanding } from '../dispatch-results/team-standing.js';
+import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
 import { directionEvidence } from './direction-evidence.js';
 import { directionDependencies, intervalIndex } from './projection-history.js';
 import type { LeadJournal } from './journal.js';
@@ -33,6 +35,7 @@ type Worker = {
   sessionId: string; title: string | null; machine: string | null; parent: string;
   pool: string | null; tokens?: number | undefined; cost?: number | undefined;
   cacheReadTokens?: number | undefined;
+  model?: string | undefined;
   settled?: boolean;
 };
 const worker = z.object({
@@ -67,7 +70,27 @@ export function createDirections({ journal, entries, complete, listPools, create
   const db = journal.database;
   const empty: ReturnType<Delegations['team']> = [];
   let delegated: Delegations['team'] = () => empty;
-  const observeDelegations = (read: Delegations['team']) => { delegated = read; };
+  let loadDelegations: Delegations['load'] | undefined;
+  const observeDelegations = (read: Delegations['team'], load?: Delegations['load']) => {
+    delegated = read;
+    loadDelegations = load;
+  };
+  const loadRemote = async () => { await loadDelegations?.(); };
+  const remoteTeam = async (owner: string, isBusy: (key: string) => boolean): Promise<AgentStanding[] | null> => {
+    if (!loadDelegations) return null;
+    await loadDelegations();
+    return delegated().flatMap(({ parentSessionId, nodeId, sessionId, closedAt, returnResult, createdAt }): AgentStanding[] => {
+      if (parentSessionId !== owner || closedAt !== null || returnResult === false) return [];
+      const member = `${nodeId}:${sessionId}`;
+      const row = db().get(`SELECT body FROM lead_facts
+        WHERE owner=? AND json_extract(body,'$.sessionId')=? AND json_extract(body,'$.machineId')=? ORDER BY sequence DESC LIMIT 1`, [owner, sessionId, nodeId]);
+      const report = row ? evidenceSchema.parse(JSON.parse(String(row.body))) : null;
+      const sent = db().get('SELECT MAX(sent) AS sent FROM lead_assignments WHERE owner=? AND member=?', [owner, member])?.sent;
+      const agent = { sessionId, machine: report?.machine ?? nodeId };
+      if (isBusy(member) || !report || report.at <= Number(sent ?? Date.parse(createdAt))) return [{ ...agent, state: 'working' }];
+      return [report.state === 'waiting' ? { ...agent, state: 'waiting', wait: report.wait } : { ...agent, state: 'stopped' }];
+    });
+  };
   const recordsFor = (owner: string, digest?: LeadDigest) => {
     const records = new Map<string, Direction>();
     for (const row of db().all('SELECT body FROM lead_directions WHERE owner=?', [owner])) {
@@ -97,6 +120,7 @@ export function createDirections({ journal, entries, complete, listPools, create
     const children = new Map<string, string[]>();
     const closedDelegations = new Set<string>();
     const all = new Map<string, Worker>();
+    const members = new Map<string, string | null>();
     const attach = (key: string, entry: Worker) => {
       if (all.has(key) || key === owner) return;
       all.set(key, entry);
@@ -107,10 +131,11 @@ export function createDirections({ journal, entries, complete, listPools, create
     let lead: IndexedSession | undefined;
     for (const entry of entries(owner)) {
       if (entry.id === owner) lead = entry;
+      if (entry.parentID === owner && entry.kind === OPERATOR_CHILD_KIND && !entry.archived) members.set(entry.id, entry.title || null);
       if (entry.parentID) attach(entry.id, {
         born: entry.created, idle: entry.idle,
         sessionId: entry.id, title: entry.title || null, machine: null, parent: entry.parentID,
-        pool: entry.poolId ?? null, tokens: entry.tokens, cacheReadTokens: entry.cacheReadTokens, cost: entry.cost, settled: Boolean(entry.archived),
+        pool: entry.poolId ?? null, tokens: entry.tokens, cacheReadTokens: entry.cacheReadTokens, cost: entry.cost, model: entry.model, settled: Boolean(entry.archived),
       });
     }
     for (const row of db().all('SELECT member,session AS sessionId,parent,machine,title,pool,settled,tokens,cost,born FROM lead_workers WHERE owner=?', [owner])) {
@@ -122,6 +147,7 @@ export function createDirections({ journal, entries, complete, listPools, create
       const key = `${entry.nodeId}:${entry.sessionId}`;
       const previous = all.get(key);
       if (entry.closedAt) closedDelegations.add(key);
+      else if (entry.parentSessionId === owner) members.set(key, entry.title ?? null);
       if (previous && entry.closedAt) previous.settled = true;
       attach(key, { sessionId: entry.sessionId, parent: entry.parentSessionId, pool: null, title: entry.title ?? null,
         machine: entry.nodeId, settled: entry.closedAt !== null });
@@ -137,7 +163,7 @@ export function createDirections({ journal, entries, complete, listPools, create
       const entry = all.get(key);
       if (entry) workers.set(key, entry);
     }
-    return { workers, lead, descend, closedDelegations };
+    return { workers, members, lead, descend, closedDelegations };
   };
   const validate = (owner: string, digest: LeadDigest | undefined, changes: DigestChanges) => {
     const ids = new Set([...read(owner, digest).keys(), ...changes.tracks.map((track) => track.id)]);
@@ -505,5 +531,5 @@ export function createDirections({ journal, entries, complete, listPools, create
     }
     return { directions, stats };
   };
-  return { read, save, validate, project, observeDelegations, reset, activity, member, assigned, reported, inventoryChanged, usageChanged };
+  return { read, save, validate, inventory, loadRemote, project, observeDelegations, remoteTeam, reset, activity, member, assigned, reported, inventoryChanged, usageChanged };
 }

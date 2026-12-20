@@ -4221,6 +4221,7 @@ export const dict: LocaleDictionary = {
   'sessions.scheduledTasks.editor.worktree.hint': 'Elke uitvoering krijgt een eigen worktree en branch.',
   'sessions.scheduledTasks.editor.check.label': 'Alleen uitvoeren als',
   'sessions.scheduledTasks.editor.check.hint': 'Voert deze opdracht vóór elke uitvoering uit in de projectmap. Als die niets uitvoert of eindigt met code 1, wordt de uitvoering overgeslagen. Anders wordt de uitvoer aan de prompt toegevoegd.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'Overslaan als de uitvoer niet is veranderd sinds de laatst verzonden prompt',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Bronbranch',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Worktree na de run opruimen',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'De worktree en zijn branch worden verwijderd als de run eindigt.',

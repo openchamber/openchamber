@@ -70,7 +70,7 @@ describe('existing session scheduling', () => {
     const result = await runtime.run('project-1', { ...task, execution: { ...task.execution, providerID: 'old', modelID: 'old', agent: 'old' } }, 'manual');
     expect(result).toMatchObject({ ok: true, sessionID: 'ses_target', directory: '/repo' });
     expect(messageQueueRuntime.enqueue).toHaveBeenCalledWith('ses_target', '/repo', {
-      content: 'Follow up', text: 'Follow up', sendConfig: {}, scheduledTask: { projectId: 'project-1', taskId: 'task-1' },
+      content: 'Follow up', text: 'Scheduled task "Repeat":\n\nFollow up', sendConfig: {}, scheduledTask: { projectId: 'project-1', taskId: 'task-1', taskName: 'Repeat' },
     });
     expect(stored().state).toMatchObject({ lastStatus: 'queued', lastSessionId: 'ses_target' });
     await runtime.result({ projectId: 'project-1', taskId: 'task-1' }, 'sent');
@@ -94,7 +94,7 @@ describe('existing session scheduling', () => {
 
     expect(await runtime.run('project-1', withCheck('found'), 'manual')).toMatchObject({ ok: true });
     expect(messageQueueRuntime.enqueue).toHaveBeenLastCalledWith('ses_target', '/repo', expect.objectContaining({
-      content: 'Follow up', text: 'Follow up\n\nOutput of this task\'s check command:\n\n```\nPR #12 is red\n```',
+      content: 'Follow up', text: 'Scheduled task "Repeat":\n\nFollow up\n\nOutput of this task\'s check command:\n\n```\nPR #12 is red\n```',
     }));
 
     await runtime.run('project-1', { ...task, execution: { ...task.execution, prompt: '/review', check: 'found' } }, 'manual');
@@ -348,7 +348,7 @@ describe('existing session scheduling', () => {
     await scheduler.syncProject('project-1');
     await scheduler.runNow('project-1', task.id);
     const item = messageQueueRuntime.enqueue.mock.calls[0][2];
-    expect(item.scheduledTask).toEqual({ projectId: 'project-1', taskId: 'task-1' });
+    expect(item.scheduledTask).toEqual({ projectId: 'project-1', taskId: 'task-1', taskName: 'Repeat' });
     await scheduler.beforeScheduledTaskSend('ses_target', '/repo', item);
     expect(setSessionAutoAccept).not.toHaveBeenCalled();
     expect(persistSessionGoal).not.toHaveBeenCalled();

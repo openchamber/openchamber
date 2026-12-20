@@ -61,6 +61,15 @@ describe('what a machine answers a hub about the results it holds', () => {
     await request(app).post('/api/openchamber/node/outbox/ack').set('authorization', 'Bearer oc_client_phone').send({ ids: [] }).expect(403);
   });
 
+  it('hands over the wait a waiting report carries', async () => {
+    const { app, outbox } = await createApp();
+    const wait = { since: 1, at: 2, minutes: 60, first: 20, reports: 2, waitingFor: 'the build', escalated: true };
+    const entry = result('msg_0000000000000000000001', 'hub-a-server-id-000000');
+    await outbox.write({ ...entry, metadata: { ...entry.metadata, status: 'waiting', wait } });
+    const listed = await request(app).get('/api/openchamber/node/outbox').set('authorization', 'Bearer oc_client_a').expect(200);
+    expect(listed.body.entries[0].metadata.wait).toEqual(wait);
+  });
+
   it('sets its agent slots only for a hub and only to a whole number from 1 to 64', async () => {
     const { app, writeSlotSetting } = await createApp();
     await request(app).put('/api/openchamber/node/slots').send({ total: 3 }).expect(403);
@@ -173,6 +182,7 @@ describe('a hub whose agents the owner of this machine turned off', () => {
     }
     await leadAction('/api/openchamber/control', 'lead.handover').expect(403);
     await leadAction('/api/openchamber/control', 'lead.digest').expect(403);
+    await leadAction('/api/openchamber/control', 'lead.team').expect(403);
     await leadAction('/api/openchamber/node/agent-action', 'lead.answer').expect(403);
     expect(execute.mock.calls.map(([action]) => action)).toEqual([
       'lead.overview', 'lead.readBrief', 'lead.refreshOverview', 'lead.strategy', 'lead.poolDetails', 'lead.answer', 'lead.avatar',

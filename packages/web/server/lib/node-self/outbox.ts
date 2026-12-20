@@ -4,6 +4,7 @@ import { writePrivateFileAtomic } from '../opencode/atomic-write.js';
 
 import { z } from 'zod';
 import { assignmentSchema } from '../dispatch-results/assignment.js';
+import { waitNoteSchema } from '../dispatch-results/report.js';
 
 const OUTBOX_FILE_NAME = 'dispatch-outbox.json';
 export const DISPATCH_OUTBOX_HINT = 'openchamber:dispatch.outbox';
@@ -31,6 +32,7 @@ const outboxMetadataSchema = z.object({
   origin: originSchema.optional(),
   chosenByAuto: z.literal(true).optional(),
   wakesLead: z.literal(true).optional(),
+  wait: waitNoteSchema.optional(),
   outcome: z.unknown().optional(),
 });
 

@@ -20,16 +20,17 @@ function decode(body: string) {
 const planSchema = z.object({
   pid: z.number().optional(), stopping: z.boolean(), delivery: z.boolean(), ready: z.boolean(),
   workers: z.array(z.object({
-    fence: z.string(), admitted: z.boolean(), sessionId: z.string().optional(), resources: z.array(z.string()),
+    key: z.string().optional(), fence: z.string(), admitted: z.boolean(), sessionId: z.string().optional(), resources: z.array(z.string()),
     machine: z.object({ nodeId: z.string(), name: z.string(), directory: z.string() }).optional(),
   })),
 });
+export type PoolPlan = z.infer<typeof planSchema> & { id: string };
 function planFor(pool: Pool) {
   return {
     pid: pool.pid, stopping: pool.state === 'stopping', delivery: pool.outbox.length > 0,
-    ready: !eligibleTasks(pool, new Set()).next().done,
-    workers: pool.tasks.flatMap(({ attempt, resources }) => attempt ? [{
-      fence: attempt.fence, admitted: attempt.admitted, sessionId: attempt.sessionId, machine: attempt.placed, resources,
+    ready: !eligibleTasks(pool, new Map()).next().done,
+    workers: pool.tasks.flatMap(({ key, attempt, resources }) => attempt ? [{
+      key, fence: attempt.fence, admitted: attempt.admitted, sessionId: attempt.sessionId, machine: attempt.placed, resources,
     }] : []),
   };
 }

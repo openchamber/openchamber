@@ -6,6 +6,7 @@ import { asNonEmptyString, isRecord } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 
 export interface IndexedSession {
+  model?: string | undefined;
   tokens?: number | undefined;
   cacheReadTokens?: number | undefined;
   cost?: number | undefined;
@@ -58,7 +59,11 @@ const totalTokens = (value: z.infer<typeof sessionTokens>) => value.input + valu
 export const sessionTokenCount = sessionTokens.transform(totalTokens);
 const usage = z.object({ sessionID: z.string(), tokens: sessionTokens, cost: amount });
 
+const modelSchema = z.object({ providerID: z.string(), id: z.string(), variant: z.string().nullish() })
+  .transform(({ providerID, id, variant }) => `${providerID}/${id}${variant ? `#${variant}` : ''}`);
+
 const recordSchema = z.object({
+  model: modelSchema.optional().catch(undefined),
   tokens: sessionTokens.optional().catch(undefined),
   cost: amount.optional().catch(undefined),
   id: z.string().min(1),
@@ -106,6 +111,7 @@ export const toIndexedSession = (value: JsonValue, overlay: ArchiveOverlay): Ind
     : null;
   return {
     id: record.id,
+    model: record.model,
     tokens: record.tokens && totalTokens(record.tokens),
     cacheReadTokens: record.tokens?.cache.read,
     cost: record.cost,

@@ -4220,6 +4220,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.worktree.hint': '각 실행은 자체 워크트리와 브랜치를 만듭니다.',
   'sessions.scheduledTasks.editor.check.label': '실행 조건',
   'sessions.scheduledTasks.editor.check.hint': '실행할 때마다 먼저 프로젝트 폴더에서 이 명령을 실행합니다. 아무것도 출력하지 않거나 종료 코드 1로 끝나면 실행을 건너뜁니다. 그렇지 않으면 출력이 프롬프트에 추가됩니다.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': '마지막으로 프롬프트를 보낸 뒤 출력이 바뀌지 않았으면 건너뛰기',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '소스 브랜치',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '실행 후 워크트리 정리',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '실행이 끝나면 워크트리와 브랜치가 제거됩니다.',

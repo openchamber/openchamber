@@ -31,6 +31,7 @@ export interface TeamSources {
 interface Options extends TeamSources {
   assignmentsChanged?: (owner: string, member: string) => void;
   changedOverview?: (owner: string) => void;
+  stepped?: (key: string) => void;
   probe?: SessionActivityProbe;
   roster?: ReturnType<typeof createRoster>;
   journal: LeadJournal;
@@ -40,7 +41,7 @@ interface Options extends TeamSources {
   leads: (signal: AbortSignal) => Promise<{ id: string }[]>;
 }
 
-export function createLeadTeam({ journal, strategy, overview, indexed, ready, isQuiet, live, leads, pendingRequests, roster, executing, probe, changedOverview, assignmentsChanged, hasLeads = () => true }: Options) {
+export function createLeadTeam({ journal, strategy, overview, indexed, ready, isQuiet, live, leads, pendingRequests, roster, executing, probe, changedOverview, assignmentsChanged, stepped, hasLeads = () => true }: Options) {
   const participants = new Map<string, string>();
   const continuing = new Map<string, string>();
   const members = new Map<string, Set<string>>();
@@ -193,7 +194,9 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
         if (!node || !parent || !('info' in props)) return;
         const usage = z.object({ tokens: sessionTokenCount, cost: z.number().nonnegative() }).safeParse(props.info).data;
         const owner = ownerOf(parent);
-        if (owner && usage) roster?.record(owner, { nodeId: node.id, sessionId: id, parentSessionId: parent, settled: false, ...usage });
+        if (!owner || !usage) return;
+        roster?.record(owner, { nodeId: node.id, sessionId: id, parentSessionId: parent, settled: false, ...usage });
+        stepped?.(key);
         return;
       }
       case 'session.status':
@@ -367,5 +370,5 @@ export function createLeadTeam({ journal, strategy, overview, indexed, ready, is
     waitingForHuman: [...held.keys()].filter((key) => ownerOf(key) === owner).length,
     executing: [...members.get(owner) ?? []].filter((key) => !key.startsWith('job:') && !key.startsWith('pool:')).length,
   });
-  return { observe, onInbox, poolChanged, indexChanged, disconnect, recover, dropNode, remotePending, page, ownerOf, forget, background, activity, continuing };
+  return { observe, onInbox, poolChanged, indexChanged, disconnect, recover, dropNode, remotePending, page, ownerOf, forget, background, activity, continuing, isBusy: (key: string) => busy.has(key), isHeld: (key: string) => held.has(key) };
 }

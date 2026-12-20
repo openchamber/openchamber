@@ -68,7 +68,12 @@ same token.
    `POST .../limit-failover/settle`. An applied move is broadcast as
    `openchamber:limit-failover` with `borrowed`, which picks the toast's
    wording; a failed one is forgotten, so its account does not count as just
-   moved to.
+   moved to. An applied model move of a session another session runs
+   (`operator-child` with a local owner) also leaves that owner a note with
+   both models (`owner-notice.ts`, attached to the broadcast in
+   `wiring.ts`, admitted without a wake): a lead once
+   found its children on another model hours later and took it for a
+   substitution.
 
 Verified end to end on OpenCode 2.4.4 with a fake Console and Go endpoint
 (two sign-ins out of quota in one workspace and a key of another, the

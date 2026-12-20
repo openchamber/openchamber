@@ -4220,6 +4220,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.worktree.hint': '每次執行都會建立自己的 worktree 與分支。',
   'sessions.scheduledTasks.editor.check.label': '僅在以下條件下執行',
   'sessions.scheduledTasks.editor.check.hint': '每次執行前先在專案資料夾中執行此命令。如果它沒有任何輸出或以結束代碼 1 結束，就略過本次執行；否則會將其輸出附加到提示詞中。',
+  'sessions.scheduledTasks.editor.checkOnChange.label': '如果輸出與上次傳送提示詞時相同，就略過',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '來源分支',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '執行結束後清理 worktree',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '執行結束後會移除 worktree 及其分支。',

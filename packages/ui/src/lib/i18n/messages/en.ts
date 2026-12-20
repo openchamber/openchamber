@@ -4220,6 +4220,7 @@ export const dict = {
   'sessions.scheduledTasks.editor.worktree.hint': 'Each run gets its own worktree and branch.',
   'sessions.scheduledTasks.editor.check.label': 'Run only if',
   'sessions.scheduledTasks.editor.check.hint': 'Runs this command in the project folder before each run. If it prints nothing or exits with code 1, the run is skipped. Otherwise its output is added to the prompt.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'Skip if the output hasn\'t changed since the last sent prompt',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Source branch',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Clean up worktree after run',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'The worktree and its branch are removed when the run ends.',

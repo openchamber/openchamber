@@ -379,6 +379,56 @@ describe('lead history', () => {
     }
   });
 
+  it('reads a session on another machine as stopped or waiting by its newest report, once that is later than its newest prompt', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1000);
+    const child = { nodeId: 'node', sessionId: 'ses_child', parentSessionId: owner, closedAt: null, createdAt: new Date(500).toISOString() };
+    const server = createSessionLeadServer({
+      dataDir, createError, listPools: () => [], readWatch: () => [], isQuiet: () => false, entries: () => [{ id: owner }], complete: () => true,
+      indexed: (id) => (id === owner ? { id, leadDirectory: dataDir } : null),
+    });
+    const team = () => server.readRemoteTeam(owner);
+    const reports = (id, status, wait) => server.recordReport(owner, id, { ...message, metadata: { ...message.metadata, status, wait, origin: { id: 'node', name: 'Worker' } } });
+    const status = (type) => server.observeRemote({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type } } }, 'node', owner);
+    try {
+      expect(await team()).toBeNull();
+      server.observeDelegations(() => [child], async () => {});
+      expect(await team()).toEqual([expect.objectContaining({ sessionId: 'ses_child', state: 'working' })]);
+      reports('first', 'done');
+      const stopped = [{ sessionId: 'ses_child', machine: 'Worker', state: 'stopped' }];
+      expect(await team()).toEqual(stopped);
+      status('busy');
+      expect(await team()).toEqual([expect.objectContaining({ state: 'working' })]);
+      status('idle');
+      expect(await team()).toEqual(stopped);
+      server.actions.assign(owner, 'next', 'node:ses_child', null, 2000);
+      expect(await team()).toEqual([expect.objectContaining({ state: 'working' })]);
+      vi.setSystemTime(3000);
+      const wait = { since: 2500, at: 3000, minutes: 5, first: 3, reports: 2, waitingFor: 'the build' };
+      reports('second', 'waiting', wait);
+      expect(await team()).toEqual([{ sessionId: 'ses_child', machine: 'Worker', state: 'waiting', wait }]);
+      reports('third', 'done');
+      expect(await team()).toEqual(stopped);
+    } finally {
+      server.stop();
+    }
+  });
+
+  it('tells a lead from its own record while the session index cannot be read', async () => {
+    let metadata = { openchamber: { lead: { at: 1 } } };
+    const server = createSessionLeadServer({
+      dataDir, createError, listPools: () => [], readWatch: () => [], isQuiet: () => false, entries: () => [], complete: () => false,
+      indexed: () => null, ready: async () => false, readSessionMetadata: async () => metadata,
+    });
+    try {
+      expect(await server.isLead(owner)).toBe(true);
+      metadata = {};
+      expect(await server.isLead(owner)).toBe(false);
+    } finally {
+      server.stop();
+    }
+  });
+
   it('notifies a cold Overview when the index arrives and recovers an unavailable activity snapshot without a session event', async () => {
     vi.useFakeTimers();
     const broadcast = vi.fn();

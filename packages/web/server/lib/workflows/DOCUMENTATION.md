@@ -721,7 +721,10 @@ delivery-id header of a `generic` sender.
   with the pruned run's parent session so its live list updates.
 - An agent waits for its session's idle event and falls back to a poll when an
   event is missed, such as across a reconnect of the event hub. An unknown
-  status is never taken as the turn being over.
+  status is never taken as the turn being over. A pool worker's turn without a
+  report also waits for its running background jobs (`../pools/DOCUMENTATION.md`).
+  A wait without a run id, such as a machine's attach, reads `poolId` from the
+  session's metadata.
 - An agent whose parent session cannot be read does not start, so it never runs
   on permission rules looser than the parent's. Its allow rules are appended
   after the parent's rules, so they win.

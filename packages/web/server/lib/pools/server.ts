@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { machineAgentPort, workflowAgentResults } from '../nodes/workflow-agents.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
+import type { IndexedSession } from '../session-index/index.js';
 import type { SettingsDocument } from '../settings/settings-helpers.js';
 import { isRecord } from '../shared/object-guards.js';
 import type { createWorkflowAgentSessions } from '../workflows/agent-session.js';
@@ -16,12 +17,16 @@ export function createPoolServer(
   client: () => SessionClient,
   settings: () => Promise<SettingsDocument>,
   changed: Parameters<typeof createPoolRuntime>[0]['changed'],
+  indexed: (sessionId: string) => Pick<IndexedSession, 'tokens' | 'cost' | 'updated'> | null | undefined = () => null,
 ) {
   const mailbox = createPoolMailbox();
   const enabled = async () => (await settings()).agentControlToolEnabled !== false;
   const pools = createPoolRuntime({
-    dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed,
-    enabled,
+    dataDir, local, machines: machineAgentPort, postSynthetic: local.postSynthetic, changed, enabled,
+    usageOf: (id, nodeId) => {
+      const entry = nodeId ? null : indexed(id);
+      return entry ? { tokens: entry.tokens, cost: entry.cost, updatedAt: entry.updated } : null;
+    },
     ownerDirectory: async (sessionID) => {
       const owner = await client().session.get({ sessionID });
       const link = owner.metadata?.openchamber;

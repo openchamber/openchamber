@@ -4,9 +4,10 @@ import path from 'node:path';
 import { ClientError } from '@opencode/client';
 import express from 'express';
 import request from 'supertest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createWorkflowAgentSessions } from '../workflows/agent-session.js';
+import { POOL_REPORT, createFakeOpenCode } from '../workflows/agent-session.test-support.js';
 import { createWorkflowAgentRouter, MACHINE_AGENT_PATH, machineAgentRequestSchema } from '../workflows/machine-agents.js';
 import { createWorkflowRuntime } from '../workflows/runtime.js';
 import { createWorkflowRunStore } from '../workflows/store.js';
@@ -345,6 +346,45 @@ describe('workflow agents run for a hub', () => {
     }
     await stopped;
     first.agents.close();
+    realSessions.stop();
+  });
+
+  it('keeps a pool worker on its claim across a restart while its command runs, and sends only the report', async () => {
+    const opencode = createFakeOpenCode({ metadata: { openchamber: { kind: 'workflow-agent', poolId: 'pool_1' } } });
+    opencode.state.jobs = [opencode.job()];
+    const realSessions = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+    const start = { ...startRequest, input: { ...startRequest.input, runId: 'pool_1', schema: undefined } };
+    const first = await setup({ realSessions });
+    const receipt = await first.agents.execute(start, HUB);
+    opencode.endTurn('Waiting for the tests');
+    await opencode.turnHeld();
+    first.agents.close();
+    expect(first.written).toEqual([]);
+
+    const restarted = await setup({ realSessions, dataDir: first.dataDir });
+    await restarted.agents.execute({ action: 'workflow-agent.attach', input: { ...start.input, ...receipt } }, HUB);
+    await opencode.turnHeld();
+    expect(restarted.written).toEqual([]);
+    opencode.endTurn(POOL_REPORT);
+    await restarted.wrote.promise;
+    expect(restarted.written).toMatchObject([{ text: POOL_REPORT, metadata: { state: 'completed', outcome: { usage: { usage: { cost: 0.5 } } } } }]);
+    restarted.agents.close();
+    realSessions.stop();
+  });
+
+  it('reports a held pool worker to the hub when the hub interrupts it', async () => {
+    const opencode = createFakeOpenCode();
+    opencode.state.jobs = [opencode.job()];
+    const realSessions = createWorkflowAgentSessions({ ...opencode.options, pollMs: 5 });
+    const { agents, written } = await setup({ realSessions });
+    const receipt = await agents.execute({ ...startRequest, input: { ...startRequest.input, runId: 'pool_1', schema: undefined } }, HUB);
+    opencode.endTurn('Waiting for the tests');
+    await opencode.turnHeld();
+    expect(written).toEqual([]);
+    await agents.execute({ action: 'workflow-agent.interrupt', input: { directory: '/home/u/project', sessionId: receipt.sessionId } }, HUB);
+    await vi.waitFor(() => expect(written).toMatchObject([{ text: 'Waiting for the tests' }]));
+    expect(opencode.state.cancelled).toEqual(['job_1']);
+    agents.close();
     realSessions.stop();
   });
 });

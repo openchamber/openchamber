@@ -10,6 +10,8 @@ import { extensionsPersistPath } from '../guests/persist.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { isString, isRecord } from '../shared/guards.js';
 import type { createSessionIndexRuntime } from '../session-index/runtime.js';
+import type { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
+import type { createPoolServer } from '../pools/server.js';
 import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { QuietCompaction } from '../event-stream/quiet-compaction.js';
 import type { SessionMetadata, MetadataDecider } from '../openchamber-sessions/session-metadata-store.js';
@@ -22,9 +24,13 @@ const remoteTeamEvents = new Set(['session.created', 'session.updated', 'session
 type Context = Pick<Knowledge, 'hasProjectActions' | 'isManagedOpenCode' | 'readExternalBridgeToken' | 'readSettings'
   | 'projectContextRuntime' | 'agentMemoryRuntime' | 'resolveProjectId' | 'isAgentMemoryEnabled' | 'isWorkflowToolEnabled'
   | 'hasMachinesForAgents' | 'openCodeSessionClient'>;
+export type LeadPools = Pick<ReturnType<typeof createPoolServer>, 'list' | 'details' | 'executing' | 'openStatuses'>;
+export type LeadResults = Pick<ReturnType<typeof createDispatchResultsRuntime>, 'load' | 'pending' | 'register'>;
 interface Options extends Pick<Lead, 'dataDir' | 'readArchiveOverlay' | 'runInArchiveQueue' | 'readWorkflowSettings'
-  | 'readInstanceSettings' | 'readOverviewLocale' | 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'registerResult' | 'resolveSessionDirectory'
-  | 'executeControl' | 'listPools' | 'readPool' | 'readWatch' | 'pendingRequests' | 'executing' | 'hide'> {
+  | 'readInstanceSettings' | 'readOverviewLocale' | 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'resolveSessionDirectory'
+  | 'executeControl' | 'readWatch' | 'pendingRequests' | 'hide'> {
+  pools: () => LeadPools;
+  dispatchResults: () => LeadResults;
   context: Context;
   index: () => Index;
   quiet: QuietCompaction;
@@ -35,7 +41,7 @@ interface Options extends Pick<Lead, 'dataDir' | 'readArchiveOverlay' | 'runInAr
 }
 
 export const createSessionContext = ({
-  context, index, broadcast, readStoredSessionMetadata, updateSessionMetadataWith, persistSessionMetadataPatch, ...lead
+  context, index, pools, dispatchResults, broadcast, readStoredSessionMetadata, updateSessionMetadataWith, persistSessionMetadataPatch, ...lead
 }: Options) => {
   const { dataDir, buildOpenCodeUrl, getOpenCodeAuthHeaders } = lead;
   const guestInstructions = createGuestInstructions({ dataDir });
@@ -44,6 +50,15 @@ export const createSessionContext = ({
   const sessionLead = createSessionLeadServer({
     ...lead,
     broadcast,
+    listPools: (owner) => pools().list(owner),
+    readPool: (...args) => pools().details(...args),
+    executing: (poolId) => pools().executing(poolId),
+    readPoolStatus: (owner) => pools().openStatuses(owner),
+    readWaits: async () => {
+      await dispatchResults().load();
+      return dispatchResults().pending();
+    },
+    registerResult: (entry) => dispatchResults().register(entry),
     indexed: (id) => index().index.get(id),
     entries: (owner) => index().index.tree(owner),
     hasLeads: () => index().index.state() !== 'ready' || !index().index.leads()[Symbol.iterator]().next().done,
@@ -75,8 +90,8 @@ export const createSessionContext = ({
   });
   const sessionWarmingRuntime = createSessionWarmingRuntime({ dataDir, buildOpenCodeUrl, getOpenCodeAuthHeaders, broadcast });
   sessionWarmingRuntime.start();
-  const observeTeam = (hub: GlobalMessageStreamHub, parent: (nodeId: string, id: string) => string | null, delegations: Parameters<typeof sessionLead.observeDelegations>[0]) => {
-    sessionLead.observeDelegations(delegations);
+  const observeTeam = (hub: GlobalMessageStreamHub, parent: (nodeId: string, id: string) => string | null, ...delegations: Parameters<typeof sessionLead.observeDelegations>) => {
+    sessionLead.observeDelegations(...delegations);
     index().index.onUsage(sessionLead.usageChanged);
     index().subscribe((change) => {
       sessionLead.inventoryChanged(change);

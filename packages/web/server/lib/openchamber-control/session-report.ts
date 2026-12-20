@@ -3,6 +3,8 @@ import {
   REPORT_MAX_MINUTES,
   REPORT_NO_IDLE,
   REPORT_STATES,
+  nextEpisode,
+  sessionReportMetadataSchema,
 } from '../dispatch-results/report.js';
 import { isOperatorChildSession } from '../session-lineage.js';
 import { asNonEmptyString } from '../shared/guards.js';
@@ -34,6 +36,8 @@ const ids = z.union([
   z.string().transform((value) => value.split(/[\s,]+/).filter(Boolean)),
 ]);
 
+const flag = blank.or(z.union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')]));
+
 const inputSchema = z.object({
   state: z.string().trim().pipe(z.enum(REPORT_STATES)),
   summary: text,
@@ -41,6 +45,7 @@ const inputSchema = z.object({
   waitingOn: z.null().transform(() => undefined).or(ids).optional(),
   minutes: blank.or(z.union([z.number(), z.string().trim().regex(/^\d+$/).transform(Number)]).pipe(z.number().int().min(1).max(REPORT_MAX_MINUTES))).optional(),
   question: blank.or(text).optional(),
+  waitOver: flag.optional(),
 });
 const reportFieldSchema = inputSchema.keyof();
 
@@ -51,6 +56,7 @@ const FIELD_RULES = {
   waitingOn: 'waitingOn is a list of the ids of what will wake this session',
   minutes: `minutes is how long the wait should take, a whole number from 1 to ${REPORT_MAX_MINUTES}`,
   question: 'question is the decision you need, in plain text',
+  waitOver: 'waitOver is true or false: whether what you reported waiting for before has come or is no longer needed',
 };
 
 const AGAIN = `Fix it and call ${REPORT_TOOL} again.`;
@@ -88,7 +94,7 @@ export const createSessionReport = ({ updateSessionMetadata, readSession, readLa
 
   const report = async (input: ControlInput, contextSessionId: string | null | undefined) => {
     if (!contextSessionId) throw refuse();
-    const { state, summary, waitingFor, waitingOn, minutes, question } = parseReport(input);
+    const { state, summary, waitingFor, waitingOn, minutes, question, waitOver = false } = parseReport(input);
     if (!updateSessionMetadata) throw new OpenChamberControlError('Reporting a status is not available on this server', 503);
     const session = await readSession(contextSessionId);
     if (asNonEmptyString(session.parentID) || !isOperatorChildSession(session)) throw refuse();
@@ -96,6 +102,7 @@ export const createSessionReport = ({ updateSessionMetadata, readSession, readLa
     const waiting = state === 'waiting';
     const bound = waiting ? await bind(contextSessionId, directory, waitingOn) : null;
     const afterIdleId = await readLastIdleId(contextSessionId).catch(() => undefined);
+    const at = now();
     const { changed } = await updateSessionMetadata(contextSessionId, (metadata) => (isOperatorChildSession({ metadata }) ? {
       openchamber: {
         report: {
@@ -105,8 +112,9 @@ export const createSessionReport = ({ updateSessionMetadata, readSession, readLa
           waitingOn: bound,
           minutes: waiting ? minutes ?? null : null,
           question: state === 'needs-decision' ? question ?? null : null,
-          at: now(),
+          at,
           afterIdleId: afterIdleId === undefined ? null : afterIdleId ?? REPORT_NO_IDLE,
+          episode: nextEpisode(sessionReportMetadataSchema.safeParse(metadata).data ?? null, { state, minutes, at, waitOver }),
         },
       },
     } : null), { directory });

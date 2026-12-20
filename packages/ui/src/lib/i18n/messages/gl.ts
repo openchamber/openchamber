@@ -4213,6 +4213,7 @@ export const dict: LocaleDictionary = {
   "sessions.scheduledTasks.editor.worktree.hint": "Cada execución obtén o seu propio worktree e rama.",
   "sessions.scheduledTasks.editor.check.label": "Executar só se",
   "sessions.scheduledTasks.editor.check.hint": "Executa esta orde no cartafol do proxecto antes de cada execución. Se non imprime nada ou remata co código 1, a execución omítese. Se non, a súa saída engádese ao prompt.",
+  "sessions.scheduledTasks.editor.checkOnChange.label": "Omitir se a saída non cambiou desde o último prompt enviado",
   "sessions.scheduledTasks.editor.worktree.baseBranch.label": "Rama de orixe",
   "sessions.scheduledTasks.editor.worktree.cleanup.label": "Limpar o worktree despois da execución",
   "sessions.scheduledTasks.editor.worktree.cleanup.hint": "O worktree e a súa rama elimínanse ao rematar a execución.",

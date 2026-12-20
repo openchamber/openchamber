@@ -85,6 +85,45 @@ entries (`../session-knowledge/`), the control service routes the actions
   `configured-only` accepts the user's Small Model or OpenCode's configured
   title model. The default chat model and other providers are never substitutes.
 
+### The team as the lead reads it
+
+`lead.team` (`team-status.ts`) answers only the calling lead, about itself. It
+is a projection over injected reads: `inventory` and `held` requests, the live
+roster, recorded reports and assignments, the dispatch entries and the open
+Pools. It writes nothing and calls no model.
+
+- A member is a direct child: a local, unarchived `operator-child` of the lead,
+  or an open delegation. What runs below a member is summed into its `subtree`.
+  Pool and workflow workers are no members.
+- `totals` counts every session once, archived ones and Pool workers included,
+  and leaves the lead's own usage in `totals.lead`. A Pool's `tokens` and
+  `cost` are already in there: never add them.
+- The first matching state wins: `blocked` (a held request, or its wait needs
+  an answer), `working`, `waiting`, then the latest report (`done`, `failed`,
+  `needs-decision`), `unknown`, `idle`. A failed turn without a status counts
+  as `failed`. A report older than the newest assignment decides nothing, so a
+  reused child does not look done. A member with an observed background job or
+  a running descendant is `waiting`, since that work will wake it. A wait that
+  check-ins could not end no longer counts as one.
+- A member the roster has not observed is `unknown`, never `idle`.
+  `complete: false` says the index or the roster snapshot is not ready.
+- `stalled` is the dispatch rule (`isOverEstimate`): a wait at least twice its
+  first estimate old. It is null for a wait without an estimate, which a held
+  answer and a note from an older machine are. It overlaps the states.
+- `wait` shows the episode as `../dispatch-results/` measures it: the age from
+  its first report and its first estimate, also for a local child whose turn
+  is still open, which stays `working`. A machine's child in an open turn
+  shows its last delivered note.
+- `lastProgressAt` is the last usage update this server saw. It is kept in
+  memory, so after a restart it is the last report or idle time.
+- A remote member's `model` is null: the hub holds no record of that session.
+- Pools that are done or stopped are left out. `waiting` shows 20 tasks, and
+  `waitingOmitted` counts the rest.
+
+Freshness: usage and live state are current. What a wait is bound to is
+refreshed by the wait poll, so a wait whose work just ended can still read
+`waiting` for about a minute. A remote wait is as old as its last note.
+
 ### Why an outdated summary stays visible
 
 The summary describes the lead's current directions, results and decisions.
@@ -453,6 +492,13 @@ no history that the mark would re-frame, and the user asked for it. Marking an e
 would hand an agent the choice of who directs work, so that stays in the
 session menu.
 
+### Why the lead reads its team and not its reports
+
+A report says what an agent claims at the end of its turn. An agent that
+stands idle, a wait that outgrew its estimate and spend without a result
+produce no report of their own, so they show only from outside. Reports still
+carry the results and the proof.
+
 ### Why the digest is metadata and not part of the brief entry
 
 OpenCode resends an instruction entry's whole value whenever it changes. A
@@ -535,33 +581,53 @@ folder, whose event arrives only after the request went out, can still race
 the compaction; closing that needs OpenCode to refuse to compact an archived
 session.
 
-### Why the lead rules draw the line by kind of work and not by size
+### Why the lead's own acts are named and not judged by cost
 
-A lead decides; finding out how the project works and changing it is work at
-any size. Rules that let a lead do "small" work itself failed both ways: a
-model judged a whole task small and rewrote seven files, and a lead asked
-mid-direction to reread the code kept half of the investigation for itself
-next to a subagent doing the other half. A size is judged before the work
-starts, always toward "this looks small". The user can still say "do it
-yourself". Refusals are a rule in the text and never a ceiling on what a
-child's agent may do: users give their subagents permissions on purpose.
+An earlier rule sent every piece of work to an agent, whatever its size,
+because a lead allowed "small" work judged a whole task small and rewrote
+seven files. That made a lead with a small standing duty hire a worker to
+move two files. A rule that let the lead weigh "would a brief cost more
+than the act" failed the other way in live runs: a lead read it, called a
+whole site build quick and spent twelve minutes building it, with nobody
+checking the result. So the rule names what a lead does itself: a quick
+check, the one routine act a duty it designed calls for, and its answers
+to the user. Producing or changing what the goal asks for goes to an
+agent, however short. That costs more on a tiny job (a worker and a check
+took about four times the tokens of the lead sorting twelve notes itself),
+and it bought a second pair of eyes: in the same runs the lead's check
+caught a mistake its worker had reported as clean. The user can still say
+"do it yourself". Refusals are a rule in the text and never a ceiling on
+what a child's agent may do: users give their subagents permissions on
+purpose.
 
-### Why the user agrees the models and the lead does not pick them alone
+### Why a lead's "keep waiting" carries a deadline
+
+In a live run a worker asked "keep waiting for the slow service, or ship
+without its data?" and the lead answered "keep waiting" with no limit, then
+told the worker to stay idle when the server reported the wait as far past
+its estimate. The goal stood unfinished for over an hour and the user was
+never asked. Whether a result may ship without an awaited part, and how long
+to wait for it, changes what the user gets, so it is theirs; a wait the lead
+does extend has a deadline and a next step. The server's overdue notice
+tells the child to find the cause, and the rules tell the lead not to
+countermand that.
+
+### Why the user agrees the models once and the lead does not pick them alone
 
 A lead left to pick "a strong one" and "a cheaper one" chose differently from
 one child to the next, a cheap model where the user wanted their strong one,
 and the user saw the mix only in the sidebar. Which model spends whose money
-is the user's call, so the lead settles it once per lead session. It brings a
-proposal based on the task, model capabilities, available providers and
-remaining quotas when known, so the
-user answers "yes" or changes one line, and it keeps the agreement in the
-brief, so it survives compaction. New tasks and tracks reuse the agreement
-unless the user limited its scope. Reopen it only at the user's request, when
-the approved models are unavailable or when the lead can explain why they
-may not handle the work. A different model needs approval before dispatch.
-The instruction to end the turn after asking matters: in live trials a lead
-that was only told to agree on models dispatched immediately, even with a
-reminder on the optional model parameter.
+is the user's call, so the lead settles it once per lead session, on one
+card with a proposal built from the user's default and favorites and from
+remaining quota, and keeps the agreement in the brief, so it survives
+compaction. Later tasks reuse it. The agreement is due before the first
+agent starts, not before anything happens: a duty that needs no agent, and
+the design itself, go on without it, so a user with a small duty is not
+asked to choose models for work that uses none; models the user already
+named need no card. In live trials a lead that was only told to agree on
+models dispatched immediately, so the rule says no agent starts before the
+answer. Nothing here is enforced in code: a Pool checks its roles against a
+list the lead itself writes.
 
 ### Why authority comes first and constraints carry their scope
 
@@ -571,16 +637,25 @@ its children's questions on, and applied a limit kept for other work as a ban.
 So what it decides stands before the procedures, an earlier constraint is
 checked at its source before it is carried over, and the brief keeps whose it
 is and what it covers. Leave to work autonomously was not made a blanket
-approval: a prohibition that does cover the work, a refusal and the model
-agreement stay the user's to lift.
+approval: a prohibition that does cover the work, a refusal and a limit the
+user set on models stay the user's to lift.
 
-### Why the rules are ordered by what woke the lead
+### Why the rules start from designing the organization
 
-A lead's turns start from five things: a new goal, the user's question or
-request, a child's report, a wait it started, and a compaction. Rules written
-as one list of equal paragraphs left models to work out which applied;
-sections per wake say what to do in each, and limits and schemas stay in the
-tool descriptions, which enforce them.
+Rules ordered by what woke the lead ("a report: do this; a wait: do that")
+produced a dispatcher: it reacted to each message and never asked how the
+work should be organized, proved or supervised, so a team of twelve met the
+same broken build path one by one. The rules now state the role (own the
+goal, organize, judge), have the lead design the organization before
+anything starts, in proportion to the goal, and supervise that organization
+from `lead.team`. Particular lessons (time the proof path, one owner per
+shared part, hand out chores) are left out on purpose: they follow from
+"design how results are proved and who owns what is shared", and a list of
+them would fit one kind of work only. What to do when something arrives is
+one short section after that. A duty with no end and work that is not code
+are named in the role, because rules that spoke of branches and pull
+requests read as if a lead were only for repositories; the code-specific
+part is its own section.
 
 ### Why questions and tracks are patched by id and not replaced whole
 
@@ -647,26 +722,35 @@ card. The rules have it settle who the reply is for first: leads greeted the
 user in such notes and later counted the result as told. A finished answer to
 a user's request goes out through `lead.publish`, also while other work runs.
 
-### Why the lead rules name wait.start and leave its children to the server
+### Why the lead is woken by exception and looks at its own cadence
 
-A lead that ran overnight said it could only react when someone wrote to it,
-so the lead rules name `wait.start` and its sources themselves; a lead gets
-no general wake guidance. Children are the exception: each ends its turn with
-a status, the lead is woken for the ones that need it, and the server checks
-in with a child whose wait runs long or whose work ended without waking the
-lead (`../dispatch-results/`). A watchdog of the lead's own over its
-children, a script wait or a shell loop, would repeat that, so the rules keep
-`wait.start` for what no child reports on. The rules still
-say that a child that ended its turn has stopped, because a lead read
-"continuing unless you say otherwise" in a report as work under way.
+Every finished result used to start a lead turn, so the lead's attention
+followed its agents' turn ends. Finished results now arrive together
+(`../watch/`, the default batch for a lead), and at once when nobody works
+(each one waits or has stopped); a decision, a failure, a stall or an agent that stopped without a
+status still wakes it at once, and it can ask for one result immediately.
+What reports cannot show (idleness, the age of a wait, spend) the lead reads
+in `lead.team` when woken and at moments it sets with a timer wait. The
+server still checks in with a child whose wait runs long
+(`../dispatch-results/`), so the lead needs no watchdog of its own over its
+agents. For a duty with no end the rules name a scheduled task with a check
+command (`../scheduled-tasks/`): it costs no model call while the check
+finds nothing, which a wait that the lead re-arms each time would.
+
+### Why Pool is one of the lead's own means
+
+Three texts said a Pool was only for an explicit request, so a lead with
+many similar tasks over shared resources never weighed one and ran a dozen
+separate children instead. Choosing how to organize the work is the lead's
+technical call, like choosing between an owner and a subagent, so the rules
+list its means side by side with what each fits.
 
 ### Why a lead gets no general dispatch, wake and workflow guidance
 
 Those texts tell an ordinary session to do small work itself, to repeat what
 waits on the user in every reply after a wake, and to ask through forms and
 pages that hold the turn. A lead's rules differ: work goes out, the digest
-holds what waits, and questions go on its cards. A workflow still needs the
-user's agreement to its plan and models, which the lead's own rules say.
+holds what waits, and questions go on its cards.
 Both in one context, models followed whichever they read last, so a lead
 gets its own rules only (`buildGuidance` in `../session-knowledge/`).
 

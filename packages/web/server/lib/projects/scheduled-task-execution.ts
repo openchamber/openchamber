@@ -4,7 +4,7 @@ import type { ScheduledTaskExecution, ScheduledTaskInput } from './contracts.js'
 import { MAX_TASK_CHECK_LENGTH, MAX_TASK_PROMPT_LENGTH } from './task-text-limits.js';
 
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
-const hasExecutionFields = (value: unknown): value is { prompt?: unknown; check?: unknown; providerID?: unknown; modelID?: unknown; variant?: unknown; agent?: unknown; goalEnabled?: unknown; permissionAutoAccept?: unknown; useDefaults?: unknown; goalTokenBudget?: unknown } =>
+const hasExecutionFields = (value: unknown): value is { prompt?: unknown; check?: unknown; checkOnChange?: unknown; providerID?: unknown; modelID?: unknown; variant?: unknown; agent?: unknown; goalEnabled?: unknown; permissionAutoAccept?: unknown; useDefaults?: unknown; goalTokenBudget?: unknown } =>
   Boolean(value) && typeof value === 'object';
 
 export const normalizeExecution = (value: ScheduledTaskInput['execution'], targetSessionId: string | null): ScheduledTaskExecution => {
@@ -40,6 +40,7 @@ export const normalizeExecution = (value: ScheduledTaskInput['execution'], targe
 
   const execution: ScheduledTaskExecution = { prompt };
   if (check) execution.check = check;
+  if (check && value.checkOnChange === true) execution.checkOnChange = true;
   if (providerID && modelID) {
     execution.providerID = providerID;
     execution.modelID = modelID;

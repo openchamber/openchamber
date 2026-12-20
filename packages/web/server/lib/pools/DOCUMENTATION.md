@@ -45,7 +45,50 @@ dispatch, recovery, stopping, ownership or delivery need a full record.
 Older pools use their authoritative body until their first write or detail
 read builds the projection.
 
+A claim outlives the worker's turn while its own background command runs. A
+completed turn without a valid report settles only once the session has had no
+running job for 30 seconds, counted again for each turn. A valid report settles
+at once, whatever still runs, unless the pool is stopping. A failed job read
+keeps the claim. An OpenCode without the job list (before 2.2.6)
+settles on the first turn, since its jobs can be neither seen nor stopped.
+
+Stopping a pool, a failed turn and a turn stopped in the worker's chat all
+cancel the running jobs of that worker and its subagents on the machine that
+runs it, because OpenCode's interrupt does not reach them. A pool stop also
+interrupts the worker's working descendants, so a subagent waiting for a
+permission cannot keep the pool `stopping`.
+The claim is released only once a later read shows no running job, whatever
+the last turn returned. While a cancel or a job read fails, the claim and its
+resources stay held, a stopped pool stays `stopping`, and the cancel is retried
+on every poll.
+
+`blockers` is the only rule for what may be claimed: `eligibleTasks` yields the
+queued tasks without one, and `pool.status` shows the same list as `waitingFor`.
+For a resource held by another pool it names that pool's id and task key, never
+its goal.
+
+Times and spend are optional in the stored body, so older pools still load.
+`queuedAt` is the latest queueing, `startedAt` the first claim. Spend adds up
+over attempts, because every retry is a new session. A usage read that failed
+sets `missing`, so the sum reads as a lower bound, and never delays settlement
+past 15 seconds. Live spend comes from the local session index; a worker on
+another machine shows `missing` until its turn arrives. What `status.ts`
+computes stays out of `projection()`, which is saved as the summary.
+`openStatuses` gives the same view of an owner's unfinished pools to
+`lead.team` (`../session-lead/`).
+
 ## Decisions
+
+### Why a turn without a report holds the claim
+
+A worker ends its turn while a long command runs, and OpenCode wakes it with the
+result. Settling on that turn blocked the task with a parse error and freed its
+resources under a command that was still using them, so a second writer could
+start. The wait lives in `../workflows/agent-session.ts`, which local and remote
+workers share, and each machine reads its own jobs. The 30 seconds cover the gap
+between the end of a command and the turn it wakes. They also delay the question
+to the owner when a worker simply answers in plain text: the job list does not
+say when a job ended, so the two cases look the same.
 
 ### Why a transaction per transition
 

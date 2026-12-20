@@ -46,7 +46,7 @@ const setUp = async ({ down = true, retry = { maxAttempts: 4, delayMs: () => 20 
     if (pathname.endsWith('/message')) return Response.json({ data: [], cursor: {} });
     if (pathname === '/api/plugin') return answer([{ source: { type: 'builtin' }, features: {}, state: { status: 'active' } }]);
     if (method === 'POST' && pathname.endsWith('/prompt')) {
-      state.prompts.push(JSON.parse(input instanceof Request ? await input.text() : init.body).text);
+      state.prompts.push(JSON.parse(input instanceof Request ? await input.text() : init.body).text.split('\n\n').at(-1));
       return answer({ id: `msg_${state.prompts.length}` });
     }
     return answer([]);
