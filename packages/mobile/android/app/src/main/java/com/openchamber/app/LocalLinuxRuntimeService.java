@@ -41,6 +41,8 @@ public final class LocalLinuxRuntimeService extends Service {
     private Thread processOutputReader;
     private volatile Thread launcherThread;
     private volatile boolean stopping;
+    private final java.util.concurrent.atomic.AtomicBoolean groupCleanupScheduled =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
 
     @Override
     public void onCreate() {
@@ -198,6 +200,7 @@ public final class LocalLinuxRuntimeService extends Service {
         } catch (RuntimeException failure) {
             if (!stopping) fail("server_runtime_failed");
         } finally {
+            if (activeProcess != null && !isRunning(activeProcess)) scheduleServerProcessGroupTermination();
             if (stopping && !"failed".equals(readState(this))) setState(this, "stopped", null);
             launcherThread = null;
             STARTING.set(false);
@@ -232,11 +235,8 @@ public final class LocalLinuxRuntimeService extends Service {
 
     private void stopServer() {
         stopping = true;
-        signalServerProcessGroup();
+        scheduleServerProcessGroupTermination();
         Process process = activeProcess;
-        if (process != null && isRunning(process)) {
-            process.destroy();
-        }
         Thread launcher = launcherThread;
         if (launcher != null && launcher != Thread.currentThread()) {
             launcher.interrupt();
@@ -245,22 +245,41 @@ public final class LocalLinuxRuntimeService extends Service {
         stopForeground(true);
     }
 
-
     /**
-     * The local server and every Agent subprocess share a dedicated process group.
-     * Stop the group, not just the su wrapper that Java happens to own.
+     * Captures the Chroot session leader before the launcher unwinds, then terminates its
+     * entire process group on a background thread so the Android main thread never waits.
      */
-    private void signalServerProcessGroup() {
+    private void scheduleServerProcessGroupTermination() {
+        if (!groupCleanupScheduled.compareAndSet(false, true)) return;
         Context app = getApplicationContext();
         java.io.File groupFile = LocalServerCredentialStore.processGroupFile(app);
-        String processGroup;
+        String processGroup = null;
         try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(groupFile))) {
             processGroup = reader.readLine();
         } catch (IOException unavailable) {
-            return;
+            // The command may have failed before setsid wrote the process-group marker.
         }
-        if (processGroup == null || !processGroup.matches("[1-9][0-9]{0,8}")) return;
+        if (processGroup != null && !processGroup.matches("[1-9][0-9]{0,8}")) {
+            processGroup = null;
+        }
 
+        final String capturedGroup = processGroup;
+        final Process process = activeProcess;
+        Thread cleanup = new Thread(() -> {
+            try {
+                if (capturedGroup != null) terminateServerProcessGroup(capturedGroup);
+            } finally {
+                if (process != null && isRunning(process)) process.destroy();
+                groupFile.delete();
+                groupCleanupScheduled.set(false);
+            }
+        }, "openchamber-server-process-cleanup");
+        cleanup.setDaemon(true);
+        cleanup.start();
+    }
+
+    private void terminateServerProcessGroup(String processGroup) {
+        Context app = getApplicationContext();
         android.content.SharedPreferences preferences = app.getSharedPreferences(
             "openchamber_local_linux_runtime", Context.MODE_PRIVATE
         );
@@ -268,17 +287,16 @@ public final class LocalLinuxRuntimeService extends Service {
         String su = RootRuntimeProbe.findSuExecutable();
         if (busybox == null || busybox.isEmpty() || su == null) return;
 
-        String cleanup = ShellStrings.joinWithSpaces(
-            "kill -TERM -" + processGroup + " 2>/dev/null || true; ",
-            LinuxChrootCommandBuilder.shellQuote(busybox) + " sleep 1; ",
-            "kill -KILL -" + processGroup + " 2>/dev/null || true; ",
-            LinuxChrootCommandBuilder.shellQuote(busybox) + " rm -f " +
-                LinuxChrootCommandBuilder.shellQuote(groupFile.getAbsolutePath())
-        );
+        String bb = LinuxChrootCommandBuilder.shellQuote(busybox);
+        String cleanup = "kill -TERM -- -" + processGroup + " 2>/dev/null || true; "
+            + bb + " sleep 1; "
+            + "kill -KILL -- -" + processGroup + " 2>/dev/null || true; "
+            + bb + " rm -f " + LinuxChrootCommandBuilder.shellQuote(
+                LocalServerCredentialStore.processGroupFile(app).getAbsolutePath()
+            );
         Process killer = null;
         try {
-            String command = LinuxChrootCommandBuilder.shellQuote(busybox) + " ash -c " +
-                LinuxChrootCommandBuilder.shellQuote(cleanup);
+            String command = bb + " ash -c " + LinuxChrootCommandBuilder.shellQuote(cleanup);
             killer = new ProcessBuilder(su, "-c", command).redirectErrorStream(true).start();
             long deadline = System.nanoTime() + 3_000_000_000L;
             while (System.nanoTime() < deadline) {
@@ -297,8 +315,6 @@ public final class LocalLinuxRuntimeService extends Service {
             if (killer != null && isRunning(killer)) killer.destroy();
         } catch (RuntimeException failure) {
             if (killer != null && isRunning(killer)) killer.destroy();
-        } finally {
-            groupFile.delete();
         }
     }
 
@@ -418,8 +434,7 @@ public final class LocalLinuxRuntimeService extends Service {
     public void onDestroy() {
         boolean wasStopping = stopping;
         stopping = true;
-        Process process = activeProcess;
-        if (process != null && isRunning(process)) process.destroy();
+        scheduleServerProcessGroupTermination();
         activeProcess = null;
         Thread launcher = launcherThread;
         if (launcher != null && launcher != Thread.currentThread()) launcher.interrupt();
