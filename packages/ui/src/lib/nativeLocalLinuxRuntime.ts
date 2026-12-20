@@ -180,6 +180,9 @@ const pluginAvailable = (): boolean => (
   getClientPlatform() === 'android' && Capacitor.isPluginAvailable('LocalLinuxRuntime')
 );
 
+/** True only when the native Android runtime plugin is registered in this app. */
+export const isLocalLinuxRuntimeAvailable = (): boolean => pluginAvailable();
+
 export const parseRootProbeResult = (value: unknown): RootProbeResult | null => {
   const parsed = rootProbeResultSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
