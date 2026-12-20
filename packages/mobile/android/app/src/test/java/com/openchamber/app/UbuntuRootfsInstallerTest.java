@@ -27,6 +27,7 @@ public class UbuntuRootfsInstallerTest {
         assertTrue(script.contains("unshare -m --propagation private"));
         assertTrue(script.contains("tar -xzpf"));
         assertTrue(script.contains("rootfs.installing"));
+        assertTrue(script.contains("if [ ! -e \"$ROOTFS\" ] && [ -e \"$BACKUP_ROOTFS\" ]"));
         assertTrue(script.contains(UbuntuRootfsInstaller.READY_MARKER));
         assertTrue(script.indexOf("tar -xzpf") < script.indexOf("version=24.04.5"));
         assertTrue(script.contains("storage/emulated/0"));
