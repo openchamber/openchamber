@@ -197,7 +197,7 @@ final class UbuntuRootfsInstaller {
             "  exit 82",
             "fi"
         );
-        return bb + " unshare -m --propagation private " + bb + " sh -c " + shellQuote(inner);
+        return bb + " unshare -m --propagation private " + bb + " ash -c " + shellQuote(inner);
     }
 
     private static DownloadResult download(File archive, File partial) throws IOException {
