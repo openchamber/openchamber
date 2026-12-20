@@ -2539,7 +2539,7 @@ export const settingsDict = {
   "settings.openchamber.visual.section.reasoning": "Razonamiento",
   "settings.openchamber.visual.field.animatedActivityIndicators": "Indicadores de actividad animados",
   "settings.openchamber.visual.field.animatedActivityIndicatorsAria": "Mostrar una marca de progreso animada en las sesiones en ejecución",
-  "settings.openchamber.visual.field.animatedActivityIndicatorsInfo": "Las sesiones en ejecución muestran una pequeña marca de progreso que se va llenando en lugar de su icono de estado estático. Mientras el agente trabaja, el texto de estado en vivo del chat brilla y muestra cuánto dura el turno. Estas animaciones se actualizan hasta 20 veces por segundo y consumen más energía que las estáticas. Se reproducen incluso con Reducir movimiento activado.",
+  "settings.openchamber.visual.field.animatedActivityIndicatorsInfo": "Las sesiones y las acciones de proyecto en curso muestran iconos de estado animados. Mientras el agente trabaja, el texto de estado en vivo del chat brilla. Estas animaciones se mueven sin parar y consumen más energía que las estáticas. Se reproducen incluso con Reducir movimiento activado.",
   "settings.openchamber.visual.section.messageAppearance": "Apariencia de los mensajes",
   "settings.openchamber.visual.section.composer": "Compositor",
   "settings.openchamber.visual.section.userMessageRendering": "Renderizado de mensajes del usuario",

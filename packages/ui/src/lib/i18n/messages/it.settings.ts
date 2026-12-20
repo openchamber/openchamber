@@ -2502,7 +2502,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.reasoning': "Ragionamento",
   'settings.openchamber.visual.field.animatedActivityIndicators': "Indicatori di esecuzione animati",
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': "Mostra un segno di avanzamento animato sulle sessioni in esecuzione",
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': "Le sessioni in esecuzione mostrano un piccolo segno di avanzamento che si riempie di continuo al posto dell'icona di stato statica. Mentre l'agente lavora, il testo di stato in tempo reale nella chat scintilla e mostra da quanto dura il turno. Queste animazioni si aggiornano fino a 20 volte al secondo e consumano più energia degli elementi statici. Vengono riprodotte anche con Riduci movimento attivo.",
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': "Le sessioni e le azioni di progetto in corso mostrano icone di stato animate. Mentre l'agente lavora, il testo di stato in tempo reale nella chat scintilla. Queste animazioni si muovono di continuo e consumano più energia degli elementi statici. Vengono riprodotte anche con Riduci movimento attivo.",
   'settings.openchamber.visual.section.messageAppearance': "Aspetto dei messaggi",
   'settings.openchamber.visual.section.composer': "Area di composizione",
   'settings.openchamber.visual.section.userMessageRendering': "Rendering dei messaggi utente",

@@ -2562,7 +2562,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.reasoning': 'Redenering',
   'settings.openchamber.visual.field.animatedActivityIndicators': 'Geanimeerde activiteitsindicatoren',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': 'Toon een geanimeerd voortgangsteken op actieve sessies',
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Actieve sessies tonen een klein voortgangsteken dat zich steeds opnieuw vult in plaats van hun statische statuspictogram. Terwijl de agent werkt, glinstert de live statustekst in de chat en toont die hoelang de beurt al duurt. Deze animaties worden tot 20 keer per seconde bijgewerkt en verbruiken meer energie dan statische weergaven. Ze spelen ook af als Beweging verminderen is ingeschakeld.',
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Actieve sessies en lopende projectacties hebben bewegende statuspictogrammen. Terwijl de agent werkt, glinstert de live statustekst in de chat. Deze animaties bewegen doorlopend en verbruiken meer energie dan statische weergaven. Ze spelen ook af als Beweging verminderen is ingeschakeld.',
   'settings.openchamber.visual.section.messageAppearance': 'Berichtweergave',
   'settings.openchamber.visual.section.composer': 'Invoerveld',
   'settings.openchamber.visual.section.userMessageRendering': 'Weergave van gebruikersberichten',

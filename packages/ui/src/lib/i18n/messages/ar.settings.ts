@@ -2560,7 +2560,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.reasoning': 'التفكير',
   'settings.openchamber.visual.field.animatedActivityIndicators': 'مؤشرات تشغيل متحركة',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': 'إظهار علامة تقدّم متحركة على الجلسات قيد التشغيل',
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'تعرض الجلسات قيد التشغيل علامة تقدّم صغيرة تمتلئ باستمرار بدل أيقونة الحالة الثابتة. وأثناء عمل الوكيل، يتلألأ نص الحالة المباشر في المحادثة ويعرض مدة الدور حتى الآن. تتحدّث هذه الحركات حتى 20 مرة في الثانية وتستهلك طاقة أكثر من العناصر الثابتة. وتعمل حتى عند تفعيل تقليل الحركة.',
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'تظهر أيقونات حالة متحركة للجلسات النشطة وإجراءات المشروع الجارية. وأثناء عمل الوكيل، يتلألأ نص الحالة المباشر في المحادثة. تتحرك هذه الحركات باستمرار وتستهلك طاقة أكثر من العناصر الثابتة. وتعمل حتى عند تفعيل تقليل الحركة.',
   'settings.openchamber.visual.section.messageAppearance': 'مظهر الرسائل',
   'settings.openchamber.visual.section.composer': 'مربع الكتابة',
   'settings.openchamber.visual.section.userMessageRendering': 'عرض رسائل المستخدم',

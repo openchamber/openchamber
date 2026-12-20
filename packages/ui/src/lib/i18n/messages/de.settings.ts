@@ -2502,7 +2502,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.reasoning': 'Reasoning',
   'settings.openchamber.visual.field.animatedActivityIndicators': 'Animierte Aktivitätsanzeige',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': 'Animierte Fortschrittsmarke für laufende Sitzungen anzeigen',
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Laufende Sitzungen zeigen statt ihres statischen Statussymbols eine kleine Fortschrittsmarke, die sich immer wieder füllt. Solange der Agent arbeitet, schimmert der Live-Statustext im Chat und zeigt, wie lange der Durchgang schon dauert. Diese Animationen aktualisieren sich bis zu 20-mal pro Sekunde und verbrauchen mehr Energie als statische Anzeigen. Sie laufen auch, wenn „Bewegung reduzieren“ aktiviert ist.',
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Aktive Sitzungen und laufende Projektaktionen zeigen animierte Statussymbole. Solange der Agent arbeitet, schimmert der Live-Statustext im Chat. Diese Animationen laufen ununterbrochen und verbrauchen mehr Energie als statische Anzeigen. Sie laufen auch, wenn „Bewegung reduzieren“ aktiviert ist.',
   'settings.openchamber.visual.section.messageAppearance': 'Nachrichten-Erscheinungsbild',
   'settings.openchamber.visual.section.composer': 'Komponist',
   'settings.openchamber.visual.section.userMessageRendering': 'Benutzer-Nachrichtendarstellung',

@@ -2560,7 +2560,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.reasoning': 'חשיבה',
   'settings.openchamber.visual.field.animatedActivityIndicators': 'מחווני ריצה מונפשים',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': 'הצגת סימן התקדמות מונפש בהפעלות שרצות',
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'הפעלות שרצות מציגות סימן התקדמות קטן שמתמלא שוב ושוב במקום סמל המצב הקבוע. בזמן שהסוכן עובד, טקסט המצב החי בשיחה מנצנץ ומציג כמה זמן נמשך התור. ההנפשות מתעדכנות עד 20 פעמים בשנייה וצורכות יותר אנרגיה מרכיבים קבועים. הן פועלות גם כשהאפשרות Reduce Motion מופעלת.',
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'בהפעלות פעילות ובפעולות פרויקט שמתבצעות מוצגים סמלי מצב מונפשים. בזמן שהסוכן עובד, טקסט המצב החי בשיחה מנצנץ. ההנפשות נעות ברציפות וצורכות יותר אנרגיה מרכיבים קבועים. הן פועלות גם כשהאפשרות Reduce Motion מופעלת.',
   'settings.openchamber.visual.section.messageAppearance': 'מראה ההודעות',
   'settings.openchamber.visual.section.composer': 'תיבת הכתיבה',
   'settings.openchamber.visual.section.userMessageRendering': 'הצגת הודעות משתמש',

@@ -2572,7 +2572,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.reasoning': '推論',
   'settings.openchamber.visual.field.animatedActivityIndicators': '実行中セッションのアニメーションインジケータ',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': '実行中のセッションに動く進行マークを表示',
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': '実行中のセッションは、静的なステータスアイコンの代わりに、繰り返し満ちていく小さな進行マークを表示します。エージェントの作業中は、チャットのライブステータステキストがきらめき、ターンの経過時間を表示します。これらのアニメーションは毎秒最大20回更新され、静的な表示より多くの電力を消費します。「視差効果を減らす」が有効でも再生されます。',
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': '実行中のセッションとプロジェクトアクションには、動くステータスアイコンが表示されます。エージェントの作業中は、チャットのライブステータステキストがきらめきます。これらのアニメーションは常に動き続け、静的な表示より多くの電力を消費します。「視差効果を減らす」が有効でも再生されます。',
   'settings.openchamber.visual.section.messageAppearance': 'メッセージの外観',
   'settings.openchamber.visual.section.composer': '入力欄',
   'settings.openchamber.visual.section.userMessageRendering': 'ユーザーメッセージ表示',

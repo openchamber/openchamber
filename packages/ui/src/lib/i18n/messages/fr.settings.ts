@@ -2443,7 +2443,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.reasoning': 'Raisonnement',
   'settings.openchamber.visual.field.animatedActivityIndicators': 'Indicateurs d\'activité animés',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': 'Afficher une marque de progression animée sur les sessions en cours d\'exécution',
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Les sessions en cours affichent une petite marque de progression qui se remplit en boucle au lieu de leur icône d\'état statique. Pendant que l\'agent travaille, le texte d\'état en direct du chat scintille et indique la durée du tour. Ces animations se mettent à jour jusqu\'à 20 fois par seconde et consomment plus d\'énergie que des éléments statiques. Elles sont lues même si Réduire les animations est activé.',
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Les sessions et les actions de projet en cours affichent des icônes d’état animées. Pendant que l\'agent travaille, le texte d\'état en direct du chat scintille. Ces animations bougent en continu et consomment plus d\'énergie que des éléments statiques. Elles sont lues même si Réduire les animations est activé.',
   'settings.openchamber.visual.section.messageAppearance': 'Apparence des messages',
   'settings.openchamber.visual.section.composer': 'Zone de saisie',
   'settings.openchamber.visual.section.userMessageRendering': 'Rendu des messages utilisateur',

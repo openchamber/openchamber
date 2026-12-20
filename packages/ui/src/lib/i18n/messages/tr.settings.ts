@@ -2898,7 +2898,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.open_multi_run.label': 'Paralel çalıştır',
   'settings.openchamber.visual.field.animatedActivityIndicators': 'Animasyonlu çalıştırma göstergeleri',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': 'Çalışan oturumlarda animasyonlu ilerleme işareti göster',
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Çalışan oturumlar sabit durum simgesi yerine sürekli dolan küçük bir ilerleme işareti gösterir. Ajan çalışırken sohbetteki canlı durum metni parıldar ve turun ne kadar sürdüğünü gösterir. Bu animasyonlar saniyede en fazla 20 kez güncellenir ve sabit olanlardan daha fazla enerji tüketir. Hareketi Azalt açıkken bile oynatılır.',
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Etkin oturumlarda ve çalışan proje eylemlerinde hareketli durum simgeleri gösterilir. Ajan çalışırken sohbetteki canlı durum metni parıldar. Bu animasyonlar sürekli hareket eder ve sabit olanlardan daha fazla enerji tüketir. Hareketi Azalt açıkken bile oynatılır.',
   'settings.openchamber.visual.field.sessionTabsGroup': 'Session sekmeleri',
   'settings.openchamber.visual.field.sessionTabs': 'Session\'ları başlıkta sekme olarak göster',
   'settings.openchamber.visual.field.sessionTabsAria': 'Başlıktaki session sekmelerini aç/kapat',

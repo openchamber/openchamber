@@ -1699,7 +1699,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.reasoning': 'Rozumowanie',
   'settings.openchamber.visual.field.animatedActivityIndicators': 'Animowane wskaźniki aktywności',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': 'Pokaż animowany znacznik postępu dla działających sesji',
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Działające sesje pokazują mały, stale wypełniający się znacznik postępu zamiast statycznej ikony stanu. Gdy agent pracuje, tekst stanu na żywo w czacie mieni się i pokazuje, jak długo trwa tura. Te animacje odświeżają się do 20 razy na sekundę i zużywają więcej energii niż elementy statyczne. Działają nawet przy włączonym ograniczeniu ruchu.',
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Aktywne sesje i trwające akcje projektu mają animowane ikony stanu. Gdy agent pracuje, tekst stanu na żywo w czacie mieni się. Te animacje poruszają się bez przerwy i zużywają więcej energii niż elementy statyczne. Działają nawet przy włączonym ograniczeniu ruchu.',
   'settings.openchamber.visual.section.messageAppearance': 'Wygląd wiadomości',
   'settings.openchamber.visual.section.composer': 'Pole wiadomości',
   'settings.openchamber.visual.section.spacingAndLayout': 'Odstępy i układ',

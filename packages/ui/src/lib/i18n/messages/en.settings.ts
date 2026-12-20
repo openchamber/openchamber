@@ -2589,7 +2589,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.reasoning': 'Reasoning',
   'settings.openchamber.visual.field.animatedActivityIndicators': 'Animated running indicators',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': 'Show a moving progress mark on running sessions',
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Running sessions show a small progress mark that keeps filling instead of their static status icon. While the agent works, the live status text in the chat shimmers and shows how long the turn has taken. These animations update up to 20 times per second and use more energy than static ones. They play even when Reduce Motion is enabled.',
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': 'Active sessions and project actions show animated status icons. While the agent works, the live status text in the chat shimmers. These animations move continuously and use more energy than static ones. They play even when Reduce Motion is enabled.',
   'settings.openchamber.visual.section.messageAppearance': 'Message appearance',
   'settings.openchamber.visual.section.composer': 'Composer',
   'settings.openchamber.visual.section.userMessageRendering': 'User message rendering',

@@ -213,6 +213,7 @@ test('the badge of a one-line row opens the hidden subagent that asks, in its ow
   const badge = host.querySelector<HTMLElement>(PERMISSION_BADGE);
   expect(badge?.tagName).toBe('BUTTON');
   expect(badge?.getAttribute('aria-label')).toBe('Permission required. Opens the session that asks');
+  expect(badge?.querySelector('[data-progress-glyph="permission"]')).not.toBeNull();
   await click(badge);
   expect(selected).toEqual([['ses_subagent', '/worktrees/checks']]);
 });
@@ -244,6 +245,7 @@ test('the badge of a detailed row opens the waiting page of the hidden subagent 
   await render({ ...rowProps(), detailed: true, handleSessionSelect });
 
   const badge = host.querySelector<HTMLElement>('[data-pending-request-badge="form"]');
+  expect(badge?.querySelector('[data-progress-glyph="question"]')).not.toBeNull();
   expect(badge?.tagName).toBe('BUTTON');
   await click(badge);
   expect(selected).toEqual([['ses_subagent', '/project-a']]);

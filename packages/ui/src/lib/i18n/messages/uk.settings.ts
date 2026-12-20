@@ -2539,7 +2539,7 @@ export const settingsDict = {
   "settings.openchamber.visual.section.reasoning": "Міркування",
   "settings.openchamber.visual.field.animatedActivityIndicators": "Анімовані індикатори активності",
   "settings.openchamber.visual.field.animatedActivityIndicatorsAria": "Показувати анімовану позначку прогресу для запущених сесій",
-  "settings.openchamber.visual.field.animatedActivityIndicatorsInfo": "Запущені сесії показують маленьку позначку прогресу, що безперервно заповнюється, замість статичної іконки стану. Поки агент працює, живий текст стану в чаті мерехтить і показує, скільки триває хід. Ці анімації оновлюються до 20 разів на секунду й споживають більше енергії, ніж статичні елементи. Вони відтворюються навіть якщо увімкнено Зменшення руху.",
+  "settings.openchamber.visual.field.animatedActivityIndicatorsInfo": "Активні сесії та запущені дії проєкту мають анімовані значки стану. Поки агент працює, текст статусу в чаті мерехтить. Ці анімації рухаються безперервно й споживають більше енергії, ніж статичні елементи. Вони відтворюються навіть якщо увімкнено Зменшення руху.",
   "settings.openchamber.visual.section.messageAppearance": "Вигляд повідомлень",
   "settings.openchamber.visual.section.composer": "Поле вводу",
   "settings.openchamber.visual.section.userMessageRendering": "Відображення повідомлень користувача",

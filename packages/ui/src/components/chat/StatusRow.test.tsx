@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 
 import { installDom } from '@/components/chat/engine/native/testing/dom';
 
-test('a permission wait keeps the status text still and hides the timer until the turn goes on', async () => {
+test('the status has no timer and stops shimmering during a permission wait', async () => {
     const dom = installDom(() => new Promise<Response>(() => {}));
     const { I18nProvider } = await import('@/lib/i18n');
     const { useSessionDisplayStore } = await import('@/stores/useSessionDisplayStore');
@@ -33,7 +33,8 @@ test('a permission wait keeps the status text still and hides the timer until th
         useSessionActivityTimingStore.setState({ startedAt: new Map([['s1', Date.now() - 83_000]]), settledMs: new Map() });
 
         await draw(false);
-        expect([shimmering(), timer()]).toEqual([true, '1m 23s']);
+        expect([shimmering(), timer()]).toEqual([true, undefined]);
+        expect(host.textContent).not.toContain('1m 23s');
 
         await draw(true);
         expect([shimmering(), timer()]).toEqual([false, undefined]);
@@ -45,7 +46,9 @@ test('a permission wait keeps the status text still and hides the timer until th
         await act(async () => { jest.advanceTimersByTime(5_000); });
         expect(host.querySelector('[data-waiting="true"]')).toBeNull();
         expect(shimmering()).toBe(true);
-        expect(timer()).toBeDefined();
+        expect(timer()).toBeUndefined();
+        await act(async () => { useSessionDisplayStore.setState({ animatedActivityIndicators: false }); });
+        expect([shimmering(), timer()]).toEqual([false, undefined]);
     } finally {
         await act(async () => root.unmount());
         jest.useRealTimers();

@@ -2539,7 +2539,7 @@ export const settingsDict = {
   'settings.openchamber.visual.section.reasoning': '추론',
   'settings.openchamber.visual.field.animatedActivityIndicators': '실행 중 세션 표시기 애니메이션',
   'settings.openchamber.visual.field.animatedActivityIndicatorsAria': '실행 중인 세션에 움직이는 진행 표시 보여주기',
-  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': '실행 중인 세션은 정적 상태 아이콘 대신 계속 채워지는 작은 진행 표시를 보여줍니다. 에이전트가 작업하는 동안 채팅의 실시간 상태 텍스트가 반짝이며 턴의 경과 시간을 표시합니다. 이 애니메이션은 초당 최대 20회 갱신되며 정적인 표시보다 더 많은 전력을 사용합니다. 동작 줄이기가 켜져 있어도 재생됩니다.',
+  'settings.openchamber.visual.field.animatedActivityIndicatorsInfo': '실행 중인 세션과 프로젝트 작업에는 움직이는 상태 아이콘이 표시됩니다. 에이전트가 작업하는 동안 채팅의 실시간 상태 텍스트가 반짝입니다. 이 애니메이션은 계속 움직이며 정적인 표시보다 더 많은 전력을 사용합니다. 동작 줄이기가 켜져 있어도 재생됩니다.',
   'settings.openchamber.visual.section.messageAppearance': '메시지 모양',
   'settings.openchamber.visual.section.composer': '입력창',
   'settings.openchamber.visual.section.userMessageRendering': '사용자 메시지 렌더링',

@@ -184,14 +184,16 @@ session's own run first, then the subagent, the command, the pull request), and
 a finished unseen turn is `checkbox-circle` (success color). Collapsed
 aggregates show only running or
 unread. The local Appearance preference `animatedActivityIndicators`
-is off by default. Enabling it swaps every running kind for a one-character
-progress glyph (`ProgressGlyph`: eight dots that fill one more every tenth of a
-second; the 8-bar `Spinner` elsewhere turns four times a second), even when the
-OS requests reduced motion; the unread icon stays. The
+is off by default. Each active state has its own
+animated glyph, including a pulsing dot inside the running circle and a
+heartbeat for directory actions. The icons animate even when the OS requests
+reduced motion. Failed and unread marks stay static. The
 same preference makes the live status text in the transcript shimmer
 (`components/ui/DOCUMENTATION.md`). A permission
 or a question waiting on the user is one warning-colored glyph (`shield`,
-`question`) with no tinted pad, on rows, aggregates and the phone. While one
+`question`) with no tinted pad, on rows, aggregates and the phone. The shield
+fills and fades, and the question mark rocks inside its circle. These two
+marks respect reduced motion and the animated indicators switch. While one
 waits, the row hides its running mark and elapsed counter: the session is
 stopped on the user, and blue beside blue hid the request (maintainer,
 2026-10-29). The counter reads the turn's start from the store, so it comes

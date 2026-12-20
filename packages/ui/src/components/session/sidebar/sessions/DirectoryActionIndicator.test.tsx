@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { I18nProvider } from '@/lib/i18n';
 import { useTerminalStore } from '@/stores/useTerminalStore';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { DirectoryActionIndicator } from './DirectoryActionIndicator';
 
 let browser: Window;
@@ -11,7 +12,7 @@ let root: Root;
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 beforeEach(() => {
   browser = new Window({ url: 'http://localhost' });
-  for (const [key, value] of Object.entries({ window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
+  for (const [key, value] of Object.entries({ window: browser, document: browser.document, navigator: browser.navigator, Element: browser.Element, HTMLElement: browser.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
     descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { value, configurable: true });
   }
@@ -39,7 +40,15 @@ test('shows only live actions in its exact directory and follows start, stop and
   await act(async () => { store.allocateActionExecution('/repo', tab, 'dev'); });
   expect(document.querySelectorAll('[data-action-directory]')).toHaveLength(1);
   expect(document.querySelector('[data-action-directory]')?.getAttribute('data-action-directory')).toBe('/repo');
-  expect(document.querySelector('use')?.getAttribute('href')).toBe('#oc-pulse');
+  const display = useSessionDisplayStore.getState();
+  try {
+    await act(async () => display.setAnimatedActivityIndicators(true));
+    expect(document.querySelector('[data-progress-glyph="projectAction"]')).not.toBeNull();
+    await act(async () => display.setAnimatedActivityIndicators(false));
+    expect(document.querySelector('use')?.getAttribute('href')).toBe('#oc-pulse');
+  } finally {
+    await act(async () => display.setAnimatedActivityIndicators(display.animatedActivityIndicators));
+  }
   await act(async () => store.setTabLifecycle('/repo', tab, 'stopping'));
   expect(document.querySelectorAll('[data-action-directory]')).toHaveLength(1);
   await act(async () => store.setTabLifecycle('/repo', tab, 'exited'));
