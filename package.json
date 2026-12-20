@@ -166,6 +166,7 @@
     "zustand": "^5.0.8"
   },
   "overrides": {
+    "@parcel/watcher": "2.6.0",
     "katex": "0.19.1",
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.2",

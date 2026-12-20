@@ -693,11 +693,16 @@ const assertWebNativeDependenciesMatch = (coreDir) => {
   const webManifest = readManifest(webRoot);
   const coreManifest = readManifest(coreDir);
   for (const name of WEB_NATIVE_DEPENDENCIES) {
-    const expected = coreManifest.dependencies?.[name];
-    const actual = webManifest.dependencies?.[name];
-    if (!expected) throw new Error(`@opencode/core no longer lists ${name} in dependencies`);
-    if (actual !== expected) {
-      throw new Error(`packages/web/package.json must pin ${name} to ${expected} (matches @opencode/core), got ${actual ?? '(missing)'}`);
+    const named = coreManifest.dependencies?.[name];
+    const pinned = webManifest.dependencies?.[name];
+    if (!named) throw new Error(`@opencode/core no longer lists ${name} in dependencies`);
+    if (!pinned) throw new Error(`packages/web/package.json must list ${name} in dependencies`);
+    const bundled = readManifest(packageDir(name, coreDir)).version;
+    if (pinned !== bundled) {
+      throw new Error(`packages/web/package.json pins ${name} to ${pinned}, but the bundle takes its JavaScript from ${bundled}. Pin ${named}, which @opencode/core names, or set ${pinned} in the root package.json overrides too`);
+    }
+    if (Bun.semver.order(pinned, named) < 0) {
+      throw new Error(`The override holds ${name} at ${pinned}, older than the ${named} @opencode/core names. Remove it and pin ${named}`);
     }
   }
 };
