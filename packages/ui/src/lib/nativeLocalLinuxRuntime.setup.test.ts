@@ -85,6 +85,22 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     ]);
   });
 
+  test('publishes an ordered setup stage for the onboarding progress indicator', async () => {
+    const { deps } = createDependencies();
+    const stages: string[] = [];
+
+    await prepareAndStartLocalUbuntuServer(deps, (stage) => stages.push(stage));
+
+    expect(stages).toEqual([
+      'checking_root',
+      'checking_storage',
+      'installing_ubuntu',
+      'verifying_chroot',
+      'installing_runtime',
+      'starting_server',
+    ]);
+  });
+
   test('does not request Root when su is not available', async () => {
     const { calls, deps } = createDependencies();
     deps.inspectRoot = async () => {
