@@ -3,6 +3,7 @@ import remarkParse from 'remark-parse';
 import { defaultRemarkPlugins } from 'streamdown';
 import { unified } from 'unified';
 import type { AgentMentionInfo } from '../types';
+import { applyHardLineBreaks, mapNonFencedSegments } from '../../markdown/hardLineBreaks';
 import { markdownMath, remarkLiteralText } from '../../markdown/streamdownPlugins';
 import {
     CHIP_TRAILING_PUNCTUATION,
@@ -17,15 +18,6 @@ import { resolveKnownName } from '../../composer/language/prefixTokens';
 import type { SessionMentionChips } from './sessionMentionChips';
 
 export const SKILL_TOKEN_PATTERN = /(^|\s)[$/¥￥＄]([A-Za-z0-9][A-Za-z0-9_-]*:[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)*|[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)/g;
-
-const FENCED_CODE_SEGMENT_PATTERN = /(```[\s\S]*?```|~~~[\s\S]*?~~~)/g;
-
-const mapNonFencedSegments = (markdown: string, mapSegment: (segment: string) => string): string => {
-    return markdown
-        .split(FENCED_CODE_SEGMENT_PATTERN)
-        .map((segment, index) => (index % 2 === 1 ? segment : mapSegment(segment)))
-        .join('');
-};
 
 const escapeMarkdownLinkText = (text: string): string => text.replace(/[\\`*_~[\]]/g, '\\$&');
 
@@ -69,11 +61,6 @@ const withSessionMentionLinks = (
         cursor = range.end;
     }
     return output + escapeRest(segment.slice(cursor));
-};
-
-// external: https://spec.commonmark.org/0.31.2/#soft-line-breaks Preserve user newlines outside fenced code as hard breaks.
-const applyHardLineBreaks = (markdown: string): string => {
-    return mapNonFencedSegments(markdown, (segment) => segment.replace(/ *\n/g, '  \n'));
 };
 
 const LONE_LIST_MARKER_PATTERN = /^\s*([+*-])\s*$/;
