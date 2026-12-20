@@ -16,6 +16,7 @@ import { createDesktopIdleUpdate } from './idle-update-window.mjs';
 import { createKeepAwake, createWindowsStayAwake, watchLocalWork } from './keep-awake.mjs';
 import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
 import { installDownloadedDesktopUpdate } from './update-install.mjs';
+import { makeAppImageInstallAtomic } from './appimage-install.mjs';
 import { z } from 'zod';
 import { ElectronSshManager } from './ssh-manager.mjs';
 import { createDesktopMachines } from './desktop-machines.mjs';
@@ -113,7 +114,7 @@ import { probeDirectHostWithRetry } from './host-probe-policy.mjs';
 import { probeElectronHostWithDeadline } from './electron-host-probe.mjs';
 import { requestRemoteHostUpdate } from './remote-host-update.mjs';
 import { assertUpdaterCapability, enableMacosDirectContentsUpdates, readLinuxPackageType } from './updater-capability.mjs';
-import { relaunchAfterExit } from './linux-relaunch.mjs';
+import { relaunchInstalledApp, runsFromAppImage } from './linux-relaunch.mjs';
 import { installLinuxPackage } from './linux-package-install.mjs';
 import { checkForDesktopUpdate, markDesktopUpdateDownloaded } from './updater-check.mjs';
 import { createSystemShutdownTracker, downloadDesktopUpdateWithProgress, handleDesktopUpdatePreferenceCommand, isAutoUpdateSupported, readAutoUpdateEnabled, startBackgroundDesktopUpdateDownload, tryInstallUpdateOnQuit } from './auto-update.mjs';
@@ -486,12 +487,7 @@ const isLinuxPackageInstall = () => process.platform === 'linux'
 
 const devRelaunchExitCode = Number(process.env.OPENCHAMBER_ELECTRON_DEV_RELAUNCH_EXIT_CODE) || null;
 
-const relaunchApp = () => {
-  if (devRelaunchExitCode) return devRelaunchExitCode;
-  if (isLinuxPackageInstall()) relaunchAfterExit();
-  else app.relaunch();
-  return 0;
-};
+const relaunchApp = () => devRelaunchExitCode || relaunchInstalledApp({ app, isLinuxPackageInstall });
 
 const systemShutdown = createSystemShutdownTracker({ log, onCommitted: () => { state.quitRequested = true; } });
 const unsavedPageGuard = createUnsavedPageGuard({
@@ -2966,6 +2962,7 @@ const setupAutoUpdater = () => {
   autoUpdater.fullChangelog = true;
   autoUpdater.disableWebInstaller = false;
   autoUpdater.logger = log;
+  if (runsFromAppImage({ app, isLinuxPackageInstall })) makeAppImageInstallAtomic({ updater: autoUpdater, log });
   applyUpdaterChannel(readUpdateChannel());
 
   autoUpdater.on('download-progress', (progress) => {

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { relaunchAfterExit } from './linux-relaunch.mjs';
+import { relaunchAfterExit, relaunchInstalledApp } from './linux-relaunch.mjs';
 
 const waitFor = async (check, timeoutMs = 5_000) => {
   const deadline = Date.now() + timeoutMs;
@@ -36,4 +36,24 @@ test('starts the command only after the old process exits, with its arguments in
   old.stdin.end();
   assert.equal(await waitFor(() => exists(marker)), true);
   assert.equal(await fs.readFile(marker, 'utf8'), 'arg with "quotes" and $HOME');
+});
+
+test('an AppImage restarts from its own file, because its mount is gone after exit', () => {
+  const restart = ({ env = {}, packageInstall = false, platform = 'linux' }) => {
+    let started = null;
+    relaunchInstalledApp({
+      app: { isPackaged: true, relaunch: () => { started = 'electron'; } },
+      isLinuxPackageInstall: () => packageInstall,
+      platform,
+      env,
+      argv: ['/tmp/.mount_x/openchamber', '--background'],
+      relaunch: ({ command }) => { started = command; },
+    });
+    return started;
+  };
+  const env = { APPIMAGE: '/home/u/AppImages/openchamber.appimage' };
+  assert.deepEqual(restart({ env }), ['/home/u/AppImages/openchamber.appimage', '--background']);
+  assert.deepEqual(restart({ env, packageInstall: true }), ['/tmp/.mount_x/openchamber', '--background']);
+  assert.equal(restart({}), 'electron');
+  assert.equal(restart({ env, platform: 'darwin' }), 'electron');
 });
