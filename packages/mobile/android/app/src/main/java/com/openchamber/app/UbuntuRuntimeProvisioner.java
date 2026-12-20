@@ -185,7 +185,8 @@ final class UbuntuRuntimeProvisioner {
             String value = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
             return value.contains("node=" + NODE_VERSION)
                 && value.contains("bun=" + BUN_VERSION)
-                && value.contains("openchamber=" + OPENCHAMBER_VERSION);
+                && value.contains("openchamber=" + OPENCHAMBER_VERSION)
+                && value.contains("runtime_revision=2");
         } catch (IOException error) {
             return false;
         }
@@ -282,7 +283,7 @@ final class UbuntuRuntimeProvisioner {
             "chown " + appUid + ":" + appGid + " /opt/openchamber/mobile-server.mjs",
             "chmod 0644 /opt/openchamber/mobile-server.mjs",
             "[ -s /opt/openchamber/mobile-server.mjs ] || { echo OPENCHAMBER_SERVER_ENTRY_MISSING >&2; exit 95; }",
-            "printf '%s\\n' 'node=" + NODE_VERSION + "' 'bun=" + BUN_VERSION + "' 'openchamber=" + OPENCHAMBER_VERSION + "' > /opt/openchamber/" + READY_MARKER,
+            "printf '%s\\n' 'node=" + NODE_VERSION + "' 'bun=" + BUN_VERSION + "' 'openchamber=" + OPENCHAMBER_VERSION + "' 'runtime_revision=2' > /opt/openchamber/" + READY_MARKER,
             "chmod 0644 /opt/openchamber/" + READY_MARKER
         );
 
