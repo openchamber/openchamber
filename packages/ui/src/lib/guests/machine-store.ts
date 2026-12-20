@@ -27,7 +27,7 @@ type MachineGuestsState = { byNode: ReadonlyMap<string, MachineList> };
 
 const currentGuests = (list: MachineList | undefined): readonly MachineGuest[] => (list?.readable ? list.guests : null) ?? NO_GUESTS;
 
-const useMachineGuestsStore = create<MachineGuestsState>(() => ({ byNode: new Map() }));
+export const useMachineGuestsStore = create<MachineGuestsState>(() => ({ byNode: new Map() }));
 
 subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
   if (runtimeKey !== previousRuntimeKey) useMachineGuestsStore.setState({ byNode: new Map() });

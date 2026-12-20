@@ -33,6 +33,7 @@ import { subscribeSessionWarmingSync } from "./session-warming-sync"
 import { subscribeSessionTodosSync } from "./session-todos-sync"
 import { subscribeSessionFoldersSync } from "./session-folders-sync"
 import { subscribeSessionDraftsSync } from "./session-drafts-sync"
+import { startUiBlockRepairReports } from "./ui-block-repair-report"
 import { subscribeControlStreamSync } from "./control-stream-sync"
 import { subscribeSpaceCatalogs } from "./space-catalog-sync"
 import { subscribeSpaceSessionProject } from "./space-session-project"
@@ -157,6 +158,7 @@ export function SyncProvider(props: {
     return childStores.subscribeAllSelected((state) => state.message, noteLoadedAnswers)
   }, [childStores])
   const runtimeKey = getRuntimeKey()
+  useEffect(() => startUiBlockRepairReports(childStores), [childStores, runtimeKey])
   const messageLoaderDisposalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   messageLoader.configure({ sdk: opencodeClient, runtimeKey })
   useEffect(() => {

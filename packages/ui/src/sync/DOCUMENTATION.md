@@ -1593,6 +1593,34 @@ user could not move it from one kind to the other. Without sessions in work
 nobody sees the block or can press Done, so stale work metadata protects
 nothing.
 
+### Undrawable reply blocks report once, at turn end
+
+`ui-block-repair-report.ts` watches session activity transitions in this
+layer, not component mounts. When a session leaves the active set, each
+assistant message completed since the previous settle is read from the
+directory store that already holds it (a settle whose final message lands
+after the idle publish is rechecked when the store catches up); closed
+`openui-lang` fences in its text are parsed with the same catalog the
+renderer uses, and blocks that drew nothing (`invalid`, not salvaged
+partial draws) queue one synthetic diagnostics message. The message is
+recorded with `resume: false` when the turn has ended: it spends no
+generation and interrupts nothing, and the agent reads it as context on
+the next user turn (#6117). Detection therefore also covers replies that
+settled in a background tab or a session the timeline never mounted, which
+the mount-time `onNotDrawn` channel used by waiting pages cannot reach.
+Messages already settled before the app started are never reported: only
+live settle transitions queue a report, each message at most once per app
+session, and the synthetic id is deterministic from the session and
+message ids so tabs racing the same settle admit the same record while it
+is still queued. A queued report is dropped if a newer completed message
+has already superseded it, held while the session is active again, and
+retried after a failed admission instead of being lost. Sessions with a
+parent are skipped: their redraw happens in the parent's reply, where a
+note recorded in the child would never be read. While the extension
+catalog is unread, the report waits for it instead of guessing that an
+extension component is a typo. The parser stays client-side; the server
+never parses the program.
+
 ### Live cross-directory session/status view
 
 Extension session subscriptions project these same stores through `lib/guests/workspace.ts`; they own no poller or git discovery. `global-session-status.observedById` retains explicit live activity/outcomes for at most 2,000 sessions in memory. A status snapshot can establish current activity but does not manufacture a successful turn. An error followed by idle retains its failed outcome until another run starts; runtime reset clears observations. Extension task status remains extension-owned.

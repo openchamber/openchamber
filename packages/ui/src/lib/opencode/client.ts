@@ -1652,6 +1652,26 @@ class OpencodeService {
     await this.abortSession(params.childSessionID, params.directory)
   }
 
+  async admitSyntheticNote(params: {
+    sessionID: string
+    directory?: string | null
+    id: string
+    text: string
+    description?: string
+    metadata?: Metadata
+  }): Promise<void> {
+    await call("session.synthetic", () =>
+      this.clientFor(params.directory).session.synthetic({
+        sessionID: params.sessionID,
+        id: params.id,
+        text: params.text,
+        description: params.description,
+        metadata: params.metadata ? toJsonRecord(params.metadata) : undefined,
+        resume: false,
+      }),
+    )
+  }
+
   private uniqueDirectories(entries: Array<string | null | undefined> | undefined): string[] {
     const unique = new Set<string>()
     for (const entry of entries ?? []) {

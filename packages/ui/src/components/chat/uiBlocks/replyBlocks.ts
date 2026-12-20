@@ -81,6 +81,13 @@ const verdictOf = (parsed: UiBlockParse, extensions: ExtensionBlocks): ReplyBloc
     : { kind: 'none' }
 );
 
+export function findInvalidReplyBlocks(text: string, blocks: ExtensionBlocks): { key: string; errors: string[] }[] {
+  return replyBlocksIn(text).flatMap((block) => {
+    const parsed = parseUiBlock(block.program, true, true, blocks);
+    return parsed.kind === 'invalid' ? [{ key: block.key, errors: parsed.errors }] : [];
+  });
+}
+
 export function judgeReplyBlock(block: ReplyBlockSource, catalog: ReplyCatalog): ReplyBlockVerdict {
   const plain = parseUiBlock(block.program, true, true);
   if (plain.kind === 'ready' && plain.dropped.length === 0) return verdictOf(plain, NO_EXTENSION_BLOCKS);
