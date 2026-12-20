@@ -3,6 +3,7 @@ import type { ConnectionInfo, IntegrationInfo } from '@opencode/client';
 import {
   findIntegrationForProvider,
   getCredentialConnections,
+  getHiddenSharedSignInProviders,
   getKeyIntegrationId,
   getKeyMethod,
   getProviderConnections,
@@ -257,6 +258,56 @@ describe('providerHoldsStoredLogin', () => {
   test('an environment key or an unread list is no stored login', () => {
     expect(providerHoldsStoredLogin([integration({ connections: [envConnection] })], { id: 'anthropic' })).toBe(false);
     expect(providerHoldsStoredLogin(null, { id: 'anthropic' })).toBe(false);
+  });
+});
+
+describe('getHiddenSharedSignInProviders', () => {
+  const opencodeGo = integration({ id: 'opencode-go', name: 'OpenCode Go', connections: [] });
+  const accountA: ConnectionInfo = { type: 'credential', id: 'cred_a', label: 'Go Account', method: 'oauth' };
+  const accountB: ConnectionInfo = { type: 'credential', id: 'cred_b', label: 'Free Account', method: 'oauth' };
+
+  test('keeps OpenCode Go reachable when omitted from provider.list with multiple Console accounts', () => {
+    const list = [
+      integration({ id: 'opencode', name: 'OpenCode Console', connections: [accountB, accountA] }),
+      opencodeGo,
+    ];
+    expect(getHiddenSharedSignInProviders(list, new Set(['opencode']))).toEqual([
+      {
+        id: 'opencode-go',
+        name: 'OpenCode Go',
+        activation: 'enabled',
+        package: '',
+        integrationID: 'opencode',
+        models: [],
+      },
+    ]);
+  });
+
+  test('keeps OpenCode Go reachable when it holds its own stranded credential', () => {
+    const list = [
+      integration({ id: 'opencode', name: 'OpenCode Console', connections: [accountB] }),
+      integration({ id: 'opencode-go', name: 'OpenCode Go', connections: [credential] }),
+    ];
+    expect(getHiddenSharedSignInProviders(list, new Set(['opencode'])).map((provider) => provider.id)).toEqual(['opencode-go']);
+  });
+
+  test('omits OpenCode Go when only one Console account exists or it is already present/disabled', () => {
+    const single = [
+      integration({ id: 'opencode', name: 'OpenCode Console', connections: [accountB] }),
+      opencodeGo,
+    ];
+    const multi = [
+      integration({ id: 'opencode', name: 'OpenCode Console', connections: [accountB, accountA] }),
+      opencodeGo,
+    ];
+    expect(getHiddenSharedSignInProviders(single, new Set(['opencode']))).toEqual([]);
+    expect(getHiddenSharedSignInProviders(multi, new Set(['opencode', 'opencode-go']))).toEqual([]);
+    expect(getHiddenSharedSignInProviders(null, new Set())).toEqual([]);
+  });
+
+  test('does not synthesize cards for providers that sign in through their own integration', () => {
+    const list = [integration({ id: 'anthropic', name: 'Anthropic', connections: [accountA, accountB] })];
+    expect(getHiddenSharedSignInProviders(list, new Set())).toEqual([]);
   });
 });
 

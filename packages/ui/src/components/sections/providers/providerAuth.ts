@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isCapacitorApp } from '@/lib/platform';
 import type { Provider } from '@/lib/opencode/model';
+import type { ProviderWithModelList } from '@/stores/config/types';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 export type CredentialConnection = Extract<ConnectionInfo, { type: 'credential' }>;
@@ -100,6 +101,30 @@ export const providerHoldsStoredLogin = (
   const listed = getProviderConnections(integrations, provider.id) ?? [];
   return getCredentialConnections(findIntegrationForProvider(integrations, provider.integrationID ?? provider.id))
     .some((credential) => listed.includes(credential));
+};
+
+export const getHiddenSharedSignInProviders = (
+  integrations: readonly IntegrationInfo[] | null,
+  presentIds: ReadonlySet<string>,
+): ProviderWithModelList[] => {
+  if (integrations === null) return [];
+  const hidden: ProviderWithModelList[] = [];
+  for (const integration of integrations) {
+    const signInId = getSignInIntegrationId(integration.id);
+    if (signInId === integration.id || presentIds.has(integration.id)) continue;
+    const ownCredentials = getCredentialConnections(integration);
+    const sharedCredentials = getCredentialConnections(findIntegrationForProvider(integrations, signInId));
+    if (ownCredentials.length === 0 && sharedCredentials.length < 2) continue;
+    hidden.push({
+      id: integration.id,
+      name: integration.name,
+      activation: 'enabled',
+      package: '',
+      integrationID: signInId,
+      models: [],
+    });
+  }
+  return hidden;
 };
 
 interface ProviderCredentialInput {

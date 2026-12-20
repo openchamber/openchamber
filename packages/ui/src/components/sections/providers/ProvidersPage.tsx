@@ -33,6 +33,7 @@ import {
   usesMachineCredentials,
   findIntegrationForProvider,
   getCredentialConnections,
+  getHiddenSharedSignInProviders,
   getKeyMethod,
   getSignInMethods,
   getProviderConnections,
@@ -147,18 +148,31 @@ export const ProvidersPage: React.FC = () => {
   const { catalog, integrationsLoadFailed, refreshIntegrations, markCredentialSaved } = useProviderIntegrations(settingsDirectory, runtimeKey);
   const connectIntegrationKey = (request: IntegrationKeyRequest) => connectProviderKey(settingsDirectory, request);
   const integrations = catalog?.integrations ?? null;
+  const { disabledProviders, updateDisabledProvider } = useDisabledProviders(settingsDirectory, runtimeKey);
   const storedLoginIds = settingsOnlyProviders
     .filter((provider) => providerHoldsStoredLogin(integrations, provider))
     .map((provider) => provider.id)
     .join('\n');
-  const providers = React.useMemo(() => {
+  const { providers, settingsOnlyIds } = React.useMemo(() => {
     const loginIds = new Set(storedLoginIds.split('\n'));
     const manageable = settingsOnlyProviders.filter(
       (provider) => provider.models.length > 0 || loginIds.has(provider.id),
     );
-    return manageable.length > 0 ? [...chatProviders, ...manageable] : chatProviders;
-  }, [chatProviders, settingsOnlyProviders, storedLoginIds]);
-  const { disabledProviders, updateDisabledProvider } = useDisabledProviders(settingsDirectory, runtimeKey);
+    const presentIds = new Set([
+      ...chatProviders.map((provider) => provider.id),
+      ...manageable.map((provider) => provider.id),
+      ...disabledProviders.ids,
+    ]);
+    const hiddenShared = getHiddenSharedSignInProviders(integrations, presentIds);
+    const listed = manageable.length > 0 || hiddenShared.length > 0
+      ? [...chatProviders, ...manageable, ...hiddenShared]
+      : chatProviders;
+    const onlyIds = new Set([
+      ...settingsOnlyProviders.map((provider) => provider.id),
+      ...hiddenShared.map((provider) => provider.id),
+    ]);
+    return { providers: listed, settingsOnlyIds: onlyIds };
+  }, [chatProviders, disabledProviders.ids, integrations, settingsOnlyProviders, storedLoginIds]);
   const handleProviderDisabled = React.useCallback(async (providerId: string, disabled: boolean) => {
     const isCurrentRuntime = captureRuntimeInstance();
     try {
@@ -524,7 +538,7 @@ export const ProvidersPage: React.FC = () => {
   );
 
   const providerModels = Array.isArray(selectedProvider.models) ? selectedProvider.models : [];
-  const canHideModels = visibility.ready && !settingsOnlyProviders.includes(selectedProvider);
+  const canHideModels = visibility.ready && !settingsOnlyIds.has(selectedProvider.id);
   const signInMethods = getSignInMethods(
     findIntegrationForProvider(integrations ?? [], getSignInIntegrationId(selectedProvider.id)),
   );
