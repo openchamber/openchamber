@@ -175,7 +175,7 @@ final class RootRuntimeProbe {
     }
 
     static String probeScript() {
-        return String.join("\n",
+        return ShellStrings.joinLines(
             "uid=\"$(id -u 2>/dev/null)\"",
             "printf '__OC_ROOT_UID__=%s\\n' \"$uid\"",
             "[ \"$uid\" = 0 ] || exit 77",
