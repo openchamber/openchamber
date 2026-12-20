@@ -122,13 +122,21 @@ public final class LocalLinuxRuntimeService extends Service {
                 return;
             }
 
+            java.util.List<Integer> supplementaryGroups;
+            try {
+                supplementaryGroups = AndroidAppIdentity.supplementaryGroups();
+            } catch (IOException identityUnavailable) {
+                fail("app_identity_unavailable");
+                return;
+            }
             String command = LocalServerCommandBuilder.build(
                 busyboxPath,
                 rootfsPath,
                 workspace.getAbsolutePath(),
                 passwordFile.getAbsolutePath(),
-                Process.myUid(),
-                Process.myGid(),
+                AndroidAppIdentity.uid(),
+                AndroidAppIdentity.gid(),
+                supplementaryGroups,
                 PORT
             );
             Process process = new ProcessBuilder(suPath, "-c", command)
