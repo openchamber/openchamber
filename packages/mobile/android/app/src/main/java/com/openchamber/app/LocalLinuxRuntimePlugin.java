@@ -6,6 +6,8 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import android.content.Context;
+import android.content.SharedPreferences;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -36,12 +38,13 @@ public class LocalLinuxRuntimePlugin extends Plugin {
      */
     @PluginMethod
     public void requestRootCapabilities(PluginCall call) {
+        Context appContext = getContext().getApplicationContext();
         worker.execute(() -> {
             RootRuntimeProbe.Result probe = RootRuntimeProbe.requestCapabilities(
                 RootRuntimeProbe.DEFAULT_TIMEOUT_MS
             );
-            if (getActivity() != null) {
-                android.content.SharedPreferences preferences = getActivity().getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE);
+            if (appContext != null) {
+                SharedPreferences preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
                 if (probe.status == RootRuntimeProbe.Status.READY && probe.busyboxPath != null) {
                     preferences.edit().putString(KEY_VERIFIED_BUSYBOX, probe.busyboxPath).apply();
                 } else {
@@ -71,8 +74,9 @@ public class LocalLinuxRuntimePlugin extends Plugin {
     /** Installs the fixed Ubuntu Base image after Root was granted and BusyBox was probed. */
     @PluginMethod
     public void installUbuntuRootfs(PluginCall call) {
-        String busyboxPath = getActivity() == null ? null :
-            getActivity().getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        Context appContext = getContext().getApplicationContext();
+        String busyboxPath = appContext == null ? null :
+            appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getString(KEY_VERIFIED_BUSYBOX, null);
         if (busyboxPath == null || busyboxPath.isEmpty()) {
             call.reject("Run the Root capability check successfully before installing Ubuntu");
@@ -80,7 +84,7 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         }
         worker.execute(() -> {
             UbuntuRootfsInstaller.Result install = UbuntuRootfsInstaller.install(
-                getActivity().getApplicationContext(),
+                appContext,
                 busyboxPath
             );
             JSObject result = new JSObject();
