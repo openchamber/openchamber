@@ -1,3 +1,4 @@
+import React from 'react';
 import { resolveSettingsSlug, type SettingsPageSlug } from '@/lib/settings/metadata';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -48,4 +49,17 @@ export const connectMobileSettingsNavigation = (
   });
   openRequestedSettings();
   return unsubscribe;
+};
+
+export const useMobileSettingsNavigation = (openSettings: () => void) => {
+  const [initialStage, setInitialStage] = React.useState<MobileSettingsStage>('nav');
+  const openSettingsSurface = React.useCallback((stage: MobileSettingsStage) => {
+    setInitialStage(stage);
+    openSettings();
+  }, [openSettings]);
+  React.useEffect(
+    () => connectMobileSettingsNavigation(MOBILE_SETTINGS_PAGES, openSettingsSurface),
+    [openSettingsSurface],
+  );
+  return { openSettingsSurface, initialStage };
 };

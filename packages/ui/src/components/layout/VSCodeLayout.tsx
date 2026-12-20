@@ -21,7 +21,6 @@ import { describeSessionActionError } from '@/components/session/sidebar/session
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useChatViewReveal } from '@/hooks/useChatViewReveal';
 import { getVSCodeBootstrapConfig, sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import { cn } from '@/lib/utils';
@@ -33,6 +32,7 @@ import { useUpdatePolling } from '@/hooks/useUpdatePolling';
 import { useI18n } from '@/lib/i18n';
 import { toast } from '@/components/ui';
 import { NotificationCenter } from '@/components/notifications/NotificationCenter';
+import { VSCodeArchiveToggle } from './VSCodeArchiveToggle';
 import { Icon } from "@/components/icon/Icon";
 import type { Session } from '@/lib/opencode/model';
 import type { SessionContextUsage } from '@/stores/types/sessionTypes';
@@ -548,8 +548,6 @@ interface VSCodeHeaderProps {
 
 const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, onArchiveAll, showArchiveToggle = Boolean(onArchiveAll), onNewSession, onSettings, showWorkStatus, sessionsSidebarOpen = false, onToggleSessionsSidebar, showContextUsage, enableSessionSwitcher, hidden = false, borderless }) => {
   const { t } = useI18n();
-  const showArchivedSessions = useSessionDisplayStore((state) => state.showArchivedSessions);
-  const toggleArchivedSessions = useSessionDisplayStore((state) => state.toggleArchivedSessions);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
   const { totalCost: sessionTotalCost } = useSubagentCostRollup(currentSessionId ?? null);
@@ -752,21 +750,7 @@ const VSCodeHeader: React.FC<VSCodeHeaderProps> = ({ title, showBack, onBack, on
         <SessionsTabTitle title={title} />
       )}
       {isRenaming ? null : <div className="min-w-0 flex-1" />}
-      {showArchiveToggle && (
-        <button
-          type="button"
-          onClick={toggleArchivedSessions}
-          className={cn(
-            'inline-flex h-8 w-8 items-center justify-center p-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            showArchivedSessions ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
-          )}
-          aria-label={t('sessions.sidebar.header.displayMode.showArchived')}
-          aria-pressed={showArchivedSessions}
-          title={t('sessions.sidebar.header.displayMode.showArchived')}
-        >
-          <Icon name="archive-stack" className="h-5 w-5" />
-        </button>
-      )}
+      {showArchiveToggle && <VSCodeArchiveToggle />}
       {onArchiveAll && <ArchiveAllDropdown onArchiveAll={onArchiveAll} />}
       {onNewSession && (
         <button

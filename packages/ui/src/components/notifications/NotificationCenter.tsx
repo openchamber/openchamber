@@ -112,7 +112,7 @@ const NotificationBellButton = React.forwardRef<HTMLButtonElement, {
         <Icon name="notification-3" className={iconClassName ?? 'h-[18px] w-[18px]'} />
         {unreadCount > 0 ? (
           <span
-            className="absolute -right-1 -top-1 size-2 rounded-full bg-[var(--status-info)]"
+            className="absolute -inset-e-1 -top-1 size-2 rounded-full bg-[var(--status-info)]"
             aria-hidden="true"
           />
         ) : null}
@@ -257,7 +257,7 @@ const NotificationList = ({
                   type="button"
                   onClick={() => handleRow(notification)}
                   className={cn(
-                    'flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-interactive-hover',
+                    'flex w-full items-start gap-2 px-3 py-2 text-start hover:bg-interactive-hover',
                     !notification.read && 'bg-[color-mix(in_srgb,var(--status-info)_8%,transparent)]',
                   )}
                 >
@@ -270,7 +270,7 @@ const NotificationList = ({
                       <span className="typography-ui-label text-foreground">
                         {displayTitle(notification, t)}
                         {notification.count > 1 ? (
-                          <span className="ml-1 text-muted-foreground">
+                          <span className="ms-1 text-muted-foreground">
                             {t('layout.notifications.occurrenceCount', { count: notification.count })}
                           </span>
                         ) : null}

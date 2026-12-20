@@ -11,6 +11,7 @@ import { maybePlayNotificationSound } from "@/lib/notificationSound"
 import { getAllSyncSessionMap } from "./sync-refs"
 import { resolveNotificationProjectLabel, usableSessionNotificationTitle } from "./notification-session-context"
 import { useProjectsStore } from "@/stores/useProjectsStore"
+import { useUIStore } from "@/stores/useUIStore"
 import { recordSessionError, responseBodyOf, summarizeOpenCodeError } from "./session-error-log"
 import { extensionToastAction } from "@/lib/guests/extension-toast-action"
 import { openSessionFromToast } from "./session-navigation"
@@ -130,8 +131,13 @@ export const notifyWaitingPage = (event: Extract<SyncEvent, { type: "openchamber
   toast.info(page.title, {
     id: `page-${sessionID}:${page.id}`,
     description: FORM_TOAST_DESCRIPTION,
+    source: "question",
+    session: sessionID,
+    directory,
+    actionRecord: { type: "open-session", sessionId: sessionID, directory },
+    dedupeKey: `page:${sessionID}:${page.id}`,
     action: {
-      label: "Open session",
+      label: formatMessage(useI18nStore.getState().dictionary, "layout.notifications.openSession"),
       onClick: () => {
         revealWaitingPage(sessionID)
         openSessionFromToast(sessionID, directory)
@@ -139,6 +145,7 @@ export const notifyWaitingPage = (event: Extract<SyncEvent, { type: "openchamber
       },
     },
   })
+  maybePlayNotificationSound("question", { viewingSession: false })
 }
 
 export const notifyBlockingRequestWithoutStore = (payload: SyncEvent, directory: string): void => {
@@ -193,6 +200,9 @@ export const recordTurnOutcomeNotification = (
       time: Date.now(),
       error: { ...errorSummary, responseBody },
     })
+  }
+  if (payload.type === "session.error" && isSubtask && !useUIStore.getState().notifyOnSubagentErrors) {
+    return
   }
   maybePlayNotificationSound(
     payload.type === "session.error"

@@ -144,7 +144,11 @@ export const MobileHeader: React.FC<{
             variant="dialog"
             triggerClassName={MOBILE_HEADER_BUTTON_CLASS}
             iconClassName="size-5"
-            onOpenSettings={onOpenSettings}
+            onOpenSettings={onOpenSettings ?? (() => {
+              const ui = useUIStore.getState();
+              ui.setSettingsPage('notifications');
+              ui.setSettingsDialogOpen(true);
+            })}
           />
 
           <button

@@ -30,12 +30,12 @@ export const DEFAULT_NOTIFICATION_INBOX_FILTER = {
   success: false,
 } satisfies NotificationInboxFilter;
 
-const isPlainObject = (value: unknown): value is object => (
+const isPlainObject = (value: unknown): value is Record<string, unknown> => (
   value != null && !Array.isArray(value) && Object(value) === value
 );
 
-const readBoolean = (source: object, key: NotificationInboxKind): boolean | undefined => {
-  const value = Reflect.get(source, key);
+const readBoolean = (source: Record<string, unknown>, key: NotificationInboxKind): boolean | undefined => {
+  const value = source[key];
   if (value === true) return true;
   if (value === false) return false;
   return undefined;

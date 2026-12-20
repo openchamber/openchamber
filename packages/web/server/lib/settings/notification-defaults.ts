@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isRecord } from '../shared/object-guards.js';
+import { isBoolean, isRecord } from '../shared/object-guards.js';
 
 export const DEFAULT_NOTIFICATION_SWITCHES = {
   notifyOnSubtasks: true,
@@ -42,13 +42,20 @@ export const DEFAULT_NOTIFICATION_INBOX_FILTER: NotificationInboxFilter = {
   success: false,
 };
 
-export const normalizeNotificationInboxFilter = (value: unknown): NotificationInboxFilter | null => {
-  if (!isRecord(value)) return null;
+export const isNotificationInboxFilterRecord = (value: unknown): value is Partial<NotificationInboxFilter> => (
+  isRecord(value)
+  && NOTIFICATION_INBOX_FILTER_KEYS.every((key) => value[key] === undefined || isBoolean(value[key]))
+);
+
+export const normalizeNotificationInboxFilter = (
+  value: Partial<NotificationInboxFilter> | null | undefined,
+): NotificationInboxFilter | null => {
+  if (!value) return null;
   let found = false;
   const next: NotificationInboxFilter = { ...DEFAULT_NOTIFICATION_INBOX_FILTER };
   for (const key of NOTIFICATION_INBOX_FILTER_KEYS) {
     const parsed = value[key];
-    if (typeof parsed !== 'boolean') continue;
+    if (!isBoolean(parsed)) continue;
     next[key] = parsed;
     found = true;
   }

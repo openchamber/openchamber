@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
 import { createSettingsFileState, SettingsWriteConflict, type SettingsFileChange } from './settings-file-state.js';
 import { changeOfSave, createProfileSync } from './settings-profile-sync.js';
-import { DEFAULT_NOTIFICATION_INBOX_FILTER, DEFAULT_NOTIFICATION_SWITCHES, EMPTY_NOTIFICATION_TEMPLATES, normalizeNotificationInboxFilter } from './notification-defaults.js';
+import { DEFAULT_NOTIFICATION_INBOX_FILTER, DEFAULT_NOTIFICATION_SWITCHES, EMPTY_NOTIFICATION_TEMPLATES, isNotificationInboxFilterRecord, normalizeNotificationInboxFilter } from './notification-defaults.js';
 import { createSessionProjectRegistrar } from './settings-session-project.js';
 import { createExclusiveSettingsSave } from './settings-exclusive-save.js';
 import { backupHiddenLegacyProfile } from './settings-legacy-profile-backup.js';
@@ -849,15 +849,17 @@ export { readPersistedLocale } from './locale.js'; export const createSettingsRu
       changed = true;
     }
 
-    if (typeof settings.notificationSoundEnabled !== 'boolean') {
+    if (!isBoolean(settings.notificationSoundEnabled)) {
       next.notificationSoundEnabled = true;
       changed = true;
     }
-    if (typeof settings.notificationInboxEnabled !== 'boolean') {
+    if (!isBoolean(settings.notificationInboxEnabled)) {
       next.notificationInboxEnabled = true;
       changed = true;
     }
-    const inboxFilter = normalizeNotificationInboxFilter(settings.notificationInboxFilter)
+    const inboxFilter = (isNotificationInboxFilterRecord(settings.notificationInboxFilter)
+      ? normalizeNotificationInboxFilter(settings.notificationInboxFilter)
+      : null)
       ?? { ...DEFAULT_NOTIFICATION_INBOX_FILTER };
     if (!isDeepStrictEqual(inboxFilter, settings.notificationInboxFilter)) {
       next.notificationInboxFilter = inboxFilter;

@@ -131,6 +131,7 @@ async function resyncListedRequests(
             dedupeKey: `form:${toastKey}`,
             action: formToastAction(sessionId, directory, form.id),
           })
+          maybePlayNotificationSound("question", { viewingSession: false })
         }
       }
 

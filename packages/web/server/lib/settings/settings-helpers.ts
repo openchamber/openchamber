@@ -27,7 +27,7 @@ import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings, type Sessi
 import { mergePersistedProjects, withProjectMembership, type SettingsMergeOptions } from './settings-projects.js';
 import { removeMigratedAttachmentSettings, sanitizeAttachmentSaveMode, type AttachmentSettings } from './attachment-save-mode.js';
 import { sanitizeTypographySettings } from './settings-typography.js';
-import { normalizeNotificationInboxFilter, type NotificationInboxFilter } from './notification-defaults.js';
+import { isNotificationInboxFilterRecord, normalizeNotificationInboxFilter, type NotificationInboxFilter } from './notification-defaults.js';
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
@@ -773,7 +773,9 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (hasSettingsFields(candidate.notificationTemplates)) {
       result.notificationTemplates = candidate.notificationTemplates;
     }
-    const inboxFilter = normalizeNotificationInboxFilter(candidate.notificationInboxFilter);
+    const inboxFilter = isNotificationInboxFilterRecord(candidate.notificationInboxFilter)
+      ? normalizeNotificationInboxFilter(candidate.notificationInboxFilter)
+      : null;
     if (inboxFilter) {
       result.notificationInboxFilter = inboxFilter;
     }
