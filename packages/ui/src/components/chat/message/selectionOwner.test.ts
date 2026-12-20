@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
-import { answerRootOfSelection, ownedSelectionRange, ownsSelection, rangeWithinOwner } from './selectionOwner';
+import { answerRootOfSelection, ownedSelectionRange, ownsSelection, rangeWithinContainer, rangeWithinOwner } from './selectionOwner';
 
 describe('ownsSelection', () => {
     let restore: () => void;
@@ -97,5 +97,43 @@ describe('ownsSelection', () => {
         const within = rangeWithinOwner(answer, range);
         expect(within.toString().trim()).toBe('All done');
         expect(answer.contains(within.endContainer)).toBe(true);
+    });
+
+    const preview = () => {
+        const wrapper = document.createElement('div');
+        wrapper.innerHTML = '<p id="before">Before</p><div id="preview"><p>Middle paragraph</p><p>Last paragraph</p></div><div id="scrollbar"></div><p id="after">After</p>';
+        document.body.append(wrapper);
+        const container = wrapper.querySelector('#preview');
+        const last = container?.lastElementChild?.firstChild;
+        const scrollbar = wrapper.querySelector('#scrollbar');
+        if (!(container instanceof HTMLElement) || !last || !scrollbar) throw new Error('fixture element missing');
+        return { wrapper, container, last, scrollbar };
+    };
+
+    test('a triple click on the last paragraph of a preview clips to the preview instead of being rejected', () => {
+        const { wrapper, container, last, scrollbar } = preview();
+        const range = document.createRange();
+        range.setStart(last, 0);
+        range.setEnd(scrollbar, 0);
+        const within = rangeWithinContainer(container, range);
+        expect(within?.toString().trim()).toBe('Last paragraph');
+        expect(within && container.contains(within.endContainer)).toBe(true);
+        wrapper.remove();
+    });
+
+    test('a preview selection that starts outside or takes following text is rejected', () => {
+        const { wrapper, container, last } = preview();
+        const before = wrapper.querySelector('#before')?.firstChild;
+        const after = wrapper.querySelector('#after')?.firstChild;
+        if (!before || !after) throw new Error('fixture element missing');
+        const startedOutside = document.createRange();
+        startedOutside.setStart(before, 0);
+        startedOutside.setEnd(last, 4);
+        expect(rangeWithinContainer(container, startedOutside)).toBeNull();
+        const tookFollowing = document.createRange();
+        tookFollowing.setStart(last, 0);
+        tookFollowing.setEnd(after, 5);
+        expect(rangeWithinContainer(container, tookFollowing)).toBeNull();
+        wrapper.remove();
     });
 });
