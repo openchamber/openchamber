@@ -28,8 +28,8 @@ public class LinuxChrootCommandBuilderTest {
         );
 
         assertTrue(command.contains(LinuxChrootCommandBuilder.ANDROID_SHARED_STORAGE));
-        assertTrue(command.contains("mount --bind \"$ANDROID_STORAGE\" \"$ROOTFS/storage/emulated/0\""));
-        assertTrue(command.contains("mount --bind \"$ANDROID_STORAGE\" \"$ROOTFS/sdcard\""));
+        assertTrue(command.contains("mount -o bind \"$ANDROID_STORAGE\" \"$ROOTFS/storage/emulated/0\""));
+        assertTrue(command.contains("mount -o bind \"$ANDROID_STORAGE\" \"$ROOTFS/sdcard\""));
         assertTrue(command.contains("OPENCHAMBER_SHARED_STORAGE_UNAVAILABLE"));
         assertTrue(command.contains("OPENCHAMBER_MOUNT_STORAGE_FAILED"));
     }
@@ -41,8 +41,8 @@ public class LinuxChrootCommandBuilderTest {
             "/data/local/tmp/openchamber/workspace", "pwd"
         );
 
-        assertTrue(command.contains("mount --bind \"$WORKSPACE\" \"$ROOTFS/workspace\""));
-        assertFalse(command.contains("mount --bind \"$WORKSPACE\" \"$ROOTFS/storage/emulated/0\""));
+        assertTrue(command.contains("mount -o bind \"$WORKSPACE\" \"$ROOTFS/workspace\""));
+        assertFalse(command.contains("mount -o bind \"$WORKSPACE\" \"$ROOTFS/storage/emulated/0\""));
     }
 
     @Test
