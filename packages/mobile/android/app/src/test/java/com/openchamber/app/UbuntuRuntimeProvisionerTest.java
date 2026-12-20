@@ -38,6 +38,8 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("build-essential"));
         assertTrue(script.contains("tar -xJf"));
         assertTrue(script.contains("unzip -oq"));
+        assertTrue(script.contains("bun-linux-aarch64/bun"));
+        assertTrue(script.contains("OPENCHAMBER_BUN_BINARY_MISSING"));
         assertTrue(script.contains("setpriv --reuid 10234 --regid 10234 --clear-groups --no-new-privs"));
         assertTrue(script.contains("npm install --omit=dev"));
         assertTrue(script.contains("mobile-server.mjs"));
