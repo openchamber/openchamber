@@ -46,6 +46,9 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("mobile-server.mjs"));
         assertTrue(script.contains("startWebUiServer"));
         assertTrue(script.contains("OPENCHAMBER_LOCAL_SERVER_READY"));
+        assertTrue(script.contains("node-pty"));
+        assertTrue(script.contains("OPENCHAMBER_PTY_OK"));
+        assertTrue(script.contains("OPENCHAMBER_PTY_VERIFY_FAILED"));
         assertTrue(script.contains("@openchamber/web@2.11.0"));
         assertTrue(script.contains(UbuntuRuntimeProvisioner.READY_MARKER));
         assertTrue(script.contains("mount -o bind"));
