@@ -137,6 +137,107 @@ test("hover waits until the page stops replacing the target in place", async (t)
   }
 })
 
+test("click re-reads the target point before pressing when the page moves it", async (t) => {
+  try { resolveChrome() } catch { t.skip("Chrome is not installed"); return }
+  const browser = await startBrowser({})
+  try {
+    const page = await browser.newPage()
+    try {
+      // Like a filtered menu popup re-placing itself: the first hover moves
+      // the button, so the point sampled while it sat still is stale.
+      await page.evaluate(`(() => {
+        const button = document.createElement("button")
+        button.id = "pick"
+        button.textContent = "Pick"
+        button.style.cssText = "position:absolute;left:100px;top:100px;width:200px;height:40px"
+        button.addEventListener("pointermove", () => { button.style.top = "400px" }, { once: true })
+        button.addEventListener("click", () => { document.body.dataset.picked = "yes" })
+        document.body.replaceChildren(button)
+      })()`)
+      await page.click({ selector: "#pick" }, 5000)
+      assert.equal(await page.evaluate("document.body.dataset.picked"), "yes")
+    } finally {
+      await page.dispose()
+    }
+  } finally {
+    await browser.stop()
+  }
+})
+
+test("click never presses a cover that arrives after the hover, and waits for it to lift", async (t) => {
+  try { resolveChrome() } catch { t.skip("Chrome is not installed"); return }
+  const browser = await startBrowser({})
+  try {
+    const page = await browser.newPage()
+    try {
+      const coverOnHover = (liftAfterMs) => page.evaluate(`(() => {
+        const button = document.createElement("button")
+        button.id = "pick"
+        button.textContent = "Pick"
+        button.style.cssText = "position:absolute;left:100px;top:100px;width:200px;height:40px"
+        const backdrop = document.createElement("div")
+        backdrop.id = "backdrop"
+        backdrop.style.cssText = "position:fixed;inset:0"
+        button.addEventListener("pointermove", () => {
+          document.body.append(backdrop)
+          if (${liftAfterMs}) setTimeout(() => backdrop.remove(), ${liftAfterMs})
+        }, { once: true })
+        globalThis.__pressed = []
+        document.onpointerdown = (event) => { globalThis.__pressed.push(event.target.id) }
+        document.body.replaceChildren(button)
+      })()`)
+      await coverOnHover(0)
+      const missed = await page.click({ selector: "#pick" }, 800)
+      assert.equal(missed.hits, false)
+      assert.equal(await page.evaluate("document.getElementById('backdrop') !== null"), true)
+      assert.deepEqual(await page.evaluate("globalThis.__pressed"), [])
+      await page.moveMouseAway()
+      await coverOnHover(300)
+      assert.equal((await page.click({ selector: "#pick" }, 5000)).hits, true)
+      assert.deepEqual(await page.evaluate("globalThis.__pressed"), ["pick"])
+    } finally {
+      await page.dispose()
+    }
+  } finally {
+    await browser.stop()
+  }
+})
+
+test("taps and long presses follow a target that moved, without moving a mouse first", async (t) => {
+  try { resolveChrome() } catch { t.skip("Chrome is not installed"); return }
+  const browser = await startBrowser({})
+  try {
+    const page = await browser.newPage()
+    try {
+      await page.usePhone()
+      await page.evaluate(`for (const type of ["mousemove", "touchstart"]) {
+        document.addEventListener(type, (event) => { globalThis.__events.push(type + " " + event.target.id) })
+      }`)
+      // No page event separates the last stability sample from the tap, so the
+      // target is moved as soon as the sampling ends.
+      const sample = page.point.bind(page)
+      page.point = async (...args) => {
+        const point = await sample(...args)
+        await page.evaluate("document.getElementById('pick').style.top = '400px'")
+        return point
+      }
+      for (const button of ["left", "long"]) {
+        await page.evaluate(`(() => {
+          document.body.innerHTML = '<button id="pick" style="position:absolute;left:100px;top:100px;width:200px;height:40px">Pick</button>'
+          globalThis.__events = []
+        })()`)
+        assert.equal((await page.click({ selector: "#pick" }, 5000, { button })).hits, true)
+        // Chrome may send its own compatibility mousemove after the touch.
+        assert.equal((await page.evaluate("globalThis.__events"))[0], "touchstart pick", button)
+      }
+    } finally {
+      await page.dispose()
+    }
+  } finally {
+    await browser.stop()
+  }
+})
+
 test("desktop hover controls work without host input devices, and phone emulation stays touch-only", async (t) => {
   try { resolveChrome() } catch { t.skip("Chrome is not installed"); return }
   const browser = await startBrowser({})
