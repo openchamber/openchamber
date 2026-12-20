@@ -1,0 +1,336 @@
+package com.openchamber.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.Process;
+
+import androidx.core.app.NotificationCompat;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Owns the foreground lifetime of the local OpenChamber server process. */
+public final class LocalLinuxRuntimeService extends Service {
+    public static final String ACTION_START = "com.openchamber.app.action.START_LOCAL_LINUX";
+    public static final String ACTION_STOP = "com.openchamber.app.action.STOP_LOCAL_LINUX";
+    public static final int PORT = LocalServerCommandBuilder.PORT;
+
+    private static final String PREFS = "openchamber_local_linux_service";
+    private static final String KEY_STATE = "state";
+    private static final String KEY_ERROR = "error";
+    private static final String CHANNEL_ID = "local_linux_runtime";
+    private static final int NOTIFICATION_ID = 43821;
+    private static final long STARTUP_TIMEOUT_MS = 60_000L;
+
+    private static volatile Process activeProcess;
+    private static final AtomicBoolean STARTING = new AtomicBoolean(false);
+
+    private Thread processOutputReader;
+    private volatile boolean stopping;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        createNotificationChannel();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? ACTION_START : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
+            stopServer();
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+
+        startInForeground();
+        if (!STARTING.compareAndSet(false, true)) {
+            return START_NOT_STICKY;
+        }
+        stopping = false;
+        setState(this, "starting", null);
+        Thread launcher = new Thread(this::launchAndMonitor, "openchamber-local-server");
+        launcher.setDaemon(true);
+        launcher.start();
+        return START_NOT_STICKY;
+    }
+
+    private void startInForeground() {
+        Notification notification = buildNotification("Starting local Ubuntu runtime…", true);
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            );
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+    }
+
+    private void launchAndMonitor() {
+        try {
+            Context app = getApplicationContext();
+            SharedPreferences preferences = app.getSharedPreferences(
+                "openchamber_local_linux_runtime",
+                Context.MODE_PRIVATE
+            );
+            String busyboxPath = preferences.getString("verified_busybox_path", null);
+            String rootfsPath = preferences.getString(
+                "ubuntu_rootfs_path",
+                UbuntuRootfsInstaller.rootfsDirectory(app).getAbsolutePath()
+            );
+            if (busyboxPath == null || busyboxPath.isEmpty()) {
+                fail("root_capability_not_verified");
+                return;
+            }
+            java.io.File rootfs = new java.io.File(rootfsPath);
+            if (!UbuntuRuntimeProvisioner.isReady(rootfs)) {
+                fail("ubuntu_runtime_not_ready");
+                return;
+            }
+            if (!UbuntuRuntimeProvisioner.hasPhoneStorageAccess(app)) {
+                fail("phone_storage_permission_required");
+                return;
+            }
+            java.io.File workspace = UbuntuRootfsInstaller.workspaceDirectory(app);
+            if (!workspace.isDirectory() && !workspace.mkdirs()) {
+                fail("workspace_unavailable");
+                return;
+            }
+            String suPath = RootRuntimeProbe.findSuExecutable();
+            if (suPath == null) {
+                fail("su_unavailable");
+                return;
+            }
+            java.io.File passwordFile = LocalServerCredentialStore.passwordFile(app);
+            String password = LocalServerCredentialStore.getOrCreate(app);
+            if (password.isEmpty() || !passwordFile.isFile()) {
+                fail("local_password_unavailable");
+                return;
+            }
+
+            String command = LocalServerCommandBuilder.build(
+                busyboxPath,
+                rootfsPath,
+                workspace.getAbsolutePath(),
+                passwordFile.getAbsolutePath(),
+                Process.myUid(),
+                Process.myGid(),
+                PORT
+            );
+            Process process = new ProcessBuilder(suPath, "-c", command)
+                .redirectErrorStream(true)
+                .start();
+            activeProcess = process;
+            processOutputReader = new Thread(
+                () -> drainOutput(process.getInputStream()),
+                "openchamber-local-server-output"
+            );
+            processOutputReader.setDaemon(true);
+            processOutputReader.start();
+
+            long deadline = System.currentTimeMillis() + STARTUP_TIMEOUT_MS;
+            boolean ready = false;
+            while (!stopping && System.currentTimeMillis() < deadline && isRunning(process)) {
+                if (isHealthReady()) {
+                    ready = true;
+                    break;
+                }
+                Thread.sleep(350L);
+            }
+            if (!ready) {
+                if (!stopping && isRunning(process)) process.destroy();
+                int exitCode = exitCodeOrRunning(process);
+                if (!stopping) fail(exitCode == Integer.MIN_VALUE ? "server_start_timeout" : "server_process_exited_" + exitCode);
+                return;
+            }
+
+            setState(this, "running", null);
+            updateNotification("OpenChamber local server is running on this device");
+            while (!stopping && isRunning(process)) {
+                Thread.sleep(750L);
+            }
+            int exitCode = exitCodeOrRunning(process);
+            activeProcess = null;
+            if (stopping) {
+                setState(this, "stopped", null);
+            } else {
+                fail("server_process_exited_" + exitCode);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            if (!stopping) fail("server_start_interrupted");
+        } catch (IOException failure) {
+            if (!stopping) fail("server_launch_failed");
+        } catch (RuntimeException failure) {
+            if (!stopping) fail("server_runtime_failed");
+        } finally {
+            if (stopping) setState(this, "stopped", null);
+            STARTING.set(false);
+            if (stopping || !"running".equals(readState(this))) {
+                stopForeground(true);
+                stopSelf();
+            }
+        }
+    }
+
+    private boolean isHealthReady() {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL("http://127.0.0.1:" + PORT + "/health").openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(500);
+            connection.setReadTimeout(500);
+            connection.setUseCaches(false);
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) return false;
+            try (InputStream input = connection.getInputStream()) {
+                byte[] bytes = new byte[512];
+                while (input.read(bytes) >= 0) { /* drain bounded health response */ }
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private void stopServer() {
+        stopping = true;
+        Process process = activeProcess;
+        if (process != null && isRunning(process)) {
+            process.destroy();
+        }
+        setState(this, "stopped", null);
+        stopForeground(true);
+    }
+
+    private void fail(String errorCode) {
+        setState(this, "failed", errorCode);
+        updateNotification("Local runtime stopped: " + errorCode);
+    }
+
+    private void updateNotification(String text) {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.notify(NOTIFICATION_ID, buildNotification(text, true));
+    }
+
+    private Notification buildNotification(String text, boolean ongoing) {
+        Intent stopIntent = new Intent(this, LocalLinuxRuntimeService.class);
+        stopIntent.setAction(ACTION_STOP);
+        PendingIntent stopPendingIntent = PendingIntent.getService(
+            this,
+            43822,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_notify)
+            .setContentTitle("OpenChamber local runtime")
+            .setContentText(text)
+            .setOngoing(ongoing)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .addAction(android.R.drawable.ic_media_pause, "Stop", stopPendingIntent)
+            .build();
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationChannel channel = new NotificationChannel(
+            CHANNEL_ID,
+            "Local Linux runtime",
+            NotificationManager.IMPORTANCE_LOW
+        );
+        channel.setDescription("Keeps the on-device OpenChamber server running while in use.");
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.createNotificationChannel(channel);
+    }
+
+    private static void drainOutput(InputStream input) {
+        byte[] buffer = new byte[1024];
+        try (InputStream stream = input) {
+            while (stream.read(buffer) >= 0) {
+                // Do not log server output: it may contain paths, commands, prompts or credentials.
+            }
+        } catch (IOException ignored) {
+            // Process termination closes the stream.
+        }
+    }
+
+    private static boolean isRunning(Process process) {
+        try {
+            process.exitValue();
+            return false;
+        } catch (IllegalThreadStateException stillRunning) {
+            return true;
+        }
+    }
+
+    private static int exitCodeOrRunning(Process process) {
+        try {
+            return process.exitValue();
+        } catch (IllegalThreadStateException stillRunning) {
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    static void setState(Context context, String state, String error) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_STATE, state)
+            .putString(KEY_ERROR, error)
+            .apply();
+    }
+
+    static String readState(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_STATE, "stopped");
+    }
+
+    static String readError(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_ERROR, null);
+    }
+
+    static void requestStart(Context context) {
+        Intent intent = new Intent(context, LocalLinuxRuntimeService.class).setAction(ACTION_START);
+        if (Build.VERSION.SDK_INT >= 26) {
+            context.startForegroundService(intent);
+        } else {
+            context.startService(intent);
+        }
+    }
+
+    static void requestStop(Context context) {
+        Intent intent = new Intent(context, LocalLinuxRuntimeService.class).setAction(ACTION_STOP);
+        context.startService(intent);
+    }
+
+    @Override
+    public void onDestroy() {
+        stopping = true;
+        Process process = activeProcess;
+        if (process != null && isRunning(process)) process.destroy();
+        activeProcess = null;
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}
