@@ -52,6 +52,23 @@ const rootfsInstallResultSchema = z.object({
   downloadedBytes: z.number(),
 });
 
+const LOCAL_SERVER_STATES = ['starting', 'running', 'stopped', 'failed'] as const;
+
+const localServerResultSchema = z.object({
+  status: z.enum(['running', 'root_capability_not_verified', 'runtime_not_ready', 'phone_storage_permission_required', 'local_password_unavailable', 'service_start_failed', 'failed', 'cancelled', 'start_timeout']),
+  url: z.string().nullable().optional(),
+  password: z.string().nullable().optional(),
+  port: z.number().optional(),
+  error: z.string().nullable().optional(),
+});
+
+const localServerStatusSchema = z.object({
+  status: z.enum(LOCAL_SERVER_STATES),
+  error: z.string().nullable().optional(),
+  url: z.string(),
+  port: z.number(),
+});
+
 const PHONE_STORAGE_STATUSES = [
   'granted',
   'all_files_access_required',
@@ -134,6 +151,9 @@ export type RootProbeResult = z.infer<typeof rootProbeResultSchema>;
 export type RootInspection = z.infer<typeof rootInspectionSchema>;
 export type RootfsInstallStatus = (typeof ROOTFS_INSTALL_STATUSES)[number];
 export type RootfsInstallResult = z.infer<typeof rootfsInstallResultSchema>;
+export type LocalServerStartResult = z.infer<typeof localServerResultSchema>;
+export type LocalServerState = (typeof LOCAL_SERVER_STATES)[number];
+export type LocalServerStatus = z.infer<typeof localServerStatusSchema>;
 export type PhoneStorageAccess = z.infer<typeof phoneStorageAccessSchema>;
 export type PhoneStorageRequestStatus = (typeof PHONE_STORAGE_REQUEST_STATUSES)[number];
 export type RuntimeProvisionStatus = (typeof RUNTIME_PROVISION_STATUSES)[number];
@@ -149,6 +169,9 @@ interface LocalLinuxRuntimePlugin {
   provisionUbuntuRuntime(): Promise<unknown>;
   inspectPhoneStorageAccess(): Promise<unknown>;
   requestPhoneStorageAccess(): Promise<unknown>;
+  startLocalServer(): Promise<unknown>;
+  getLocalServerStatus(): Promise<unknown>;
+  stopLocalServer(): Promise<unknown>;
 }
 
 const LocalLinuxRuntime = registerPlugin<LocalLinuxRuntimePlugin>('LocalLinuxRuntime');
@@ -189,6 +212,16 @@ export const parsePhoneStorageAccess = (value: unknown): PhoneStorageAccess | nu
 
 export const parsePhoneStorageRequest = (value: unknown): { status: PhoneStorageRequestStatus } | null => {
   const parsed = phoneStorageRequestSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
+export const parseLocalServerStartResult = (value: unknown): LocalServerStartResult | null => {
+  const parsed = localServerResultSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
+export const parseLocalServerStatus = (value: unknown): LocalServerStatus | null => {
+  const parsed = localServerStatusSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 };
 
@@ -319,5 +352,43 @@ export const requestLocalPhoneStorageAccess = async (): Promise<PhoneStorageRequ
     return parsePhoneStorageRequest(await LocalLinuxRuntime.requestPhoneStorageAccess())?.status ?? 'unavailable';
   } catch {
     return 'unavailable';
+  }
+};
+
+/** Starts the local loopback server in the Ubuntu Root Chroot and obtains its login password. */
+export const startLocalUbuntuServer = async (): Promise<LocalServerStartResult> => {
+  const fallback: LocalServerStartResult = {
+    status: 'service_start_failed',
+    url: null,
+    password: null,
+    port: 43821,
+    error: null,
+  };
+  if (!pluginAvailable()) return fallback;
+  try {
+    return parseLocalServerStartResult(await LocalLinuxRuntime.startLocalServer()) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+/** Reads the Android foreground service state without starting Root or changing lifecycle. */
+export const getLocalUbuntuServerStatus = async (): Promise<LocalServerStatus | null> => {
+  if (!pluginAvailable()) return null;
+  try {
+    return parseLocalServerStatus(await LocalLinuxRuntime.getLocalServerStatus());
+  } catch {
+    return null;
+  }
+};
+
+/** Stops the local foreground service and its Chroot process. */
+export const stopLocalUbuntuServer = async (): Promise<boolean> => {
+  if (!pluginAvailable()) return false;
+  try {
+    const value = await LocalLinuxRuntime.stopLocalServer() as { status?: unknown };
+    return value?.status === 'stopping';
+  } catch {
+    return false;
   }
 };
