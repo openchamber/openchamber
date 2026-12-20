@@ -60,7 +60,7 @@ export type RootfsInstallResult = z.infer<typeof rootfsInstallResultSchema>;
 interface LocalLinuxRuntimePlugin {
   inspectRoot(): Promise<unknown>;
   requestRootCapabilities(): Promise<unknown>;
-  installUbuntuRootfs(options: { busyboxPath: string }): Promise<unknown>;
+  installUbuntuRootfs(): Promise<unknown>;
 }
 
 const LocalLinuxRuntime = registerPlugin<LocalLinuxRuntimePlugin>('LocalLinuxRuntime');
@@ -139,19 +139,19 @@ export const requestLocalLinuxRootCapabilities = async (): Promise<RootProbeResu
  * Downloads and installs the pinned Ubuntu 24.04 ARM64 rootfs. Call only after the user
  * explicitly requested Root and the capability probe returned a usable BusyBox.
  */
-export const installLocalUbuntuRootfs = async (busyboxPath: string): Promise<RootfsInstallResult> => {
+export const installLocalUbuntuRootfs = async (): Promise<RootfsInstallResult> => {
   const fallback: RootfsInstallResult = {
     status: 'install_failed',
     version: '24.04.5',
     rootfsPath: null,
     downloadedBytes: 0,
   };
-  if (!pluginAvailable() || !busyboxPath.startsWith('/')) {
+  if (!pluginAvailable()) {
     return { ...fallback, status: 'su_unavailable' };
   }
   try {
     return parseRootfsInstallResult(
-      await LocalLinuxRuntime.installUbuntuRootfs({ busyboxPath }),
+      await LocalLinuxRuntime.installUbuntuRootfs(),
     ) ?? fallback;
   } catch {
     return fallback;
