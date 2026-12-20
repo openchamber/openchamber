@@ -71,13 +71,13 @@ final class LocalServerCommandBuilder {
 
     static String serverEntryScript() {
         return ShellStrings.joinLines(
-            "import { startWebUiServer } from '@openchamber/web/server/index.js';",
-            "",
             "const port = Number(process.env.OPENCHAMBER_PORT || '" + PORT + "');",
             "const password = process.env.OPENCHAMBER_UI_PASSWORD;",
+            "delete process.env.OPENCHAMBER_UI_PASSWORD;",
             "if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid local server port');",
             "if (!password) throw new Error('Missing local UI password');",
             "process.chdir('/workspace');",
+            "const { startWebUiServer } = await import('@openchamber/web/server/index.js');",
             "const handle = await startWebUiServer({",
             "  port,",
             "  host: '127.0.0.1',",
