@@ -37,6 +37,8 @@ final class UbuntuRootfsInstaller {
         UNSUPPORTED_ABI,
         INSUFFICIENT_STORAGE,
         SU_UNAVAILABLE,
+        ROOT_DENIED,
+        BUSYBOX_MISSING,
         DOWNLOAD_FAILED,
         CHECKSUM_FAILED,
         TIMEOUT,
@@ -95,6 +97,12 @@ final class UbuntuRootfsInstaller {
             );
             if (command.timedOut) {
                 return new Result(Status.TIMEOUT, null, downloadedBytes);
+            }
+            if (command.exitCode == 77) {
+                return new Result(Status.ROOT_DENIED, null, downloadedBytes);
+            }
+            if (command.exitCode == 78) {
+                return new Result(Status.BUSYBOX_MISSING, null, downloadedBytes);
             }
             if (command.exitCode != 0 || !isReady(rootfs)) {
                 return new Result(Status.INSTALL_FAILED, null, downloadedBytes);
