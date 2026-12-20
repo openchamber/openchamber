@@ -3,7 +3,7 @@ import { createLibrary, createParser, defineComponent, evaluateRoot, tokenize, t
 import type { GuestBlockContribution } from '@openchamber/sdk';
 import { isRecord } from '@/lib/utils';
 import { STRAY_QUOTE_ERROR, escapeStrayQuotes } from './strayQuote';
-import { DANGLING_CALL_ERROR, closeDanglingCalls } from './danglingCall';
+import { closeDanglingCalls } from './danglingCall';
 import { protectLiteralExtensionArgs } from './literalExtensionArgs';
 
 
@@ -290,9 +290,10 @@ export type UiBlockParse =
 export function parseUiBlock(source: string, complete: boolean, salvage = false, extensions: ExtensionBlocks = NO_EXTENSION_BLOCKS): UiBlockParse {
   const parsed = parseProgram(source, complete, salvage, extensions);
   const errors = parseProblems(parsed);
-  const closed = complete && errors.includes(INCOMPLETE_ERROR) ? closeDanglingCalls(source) : null;
-  if (closed !== null && !parseProblems(parseProgram(closed, complete, salvage, extensions)).length) {
-    return { kind: 'invalid', errors: [DANGLING_CALL_ERROR] };
+  const closed = complete && errors.includes(INCOMPLETE_ERROR) && withoutComments(source) !== null ? closeDanglingCalls(source.trimEnd()) : null;
+  if (closed !== null) {
+    const repaired = parseProgram(closed, complete, salvage, extensions);
+    if (repaired.kind === 'ready' && !repaired.dropped.length) return repaired;
   }
   const escaped = complete && errors.length ? escapeStrayQuotes(source) : null;
   if (escaped === null) return parsed;

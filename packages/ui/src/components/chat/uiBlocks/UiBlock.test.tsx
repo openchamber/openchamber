@@ -404,6 +404,14 @@ test('a block that cannot be drawn says why and folds its source', async () => {
   expect(source?.hidden).toBe(false);
 });
 
+test('a reply whose last call lacks its closing parenthesis draws in full, with no error', async () => {
+  await render('root = Stack([c])\nc = Card("Example", [Badge("Hello")]', { kind: 'reply', submit: null, answered: null });
+  expect(host.textContent).toContain('Example');
+  expect(host.textContent).toContain('Hello');
+  expect(host.textContent).not.toContain('could not be drawn');
+  expect(host.querySelector('pre')).toBeNull();
+});
+
 test('a quote hint is drawn in the interface language with a literal escape, and the agent gets it in English', async () => {
   const reported: string[][] = [];
   const { I18nContext } = await import('@/lib/i18n/react-context');
