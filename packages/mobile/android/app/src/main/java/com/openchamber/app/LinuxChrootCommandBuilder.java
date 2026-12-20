@@ -57,7 +57,7 @@ public final class LinuxChrootCommandBuilder {
         );
 
         // Keep all bind mounts private to this execution tree; they are not propagated to Android.
-        return busybox + " unshare -m --propagation private " + busybox + " sh -c " + shellQuote(innerScript);
+        return busybox + " unshare -m --propagation private " + busybox + " ash -c " + shellQuote(innerScript);
     }
 
     static String shellQuote(String value) {
