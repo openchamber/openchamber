@@ -32,7 +32,7 @@ import {
   isLocalLinuxRuntimeAvailable,
   prepareAndStartLocalUbuntuServer,
   type LocalUbuntuSetupStage,
-} from './nativeLocalLinuxRuntime';
+} from '@/lib/nativeLocalLinuxRuntime';
 import { forgetPushTokenForConnection } from './mobilePushTokens';
 import { isQrScanSupported, parseConnectionPayload, scanConnectionQr } from './mobileQrScan';
 import { MobileQrConnectionLoading, MobileQrScannerOverlay } from './MobileQrScannerOverlay';
