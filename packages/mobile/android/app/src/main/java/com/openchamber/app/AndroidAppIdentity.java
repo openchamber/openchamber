@@ -61,7 +61,7 @@ final class AndroidAppIdentity {
         if (groups == null || groups.isEmpty()) return "--clear-groups";
         TreeSet<Integer> validated = new TreeSet<>();
         for (Integer group : groups) {
-            if (group == null || group < 0) {
+            if (group == null || group <= 0) {
                 throw new IllegalArgumentException("Supplementary group IDs must be non-negative integers");
             }
             validated.add(group);
