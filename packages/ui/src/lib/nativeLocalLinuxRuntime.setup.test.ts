@@ -121,7 +121,7 @@ describe('prepareAndStartLocalUbuntuServer', () => {
 
     const result = await prepareAndStartLocalUbuntuServer(deps);
     expect(result.status).toBe('phone_storage_permission_required');
-    expect(result.error).toBe('settings_opened');
+    expect(result.error).toBe('grant_phone_storage_and_tap_again');
     expect(calls).toEqual(['inspectRoot', 'requestRoot', 'inspectStorage', 'requestStorage']);
   });
 
