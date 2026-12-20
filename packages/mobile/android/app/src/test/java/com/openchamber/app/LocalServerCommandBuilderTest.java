@@ -14,6 +14,7 @@ public class LocalServerCommandBuilderTest {
             "/data/user/0/com.openchamber.app/files/local-linux/ubuntu-24.04.5/chroot/rootfs",
             "/data/user/0/com.openchamber.app/files/openchamber-workspace",
             "/data/user/0/com.openchamber.app/no_backup/local-linux/ui-password",
+            "/data/user/0/com.openchamber.app/no_backup/local-linux/server.pgid",
             10234,
             10234,
             Arrays.asList(1015, 1028),
@@ -25,6 +26,9 @@ public class LocalServerCommandBuilderTest {
         assertTrue(command.contains("setpriv --reuid 10234 --regid 10234 --groups 1015,1028 --no-new-privs"));
         assertTrue(command.contains("OPENCHAMBER_HOST=127.0.0.1"));
         assertTrue(command.contains("OPENCHAMBER_RELAY_HOST=off"));
+        assertTrue(command.contains("setsid"));
+        assertTrue(command.contains("server.pgid"));
+        assertTrue(command.contains("printf '%s\\n' \"$\" > \"$PID_FILE\""));
         assertTrue(command.contains("OPENCHAMBER_PORT=43821"));
         assertTrue(command.contains("/opt/node/bin/node /opt/openchamber/mobile-server.mjs"));
         assertTrue(command.contains("/storage/emulated/0"));
@@ -37,7 +41,7 @@ public class LocalServerCommandBuilderTest {
     public void keepsPasswordContentsOutOfTheRootCommandLine() {
         String command = LocalServerCommandBuilder.build(
             "/data/adb/busybox", "/rootfs", "/workspace",
-            "/data/user/0/app/no_backup/ui-password", 10234, 10234, Arrays.asList(1015, 1028), 43821
+            "/data/user/0/app/no_backup/ui-password", "/data/user/0/app/no_backup/server.pgid", 10234, 10234, Arrays.asList(1015, 1028), 43821
         );
 
         assertTrue(command.contains("PASSWORD_FILE="));
@@ -57,7 +61,7 @@ public class LocalServerCommandBuilderTest {
     public void rejectsBrowserUnsafeOrOutOfRangePorts() {
         LocalServerCommandBuilder.build(
             "/data/adb/busybox", "/rootfs", "/workspace",
-            "/data/user/0/app/no_backup/ui-password", 10234, 10234, Arrays.asList(1015, 1028), 22
+            "/data/user/0/app/no_backup/ui-password", "/data/user/0/app/no_backup/server.pgid", 10234, 10234, Arrays.asList(1015, 1028), 22
         );
     }
 
