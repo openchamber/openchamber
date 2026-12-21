@@ -13,6 +13,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -149,10 +150,16 @@ final class UbuntuRuntimeProvisioner {
             return new Result(Status.INSUFFICIENT_STORAGE, null, 0L);
         }
 
-        File nodeArchive = new File(context.getCacheDir(), NODE_ARCHIVE);
-        File bunArchive = new File(context.getCacheDir(), BUN_ARCHIVE);
+        File artifactDirectory;
+        try {
+            artifactDirectory = RuntimeArtifactDownloader.cacheDirectory(context);
+        } catch (IOException error) {
+            return new Result(Status.DOWNLOAD_FAILED, null, 0L, -1, false,
+                error.getClass().getSimpleName() + ": " + error.getMessage());
+        }
+        File nodeArchive = new File(artifactDirectory, NODE_ARCHIVE);
+        File bunArchive = new File(artifactDirectory, BUN_ARCHIVE);
         long downloadedBytes = 0L;
-        boolean provisioned = false;
         try {
             RuntimeArtifactDownloader.Result node = RuntimeArtifactDownloader.download(
                 NODE_URL, NODE_SHA256, nodeArchive, MAX_NODE_BYTES,
@@ -208,14 +215,13 @@ final class UbuntuRuntimeProvisioner {
             if (command.exitCode != 0 || !isReady(rootfs)) {
                 return new Result(Status.INSTALL_FAILED, null, downloadedBytes, command.exitCode, false, command.output);
             }
-            provisioned = true;
             nodeArchive.delete();
             new File(nodeArchive.getParentFile(), nodeArchive.getName() + ".part").delete();
             bunArchive.delete();
             new File(bunArchive.getParentFile(), bunArchive.getName() + ".part").delete();
             reportProgress(progress, "runtime_ready", "OpenChamber runtime", 1L, 1L, 0L);
             return new Result(Status.READY, "/opt/openchamber", downloadedBytes);
-        } catch (IOException | RuntimeException error) {
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException error) {
             return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes, -1, false,
                 error.getClass().getSimpleName() + ": " + error.getMessage());
         }

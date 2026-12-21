@@ -1,6 +1,8 @@
 package com.openchamber.app;
 
 import java.io.File;
+import android.content.Context;
+
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -49,6 +51,14 @@ final class RuntimeArtifactDownloader {
     }
 
     private RuntimeArtifactDownloader() {}
+
+    static File cacheDirectory(Context context) throws IOException {
+        File directory = new File(context.getFilesDir(), "runtime-artifacts");
+        if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
+            throw new IOException("Cannot create app-private runtime artifact cache");
+        }
+        return directory;
+    }
 
     static Result download(
         String url,

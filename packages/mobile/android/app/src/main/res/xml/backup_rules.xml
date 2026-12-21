@@ -2,6 +2,7 @@
 <full-backup-content>
     <exclude domain="file" path="local-linux/" />
     <exclude domain="file" path="runtime-diagnostics/" />
+    <exclude domain="file" path="runtime-artifacts/" />
     <exclude domain="file" path="openchamber-workspace/" />
     <exclude domain="sharedpref" path="openchamber_local_linux_runtime.xml" />
     <exclude domain="sharedpref" path="openchamber_local_linux_service.xml" />

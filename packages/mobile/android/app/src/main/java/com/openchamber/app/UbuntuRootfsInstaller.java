@@ -8,6 +8,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.NoSuchAlgorithmException;
 
 
 /** Downloads and installs the pinned Ubuntu Base ARM64 rootfs for the Root Chroot backend. */
@@ -84,8 +85,14 @@ final class UbuntuRootfsInstaller {
             return new Result(Status.INSUFFICIENT_STORAGE, null, 0L);
         }
 
-        File archive = new File(context.getCacheDir(), ARCHIVE_NAME);
-        File partial = new File(context.getCacheDir(), ARCHIVE_NAME + ".part");
+        File artifactDirectory;
+        try {
+            artifactDirectory = RuntimeArtifactDownloader.cacheDirectory(context);
+        } catch (IOException error) {
+            return new Result(Status.DOWNLOAD_FAILED, null, 0L, error.getMessage());
+        }
+        File archive = new File(artifactDirectory, ARCHIVE_NAME);
+        File partial = new File(artifactDirectory, ARCHIVE_NAME + ".part");
         long downloadedBytes = 0L;
         try {
             RuntimeArtifactDownloader.Result download = RuntimeArtifactDownloader.download(
@@ -98,7 +105,7 @@ final class UbuntuRootfsInstaller {
                 return new Result(failureStatus, null, downloadedBytes, download.error);
             }
 
-            reportProgress(progress, "extracting_ubuntu", "Ubuntu 24.04.5", archive.length(), archive.length(), 0L);
+            reportProgress(progress, "extracting_ubuntu", "Ubuntu 24.04.5", 0L, -1L, 0L);
             CommandResult command = runAsRoot(
                 suPath,
                 buildInstallScript(busyboxPath, archive.getAbsolutePath(), rootfs.getAbsolutePath()),
@@ -121,7 +128,7 @@ final class UbuntuRootfsInstaller {
             archive.delete();
             reportProgress(progress, "ubuntu_ready", "Ubuntu 24.04.5", 1L, 1L, 0L);
             return new Result(Status.READY, rootfs.getAbsolutePath(), downloadedBytes);
-        } catch (IOException | RuntimeException error) {
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException error) {
             return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes,
                 error.getClass().getSimpleName() + ": " + error.getMessage());
         }
