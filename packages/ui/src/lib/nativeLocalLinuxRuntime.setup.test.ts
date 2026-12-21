@@ -226,6 +226,22 @@ describe('prepareAndStartLocalUbuntuServer', () => {
     );
   });
 
+
+  test('reports why the native diagnostic ZIP could not be created', async () => {
+    const { deps } = createDependencies();
+    deps.provisionRuntime = async () => ({
+      ...readyProvision,
+      status: 'apt_failed' as const,
+      diagnosticExportError: 'private_archive_failed: Permission denied',
+    });
+
+    const result = await prepareAndStartLocalUbuntuServer(deps);
+    expect(result.status).toBe('failed');
+    expect(result.error).toBe(
+      'runtime_provision:apt_failed; log export failed: private_archive_failed: Permission denied',
+    );
+  });
+
   test('exports a diagnostic bundle when Chroot verification fails', async () => {
     const { deps, calls } = createDependencies();
     deps.verifyChroot = async () => ({
