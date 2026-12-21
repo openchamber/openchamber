@@ -260,9 +260,10 @@ public final class LocalLinuxRuntimeService extends Service {
     private void stopServer() {
         synchronized (processStartLock) {
             stopping = true;
-            if (activeProcess == null) {
-                // No launch process owns this marker; discard stale state rather than signaling
-                // a process group whose numeric ID may have been reused by Android.
+            if (activeProcess == null
+                && !LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker(readState(this))) {
+                // The start path clears stale markers before launch. Preserve a marker from a
+                // previously running server even if its Java Process handle has already exited.
                 LocalServerCredentialStore.processGroupFile(getApplicationContext()).delete();
             }
         }
@@ -480,7 +481,8 @@ public final class LocalLinuxRuntimeService extends Service {
         synchronized (processStartLock) {
             wasStopping = stopping;
             stopping = true;
-            if (activeProcess == null) {
+            if (activeProcess == null
+                && !LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker(readState(this))) {
                 LocalServerCredentialStore.processGroupFile(getApplicationContext()).delete();
             }
         }
