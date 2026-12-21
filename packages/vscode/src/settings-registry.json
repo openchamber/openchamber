@@ -883,6 +883,14 @@
     "providerOrder": {
       "scope": "profile"
     },
+    "leadModelApprovalEnabled": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
     "sessionRecapEnabled": {
       "scope": "profile",
       "surfaces": [

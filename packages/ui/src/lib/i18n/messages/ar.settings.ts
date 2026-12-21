@@ -2654,6 +2654,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.userMessageRenderingAria': 'عرض رسائل المستخدم: {option}',
   'settings.openchamber.visual.field.mermaidRenderingAria': 'عرض Mermaid: {option}',
   'settings.openchamber.visual.field.diffLayoutAria': 'تخطيط الفروقات: {option}',
+  'settings.openchamber.visual.field.leadModelApproval': 'طلب التأكيد قبل اختيار النماذج في وضع القائد',
   'settings.openchamber.visual.field.sessionRecap': 'إنشاء خلاصة الجلسة',
   'settings.openchamber.visual.field.sessionRecapAria': 'إنشاء خلاصة بعد انتهاء الوكيل',
   'settings.openchamber.visual.field.sessionSuggestion': 'اقتراح رسالة المستخدم التالية',

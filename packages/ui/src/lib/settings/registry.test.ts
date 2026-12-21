@@ -561,9 +561,22 @@ describe('settings registry', () => {
     for (const key of DESKTOP_SHELL_KEYS) expect(snapshot.fields[key].owner).toBe('desktop-shell');
   });
 
-  test('scopes session recap and next-message suggestion metadata to server-backed surfaces', () => {
+  test('lead model approval resets on a fresh profile read but survives unrelated patches', () => {
+    const initial = useUIStore.getState().leadModelApprovalEnabled;
+    try {
+      applySettingsToStores({ leadModelApprovalEnabled: false }, 'read');
+      applySettingsToStores({});
+      expect(useUIStore.getState().leadModelApprovalEnabled).toBe(false);
+      applySettingsToStores({}, 'read');
+      expect(useUIStore.getState().leadModelApprovalEnabled).toBe(true);
+    } finally {
+      useUIStore.setState({ leadModelApprovalEnabled: initial });
+    }
+  });
+
+  test('scopes session assistance metadata to server-backed surfaces', () => {
     const snapshot = buildSettingsRegistrySnapshot();
-    for (const key of ['sessionRecapEnabled', 'sessionSuggestionEnabled', 'sessionReviewOfferEnabled'] as const) {
+    for (const key of ['leadModelApprovalEnabled', 'sessionRecapEnabled', 'sessionSuggestionEnabled', 'sessionReviewOfferEnabled'] as const) {
       expect(SETTINGS_REGISTRY[key].surfaces).toEqual(['web', 'desktop', 'mobile']);
       expect(snapshot.fields[key]?.surfaces).toEqual(['web', 'desktop', 'mobile']);
     }

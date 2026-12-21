@@ -2654,6 +2654,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.userMessageRenderingAria': 'הצגת הודעות משתמש: {option}',
   'settings.openchamber.visual.field.mermaidRenderingAria': 'הצגת Mermaid: {option}',
   'settings.openchamber.visual.field.diffLayoutAria': 'פריסת הבדלים: {option}',
+  'settings.openchamber.visual.field.leadModelApproval': 'בקשת אישור לפני בחירת מודלים במצב מוביל',
   'settings.openchamber.visual.field.sessionRecap': 'יצירת סיכום הפעלה',
   'settings.openchamber.visual.field.sessionRecapAria': 'יצירת סיכום לאחר שהסוכן מסיים',
   'settings.openchamber.visual.field.sessionSuggestion': 'יצירת הצעה להודעת המשתמש הבאה',

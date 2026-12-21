@@ -2630,6 +2630,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.userMessageRenderingAria': '用户消息渲染：{option}',
   'settings.openchamber.visual.field.mermaidRenderingAria': 'Mermaid 渲染：{option}',
   'settings.openchamber.visual.field.diffLayoutAria': '差异布局：{option}',
+  'settings.openchamber.visual.field.leadModelApproval': '在主导模式下选择模型前询问',
   'settings.openchamber.visual.field.sessionRecap': '生成会话回顾',
   'settings.openchamber.visual.field.sessionRecapAria': '智能体完成后生成回顾',
   'settings.openchamber.visual.field.sessionSuggestion': '生成下一条用户消息建议',

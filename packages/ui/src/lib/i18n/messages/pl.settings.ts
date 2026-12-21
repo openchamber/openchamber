@@ -1498,6 +1498,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise': 'Wyłączone: polityka firmowa Twojej organizacji wyłącza raporty z użytkowania.',
   'settings.openchamber.visual.field.showDotfiles': 'Pokaż pliki ukryte',
   'settings.openchamber.visual.field.showDotfilesAria': 'Pokaż pliki ukryte',
+  'settings.openchamber.visual.field.leadModelApproval': 'Pytaj przed wyborem modeli w trybie Lead',
   'settings.openchamber.visual.field.sessionRecap': 'Generuj podsumowanie sesji',
   'settings.openchamber.visual.field.sessionRecapAria': 'Generuj podsumowanie po zakończeniu pracy agenta',
   'settings.openchamber.visual.field.sessionSuggestion': 'Generuj sugestię następnej wiadomości użytkownika',

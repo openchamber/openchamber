@@ -2630,6 +2630,7 @@ export const settingsDict = {
   "settings.openchamber.visual.field.userMessageRenderingAria": "Відображення повідомлень користувача: {option}",
   "settings.openchamber.visual.field.mermaidRenderingAria": "Візуалізація Mermaid: {option}",
   "settings.openchamber.visual.field.diffLayoutAria": "Компонування diff: {option}",
+  "settings.openchamber.visual.field.leadModelApproval": "Погоджувати вибір моделей у режимі ліда",
   "settings.openchamber.visual.field.sessionRecap": "Генерувати підсумок сесії",
   "settings.openchamber.visual.field.sessionRecapAria": "Генерувати підсумок після завершення роботи агента",
   "settings.openchamber.visual.field.sessionSuggestion": "Генерувати пропозицію наступного повідомлення користувача",

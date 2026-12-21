@@ -355,6 +355,8 @@ describe('settings helpers', () => {
     expect(helpers.sanitizeSettingsUpdate({ draftStartersVisible: true })).toEqual({ draftStartersVisible: true });
     expect(helpers.sanitizeSettingsUpdate({ draftStartersVisible: false })).toEqual({ draftStartersVisible: false });
     expect(helpers.sanitizeSettingsUpdate({ draftStartersVisible: 'false' })).toEqual({});
+    expect(helpers.sanitizeSettingsUpdate({ leadModelApprovalEnabled: false })).toEqual({ leadModelApprovalEnabled: false });
+    expect(helpers.sanitizeSettingsUpdate({ leadModelApprovalEnabled: 'false' })).toEqual({});
   });
 
   it('keeps known selection quick reply icons, caps the list and drops malformed entries', () => {
@@ -1253,6 +1255,7 @@ describe('settings registry gate', () => {
     walkthroughModelOverride: 'anthropic/claude', walkthroughModelVariant: 'high', titleModelOverride: 'anthropic/haiku', titleModelVariant: 'low', zenModel: 'zen/model', fallbackModel: 'openai/gpt', fallbackVariant: 'high', accountSwitchProviders: ['anthropic'],
     favoriteModels: [{ providerID: 'anthropic', modelID: 'claude' }], hiddenModels: [{ providerID: 'openai', modelID: 'gpt' }], collapsedModelProviders: ['openai'],
     recentModels: [{ providerID: 'anthropic', modelID: 'claude' }], lastSelectedModel: 'anthropic/claude', recentAgents: ['build'], favoriteAgents: ['build'], recentEfforts: { 'anthropic/claude': ['high'] }, lastUsedEfforts: { 'anthropic/claude': 'high', 'openai/gpt-5': null }, providerOrder: ['anthropic'],
+    leadModelApprovalEnabled: false,
     sessionRecapEnabled: true, sessionSuggestionEnabled: true, sessionWorkEnabled: true, sessionWorkIncludesPinned: true, sessionDoneHintEnabled: true, sessionWorkAutoDoneDays: 7, sessionReviewOfferEnabled: true, sessionGoalEnabled: true, sessionGoalChecker: 'small-model', sessionGoalMaxAutoTurns: 50, sessionGoalAuditTimeout: 'custom', sessionGoalAuditTimeoutSeconds: 90, sessionGoalDefaultBudgetEnabled: true, sessionGoalDefaultBudget: 5,
     sessionCostAlertsEnabled: true, sessionCostWarnThreshold: 2.5, sessionCostCriticalThreshold: 10,
     summarizeLastMessage: true, summaryThreshold: 100, summaryLength: 50, maxLastMessageLength: 200, showDeletionDialog: true,

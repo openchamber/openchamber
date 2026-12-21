@@ -2630,6 +2630,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.userMessageRenderingAria': '사용자 메시지 렌더링: {option}',
   'settings.openchamber.visual.field.mermaidRenderingAria': 'Mermaid 렌더링: {option}',
   'settings.openchamber.visual.field.diffLayoutAria': 'Diff 레이아웃: {option}',
+  'settings.openchamber.visual.field.leadModelApproval': '리드 모드에서 모델을 선택하기 전에 확인 요청',
   'settings.openchamber.visual.field.sessionRecap': '세션 요약 생성',
   'settings.openchamber.visual.field.sessionRecapAria': '에이전트가 완료되면 요약을 생성합니다',
   'settings.openchamber.visual.field.sessionSuggestion': '다음 사용자 메시지 제안 생성',

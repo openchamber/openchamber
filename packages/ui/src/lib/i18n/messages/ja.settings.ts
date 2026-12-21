@@ -2663,6 +2663,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.userMessageRenderingAria': 'ユーザーメッセージ表示: {option}',
   'settings.openchamber.visual.field.mermaidRenderingAria': 'Mermaid 表示: {option}',
   'settings.openchamber.visual.field.diffLayoutAria': 'Diff レイアウト: {option}',
+  'settings.openchamber.visual.field.leadModelApproval': 'リードモードでモデルを選ぶ前に確認する',
   'settings.openchamber.visual.field.sessionRecap': 'セッションの要約を生成',
   'settings.openchamber.visual.field.sessionRecapAria': 'エージェントの完了後に要約を生成します',
   'settings.openchamber.visual.field.sessionSuggestion': '次のユーザーメッセージの提案を生成',

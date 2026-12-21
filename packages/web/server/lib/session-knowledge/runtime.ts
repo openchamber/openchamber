@@ -17,7 +17,7 @@ import { z } from 'zod';
 import type { PinCopy } from './contracts.js';
 
 import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
-import { LEAD_GUIDANCE, leadBriefEntry } from '../session-lead/guidance.js';
+import { leadBriefEntry, leadGuidance } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
 import { createKeyedSerializer } from '../fs/text-write.js';
 import { isActionDenied } from '../opencode/permission-rules.js';
@@ -245,7 +245,7 @@ export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, n
     entries[KNOWLEDGE_ENTRY_KEYS.lead] = '';
     entries[KNOWLEDGE_ENTRY_KEYS.leadBrief] = '';
   } else if (lead) {
-    entries[KNOWLEDGE_ENTRY_KEYS.lead] = LEAD_GUIDANCE;
+    entries[KNOWLEDGE_ENTRY_KEYS.lead] = leadGuidance(lead.modelApproval);
     if (lead.brief !== undefined) entries[KNOWLEDGE_ENTRY_KEYS.leadBrief] = leadBriefEntry(lead.brief);
   }
   return entries;
@@ -271,6 +271,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     isMachineWorkAvailable = async () => false,
     readExtensionInstructions = async () => '',
     readLeadBrief = null,
+    isLeadModelApprovalEnabled,
     readSessionMetadata = null,
     persistSessionMetadata = null,
     instructionEntries = null,
@@ -472,8 +473,11 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
   const readLeadContext = async (sessionId: string, session: { metadata: SessionMetadata | undefined } | null): Promise<KnowledgeInput['lead'] | undefined> => {
     if (!session) return undefined;
     if (!readLead(session.metadata)) return null;
-    if (!readLeadBrief) return { brief: undefined };
-    return { brief: await readLeadBrief(sessionId).catch(() => undefined) };
+    const [brief, modelApproval] = await Promise.all([
+      readLeadBrief?.(sessionId).catch(() => undefined),
+      isLeadModelApprovalEnabled?.() ?? true,
+    ]);
+    return { brief, modelApproval };
   };
 
   const syncLeadBrief = async (sessionId: string, directory: string, brief: string) => {

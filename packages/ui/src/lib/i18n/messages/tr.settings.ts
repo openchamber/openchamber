@@ -2519,6 +2519,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.userMessageRenderingAria': 'Kullanıcı mesajı görüntüleme: {option}',
   'settings.openchamber.visual.field.mermaidRenderingAria': 'Mermaid görüntüleme: {option}',
   'settings.openchamber.visual.field.diffLayoutAria': 'Diff yerleşimi: {option}',
+  'settings.openchamber.visual.field.leadModelApproval': 'Lider modunda model seçmeden önce sor',
   'settings.openchamber.visual.field.sessionRecap': 'Session Özeti Oluştur',
   'settings.openchamber.visual.field.sessionRecapAria': 'Agent işini bitirdikten sonra özet oluşturur',
   'settings.openchamber.visual.field.sessionSuggestion': 'Sonraki Kullanıcı Mesajı Önerisi Oluştur',

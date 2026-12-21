@@ -2497,6 +2497,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.userMessageRenderingAria': '使用者訊息渲染：{option}',
   'settings.openchamber.visual.field.mermaidRenderingAria': 'Mermaid 渲染：{option}',
   'settings.openchamber.visual.field.diffLayoutAria': '差異佈局：{option}',
+  'settings.openchamber.visual.field.leadModelApproval': '在主導模式下選擇模型前詢問',
   'settings.openchamber.visual.field.sessionRecap': '產生工作階段回顧',
   'settings.openchamber.visual.field.sessionRecapAria': '代理完成後產生回顧',
   'settings.openchamber.visual.field.sessionSuggestion': '產生下一則使用者訊息建議',

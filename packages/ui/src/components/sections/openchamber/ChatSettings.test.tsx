@@ -193,6 +193,7 @@ describe('ChatSettings', () => {
 
   test('the Assistance tab exposes recap and next-message suggestion toggles on server surfaces and hides them in VS Code', async () => {
     const initialRecap = useUIStore.getState().sessionRecapEnabled;
+    const initialApproval = useUIStore.getState().leadModelApprovalEnabled;
     const initialSuggestion = useUIStore.getState().sessionSuggestionEnabled;
     useChatSettingsTabStore.setState({ tab: 'assistance' });
     useUIStore.setState({ sessionRecapEnabled: true, sessionSuggestionEnabled: true });
@@ -204,6 +205,13 @@ describe('ChatSettings', () => {
       expect(Boolean(host.querySelector('[data-settings-item="chat.session-goal"]'))).toBe(true);
 
       const recapCheckbox = host.querySelector<HTMLElement>('[data-settings-item="chat.session-recap"] [role="checkbox"]');
+      const leads = host.querySelector('[data-settings-item="chat.leads"]');
+      expect(leads?.querySelector('[data-settings-item="sessions.lead-auto-compact"] [role="checkbox"]')).toBeTruthy();
+      const approval = leads?.querySelector<HTMLElement>('[data-settings-item="chat.lead-model-approval"] [role="checkbox"]');
+      if (!approval) throw new Error('Missing lead model approval checkbox');
+      expect(approval.getAttribute('aria-checked')).toBe('true');
+      await act(async () => approval.click());
+      expect(useUIStore.getState().leadModelApprovalEnabled).toBe(false);
       const suggestionCheckbox = host.querySelector<HTMLElement>('[data-settings-item="chat.session-suggestion"] [role="checkbox"]');
       if (!recapCheckbox || !suggestionCheckbox) throw new Error('Missing session assist checkboxes on web');
       await act(async () => recapCheckbox.click());
@@ -216,12 +224,18 @@ describe('ChatSettings', () => {
       expect(Boolean(host.querySelector('[data-settings-item="chat.session-assistance"]'))).toBe(true);
       expect(Boolean(host.querySelector('[data-settings-item="chat.draft-starters-visible"]'))).toBe(true);
       expect(Boolean(host.querySelector('[data-settings-item="chat.session-recap"]'))).toBe(false);
+      expect(host.querySelector('[data-settings-item="chat.lead-model-approval"]')).toBeNull();
+      expect(host.querySelector('[data-settings-item="chat.leads"]')).toBeNull();
       expect(Boolean(host.querySelector('[data-settings-item="chat.session-suggestion"]'))).toBe(false);
       expect(Boolean(host.querySelector('[data-settings-item="chat.session-review-offer"]'))).toBe(false);
       expect(Boolean(host.querySelector('[data-settings-item="chat.session-goal"]'))).toBe(false);
     } finally {
       Reflect.deleteProperty(windowInstance, '__VSCODE_CONFIG__');
-      useUIStore.setState({ sessionRecapEnabled: initialRecap, sessionSuggestionEnabled: initialSuggestion });
+      await act(async () => useUIStore.setState({
+        leadModelApprovalEnabled: initialApproval,
+        sessionRecapEnabled: initialRecap,
+        sessionSuggestionEnabled: initialSuggestion,
+      }));
     }
   });
 });

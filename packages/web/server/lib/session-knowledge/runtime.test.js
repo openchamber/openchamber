@@ -49,6 +49,7 @@ const createRuntime = (overrides = {}) => {
   },
   };
   for (const key of [
+    'isLeadModelApprovalEnabled', 'readLeadBrief',
     'readSessionMetadata', 'persistSessionMetadata', 'isAgentMemoryEnabled', 'isToolHost', 'readAgentRules', 'isMemoryToolAvailable', 'isSessionLinkingAvailable',
     'isPageRenderingAvailable', 'isSecretRequestAvailable', 'isWorkflowAvailable', 'readCheckoutBranch', 'readPlaceholderBranch', 'instructionEntries', 'isWorkNamingAvailable', 'hasProjectActions', 'isMachineWorkAvailable',
   ]) {
@@ -1001,6 +1002,7 @@ describe('lead', () => {
   test('tells a lead how to lead and what its brief says, and nobody else', () => {
     const lead = buildKnowledgeEntries({ ...base, linking: true, lead: { brief: '# Goal\nShip it' } });
     expect(lead[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('You run the work');
+    expect(lead[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('Agree the models with the user once');
     const leadGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: { brief: null } })).join('\n');
     const plainGuidance = Object.values(buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: null })).join('\n');
     expect(leadGuidance).toContain(WAIT_GUIDANCE);
@@ -1017,6 +1019,30 @@ describe('lead', () => {
       expect(entries[KNOWLEDGE_ENTRY_KEYS.lead]).toBe('');
       expect(entries[KNOWLEDGE_ENTRY_KEYS.leadBrief]).toBe('');
     }
+  });
+
+  test('changing model approval only removes or restores the spending section on the next lead turn', async () => {
+    let enabled = true;
+    const instructionEntries = createEntriesStub();
+    const runtime = createRuntime({
+      ...createMetadataStub({ ses_a: { openchamber: { lead: { at: 1 } } } }),
+      instructionEntries,
+      isSessionLinkingAvailable: async () => true,
+      isLeadModelApprovalEnabled: async () => enabled,
+      readLeadBrief: async () => 'Ship it',
+    });
+    await runtime.sync('ses_a', DIRECTORY);
+    const original = instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead);
+    expect(original).toContain('Agree the models with the user once');
+    enabled = false;
+    await runtime.sync('ses_a', DIRECTORY);
+    expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead)).toBe(
+      original.replace(/## Models and spend[\s\S]*?(?=## Supervise the organization)/, ''),
+    );
+    expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.leadBrief)).toContain('Ship it');
+    enabled = true;
+    await runtime.sync('ses_a', DIRECTORY);
+    expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.lead)).toBe(original);
   });
 
   test('gives a lead one way to ask and everyone else the general forms', () => {

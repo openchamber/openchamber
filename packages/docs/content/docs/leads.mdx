@@ -13,7 +13,7 @@ If a test fails, the lead sends the fix back to the agent for another pass. It o
 
 1. Open the project's menu in the sidebar and pick **New lead**. You can also right-click the **+** next to the project or long-press it on the phone.
 2. Look for **What will this lead take on?** and describe what the lead should handle. For example, "Move the server to TypeScript. Done means every file under `server/` is TypeScript and the tests pass. Ask before changing any public API."
-3. Send the message and agree on which models the lead can use for each kind of work. You can include that in your first message.
+3. Send the message. By default, the lead asks which models to use before delegating work unless you've already specified them. To skip this step, turn off **Ask before choosing models in Lead mode** in **Settings → Chat → Assistance → Leads**.
 
 The lead names the session after the work unless you've named it yourself. Its sessions appear under it in the sidebar. Pick **Appearance** in the lead's menu to choose a bot and a color.
 
@@ -71,7 +71,7 @@ OpenChamber keeps the brief outside your project. Archiving the lead keeps it, a
 
 When a long conversation sits idle beyond the model provider's cache lifetime, OpenChamber can shorten what the lead has to reread. It keeps the brief and recent messages and replaces older context with a note about the work. Writing that note costs no model call. The full history stays available.
 
-This skips archived leads and sessions you keep warm. Turn off **Shorten sleeping leads** in **Settings → General → OpenChamber Tools** to disable it for all leads. OpenCode still shortens conversations that fill the context window.
+This skips archived leads and sessions you keep warm. Turn off **Shorten sleeping leads** in **Settings → Chat → Assistance → Leads** to disable it for all leads. OpenCode still shortens conversations that fill the context window.
 
 ## Where leads work
 

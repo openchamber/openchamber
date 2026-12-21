@@ -2630,6 +2630,7 @@ export const settingsDict = {
   "settings.openchamber.visual.field.userMessageRenderingAria": "Renderizado de mensajes del usuario: {option}",
   "settings.openchamber.visual.field.mermaidRenderingAria": "Renderizado de Mermaid: {option}",
   "settings.openchamber.visual.field.diffLayoutAria": "Diseño de comparación: {option}",
+  "settings.openchamber.visual.field.leadModelApproval": "Preguntar antes de elegir modelos en modo Lead",
   "settings.openchamber.visual.field.sessionRecap": "Generar resumen de sesión",
   "settings.openchamber.visual.field.sessionRecapAria": "Generar un resumen cuando el agente termina",
   "settings.openchamber.visual.field.sessionSuggestion": "Generar sugerencia del próximo mensaje del usuario",
