@@ -24,12 +24,13 @@ for (const outcome of ['success', 'policy refusal', 'wrong PIN']) {
     });
     const { createRoot } = await import('react-dom/client');
     const { I18nProvider } = await import('@/lib/i18n');
-    const { AddPageDialog } = await import('./AddPageDialog');
+    const { AddPagePopover } = await import('./AddPagePopover');
     const root = createRoot(document.body.appendChild(document.createElement('div')));
     const opened: string[] = [];
-    const render = (open: boolean) => root.render(
+    const render = () => root.render(
       <I18nProvider>
-        <AddPageDialog open={open} onOpenChange={render} bases={[base]} onOpen={(route) => {
+        <button id="outside" />
+        <AddPagePopover disabled={false} bases={[base]} onOpen={(route) => {
           if (route.kind === 'received') opened.push(route.receivedId);
         }} />
       </I18nProvider>,
@@ -41,16 +42,46 @@ for (const outcome of ['success', 'policy refusal', 'wrong PIN']) {
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
     };
+    const outside = async (value: string) => {
+      const button = document.getElementById('outside')!;
+      await act(async () => {
+        button.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true }));
+        button.focus();
+        button.click();
+      });
+      expect(document.activeElement).toBe(button);
+      expect(document.querySelector<HTMLInputElement>('[data-component="add-shared-page"] input')?.value).toBe(value);
+    };
+    const show = async () => {
+      await act(async () => document.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click());
+      expect(document.querySelector<HTMLInputElement>('[data-component="add-shared-page"] input')?.value).toBe('');
+    };
     const invite = async (id: string) => {
-      await act(async () => render(true));
+      await show();
+      await fill(base);
+      await outside(base);
       await fill(`${base}/p/${id.repeat(22)}#${'k'.repeat(43)}`);
-      expect(document.querySelector('input[autocomplete="one-time-code"]')).toBeTruthy();
+      const fields = document.querySelectorAll<HTMLInputElement>('input[autocomplete="one-time-code"]');
+      expect(fields).toHaveLength(1);
+      expect(fields[0].inputMode).toBe('numeric');
+      expect(fields[0].parentElement?.querySelectorAll(':scope > [aria-hidden="true"]')).toHaveLength(6);
+      expect(document.querySelector('[data-component="add-shared-page"] [role="status"]')?.textContent).toBe('');
     };
     try {
+      await act(async () => render());
+      await show();
+      const close = document.querySelector<HTMLButtonElement>('[data-component="add-shared-page"] button[aria-label="Close"]')!;
+      await act(async () => {
+        close.focus();
+        close.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('[data-component="add-shared-page"]')).toBeNull();
       await invite('a');
+      await fill('12');
+      await outside('12');
       await fill('123456');
       expect(checking).toBe(true);
-      await act(async () => document.querySelector<HTMLButtonElement>('[data-slot="dialog-close"]')!.click());
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-component="add-shared-page"] button[aria-label="Close"]')!.click());
       await invite('b');
       await fill('12');
       await act(async () => {
@@ -62,6 +93,7 @@ for (const outcome of ['success', 'policy refusal', 'wrong PIN']) {
       expect(document.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')?.value).toBe('12');
       await fill('123456');
       expect(opened).toEqual(['2']);
+      expect(document.querySelector('[data-component="add-shared-page"]')).toBeNull();
     } finally {
       await act(async () => root.unmount());
       await dom.restore();

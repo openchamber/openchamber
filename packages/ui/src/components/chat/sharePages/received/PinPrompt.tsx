@@ -9,9 +9,10 @@ import { cn } from '@/lib/utils';
 
 import { PinField } from './PinField';
 
-export function PinPrompt({ receivedId, onPage, onFailure, centered = false, autoFocus = true, rejectedAttempts }: {
+export function PinPrompt({ receivedId, onPage, onFailure, centered = false, showHint = true, autoFocus = true, rejectedAttempts }: {
   receivedId: string;
   centered?: boolean;
+  showHint?: boolean;
   autoFocus?: boolean;
   rejectedAttempts?: number;
   onPage: (page: ReceivedPage) => void;
@@ -53,11 +54,11 @@ export function PinPrompt({ receivedId, onPage, onFailure, centered = false, aut
   const error = retry ? t('chat.sharedPage.openFailed')
     : attempts !== undefined ? t('chat.sharedPage.pin.wrong', { count: attempts }) : null;
   return (
-    <div className={cn('flex min-w-0 flex-col gap-1.5', centered && 'items-center text-center')}>
+    <div className={cn('flex min-w-0 max-w-full flex-col gap-1.5', centered && 'items-center text-center')}>
       <PinField resetKey={resets} autoFocus={autoFocus} onComplete={submit} disabled={busy} invalid={Boolean(error)} describedBy={status} />
       <div id={status} role="status" className={cn('flex min-h-5 items-center gap-1.5 typography-meta', error ? 'text-[var(--status-error-text)]' : 'text-muted-foreground')}>
         {busy ? <Spinner className="size-3.5 shrink-0" aria-hidden /> : null}
-        {error ?? t('chat.sharedPage.pin.hint')}
+        {error ?? (showHint ? t('chat.sharedPage.pin.hint') : null)}
         {retry ? <Button type="button" variant="ghost" size="xs" className="pointer-coarse:min-h-9" onClick={() => void submit(retry)}>{t('chat.sharedPage.retry')}</Button> : null}
       </div>
     </div>

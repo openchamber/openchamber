@@ -17,7 +17,7 @@ import { reloadReceivedPages, useReceivedPagesStore } from '../received/received
 import { useReceivedPageBases } from '../received/useReceivedPage';
 import { useMinuteClock } from '../recipientTime';
 import { reloadSentPages, useSentPagesStore } from '../sentPagesStore';
-import { AddPageDialog } from './AddPageDialog';
+import { AddPagePopover } from './AddPagePopover';
 import { groupInbox, inboxEntries, inboxPeople, type InboxEntry, type InboxFilter, type InboxSection, type InboxStatus, type InboxView } from './inboxModel';
 
 const useInboxView = create<InboxView & { searchOpen: boolean }>()(() => ({ filter: 'all', query: '', archived: false, searchOpen: false }));
@@ -86,7 +86,6 @@ export function PagesInbox({ onOpen }: { onOpen: (route: SharedPageRoute, title:
   const now = useMinuteClock();
   const sessionTitles = useGlobalSessionsStore((state) => state.entityById);
   const bases = useReceivedPageBases();
-  const [adding, setAdding] = React.useState(false);
 
   const untitled = t('chat.sharedPage.untitled');
   const entries = React.useMemo(
@@ -140,19 +139,20 @@ export function PagesInbox({ onOpen }: { onOpen: (route: SharedPageRoute, title:
 
   return (
     <div className="flex min-h-full flex-col">
-      <PagesInboxToolbar canAdd={bases.length > 0 && !turnedOff} onAdd={() => setAdding(true)} />
+      <PagesInboxToolbar>
+        <AddPagePopover disabled={!bases.length || turnedOff} bases={bases} onOpen={onOpen} />
+      </PagesInboxToolbar>
       {body}
-      <AddPageDialog open={adding} onOpenChange={setAdding} bases={bases} onOpen={onOpen} />
     </div>
   );
 }
 
-function PagesInboxToolbar({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => void }) {
+function PagesInboxToolbar({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const { filter, query, archived, searchOpen } = useInboxView();
   const toggleSearch = () => useInboxView.setState(searchOpen ? { searchOpen: false, query: '' } : { searchOpen: true });
 
-  const iconButton = (label: string, icon: IconName, onClick: () => void, pressed?: boolean, disabled?: boolean) => (
+  const iconButton = (label: string, icon: IconName, onClick: () => void, pressed: boolean) => (
     <Tooltip>
       <TooltipTrigger asChild>
         <Button
@@ -161,7 +161,6 @@ function PagesInboxToolbar({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => vo
           size="sm"
           aria-label={label}
           aria-pressed={pressed}
-          disabled={disabled}
           onClick={onClick}
           className={cn('size-7 shrink-0 p-0 pointer-coarse:size-9', pressed && 'bg-interactive-selection text-interactive-selection-foreground')}
         >
@@ -217,7 +216,7 @@ function PagesInboxToolbar({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => vo
         () => useInboxView.setState({ archived: !archived }),
         archived,
       )}
-      {iconButton(t('chat.sharedPage.add.title'), 'add', onAdd, undefined, !canAdd)}
+      {children}
     </div>
   );
 }

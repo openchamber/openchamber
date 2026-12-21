@@ -47,9 +47,15 @@ This module owns the Pages inbox, both viewers, the author's chat card and the r
 - Ask agent adds the page once to the current composer, preserving selected text. With no chat it opens a draft. A detached panel passes only page identity, host, title and opened state to the owner for insertion. Open chat also goes to the owner, which holds the transcript. Answer focuses the form through the frame shell without submitting. Your answer reveals the saved reply.
 - On the phone the received list includes device account pages (`lib/account/DOCUMENTATION.md`). `openchamber://pages` opens them even with no server connected. The offline viewer omits Ask agent.
 - A new account page that arrives after the received list was first read raises an in-app notice (`hooks/useAccountPageNotices.ts`) whose Open shows the page; the phone gets the page push instead, which opens `openchamber://pages`.
-- PIN digits read left to right in every language. Enter submits the PIN within its field and stops propagation so it cannot also send the enclosing composer.
+- Six visible PIN boxes read left to right in every language. One native input handles editing and one-time-code autofill. The sixth digit submits once. Enter stays in the field so it cannot send the enclosing composer.
 
 ## Decisions
+
+### Why Add stays open outside the field
+
+People switch apps or click elsewhere to copy the link and PIN separately. The nonmodal popover keeps both steps anchored to the plus and leaves the rest of the app usable. Close, Escape and opening the page unmount the form, so a late reply cannot act on a new invitation.
+
+The positioner observes the keyboard inset surface because the native keyboard can resize it without resizing the window or trigger. A plain dialog inside the positioner lets Tab leave the form. `Popover.Popup` would cycle focus back inside when the form cancels dismissal on blur.
 
 ### Why sent tabs have a prefix
 

@@ -101,7 +101,7 @@ function ReceivedViewer({ receivedId, onAddedToChat, canAddToChat = true }: Pane
   if (!opened) {
     return placeholder(
       <div className="flex h-full items-center justify-center p-6">
-        <div className="flex max-w-sm flex-col items-center gap-3 text-center text-sm">
+        <div className="flex min-w-0 max-w-sm flex-col items-center gap-3 text-center text-sm">
           <Icon name="pages" className="size-5 text-muted-foreground" />
           {page.status === 'open'
             ? <PinPrompt receivedId={receivedId} onPage={acceptAction} onFailure={fail} centered />
