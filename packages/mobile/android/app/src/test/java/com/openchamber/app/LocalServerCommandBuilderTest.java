@@ -24,7 +24,9 @@ public class LocalServerCommandBuilderTest {
 
         assertTrue(command.contains("unshare -m --propagation private"));
         assertTrue(command.contains("chroot \"$ROOTFS\""));
-        assertTrue(command.contains("setpriv --reuid 10234 --regid 10234 --groups 1015,1028 --no-new-privs"));
+        assertTrue(command.contains("APP_UID=10234"));
+        assertTrue(command.contains("APP_GID=10234"));
+        assertTrue(command.contains("setpriv --reuid \"$APP_UID\" --regid \"$APP_GID\" --groups 1015,1028 --no-new-privs"));
         assertTrue(command.contains("OPENCHAMBER_HOST=127.0.0.1"));
         assertTrue(command.contains("OPENCHAMBER_OPENCODE_CWD=/workspace"));
         assertTrue(command.contains("OPENCHAMBER_DATA_DIR=/home/openchamber/.openchamber"));
