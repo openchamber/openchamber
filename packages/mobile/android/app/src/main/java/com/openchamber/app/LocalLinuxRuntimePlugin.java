@@ -352,7 +352,9 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             long deadline = System.currentTimeMillis() + 70_000L;
             while (System.currentTimeMillis() < deadline) {
                 String state = LocalLinuxRuntimeService.readState(appContext);
-                if ("running".equals(state)) {
+                if (LocalServerLifecyclePolicy.shouldReportRunning(
+                    state, LocalLinuxRuntimeService.isHealthReady()
+                )) {
                     JSObject result = new JSObject();
                     result.put("status", "running");
                     result.put("url", "http://127.0.0.1:" + LocalLinuxRuntimeService.PORT);
@@ -384,13 +386,19 @@ public class LocalLinuxRuntimePlugin extends Plugin {
             call.reject("Android application context is unavailable");
             return;
         }
-        String state = LocalLinuxRuntimeService.readState(appContext);
-        JSObject result = new JSObject();
-        result.put("status", state);
-        result.put("error", LocalLinuxRuntimeService.readError(appContext));
-        result.put("url", "http://127.0.0.1:" + LocalLinuxRuntimeService.PORT);
-        result.put("port", LocalLinuxRuntimeService.PORT);
-        call.resolve(result);
+        WORKER.execute(() -> {
+            String state = LocalLinuxRuntimeService.readState(appContext);
+            if ("running".equals(state) && !LocalLinuxRuntimeService.isHealthReady()) {
+                LocalLinuxRuntimeService.setState(appContext, "stopped", null);
+                state = "stopped";
+            }
+            JSObject result = new JSObject();
+            result.put("status", state);
+            result.put("error", LocalLinuxRuntimeService.readError(appContext));
+            result.put("url", "http://127.0.0.1:" + LocalLinuxRuntimeService.PORT);
+            result.put("port", LocalLinuxRuntimeService.PORT);
+            call.resolve(result);
+        });
     }
 
     @PluginMethod
