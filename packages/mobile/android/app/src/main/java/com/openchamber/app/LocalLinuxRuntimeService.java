@@ -235,7 +235,7 @@ public final class LocalLinuxRuntimeService extends Service {
         }
     }
 
-    private boolean isHealthReady() {
+    static boolean isHealthReady() {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL("http://127.0.0.1:" + PORT + "/health").openConnection();
