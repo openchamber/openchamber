@@ -2795,6 +2795,8 @@ export const dict = {
   'chat.modelControls.customPrompt': 'Benutzerdefinierte Eingabeaufforderung',
   'chat.modelControls.selectModel': 'Modell auswählen',
   'chat.modelControls.thinking': 'Denken',
+  'chat.modelControls.copyId': 'Modell-ID kopieren',
+  'chat.modelControls.idCopied': 'Modell-ID kopiert',
   'chat.modelControls.inheritedVariantTooltip': 'Denken: {variant}, Standard für dieses Modell',
   'chat.modelControls.rememberedVariantTooltip': 'Denken: {variant}, zuletzt mit diesem Modell verwendet',
   'chat.modelControls.default': 'Standard',

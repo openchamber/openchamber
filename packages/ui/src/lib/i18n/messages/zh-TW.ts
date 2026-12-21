@@ -3066,6 +3066,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.modelControls.customPrompt': '自訂提示詞',
   'chat.modelControls.selectModel': '選擇模型',
   'chat.modelControls.thinking': '思考',
+  'chat.modelControls.copyId': '複製模型 ID',
+  'chat.modelControls.idCopied': '已複製模型 ID',
   'chat.modelControls.inheritedVariantTooltip': '思考：{variant}，此模型的預設值',
   'chat.modelControls.rememberedVariantTooltip': '思考：{variant}，此模型上次使用的設定',
   'chat.modelControls.default': '預設',

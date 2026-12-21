@@ -2947,6 +2947,8 @@ export const dict = {
   'chat.modelControls.customPrompt': 'הנחיה מותאמת אישית',
   'chat.modelControls.selectModel': 'בחר מודל',
   'chat.modelControls.thinking': 'חשיבה',
+  'chat.modelControls.copyId': 'העתקת מזהה המודל',
+  'chat.modelControls.idCopied': 'מזהה המודל הועתק',
   'chat.modelControls.inheritedVariantTooltip': 'חשיבה: {variant}, ברירת המחדל של המודל הזה',
   'chat.modelControls.rememberedVariantTooltip': 'חשיבה: {variant}, האחרון שנעשה בו שימוש עם המודל הזה',
   'chat.modelControls.default': 'ברירת מחדל',

@@ -3045,6 +3045,8 @@ export const dict: Record<I18nKey, string> = {
   "chat.modelControls.customPrompt": "Власний промпт",
   "chat.modelControls.selectModel": "Вибрати модель",
   "chat.modelControls.thinking": "Мислення",
+  "chat.modelControls.copyId": "Скопіювати ID моделі",
+  "chat.modelControls.idCopied": "ID моделі скопійовано",
   "chat.modelControls.inheritedVariantTooltip": "Мислення: {variant}, типовий рівень цієї моделі",
   "chat.modelControls.rememberedVariantTooltip": "Мислення: {variant}, останнє використане з цією моделлю",
   "chat.modelControls.default": "За замовчуванням",

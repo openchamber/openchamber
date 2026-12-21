@@ -3089,6 +3089,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.modelControls.customPrompt': '사용자 지정 프롬프트',
   'chat.modelControls.selectModel': '모델 선택',
   'chat.modelControls.thinking': '추론',
+  'chat.modelControls.copyId': '모델 ID 복사',
+  'chat.modelControls.idCopied': '모델 ID를 복사했습니다',
   'chat.modelControls.inheritedVariantTooltip': '추론: {variant}, 이 모델의 기본값',
   'chat.modelControls.rememberedVariantTooltip': '추론: {variant}, 이 모델에서 마지막으로 사용함',
   'chat.modelControls.default': '기본값',

@@ -2948,6 +2948,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.modelControls.customPrompt': 'موجّه مخصص',
   'chat.modelControls.selectModel': 'اختيار نموذج',
   'chat.modelControls.thinking': 'التفكير',
+  'chat.modelControls.copyId': 'نسخ معرّف النموذج',
+  'chat.modelControls.idCopied': 'تم نسخ معرّف النموذج',
   'chat.modelControls.inheritedVariantTooltip': 'التفكير: {variant}، الافتراضي لهذا النموذج',
   'chat.modelControls.rememberedVariantTooltip': 'التفكير: {variant}، آخر مستوى استخدم مع هذا النموذج',
   'chat.modelControls.default': 'الافتراضي',

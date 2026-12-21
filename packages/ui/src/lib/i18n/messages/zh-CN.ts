@@ -3055,6 +3055,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.modelControls.customPrompt': '自定义提示词',
   'chat.modelControls.selectModel': '选择模型',
   'chat.modelControls.thinking': '思考',
+  'chat.modelControls.copyId': '复制模型 ID',
+  'chat.modelControls.idCopied': '已复制模型 ID',
   'chat.modelControls.inheritedVariantTooltip': '思考：{variant}，此模型的默认值',
   'chat.modelControls.rememberedVariantTooltip': '思考：{variant}，此模型上次使用的设置',
   'chat.modelControls.default': '默认',

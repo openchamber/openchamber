@@ -3089,6 +3089,8 @@ export const dict = {
   'chat.modelControls.customPrompt': 'Custom Prompt',
   'chat.modelControls.selectModel': 'Select model',
   'chat.modelControls.thinking': 'Thinking',
+  'chat.modelControls.copyId': 'Copy model ID',
+  'chat.modelControls.idCopied': 'Model ID copied',
   'chat.modelControls.inheritedVariantTooltip': "Thinking: {variant}, this model's default",
   'chat.modelControls.rememberedVariantTooltip': "Thinking: {variant}, last used with this model",
   'chat.modelControls.default': 'Default',

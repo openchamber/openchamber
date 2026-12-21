@@ -2915,6 +2915,8 @@ export const dict = {
   'chat.modelControls.customPrompt': 'Özel Prompt',
   'chat.modelControls.selectModel': 'Model seç',
   'chat.modelControls.thinking': 'Düşünme',
+  'chat.modelControls.copyId': 'Model kimliğini kopyala',
+  'chat.modelControls.idCopied': 'Model kimliği kopyalandı',
   'chat.modelControls.inheritedVariantTooltip': 'Düşünme: {variant}, bu modelin varsayılanı',
   'chat.modelControls.rememberedVariantTooltip': 'Düşünme: {variant}, bu modelle son kullanılan',
   'chat.modelControls.default': 'Varsayılan',

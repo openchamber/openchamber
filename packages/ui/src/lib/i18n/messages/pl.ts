@@ -1798,6 +1798,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.modelControls.selectModel': 'Wybierz model',
   'chat.modelControls.temperature': 'Temperatura',
   'chat.modelControls.thinking': 'Myślenie',
+  'chat.modelControls.copyId': 'Kopiuj identyfikator modelu',
+  'chat.modelControls.idCopied': 'Skopiowano identyfikator modelu',
   'chat.modelControls.inheritedVariantTooltip': 'Myślenie: {variant}, domyślne dla tego modelu',
   'chat.modelControls.rememberedVariantTooltip': 'Myślenie: {variant}, ostatnio używane z tym modelem',
   'chat.modelControls.topP': 'Top P',

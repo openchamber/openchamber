@@ -2773,6 +2773,8 @@ export const dict: LocaleDictionary = {
   'chat.modelControls.customPrompt': 'Prompt personnalisé',
   'chat.modelControls.selectModel': 'Sélectionner un modèle',
   'chat.modelControls.thinking': 'Pensée',
+  'chat.modelControls.copyId': 'Copier l’identifiant du modèle',
+  'chat.modelControls.idCopied': 'Identifiant du modèle copié',
   'chat.modelControls.inheritedVariantTooltip': 'Pensée : {variant}, valeur par défaut de ce modèle',
   'chat.modelControls.rememberedVariantTooltip': 'Pensée : {variant}, dernière valeur utilisée avec ce modèle',
   'chat.modelControls.default': 'Défaut',

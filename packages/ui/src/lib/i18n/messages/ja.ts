@@ -3088,6 +3088,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.modelControls.customPrompt': 'カスタムプロンプト',
   'chat.modelControls.selectModel': 'モデルを選択',
   'chat.modelControls.thinking': '思考',
+  'chat.modelControls.copyId': 'モデルIDをコピー',
+  'chat.modelControls.idCopied': 'モデルIDをコピーしました',
   'chat.modelControls.inheritedVariantTooltip': '思考: {variant}（このモデルのデフォルト）',
   'chat.modelControls.rememberedVariantTooltip': '思考: {variant}（このモデルで最後に使用）',
   'chat.modelControls.default': 'デフォルト',
