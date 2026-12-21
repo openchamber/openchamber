@@ -26,6 +26,8 @@ public class LocalServerCommandBuilderTest {
         assertTrue(command.contains("chroot \"$ROOTFS\""));
         assertTrue(command.contains("setpriv --reuid 10234 --regid 10234 --groups 1015,1028 --no-new-privs"));
         assertTrue(command.contains("OPENCHAMBER_HOST=127.0.0.1"));
+        assertTrue(command.contains("OPENCHAMBER_OPENCODE_CWD=/workspace"));
+        assertTrue(command.contains("OPENCHAMBER_DATA_DIR=/home/openchamber/.openchamber"));
         assertTrue(command.contains("OPENCHAMBER_RELAY_HOST=off"));
         assertTrue(command.contains("OPENCHAMBER_PORT=43821"));
         assertTrue(command.contains("/opt/node/bin/node /opt/openchamber/mobile-server.mjs"));
