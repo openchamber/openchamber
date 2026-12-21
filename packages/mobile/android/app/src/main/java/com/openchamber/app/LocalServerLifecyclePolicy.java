@@ -15,4 +15,8 @@ final class LocalServerLifecyclePolicy {
     static boolean isServerProcessActive(String currentState, boolean processAlive) {
         return "running".equals(currentState) && processAlive;
     }
+
+    static boolean shouldPreserveProcessGroupMarker(String currentState) {
+        return "running".equals(currentState);
+    }
 }
