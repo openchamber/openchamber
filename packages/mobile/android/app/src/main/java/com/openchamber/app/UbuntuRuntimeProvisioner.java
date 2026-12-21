@@ -52,6 +52,13 @@ final class UbuntuRuntimeProvisioner {
     private static final String NODE_ARCHIVE = "node-v" + NODE_VERSION + "-linux-arm64.tar.xz";
     private static final String BUN_ARCHIVE = "bun-linux-aarch64.zip";
     private static final String GUEST_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    private static final String ROOT_GUEST_ENV =
+        "/usr/bin/env -i HOME=/root USER=root LOGNAME=root SHELL=/bin/sh TERM=dumb "
+        + "LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR=/tmp TMP=/tmp TEMP=/tmp PATH=" + GUEST_PATH;
+    private static final String APP_GUEST_ENV =
+        "/usr/bin/env -i HOME=/home/openchamber USER=openchamber LOGNAME=openchamber SHELL=/bin/bash "
+        + "TERM=dumb LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR=/tmp TMP=/tmp TEMP=/tmp "
+        + "NPM_CONFIG_CACHE=/home/openchamber/.npm-cache PATH=" + GUEST_PATH;
 
     enum Status {
         READY,
@@ -276,10 +283,7 @@ final class UbuntuRuntimeProvisioner {
             "--regid", String.valueOf(appGid),
             AndroidAppIdentity.setprivGroupArguments(supplementaryGroups),
             "--no-new-privs",
-            "/usr/bin/env",
-            "HOME=/home/openchamber",
-            "NPM_CONFIG_CACHE=/home/openchamber/.npm-cache",
-            "PATH=" + GUEST_PATH,
+            APP_GUEST_ENV,
             "/bin/sh -c " + shellQuote("cd /opt/openchamber && npm install --omit=dev --no-audit --no-fund --no-progress @openchamber/web@" + OPENCHAMBER_VERSION)
         );
 
@@ -333,9 +337,9 @@ final class UbuntuRuntimeProvisioner {
             "\"$BB\" mount -o bind \"$BUN_ARCHIVE\" \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\" || { echo OPENCHAMBER_BUN_ARCHIVE_MOUNT_FAILED >&2; exit 89; }",
             "\"$BB\" rm -f \"$ROOTFS/etc/resolv.conf\"",
             "printf '%s' " + shellQuote(resolv.toString()) + " > \"$ROOTFS/etc/resolv.conf\"",
-            "\"$BB\" chroot \"$ROOTFS\" /bin/sh -c " + shellQuote(guestSetup),
-            "\"$BB\" chroot \"$ROOTFS\" /bin/sh -c " + shellQuote(guestNpm) + " || { echo OPENCHAMBER_NPM_INSTALL_FAILED >&2; exit 94; }",
-            "\"$BB\" chroot \"$ROOTFS\" /bin/sh -c " + shellQuote(guestVerify),
+            "\"$BB\" chroot \"$ROOTFS\" " + ROOT_GUEST_ENV + " /bin/sh -c " + shellQuote(guestSetup),
+            "\"$BB\" chroot \"$ROOTFS\" " + ROOT_GUEST_ENV + " /bin/sh -c " + shellQuote(guestNpm) + " || { echo OPENCHAMBER_NPM_INSTALL_FAILED >&2; exit 94; }",
+            "\"$BB\" chroot \"$ROOTFS\" " + ROOT_GUEST_ENV + " /bin/sh -c " + shellQuote(guestVerify),
             "\"$BB\" umount \"$ROOTFS/tmp/" + NODE_ARCHIVE + "\" 2>/dev/null || true",
             "\"$BB\" umount \"$ROOTFS/tmp/" + BUN_ARCHIVE + "\" 2>/dev/null || true"
         );
