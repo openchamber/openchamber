@@ -32,7 +32,7 @@ public class LocalServerCommandBuilderTest {
         assertTrue(command.contains("OPENCHAMBER_DATA_DIR=/home/openchamber/.openchamber"));
         assertTrue(command.contains("OPENCHAMBER_RELAY_HOST=off"));
         assertTrue(command.contains("PORT=43821"));
-        assertTrue(command.contains("OPENCHAMBER_PORT=\\"$PORT\\""));
+        assertTrue(command.contains("OPENCHAMBER_PORT=\"$PORT\""));
         assertTrue(command.contains("/opt/node/bin/node /opt/openchamber/mobile-server.mjs"));
         assertTrue(command.contains("/storage/emulated/0"));
         assertTrue(command.contains("/sdcard"));
