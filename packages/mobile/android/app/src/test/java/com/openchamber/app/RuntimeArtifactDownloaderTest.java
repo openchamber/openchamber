@@ -68,6 +68,26 @@ public class RuntimeArtifactDownloaderTest {
         );
     }
 
+    @Test
+    public void retriesOnlyTransientHttpFailures() {
+        assertTrue(RuntimeArtifactDownloader.isRetryableHttpStatus(408));
+        assertTrue(RuntimeArtifactDownloader.isRetryableHttpStatus(429));
+        assertTrue(RuntimeArtifactDownloader.isRetryableHttpStatus(500));
+        assertTrue(RuntimeArtifactDownloader.isRetryableHttpStatus(502));
+        assertTrue(RuntimeArtifactDownloader.isRetryableHttpStatus(503));
+        assertTrue(RuntimeArtifactDownloader.isRetryableHttpStatus(504));
+        assertFalse(RuntimeArtifactDownloader.isRetryableHttpStatus(404));
+        assertFalse(RuntimeArtifactDownloader.isRetryableHttpStatus(401));
+    }
+
+    @Test
+    public void boundsRetriesToTwoResumesWithinOneDownloadDeadline() {
+        assertTrue(RuntimeArtifactDownloader.shouldRetryAttempt(0));
+        assertTrue(RuntimeArtifactDownloader.shouldRetryAttempt(1));
+        assertFalse(RuntimeArtifactDownloader.shouldRetryAttempt(2));
+        assertFalse(RuntimeArtifactDownloader.shouldRetryAttempt(-1));
+    }
+
     private static void write(File file, byte[] bytes) throws Exception {
         try (FileOutputStream output = new FileOutputStream(file)) {
             output.write(bytes);

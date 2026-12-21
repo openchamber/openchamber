@@ -22,6 +22,7 @@ final class RuntimeArtifactDownloader {
     private static final long CONNECT_TIMEOUT_SECONDS = 30L;
     private static final long READ_TIMEOUT_SECONDS = 120L;
     private static final long CALL_TIMEOUT_MINUTES = 30L;
+    private static final int MAX_DOWNLOAD_ATTEMPTS = 3;
     private static final long PROGRESS_INTERVAL_NANOS = 500_000_000L;
     private static final long PROGRESS_BYTE_INTERVAL = 512L * 1024L;
 
@@ -102,13 +103,21 @@ final class RuntimeArtifactDownloader {
             .callTimeout(CALL_TIMEOUT_MINUTES, TimeUnit.MINUTES)
             .build();
 
-        for (int attempt = 0; attempt < 2; attempt++) {
+        long deadlineNanos = System.nanoTime() + TimeUnit.MINUTES.toNanos(CALL_TIMEOUT_MINUTES);
+        for (int attempt = 0; attempt < MAX_DOWNLOAD_ATTEMPTS; attempt++) {
+            long remainingNanos = deadlineNanos - System.nanoTime();
+            if (remainingNanos <= 0L) {
+                return failed(0L, -1L, "download exceeded the 30 minute total deadline");
+            }
+            OkHttpClient attemptClient = client.newBuilder()
+                .callTimeout(remainingNanos, TimeUnit.NANOSECONDS)
+                .build();
             Request.Builder request = new Request.Builder()
                 .url(url)
                 .header("User-Agent", "OpenChamber-Android/LocalLinuxRuntime");
             if (offset > 0L) request.header("Range", "bytes=" + offset + "-");
 
-            try (Response response = client.newCall(request.build()).execute()) {
+            try (Response response = attemptClient.newCall(request.build()).execute()) {
                 String contentRange = response.header("Content-Range");
                 if (response.code() == 416 && offset > 0L) {
                     if (isVerifiedArchive(partial, expectedSha256, maxBytes)) {
@@ -135,6 +144,11 @@ final class RuntimeArtifactDownloader {
                     && contentRange.trim().startsWith("bytes 0-");
 
                 if (!response.isSuccessful() || !(append || fullResponse || zeroBasedPartial)) {
+                    if (isRetryableHttpStatus(response.code()) && shouldRetryAttempt(attempt)
+                        && pauseBeforeRetry(attempt, deadlineNanos)) {
+                        offset = resumableOffset(partial, maxBytes);
+                        continue;
+                    }
                     if (offset > 0L && response.code() == 206 && attempt == 0) {
                         partial.delete();
                         offset = 0L;
@@ -151,7 +165,13 @@ final class RuntimeArtifactDownloader {
                 }
 
                 ResponseBody body = response.body();
-                if (body == null) return failed(0L, -1L, "response body is empty");
+                if (body == null) {
+                    if (shouldRetryAttempt(attempt) && pauseBeforeRetry(attempt, deadlineNanos)) {
+                        offset = resumableOffset(partial, maxBytes);
+                        continue;
+                    }
+                    return failed(0L, -1L, "response body is empty");
+                }
                 long responseLength = body.contentLength();
                 long totalBytes = totalLength(offset, responseLength, contentRange);
                 if (totalBytes > maxBytes) {
@@ -200,11 +220,19 @@ final class RuntimeArtifactDownloader {
                         ? downloadedThisAttempt * 1_000_000_000L / elapsed
                         : 0L;
                     report(listener, phase, artifact, currentBytes, totalBytes, averageSpeed);
+                    if (shouldRetryAttempt(attempt) && pauseBeforeRetry(attempt, deadlineNanos)) {
+                        offset = resumableOffset(partial, maxBytes);
+                        continue;
+                    }
                     return failed(downloadedThisAttempt, totalBytes,
                         interrupted.getClass().getSimpleName() + ": " + interrupted.getMessage());
                 }
 
                 if (totalBytes >= 0L && currentBytes != totalBytes) {
+                    if (shouldRetryAttempt(attempt) && pauseBeforeRetry(attempt, deadlineNanos)) {
+                        offset = resumableOffset(partial, maxBytes);
+                        continue;
+                    }
                     return failed(downloadedThisAttempt, totalBytes,
                         "incomplete response: received " + currentBytes + " of " + totalBytes + " bytes");
                 }
@@ -224,10 +252,41 @@ final class RuntimeArtifactDownloader {
                 }
                 report(listener, phase, artifact, archive.length(), archive.length(), 0L);
                 return new Result(true, false, downloadedThisAttempt, archive.length(), false, null);
+            } catch (IOException transportFailure) {
+                if (shouldRetryAttempt(attempt) && pauseBeforeRetry(attempt, deadlineNanos)) {
+                    offset = resumableOffset(partial, maxBytes);
+                    continue;
+                }
+                return failed(0L, -1L,
+                    transportFailure.getClass().getSimpleName() + ": " + transportFailure.getMessage());
             }
         }
 
-        return failed(0L, -1L, "server did not provide a resumable response");
+        return failed(0L, -1L, "download attempts exhausted; last partial file was preserved for resume");
+    }
+
+
+    static boolean shouldRetryAttempt(int attempt) {
+        return attempt >= 0 && attempt < MAX_DOWNLOAD_ATTEMPTS - 1;
+    }
+
+    static boolean isRetryableHttpStatus(int statusCode) {
+        return statusCode == 408 || statusCode == 425 || statusCode == 429
+            || statusCode == 500 || statusCode == 502 || statusCode == 503 || statusCode == 504;
+    }
+
+    private static boolean pauseBeforeRetry(int attempt, long deadlineNanos) {
+        long backoffMillis = Math.min(500L << Math.min(Math.max(attempt, 0), 3), 4_000L);
+        long remainingNanos = deadlineNanos - System.nanoTime();
+        if (remainingNanos <= 0L) return false;
+        long remainingMillis = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
+        try {
+            Thread.sleep(Math.min(backoffMillis, remainingMillis));
+            return System.nanoTime() < deadlineNanos;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     static boolean isVerifiedArchive(File file, String expectedSha256, long maxBytes)

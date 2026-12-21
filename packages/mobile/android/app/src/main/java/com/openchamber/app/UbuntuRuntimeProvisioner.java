@@ -585,7 +585,7 @@ final class UbuntuRuntimeProvisioner {
                     }
                     for (int index = 0; index < count; index++) {
                         char character = (char) (chunk[index] & 0xff);
-                        if (character == '\\n') {
+                        if (character == '\n') {
                             publishLine(line.toString(), progress);
                             line.setLength(0);
                         } else if (line.length() < 2048) {
