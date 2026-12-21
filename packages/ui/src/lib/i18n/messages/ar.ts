@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './ar.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -4098,6 +4099,7 @@ export const dict: Record<I18nKey, string> = {
   ...selectionApprovalI18n.ar,
   ...pendingSteerI18n.ar,
   ...linearIssuePickerI18n.ar,
+  ...tourI18n.ar,
   ...machineWorkI18n.ar,
   ...referencePickerI18n.ar,
   ...repositoryDiscussionsI18n.ar,

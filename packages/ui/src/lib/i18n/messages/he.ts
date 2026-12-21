@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import { settingsDict } from './he.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
@@ -4097,6 +4098,7 @@ export const dict = {
   ...selectionApprovalI18n.he,
   ...pendingSteerI18n.he,
   ...linearIssuePickerI18n.he,
+  ...tourI18n.he,
   ...machineWorkI18n.he,
   ...referencePickerI18n.he,
   ...repositoryDiscussionsI18n.he,

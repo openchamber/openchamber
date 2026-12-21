@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { LocaleDictionary } from './en';
 import { settingsDict } from './nl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -244,6 +245,7 @@ export const dict: LocaleDictionary = {
   ...selectionApprovalI18n.nl,
   ...pendingSteerI18n.nl,
   ...linearIssuePickerI18n.nl,
+  ...tourI18n.nl,
   ...machineWorkI18n.nl,
   ...referencePickerI18n.nl,
   ...repositoryDiscussionsI18n.nl,

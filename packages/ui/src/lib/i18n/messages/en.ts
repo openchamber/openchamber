@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import { settingsDict } from './en.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
@@ -243,6 +244,7 @@ export const dict = {
   'gitView.publish.cancelled': 'Push cancelled. Nothing was sent.',
   'gitView.publish.succeeded': 'Pushed',
   ...linearIssuePickerI18n.en,
+  ...tourI18n.en,
   ...machineWorkI18n.en,
   ...referencePickerI18n.en,
   ...repositoryDiscussionsI18n.en,

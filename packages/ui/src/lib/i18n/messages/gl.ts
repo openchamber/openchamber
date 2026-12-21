@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { LocaleDictionary } from './en';
 import { settingsDict } from './gl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -253,6 +254,7 @@ export const dict: LocaleDictionary = {
   "gitView.publish.cancelled": "Push cancelado. Non se enviou nada.",
   "gitView.publish.succeeded": "Push feito",
   ...linearIssuePickerI18n.gl,
+  ...tourI18n.gl,
   ...machineWorkI18n.gl,
   ...referencePickerI18n.gl,
   ...repositoryDiscussionsI18n.gl,

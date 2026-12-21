@@ -62,6 +62,7 @@ const standEnv = (info) => {
     XDG_STATE_HOME: join(info.root, "state"),
     BUN_INSTALL_CACHE_DIR: join(info.root, "cache"),
     OPENCHAMBER_DATA_DIR: info.data,
+    OPENCHAMBER_SKIP_ONBOARDING: process.env.OPENCHAMBER_SKIP_ONBOARDING ?? "1",
     OPENCODE_DISABLE_MODELS_FETCH: "1",
     OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeConfig(info.fixturePort, info.deadPort)),
     ...guardEnv(info.guardLog),
