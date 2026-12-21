@@ -436,6 +436,7 @@ describe('local diagnostic runtime', () => {
       setRuntimeUrlResolver(createRuntimeUrlResolver({ apiBaseUrl: 'http://127.0.0.1:3000' }));
       globalThis.fetch = async (input) => {
         const url = new URL(input instanceof Request ? input.url : input.toString());
+        if (url.pathname === '/health') return Response.json({ openCodeRunning: true, isOpenCodeReady: true });
         if (url.pathname === '/api/diagnostics/opencode-load' || url.pathname === '/api/diagnostics/local-files') {
           return Response.json({ error: 'Local diagnostics require a loopback connection' }, { status: 403 });
         }
