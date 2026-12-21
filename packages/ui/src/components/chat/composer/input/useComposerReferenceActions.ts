@@ -210,7 +210,7 @@ export function useComposerReferenceActions({
             const { start, end } = editor.getSelection();
             if (start !== end) editor.setSelection(end);
         }
-        if (missing.length > 0) insertCitationAtSelection(missing.map(referenceTextLink).join(' '), '');
+        if (missing.length > 0) insertCitationAtSelection(missing.map(referenceTextLink).join(' '), '', { keepTokenBoundary: true });
     }, [chatDraftIdentityKey, composerText, insertCitationAtSelection, linkedReferences, composerRef, openSharedPageKey, setOpenSharedPageKey]);
 
     const guestIssueTarget = columnPinned ? currentSessionId : null;

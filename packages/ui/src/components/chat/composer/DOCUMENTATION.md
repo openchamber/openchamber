@@ -2193,9 +2193,11 @@ its submodules' links already read through it.
 - An item attached any other way (the issue, PR and tracker pickers, an
   extension's `attach`, a handed-over or restored item, a shared page) is its
   link in the text too: the draft keeps the item (`linkedReferenceDrafts.ts`),
-  and its link goes in at the caret when it arrives, or into the saved text of
-  a draft no longer on screen (a picker that finished reading after a session
-  switch). Picking an item again with its link already there writes nothing.
+  and its link goes in at the caret when it arrives, with a space after it
+  when it ends the text so the next typed character cannot extend the link,
+  or into the saved text of a draft no longer on screen (a picker that
+  finished reading after a session switch). Picking an item again with its
+  link already there writes nothing.
   A click on the chip opens the item in the Tracker; an extension's item goes
   back to its extension. A shared page opens its preview when ready and
   shows its PIN or current status at the chip otherwise.
@@ -2226,6 +2228,15 @@ its submodules' links already read through it.
 The canonical MR address cannot recover the portal addresses that named it.
 An optional source-link list on the existing MR context keeps that association
 through send and reload, without another resolver, cache or persisted store.
+
+### Why a handed-over link ends with a space
+
+Its chip is an exact URL match over the text, so the first character typed
+right after the URL makes the token longer than the chip's link and both the
+chip and the reference disappear. A reference link that ends the text is
+written with a separator after it, so the caret sits outside the token.
+Other citations keep the boundary rule, which adds a space only when text
+follows: an attachment's closing bracket already ends its token.
 
 ### Why every item is a chip in the text
 

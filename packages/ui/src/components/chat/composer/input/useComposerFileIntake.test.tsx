@@ -10,6 +10,8 @@ import { useUIStore } from '@/stores/useUIStore';
 import { attachmentsCitedIn } from '@/lib/attachmentIdentity';
 import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import type { LargeTextPasteChoiceAction, LargeTextPasteChoiceKind } from '../ui/LargeTextPasteChoice';
+import type { ComposerReference } from '../composerReferences';
+import { referencesLinkedIn } from '../referenceLinks';
 import { useComposerFileIntake } from './useComposerFileIntake';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
@@ -19,10 +21,11 @@ type Intake = ReturnType<typeof useComposerFileIntake>;
 
 const DOCX = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
 
-describe('useComposerFileIntake with office documents', () => {
+describe('useComposerFileIntake', () => {
     let windowInstance: Window;
     let root: Root;
     let draft: string;
+    let caret: number | null;
     let intake: Intake | null;
     let offer: Offer | null;
     let pendingWork: Set<Promise<void>>;
@@ -39,9 +42,10 @@ describe('useComposerFileIntake with office documents', () => {
     let modelInput: string[] | undefined;
     const heldForSend = () => sharedCalls.filter((call) => call.options?.saveOnSend === 'reference').map((call) => call.name);
 
+    const caretAt = () => caret ?? draft.length;
     const editor = {
         getValue: () => draft,
-        getSelection: () => ({ start: draft.length, end: draft.length }),
+        getSelection: () => ({ start: caretAt(), end: caretAt() }),
         replaceRange: (from: number, to: number, text: string) => { draft = draft.slice(0, from) + text + draft.slice(to); },
         focus: () => undefined,
     };
@@ -57,7 +61,13 @@ describe('useComposerFileIntake with office documents', () => {
                 pendingPastedAttachmentFilenamesRef: { current: reservedNames },
                 pendingAttachWorkRef: { current: pendingWork },
             },
-            editorActions: { insertTextAtSelection: (text: string) => { draft += text; } },
+            editorActions: {
+                insertTextAtSelection: (text: string) => {
+                    const at = caretAt();
+                    draft = draft.slice(0, at) + text + draft.slice(at);
+                    caret = at + text.length;
+                },
+            },
             selection: { currentModelMetadata: modelInput ? { modalities: { input: modelInput } } : undefined } as never,
             sessionScope: {
                 chatDraftIdentity: null,
@@ -97,6 +107,7 @@ describe('useComposerFileIntake with office documents', () => {
         windowInstance = new Window({ url: 'http://localhost' });
         Object.assign(globalThis, { window: windowInstance, document: windowInstance.document, navigator: windowInstance.navigator, IS_REACT_ACT_ENVIRONMENT: true });
         draft = '';
+        caret = null;
         intake = null;
         offer = null;
         pendingWork = new Set();
@@ -349,6 +360,36 @@ describe('useComposerFileIntake with office documents', () => {
             expect(offer).toBeNull();
             expect(heldForSend()).toEqual(['plan.docx']);
             expect(writes).toEqual([]);
+        });
+    });
+
+    describe('a reference link written at the caret', () => {
+        const link = 'https://github.com/openchamber/openchamber/issues/9246';
+        const reference: ComposerReference = {
+            kind: 'repository-issue', provider: 'github', number: 9246, title: 'Link', url: link, contextText: '',
+        };
+
+        test('keeps a space after it at the end, so the next typed character cannot extend it', async () => {
+            await act(async () => intake?.insertCitationAtSelection(link, '', { keepTokenBoundary: true }));
+            expect(draft).toBe(`${link} `);
+            expect(referencesLinkedIn(`${draft}x`, [reference])).toEqual([reference]);
+        });
+
+        test('adds no second space before text, whitespace or punctuation already after the caret', async () => {
+            draft = 'see the note';
+            caret = 'see '.length;
+            await act(async () => intake?.insertCitationAtSelection(link, '', { keepTokenBoundary: true }));
+            expect(draft).toBe(`see ${link} the note`);
+
+            draft = 'see  the note';
+            caret = 'see '.length;
+            await act(async () => intake?.insertCitationAtSelection(link, '', { keepTokenBoundary: true }));
+            expect(draft).toBe(`see ${link} the note`);
+
+            draft = 'see.';
+            caret = 'see'.length;
+            await act(async () => intake?.insertCitationAtSelection(link, '', { keepTokenBoundary: true }));
+            expect(draft).toBe(`see ${link}.`);
         });
     });
 });

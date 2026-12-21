@@ -54,17 +54,25 @@ export function useComposerFileIntake({
     const { largeTextPasteOfferIdRef, setLargeTextPasteOffer } = largePasteState;
     const { mobileShell } = mobileShellState;
 
-    const insertCitationAtSelection = React.useCallback((citationText: string, leadingText: string) => {
+    const insertCitationAtSelection = React.useCallback((
+        citationText: string,
+        leadingText: string,
+        options?: { keepTokenBoundary?: boolean },
+    ) => {
         if (!citationText && !leadingText) return;
         const editor = composerRef.current;
         const currentMessage = editor?.getValue() ?? composerText.get();
         const selectionStart = editor?.getSelection().start ?? currentMessage.length;
         const selectionEnd = editor?.getSelection().end ?? currentMessage.length;
-        const insertionText = withInlineInsertionBoundaries(
+        const after = currentMessage.slice(selectionEnd);
+        const bounded = withInlineInsertionBoundaries(
             buildImagePasteInsertion(leadingText, citationText),
             currentMessage.slice(0, selectionStart),
-            currentMessage.slice(selectionEnd),
+            after,
         );
+        const insertionText = options?.keepTokenBoundary && !after && !/\s$/.test(bounded)
+            ? `${bounded} `
+            : bounded;
         insertTextAtSelection(insertionText, getFileMentionInputSourceForInsertedText(insertionText));
     }, [insertTextAtSelection, composerText, composerRef]);
 
