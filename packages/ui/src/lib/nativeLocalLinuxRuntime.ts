@@ -176,6 +176,11 @@ export type ChrootVerifyResult = z.infer<typeof chrootVerifyResultSchema>;
 export type LocalLinuxRuntimeProgress = z.infer<typeof runtimeProgressSchema>;
 export type LocalLinuxRuntimeProgressSubscription = Pick<PluginListenerHandle, 'remove'>;
 
+export const parseLocalLinuxRuntimeProgress = (value: unknown): LocalLinuxRuntimeProgress | null => {
+  const parsed = runtimeProgressSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
 export type LocalLinuxRuntimeDiagnosticRequest = {
   component: string;
   status: string;
@@ -220,8 +225,8 @@ export const listenForLocalLinuxRuntimeProgress = async (
   if (!pluginAvailable()) return null;
   try {
     return await LocalLinuxRuntime.addListener('runtimeProgress', (event) => {
-      const parsed = runtimeProgressSchema.safeParse(event);
-      if (parsed.success) listener(parsed.data);
+      const parsed = parseLocalLinuxRuntimeProgress(event);
+      if (parsed) listener(parsed);
     });
   } catch {
     return null;

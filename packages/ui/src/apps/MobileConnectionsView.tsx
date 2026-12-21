@@ -291,6 +291,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       case 'download_bun': return t('mobile.connect.localRuntime.progress.downloadingBun');
       case 'starting_provision': return t('mobile.connect.localRuntime.progress.preparingPackages');
       case 'apt_update': return t('mobile.connect.localRuntime.progress.aptUpdating');
+      case 'apt_download': return t('mobile.connect.localRuntime.progress.aptDownloading');
       case 'apt_install': return t('mobile.connect.localRuntime.progress.aptInstalling');
       case 'extract_node': return t('mobile.connect.localRuntime.progress.extractingNode');
       case 'extract_bun': return t('mobile.connect.localRuntime.progress.extractingBun');
@@ -323,6 +324,12 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   const runtimeProgressDetail = (() => {
     if (!localServerProgress) {
       return localServerStage ? null : null;
+    }
+    if (localServerProgress.phase === 'apt_download' && localServerProgress.totalBytes > 0) {
+      return t('mobile.connect.localRuntime.progress.downloadedOf', {
+        downloaded: formatRuntimeBytes(localServerProgress.downloadedBytes),
+        total: formatRuntimeBytes(localServerProgress.totalBytes),
+      });
     }
     if (localServerProgress.phase === 'apt_install' && localServerProgress.totalBytes === 100) {
       return t('mobile.connect.localRuntime.progress.aptPackage', {
@@ -549,11 +556,12 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
               onClick={() => void startLocalServer()}
             >
               <Icon name="server" className={cn('size-5 text-muted-foreground', isStartingLocalServer && 'animate-pulse')} />
-              <span className="flex flex-col">
+              <span className="flex min-w-0 flex-col">
                 <span className="typography-ui-label font-medium text-foreground">
-                  {isStartingLocalServer ? localServerStageLabel() : t('mobile.connect.localRuntime.title')}
+                  {isStartingLocalServer ? localRuntimeProgressLabel() : t('mobile.connect.localRuntime.title')}
                 </span>
                 <span className="typography-micro text-muted-foreground">{t('mobile.connect.localRuntime.description')}</span>
+                {localRuntimeProgressView}
               </span>
             </button>
           ) : null}

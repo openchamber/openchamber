@@ -578,6 +578,20 @@ final class UbuntuRuntimeProvisioner {
                 if (!stage.isEmpty()) progress.onProgress(stage, "", 0L, -1L, 0L);
                 return;
             }
+            if (line.startsWith("dlstatus:")) {
+                String[] fields = line.split(":", 6);
+                if (fields.length >= 6) {
+                    try {
+                        long downloaded = Long.parseLong(fields[4]);
+                        long total = Long.parseLong(fields[5]);
+                        String description = fields[2].isEmpty() ? "APT" : fields[2];
+                        progress.onProgress("apt_download", description, downloaded, total, 0L);
+                    } catch (NumberFormatException ignored) {
+                        // APT can emit descriptive status lines without byte counters.
+                    }
+                }
+                return;
+            }
             if (line.startsWith("pmstatus:")) {
                 String[] fields = line.split(":", 4);
                 if (fields.length >= 3) {
