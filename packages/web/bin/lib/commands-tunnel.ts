@@ -57,6 +57,7 @@ import {
   createSpinner,
   createProgress,
   printJson,
+  printDryRun,
   logStatus,
   formatProviderWithIcon as clackFormatProviderWithIcon,
 } from '../cli-output.js';
@@ -678,19 +679,10 @@ async function handleTunnelProfileSubcommand(
     }
 
     if (options.dryRun) {
-      const dryRunResult = {
-        ok: true,
-        dryRun: true,
+      printDryRun(options, 'Tunnel Profile Add', {
         action: existingIndex >= 0 ? 'overwrite' : 'create',
         profile: redactProfileForOutput({ name, provider, mode, hostname, token }, options.showSecrets),
-      };
-      if (isJsonMode(options)) {
-        printJson(dryRunResult);
-      } else if (!isQuietMode(options)) {
-        clackIntro('Tunnel Profile Add (dry-run)');
-        logStatus('info', `Would ${existingIndex >= 0 ? 'overwrite' : 'create'}: ${name} (${provider}/${mode})`, `${hostname} ${formatProfileTokenStatus({ token }, options.showSecrets)}`);
-        clackOutro('dry-run complete (no changes applied)');
-      }
+      }, [`Would ${existingIndex >= 0 ? 'overwrite' : 'create'}: ${name} (${provider}/${mode})\n${hostname} ${formatProfileTokenStatus({ token }, options.showSecrets)}`]);
       return;
     }
 
@@ -754,6 +746,11 @@ async function handleTunnelProfileSubcommand(
     const { profile, error } = resolveProfileByName(store.profiles, name, options.provider);
     if (!profile) {
       throw new Error(error);
+    }
+
+    if (options.dryRun) {
+      printDryRun(options, 'Tunnel Profile Remove', { action: 'remove', profile: redactProfileForOutput(profile, options.showSecrets) }, [`Would remove: ${profile.name} (${profile.provider}/${profile.mode})\n${profile.hostname}`]);
+      return;
     }
 
     const next = store.profiles.filter((entry) => entry.id !== profile.id);
@@ -1560,9 +1557,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         const { connectTtlMs, sessionTtlMs } = ttlOverrides;
 
         if (options.dryRun) {
-          const dryRunResult = {
-            ok: true,
-            dryRun: true,
+          printDryRun(options, 'Tunnel Start', {
             provider,
             mode,
             hostname: hostname || null,
@@ -1572,14 +1567,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
             connectTtlMs: connectTtlMs ?? null,
             sessionTtlMs: sessionTtlMs ?? null,
             httpsPort: options.httpsPort ?? null,
-          };
-          if (isJsonMode(options)) {
-            printJson(dryRunResult);
-          } else if (!isQuietMode(options)) {
-            clackIntro('Tunnel Start (dry-run)');
-            logStatus('info', `Would start ${clackFormatProviderWithIcon(provider)}/${mode}`, hostname || '(ephemeral URL)');
-            clackOutro('dry-run complete (no changes applied)');
-          }
+          }, [`Would start ${clackFormatProviderWithIcon(provider)}/${mode}\n${hostname || '(ephemeral URL)'}`]);
           return;
         }
 
@@ -1837,7 +1825,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         if (options.all) {
           const resolvedEntries = await resolveTargetInstance({ options, serveCommand, allowAutoStart: false, requireAll: true });
           entries = Array.isArray(resolvedEntries) ? resolvedEntries : [resolvedEntries];
-          if (entries.length > 1 && !options.force && canPrompt(options)) {
+          if (entries.length > 1 && !options.force && !options.dryRun && canPrompt(options)) {
             const shouldStop = await clackConfirm({
               message: `Stop tunnels on all ${entries.length} instances?`,
             });
@@ -1848,6 +1836,11 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
           }
         } else {
           entries = [await resolveTargetInstance({ options, serveCommand, allowAutoStart: false })];
+        }
+
+        if (options.dryRun) {
+          printDryRun(options, 'Tunnel Stop', { instances: entries.map((entry) => ({ port: entry.port })) }, entries.map((entry) => `Would stop tunnel on port ${entry.port}`));
+          return;
         }
 
         const results = [];

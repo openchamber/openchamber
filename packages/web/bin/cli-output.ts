@@ -122,6 +122,16 @@ function printJson(payload: JsonPayload) {
   process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
 }
 
+function printDryRun(options: OutputModeOptions, title: string, payload: JsonObject, lines: readonly string[]) {
+  if (isJsonMode(options)) {
+    printJson({ ok: true, dryRun: true, ...payload });
+  } else if (!isQuietMode(options)) {
+    intro(`${title} (dry-run)`);
+    for (const line of lines) logStatus('info', line);
+    outro('dry-run complete (no changes applied)');
+  }
+}
+
 export {
   intro,
   outro,
@@ -141,6 +151,7 @@ export {
   createSpinner,
   createProgress,
   printJson,
+  printDryRun,
   formatProviderWithIcon,
   logStatus,
 };

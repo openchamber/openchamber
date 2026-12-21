@@ -89,12 +89,19 @@ async function captureStdout(fn) {
   }
 }
 
+function runTunnelCommand(args) {
+  const { options, subcommand, tunnelAction } = parseArgs(['tunnel', ...args]);
+  return captureStdout(() => commands.tunnel(options, subcommand, tunnelAction));
+}
+
 async function startMockOpenChamberServer(options = {}) {
   const runtime = options.runtime || 'web';
   const pid = Number.isFinite(options.pid) ? options.pid : null;
+  const requests = [];
   let shutdownRequested = false;
   let closed = false;
   const server = createServer((req, res) => {
+    requests.push(`${req.method} ${req.url}`);
     if (req.method === 'GET' && req.url === '/api/system/info') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ runtime, pid }));
@@ -124,6 +131,7 @@ async function startMockOpenChamberServer(options = {}) {
   const port = typeof address === 'object' && address ? address.port : 0;
   return {
     port,
+    requests,
     get shutdownRequested() {
       return shutdownRequested;
     },
@@ -904,7 +912,7 @@ describe('serve host resolution', () => {
   });
 });
 
-describe('compatibility exports', () => {
+describe('tunnel commands', () => {
   it('allows tunnel profile migration before command options are initialized', async () => {
     await withTempOpenChamberDataDir(async () => {
       const store = ensureTunnelProfilesMigrated();
@@ -967,6 +975,37 @@ describe('compatibility exports', () => {
         mode: 'serve',
         httpsPort: 8443,
       }));
+    });
+  });
+
+  it('tunnel profile remove --dry-run reports the profile and keeps it saved', async () => {
+    await withTempOpenChamberDataDir(async () => {
+      await runTunnelCommand(['profile', 'add', '--provider', 'cloudflare', '--mode', 'managed-remote', '--name', 'prod-main', '--hostname', 'app.example.com', '--token', 'example-token', '--quiet']);
+
+      const output = await runTunnelCommand(['profile', 'remove', '--name', 'prod-main', '--dry-run', '--json']);
+
+      expect(ensureTunnelProfilesMigrated().profiles).toEqual([expect.objectContaining({ name: 'prod-main' })]);
+      expect(JSON.parse(output)).toMatchObject({ ok: true, dryRun: true, action: 'remove', profile: { name: 'prod-main' } });
+      expect(output).not.toContain('example-token');
+    });
+  });
+
+  it('tunnel stop --dry-run reports the instance and sends no stop request', async () => {
+    await withTempOpenChamberDataDir(async () => {
+      const server = await startMockOpenChamberServer();
+      const child = spawnOpenChamberLikeIdleProcess();
+      try {
+        fs.writeFileSync(await getPidFilePath(server.port), String(child.pid));
+        fs.writeFileSync(await getInstanceFilePath(server.port), JSON.stringify({ port: server.port, launchMode: 'daemon' }));
+
+        const output = await runTunnelCommand(['stop', '--port', String(server.port), '--dry-run', '--json']);
+
+        expect(server.requests).not.toContain('POST /api/openchamber/tunnel/stop');
+        expect(JSON.parse(output)).toMatchObject({ ok: true, dryRun: true, instances: [{ port: server.port }] });
+      } finally {
+        child.kill('SIGKILL');
+        await server.close();
+      }
     });
   });
 });

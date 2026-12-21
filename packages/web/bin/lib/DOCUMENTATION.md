@@ -111,6 +111,7 @@ Command modules implement user-facing commands and preserve output contracts acr
   - A public tunnel refuses an instance without a UI password, so an instance this command starts gets a generated one and shows it once. `--ui-password` cannot change a server that is already running, so an existing passwordless instance is a loud error carrying the stop/retry command.
   - When `OPENCHAMBER_UI_PASSWORD_FILE` is set, tunnel auto-start stops before launching a server. A generated password would lose to the file and could not authenticate the tunnel request. Serve first, then start the tunnel from a signed-in UI session.
   - The spinner is cleared rather than completed before the structured success output, so a started tunnel produces one `Tunnel started` report.
+  - The parser accepts `--dry-run` on every tunnel subcommand, so each subcommand that changes something has to read it. `stop`, `profile add` and `profile remove` check their input and find their target the same way the real command does, then return before the change. Every tunnel dry run prints through `printDryRun` (`../cli-output.js`): `ok` and `dryRun: true` in JSON, nothing under `--quiet`.
   - Receives `serveCommand` and `stopCommand` by dependency injection. Do not reach back into `cli.js` command globals from this module.
 
 ## Shared Helper Modules
