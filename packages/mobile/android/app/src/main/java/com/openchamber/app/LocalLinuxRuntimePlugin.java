@@ -92,18 +92,20 @@ public class LocalLinuxRuntimePlugin extends Plugin {
         Integer exitCode = call.getInt("exitCode");
         Boolean timedOut = call.getBoolean("timedOut");
 
-        RuntimeDiagnostics.ExportResult diagnostics = RuntimeDiagnostics.exportFailure(
-            appContext,
-            component == null ? "local_runtime" : component,
-            status == null ? "unknown" : status,
-            exitCode == null ? Integer.MIN_VALUE : exitCode,
-            timedOut != null && timedOut,
-            output
-        );
-        JSObject result = new JSObject();
-        result.put("location", diagnostics == null ? null : diagnostics.location);
-        result.put("exported", diagnostics != null && diagnostics.exported);
-        call.resolve(result);
+        WORKER.execute(() -> {
+            RuntimeDiagnostics.ExportResult diagnostics = RuntimeDiagnostics.exportFailure(
+                appContext,
+                component == null ? "local_runtime" : component,
+                status == null ? "unknown" : status,
+                exitCode == null ? Integer.MIN_VALUE : exitCode,
+                timedOut != null && timedOut,
+                output
+            );
+            JSObject result = new JSObject();
+            result.put("location", diagnostics == null ? null : diagnostics.location);
+            result.put("exported", diagnostics != null && diagnostics.exported);
+            call.resolve(result);
+        });
     }
 
     /** Reports whether the app UID can access the primary shared-storage tree. */
