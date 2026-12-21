@@ -17,6 +17,10 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 
 /**
@@ -161,35 +165,32 @@ final class UbuntuRuntimeProvisioner {
         File bunArchive = new File(artifactDirectory, BUN_ARCHIVE);
         long downloadedBytes = 0L;
         try {
-            RuntimeArtifactDownloader.Result node = RuntimeArtifactDownloader.download(
-                NODE_URL, NODE_SHA256, nodeArchive, MAX_NODE_BYTES,
-                "download_node", "Node.js " + NODE_VERSION, progress
+            RuntimeArtifactDownloads artifacts = downloadRuntimeArtifacts(
+                (nodeArtifact, artifactProgress) -> downloadRuntimeArtifact(
+                    nodeArtifact, nodeArchive, bunArchive, artifactProgress
+                ),
+                progress
             );
-            downloadedBytes += node.downloadedBytes;
-            if (!node.success) {
-                return new Result(
-                    node.checksumFailure ? Status.CHECKSUM_FAILED : Status.DOWNLOAD_FAILED,
-                    null,
-                    downloadedBytes,
-                    -1,
-                    false,
-                    "Node.js download: " + node.error
-                );
-            }
+            RuntimeArtifactDownloader.Result node = artifacts.node;
+            RuntimeArtifactDownloader.Result bun = artifacts.bun;
+            downloadedBytes += node.downloadedBytes + bun.downloadedBytes;
 
-            RuntimeArtifactDownloader.Result bun = RuntimeArtifactDownloader.download(
-                BUN_URL, BUN_SHA256, bunArchive, MAX_BUN_BYTES,
-                "download_bun", "Bun " + BUN_VERSION, progress
-            );
-            downloadedBytes += bun.downloadedBytes;
-            if (!bun.success) {
+            if (!node.success || !bun.success) {
+                RuntimeArtifactDownloader.Result failed = !node.success ? node : bun;
+                String artifactName = !node.success ? "Node.js" : "Bun";
+                Status failureStatus = failed.checksumFailure
+                    ? Status.CHECKSUM_FAILED
+                    : Status.DOWNLOAD_FAILED;
+                String otherFailure = !node.success && !bun.success
+                    ? "; Bun download: " + bun.error
+                    : "";
                 return new Result(
-                    bun.checksumFailure ? Status.CHECKSUM_FAILED : Status.DOWNLOAD_FAILED,
+                    failureStatus,
                     null,
                     downloadedBytes,
                     -1,
                     false,
-                    "Bun download: " + bun.error
+                    artifactName + " download: " + failed.error + otherFailure
                 );
             }
 
@@ -221,9 +222,160 @@ final class UbuntuRuntimeProvisioner {
             new File(bunArchive.getParentFile(), bunArchive.getName() + ".part").delete();
             reportProgress(progress, "runtime_ready", "OpenChamber runtime", 1L, 1L, 0L);
             return new Result(Status.READY, "/opt/openchamber", downloadedBytes);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return new Result(Status.TIMEOUT, null, downloadedBytes, -1, true,
+                "Runtime artifact download was interrupted");
+        } catch (ExecutionException failure) {
+            Throwable cause = failure.getCause() == null ? failure : failure.getCause();
+            return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes, -1, false,
+                "Runtime artifact download failed: " + cause.getClass().getSimpleName() + ": " + cause.getMessage());
         } catch (IOException | NoSuchAlgorithmException | RuntimeException error) {
             return new Result(Status.DOWNLOAD_FAILED, null, downloadedBytes, -1, false,
                 error.getClass().getSimpleName() + ": " + error.getMessage());
+        }
+    }
+
+    interface RuntimeArtifactDownloadOperation {
+        RuntimeArtifactDownloader.Result download(boolean nodeArtifact, RuntimeProgressListener progress);
+    }
+
+    static final class RuntimeArtifactDownloads {
+        final RuntimeArtifactDownloader.Result node;
+        final RuntimeArtifactDownloader.Result bun;
+
+        RuntimeArtifactDownloads(
+            RuntimeArtifactDownloader.Result node,
+            RuntimeArtifactDownloader.Result bun
+        ) {
+            this.node = node;
+            this.bun = bun;
+        }
+    }
+
+    private static final class CompletedArtifactDownload {
+        final boolean nodeArtifact;
+        final RuntimeArtifactDownloader.Result result;
+
+        CompletedArtifactDownload(boolean nodeArtifact, RuntimeArtifactDownloader.Result result) {
+            this.nodeArtifact = nodeArtifact;
+            this.result = result;
+        }
+    }
+
+    static RuntimeArtifactDownloads downloadRuntimeArtifacts(
+        RuntimeArtifactDownloadOperation operation,
+        RuntimeProgressListener progress
+    ) throws InterruptedException, ExecutionException {
+        CombinedRuntimeDownloadProgress combinedProgress = new CombinedRuntimeDownloadProgress(progress);
+        ExecutorService executor = Executors.newFixedThreadPool(2, runnable -> {
+            Thread thread = new Thread(runnable, "openchamber-runtime-artifact-download");
+            thread.setDaemon(true);
+            return thread;
+        });
+        ExecutorCompletionService<CompletedArtifactDownload> completion =
+            new ExecutorCompletionService<>(executor);
+        completion.submit(() -> new CompletedArtifactDownload(
+            true, operation.download(true, combinedProgress.nodeListener())
+        ));
+        completion.submit(() -> new CompletedArtifactDownload(
+            false, operation.download(false, combinedProgress.bunListener())
+        ));
+
+        RuntimeArtifactDownloader.Result node = null;
+        RuntimeArtifactDownloader.Result bun = null;
+        try {
+            for (int completed = 0; completed < 2; completed++) {
+                CompletedArtifactDownload result = completion.take().get();
+                if (result.nodeArtifact) node = result.result;
+                else bun = result.result;
+            }
+            if (node == null || bun == null) {
+                throw new ExecutionException(new IllegalStateException("A runtime artifact download returned no result"));
+            }
+            return new RuntimeArtifactDownloads(node, bun);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static RuntimeArtifactDownloader.Result downloadRuntimeArtifact(
+        boolean nodeArtifact,
+        File nodeArchive,
+        File bunArchive,
+        RuntimeProgressListener progress
+    ) {
+        try {
+            return nodeArtifact
+                ? RuntimeArtifactDownloader.download(
+                    NODE_URL, NODE_SHA256, nodeArchive, MAX_NODE_BYTES,
+                    "download_node", "Node.js " + NODE_VERSION, progress
+                )
+                : RuntimeArtifactDownloader.download(
+                    BUN_URL, BUN_SHA256, bunArchive, MAX_BUN_BYTES,
+                    "download_bun", "Bun " + BUN_VERSION, progress
+                );
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException failure) {
+            return new RuntimeArtifactDownloader.Result(
+                false,
+                false,
+                0L,
+                -1L,
+                false,
+                failure.getClass().getSimpleName() + ": " + failure.getMessage()
+            );
+        }
+    }
+
+    static final class CombinedRuntimeDownloadProgress {
+        private final RuntimeProgressListener listener;
+        private long nodeDownloadedBytes;
+        private long nodeTotalBytes = -1L;
+        private long nodeBytesPerSecond;
+        private long bunDownloadedBytes;
+        private long bunTotalBytes = -1L;
+        private long bunBytesPerSecond;
+
+        CombinedRuntimeDownloadProgress(RuntimeProgressListener listener) {
+            this.listener = listener;
+        }
+
+        RuntimeProgressListener nodeListener() {
+            return (phase, artifact, downloadedBytes, totalBytes, bytesPerSecond) ->
+                report(true, downloadedBytes, totalBytes, bytesPerSecond);
+        }
+
+        RuntimeProgressListener bunListener() {
+            return (phase, artifact, downloadedBytes, totalBytes, bytesPerSecond) ->
+                report(false, downloadedBytes, totalBytes, bytesPerSecond);
+        }
+
+        private synchronized void report(
+            boolean nodeArtifact,
+            long downloadedBytes,
+            long totalBytes,
+            long bytesPerSecond
+        ) {
+            if (nodeArtifact) {
+                nodeDownloadedBytes = downloadedBytes;
+                nodeTotalBytes = totalBytes;
+                nodeBytesPerSecond = bytesPerSecond;
+            } else {
+                bunDownloadedBytes = downloadedBytes;
+                bunTotalBytes = totalBytes;
+                bunBytesPerSecond = bytesPerSecond;
+            }
+            if (listener == null) return;
+            long combinedTotal = nodeTotalBytes > 0L && bunTotalBytes > 0L
+                ? nodeTotalBytes + bunTotalBytes
+                : -1L;
+            listener.onProgress(
+                "download_runtime_assets",
+                "Node.js and Bun",
+                nodeDownloadedBytes + bunDownloadedBytes,
+                combinedTotal,
+                nodeBytesPerSecond + bunBytesPerSecond
+            );
         }
     }
 

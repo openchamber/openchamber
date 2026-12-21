@@ -35,7 +35,7 @@ public class UbuntuRuntimeProvisionerTest {
         );
 
         assertTrue(script.contains("unshare -m --propagation private"));
-        assertTrue(script.contains("apt-get update"));
+        assertTrue(script.contains("apt-get -o APT::Status-Fd=1 update"));
         assertTrue(script.contains("build-essential"));
         assertTrue(script.contains("tar -xJf"));
         assertTrue(script.contains("unzip -oq"));
@@ -107,6 +107,51 @@ public class UbuntuRuntimeProvisionerTest {
     }
 
     @Test
+    public void downloadsNodeAndBunAtTheSameTimeAndAggregatesTheirProgress() throws Exception {
+        java.util.concurrent.CountDownLatch bothStarted = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.atomic.AtomicInteger activeDownloads = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger maximumConcurrentDownloads = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.List<String> progressPhases = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        java.util.List<Long> progressBytes = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        java.util.List<Long> progressTotals = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+
+        UbuntuRuntimeProvisioner.RuntimeArtifactDownloads results =
+            UbuntuRuntimeProvisioner.downloadRuntimeArtifacts((nodeArtifact, progress) -> {
+                int active = activeDownloads.incrementAndGet();
+                maximumConcurrentDownloads.updateAndGet(previous -> Math.max(previous, active));
+                bothStarted.countDown();
+                try {
+                    assertTrue("Node.js and Bun downloads should overlap",
+                        bothStarted.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                    progress.onProgress(
+                        nodeArtifact ? "download_node" : "download_bun",
+                        nodeArtifact ? "Node.js" : "Bun",
+                        nodeArtifact ? 100L : 200L,
+                        nodeArtifact ? 1_000L : 2_000L,
+                        nodeArtifact ? 10L : 20L
+                    );
+                    return new RuntimeArtifactDownloader.Result(true, false, 0L, 1L, false, null);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                } finally {
+                    activeDownloads.decrementAndGet();
+                }
+            }, (phase, artifact, downloadedBytes, totalBytes, bytesPerSecond) -> {
+                progressPhases.add(phase);
+                progressBytes.add(downloadedBytes);
+                progressTotals.add(totalBytes);
+            });
+
+        assertTrue(results.node.success);
+        assertTrue(results.bun.success);
+        assertEquals(2, maximumConcurrentDownloads.get());
+        assertTrue(progressPhases.contains("download_runtime_assets"));
+        assertEquals(Long.valueOf(300L), progressBytes.get(progressBytes.size() - 1));
+        assertEquals(Long.valueOf(3_000L), progressTotals.get(progressTotals.size() - 1));
+    }
+
+    @Test
     public void rejectsMissingDnsAndInvalidIds() {
         assertFalse(UbuntuRuntimeProvisioner.hasValidDnsServers(null));
         assertFalse(UbuntuRuntimeProvisioner.hasValidDnsServers(Arrays.asList("not-an-ip")));
@@ -145,7 +190,7 @@ public class UbuntuRuntimeProvisionerTest {
             Arrays.asList("192.0.2.53")
         );
         String guestPath = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-        int aptPosition = script.indexOf("apt-get update");
+        int aptPosition = script.indexOf("apt-get -o APT::Status-Fd=1 update");
         int setupPathPosition = script.indexOf(guestPath);
         int verifyPathPosition = script.lastIndexOf(guestPath);
         int nodeVerifyPosition = script.indexOf("resolvePackageBundledOpenCodeServerDir");

@@ -289,6 +289,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       case 'ubuntu_ready': return t('mobile.connect.localRuntime.progress.ubuntuReady');
       case 'download_node': return t('mobile.connect.localRuntime.progress.downloadingNode');
       case 'download_bun': return t('mobile.connect.localRuntime.progress.downloadingBun');
+      case 'download_runtime_assets': return t('mobile.connect.localRuntime.stage.installingRuntime');
       case 'starting_provision': return t('mobile.connect.localRuntime.progress.preparingPackages');
       case 'apt_update': return t('mobile.connect.localRuntime.progress.aptUpdating');
       case 'apt_download': return t('mobile.connect.localRuntime.progress.aptDownloading');
