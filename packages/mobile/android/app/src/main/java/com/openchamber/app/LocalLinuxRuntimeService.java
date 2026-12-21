@@ -36,13 +36,12 @@ public final class LocalLinuxRuntimeService extends Service {
 
     private static volatile java.lang.Process activeProcess;
     private static final AtomicBoolean STARTING = new AtomicBoolean(false);
+    private static final Object PROCESS_START_LOCK = new Object();
+    private static final AtomicBoolean GROUP_CLEANUP_SCHEDULED = new AtomicBoolean(false);
 
     private Thread processOutputReader;
     private volatile Thread launcherThread;
     private volatile boolean stopping;
-    private final Object processStartLock = new Object();
-    private final java.util.concurrent.atomic.AtomicBoolean groupCleanupScheduled =
-        new java.util.concurrent.atomic.AtomicBoolean(false);
 
     @Override
     public void onCreate() {
@@ -167,7 +166,12 @@ public final class LocalLinuxRuntimeService extends Service {
             );
             java.io.File processGroupFile = LocalServerCredentialStore.processGroupFile(app);
             java.lang.Process process;
-            synchronized (processStartLock) {
+            synchronized (PROCESS_START_LOCK) {
+                while (LocalServerLifecyclePolicy.shouldWaitForProcessCleanup(
+                    GROUP_CLEANUP_SCHEDULED.get(), stopping
+                )) {
+                    PROCESS_START_LOCK.wait(50L);
+                }
                 if (!LocalServerLifecyclePolicy.shouldLaunchProcess(stopping)) return;
                 // A marker left by a previously killed app process must never be treated as
                 // ownership of a newly reused PID/process-group ID.
@@ -258,7 +262,7 @@ public final class LocalLinuxRuntimeService extends Service {
     }
 
     private void stopServer() {
-        synchronized (processStartLock) {
+        synchronized (PROCESS_START_LOCK) {
             stopping = true;
             if (activeProcess == null
                 && !LocalServerLifecyclePolicy.shouldPreserveProcessGroupMarker(readState(this))) {
@@ -281,7 +285,7 @@ public final class LocalLinuxRuntimeService extends Service {
      * entire process group on a background thread so the Android main thread never waits.
      */
     private void scheduleServerProcessGroupTermination() {
-        if (!groupCleanupScheduled.compareAndSet(false, true)) return;
+        if (!GROUP_CLEANUP_SCHEDULED.compareAndSet(false, true)) return;
         Context app = getApplicationContext();
         java.io.File groupFile = LocalServerCredentialStore.processGroupFile(app);
         final java.lang.Process process = activeProcess;
@@ -307,7 +311,10 @@ public final class LocalLinuxRuntimeService extends Service {
                 if (process != null && isRunning(process)) process.destroy();
                 if (activeProcess == process) activeProcess = null;
                 groupFile.delete();
-                groupCleanupScheduled.set(false);
+                GROUP_CLEANUP_SCHEDULED.set(false);
+                synchronized (PROCESS_START_LOCK) {
+                    PROCESS_START_LOCK.notifyAll();
+                }
             }
         }, "openchamber-server-process-cleanup");
         cleanup.setDaemon(true);
@@ -478,7 +485,7 @@ public final class LocalLinuxRuntimeService extends Service {
     @Override
     public void onDestroy() {
         boolean wasStopping;
-        synchronized (processStartLock) {
+        synchronized (PROCESS_START_LOCK) {
             wasStopping = stopping;
             stopping = true;
             if (activeProcess == null
