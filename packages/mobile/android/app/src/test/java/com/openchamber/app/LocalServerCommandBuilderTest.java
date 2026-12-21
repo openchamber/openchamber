@@ -49,7 +49,7 @@ public class LocalServerCommandBuilderTest {
         );
 
         assertTrue(command.contains("PASSWORD_FILE="));
-        assertTrue(command.contains("PASSWORD=\"$(cat \"$PASSWORD_FILE\")\""));
+        assertTrue(command.contains("PASSWORD=\"$(\"$BB\" cat \"$PASSWORD_FILE\")\""));
         assertFalse(command.contains("super-secret"));
     }
 
