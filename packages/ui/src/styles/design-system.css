@@ -925,10 +925,9 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   overflow: hidden !important;
 }
 
-/* Rows a Work status card reveals fade in while the card eases into its new
-   height, on the same spring. */
+/* Approximate the layout spring within 1.4% so iOS WebKit can composite the fade. */
 .oc-status-reveal {
-  transition: opacity var(--oc-motion-layout-duration) var(--oc-motion-layout-easing);
+  transition: opacity var(--oc-motion-layout-duration) cubic-bezier(0.217, 0.267, 0.068, 1.106);
 }
 
 @starting-style {
