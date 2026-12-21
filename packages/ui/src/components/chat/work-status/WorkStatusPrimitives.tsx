@@ -422,8 +422,8 @@ export const WorkStatusFoldRow: React.FC<{
     <WorkStatusRow
       leading={(
         <Icon
-          name={open ? 'arrow-down-s' : 'arrow-right-s'}
-          className="size-[0.8125rem] shrink-0 text-muted-foreground rtl:-scale-x-100"
+          name={open ? 'arrow-up-s' : 'arrow-down-s'}
+          className="size-[0.8125rem] shrink-0 text-muted-foreground"
         />
       )}
       muted
