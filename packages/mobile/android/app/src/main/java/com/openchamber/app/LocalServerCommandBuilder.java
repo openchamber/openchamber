@@ -56,7 +56,7 @@ final class LocalServerCommandBuilder {
             "[ -f \"$PASSWORD_FILE\" ] || { echo OPENCHAMBER_PASSWORD_FILE_MISSING >&2; exit 80; }",
             "[ -d \"$ANDROID_STORAGE\" ] || { echo OPENCHAMBER_SHARED_STORAGE_UNAVAILABLE >&2; exit 81; }",
             "[ -d \"$WORKSPACE\" ] || { echo OPENCHAMBER_WORKSPACE_UNAVAILABLE >&2; exit 82; }",
-            "PASSWORD=\"$(cat \"$PASSWORD_FILE\")\"",
+            "PASSWORD=\"$(\"$BB\" cat \"$PASSWORD_FILE\")\"",
             "[ -n \"$PASSWORD\" ] || { echo OPENCHAMBER_PASSWORD_EMPTY >&2; exit 83; }",
             "\"$BB\" mkdir -p \"$ROOTFS/proc\" \"$ROOTFS/dev\" \"$ROOTFS/sys\" \"$ROOTFS/storage/emulated/0\" \"$ROOTFS/workspace\"",
             "[ ! -L \"$ROOTFS/sdcard\" ] || \"$BB\" rm -f \"$ROOTFS/sdcard\"",
