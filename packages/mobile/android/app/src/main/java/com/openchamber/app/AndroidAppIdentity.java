@@ -75,7 +75,7 @@ final class AndroidAppIdentity {
             for (String item : raw.split("\\s+")) {
                 try {
                     long parsed = Long.parseLong(item);
-                    if (parsed >= 0 && parsed <= Integer.MAX_VALUE) groups.add((int) parsed);
+                    if (parsed > 0 && parsed <= Integer.MAX_VALUE) groups.add((int) parsed);
                 } catch (NumberFormatException ignored) {
                     // Ignore malformed values from a test fixture or a truncated proc record.
                 }
@@ -90,7 +90,7 @@ final class AndroidAppIdentity {
         TreeSet<Integer> validated = new TreeSet<>();
         for (Integer group : groups) {
             if (group == null || group <= 0) {
-                throw new IllegalArgumentException("Supplementary group IDs must be non-negative integers");
+                throw new IllegalArgumentException("Supplementary group IDs must be positive integers");
             }
             validated.add(group);
         }
