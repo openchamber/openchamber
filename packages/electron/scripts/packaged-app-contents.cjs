@@ -3,6 +3,7 @@ const path = require('node:path');
 const { speechAddonPaths, speechPlatformPackage, SPEECH_NATIVE_PACKAGES } = require('./speech-native-packages.cjs');
 
 const WEB_PACKAGE = 'node_modules/@openchamber/web';
+const conptyPath = arch => `${WEB_PACKAGE}/build/server/lib/terminal/conpty/win32-${arch}/conpty.node`;
 
 const FORBIDDEN_DIRECTORIES = [`${WEB_PACKAGE}/dist`, `${WEB_PACKAGE}/server`, `${WEB_PACKAGE}/bin`];
 
@@ -50,7 +51,7 @@ const requiredUnpackedFiles = (target) => {
   return [
     ...REQUIRED_UNPACKED_FILES,
     ...speechAddonPaths({ platform, arch }),
-    ...(platform === 'win32' ? [`node_modules/7zip-bin/win/${arch}/7za.exe`] : []),
+    ...(platform === 'win32' ? [`node_modules/7zip-bin/win/${arch}/7za.exe`, conptyPath(arch)] : []),
   ];
 };
 
@@ -83,6 +84,12 @@ const readAsarFiles = (asarPath) => {
 const findPackagedAppContentProblems = (files, target) => {
   const byPath = new Map(files.map((file) => [file.path, file]));
   const problems = [];
+  const { platform, arch } = packageTarget(target);
+  for (const file of files) {
+    if (file.path.endsWith('/conpty.node') && (platform !== 'win32' || file.path !== conptyPath(arch))) {
+      problems.push(`Unexpected ConPTY binding: ${file.path}`);
+    }
+  }
   const strayAppFiles = files.filter((file) => !file.path.startsWith('node_modules/') && !APP_FILES.includes(file.path));
   if (strayAppFiles.length > 0) {
     const examples = strayAppFiles.slice(0, 5).map((file) => file.path).join(', ');
@@ -128,11 +135,17 @@ const verifyPackagedAppContents = (resourcesPath, target, readBinaryArchitecture
     }
   }
   const { platform, arch } = packageTarget(target);
-  for (const addon of speechAddonPaths({ platform, arch })) {
+  const addons = speechAddonPaths({ platform, arch });
+  if (platform === 'win32') addons.push(conptyPath(arch));
+  for (const addon of addons) {
     const addonPath = path.join(`${asarPath}.unpacked`, addon);
     if (!fs.existsSync(addonPath)) continue;
     const actual = readBinaryArchitecture(addonPath, platform);
     if (actual !== arch) problems.push(`${addon} is ${actual}, expected ${arch}`);
+    if (addon === conptyPath(arch)) {
+      const { verifyBinding } = require('../../web/server/lib/terminal/conpty/loader.cjs');
+      verifyBinding(addonPath, arch, require('../../web/package.json').dependencies['node-pty']);
+    }
   }
   const ripgrep = path.join(resourcesPath, 'ripgrep', RIPGREP_BINARY);
   if (!fs.existsSync(ripgrep)) {

@@ -242,6 +242,52 @@ describe('terminal runtime', () => {
     expect(importPty.mock.calls).toEqual([['bun-pty'], ['node-pty']]);
   });
 
+  it('releases Windows PTY pipes on exit and cancels a shell before its first output', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const children = [];
+    const harness = createHarness({
+      loadPtyProvider: () => ({
+        backend: 'node-pty',
+        spawn() {
+          const events = new EventEmitter();
+          const child = {
+            pid: 0,
+            _deferreds: [],
+            resize() { this._deferreds.push(() => { throw new Error('Resize after exit'); }); },
+            _agent: {
+              inSocket: { destroy() { child.inputClosed = true; } },
+              _conoutSocketWorker: { dispose() { child.workerClosed = true; } },
+              kill() { child.cancelled = true; },
+            },
+            onData(fn) { events.on('data', fn); },
+            onExit(fn) { events.on('exit', fn); },
+            kill() { throw new Error('Waiting for first output'); },
+            events,
+          };
+          children.push(child);
+          return child;
+        },
+      }),
+    });
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const id = await harness.runtime.createSession({ cwd: '/repo' });
+      children[0].events.emit('data', 'last line');
+      children[0].events.emit('exit', { exitCode: 37 });
+      expect(harness.runtime.readTerminal(id)).toMatchObject({ text: 'last line', exitCode: 37 });
+      expect(children[0]).toMatchObject({ inputClosed: true, workerClosed: true });
+      expect(children[0].cancelled).toBeUndefined();
+      const sessionId = await harness.runtime.createSession({ cwd: '/repo' });
+      children[1].resize(120, 42);
+      harness.routes.post.get('/api/terminal/force-kill')({ body: { sessionId } }, createResponse());
+      for (const resize of children[1]._deferreds) resize();
+      expect(children[1]).toMatchObject({ inputClosed: true, workerClosed: true, cancelled: true });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      await harness.runtime.shutdown();
+    }
+  });
+
   it('replaces only exited action runs and keeps session capacity available across reruns', async () => {
     const harness = createHarness();
     try {

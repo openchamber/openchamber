@@ -8,8 +8,7 @@ import { findAttachmentCitationRanges, findLocalFileLinks } from '../../attachme
 import { resolveHighlightSegments, DEFAULT_HIGHLIGHT_CLASS, type HighlightRange } from '../../composerHighlight';
 import { findSessionLinks, sessionLinkKey } from '@/lib/sessionLinks';
 import { findWebLinks } from '../referenceLinks';
-import { filterKnownTokens, scanPrefixTokens } from '../language/prefixTokens';
-import { tokenizeComposer, tokenizeMentions, type ComposerLanguageContext } from '../language/tokenize';
+import { tokenizeComposer, type ComposerLanguageContext } from '../language/tokenize';
 
 export const setLanguageContext = StateEffect.define<ComposerLanguageContext>();
 
@@ -136,7 +135,12 @@ const basename = (path: string): string => {
 
 type ReferenceChipDecorations = { chips: DecorationSet; glue: DecorationSet };
 
-function referenceChips(text: string, context: ComposerLanguageContext, typingEnd: number | null): ReferenceChipDecorations {
+function referenceChips(
+    text: string,
+    context: ComposerLanguageContext,
+    typingEnd: number | null,
+    { mentions, skills, snippets }: ReturnType<typeof tokenizeComposer>,
+): ReferenceChipDecorations {
     if (context.inputMode === 'shell' || !text) return { chips: Decoration.none, glue: Decoration.none };
     const themeVariant = context.fileIconVariant ?? 'dark';
     const chips: ChipRange[] = [];
@@ -174,11 +178,11 @@ function referenceChips(text: string, context: ComposerLanguageContext, typingEn
         }
     }
 
-    if (text.includes('@')) {
+    if (mentions.length) {
         const hint = context.mentionDismissal?.hint;
         const titleOf = (name: string) => (hint ? `@${name}\n${hint}` : `@${name}`);
         const dismissable = (name: string) => (context.mentionDismissal ? name : undefined);
-        for (const mention of tokenizeMentions(text, context)) {
+        for (const mention of mentions) {
             const name = text.slice(mention.start + 1, mention.end);
             if (mention.kind === 'agent') {
                 addToken(mention.start, mention.end, new ReferenceChipWidget(name, titleOf(name), AGENT_CHIP_ICON_HREF, { dismissName: dismissable(name.toLowerCase()) }));
@@ -189,13 +193,11 @@ function referenceChips(text: string, context: ComposerLanguageContext, typingEn
         }
     }
 
-    if (context.knownSkillNames) {
-        for (const token of filterKnownTokens(scanPrefixTokens(text, '$'), context.knownSkillNames)) {
-            addToken(token.start, token.end, new ReferenceChipWidget(token.name, `$${token.name}`, SKILL_CHIP_ICON_HREF));
-        }
+    for (const token of skills) {
+        addToken(token.start, token.end, new ReferenceChipWidget(token.name, `$${token.name}`, SKILL_CHIP_ICON_HREF));
     }
 
-    for (const token of filterKnownTokens(scanPrefixTokens(text, '#'), context.knownSnippetTriggers)) {
+    for (const token of snippets) {
         addToken(token.start, token.end, new ReferenceChipWidget(token.name, `#${token.name}`, SNIPPET_CHIP_ICON_HREF));
     }
 
@@ -232,7 +234,8 @@ function referenceChips(text: string, context: ComposerLanguageContext, typingEn
 const chipGlue = Decoration.mark({ attributes: { style: 'white-space: nowrap' } });
 
 function buildDecorations(text: string, context: ComposerLanguageContext, typingEnd: number | null = null) {
-    const ranges = tokenizeComposer(text, context);
+    const tokens = tokenizeComposer(text, context);
+    const { ranges } = tokens;
     const builder = new RangeSetBuilder<Decoration>();
     for (const segment of resolveHighlightSegments(text, ranges)) {
         if (segment.className === DEFAULT_HIGHLIGHT_CLASS) continue;
@@ -240,7 +243,7 @@ function buildDecorations(text: string, context: ComposerLanguageContext, typing
     }
     return {
         highlights: builder.finish(),
-        ...referenceChips(text, context, typingEnd),
+        ...referenceChips(text, context, typingEnd, tokens),
         isolates: context.inputMode === 'shell' && text.length > 0
             ? Decoration.set([ltrIsolate.range(0, text.length)])
             : technicalIsolates(ranges),

@@ -6,6 +6,12 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
 
 ## Invariants
 
+- The web build carries both patched Windows terminal addons. Electron keeps
+  the target's `conpty.node` unpacked and excludes stock copies. The package
+  check verifies its PE architecture and digest. The desktop smoke workflow
+  starts a real terminal with the installed executable on each Windows CPU.
+  The managed OpenCode server has its own separate `@lydell/node-pty`.
+
 - The macOS vibrancy addon uses the Node-API headers from the build Node
   installation. `afterPack` compiles for the target architecture into Resources
   before signing. Development loads its separate build from `.cache`.

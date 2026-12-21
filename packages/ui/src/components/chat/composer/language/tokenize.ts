@@ -47,16 +47,18 @@ export function tokenizeMentions(
     return ranges;
 }
 
-export function tokenizeComposer(
-    text: string,
-    context: ComposerLanguageContext,
-): HighlightRange[] {
-    if (!text || context.inputMode === 'shell') return [];
+export function tokenizeComposer(text: string, context: ComposerLanguageContext) {
+    if (!text || context.inputMode === 'shell') return { ranges: [], mentions: [], skills: [], snippets: [] };
 
+    const mentions = tokenizeMentions(text, context);
+    const skills = context.knownSkillNames
+        ? filterKnownTokens(scanPrefixTokens(text, '$'), context.knownSkillNames)
+        : [];
+    const snippets = filterKnownTokens(scanPrefixTokens(text, '#'), context.knownSnippetTriggers);
     const ranges: HighlightRange[] = [
         ...tokenizeMarkdown(text),
         ...highlightFencedCode(text),
-        ...mentionRangesToHighlightRanges(tokenizeMentions(text, context)),
+        ...mentionRangesToHighlightRanges(mentions),
         ...pathHighlightRanges(text),
     ];
 
@@ -64,13 +66,11 @@ export function tokenizeComposer(
         ranges.push({ start: token.start, end: token.end, style: 'mentionCommand' });
     }
 
-    if (context.knownSkillNames) {
-        for (const token of filterKnownTokens(scanPrefixTokens(text, '$'), context.knownSkillNames)) {
-            ranges.push({ start: token.start, end: token.end, style: 'mentionCommand' });
-        }
+    for (const token of skills) {
+        ranges.push({ start: token.start, end: token.end, style: 'mentionCommand' });
     }
 
-    for (const token of filterKnownTokens(scanPrefixTokens(text, '#'), context.knownSnippetTriggers)) {
+    for (const token of snippets) {
         ranges.push({ start: token.start, end: token.end, style: 'mentionSnippet' });
     }
 
@@ -80,5 +80,5 @@ export function tokenizeComposer(
         }
     }
 
-    return ranges;
+    return { ranges, mentions, skills, snippets };
 }

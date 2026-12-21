@@ -46,7 +46,7 @@ The runtime also exposes `listTerminals({ directory })` and `readTerminal(sessio
 - Restarts are serialized per terminal. Each restart spawns and wires the replacement before terminating the old process, retaining the terminal ID. Command-mode sessions reject restart with HTTP 400 instead of silently turning into interactive shells with stale action metadata.
 - A restart rechecks session ownership before and after PTY creation. Close, force-kill, idle removal, or shutdown can invalidate it while spawn is pending. A late replacement is terminated instead of being attached to a retired session.
 - A delete that arrives while create is still pending leaves a cancellation tombstone. When the PTY arrives, the runtime terminates it immediately, never inserts the session into the live map, and returns a create error while the delete still succeeds.
-- Close uses SIGTERM with bounded SIGKILL escalation. Force-kill and idle cleanup terminate process groups immediately where supported. Idle cleanup skips a running agent action run: it ends when the agent stops it, its session is archived or deleted, or the server stops. Removal explicitly sends a fatal scoped closure and evicts client projections even when a PTY backend fails to emit `onExit`; attached terminals are not considered idle.
+- POSIX close uses SIGTERM with bounded SIGKILL escalation. Windows node-pty uses ConPTY teardown for both close and force-kill. Force-kill and idle cleanup terminate process groups immediately where supported. Idle cleanup skips a running agent action run: it ends when the agent stops it, its session is archived or deleted, or the server stops. Removal explicitly sends a fatal scoped closure and evicts client projections even when a PTY backend fails to emit `onExit`; attached terminals are not considered idle.
 - Shutdown is single-flight, rejects new creates, cancels pending creates, and waits for pending creates and restarts before clearing live sessions. A PTY that arrives during shutdown follows the same cancellation cleanup as a pending create that was explicitly closed.
 - On POSIX, shutdown disconnects input and gives terminal workloads a shared 20-second SIGTERM grace. Process-table snapshots retain descendant ownership across shell exit and separate job-control groups; PID start times guard against reused PIDs. Linux reads `/proc` directly so minimal containers do not need `ps`. Shells remain open until the workloads exit, then receive SIGHUP. An exec'ed server receives SIGTERM and the full grace even though it occupies the shell PID. Remaining processes receive SIGKILL at the deadline. A process-table failure warns and forces known owned processes closed. Windows retains ConPTY-owned teardown because it has no POSIX signal protocol.
 
@@ -84,6 +84,33 @@ and enters the existing warning and forced-cleanup path. Pending replay state
 keeps the original empty-string sentinel and bounded mutable fragments.
 
 ## Decisions
+
+### Why Windows cleanup uses the node-pty agent
+
+Windows Node and Electron load the verified `conpty.node` beside the terminal
+runtime before the first node-pty spawn. The pinned JS agent reads its native
+module from `lib/utils.js` once and caches it. A preloaded agent, a different
+node-pty version, or a missing or mismatched binding fails terminal creation.
+The stock addon leaks three handles per natural exit. The server uses the
+Windows system console, so it needs no sidecar `conpty.dll`.
+
+The native patch transfers console ownership under the same lock as kill.
+The thread-safe function finalizer runs after JS gets the exit code. It
+also runs when Worker shutdown skips JS delivery. It closes on a separate thread so
+paused output cannot block the event loop or exhaust the libuv pool.
+The addon stays pinned while that thread executes. The thread releases the
+library reference from `PtyConnect` after closing the console.
+
+Rebuild both checked-in Node-API binaries from the repository root with
+`node scripts/windows-pty/build.mjs` on Windows x64 after a frozen Bun install.
+Use Visual Studio 2022 Build Tools with MSVC 14.44.35207 for x64 and ARM64,
+Windows SDK 10.0.26100.0, Git, tar and Node 24. The build verifies Node's
+headers and import libraries, uses node-gyp's delay-load hook for Electron
+and writes per-architecture SHA-256 digests. The patch adapts
+[node-pty #991](https://github.com/microsoft/node-pty/pull/991) to beta.19.
+Remove it and the loader when an upstream release passes the same exit tests.
+
+In node-pty 1.2.0-beta.19, `WindowsTerminal.kill` waits for the first output and rejects POSIX signals. The agent can cancel a pending launch immediately. After natural exit the library drains output but leaves its input socket and output worker open. Release both on `onExit` so the last line and exit code reach the session. Recheck this private interface when updating node-pty. The native addon removes its pseudoconsole from the handle table before calling JavaScript, leaving 3 native handles per natural exit on Windows even after both pipes close.
 
 ### Why PowerShell aliases need a launch probe
 
@@ -143,7 +170,7 @@ Terminal tests use Vitest through the web package script. Auth and relay tests
 use Bun's test runner:
 
 ```sh
-bun run --cwd packages/web test server/lib/terminal
+(cd packages/web && bun x vitest run server/lib/terminal)
 bun test packages/web/server/lib/ui-auth/ui-auth.test.js
 bun test packages/web/server/lib/relay/cross-compat.test.js
 ```

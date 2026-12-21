@@ -289,6 +289,15 @@ test('streaming preserves already displayed blocks and ignores a shorter update'
     expect(view.element.textContent).toBe('First.Second.Third.Fourth.');
     view.update(longer, false);
     expect(view.element.querySelector('[data-oc-markdown-block]')).toBe(first);
+    view.update('First.\n\n\u200b\n\n\u200b\n\nFourth.', false);
+    const last = view.lastBlock;
+    view.update('First.\n\n\u200b\n\nThird.\n\nFourth.', true);
+    expect(view.element.textContent).toBe('First.Third.Fourth.');
+    expect(view.lastBlock).toBe(last);
+    view.update('\u200b\n\n\u200b\n\nThird.\n\nFourth.', false);
+    view.update(longer, true);
+    expect(view.element.textContent).toBe('First.Second.Third.Fourth.');
+    expect(view.lastBlock).toBe(last);
   } finally {
     view.dispose();
   }

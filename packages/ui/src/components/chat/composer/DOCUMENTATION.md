@@ -1342,8 +1342,10 @@ copy.
    enable file or directory searches containing spaces. Only typing and pasting open a picker: text the app sets
    through the editor's `value` prop (a restored draft, a git conflict prompt)
    arrives with `ComposerChange.fromValueProp` and closes any open picker.
-- `tokenize.ts` — one pass producing every highlight range. Adding a construct
-   to the language means adding it here, once.
+- `tokenize.ts` produces highlight ranges and passes the same mentions, skills
+  and snippets to the chip builder for that edit. A token at the typing boundary
+  keeps its highlight while its chip waits. Attachment chips scan separately
+  because they also include pending and missing files.
 
 ### Why completion follows selection and not chip rendering
 

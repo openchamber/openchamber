@@ -243,12 +243,9 @@ export class NativeMarkdownView {
         this.element.replaceChildren(this.root);
         changed = true;
       }
-      let cursor = this.root.firstChild;
       for (let index = 0; index < sources.length; index += 1) {
         const source = sources[index];
         const previousBlock = this.blocks[index];
-        const previousEnd = previousBlock?.nodes.at(-1);
-        if (previousEnd) cursor = previousEnd.nextSibling;
         if (previousBlock?.source === source) continue;
         if (split && previousBlock && index < sources.length - 1
           && previousBlock.source.trimEnd() === source.trimEnd()
@@ -272,6 +269,13 @@ export class NativeMarkdownView {
         }
         const block = this.build(source, split, incomplete, previousBlock?.wrapper ?? null);
         if (previousBlock) this.removeBlock(previousBlock, block.wrapper);
+        let cursor: Node | null = null;
+        if (index + 1 < this.blocks.length && !previousBlock?.wrapper && block.wrapper) {
+          let before = index - 1;
+          while (before >= 0 && !this.blocks[before].wrapper) before--;
+          const anchor = this.blocks[before]?.wrapper;
+          cursor = anchor ? anchor.nextSibling : this.root.firstChild;
+        }
         for (const node of block.nodes) {
           if (node.parentNode !== this.root) this.root.insertBefore(node, cursor);
         }

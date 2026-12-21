@@ -181,6 +181,32 @@ test('archived sessions matching by title form their own group after the active 
   const rows = [...document.querySelectorAll('[cmdk-item]')].map((row) => row.getAttribute('data-value'));
   expect(rows.indexOf('session:active')).toBeLessThan(rows.indexOf('session:archived'));
   expect(rows).not.toContain('session:archived-declined');
+
+  await act(async () => {
+    useProjectsStore.setState({ projects: [{ id: 'allowed', path: '/allowed', label: 'Workspace' }] });
+    useGlobalSessionsStore.setState({
+      activeSessions: [session('ses_first', '/allowed', 'First'), session('ses_second', '/allowed', 'Second')],
+      archivedSessions: [
+        { ...session('ses_old', '/allowed', 'Release old'), time: { created: 1, updated: 90, archived: 100 } },
+        { ...session('ses_new', '/allowed', 'Release new'), time: { created: 1, updated: 10, archived: 200 } },
+      ],
+    });
+  });
+  await editQuery('release');
+  expect(sessionRowTitles()).toEqual(['Release newWorkspace', 'Release oldWorkspace']);
+  await editQuery('workspace');
+  expect(sessionRowTitles()).toHaveLength(2);
+  expect(item('session:ses_new')).toBeNull();
+  await editQuery('SES_NEW');
+  expect(sessionRowTitles()).toEqual(['Release newWorkspace']);
+  await editQuery('ses_ne');
+  expect(sessionRowTitles()).toEqual([]);
+  await editQuery('feature');
+  expect(sessionRowTitles()).toEqual([]);
+  await act(async () => useSessionUIStore.setState({ worktreeMetadata: new Map([
+    ['ses_second', { path: '/allowed', projectDirectory: '/allowed', branch: 'feature', label: 'Task' }],
+  ]) }));
+  expect(sessionRowTitles()).toEqual(['SecondWorkspacefeature']);
 });
 
 test('opening an archived session selects it and leaves it archived', async () => {

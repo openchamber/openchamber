@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 
-import { pcm16ToWav } from './audio.js';
+import { appendPcmChunk, pcm16ToWav } from './audio.js';
 
 const SAMPLE_RATE = 16000;
 
@@ -16,7 +16,7 @@ export abstract class BufferedTranscriptionSession extends EventEmitter<Buffered
   connected = false;
   segmentId: string = randomUUID();
   previousSegmentId: string | null = null;
-  pcm16: Buffer = Buffer.alloc(0);
+  private chunks: Buffer[] = [];
 
   abstract connect(): Promise<void>;
   protected abstract transcribe(wav: Buffer): Promise<string>;
@@ -26,7 +26,7 @@ export abstract class BufferedTranscriptionSession extends EventEmitter<Buffered
       this.emit('error', new Error('STT session not connected'));
       return;
     }
-    this.pcm16 = this.pcm16.length === 0 ? chunk : Buffer.concat([this.pcm16, chunk]);
+    appendPcmChunk(this.chunks, chunk);
   }
 
   commit() {
@@ -37,10 +37,10 @@ export abstract class BufferedTranscriptionSession extends EventEmitter<Buffered
 
     const committedId = this.segmentId;
     const previousSegmentId = this.previousSegmentId;
-    const committedPcm16 = this.pcm16;
+    const committedPcm16 = this.chunks;
     this.previousSegmentId = committedId;
     this.segmentId = randomUUID();
-    this.pcm16 = Buffer.alloc(0);
+    this.chunks = [];
     this.emit('committed', { segmentId: committedId, previousSegmentId });
 
     void (async () => {
@@ -54,12 +54,12 @@ export abstract class BufferedTranscriptionSession extends EventEmitter<Buffered
   }
 
   clear() {
-    this.pcm16 = Buffer.alloc(0);
+    this.chunks = [];
     this.segmentId = randomUUID();
   }
 
   close() {
     this.connected = false;
-    this.pcm16 = Buffer.alloc(0);
+    this.chunks = [];
   }
 }

@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { readAsarFiles, findPackagedAppContentProblems, notifierPath } = require('./packaged-app-contents.cjs');
+const { verifyBinding } = require('../../web/server/lib/terminal/conpty/loader.cjs');
 
 const web = 'node_modules/@openchamber/web';
 const helpers = [
@@ -26,7 +27,10 @@ const completeApp = (target = { platform: process.platform, arch: process.arch }
 ].map((filePath) => ({ path: filePath, unpacked: false }))
   .concat(helpers.map((filePath) => ({ path: filePath, unpacked: true })))
   .concat(speechAddons(target).map((filePath) => ({ path: filePath, unpacked: true })))
-  .concat(target.platform === 'win32' ? [{ path: `node_modules/7zip-bin/win/${target.arch}/7za.exe`, unpacked: true }] : []);
+  .concat(target.platform === 'win32' ? [
+    { path: `node_modules/7zip-bin/win/${target.arch}/7za.exe`, unpacked: true },
+    { path: `${web}/build/server/lib/terminal/conpty/win32-${target.arch}/conpty.node`, unpacked: true },
+  ] : []);
 
 const speechAddons = ({ platform = process.platform, arch = process.arch } = {}) => {
   const os = platform === 'win32' ? 'win' : platform;
@@ -47,6 +51,30 @@ const writeAsar = (directory, header) => {
 
 test('a complete app has no problems', () => {
   assert.deepEqual(findPackagedAppContentProblems(completeApp()), []);
+});
+
+test('Windows packages require the patched ConPTY binding and reject stock copies', () => {
+  const target = { platform: 'win32', arch: 'arm64' };
+  const stock = 'node_modules/node-pty/prebuilds/win32-arm64/conpty.node';
+  const files = completeApp(target).filter(file => !file.path.endsWith('/conpty.node'));
+  assert.deepEqual(findPackagedAppContentProblems([...files, { path: stock, unpacked: true }], target), [
+    `Unexpected ConPTY binding: ${stock}`,
+    `${web}/build/server/lib/terminal/conpty/win32-arm64/conpty.node is missing`,
+  ]);
+});
+
+test('ConPTY rejects stock binaries, swapped architectures and other node-pty versions', async () => {
+  const { readPeArchitecture } = await import('./windows-executable.mjs');
+  const version = require('../../web/package.json').dependencies['node-pty'];
+  for (const arch of ['x64', 'arm64']) {
+    const file = path.resolve(__dirname, `../../web/server/lib/terminal/conpty/win32-${arch}/conpty.node`);
+    assert.equal(readPeArchitecture(file), arch);
+    verifyBinding(file, arch, version);
+    assert.throws(() => verifyBinding(file, arch === 'x64' ? 'arm64' : 'x64', version), /Invalid/);
+    assert.throws(() => verifyBinding(file, arch, '1.2.0-beta.18'), /Unsupported/);
+    const stock = require.resolve(`node-pty/prebuilds/win32-${arch}/conpty.node`, { paths: [path.resolve(__dirname, '../../web')] });
+    assert.throws(() => verifyBinding(stock, arch, version), /Invalid/);
+  }
 });
 
 test('Windows packages require an unpacked decoder for the target architecture', () => {

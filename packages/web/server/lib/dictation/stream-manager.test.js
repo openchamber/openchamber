@@ -3,6 +3,9 @@ import { EventEmitter } from 'events';
 
 import { DictationStreamManager } from './stream-manager.js';
 import { PendingTranscriptionSession } from './pending-session.js';
+import { BufferedTranscriptionSession } from './buffered-session.js';
+import { SherpaSegmentTranscriptionSession } from './local/sherpa-recognizer.js';
+import { pcm16ToWav } from './audio.js';
 
 const FORMAT = 'audio/pcm;rate=16000;bits=16';
 
@@ -101,6 +104,59 @@ function waitFor(predicate, timeoutMs = 1000) {
 }
 
 describe('DictationStreamManager', () => {
+  it.each(['local', 'openai-compatible'])('keeps %s audio in order across resume and a mid-chunk pause', async (provider) => {
+    const segments = [];
+    class RemoteSession extends BufferedTranscriptionSession {
+      async connect() { this.connected = true; }
+      async transcribe(wav) {
+        segments.push(wav);
+        return `part${segments.length}`;
+      }
+    }
+    const local = provider === 'local';
+    const session = local ? new SherpaSegmentTranscriptionSession({
+      engine: {
+        sampleRate: 16000,
+        decodePcm16(pcm) {
+          segments.push(pcm);
+          return `part${segments.length}`;
+        },
+      },
+    }) : new RemoteSession();
+    const { manager, messages } = createManager(session);
+    const start = () => manager.handleStart('voice', FORMAT, { provider });
+    const send = (seq, audioBase64) => manager.handleChunk({ dictationId: 'voice', seq, audioBase64 });
+    const seconds = local ? 15 : 60;
+    const chunks = Array.from({ length: seconds }, (_, i) => loudChunkBase64(16000, 8000 + i));
+    chunks.push(speechWithGapBase64({ before: 4000, gap: 4000, after: 8000 }));
+    const all = Buffer.concat(chunks.map(chunk => Buffer.from(chunk, 'base64')));
+    const cut = seconds * 32000 + 11200;
+    await session.connect();
+    await manager.handleStart('cancelled', FORMAT, { provider });
+    manager.handleChunk({ dictationId: 'cancelled', seq: 0, audioBase64: chunks[0] });
+    manager.handleCancel('cancelled');
+    await session.connect();
+    await start();
+    const concat = vi.spyOn(Buffer, 'concat');
+    try {
+      for (let i = 0; i < seconds; i++) send(i, chunks[i]);
+      expect(concat.mock.calls.length).toBe(0);
+    } finally {
+      concat.mockRestore();
+    }
+    await start();
+    expect(messages.at(-1).payload.ackSeq).toBe(seconds - 1);
+    send(seconds - 1, chunks[seconds - 1]);
+    send(seconds, chunks[seconds]);
+    manager.handleFinish('voice', seconds);
+    await waitFor(() => messages.some(m => m.type === 'final'));
+    expect(messages.at(-1).payload.text).toBe('part1 part2');
+    const expected = [all.subarray(0, cut), all.subarray(cut)];
+    expect(segments).toHaveLength(2);
+    expected.forEach((pcm, i) => expect(segments[i].equals(local ? pcm : pcm16ToWav(pcm, 16000))).toBe(true));
+    manager.cleanupAll();
+  });
+
   it('uses longer segments for OpenAI-compatible dictation while keeping local bounds', async () => {
     const local = new FakeSttSession();
     const cloud = new FakeSttSession();

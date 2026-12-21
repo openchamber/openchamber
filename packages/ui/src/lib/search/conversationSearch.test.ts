@@ -30,6 +30,15 @@ test('ranks title matches first and keeps title ranges for metadata matches', ()
   expect(results.map((match) => match.sessionId)).toEqual(['ses_title', 'ses_metadata']);
   expect(results[0].titleRanges).toEqual([[0, 4]]);
   expect(results[1].titleRanges).toEqual([]);
+
+  let reads = 0;
+  const fallback = { ...items[1], get projectLabel() { reads++; return 'OpenChamber'; } };
+  const titles = Array.from({ length: 7 }, (_, i) => ({ ...items[0], sessionId: `title-${i}`, title: 'Open', updatedAt: i }));
+  const page = rankConversationMetadata([fallback, ...titles], 'open', { limit: 7 });
+  expect(page.map((match) => match.sessionId)).toEqual(titles.map((row) => row.sessionId).reverse());
+  expect(reads).toBe(0);
+  expect(rankConversationMetadata([fallback, ...titles.slice(1)], 'open', { limit: 7 }).at(-1)?.sessionId).toBe(fallback.sessionId);
+  expect(reads).toBeGreaterThan(0);
 });
 
 test('a flag-like word is plain search text', () => {

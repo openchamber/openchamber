@@ -66,6 +66,7 @@
     "productName": "OpenChamber",
     "asarUnpack": [
       "node_modules/7zip-bin/win/**/*",
+      "node_modules/@openchamber/web/build/server/lib/terminal/conpty/**/*.node",
       "node_modules/@openchamber/web/build/server/built-in-extensions/**/*",
       "node_modules/@openchamber/web/build/server/lib/git/credential-helper.js",
       "node_modules/@openchamber/web/build/server/lib/git/credential-helper-runtime.js",
@@ -98,6 +99,8 @@
       "!**/node_modules/7zip-bin/!(${os})/**/*",
       "!**/node_modules/7zip-bin/win/!(${arch}){,/**}",
       "!node_modules/node-pty/prebuilds/!(${platform}-${arch}){,/**}",
+      "!**/node_modules/node-pty/**/conpty.node",
+      "!node_modules/@openchamber/web/build/server/lib/terminal/conpty/!(${platform}-${arch})/**/*.node",
       "!**/node_modules/{sherpa-onnx,piper-phonemize}-{darwin,linux,win}-!(${arch}){,/**}",
       "!**/node_modules/@vscode/ripgrep-*{,/**}",
       "!**/node_modules/@lydell/node-pty*{,/**}",

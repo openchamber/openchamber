@@ -4,6 +4,7 @@ const CONTAINED_BLOCK = /^(?: {0,3}(?:`{3,}|~{3,}|>|[-*+](?:[ \t]|\r?$)|\d{1,9}[
 
 export function parseMarkdownBlocksWithMath(source: string): string[] {
   const blocks = parseMarkdownIntoBlocks(source);
+  if (!source.includes('\\[')) return blocks.slice();
   const result: string[] = [];
   let start = -1;
   let open = false;
