@@ -43,6 +43,13 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 
 ## Decisions
 
+### Why the external plugin keeps unchanged files on restart
+
+OpenCode uses the modification times of `package.json` and `index.js` to
+detect local plugin changes. Rewriting either file can reload the plugin
+and every plugin after it. The running plugin watches `runtime-bridge.json`
+for the new connection, so only changed or missing plugin files need a write.
+
 ### Why the external plugin's bridge file is written before the skills are collected
 
 After a restart the bridge file names the previous OpenChamber, and the

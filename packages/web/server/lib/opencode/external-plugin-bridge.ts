@@ -516,8 +516,12 @@ export const createExternalPluginBridgeRuntime = ({
 
   const materializePlugin = async () => {
     await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    await writeFileAtomic(fsPromises, path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON);
-    await writeFileAtomic(fsPromises, path.join(pluginDirectory, 'index.js'), createExternalBridgePluginSource(bridgeFilePath));
+    const files = { 'package.json': PLUGIN_PACKAGE_JSON, 'index.js': createExternalBridgePluginSource(bridgeFilePath) };
+    for (const [name, content] of Object.entries(files)) {
+      const target = path.join(pluginDirectory, name);
+      const current = await fsPromises.readFile(target, 'utf8').catch(() => null);
+      if (current !== content) await writeFileAtomic(fsPromises, target, content);
+    }
     materialized = true;
     return pluginDirectory;
   };
