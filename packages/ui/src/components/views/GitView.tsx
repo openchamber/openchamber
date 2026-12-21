@@ -958,7 +958,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
     return match && !subject.startsWith(match.code) && !subject.startsWith(match.emoji) ? `${match.code} ${subject}` : subject;
   }, [gitmojiEmojis, settingsGitmojiEnabled]);
   const {
-    commitMessage, setCommitMessage, generatedHighlights, clearGeneratedHighlights, commitAction, isGeneratingMessage,
+    setCommitMessage, clearGeneratedHighlights, commitAction, isGeneratingMessage,
     commit: handleCommit, generate: handleGenerateCommitMessage,
   } = useCommitBox({
     directory: gitDirectory,
@@ -1753,10 +1753,9 @@ const GitViewBody: React.FC<GitViewProps> = ({
 
   const commitSlot = (
     <CommitSection
+      directory={gitDirectory}
       stagedCount={stagedCount}
-      commitMessage={commitMessage}
       onCommitMessageChange={setCommitMessage}
-      generatedHighlights={generatedHighlights}
       onInsertHighlights={handleInsertHighlights}
       onGenerateMessage={handleGenerateCommitMessage}
       isGeneratingMessage={isGeneratingMessage}

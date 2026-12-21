@@ -781,7 +781,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     onCommitted: () => void refreshRemotes(),
     onGenerated: () => {},
   });
-  const { commitMessage, generatedHighlights, setCommitMessage, clearGeneratedHighlights, commitAction } = commitBox;
+  const { setCommitMessage, clearGeneratedHighlights, commitAction } = commitBox;
   const handleInsertHighlights = React.useCallback((highlights: string[]) => {
     const normalized = highlights.map((text) => text.trim()).filter(Boolean);
     if (normalized.length > 0) setCommitMessage((current) => `${current.trim()}${current.trim() ? '\n\n' : ''}${normalized.join('\n')}`.trim());
@@ -1271,10 +1271,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           </div>
           {isGitRepo === true && <div data-keyboard-rider="" className="oc-mobile-commit-bar shrink-0 border-t border-edge-muted bg-background px-4 py-3">
             <CommitSection
+              directory={currentDirectory}
               stagedCount={stagedChangeEntries.length}
-              commitMessage={commitMessage}
               onCommitMessageChange={setCommitMessage}
-              generatedHighlights={generatedHighlights}
               onInsertHighlights={handleInsertHighlights}
               onGenerateMessage={() => void commitBox.generate()}
               isGeneratingMessage={commitBox.isGeneratingMessage}

@@ -333,6 +333,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   scope at the press, so the push and the refresh after it go to that
   repository whichever one is open when the commit returns. The header's
   sync state is per repository for the same reason.
+  Only the commit box reads the draft as it changes (`useCommitDraft` in `CommitSection`). The panels that call `useCommitBox` read it from the store when a commit, a generation or an insert runs, so a key in the message renders the commit box alone.
 - A sync, publish or push prepared in one repository stays valid when another
   repository is opened (`useGitPublishChooser`): only a change of that
   repository's branch, a runtime change or the panel closing makes it stale.
@@ -544,6 +545,10 @@ Measured on the production build with 60 changed files beside a 120-turn chat
 (2026-11-28, three alternating runs a side), the rows' memo took JavaScript per
 open from 62 to 72 ms down to 50 to 56 ms and the click's task from about 31 to
 26 ms.
+
+### Why the commit box reads its own draft and not the panel
+
+`useCommitBox` subscribed the panel that called it, `GitViewBody` or the phone's `MobileChangesPane`, to the draft store, so each key in the commit message rendered the whole panel. In the wide layout every changed-file and folder row of the tree rendered with it, because the panel hands the commit box to the changes body as a slot and `ChangesPanel` and its rows get new props on every render. The panels show nothing of the draft, and their handlers read it from the store when they run, so `CommitSection` subscribes itself (`useCommitDraft`). Memoizing `ChangesPanel` and its rows would have spared the rows and still rendered the panel body on every key. Measured on 2026-12-21, before and after back to back: on the diagnostic build a key rendered 1,014 components with 100 changed files and 3,663 with 500 in the wide layout, and 70 in the narrow one; it now renders 2 in each. On the production build with 500 changed files in the wide layout, the median input task of a key went from 39.9 to 7.2 ms and the median time to the next frame from 90.1 to 57.4 ms (90 keys a side).
 
 ### Why windowed narrow rows and not content-visibility
 

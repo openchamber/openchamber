@@ -1,3 +1,4 @@
+import { startCountingRenders, stopCountingRenders } from '@/test/componentRenders';
 import { afterAll, expect, spyOn, test } from 'bun:test';
 import { plugin } from 'bun';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -9,74 +10,6 @@ import type { Session } from '@/lib/opencode/model';
 import { AUTO_MODEL_ID, AUTO_PROVIDER_ID } from '@/lib/routing/autoModel';
 import type { EditorView as CodeMirrorView } from '@codemirror/view';
 import type { Root } from 'react-dom/client';
-
-/**
- * Counts which components render per keystroke without instrumenting them.
- *
- * React reports every commit to the DevTools hook. The walk mirrors React
- * DevTools' own render detection: a subtree whose child pointer is unchanged
- * was skipped entirely, and a component fiber carrying the PerformedWork flag
- * actually ran its render function in this commit (a memo bailout does not).
- */
-type ComponentFunction = { name: string };
-type CommitFiber = {
-  tag: number;
-  // Read only for component tags: the function itself (0, 15), a forwardRef
-  // object with `render` (11), or a memo object with `type` (14).
-  type: (ComponentFunction & { type?: ComponentFunction; render?: ComponentFunction }) | null;
-  flags: number;
-  child: CommitFiber | null;
-  sibling: CommitFiber | null;
-  alternate: CommitFiber | null;
-};
-
-const FUNCTION_COMPONENT = 0;
-const FORWARD_REF = 11;
-const MEMO_COMPONENT = 14;
-const SIMPLE_MEMO_COMPONENT = 15;
-const COMPONENT_TAGS = new Set([FUNCTION_COMPONENT, FORWARD_REF, MEMO_COMPONENT, SIMPLE_MEMO_COMPONENT]);
-const PERFORMED_WORK = 1;
-
-const renderedByName = new Map<string, number>();
-let counting = false;
-
-const fiberName = (fiber: CommitFiber): string => {
-  if (fiber.tag === FORWARD_REF) return fiber.type?.render?.name ?? '';
-  if (fiber.tag === MEMO_COMPONENT) return fiber.type?.type?.name ?? '';
-  return fiber.type?.name ?? '';
-};
-
-const walk = (fiber: CommitFiber | null, mounted: boolean): void => {
-  for (let node = fiber; node; node = node.sibling) {
-    const isMount = mounted || node.alternate === null;
-    const didRender = isMount || (node.flags & PERFORMED_WORK) === PERFORMED_WORK;
-    if (didRender && COMPONENT_TAGS.has(node.tag)) {
-      const name = fiberName(node);
-      if (name) renderedByName.set(name, (renderedByName.get(name) ?? 0) + 1);
-    }
-    if (isMount || node.child !== node.alternate?.child) {
-      walk(node.child, isMount);
-    }
-  }
-};
-
-Object.assign(globalThis, {
-  __REACT_DEVTOOLS_GLOBAL_HOOK__: {
-    isDisabled: false,
-    supportsFiber: true,
-    renderers: new Map(),
-    inject: () => 1,
-    onScheduleFiberRoot: () => undefined,
-    onCommitFiberRoot: (_id: number, root: { current: CommitFiber }) => {
-      if (!counting) return;
-      const current = root.current;
-      walk(current.child, current.alternate === null);
-    },
-    onCommitFiberUnmount: () => undefined,
-    onPostCommitFiberRoot: () => undefined,
-    checkDCE: () => undefined,
-  },
-});
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -285,13 +218,11 @@ const countComposerRenders = async (
 
     commits = 0;
     renderMs = 0;
-    renderedByName.clear();
-    counting = true;
+    startCountingRenders();
     await drive(view);
-    counting = false;
-    return { commits, renderMs, languageContextUpdates, rendersByComponent: new Map(renderedByName) };
+    return { commits, renderMs, languageContextUpdates, rendersByComponent: stopCountingRenders() };
   } finally {
-    counting = false;
+    stopCountingRenders();
     await act(async () => root.unmount());
     container.remove();
   }
@@ -394,7 +325,7 @@ test('a streaming session updating its record does not re-render the composer', 
     // The mounted provider's store, so read only once it is mounted.
     const store = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
     await act(async () => { store.setState({ session: [streamedSession(1)] }); });
-    renderedByName.clear();
+    startCountingRenders();
     for (let step = 2; step <= STREAMED_STEPS + 1; step += 1) {
       await act(async () => { store.setState({ session: [streamedSession(step)] }); });
     }
