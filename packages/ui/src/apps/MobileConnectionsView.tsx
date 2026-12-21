@@ -325,10 +325,10 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     if (!localServerProgress) {
       return localServerStage ? null : null;
     }
-    if (localServerProgress.phase === 'apt_download' && localServerProgress.totalBytes > 0) {
-      return t('mobile.connect.localRuntime.progress.downloadedOf', {
-        downloaded: formatRuntimeBytes(localServerProgress.downloadedBytes),
-        total: formatRuntimeBytes(localServerProgress.totalBytes),
+    if (localServerProgress.phase === 'apt_download' && localServerProgress.totalBytes === 100) {
+      return t('mobile.connect.localRuntime.progress.aptDownloadProgress', {
+        description: localServerProgress.artifact,
+        percent: localServerProgress.downloadedBytes,
       });
     }
     if (localServerProgress.phase === 'apt_install' && localServerProgress.totalBytes === 100) {

@@ -83,6 +83,29 @@ public class UbuntuRuntimeProvisionerTest {
         assertTrue(script.contains("OPENCHAMBER_APT_EXIT_CODE=$APT_EXIT_CODE"));
     }
 
+
+    @Test
+    public void parsesAptDownloadStatusAsPercentageAndKeepsDescriptionColons() {
+        UbuntuRuntimeProvisioner.AptDownloadProgress progress =
+            UbuntuRuntimeProvisioner.parseAptDownloadProgress(
+                "dlstatus:1:42.5:Downloading file 1 of 3 (https://archive.ubuntu.com/path:443)"
+            );
+
+        assertTrue(progress != null);
+        assertEquals(42.5, progress.percent, 0.001);
+        assertEquals("Downloading file 1 of 3 (https://archive.ubuntu.com/path:443)", progress.description);
+    }
+
+    @Test
+    public void clampsAptDownloadPercentAndRejectsMalformedStatusLines() {
+        UbuntuRuntimeProvisioner.AptDownloadProgress progress =
+            UbuntuRuntimeProvisioner.parseAptDownloadProgress("dlstatus:3:125:Fetching packages");
+        assertTrue(progress != null);
+        assertEquals(100.0, progress.percent, 0.001);
+        assertTrue(UbuntuRuntimeProvisioner.parseAptDownloadProgress("dlstatus:one:unknown:") == null);
+        assertTrue(UbuntuRuntimeProvisioner.parseAptDownloadProgress("pmstatus:pkg:30:Unpacking") == null);
+    }
+
     @Test
     public void rejectsMissingDnsAndInvalidIds() {
         assertFalse(UbuntuRuntimeProvisioner.hasValidDnsServers(null));

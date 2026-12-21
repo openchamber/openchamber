@@ -475,6 +475,7 @@ export const dict = {
   'mobile.connect.localRuntime.progress.preparingPackages': 'Preparing Ubuntu packages',
   'mobile.connect.localRuntime.progress.aptUpdating': 'Refreshing Ubuntu package lists',
   'mobile.connect.localRuntime.progress.aptDownloading': 'Downloading Ubuntu system packages',
+  'mobile.connect.localRuntime.progress.aptDownloadProgress': 'Downloading packages · {description} · {percent}%',
   'mobile.connect.localRuntime.progress.aptInstalling': 'Installing Ubuntu system packages',
   'mobile.connect.localRuntime.progress.aptPackage': 'Configuring {package} · {percent}%',
   'mobile.connect.localRuntime.progress.extractingNode': 'Extracting Node.js',

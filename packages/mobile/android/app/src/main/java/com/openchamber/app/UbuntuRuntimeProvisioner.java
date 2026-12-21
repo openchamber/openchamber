@@ -529,6 +529,34 @@ final class UbuntuRuntimeProvisioner {
         return !isRunning(process);
     }
 
+    static final class AptDownloadProgress {
+        final double percent;
+        final String description;
+
+        AptDownloadProgress(double percent, String description) {
+            this.percent = percent;
+            this.description = description;
+        }
+    }
+
+    static AptDownloadProgress parseAptDownloadProgress(String line) {
+        if (line == null || !line.startsWith("dlstatus:")) return null;
+        // APT protocol: dlstatus:AlreadyDownloaded:TotalPercentage:action-description.
+        // Split at most four fields so the human-readable description may contain colons.
+        String[] fields = line.split(":", 4);
+        if (fields.length < 4) return null;
+        try {
+            double percent = Double.parseDouble(fields[2]);
+            if (Double.isNaN(percent) || Double.isInfinite(percent)) return null;
+            percent = Math.max(0.0, Math.min(100.0, percent));
+            String description = fields[3].trim();
+            if (description.isEmpty()) description = "APT";
+            return new AptDownloadProgress(percent, description);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
     private static final class CommandResult {
         final int exitCode;
         final boolean timedOut;
@@ -578,18 +606,15 @@ final class UbuntuRuntimeProvisioner {
                 if (!stage.isEmpty()) progress.onProgress(stage, "", 0L, -1L, 0L);
                 return;
             }
-            if (line.startsWith("dlstatus:")) {
-                String[] fields = line.split(":", 6);
-                if (fields.length >= 6) {
-                    try {
-                        long downloaded = Long.parseLong(fields[4]);
-                        long total = Long.parseLong(fields[5]);
-                        String description = fields[2].isEmpty() ? "APT" : fields[2];
-                        progress.onProgress("apt_download", description, downloaded, total, 0L);
-                    } catch (NumberFormatException ignored) {
-                        // APT can emit descriptive status lines without byte counters.
-                    }
-                }
+            AptDownloadProgress aptDownload = parseAptDownloadProgress(line);
+            if (aptDownload != null) {
+                progress.onProgress(
+                    "apt_download",
+                    aptDownload.description,
+                    Math.round(aptDownload.percent),
+                    100L,
+                    0L
+                );
                 return;
             }
             if (line.startsWith("pmstatus:")) {

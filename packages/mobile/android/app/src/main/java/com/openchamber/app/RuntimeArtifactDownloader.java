@@ -21,7 +21,7 @@ import okhttp3.ResponseBody;
 final class RuntimeArtifactDownloader {
     private static final long CONNECT_TIMEOUT_SECONDS = 30L;
     private static final long READ_TIMEOUT_SECONDS = 120L;
-    private static final long CALL_TIMEOUT_MINUTES = 60L;
+    private static final long CALL_TIMEOUT_MINUTES = 30L;
     private static final long PROGRESS_INTERVAL_NANOS = 500_000_000L;
     private static final long PROGRESS_BYTE_INTERVAL = 512L * 1024L;
 
