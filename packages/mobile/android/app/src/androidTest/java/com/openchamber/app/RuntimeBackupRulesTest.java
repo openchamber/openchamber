@@ -18,6 +18,7 @@ import java.util.Set;
 public class RuntimeBackupRulesTest {
     private static final Set<String> RUNTIME_DATA = new HashSet<String>() {{
         add("file:local-linux/");
+        add("file:runtime-diagnostics/");
         add("file:openchamber-workspace/");
         add("sharedpref:openchamber_local_linux_runtime.xml");
         add("sharedpref:openchamber_local_linux_service.xml");

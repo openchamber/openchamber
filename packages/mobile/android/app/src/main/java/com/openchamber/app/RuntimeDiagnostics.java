@@ -81,6 +81,7 @@ final class RuntimeDiagnostics {
                 .format(new Date());
             String fileName = "openchamber-runtime-diagnostics-" + timestamp + ".zip";
             File archive = null;
+            boolean archiveComplete = false;
             try {
                 Context app = context.getApplicationContext();
                 if (app == null) app = context;
@@ -118,6 +119,7 @@ final class RuntimeDiagnostics {
                     zip.flush();
                     file.getFD().sync();
                 }
+                archiveComplete = true;
 
                 DownloadsResult downloads = copyToDownloads(app, archive, fileName);
                 String privateLocation = "app-private/runtime-diagnostics/" + fileName;
@@ -131,8 +133,9 @@ final class RuntimeDiagnostics {
                 return new ExportResult(fileName, location, downloads.exported, archive, error);
             } catch (Exception failure) {
                 String reason = describeFailure(failure);
-                File usableArchive = archive != null && archive.isFile() && archive.length() > 0
+                File usableArchive = archiveComplete && archive != null && archive.isFile() && archive.length() > 0
                     ? archive : null;
+                if (!archiveComplete && archive != null) archive.delete();
                 String location = usableArchive == null
                     ? null
                     : "app-private/runtime-diagnostics/" + usableArchive.getName();
