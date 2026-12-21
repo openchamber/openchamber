@@ -1,6 +1,9 @@
 name: Mobile Smoke Build
 
 on:
+  push:
+    branches:
+      - feat/android-ubuntu-chroot-runtime
   workflow_dispatch:
 
 concurrency:
