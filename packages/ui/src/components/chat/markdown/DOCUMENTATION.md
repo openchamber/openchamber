@@ -58,6 +58,10 @@ This module owns shared Markdown parsing, sanitization, presentation, code highl
 
 ## Decisions
 
+### Why link icons wait for a policy check
+
+Markdown and web fetch rows use the same local GitHub, GitLab and globe symbols. Only visible public HTTP(S) names may replace the globe with a Google favicon. Each visibility batch checks the current server or extension policy before assigning any image URL. A startup snapshot can outlive a policy change. Enterprise mode, an unavailable policy, an IP address, credentials or a private name keep the local symbol. Name checks cannot identify every private service under a public domain.
+
 ### Why bare links cover 7 domain endings and lowercase hosts only
 
 Linking every registered ending turns file names into links to strangers' sites: `README.md`, `main.rs`, `deploy.sh`, `app.py`, `backup.zip` and `demo.mov` are all valid domains, and so are `user.name`, `user.email` and `test.run`. The list holds the endings agents wrote real sites under in 5,663 messages of recorded sessions (`com` 22 times, `dev` 7, `ai`, `io` and `net` once each) plus `org`, and `ua` at the maintainer's request; `app` stays out because of `OpenChamber.app`. A host with a capital letter is a name in a sentence: 116 of the 151 host-shaped words under the first 6 endings were "GitHub.com" or "GitLab.com", some as "GitLab.com/self-hosted". With both rules and those 6 endings the same messages give 41 links for 3% more parse time, 38 of them real addresses and 3 the phrase "non-github.com hosts", which links because a hyphenated host is a valid one. A loopback host needs its port, since "localhost" alone is a word.

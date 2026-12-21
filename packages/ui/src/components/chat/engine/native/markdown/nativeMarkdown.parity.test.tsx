@@ -232,9 +232,8 @@ async function fixture(messageId: string, source: string, streaming: boolean) {
           ['models.dev', 'https://models.dev'],
           ['named', 'https://example.com/path'],
         ]);
-        const favicons = Array.from(root?.querySelectorAll('img') ?? [], (img) => img.getAttribute('src'));
-        expect(favicons).toHaveLength(1);
-        expect(favicons[0]).toContain('example.com');
+        expect(root?.querySelectorAll('[data-message-image-export-exclude] use[href="#oc-global"]')).toHaveLength(1);
+        expect(root?.querySelector('img')).toBeNull();
       }
     }
     if (messageId.startsWith('widgets')) {
