@@ -595,6 +595,28 @@ describe('git batch answers', () => {
     }
   });
 
+  it('keeps a discovered nested repository on its machine when the Git panel reads its status', async () => {
+    const root = '/Users/me/project';
+    const nested = `${root}/src/code`;
+    machine.answer = (req) => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.url.startsWith('/api/fs/git-dirs')
+        ? { path: root, repositories: [{ path: nested, name: 'code' }], complete: true }
+        : { current: 'feature', files: [] }),
+    });
+    try {
+      const query = new URLSearchParams({ directory: key(root), path: key(root) });
+      const listing = (await send(`/api/fs/git-dirs?${query}`)).json();
+      const status = await send(`/api/git/status?directory=${encodeURIComponent(listing.repositories[0].path)}`);
+      expect(status.json().current).toBe('feature');
+      expect(new URL(machine.seen[0].url, 'http://machine').searchParams.get('directory')).toBe(nested);
+      expect(listing).toEqual({ path: key(root), repositories: [{ path: key(nested), name: 'code' }], complete: true });
+    } finally {
+      machine.answer = null;
+    }
+  });
+
   it('keys the projects and worktrees of a project batch', async () => {
     machine.answer = (req) => ({
       status: 200,
