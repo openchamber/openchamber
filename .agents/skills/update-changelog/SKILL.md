@@ -127,6 +127,22 @@ Gathering is complete when every user-visible or SDK change has evidence, a know
 - A change that is both a feature and a fix (a reworked area) gets one bullet in the group that describes what the user gains most; a second bullet only when the two halves are things a user would look for separately.
 - Rank each changelog on its own; a main-app highlight is not automatically a VS Code highlight.
 
+## App illustration and icons
+
+For every new App release, read the four [approved drawings](references/examples.mjs) and run `bun .agents/skills/update-changelog/references/preview.tsx` from the repo root. View the HTML it prints. These are the original header compositions for Squads, voice, Overview and editing a queued message. Use them as the size and detail reference for the new drawing.
+
+Choose one subject from the headline. In a transparent 220 × 112 viewBox, centre one warm shape around (112, 50), about 50 to 65 units tall, with a few quiet supporting strokes. The app supplies the fading isometric grid. Keep the edges quiet for the title and close button. Use the cube only when it carries meaning, as the lead among agents in Squads. Voice gets a microphone. Check the silhouette at actual size.
+
+Add a single `presentation:` line after `title:` inside the front matter. Its value is compact JSON. For example, a search release with two highlights:
+
+```text
+presentation: {"icons":["search","history"],"paths":[{"d":"M124 60l19 19","width":3},{"d":"M87 46a21 21 0 1 0 42 0a21 21 0 1 0-42 0","fill":"tint","width":1.6},{"d":"M98 42h20m-20 8h12","stroke":"muted","width":1.2}]}
+```
+
+- Assign a specific icon to each bold App bullet in New, Improvements, Fixes, SDK, Misc order. Choose by action, so two Chat changes can have different icons. See the exact palette and icon list in [the validator](../../../packages/ui/src/components/update/presentation.ts). Keep the first sentence of each highlight short. The dialog shows it with the rest of that bullet, including credit. Give the intro its own point.
+- Use only path data and the fields in the examples. The default is an accent stroke of 1.4 and no fill. Use `paper` to knock out the grid behind an object and `tint` for a translucent-looking accent fill. Leave the canvas transparent. Keep the drawing under 64 paths and the JSON under 12,000 characters. To author with loops, use a scratch script and paste `JSON.stringify({ icons, paths })` into the one line.
+- Run `bun .agents/skills/update-changelog/references/preview.tsx changelog/unreleased.md` and inspect the resulting HTML in both themes beside the four references. Simplify until the subject is clear at 220 × 112. The preview uses the dialog's SVG renderer. Only the Markdown file belongs in the release change.
+
 ## VS Code section
 
 An entry belongs here only when the extension actually mounts the surface. Read the surface map in `packages/vscode/src/DOCUMENTATION.md`. Server-side changes have no entry here; the extension runs no OpenChamber server. Prefixes drop the `VS Code:` part. Bullets are written separately from the App section rather than tagged, so reachability is a decision made per bullet. When reachability is uncertain, leave the entry out; a false entry becomes a bug report.
@@ -146,4 +162,5 @@ Read each finished section top to bottom and check every bullet:
 - It appears only in the section whose runtime receives it.
 - Its contributor is credited.
 - The `title:` line names the release's headline change in two to six plain words.
+- For App changes the illustration reads in both themes, with one icon per bold highlight in group order.
 - `bun run changelog:check` passes; nothing else in the repo changed.

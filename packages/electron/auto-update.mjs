@@ -92,6 +92,17 @@ export const isAutoUpdateSupported = ({ app, isLinuxPackageInstall, platform = p
   canApplyDesktopUpdate(app, platform) && !isLinuxPackageInstall?.()
 );
 
+export const planQuitUpdate = async ({ release, keepRunning, server }) => {
+  if (!release?.downloaded) return 'skip';
+  if (!keepRunning) return 'install';
+  try {
+    const status = await server?.getUpdateIdleStatus?.();
+    return status?.state === 'idle' ? 'install' : 'defer';
+  } catch {
+    return 'defer';
+  }
+};
+
 export const startBackgroundDesktopUpdateDownload = ({
   app,
   autoUpdater,
@@ -99,6 +110,7 @@ export const startBackgroundDesktopUpdateDownload = ({
   log,
   readAutoUpdateEnabled: isEnabled,
   isLinuxPackageInstall,
+  onTransfer = () => {},
   platform = process.platform,
 }) => {
   if (!isAutoUpdateSupported({ app, isLinuxPackageInstall, platform })) return null;
@@ -107,19 +119,24 @@ export const startBackgroundDesktopUpdateDownload = ({
   if (state.updateDownloadPromise) {
     if (state.updateDownloadVersion !== state.pendingUpdate.version && !state.backgroundDownloadRecheckQueued) {
       state.backgroundDownloadRecheckQueued = true;
-      state.updateDownloadPromise.finally(() => {
+      const resume = () => {
         state.backgroundDownloadRecheckQueued = false;
         void startBackgroundDesktopUpdateDownload({
-          app, autoUpdater, state, log, readAutoUpdateEnabled: isEnabled, isLinuxPackageInstall, platform,
+          app, autoUpdater, state, log, readAutoUpdateEnabled: isEnabled, isLinuxPackageInstall, platform, onTransfer,
         });
-      });
+      };
+      void state.updateDownloadPromise.then(resume, resume);
     }
     return state.updateDownloadPromise;
   }
 
   const targetVersion = state.pendingUpdate.version;
   log.info(`[electron] starting background update download version=${targetVersion}`);
-  return downloadPendingDesktopUpdate({ autoUpdater, state }).catch((error) => {
+  onTransfer({ version: targetVersion, status: 'downloading' });
+  return downloadPendingDesktopUpdate({ autoUpdater, state }).then(() => {
+    onTransfer({ version: targetVersion, status: 'ready' });
+  }).catch((error) => {
+    onTransfer({ version: targetVersion, status: 'failed' });
     if (state.updaterSource === 'mirror') state.updaterMirrorFailedAt = Date.now();
     log.warn('[electron] background update download failed', error instanceof Error ? error.message : String(error));
   });

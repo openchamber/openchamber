@@ -1,6 +1,17 @@
 import { z } from 'zod';
 
 import { getDesktopBridge, hasDesktopInvoke, invokeDesktop } from '@/lib/desktop';
+import { transferSchema, type DesktopTransfer } from './desktop-update-info';
+
+export const listenDesktopTransfer = async (handler: (transfer: DesktopTransfer) => void) => {
+  const bridge = getDesktopBridge();
+  if (!bridge?.listen) return () => {};
+  const unlisten = await bridge.listen('openchamber:update-transfer', (event) => {
+    const parsed = transferSchema.safeParse(event?.payload);
+    if (parsed.success) handler(parsed.data);
+  });
+  return () => { void unlisten?.(); };
+};
 
 const autoUpdateStatusSchema = z.object({
   enabled: z.boolean(),

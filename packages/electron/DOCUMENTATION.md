@@ -335,7 +335,11 @@ Tray image changes cost CPU in both the main process and WindowServer throughout
 
 ### Why a downloaded update waits in the desktop process
 
-The countdown and the installer handoff exist only in the desktop app. The embedded server is the place that already sees every client's sessions, terminals, and scheduled work, so it answers whether this process is idle and the desktop process keeps the queue. The queue stays in memory for the current app run and downloaded release. Quit drops the idle queue; when automatic updates are enabled, `performConfirmedQuit()` hands a downloaded update to `quitAndInstall(true, false)` after `prepareForQuit()`, while `electron-updater`'s raw `autoInstallOnAppQuit` stays off.
+The countdown and the installer handoff exist only in the desktop app. The embedded server sees every client's sessions, terminals, and scheduled work, so it answers whether this process is idle and the desktop process keeps the queue. The queue stays in memory for the current app run and downloaded release. Quit drops the idle queue.
+
+When Quit would normally leave the server running, automatic installation requires a positive idle response. Check before deciding whether to warn about stopping the server and again after confirmation. Busy, missing and unreadable status leave the server running. A deferral marker in user data identifies the installed version, channel and target. Only the updater can confirm download readiness on the next launch. Explicit Quit and Stop Server keeps its normal shutdown behavior.
+
+`update-transfer.mjs` sends versioned background download events to all windows. The desktop check includes the current snapshot for windows that opened during a transfer. A channel or version change clears the snapshot. `openchamber:update-progress` continues to serve the manual download command.
 
 ### Why the Windows installer swaps versions in a transaction
 

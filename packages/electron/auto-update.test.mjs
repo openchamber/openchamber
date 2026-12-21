@@ -1,15 +1,55 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
+import { createUpdateTransfer } from './update-transfer.mjs';
 
 import {
   createSystemShutdownTracker,
+  planQuitUpdate,
   readAutoUpdateEnabled,
   startBackgroundDesktopUpdateDownload,
   tryInstallUpdateOnQuit,
 } from './auto-update.mjs';
 
 const noopLog = { info: () => {}, warn: () => {}, error: () => {} };
+
+test('background transfers survive a renderer reload and ignore a superseded download', async () => {
+  const events = [];
+  const state = { pendingUpdate: { version: '2.0.0', electronUpdate: {} } };
+  const autoUpdater = new EventEmitter();
+  const transfer = createUpdateTransfer({ state, emitToAllWindows: (event, detail) => events.push([event, detail]) });
+  transfer.attach({ autoUpdater, log: noopLog, setTaskbarProgress() {}, mapUpdaterProgressEvent: event => event, idleUpdateController: { noteRelease() {} } });
+  const download = Promise.withResolvers();
+  autoUpdater.downloadUpdate = () => download.promise;
+  const pending = startBackgroundDesktopUpdateDownload({
+    app: { isPackaged: true }, autoUpdater, state, log: noopLog, readAutoUpdateEnabled: () => true,
+    isLinuxPackageInstall: () => false, platform: 'darwin', onTransfer: transfer.publish,
+  });
+  autoUpdater.emit('download-progress', { transferred: 20 });
+  assert.deepEqual(transfer.snapshot('2.0.0').progress, { downloaded: 20, total: 0 });
+  autoUpdater.emit('download-progress', { transferred: 64, total: 100 });
+  assert.deepEqual(transfer.snapshot('2.0.0').progress, { downloaded: 64, total: 100 });
+  state.pendingUpdate = { version: '2.0.1' };
+  transfer.reset();
+  autoUpdater.emit('update-downloaded', { version: '2.0.0' });
+  download.resolve(['/cache/app.zip']);
+  await pending;
+  assert.equal(transfer.snapshot('2.0.1'), null);
+  assert.equal(events.some(([, detail]) => detail.status === 'ready'), false);
+  assert.equal(state.pendingUpdate.downloaded, undefined);
+});
+
+test('ordinary Quit needs positive idle confirmation to replace a background server', async () => {
+  const input = { release: { downloaded: true }, keepRunning: true };
+  for (const state of ['busy', 'unknown', undefined, 'idle']) {
+    const server = { getUpdateIdleStatus: async () => ({ state }) };
+    assert.equal(await planQuitUpdate({ ...input, server }), state === 'idle' ? 'install' : 'defer');
+  }
+  assert.equal(await planQuitUpdate(input), 'defer');
+  assert.equal(await planQuitUpdate({ ...input, server: { getUpdateIdleStatus: async () => { throw new Error('disconnected'); } } }), 'defer');
+  assert.equal(await planQuitUpdate({ ...input, keepRunning: false }), 'install');
+  assert.equal(await planQuitUpdate({ ...input, release: null }), 'skip');
+});
 
 test('readAutoUpdateEnabled defaults to true and respects explicit false', () => {
   assert.equal(readAutoUpdateEnabled(() => ({})), true);

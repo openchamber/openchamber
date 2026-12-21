@@ -19,6 +19,7 @@ This module owns update notifications, compatibility recovery, and the release-n
 - A status with `available: null` and an explicit `latestVersion: null` is the server route's answer to a failed registry lookup: the installed version is still shown, and the update announcement retries on the same schedule as a failed read. Any other successful status ends the retries, including the VS Code bridge's settled answers (no managed OpenCode, or its own registry error, which omits `latestVersion`).
 - Release-note responses use `YYYY-MM-DD` dates, newest-first releases, and non-empty groups in changelog order with Markdown bullets. Unavailable notes return `null`; an empty list means the changelog has no notes for the requested range.
 - The Markdown parser accepts the group headings emitted by `packages/web/server/lib/changelog/update-notes.js`. Other formats, including arbitrary GitHub updater notes, remain unparsed.
+- `presentation.ts` validates the optional drawing and highlight icons during release preparation and again on receipt. The first three bold bullets in group order appear above the collapsible groups. Render only validated geometry with theme colors. Missing or invalid artwork leaves the prose available.
 - Release-note links open in the external browser on desktop as well as web.
 
 ## Decisions
