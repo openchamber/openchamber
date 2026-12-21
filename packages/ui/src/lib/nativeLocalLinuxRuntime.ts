@@ -163,12 +163,21 @@ export type RuntimeProvisionResult = z.infer<typeof runtimeProvisionResultSchema
 export type ChrootVerifyStatus = (typeof CHROOT_VERIFY_STATUSES)[number];
 export type ChrootVerifyResult = z.infer<typeof chrootVerifyResultSchema>;
 
+export type LocalLinuxRuntimeDiagnosticRequest = {
+  component: string;
+  status: string;
+  exitCode?: number;
+  timedOut?: boolean;
+  output?: string;
+};
+
 interface LocalLinuxRuntimePlugin {
   inspectRoot(): Promise<unknown>;
   requestRootCapabilities(): Promise<unknown>;
   installUbuntuRootfs(): Promise<unknown>;
   verifyUbuntuRootfs(): Promise<unknown>;
   provisionUbuntuRuntime(): Promise<unknown>;
+  exportFailureDiagnostics(request: LocalLinuxRuntimeDiagnosticRequest): Promise<unknown>;
   inspectPhoneStorageAccess(): Promise<unknown>;
   requestPhoneStorageAccess(): Promise<unknown>;
   startLocalServer(): Promise<unknown>;
@@ -318,6 +327,21 @@ export const verifyLocalUbuntuRootfs = async (): Promise<ChrootVerifyResult> => 
 };
 
 /** Installs Node, Bun and the published OpenChamber server inside Ubuntu after RootFS setup. */
+export const exportLocalLinuxRuntimeDiagnostics = async (
+  request: LocalLinuxRuntimeDiagnosticRequest,
+): Promise<string | null> => {
+  if (!pluginAvailable()) return null;
+  try {
+    const value = await LocalLinuxRuntime.exportFailureDiagnostics(request) as { location?: unknown } | null;
+    return typeof value?.location === 'string' && value.location.length > 0
+      ? value.location
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Installs Node, Bun and the published OpenChamber server inside Ubuntu after RootFS setup. */
 export const provisionLocalUbuntuRuntime = async (): Promise<RuntimeProvisionResult> => {
   const fallback: RuntimeProvisionResult = {
     status: 'install_failed',
@@ -443,6 +467,7 @@ export type LocalUbuntuRuntimeSetupDependencies = {
   verifyChroot: typeof verifyLocalUbuntuRootfs;
   provisionRuntime: typeof provisionLocalUbuntuRuntime;
   startServer: typeof startLocalUbuntuServer;
+  exportDiagnostics: typeof exportLocalLinuxRuntimeDiagnostics;
 };
 
 /**
@@ -476,7 +501,27 @@ export const prepareAndStartLocalUbuntuServer = async (
     verifyChroot: verifyLocalUbuntuRootfs,
     provisionRuntime: provisionLocalUbuntuRuntime,
     startServer: startLocalUbuntuServer,
+    exportDiagnostics: exportLocalLinuxRuntimeDiagnostics,
     ...overrides,
+  };
+
+  const failWithDiagnostics = async (
+    error: string,
+    component: string,
+    status: string,
+    exitCode?: number,
+    output?: string,
+  ): Promise<LocalServerStartResult> => {
+    const location = await dependencies.exportDiagnostics({
+      component,
+      status,
+      exitCode,
+      output,
+    });
+    return {
+      ...fallback,
+      error: location ? error + '; logs: ' + location : error,
+    };
   };
 
   let setupServiceStarted = false;
@@ -487,15 +532,35 @@ export const prepareAndStartLocalUbuntuServer = async (
       onStage?.('starting_server');
       const reused = await dependencies.startServer();
       serverReachedRunning = reused.status === 'running';
+      if (!serverReachedRunning) {
+        const error = reused.error || 'local_server:' + reused.status;
+        if (error.includes('; logs: ')) return reused;
+        const location = await dependencies.exportDiagnostics({
+          component: 'local_server',
+          status: reused.status,
+          output: error,
+        });
+        return { ...reused, error: location ? error + '; logs: ' + location : error };
+      }
       return reused;
     }
 
     setupServiceStarted = await dependencies.beginSetup();
-    if (!setupServiceStarted) return { ...fallback, error: 'setup_foreground_service_unavailable' };
+    if (!setupServiceStarted) {
+      return failWithDiagnostics(
+        'setup_foreground_service_unavailable',
+        'setup_service',
+        'start_failed',
+      );
+    }
     onStage?.('checking_root');
     const rootInspection = await dependencies.inspectRoot();
     if (!rootInspection.suAvailable) {
-      return { ...fallback, error: rootInspection.status };
+      return failWithDiagnostics(
+        rootInspection.status,
+        'root_inspection',
+        rootInspection.status,
+      );
     }
 
     const root = await dependencies.requestRoot();
@@ -503,7 +568,12 @@ export const prepareAndStartLocalUbuntuServer = async (
       const missing = root.missingApplets.length > 0
         ? ':' + root.missingApplets.join(',')
         : '';
-      return { ...fallback, error: 'root_probe:' + root.status + missing };
+      return failWithDiagnostics(
+        'root_probe:' + root.status + missing,
+        'root_probe',
+        root.status,
+        root.exitCode,
+      );
     }
 
     onStage?.('checking_storage');
@@ -523,33 +593,55 @@ export const prepareAndStartLocalUbuntuServer = async (
     onStage?.('installing_ubuntu');
     const rootfs = await dependencies.installRootfs();
     if (rootfs.status !== 'installed' && rootfs.status !== 'already_ready') {
-      return { ...fallback, error: 'ubuntu_rootfs:' + rootfs.status };
+      return failWithDiagnostics(
+        'ubuntu_rootfs:' + rootfs.status,
+        'ubuntu_rootfs',
+        rootfs.status,
+      );
     }
 
     onStage?.('verifying_chroot');
     const chroot = await dependencies.verifyChroot();
     if (chroot.status !== 'ready') {
-      return { ...fallback, error: 'ubuntu_chroot:' + chroot.status };
+      return failWithDiagnostics(
+        'ubuntu_chroot:' + chroot.status,
+        'chroot_verification',
+        chroot.status,
+        chroot.exitCode,
+        chroot.output,
+      );
     }
 
     onStage?.('installing_runtime');
     const runtime = await dependencies.provisionRuntime();
     if (runtime.status !== 'installed' && runtime.status !== 'already_ready') {
-      const diagnosticSuffix = runtime.diagnosticLocation
-        ? '; logs: ' + runtime.diagnosticLocation
-        : '';
-      return { ...fallback, error: 'runtime_provision:' + runtime.status + diagnosticSuffix };
+      if (runtime.diagnosticLocation) {
+        return { ...fallback, error: 'runtime_provision:' + runtime.status + '; logs: ' + runtime.diagnosticLocation };
+      }
+      return failWithDiagnostics(
+        'runtime_provision:' + runtime.status,
+        'runtime_provision',
+        runtime.status,
+      );
     }
 
     onStage?.('starting_server');
     const started = await dependencies.startServer();
     serverReachedRunning = started.status === 'running';
+    if (!serverReachedRunning) {
+      const error = started.error || 'local_server:' + started.status;
+      if (error.includes('; logs: ')) return started;
+      const location = await dependencies.exportDiagnostics({
+        component: 'local_server',
+        status: started.status,
+        output: error,
+      });
+      return { ...started, error: location ? error + '; logs: ' + location : error };
+    }
     return started;
   } catch (error) {
-    return {
-      ...fallback,
-      error: error instanceof Error ? error.message : 'local_runtime_setup_failed',
-    };
+    const message = error instanceof Error ? error.message : 'local_runtime_setup_failed';
+    return failWithDiagnostics(message, 'setup_exception', 'exception', undefined, message);
   } finally {
     if (setupServiceStarted && !serverReachedRunning) await dependencies.stopSetup();
   }

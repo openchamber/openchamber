@@ -63,6 +63,7 @@ const createDependencies = () => {
       verifyChroot: async () => { calls.push('verifyChroot'); return readyVerify; },
       provisionRuntime: async () => { calls.push('provisionRuntime'); return readyProvision; },
       startServer: async () => { calls.push('startServer'); return readyServer; },
+      exportDiagnostics: async () => null,
     } as LocalUbuntuRuntimeSetupDependencies,
   };
 };

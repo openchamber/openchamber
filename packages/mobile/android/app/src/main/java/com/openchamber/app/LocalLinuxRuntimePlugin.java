@@ -78,6 +78,34 @@ public class LocalLinuxRuntimePlugin extends Plugin {
 
 
 
+    /** Exports a sanitized diagnostic bundle for a failed local-runtime setup stage. */
+    @PluginMethod
+    public void exportFailureDiagnostics(PluginCall call) {
+        Context appContext = applicationContextOrNull();
+        if (appContext == null) {
+            call.reject("Android application context is unavailable");
+            return;
+        }
+        String component = call.getString("component");
+        String status = call.getString("status");
+        String output = call.getString("output");
+        Integer exitCode = call.getInt("exitCode");
+        Boolean timedOut = call.getBoolean("timedOut");
+
+        RuntimeDiagnostics.ExportResult diagnostics = RuntimeDiagnostics.exportFailure(
+            appContext,
+            component == null ? "local_runtime" : component,
+            status == null ? "unknown" : status,
+            exitCode == null ? Integer.MIN_VALUE : exitCode,
+            timedOut != null && timedOut,
+            output
+        );
+        JSObject result = new JSObject();
+        result.put("location", diagnostics == null ? null : diagnostics.location);
+        result.put("exported", diagnostics != null && diagnostics.exported);
+        call.resolve(result);
+    }
+
     /** Reports whether the app UID can access the primary shared-storage tree. */
     @PluginMethod
     public void inspectPhoneStorageAccess(PluginCall call) {
