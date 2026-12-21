@@ -23,4 +23,8 @@ final class LocalServerLifecyclePolicy {
     static boolean shouldReportRunning(String currentState, boolean healthReady) {
         return "running".equals(currentState) && healthReady;
     }
+
+    static boolean shouldWaitForProcessCleanup(boolean cleanupScheduled, boolean stopping) {
+        return cleanupScheduled && !stopping;
+    }
 }
