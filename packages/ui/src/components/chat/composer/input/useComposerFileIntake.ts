@@ -70,10 +70,18 @@ export function useComposerFileIntake({
             currentMessage.slice(0, selectionStart),
             after,
         );
-        const insertionText = options?.keepTokenBoundary && !after && !/\s$/.test(bounded)
-            ? `${bounded} `
-            : bounded;
-        insertTextAtSelection(insertionText, getFileMentionInputSourceForInsertedText(insertionText));
+        if (!options?.keepTokenBoundary) {
+            insertTextAtSelection(bounded, getFileMentionInputSourceForInsertedText(bounded));
+            return;
+        }
+        const openEnded = !/\s$/.test(bounded);
+        const followingWhitespace = openEnded ? /^\s+/.exec(after)?.[0].length ?? 0 : 0;
+        const insertionText = openEnded && followingWhitespace === 0 ? `${bounded} ` : bounded;
+        if (!editor) {
+            insertTextAtSelection(insertionText, getFileMentionInputSourceForInsertedText(insertionText));
+            return;
+        }
+        editor.replaceRange(selectionStart, selectionEnd, insertionText, selectionStart + insertionText.length + followingWhitespace);
     }, [insertTextAtSelection, composerText, composerRef]);
 
     const saveImageCopies = useUIStore((state) => state.attachmentSaveMode !== 'none');

@@ -131,9 +131,11 @@ describe('items as links in the composer text', () => {
         expect(referencesLinkedIn('see https://github.com/o/r/issues/7.', [issue, page])).toEqual([issue]);
     });
 
-    test('putting items back appends the links the text lacks', () => {
+    test('putting items back appends the links the text lacks, leaving the caret room', () => {
         expect(withMissingReferenceLinks('look https://relay.dev/p/abc', [issue, page]))
-            .toBe('look https://relay.dev/p/abc https://github.com/o/r/issues/7');
+            .toBe('look https://relay.dev/p/abc https://github.com/o/r/issues/7 ');
+        expect(withMissingReferenceLinks('', [issue])).toBe('https://github.com/o/r/issues/7 ');
+        expect(withMissingReferenceLinks('look  ', [issue])).toBe('look https://github.com/o/r/issues/7 ');
     });
 
     test('a page chip built before pages had their link falls back to its host and id', () => {

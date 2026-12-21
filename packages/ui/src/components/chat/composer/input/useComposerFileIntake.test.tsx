@@ -46,7 +46,10 @@ describe('useComposerFileIntake', () => {
     const editor = {
         getValue: () => draft,
         getSelection: () => ({ start: caretAt(), end: caretAt() }),
-        replaceRange: (from: number, to: number, text: string) => { draft = draft.slice(0, from) + text + draft.slice(to); },
+        replaceRange: (from: number, to: number, text: string, selectionStart?: number) => {
+            draft = draft.slice(0, from) + text + draft.slice(to);
+            if (selectionStart !== undefined) caret = selectionStart;
+        },
         focus: () => undefined,
     };
 
@@ -368,28 +371,35 @@ describe('useComposerFileIntake', () => {
         const reference: ComposerReference = {
             kind: 'repository-issue', provider: 'github', number: 9246, title: 'Link', url: link, contextText: '',
         };
+        const typed = (character: string) => {
+            const at = caretAt();
+            return draft.slice(0, at) + character + draft.slice(at);
+        };
 
-        test('keeps a space after it at the end, so the next typed character cannot extend it', async () => {
+        test('keeps the next typed character out of it at the end of the text', async () => {
             await act(async () => intake?.insertCitationAtSelection(link, '', { keepTokenBoundary: true }));
             expect(draft).toBe(`${link} `);
-            expect(referencesLinkedIn(`${draft}x`, [reference])).toEqual([reference]);
+            expect(referencesLinkedIn(typed('x'), [reference])).toEqual([reference]);
         });
 
-        test('adds no second space before text, whitespace or punctuation already after the caret', async () => {
-            draft = 'see the note';
-            caret = 'see '.length;
-            await act(async () => intake?.insertCitationAtSelection(link, '', { keepTokenBoundary: true }));
-            expect(draft).toBe(`see ${link} the note`);
-
+        test('keeps the next typed character out of it before whitespace, punctuation and text', async () => {
             draft = 'see  the note';
             caret = 'see '.length;
             await act(async () => intake?.insertCitationAtSelection(link, '', { keepTokenBoundary: true }));
             expect(draft).toBe(`see ${link} the note`);
+            expect(referencesLinkedIn(typed('x'), [reference])).toEqual([reference]);
 
             draft = 'see.';
             caret = 'see'.length;
             await act(async () => intake?.insertCitationAtSelection(link, '', { keepTokenBoundary: true }));
-            expect(draft).toBe(`see ${link}.`);
+            expect(draft).toBe(`see ${link} .`);
+            expect(referencesLinkedIn(typed('x'), [reference])).toEqual([reference]);
+
+            draft = 'see the note';
+            caret = 'see '.length;
+            await act(async () => intake?.insertCitationAtSelection(link, '', { keepTokenBoundary: true }));
+            expect(draft).toBe(`see ${link} the note`);
+            expect(referencesLinkedIn(typed('x'), [reference])).toEqual([reference]);
         });
     });
 });

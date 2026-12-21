@@ -123,7 +123,8 @@ export const withMissingReferenceLinks = (text: string, references: readonly Com
         .map(referenceTextLink)));
     if (missing.length === 0) return text;
     const head = text.replace(/\s+$/, '');
-    return head ? `${head} ${missing.join(' ')}` : missing.join(' ');
+    const appended = missing.join(' ');
+    return head ? `${head} ${appended} ` : `${appended} `;
 };
 
 export const markSharedPages = (references: readonly ComposerReference[]): ComposerReference[] =>

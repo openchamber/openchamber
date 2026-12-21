@@ -317,6 +317,31 @@ test('a session handoff waits for the parent while btw owns the composer', async
   });
 });
 
+test('a handed-off link settles the caret outside its token, so typing cannot extend it', async () => {
+  await withComposer(async (container) => {
+    const content = container.querySelector<HTMLElement>('.cm-content');
+    const view = content ? EditorView.findFromDOM(content) : null;
+    if (!view) throw new Error('Missing composer');
+    const type = (from: number, text: string) => act(async () => {
+      view.dispatch({ changes: { from, insert: text }, selection: { anchor: from + text.length }, userEvent: 'input.type' });
+    });
+    await act(async () => {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: 'see  the note' },
+        selection: { anchor: 'see '.length },
+        userEvent: 'input.type',
+      });
+    });
+    await act(async () => usePendingComposerReferences.getState().push([{
+      kind: 'repository-issue', provider: 'github', number: 7, title: issue.title, url: issue.url, contextText: 'Context',
+    }], { kind: 'session', sessionId: 'session-a' }));
+    expect(view.state.doc.toString()).toBe(`see ${issue.url} the note`);
+    await type(view.state.selection.main.head, 'x');
+    expect(view.state.doc.toString()).toBe(`see ${issue.url} xthe note`);
+    expect(container.textContent).toContain(issue.title);
+  });
+});
+
 test('a handoff for A waits while B and a pinned A column are shown', async () => {
   await withComposer(async (container) => {
     await act(async () => selectSession('session-b'));

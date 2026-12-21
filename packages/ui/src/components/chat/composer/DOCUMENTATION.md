@@ -2193,11 +2193,11 @@ its submodules' links already read through it.
 - An item attached any other way (the issue, PR and tracker pickers, an
   extension's `attach`, a handed-over or restored item, a shared page) is its
   link in the text too: the draft keeps the item (`linkedReferenceDrafts.ts`),
-  and its link goes in at the caret when it arrives, with a space after it
-  when it ends the text so the next typed character cannot extend the link,
-  or into the saved text of a draft no longer on screen (a picker that
-  finished reading after a session switch). Picking an item again with its
-  link already there writes nothing.
+  and its link goes in at the caret when it arrives, with the caret settled
+  outside the link so the next typed character cannot extend it, or into the
+  saved text of a draft no longer on screen (a picker that finished reading
+  after a session switch), ending with the same separator. Picking an item
+  again with its link already there writes nothing.
   A click on the chip opens the item in the Tracker; an extension's item goes
   back to its extension. A shared page opens its preview when ready and
   shows its PIN or current status at the chip otherwise.
@@ -2233,10 +2233,12 @@ through send and reload, without another resolver, cache or persisted store.
 
 Its chip is an exact URL match over the text, so the first character typed
 right after the URL makes the token longer than the chip's link and both the
-chip and the reference disappear. A reference link that ends the text is
-written with a separator after it, so the caret sits outside the token.
-Other citations keep the boundary rule, which adds a space only when text
-follows: an attachment's closing bracket already ends its token.
+chip and the reference disappear. A reference link is written so the caret
+sits outside its token: a separator is added when none follows, and when
+whitespace already follows, the caret settles past that run instead of a
+second space being added. Saved text of a draft no longer on screen ends with
+the same separator. Other citations keep the boundary rule: an attachment's
+closing bracket already ends its token.
 
 ### Why every item is a chip in the text
 
